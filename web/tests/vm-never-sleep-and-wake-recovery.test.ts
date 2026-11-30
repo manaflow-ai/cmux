@@ -16,7 +16,7 @@ import { VmBillingGateway } from "../services/vms/billingGateway";
 import * as teamOverride from "../services/vms/teamEntitlementOverride";
 import { createVm, resumeVm } from "../services/vms/workflows";
 
-const TECORIEN_TEAM_ID = "93a7d4c3-ff5e-4616-a70c-a6621102c3f5";
+const DEFAULT_NEVER_SLEEP_TEAM_ID = "93a7d4c3-ff5e-4616-a70c-a6621102c3f5";
 
 function makeRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
   const now = new Date("2026-11-30T12:00:00.000Z");
@@ -49,7 +49,7 @@ function makeRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
 }
 
 describe("team-level neverSleep setting", () => {
-  test("TeamEntitlementOverride parses neverSleep and defaults on for Tecorien", () => {
+  test("TeamEntitlementOverride parses neverSleep and defaults on for the built-in team list", () => {
     const parsed = teamOverride.parseTeamEntitlementOverrideInput({ neverSleep: true } as unknown);
     expect(parsed).not.toBeNull();
     expect((parsed as Record<string, unknown>).neverSleep).toBe(true);
@@ -63,18 +63,18 @@ describe("team-level neverSleep setting", () => {
       | ((input: { override?: teamOverride.TeamEntitlementOverride | null; teamId?: string | null }) => boolean)
       | undefined;
     expect(typeof isNeverSleep).toBe("function");
-    expect(isNeverSleep!({ teamId: TECORIEN_TEAM_ID })).toBe(true);
-    expect(isNeverSleep!({ teamId: TECORIEN_TEAM_ID, override: { maxActiveVms: null, poolVcpus: null, poolMemoryMb: null, maxMemoryMb: null, planLabel: null, monthlyPriceCents: null, neverSleep: false } as teamOverride.TeamEntitlementOverride })).toBe(false);
+    expect(isNeverSleep!({ teamId: DEFAULT_NEVER_SLEEP_TEAM_ID })).toBe(true);
+    expect(isNeverSleep!({ teamId: DEFAULT_NEVER_SLEEP_TEAM_ID, override: { maxActiveVms: null, poolVcpus: null, poolMemoryMb: null, maxMemoryMb: null, planLabel: null, monthlyPriceCents: null, neverSleep: false } as teamOverride.TeamEntitlementOverride })).toBe(false);
     expect(isNeverSleep!({ teamId: "team-other" })).toBe(false);
     expect(isNeverSleep!({ teamId: "team-other", override: parsed })).toBe(true);
   });
 
   test("enforceVmIdlePause skips running VMs belonging to never-sleep teams without probing or pausing", async () => {
-    const tecorienRow = makeRow({
-      id: "row-tecorien",
-      providerVmId: "vm-tecorien",
-      ownerTeamId: TECORIEN_TEAM_ID,
-      billingTeamId: TECORIEN_TEAM_ID,
+    const defaultTeamRow = makeRow({
+      id: "row-default-team",
+      providerVmId: "vm-default-team",
+      ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+      billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
       status: "running",
     });
     const customTeamRow = makeRow({
@@ -90,7 +90,7 @@ describe("team-level neverSleep setting", () => {
     const decisions: Array<{ id: string; outcome: string; reason: string }> = [];
 
     const repo = {
-      idlePauseCandidates: () => Effect.succeed([tecorienRow, customTeamRow]),
+      idlePauseCandidates: () => Effect.succeed([defaultTeamRow, customTeamRow]),
       teamNeverSleepOverrides: () => Effect.succeed(new Map([["team-custom-never-sleep", true], ["team-opted-out", false]])),
       recordIdleDecision: (input: { id: string; decision: { outcome: string; reason: string } }) =>
         Effect.sync(() => {
@@ -130,8 +130,8 @@ describe("team-level neverSleep setting", () => {
     const createOpts: CreateOptions[] = [];
     const insertedRow = makeRow({
       id: "row-new",
-      ownerTeamId: TECORIEN_TEAM_ID,
-      billingTeamId: TECORIEN_TEAM_ID,
+      ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+      billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
       status: "provisioning",
       providerVmId: null,
       providerMetadata: { cmuxIdlePauseMinutes: 0 },
@@ -196,7 +196,7 @@ describe("team-level neverSleep setting", () => {
       createVm({
         userId: "user-1",
         billingCustomerType: "team",
-        billingTeamId: TECORIEN_TEAM_ID,
+        billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
         billingPlanId: "team",
         provider: "freestyle",
         image: "devbox",
@@ -399,16 +399,16 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     expect(h.paused).toEqual([]);
   });
 
-  test("resumeVm passes neverSleep and persists idlePauseMinutes=0 for Tecorien VMs", async () => {
+  test("resumeVm passes neverSleep and persists idlePauseMinutes=0 for built-in never-sleep teams", async () => {
     const h = wakeHarness({
-      row: makeRow({ ownerTeamId: TECORIEN_TEAM_ID, billingTeamId: TECORIEN_TEAM_ID, status: "paused" }),
+      row: makeRow({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, status: "paused" }),
       statuses: ["paused"],
       resumeBehavior: () =>
         Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
     });
 
     const result = await Effect.runPromise(
-      resumeVm({ userId: "user-1", billingTeamId: TECORIEN_TEAM_ID, teamIds: [TECORIEN_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
+      resumeVm({ userId: "user-1", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, teamIds: [DEFAULT_NEVER_SLEEP_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
     );
     expect(result).toEqual({ id: "vm-1", status: "running" });
     expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBe(true);
@@ -419,17 +419,17 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
 describe("never-sleep explicit override", () => {
   test("an explicit neverSleep:false override turns the built-in default off for the idle cron", async () => {
     const row = makeRow({
-      id: "row-tecorien-opted-out",
-      providerVmId: "vm-tecorien-opted-out",
-      ownerTeamId: TECORIEN_TEAM_ID,
-      billingTeamId: TECORIEN_TEAM_ID,
+      id: "row-default-team-opted-out",
+      providerVmId: "vm-default-team-opted-out",
+      ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+      billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
       status: "running",
     });
     const probed: string[] = [];
     const decisions: Array<{ outcome: string; reason: string }> = [];
     const repo = {
       idlePauseCandidates: () => Effect.succeed([row]),
-      teamNeverSleepOverrides: () => Effect.succeed(new Map([[TECORIEN_TEAM_ID, false]])),
+      teamNeverSleepOverrides: () => Effect.succeed(new Map([[DEFAULT_NEVER_SLEEP_TEAM_ID, false]])),
       recordIdleDecision: (input: { decision: { outcome: string; reason: string } }) =>
         Effect.sync(() => {
           decisions.push({ outcome: input.decision.outcome, reason: input.decision.reason });
@@ -450,6 +450,6 @@ describe("never-sleep explicit override", () => {
 
     await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(layer)));
     expect(decisions.some((d) => d.reason === "team_never_sleep")).toBe(false);
-    expect(probed).toEqual(["vm-tecorien-opted-out"]);
+    expect(probed).toEqual(["vm-default-team-opted-out"]);
   });
 });

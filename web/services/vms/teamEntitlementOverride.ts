@@ -32,7 +32,7 @@ export const TEAM_ENTITLEMENT_OVERRIDE_METADATA_KEY = "cmuxEntitlementOverride";
 
 /** Teams whose Cloud VMs must never auto-pause unless explicitly overridden to false. */
 export const DEFAULT_NEVER_SLEEP_TEAM_IDS: ReadonlySet<string> = new Set([
-  "93a7d4c3-ff5e-4616-a70c-a6621102c3f5", // Tecorien
+  "93a7d4c3-ff5e-4616-a70c-a6621102c3f5", // https://github.com/manaflow-ai/cmux/issues/69635
 ]);
 
 /** Whether a team's Cloud VMs should never auto-sleep. */
