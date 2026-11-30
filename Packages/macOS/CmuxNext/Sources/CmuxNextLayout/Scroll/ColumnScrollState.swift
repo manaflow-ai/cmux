@@ -17,8 +17,8 @@ public nonisolated final class ColumnScrollState {
     /// A keyboard resize press that trades width between two columns (`PaneResize.press`): the next sync keeps this
     /// column where it shows and reveals nothing, so only the divider the press moves moves. That sync clears it.
     public var keptColumn: ColumnID?
-    /// Null only for a kind Rust does not know (columns, 0, is one it does): every `cmux_scroll_*` call takes a null
-    /// handle as no scroll state (no gesture, no effects), so a strip still lays out, never a crash.
+    /// Never nil in practice (kind 0 always makes a handle); every `cmux_scroll_*` call takes a null handle and
+    /// answers no effects, so a nil one would leave the strip unscrolled instead of ending the app.
     private let handle: OpaquePointer?
 
     public init() {

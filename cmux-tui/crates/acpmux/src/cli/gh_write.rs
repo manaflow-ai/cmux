@@ -75,8 +75,7 @@ fn leak_words() -> Vec<String> {
         .collect()
 }
 
-/// gh's own exit code, which `entry.rs` exits with (the one exit for commands that relay a code).
-pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<i32> {
+pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<()> {
     let env = caller_env();
     if !env.keys().any(|k| k != "GH_HOST") {
         bail!(
@@ -103,7 +102,10 @@ pub async fn run(args: GhWriteArgs, json_out: bool) -> Result<i32> {
         let _ = std::io::stderr().write_all(text("stderr").as_bytes());
     }
     let _ = std::io::stdout().flush();
-    Ok(if code == 0 { 0 } else { i32::try_from(code).unwrap_or(1).clamp(1, 255) })
+    if code != 0 {
+        crate::cli::errors::exit_code(i32::try_from(code).unwrap_or(1));
+    }
+    Ok(())
 }
 
 async fn client_request(params: Value) -> Result<Value> {
