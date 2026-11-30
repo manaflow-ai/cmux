@@ -119,8 +119,10 @@ def swift_drift(data, source):
     declared = {name: float(value) for name, value in re.findall(
         r'public static let (\w+): CGFloat = (-?\d+(?:\.\d+)?)\s*(?://[^\n]*)?$', source, re.MULTILINE)}
     wanted = {swift_name(name): pt for name, pt, _, _ in lengths(data)}
-    return [f'{name} is {declared.get(name, "missing")}, expected {pt:g}'
-            for name, pt in wanted.items() if declared.get(name) != pt] + [
+    # The Swift copy holds only the tokens Swift reads (#62038 deleted the unreferenced ones): a token it
+    # omits is fine, one it declares must match the schema.
+    return [f'{name} is {declared[name]:g}, expected {pt:g}'
+            for name, pt in wanted.items() if name in declared and declared[name] != pt] + [
                 f'{name} has no schema token' for name in declared.keys() - wanted.keys()]
 
 
