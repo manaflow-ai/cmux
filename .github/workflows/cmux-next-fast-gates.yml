@@ -1057,7 +1057,12 @@ jobs:
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 30
+    # The compile step's 30 min plus the setup before it (checkout, clippy seed, R2 restores: 1.1-3.1 min green).
+    timeout-minutes: 36
+    # runner_time: the compile ran out its deadline with no compile error in its log, so it judged nothing (post
+    # reads it as no verdict, and the head fail-fast leaves the head's other runs alone).
+    outputs:
+      runner_time: ${{ steps.compile.outputs.runner_time }}
     permissions:
       contents: read
     env:
@@ -1251,8 +1256,16 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
+      # The compile runs under its own deadline, 2 min under the step's cap, so a slow runner ends named. Green
+      # compiles after #68935/#69050 took 18.7-21.0 min (pr router runs 2026-11-30 02-03Z, jobs 141595462814 and
+      # its neighbours); the 25-min cap left 4 min, and under #68707's -j1 the step ran 27 min and the cap killed
+      # it with nothing but warnings in its log (cmux#67627 run 46319160663, #67460 run 46321013548, #68047 run
+      # 46319870912), which post then read as the pull request's red. Now a deadline with no `error[`/`could not
+      # compile` in the log sets runner_time and says so; a compile error stays the PR's red.
+      # CMUX_TUI_COMPILE_DEADLINE_S sizes the deadline.
       - name: Compile the changed cmux-tui crates and their dependents
-        timeout-minutes: 25
+        id: compile
+        timeout-minutes: 30
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
         run: |
@@ -1274,14 +1287,27 @@ jobs:
           # The step shell is `bash -e`: with pipefail, a first pass that fails ended the step right here, so the -j1
           # pass below never ran after a SIGKILL (jobs 141558656932, 141560402586, 141565158228, 01Z 2026-11-30).
           # Each pass's status is read into rc instead.
+          deadline=$((start + ${CMUX_TUI_COMPILE_DEADLINE_S:-1680}))
           set +e
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
-          if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+          left=$((deadline - SECONDS)); (( left > 0 )) || left=1  # `timeout 0` would never fire
+          timeout --kill-after=30 "$left" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          if [[ $rc -ne 0 && $rc -ne 124 && $rc -ne 137 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
-            CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
+            left=$((deadline - SECONDS)); (( left > 0 )) || left=1
+            CARGO_BUILD_JOBS=1 timeout --kill-after=30 "$left" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee -a "$log"; rc=${PIPESTATUS[0]}
           fi
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          # 124: the deadline's TERM; 137: its KILL 30 s later.
+          if [[ $rc -eq 124 || $rc -eq 137 ]]; then
+            if grep -qE '^error(\[E[0-9]+\])?: |could not compile' "$log"; then
+              echo "::error title=cmux-tui compile::past the $(( (deadline - start) / 60 ))-min deadline with a compile error in the log (above): this change's red"
+            else
+              echo "runner_time=true" >> "$GITHUB_OUTPUT"
+              echo "- cmux-tui compile: **runner time**, not this change: still compiling at the $(( (deadline - start) / 60 ))-min deadline with no compile error (runner $RUNNER_NAME, -j$CARGO_BUILD_JOBS); no verdict, run it again" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error title=cmux-tui compile: runner time::still compiling at the $(( (deadline - start) / 60 ))-min deadline on $RUNNER_NAME with no compile error in the log; this is runner time, not this change's red (cmux-next/fast-gates posts no verdict)"
+            fi
+          fi
           exit $rc
 
   # The iPhone app's Rust (cmux-next-ios/rust, CmuxMobileLinkFFI), built on the same merge the gates judge: the pull
@@ -1567,6 +1593,8 @@ jobs:
           RATCHET: ${{ needs.panic-ratchet.result }}
           # The merged tree's Rust compile (compile-rust): skipped when the change touches no cmux-tui input.
           COMPILE: ${{ needs.compile-rust.result }}
+          # The compile ran out its deadline with no compile error (compile-rust's runner_time): no verdict.
+          COMPILE_RUNNER_TIME: ${{ needs.compile-rust.outputs.runner_time }}
           IOS_RUST: ${{ needs.compile-ios-rust.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
@@ -1586,6 +1614,10 @@ jobs:
             echo "- gates skipped: the change touches none of their inputs (scripts/ci/fast-check-inputs.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
           state=failure
+          if [[ "${COMPILE:-}" == failure && "${COMPILE_RUNNER_TIME:-}" == true ]]; then
+            COMPILE=timed_out
+            echo "- compile: runner time (past its deadline with no compile error), no verdict" >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [[ "${COMPILE:-}" == failure ]]; then
             echo "::error title=Rust compile::the pull request merged with $BASE does not compile (compile-rust's log names the first error)"
           fi
@@ -1714,7 +1746,7 @@ jobs:
   compile-rust-fail-fast:
     name: head fail-fast after the Rust compile
     needs: compile-rust
-    if: ${{ (failure() && needs.compile-rust.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (failure() && needs.compile-rust.result == 'failure' && needs.compile-rust.outputs.runner_time != 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next-fast-gates.yml
