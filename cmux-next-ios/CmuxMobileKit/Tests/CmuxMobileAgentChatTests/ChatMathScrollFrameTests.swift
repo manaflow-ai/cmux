@@ -333,7 +333,11 @@ import UIKit
         await Self.rest(rig, seconds: 10)
 
         let moving = frames.filter(\.moving)
-        let resizedMoving = moving.filter { $0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0 }
+        // A frame that comes after the main thread stalled for longer than the settle time (`WebMarkdownPlaces.rest`)
+        // follows a rest by the rule: the transcript stood still that long, and the heights held for it may go in.
+        // Such stalls (a loaded host) are counted and reported, not judged as moving frames.
+        let stalls = moving.filter { $0.intervalMs > WebMarkdownPlaces.rest * 1000 }
+        let resizedMoving = moving.filter { $0.intervalMs <= WebMarkdownPlaces.rest * 1000 && ($0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0) }
         let undrawnRests = rests.enumerated().filter { !$0.element.drawn }
         // Bodies that scrolled onto the screen while the transcript moved, and those of them that came in as their
         // TeX source (reported, not checked: the transcript makes a row's cell, and so its body, only as it comes on
@@ -360,6 +364,7 @@ import UIKit
             "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms resized=\(f.resized) bodiesResized=\(f.bodiesResized) jumped=\(f.jumped) text=\(f.text) drawn=\(f.drawn)"
         }
         let line = "CHATMATH frames=\(frames.count) moving=\(moving.count) rests=\(rests.count) undrawnRests=\(undrawnRests.count) "
+            + "stalls=\(stalls.count) stallChanges=\(stalls.filter { $0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0 }.map(\.index)) "
             + "resizedMoving=\(resizedMoving.count) rowsResizedMoving=\(resizedMoving.map(\.resized).reduce(0, +)) "
             + "bodiesResizedMoving=\(resizedMoving.map(\.bodiesResized).reduce(0, +)) jumpedMoving=\(resizedMoving.map(\.jumped).reduce(0, +)) "
             + "rowsResizedAll=\(frames.map(\.resized).reduce(0, +)) jumpedAll=\(frames.map(\.jumped).reduce(0, +)) "

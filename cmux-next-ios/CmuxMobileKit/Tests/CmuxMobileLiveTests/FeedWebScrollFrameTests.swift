@@ -121,7 +121,10 @@ extension FeedWebEngineBoundTests {
             await Self.settled(rig.window, rig.list)
 
             let moving = frames.filter(\.moving)
-            let resizedMoving = moving.filter { $0.resized > 0 }
+            // A frame that comes after the main thread stalled for longer than the Feed's settle time (150 ms after
+            // the last scroll) follows a rest by the rule: the held heights may go in. Counted, not judged as moving.
+            let stalls = moving.filter { $0.intervalMs > 150 }
+            let resizedMoving = moving.filter { $0.intervalMs <= 150 && $0.resized > 0 }
             let budget = 1000.0 / 60
             let overBudget = moving.filter { $0.cpuMs > budget }
             let still = frames.filter { !$0.moving }
@@ -148,7 +151,7 @@ extension FeedWebEngineBoundTests {
                 "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms interval=\(String(format: "%.1f", f.intervalMs))ms resized=\(f.resized) held=\(f.held)"
             }
             let worst = moving.sorted { $0.cpuMs > $1.cpuMs }.prefix(4).map(describe).joined(separator: "; ")
-            Self.report("scroll-in", "frames=\(frames.count) moving=\(moving.count) attachedInStops=\(attachedInStops) "
+            Self.report("scroll-in", "frames=\(frames.count) moving=\(moving.count) stalls=\(stalls.count) attachedInStops=\(attachedInStops) "
                 + "resizedMoving=\(resizedMoving.count) rowsResized=\(frames.map(\.resized).reduce(0, +)) "
                 + "movingCPU p50=\(String(format: "%.2f", percentile(cpu, 0.5))) p99=\(String(format: "%.2f", percentile(cpu, 0.99))) "
                 + "max=\(String(format: "%.2f", cpu.max() ?? 0)) overBudget=\(overBudget.count) hitches=\(hitches.count) "
