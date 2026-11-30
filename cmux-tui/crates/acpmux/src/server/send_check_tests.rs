@@ -192,3 +192,27 @@ async fn a_held_book_costs_one_send_its_short_wait_and_the_next_ones_nothing() {
     assert!(read_book(&hub, &mesh).await.is_err());
     assert_eq!(reads(), 2, "after the quiet stretch the book is read again");
 }
+
+/// lane-b, 2026-11-29: two sends to `cmux-hosted-full-base-red`, a name no session ever had (its
+/// `new` answered `starting` with no id), were kept when the hub did not answer the inline post
+/// in time, exit 0, and each failed 9 minutes later. A bare name the book lists nowhere, with no
+/// start of it running here, is no session in the call; one a start is bringing waits for it.
+#[test]
+fn a_send_to_a_name_never_listed_fails_when_called() {
+    let name = "cmux-hosted-full-base-red";
+    let b = book(&["lane-b", "lane-c"], vec![row("lane-b", "glaeda", &[], &[])]);
+    let Check::Refuse(text) = bare_name(&b, name, false) else { panic!("not refused") };
+    assert!(text.contains("no start of it is running"), "{text}");
+    let Check::Queue(Some(why)) = bare_name(&b, name, true) else { panic!("not kept") };
+    assert!(why.contains("being started"), "{why}");
+    // Listed by its name, a former name or its handle: kept, as before.
+    assert_eq!(bare_name(&b, "glaeda", false), Check::Queue(None));
+    let b = book(&["lane-b"], vec![row("lane-b", "glaeda-2", &[name], &[])]);
+    assert_eq!(bare_name(&b, name, false), Check::Successor("lane-b/glaeda-2".into()));
+    let mut handled = row("lane-b", "x", &[], &[]);
+    handled.handle = Some("Mango".into());
+    assert_eq!(bare_name(&book(&["lane-b"], vec![handled]), "Mango", false), Check::Queue(None));
+    // An id's shape the book lists nowhere is still `bare_id`'s refusal.
+    let id = "01a215f7-98cd-76b1-8baf-fa47cb047481";
+    assert!(matches!(bare_name(&b, id, false), Check::Refuse(_)));
+}

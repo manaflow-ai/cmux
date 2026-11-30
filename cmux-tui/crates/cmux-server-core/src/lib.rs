@@ -20,6 +20,7 @@
 //!   passes the random source).
 //! - [`role`]: the role trait and lifecycle events `cmux host run`
 //!   supervises (lane 1 vm-image.md 6.3).
+//! - [`update_pending`]: the Linux package's "update pending" marker and its status field.
 //! - [`role_spec`] and [`role_proc`]: process roles from `server.json`
 //!   and their restart and health reducer (server.md 5.1).
 
@@ -53,5 +54,6 @@ pub mod role;
 pub mod role_proc;
 pub mod role_spec;
 pub mod units;
+pub mod update_pending;
 
 pub use platform::{HostPath, InstallMode, Platform};
