@@ -96,8 +96,8 @@ impl Authority {
         Self::generate_named(CA_NAME, days)
     }
 
-    /// A new CA with its own subject `ca_name`, valid for `days`: another daemon's CA (cmux-vmd's
-    /// edge proxy) that is not the vault egress CA.
+    /// A new CA with its own subject `ca_name`, valid for `days`: another daemon's CA (a
+    /// microVM host's edge proxy) that is not the vault egress CA.
     pub fn generate_named(ca_name: &str, days: i64) -> Result<Authority, rcgen::Error> {
         let params = ca_params(ca_name, days)?;
         let key = KeyPair::generate()?;

@@ -38,7 +38,7 @@ import workflow_paths_cover_inputs as w  # noqa: E402  (GitHub's paths glob and 
 
 RELEASE = re.compile(r"deploy|release|publish|rollout|graduate|roll|rebake|repin|shelf|signed")
 # A workflow whose own fix is in flight in another PR; drop the entry when that PR merges.
-PENDING = {".github/workflows/cmux-vmd-host-artifacts.yml": "#67815"}
+PENDING = {}
 
 
 def listed_reason(name: str, patterns: list[str]) -> str | None:
