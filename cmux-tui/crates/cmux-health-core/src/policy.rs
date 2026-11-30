@@ -31,8 +31,7 @@ pub const PAGE_PROBE_MS: u64 = 2_000;
 /// How long a visible page whose WebContent process is alive may show no progress (no beat, no
 /// `busy` line: the page's own long frames) after its probe went unanswered, before the ladder
 /// reloads it. A busy page is not a dead page: with the host under load the probe itself goes
-/// unanswered, and the chat was reloaded under the person 2 s after it (claude-sr2-coord-old,
-/// 2026-11-30 02:21:42Z, "Not answering for 10 s"; 22 visible reloads in 10.9 h before #67249).
+/// unanswered, and the chat was reloaded under the person 2 s after it (2026-11-30 02:21:42Z, "Not answering for 10 s"; 22 visible reloads in 10.9 h before #67249).
 /// 60 s is six times the stuck bound and over ten times the longest stall seen on a live page (a
 /// 4.7 s long frame, 2026-11-29 23:26:48Z), so load does not reach it, and half of
 /// [`PAGE_SHARED_STALL_MS`], so a hung page alone is still reloaded before a stall is. A page whose
