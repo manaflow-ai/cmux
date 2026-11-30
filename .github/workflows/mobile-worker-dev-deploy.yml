@@ -23,7 +23,8 @@
 # data, so CI may apply there (backend.yml's vitess-development note). Before 2026-11-30 a
 # hand-raised DEV_DB_LATEST_MOBILE_MIGRATION stood in for this: #43444 landed
 # 0005_mobile_model_kind without raising it, nothing applied it, and every dev deploy stopped for
-# 33 h. `dev-db` runs in the GitHub environment cmux-next-vitess-ci, which holds
+# 33 h; #69973's expand step waited on a CMUX_NEXT_VITESS_DEV_ADMIN_URL nobody set, so it kept the
+# gate. `dev-db` uses the URL backend.yml's vitess-development already holds. It runs in the GitHub environment cmux-next-vitess-ci, which holds
 # CMUX_NEXT_VITESS_DEV_URL for the development branch (pushes to feat-cmux-next only).
 #
 # Secrets: the job runs in the GitHub environment `cmux-next-development`, the one backend.yml's
