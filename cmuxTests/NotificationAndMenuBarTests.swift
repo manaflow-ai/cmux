@@ -2597,14 +2597,74 @@ final class MenuBarIconDebugSettingsTests: XCTestCase {
 }
 
 @MainActor
+struct MenuBarIconRendererTests {
+    @Test(arguments: [0, 1, 9, 10])
+    func imageSizeStaysFixed(unreadCount: Int) {
+        let image = MenuBarIconRenderer.makeImage(unreadCount: unreadCount)
 
+        #expect(image.size == NSSize(width: 18, height: 18))
+        #expect(image.isTemplate)
+    }
 
-final class MenuBarIconRendererTests: XCTestCase {
-    func testImageWidthDoesNotShiftWhenBadgeAppears() {
-        let noBadge = MenuBarIconRenderer.makeImage(unreadCount: 0)
-        let withBadge = MenuBarIconRenderer.makeImage(unreadCount: 2)
+    @Test
+    func unbadgedGlyphIsCentered() throws {
+        let bitmap = try bitmap(unreadCount: 0)
+        let occupiedColumns = (0..<bitmap.pixelsWide).filter { x in
+            (0..<bitmap.pixelsHigh).contains { y in
+                (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5
+            }
+        }
+        let leftInset = try #require(occupiedColumns.first)
+        let rightInset = bitmap.pixelsWide - 1 - (try #require(occupiedColumns.last))
 
-        XCTAssertEqual(noBadge.size.width, 18, accuracy: 0.001)
-        XCTAssertEqual(withBadge.size.width, 18, accuracy: 0.001)
+        #expect(abs(leftInset - rightInset) <= 1)
+    }
+
+    @Test(arguments: [1, 9, 10])
+    func badgeDoesNotMoveGlyph(unreadCount: Int) throws {
+        let unbadged = try bitmap(unreadCount: 0)
+        let badged = try bitmap(unreadCount: unreadCount)
+        #expect(badged.pixelsWide == unbadged.pixelsWide)
+        #expect(badged.pixelsHigh == unbadged.pixelsHigh)
+
+        // The lower half contains only the arrow, below the unread count.
+        for y in (unbadged.pixelsHigh / 2)..<unbadged.pixelsHigh {
+            for x in 0..<unbadged.pixelsWide {
+                let before = try #require(unbadged.colorAt(x: x, y: y)).alphaComponent
+                let after = try #require(badged.colorAt(x: x, y: y)).alphaComponent
+                #expect(abs(before - after) < 0.01)
+            }
+        }
+    }
+
+    @Test(arguments: 1...10)
+    func badgeRemainsSeparateFromGlyph(unreadCount: Int) throws {
+        let unbadged = try bitmap(unreadCount: 0)
+        let badged = try bitmap(unreadCount: unreadCount)
+        var badgePixels = 0
+        var touchesGlyph = false
+        for y in 0..<badged.pixelsHigh {
+            for x in 0..<badged.pixelsWide {
+                let before = try #require(unbadged.colorAt(x: x, y: y)).alphaComponent
+                let after = try #require(badged.colorAt(x: x, y: y)).alphaComponent
+                guard after - before > 0.3 else { continue }
+                badgePixels += 1
+                for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let neighborX = x + dx, neighborY = y + dy
+                    guard (0..<unbadged.pixelsWide).contains(neighborX),
+                          (0..<unbadged.pixelsHigh).contains(neighborY) else { continue }
+                    let alpha = try #require(unbadged.colorAt(x: neighborX, y: neighborY)).alphaComponent
+                    touchesGlyph = touchesGlyph || alpha > 0.3
+                }
+            }
+        }
+        #expect(badgePixels > 0)
+        #expect(!touchesGlyph)
+    }
+
+    private func bitmap(unreadCount: Int) throws -> NSBitmapImageRep {
+        let image = MenuBarIconRenderer.makeImage(unreadCount: unreadCount)
+        let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        return NSBitmapImageRep(cgImage: cgImage)
     }
 }
