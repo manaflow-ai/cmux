@@ -33,7 +33,7 @@
    "test": "cmux-tui/crates/chatmux-relay/src/seeded_tests.rs::session_upgrade_carries_no_token_owner_or_root"
   },
   "cmux_autocloud::login": {
-   "test": "cmux-tui/crates/cmux-autocloud/src/login.rs::seeded_secrets_ride_only_where_stack_needs_them"
+   "test": "cmux-tui/crates/cmux-autocloud/src/login_tests.rs::seeded_secrets_ride_only_where_stack_needs_them"
   },
   "cmux_browser_sync::records": {
    "test": "cmux-tui/crates/cmux-browser-sync/src/records_seeded_tests.rs::seeded_secrets_ride_only_in_authorization_and_the_body"
