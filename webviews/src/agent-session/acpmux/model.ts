@@ -1469,6 +1469,9 @@ export type AcpmuxSnapshot = {
     backgroundsWork?: boolean;
     /// A turn failed: queued prompts wait until the user resumes (acpmux `queuePaused`).
     queuePaused?: boolean;
+    /// The account's rate limit holds every turn until this time (Unix ms): what is sent meanwhile
+    /// queues and goes in as one turn at the reset (acpmux `rateLimitedUntil`, hub/rate_hold.rs).
+    rateLimitedUntil?: number;
     /// Family (`claude`, `codex`) of another app's conversation this chat only shows (acpmux
     /// `watching`): no prompt goes until the user takes over.
     watching?: string;

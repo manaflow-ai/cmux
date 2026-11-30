@@ -374,6 +374,7 @@
             "rows" : [
               "appearance.statusIndicator.style",
               "appearance.statusIndicator.animation",
+              "appearance.statusIndicator.pulse",
               "appearance.statusIndicator.iconSet",
               "appearance.statusIndicator.size",
               "appearance.statusIndicator.thickness",
@@ -1912,6 +1913,48 @@
 
         ],
         "groups" : [
+          {
+            "key" : "settings.group.cloudWorkspaces",
+            "rows" : [
+              "cloud.newWorkspacesInCloud",
+              "cloud.newWorkspaceFolder",
+              "cloud.useMyGitHubLogin",
+              "cloud.defaultImage",
+              "cloud.agentsStartWithoutAsking",
+              "cloud.turnCheckpoints",
+              "cloud.addFolderLive",
+              "cloud.autoCloud",
+              "cloud.agentMemory.follow"
+            ],
+            "title" : {
+              "key" : "settings.group.cloudWorkspaces",
+              "text" : "Cloud Workspaces"
+            }
+          }
+        ],
+        "id" : "cloud",
+        "lead" : [
+          "cloudModels",
+          "cloudEnvironments",
+          "cloudCompute"
+        ],
+        "symbol" : "cloud",
+        "title" : {
+          "key" : "settings.category.cloud",
+          "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
 
         ],
         "id" : "automations",
@@ -2456,48 +2499,6 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.cloudWorkspaces",
-            "rows" : [
-              "cloud.newWorkspacesInCloud",
-              "cloud.newWorkspaceFolder",
-              "cloud.useMyGitHubLogin",
-              "cloud.defaultImage",
-              "cloud.agentsStartWithoutAsking",
-              "cloud.turnCheckpoints",
-              "cloud.addFolderLive",
-              "cloud.autoCloud",
-              "cloud.agentMemory.follow"
-            ],
-            "title" : {
-              "key" : "settings.group.cloudWorkspaces",
-              "text" : "Cloud Workspaces"
-            }
-          }
-        ],
-        "id" : "cloud",
-        "lead" : [
-          "cloudModels",
-          "cloudEnvironments",
-          "cloudCompute"
-        ],
-        "symbol" : "cloud",
-        "title" : {
-          "key" : "settings.category.cloud",
-          "text" : "Cloud"
-        },
-        "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-
-        ],
-        "groups" : [
 
         ],
         "id" : "keys",
@@ -2752,6 +2753,7 @@
             "rows" : [
               "experiments.lookDescriptions",
               "experiments.forumCallCard",
+              "experiments.findGlass",
               "experiments.terminalHistoryFind",
               "experiments.cloudToggle",
               "experiments.introWalk",
@@ -2787,7 +2789,6 @@
               "experiments.toastsV2",
               "experiments.quietToasts",
               "experiments.themedPrompts",
-              "experiments.findGlass",
               "experiments.toastGlass",
               "experiments.attachmentTypeIcons"
             ],
@@ -2939,6 +2940,7 @@
           "agents",
           "chief",
           "models",
+          "cloud",
           "automations"
         ],
         "id" : "ai",
@@ -2977,7 +2979,6 @@
           "computerUse",
           "mcpServers",
           "extensions",
-          "cloud",
           "keys",
           "integrations",
           "developer",
@@ -64284,6 +64285,158 @@
       "title" : {
         "key" : "settings.statusIndicator.animation",
         "text" : "Status Indicators"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "smooth",
+        "stepped"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.smooth",
+            "text" : "Smooth"
+          },
+          "value" : "smooth"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.stepped",
+            "text" : "Stepped"
+          },
+          "value" : "stepped"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "smooth",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.statusIndicator",
+        "text" : "Loading Indicator"
+      },
+      "help" : {
+        "key" : "settings.statusIndicator.pulse.help",
+        "text" : "How a pulsing status dot fades. Stepped holds, then dims in even steps."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "appearance.statusIndicator.pulse",
+      "keywords" : [
+        "pulse",
+        "dot",
+        "working",
+        "fade",
+        "steps",
+        "animation"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "appearance",
+        "statusIndicator",
+        "pulse"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:appearance.statusIndicator.pulse"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.statusIndicator.pulse",
+        "text" : "Pulse"
       },
       "validation" : "portable"
     },
@@ -138840,7 +138993,7 @@
         false
       ],
       "agent_refusal" : null,
-      "agent_settable" : false,
+      "agent_settable" : true,
       "consumers" : [
         "cmux-next"
       ],
@@ -138902,7 +139055,7 @@
         },
         "mcp" : {
           "aliases" : [
-
+            "settings.unset"
           ],
           "app_aliases" : [
 
@@ -138914,9 +139067,11 @@
           "offered" : true,
           "operations" : [
             "settings.list",
-            "settings.get"
+            "settings.get",
+            "settings.set",
+            "settings.reset"
           ],
-          "reason" : "agent_settable_false",
+          "reason" : null,
           "row" : null
         },
         "palette" : {

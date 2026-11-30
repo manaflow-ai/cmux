@@ -817,6 +817,7 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
+#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
@@ -1407,6 +1408,8 @@ pub struct Hub {
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
     /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
+    /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
+    pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -1476,7 +1479,7 @@ pub struct Hub {
     pub(super) shutdown_plan: StdMutex<shutdown::ShutdownPlan>,
     /// Turns a shutdown settled as cancelled (`endAgents`) or handed to the next daemon: their
     /// prompt futures write no result of their own when the agent ends.
-    pub(super) settled_by_shutdown: StdMutex<std::collections::HashSet<String>>,
+    pub(super) settled_by_shutdown: std::sync::RwLock<HashSet<String>>,
     /// A turn's end under way (`Session::ending`) landed or went: a shutdown waiting for those
     /// ends looks again (`shutdown.rs` `settle_ends`).
     pub(super) ends_moved: Notify,
@@ -2010,6 +2013,7 @@ impl Hub {
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
+            kept_list_probe_bound: StdMutex::new(None),
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
@@ -2041,7 +2045,7 @@ impl Hub {
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
-            settled_by_shutdown: StdMutex::new(Default::default()),
+            settled_by_shutdown: std::sync::RwLock::new(Default::default()),
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
             probe_errors: StdMutex::new(HashMap::new()),
@@ -2554,6 +2558,12 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat saved before synthetic full access existed (e.g. an older or hibernated
+        // Antigravity session) still gets its synthetic Full access row on restore.
+        let family = crate::web_modes::family_of(&meta);
+        if let Some(modes) = meta.modes.as_mut() {
+            start_mode::augment_standin_modes(&family, modes);
+        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
