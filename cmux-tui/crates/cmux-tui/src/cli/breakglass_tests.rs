@@ -51,7 +51,7 @@ fn pin_with_a_size_grows_then_keeps() {
     assert_eq!(ops, ["cloud.machine.resize", "cloud.machine.keep"]);
     assert_eq!(
         plan.steps[0].args,
-        json!({"machine": "m1", "size": {"cpu": 16, "memory_mb": 65536}})
+        json!({"machine": "m1", "size": {"cpu": 16, "memory_mb": 65536}, "pin": true})
     );
     assert_eq!(plan.undo.as_deref(), Some("cmux vm pin m1 --off"));
     assert!(plan.cost.contains("$0.50/h"), "{}", plan.cost);
@@ -68,8 +68,18 @@ fn pin_refuses_to_shrink() {
 fn pin_off_unpins_without_asking() {
     let machines = [machine("m1", "dev", "paused", 0.5)];
     let plan = plan(&ask("vm pin vm:m1 --off"), &machines).expect("plan");
-    assert_eq!(plan.steps[0].args, json!({"machine": "m1", "keep": false}));
+    assert_eq!(plan.steps[0].args, json!({"machine": "m1", "size": {}, "pin": false}));
+    assert_eq!(plan.steps[1].args, json!({"machine": "m1", "keep": false}));
     assert!(!plan.asks);
+}
+
+#[test]
+fn pin_without_a_size_pins_at_the_size_it_has() {
+    let machines = [machine("m1", "dev", "running", 0.5)];
+    let plan = plan(&ask("vm pin dev --yes"), &machines).expect("plan");
+    let ops: Vec<_> = plan.steps.iter().map(|s| s.op).collect();
+    assert_eq!(ops, ["cloud.machine.resize", "cloud.machine.keep"]);
+    assert_eq!(plan.steps[0].args, json!({"machine": "m1", "size": {}, "pin": true}));
 }
 
 #[test]

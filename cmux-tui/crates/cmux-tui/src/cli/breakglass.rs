@@ -400,10 +400,14 @@ fn plan_pin(ask: &Ask, machine: &Machine) -> Result<Plan, Refusal> {
     if ask.off {
         return Ok(Plan {
             verb: Verb::Pin,
-            steps: vec![Step {
-                op: "cloud.machine.keep",
-                args: json!({"machine": id, "keep": false}),
-            }],
+            // `pin: false` lets AutoSize size it again (RFD 0214 section 9); keep false hands it back to retention.
+            steps: vec![
+                Step {
+                    op: "cloud.machine.resize",
+                    args: json!({"machine": id, "size": {}, "pin": false}),
+                },
+                Step { op: "cloud.machine.keep", args: json!({"machine": id, "keep": false}) },
+            ],
             machines: vec![machine.id.clone()],
             summary: format!("unpin {label}: the plan's retention applies to it again"),
             cost: "costs nothing; a machine retention deletes stops costing anything".to_owned(),
@@ -450,17 +454,28 @@ fn plan_pin(ask: &Ask, machine: &Machine) -> Result<Plan, Refusal> {
         if !size.is_empty() {
             steps.push(Step {
                 op: "cloud.machine.resize",
-                args: json!({"machine": id, "size": Value::Object(size)}),
+                args: json!({"machine": id, "size": Value::Object(size), "pin": true}),
             });
         }
     }
-    if !machine.keep || steps.is_empty() {
+    // RFD 0214 section 9, "A chosen size is pinned: AutoCloud never moves it and AutoSize never shrinks it". With
+    // nothing to grow, a resize to the size it has writes only the pin (and its audit line).
+    if steps.is_empty() {
+        steps.push(Step {
+            op: "cloud.machine.resize",
+            args: json!({"machine": id, "size": {}, "pin": true}),
+        });
+    }
+    if !machine.keep {
         steps.push(Step { op: "cloud.machine.keep", args: json!({"machine": id, "keep": true}) });
     }
     let summary = if grows.is_empty() {
-        format!("pin {label}: nothing deletes it automatically")
+        format!("pin {label}: nothing deletes it automatically and AutoSize never shrinks it")
     } else {
-        format!("grow {label} to {} and pin it: nothing deletes it automatically", grows.join(", "))
+        format!(
+            "grow {label} to {} and pin it: nothing deletes it automatically and AutoSize never shrinks it",
+            grows.join(", ")
+        )
     };
     let cost = match (&rate, grows.is_empty()) {
         (Some(rate), true) => format!("it keeps costing {rate}/h while it runs, and its paused rate while paused, until you unpin or delete it"),
