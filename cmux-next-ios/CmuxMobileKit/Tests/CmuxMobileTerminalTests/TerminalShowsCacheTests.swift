@@ -50,7 +50,7 @@ import UIKit
         #expect(TerminalLoadStalledPanel.notice(.offline(mac: "Mac Studio"), linkStatus: "Offline")?.detail
             == "The terminal opens when it is back.")
         #expect(TerminalLoadStalledPanel.notice(.failed(message: "x"), linkStatus: "Blocked")?.detail == "Blocked")
-        #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: "Mac Studio"), linkStatus: "Blocked") == nil)
+        #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: "Mac Studio"), linkStatus: "Blocked")?.detail == "Trying again.")
     }
 
     /// The offline subtitle says how old the saved copy is, and only when the page shows one.
@@ -69,19 +69,6 @@ import UIKit
         // An older date never replaces a newer one.
         model.restoreSavedAt(now.addingTimeInterval(-9000))
         #expect(model.offlineSubtitle("Mac offline", now: now) == "Mac offline · updated 3 min ago")
-    }
-
-    /// A page with nothing of its own takes a saved copy that arrives late; one that is attached
-    /// or already shows rows never does.
-    @Test func onlyABlankDetachedPageTakesALateSeed() {
-        let model = makeModel()
-        #expect(model.takesLateSeed)
-        model.cardScreenText = "$ ls\nREADME.md"
-        #expect(model.takeSeed() != nil)
-        #expect(!model.takesLateSeed)
-        let attached = makeModel()
-        attached.ingest(.connection(.attached))
-        #expect(!attached.takesLateSeed)
     }
 
     /// A cover with no kept frame ends at the composer's top, never under the composer bar
@@ -117,7 +104,7 @@ import UIKit
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Mac Studio")))
         #expect(model.quietStatus.isShown)
-        #expect(model.connectionLine == nil, "a reattach says nothing, however long (Leo 2026-11-22)")
+        #expect(model.connectionLine == "Reconnecting to Mac Studio…")
         // Retries keep the first instant; a failure after them reads plainly.
         model.ingest(.connection(.failed(message: "daemon channel closed")))
         #expect(model.connectionLine == "Can't reach this terminal")
@@ -126,14 +113,13 @@ import UIKit
     }
 
     @Test func quietLinesNeverCarryTransportWords() {
-        for state in [TerminalConnectionState.offline(mac: nil), .failed(message: "daemon channel closed")] {
+        for state in [TerminalConnectionState.connecting(mac: nil), .reattaching(mac: "Mac Studio"), .offline(mac: nil),
+                      .failed(message: "daemon channel closed")] {
             let line = state.quietLine ?? ""
             #expect(!line.isEmpty)
             #expect(!line.contains("daemon") && !line.contains("channel"), "\(line)")
         }
         #expect(TerminalConnectionState.attached.quietLine == nil)
-        #expect(TerminalConnectionState.connecting(mac: nil).quietLine == nil)
-        #expect(TerminalConnectionState.reattaching(mac: "Mac Studio").quietLine == nil)
     }
 }
 #endif

@@ -35,10 +35,9 @@ public final class AgentChatsModel {
     /// A refusal to show (an alert).
     public var failure: String?
     /// The connection to the Mac dropped or went quiet (``ConnectionInterrupted``): the list keeps
-    /// its rows (or its loading state) and asks again on its own, saying nothing: no chip over
-    /// the rows (Leo, 2026-11-24: "let's just keep optimistically connecting and reinforcing the
-    /// connection"). Past ``ConnectionPatience/giveUpAfter`` an empty list says what to do; a list
-    /// with rows keeps them (``stale``) and keeps asking.
+    /// its rows (or its loading state), says it is reconnecting, and asks again on its own. Past
+    /// ``ConnectionPatience/giveUpAfter`` an empty list says what to do; a list with rows keeps
+    /// them, says they are from earlier (``stale``), and keeps asking.
     public private(set) var reconnecting = false
     /// The rows shown are the last ones read: the Mac stayed unreachable past the bound.
     public private(set) var stale = false
@@ -360,11 +359,9 @@ struct AgentChatsScreen: View {
         }
     }
 
-    // Never "Connecting to your Mac…" (Leo, 2026-11-23: "i dont wanna see connecting to
-    // cosmic-gray... with the spinner, i want it to just work"): the list's own load only.
     private var loading: some View {
         // placeholder-ok: no cached chat page exists for this Mac yet.
-        CmuxSpinner(label: Text("Loading chats…"))
+        CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("agentChats.loading")
             .placeholderBound("agentChats.loading", .milliseconds(2000))
@@ -386,10 +383,26 @@ struct AgentChatsList: View {
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
 
+    /// The chats, with the link's status row above them while the Mac is reached again.
+    var body: some View {
+        VStack(spacing: 0) {
+            // The kept rows show while the Mac's newest page loads, with no word that they do. A
+            // dropped or quiet link still says so, in its own row (feat-cmux-next's #68450 brought
+            // it back): the row takes its room from the list's top edge, and the rows being read
+            // stay where they are on screen (the list keeps them through a change of its frame).
+            if model.reconnecting {
+                ListStatusRow(model.stale ? .stale : .reconnecting)
+                    .padding(.vertical, 10)
+                    .accessibilityIdentifier("agentChats.reconnecting")
+            }
+            list
+        }
+    }
+
     /// The chats on the shared infinite-scroll list (``PagedList``): older chats are read as the
     /// reader nears the end (no Show Older Chats button), and a page that lands never moves the row
     /// being read.
-    var body: some View {
+    private var list: some View {
         let busyID = model.busyID
         let rows = model.visible.map { AgentChatsListItem(chat: $0, busy: busyID == $0.id, locked: busyID != nil) }
         return PagedList(direction: .down, items: rows, phase: .loaded, edge: model.edge,
@@ -408,8 +421,6 @@ struct AgentChatsList: View {
         }
         .pagedRefresh { await model.load(pulled: true) }
         .pagedIdentifier("agentChats.list")
-        // The kept rows show while the Mac's newest page loads, with no word that they do;
-        // a dropped link draws nothing over them (it redials on its own), so nothing shifts.
         // R1/R2: rows kept on this phone, until the Mac's first page lists them.
         .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)
     }

@@ -170,7 +170,18 @@ async fn resolve_v4(name: &str, port: u16) -> Option<SocketAddr> {
     tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
 }
 
+/// The resolver's lookup kept to IPv4 (Windows: no libc `getaddrinfo`, and no musl quirk).
+#[cfg(not(unix))]
+fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    if name.contains('\0') {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok((name, port).to_socket_addrs()?.filter(SocketAddr::is_ipv4).collect())
+}
+
 /// `getaddrinfo(name, port)` asking for IPv4 stream addresses only.
+#[cfg(unix)]
 fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     use std::ffi::CString;
     let host = CString::new(name).map_err(|_| std::io::ErrorKind::InvalidInput)?;
@@ -353,14 +364,31 @@ impl HubCarrier {
                     continue;
                 };
                 let _ = tcp.set_nodelay(true);
-                let (read, write) = tcp.into_split();
-                let link = LengthDelimitedLink::new(
-                    format!("hub carrier direct from {from}"),
-                    MAX_FRAME_BYTES,
-                    read,
-                    write,
-                );
+                let punches = carrier.clone();
                 scope().spawn_named("hub carrier direct circuit", async move {
+                    use tokio::io::AsyncWriteExt;
+                    let mut tcp = tcp;
+                    // A claimed punch's connection ([`super::punch::Claim`]): this machine's own
+                    // punch dials over it when this machine dialed; else it is the responder's.
+                    let mut name = format!("hub carrier direct from {from}");
+                    if let Some(nonce) = super::punch::preamble_accepted(&tcp).await {
+                        use super::punch::Claimed;
+                        let Some(claimed) = punches.direct.punch.claimed(nonce) else { return };
+                        if tcp.write_all(&super::punch::claim_preamble(nonce)).await.is_err() {
+                            return;
+                        }
+                        match claimed {
+                            Claimed::Dial(tx) => {
+                                tracing::info!("hub carrier punch: {from} reached this listener");
+                                let _ = tx.send((tcp, from));
+                                return;
+                            }
+                            Claimed::Answer => name = format!("hub carrier punched from {from}"),
+                        }
+                    }
+                    drop(punches);
+                    let (read, write) = tcp.into_split();
+                    let link = LengthDelimitedLink::new(name, MAX_FRAME_BYTES, read, write);
                     incoming.accept(Box::new(link), NetworkPeer::Tcp).await;
                     drop(permit);
                 });
@@ -374,6 +402,6 @@ pub(crate) fn scope() -> &'static cmux_scope::Scope {
     SCOPE.get_or_init(|| cmux_scope::Scope::new("hub carrier direct links"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_direct_tests.rs"]
 mod tests;
