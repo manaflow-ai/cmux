@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxConnectivityTelemetry
+import CmuxMobileLinkFFI
 import CmuxMobileDesign
 import CmuxSpinner
 import OSLog
@@ -91,6 +92,8 @@ enum PhoneLogs {
         lines += ["", "Connectivity journal (\(ConnectivityTelemetry.shared.audience.rawValue)):"]
         let journal = ConnectivityJournal.applicationSupport().contents().split(separator: "\n").suffix(limit)
         lines += journal.isEmpty ? ["(empty)"] : journal.map(String.init)
+        // Which link stream spent the bytes, cellular apart from Wi-Fi (Rust byte_meter.rs).
+        lines += ["", linkByteReport()]
         return lines.joined(separator: "\n")
     }
 }
