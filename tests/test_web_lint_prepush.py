@@ -3029,6 +3029,12 @@ class HeavyPoolTests(unittest.TestCase):
         proc = self.tmp / "cgroup"
         proc.write_text("0::/user.slice/tasks.slice/agent.scope\n")
         self.assertEqual(self.lint.memory_cap(str(proc), str(root)), ("user.slice/tasks.slice", 7848026112))
+        # A background task's own scope cap inside the slice: both are pools, the outer one first.
+        (leaf / "memory.max").write_text(f"{2875797504}\n")
+        self.assertEqual(self.lint.memory_caps(str(proc), str(root)),
+                         [("user.slice", 21767548928), ("user.slice/tasks.slice", 7848026112),
+                          ("user.slice/tasks.slice/agent.scope", 2875797504)])
+        (leaf / "memory.max").write_text("max\n")
         (leaf.parent / "memory.max").write_text("max\n")
         (leaf.parent.parent / "memory.max").write_text("max\n")
         self.assertIsNone(self.lint.memory_cap(str(proc), str(root)))
