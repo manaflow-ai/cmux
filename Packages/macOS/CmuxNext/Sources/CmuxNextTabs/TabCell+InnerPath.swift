@@ -1,5 +1,5 @@
+import AppKit
 import CmuxNextDesign
-import QuartzCore
 
 // A tab whose width moves (open, close, a reflow) shows its parts as a per-frame relayout would:
 // the icon stays at the leading edge, the x rides the trailing edge, the title's fade follows the
@@ -13,7 +13,12 @@ extension TabCell {
         var layers: [CALayer]
         /// The path opens the tab (it grows from nothing): its parts hold their rest form and the pill reveals them.
         var opens = false
+        /// The opening tab's reveal: the root's mask, its pill's growing trailing edge (`revealOpening`).
+        var clip: CALayer?
     }
+
+    /// The opening tab's reveal, while it opens (`InnerPath.clip`).
+    var openClip: CALayer? { innerPath?.clip }
 
     /// One part's geometry at one sample.
     private struct Part {
@@ -95,6 +100,7 @@ extension TabCell {
         layoutParts(slotWidth: modelWidth, onPath: true)
         let rest = record()
         removeInnerKeyframes()
+        var clip: CALayer?
         // The parts that draw the tab's shape follow its width (made by now, the feet too); an opening tab's
         // content holds its rest layout.
         let shapeParts = Set(([backgroundLayer, separatorLayer, cornerFeetLayer, needsYouGlowLayer] as [CALayer?]).compactMap { $0.map(ObjectIdentifier.init) })
@@ -120,7 +126,7 @@ extension TabCell {
         if opens {
             // The title rests from the first frame too: no fade sweeping its letters, no frame without it.
             titleFade.follow(samples.map { _ in rest.title }, times: times)
-            revealOpening(samples.map(\.reveal), rest: rest.reveal, times: times)
+            clip = revealOpening(samples.map(\.reveal), rest: rest.reveal, times: times)
         } else {
             // The title shows where the path's form has it (it shows or hides once); its geometry is the
             // fade's (`TitleFade.follow`), so a title shown at either end fades with the width.
@@ -133,7 +139,7 @@ extension TabCell {
             titleFade.follow(titles, times: times, steps: steps)
             endOpenClip()
         }
-        innerPath = InnerPath(end: end, layers: order, opens: opens)
+        innerPath = InnerPath(end: end, layers: order, opens: opens, clip: opens ? clip : nil)
     }
 
     /// Where an opening tab shows at one sample, in its layer: everything left of its pill's trailing edge (the
@@ -147,22 +153,16 @@ extension TabCell {
 
     /// Clips the opening tab to `samples` (the `revealRects` of each sample), ending at `rest`. The clip is the
     /// root's mask, so the parts keep their rest layout and the pill's trailing edge uncovers them as it grows.
-    private func revealOpening(_ samples: [[CGRect]], rest: [CGRect], times: [CFTimeInterval]) {
-        let clip: CALayer
-        if let openClip {
-            clip = openClip
-        } else {
-            clip = CALayer()
-            clip.actions = Self.noActions
-            openClip = clip
-        }
+    private func revealOpening(_ samples: [[CGRect]], rest: [CGRect], times: [CFTimeInterval]) -> CALayer {
+        let clip = openClip ?? CALayer()
+        clip.actions = Self.noActions
         // A tab the selected pill crosses keeps its occlusion mask (`occlude` puts this one back after it).
         if layer.mask == nil || layer.mask === clip { layer.mask = clip }
         clip.frame = CGRect(origin: .zero, size: layer.bounds.size)
         while (clip.sublayers?.count ?? 0) < rest.count {
             let part = CALayer()
             part.actions = Self.noActions
-            part.backgroundColor = CGColor(gray: 0, alpha: 1)
+            part.backgroundColor = NSColor.black.cgColor
             clip.addSublayer(part)
         }
         for (index, part) in (clip.sublayers ?? []).enumerated() where index < rest.count {
@@ -177,13 +177,14 @@ extension TabCell {
                 part.add(sizes, forKey: Self.innerKeyPrefix + "size")
             }
         }
+        return clip
     }
 
     /// The open ended or gave way (a close, a width set at once): the tab draws unclipped again.
     func endOpenClip() {
         guard let openClip else { return }
         if layer.mask === openClip { layer.mask = nil }
-        self.openClip = nil
+        innerPath?.clip = nil
     }
 
     /// A title that appears along a path that does not open the tab (a tab widening back to a title from its
