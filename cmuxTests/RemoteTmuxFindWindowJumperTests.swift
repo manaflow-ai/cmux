@@ -115,6 +115,21 @@ import Testing
         #expect(opened == 1)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aJumpThatFindsALoadRunningDoesNotReportItFailed() async {
+        let load = LoadGate()
+        let search = RemoteTmuxFullHistorySearch(reseed: { await load.wait() }, rerunSearch: {})
+        let findBarLoad = Task { @MainActor in await search.load() }
+        await load.started()
+
+        let outcome = await search.loadForFindWindowJump()
+
+        // That load has not ended, let alone failed.
+        #expect(outcome != .failed)
+        #expect(search.state == .loading)
+        load.release(.loaded(historyRows: 10, truncated: false))
+        #expect(await findBarLoad.value)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aJumpDuringTheFindBarsLoadDoesNotStartASecondOne() async {
         let jumper = RemoteTmuxFindWindowJumper()
         let load = LoadGate()
