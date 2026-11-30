@@ -315,7 +315,7 @@ impl Watch {
     /// down only once every other route is silent too: a host `answers_elsewhere` names (its
     /// link closed because nothing used it, or the mesh hub heard its heartbeat lately) is not
     /// down, nor is one another row of this pass reads alive (a peer daemon that still hears
-    /// it). 2026-11-30: cosmic-gray told lanes on fs-agent-lane-63, -16 and -35 dead ("has not
+    /// it). 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not
     /// heard from its machine") that `lane_failover` then found alive by another route.
     pub fn pass<'a>(
         &mut self,

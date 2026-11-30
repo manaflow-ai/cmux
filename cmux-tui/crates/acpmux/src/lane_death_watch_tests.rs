@@ -151,7 +151,7 @@ fn an_idle_closed_link_is_not_a_dead_machine() {
     assert_eq!(w.pass([("k", "vm-2", &away)], NOW, GRACE_MS, |_| true, idle).len(), 1);
 }
 
-/// 2026-11-30: cosmic-gray told lanes on fs-agent-lane-63, -16 and -35 dead ("has not heard
+/// 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not heard
 /// from its machine") while `lane_failover` found them alive by another route. A row that reads
 /// `unreachable` is a dead machine only when every route is silent: the mesh hub's heartbeat
 /// (`answers_elsewhere`) and a peer daemon that still lists the machine's rows alive.
@@ -163,15 +163,15 @@ fn a_machine_another_route_hears_is_not_dead() {
     };
     let (a, b) = (away("lane-a"), away("lane-b"));
     let live = json!({"name": "lane-c", "status": "running", "tags": {"spawnedBy": "coord"}});
-    // The hub heard fs-agent-lane-16's heartbeat: its route is down, not the machine.
-    let hub = |h: &str| h == "fs-agent-lane-16";
+    // The hub heard vm-16's heartbeat: its route is down, not the machine.
+    let hub = |h: &str| h == "vm-16";
     let mut w = Watch::default();
-    assert!(w.pass([("k", "fs-agent-lane-16", &a)], NOW, GRACE_MS, |_| true, hub).is_empty());
-    // Another daemon's row of fs-agent-lane-63 reads alive: the machine answers.
-    let rows = [("k1", "fs-agent-lane-63", &b), ("k2", "fs-agent-lane-63", &live)];
+    assert!(w.pass([("k", "vm-16", &a)], NOW, GRACE_MS, |_| true, hub).is_empty());
+    // Another daemon's row of vm-63 reads alive: the machine answers.
+    let rows = [("k1", "vm-63", &b), ("k2", "vm-63", &live)];
     assert!(w.pass(rows, NOW, GRACE_MS, |_| true, |_| false).is_empty());
     // Every route silent: still a dead machine, told once.
-    let n = w.pass([("k", "fs-agent-lane-35", &a)], NOW, GRACE_MS, |_| true, hub);
+    let n = w.pass([("k", "vm-35", &a)], NOW, GRACE_MS, |_| true, hub);
     assert_eq!(n.len(), 1);
     assert_eq!(n[0].dead.why, UNREACHABLE_WHY);
 }
