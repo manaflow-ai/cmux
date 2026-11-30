@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.coldReturnInsight" : {
+      "comment" : "Usage insight under a turn. {tokens}: e.g. 120k. {idle}: e.g. 12 min.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cold return: {tokens} of context was written to the cache again after {idle} idle. Compact before a long break, or use a 1-hour cache for long-lived chats."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

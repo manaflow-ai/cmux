@@ -542,6 +542,7 @@ experiments.chat_render_pipeline
 experiments.cloudDiskBar
 experiments.cloudToggle
 experiments.compactionThresholdInsight
+experiments.coldReturnInsight
 experiments.composerButtonsVisible
 experiments.composerCustomizer
 experiments.composerHatGroups

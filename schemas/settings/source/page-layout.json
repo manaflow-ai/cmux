@@ -661,7 +661,7 @@
               "experiments.appFontChrome", "experiments.glassToolbarGroups", "experiments.paletteV2", "experiments.palettePreview", "experiments.hoverLook", "experiments.seeThroughDock", "experiments.agentBadges", "experiments.agentBadgesBeam", "experiments.terminalAgentMark", "experiments.menuStyleV2", "experiments.menuRowStates", "experiments.toastsV2", "experiments.quietToasts", "experiments.themedPrompts", "experiments.toastGlass", "experiments.attachmentTypeIcons"
             ]},
             {"title": {"key": "settings.pageGroup.experimentsChat", "text": "Experiments: Chat"}, "keys": [
-              "experiments.composerButtonsVisible", "experiments.startedTaskTitleChip", "experiments.composerV2", "experiments.composerCustomizer", "experiments.writtenHTMLOpenBeside", "experiments.transcriptWorkLog", "experiments.composerHatGroups", "experiments.chatWidgets", "experiments.expandedEditsEstimate", "experiments.chatInstantUnderLoad", "experiments.eventsAsToolCalls", "experiments.threadMinimapRestReveal", "experiments.foldSummaryCounts", "experiments.compactionThresholdInsight"
+              "experiments.composerButtonsVisible", "experiments.startedTaskTitleChip", "experiments.composerV2", "experiments.composerCustomizer", "experiments.writtenHTMLOpenBeside", "experiments.transcriptWorkLog", "experiments.composerHatGroups", "experiments.chatWidgets", "experiments.expandedEditsEstimate", "experiments.chatInstantUnderLoad", "experiments.eventsAsToolCalls", "experiments.threadMinimapRestReveal", "experiments.foldSummaryCounts", "experiments.compactionThresholdInsight", "experiments.coldReturnInsight"
             ]},
             {"group": "settings.group.appearanceTuning"}
           ]

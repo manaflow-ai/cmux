@@ -1,0 +1,4 @@
+{
+  "agent": "settable",
+  "why": "This experiment only adds a local note under turns; it sends and changes nothing."
+}
