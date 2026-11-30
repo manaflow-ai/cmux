@@ -1356,10 +1356,9 @@ extension LiveCoordinator {
             // failures belong in diagnostics, never in the normal status line.
             if let skew = session.peerWindowLine {
                 status[target.macID] = line.map { "\($0) · \(skew)" } ?? skew
-            } else if session.outdated {
-                status[target.macID] = line.map { "\($0) · Update cmux on this Mac" } ?? "Update cmux on this Mac"
             } else if let line {
-                status[target.macID] = line
+                // With the setting off this is the line from before MacPeerWindow, unchanged.
+                status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
             }
         }
         return status
