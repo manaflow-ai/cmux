@@ -247,9 +247,9 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_download_artifact_stall.py
 
-      - name: Validate the real Cloud journey takes its own Claude login first
+      - name: Validate the production Cloud journey calls no real model and reads no model secret
         if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_cloud_journey_prod_own_login.py
+        run: python3 tests/test_cloud_journey_prod_no_model_secrets.py
 
       - name: Validate the production Cloud journey keeps its environment and signs in by OIDC
         if: ${{ matrix.group == 'ci' }}
