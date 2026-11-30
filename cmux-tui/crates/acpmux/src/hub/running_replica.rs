@@ -452,7 +452,7 @@ mod tests {
             dir: "mux".into(),
             kind: kind.into(),
             msg: json!({"turnId": "t", "promptId": "p", "text": "preserved"}),
-            host_seq: None,
+            ..Default::default()
         }
     }
 
