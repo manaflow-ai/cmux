@@ -1503,8 +1503,10 @@ impl Hub {
         if lifted {
             child.person_turn(false).await;
         }
-        // Exhausted account: move onto the fallback profile (subrouter pool for
-        // Claude), resume, retry once. Unstartable fallback: `(profile, why)`.
+        // The account behind this harness is exhausted: move the session
+        // onto its fallback profile (the subrouter pool for Claude), which
+        // resumes the same agent session, and run the prompt once more.
+        // A fallback that cannot start now takes no turn: `(profile, why)`.
         let mut unstartable = None;
         if let Err(e) = &result {
             // A pool launcher dying on the prompt (proxy down) fails over too.

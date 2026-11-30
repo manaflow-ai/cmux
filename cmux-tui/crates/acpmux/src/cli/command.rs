@@ -131,8 +131,9 @@ pub struct MoveSessionsArgs {
     /// dead; MACHINE/CHAT or --from. The old chat is left.
     #[arg(long, conflicts_with_all = ["all_idle", "interrupt", "after_turn", "carry_changes", "leave_dirty"])]
     pub from_snapshot: bool,
-    /// Land on HARNESS there if it runs the same agent (`claude-sr2` onto `claude`); else
-    /// refused.
+    /// Land the chats on the machine's harness HARNESS instead of the one named like theirs
+    /// here: one that runs the same agent (a `claude-sr2` chat onto a machine that has only
+    /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
     /// Lend env NAME as the chat's secret.

@@ -1,36 +1,76 @@
-//! A turn cut off by a connection or capacity error goes on by itself (cmuxterm-hq#2503;
-//! 2026-10-18: a relay host dark 24 min stalled every Codex turn on "stream disconnected";
+//! A turn a connection error cut off goes on by itself (cmuxterm-hq#2503). On 2026-10-18 one
+//! relay host went dark for 24 minutes and every Codex turn streaming through it failed with
+//! "stream disconnected"; each chat then sat idle until a person typed "continue". A turn the
+//! provider or the SR2 gateway had no capacity for goes on the same way (subsession-card,
 //! 2026-10-26: five helpers died on "API Error: 503 no non-exhausted claude accounts").
-//! After a wait, a transient failure ([`super::turn_errors::resume_cause`]: `capacity`,
-//! `transport`, `agent_exited`) gets an ordinary prompt: the turn was cut, check what finished.
 //!
-//! - `autoResumeDelaysMs`: one wait per attempt ([`configured_attempts`]), restart chains too
-//!   (`restart_resume.rs`); [`DEFAULT_DELAYS_MS`] is four over ~26 min, `[]` off; at most
-//!   [`MAX_CONFIGURED_ATTEMPTS`] of 1 s to 1 h; a bad entry warns, defaults apply. Unset,
-//!   Settings decide (`agents.autoRetry.*`, [`settings`]), read each retry.
-//! - Attempt `n` of `P` is id `P~resume-n`: once, across restarts; failing again schedules `n + 1`.
-//! - Skipped if anything else ran or waits (rechecked under the turn lock), on Stop or close, or
-//!   while the chat moves; a turn running at Stop/close gets none. Turn end and Stop share a lock,
-//!   so Stop before scheduling or before the turn starts counts. Waits stagger per chat.
-//! - `user_message` `_meta.provenance = {kind: "auto_resume", promptId, attempt, turnId}`.
-//! - Row `retry` = `{attempt, of, reason, nextAt, promptId, turnId}` ([`Hub::retry_row`]) while
-//!   one waits, else null; `auto_resume_scheduled` has `of`, `reason`, `nextAt`,
-//!   `auto_resume_exhausted` `reason`. A mark gone (Stop, close, taken chat) ends the timer and
-//!   records the skip; refused before its turn: `auto_resume_skipped` `refused` + `error`.
-//! - Until a retry is set or ruled out, and while it runs, the row says `retryDeciding` and
-//!   `_acpmux/wait` holds its answer; no retry records `auto_resume_settled` `{turnId, why}`.
-//! - Capacity skips the fallback profile (a 529 hits any account); after `capacityFallbackAfter`
-//!   failures (default 0: never) attempts use a smaller same-harness model until one ends well
-//!   ([`capacity_failover`]).
-//! - A completed continuation resumes only what the cut turns held (`pause_queue`).
-//! - Usage limits, sign-in: fallback profile (`turns.rs`). A restart mid-turn settles
-//!   `outcome_unknown` (`mod.rs`), its continuation queued first (`restart_resume.rs`).
-//! - A pending wait restores at its deadline (`restore.rs`); `_acpmux/retry` retries on demand,
-//!   taking over a wait ([`retry_turn`]); a revoked OAuth first send resends once after 2 s
-//!   ([`first_send`]); a `context` overflow compacts first, once ([`compact_first`]).
-//! - An agent on a dead daemon's egress proxy (`vault/egress.rs`) restarts before the attempt
-//!   (2026-11-21: 20 chats hit `ECONNREFUSED` in one stale process; 2026-11-22: ~30 Freestyle
-//!   chats hit `UNABLE_TO_VERIFY_LEAF_SIGNATURE` until TLS errors counted as `transport`).
+//! When a turn fails with a transient error ([`super::turn_errors::resume_cause`]: `capacity`,
+//! `transport` or `agent_exited`), the hub waits, then sends
+//! the same chat one prompt that tells the agent its last turn was cut off and to check what
+//! finished before it goes on. The prompt runs through the ordinary prompt path, so the agent is
+//! started or resumed as for any prompt (Claude `--resume`, Codex `thread/resume`, else the
+//! restored transcript) and the turn's rules (`control`, trust gate) are checked again.
+//!
+//! - `autoResumeDelaysMs` in the config is the whole loop: one entry per attempt, each the wait
+//!   before it, so its length says how many attempts run ([`configured_attempts`]) on every path
+//!   that continues a cut turn, a chain of daemon restarts included (`restart_resume.rs`). The
+//!   default [`DEFAULT_DELAYS_MS`] is four attempts spanning about 26 minutes; `[]` turns it off.
+//!   At most [`MAX_CONFIGURED_ATTEMPTS`] entries, each between 1 s and 1 h; an entry that is not
+//!   a whole number of milliseconds of 0 or more is refused with a warning and the default
+//!   waits apply.
+//! - Without `autoResumeDelaysMs`, the person's Settings set the loop (`agents.autoRetry.*`:
+//!   on or off, the seconds before each attempt, how many attempts; [`settings`]), read at each
+//!   retry; their defaults are the default waits.
+//! - Attempt `n` of the prompt `P` has the prompt id `P~resume-n`, so it runs once, across
+//!   restarts too, and a continuation that fails the same way schedules attempt `n + 1`.
+//! - It is skipped when anything else ran or waits in the chat meanwhile (a person's prompt,
+//!   checked again under the turn lock), when the person pressed Stop or closed the chat, or
+//!   when the chat is moving. A turn running when Stop or close came gets none, however it
+//!   ends: an agent stopped mid-stream may still answer with a connection error. The turn's
+//!   end and Stop's check share one lock, so a Stop after the turn ended but before its
+//!   continuation is scheduled counts too, and so does one after the continuation fired but
+//!   before its turn started. Each chat staggers its waits a little, so chats an
+//!   outage cut off together do not all come back at the same moment.
+//! - Its `user_message` carries `_meta.provenance = {kind: "auto_resume", promptId, attempt,
+//!   turnId}` so a client can show it as acpmux's, not the person's.
+//! - While a continuation waits, the session row's `retry` says so (`{attempt, of, reason,
+//!   nextAt, promptId, turnId}`, [`Hub::retry_row`]); it is null once the attempt fires, is
+//!   skipped or is used up, and from Stop or close on. `auto_resume_scheduled` carries the same
+//!   `of`, `reason` and `nextAt`; `auto_resume_exhausted` its `reason`. The wait's timer ends
+//!   when its delay does, or at once when its mark goes (Stop, close, a turn that took the chat):
+//!   it then records the skip. An attempt refused before its turn starts (its folder gone, a
+//!   dispatch check) records `auto_resume_skipped` `refused` with the `error`.
+//! - From the end of a turn that failed on such an error until its retry's wait is set (or it
+//!   is settled that none comes), and while that retry starts and runs, the row says
+//!   `retryDeciding` ([`Hub::retry_row`]): `_acpmux/wait` answers for that turn only once it
+//!   is settled, so the row it answers with names the retry that waits, if one does. A
+//!   decision for no retry records `auto_resume_settled` `{turnId, why}`, so a peer that keeps
+//!   the row hears it too.
+//! - A capacity error does not hop to the fallback profile: the SR2 pool reports it, and a 529
+//!   is the provider's whatever account asks, so the session waits where it is. After
+//!   `capacityFallbackAfter` capacity failures of one prompt (default 0: never), its attempts run on a
+//!   smaller model of the same harness until a turn there ends well ([`capacity_failover`]).
+//! - A continuation that completes resumes the prompts the cut turn held (`pause_queue`), and
+//!   only those: they waited only because of the connection. A failed attempt holds nothing
+//!   new (the cut turn already holds them), so attempt `n` follows the attempts before it back
+//!   to the turn the connection first cut, and resumes what each of those held.
+//! - Usage limits and sign-in failures are not transport errors: the fallback profile handles
+//!   those (`turns.rs`). A daemon restart mid-turn settles the turn `outcome_unknown` (`mod.rs`)
+//!   and queues its continuation first in the chat's queue (`restart_resume.rs`).
+//! - A wait in progress is restored from its scheduled record at the original deadline
+//!   (`restore.rs`); its stable prompt id still admits that attempt only once.
+//! - `_acpmux/retry` retries a failed turn on demand, taking over a continuation that waits
+//!   ([`retry_turn`]).
+//! - A chat's first send that a revoked OAuth token failed is sent again once, 2 s later, through
+//!   the same mark ([`first_send`]).
+//! - A turn that failed because the chat outgrew its model's context window (`context`) is
+//!   compacted first, at once and once, where its harness can compact ([`compact_first`]).
+//! - An agent started on an earlier daemon's vault egress proxy (its `HTTPS_PROXY` port closed,
+//!   its CA gone: `vault/egress.rs`) is restarted before the attempt, between turns, so the
+//!   attempt runs in a process that can reach the model (2026-11-21: 20 chats on one machine
+//!   spent every attempt on `ECONNREFUSED` in the same stale process; 2026-11-22: ~30 Freestyle
+//!   chats failed on `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, the new proxy's CA, and were not
+//!   continued until TLS-verification errors counted as `transport`).
 
 use cmux_json::JsonSet as _;
 
@@ -127,12 +167,18 @@ pub(in crate::hub) fn configured_attempts(delays: Option<&Vec<u64>>) -> usize {
 /// continuation never runs out of attempts: past the configured waits it waits this long.
 pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 
-/// Capacity (529, SR2's 503) and rate limits (429) end by themselves: wait them out (Leo,
-/// 2026-11-24: "didn't we build auto retries for this? why do they fail instead of waiting it
-/// out?"; 2026-11-23: 18 lanes sat failed 18 h, before #53115). Rate limits wait in
-/// `rate_hold.rs`, capacity in [`capacity_wait`]; `ECONNREFUSED`
-/// ([`super::turn_errors::is_refused_connection`]) like capacity. Other transport errors keep
-/// their attempts; `[]` stays off.
+/// Whether a continuation for `reason` never runs out of attempts: a capacity outage (the
+/// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts ... next account frees up in
+/// Nm") and an account's rate limit (HTTP 429) both end by themselves, so the chat waits them out
+/// (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail instead of waiting
+/// it out?"). On 2026-11-23 18 lanes on one machine sat failed for 18 h: the 503s ran out of
+/// their four attempts (before #53115), and the 429s ran out at their fifth strike, one short of
+/// parking. A rate limit's waits are its chat's backoff (`rate_hold.rs`), whose park now
+/// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
+/// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
+/// is a transport error waited out the same way, with capacity's capped waits: its outage ends
+/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
+/// transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
@@ -157,9 +203,11 @@ pub(super) fn capacity_wait(index: usize, delays: &[u64], session_id: &str) -> u
     staggered(wait, &format!("{session_id}#{index}"))
 }
 
-/// A capacity error's `retry after Ss`, jittered per chat and attempt up to a fifth later:
-/// SR2 tells all turned-away chats the same time (2026-11-24: `delayMs: 203000` for
-/// `retry after 203s`). Other reasons: unchanged.
+/// The deadline a capacity error's own `retry after Ss` names, jittered per chat and attempt:
+/// up to a fifth later, never earlier. Every chat the SR2 pool turned away at once is told the
+/// same `retry after`, so without the jitter they all came back at the moment the next account
+/// freed and emptied it again (2026-11-24: one lane's continuations were scheduled at exactly
+/// `delayMs: 203000` for `retry after 203s`). Any other reason's deadline is kept as it is.
 pub(super) fn jittered_reset(
     reason: RetryReason,
     reset: Option<u64>,

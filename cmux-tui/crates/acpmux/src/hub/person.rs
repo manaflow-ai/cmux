@@ -942,8 +942,9 @@ impl Hub {
                 else {
                     return Ok(());
                 };
-                // A Claude Code launcher (`claude-sr2`) asks in `default`/`plan`; a
-                // self-named one does not.
+                // The family whose modes the configured harness offers: a launcher profile of
+                // Claude Code (`claude-sr2`) asks in Claude's `default` and `plan` too; an agent
+                // that only names itself Claude Code does not (`Hub::trusted_mode_family`).
                 let family = self.trusted_mode_family(&s.meta());
                 // Codex checks tiers; a speed change selects no permission mode.
                 if starts_modes

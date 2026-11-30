@@ -682,8 +682,12 @@ impl Hub {
         self.summary_with_tools(session, false, None)
     }
 
-    /// Whether `fork_through.rs`/`fork.rs` fork at any turn: profile kind has `config::turn_cut`
-    /// (not family name). None mid config write, so Fork and Edit don't vanish.
+    /// Whether `fork_through.rs` and `fork.rs` fork this chat through any completed turn: its
+    /// profile cuts a conversation at a turn (`config::turn_cut`), by kind, not by family name (a
+    /// Claude Code profile named `claude-sr2` with that family is Claude Code too). None (unknown)
+    /// while the configuration is being written: a config write emits session events under its
+    /// lock, and a summary built then must not say false, which would take Fork and Edit off a
+    /// Claude or Codex chat.
     pub(crate) fn forks_any_turn(&self, m: &crate::store::SessionMeta) -> Option<bool> {
         let cfg = self.config.try_read().ok()?;
         Some(cfg.profile(&m.harness).and_then(|p| crate::config::turn_cut(&m.harness, p)).is_some())

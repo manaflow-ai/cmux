@@ -2206,7 +2206,8 @@ impl Hub {
         }
         let saved_meta = saved.then(|| meta.clone());
         let mut meta = meta;
-        // Hosted agents keep saved status until adopted (claude-sr2, 2026-10-26).
+        // An agent whose host still runs keeps its saved status until adoption reaches it:
+        // it works on meanwhile, never shown idle (claude-sr2, 2026-10-26).
         let kept = deferred
             && hosted
             && matches!(
@@ -2663,11 +2664,16 @@ impl Hub {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len() + self.evicted.len()
     }
 
-    /// `key` here: id, name, unique prefix. Else, if no peer lists it (`Hub::remote_strict_matches`),
-    /// a bare key matching a sub-session's last segment (`mac-ci-3` for `claude-sr2/mac-ci-3`,
-    /// `session_name::ends_with_segments`). Peer-only short names go to `Hub::resolve_remote`;
-    /// shared ones refused; miss: `no session matches`. A `/` key never
-    /// short-matches: `HOST/NAME` is a host's (`own_host.rs`).
+    /// This daemon's own session `key` names: its id, its whole name, then a unique prefix of
+    /// either. Only when none of those finds a session here and no peer lists one `key` names
+    /// (by id, id prefix, whole name or `PEER/NAME`, `Hub::remote_strict_matches`), a bare key
+    /// (no `/`) that is a sub-session's last name segment (`mac-ci-3` for `claude-sr2/mac-ci-3`,
+    /// `session_name::ends_with_segments`) names it: so no key that found a session before
+    /// short names, or was refused, finds another now. A short name only a peer's session has
+    /// is the peer route's (`Hub::resolve_remote`); one several sessions share, here or on
+    /// peers, is refused with their names. A miss is the plain `no session matches`
+    /// (`Hub::unknown_session` adds the close names where a caller is told). A key with a `/`
+    /// never matches by short name here: `HOST/NAME` stays a host's (`own_host.rs`).
     pub(super) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);

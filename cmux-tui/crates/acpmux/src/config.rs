@@ -977,8 +977,9 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
 }
 
-/// Store adopt reads (`adopt::find`): the family if a store one, else `claude` for any Claude Code
-/// profile (one store layout).
+/// The harness store a profile's conversations live in, which adopt reads (`adopt::find`):
+/// its family when that names one, else `claude` for any Claude Code profile (`claude-sr2`,
+/// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);
     if !matches!(family.as_str(), "claude" | "codex" | "opencode")
@@ -1208,8 +1209,9 @@ pub struct SessionResourceConfig {
     /// Beats `ACPMUX_SESSIONS_TASKS_MAX`; else `threads-max`/4, 16384..262144.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sessions_tasks_max: Option<u64>,
-    /// Lane cap sizing memory ceilings (RAM / lanes x 2, `session_budget.rs`).
-    /// Unset/0: `ACPMUX_HOST_LANES`, fleet-registry `lanes.max_lanes`, else half RAM.
+    /// `lanes`: the host's lane cap each session's default memory ceiling is sized from
+    /// (RAM / lanes x 2, `session_budget.rs`). Unset: `ACPMUX_HOST_LANES`, else this host's
+    /// fleet-registry.json `lanes.max_lanes`, else none (half the RAM). 0 is unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lanes: Option<u64>,
     /// Per-session disk MiB (`hub/session_budget_watch.rs`); 0 off. Unset:
@@ -1235,9 +1237,10 @@ impl SessionResourceConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemotePipeConfig {
-    /// Lets circuits reach loopback sshd :22, ssh via ProxyCommand
-    /// (leo-workspace `tools/carrier-pipe`), no inbound port. Off by default;
-    /// sshd still auths, joined machines need "control" consent.
+    /// `remotePipe.ssh`: a circuit may also reach this machine's sshd on loopback port 22, so
+    /// ssh rides the carrier as a ProxyCommand (leo-workspace `tools/carrier-pipe`) with no
+    /// inbound port. `remoteDaemon` keeps its own port. Off by default; sshd still checks every
+    /// login, and a joined machine still needs its "control" consent. Set with
     /// `acpmux config --set remote_pipe.ssh=true`.
     #[serde(default)]
     pub ssh: bool,
@@ -1446,7 +1449,8 @@ pub struct PersonHoldConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PageRuleConfig {
-    /// Chat names (`NAME` or `HOST/NAME`, as fleet-registry `coordinators`).
+    /// The chats, by name (`NAME`, or `HOST/NAME` as fleet-registry.json `coordinators` writes
+    /// them), that only a page wakes.
     #[serde(default)]
     pub sessions: Vec<String>,
 }

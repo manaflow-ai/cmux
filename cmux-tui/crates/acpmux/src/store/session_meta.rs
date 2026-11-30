@@ -350,8 +350,10 @@ pub struct SessionMeta {
     /// per-workspace mode (`agent_displays.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
-    /// Adopted chat's own store (cx-vx54), acpmux-found, never requested; spawns use it
-    /// (``SessionMeta::apply_chat_store``).
+    /// The harness store of an adopted chat that no profile's store holds
+    /// (a subrouter account home, a root the person added; cx-vx54). acpmux
+    /// found it in its own chat index, never in a request; every spawn runs
+    /// the harness on it (``SessionMeta::apply_chat_store``).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_store: Option<PathBuf>,
     /// Original cwd of an adopted chat run remapped (`hub/adoption.rs` `remapped_cwd`).
@@ -695,12 +697,21 @@ impl SessionMeta {
         crate::session_handle::display(self.handle.as_deref(), &self.id)
     }
 
-    /// Whether input excludes the prompt cache, as Anthropic's usage does (a daemon with config
-    /// asks the profile first, `Hub::input_excludes_cache`): Claude Code over claude-stdio
-    /// (`claude_profile` or a Claude `agent_session_family`, `cmux` router too), or the Claude
-    /// ACP adapter (`@agentclientprotocol/claude-agent-acp`, ex-`claude-code-acp`). Codex, Gemini
-    /// include cache reads. Unstarted: by name (`claude…`, `claude-sr2`, `cmux` profile); plain
-    /// family `claude` isn't (opencode files under it).
+    /// Whether its harness counts a turn's input apart from the prompt cache, as Anthropic's
+    /// usage does, told from what this record knows of how the chat ran (a daemon that has its
+    /// config asks the profile's kind first, `Hub::input_excludes_cache`):
+    /// - Claude Code over its stream (claude-stdio, whatever its profile is named: the `cmux`
+    ///   model router's too), which starts a Claude conversation (`claude_profile`, a Claude
+    ///   `agent_session_family`);
+    /// - the Claude ACP adapter (`@agentclientprotocol/claude-agent-acp`, formerly
+    ///   `claude-code-acp`), which sums `usage.input_tokens` into its ACP `inputTokens`, the
+    ///   cache's reads and writes apart, `totalTokens` all four.
+    ///
+    /// Another ACP harness's input (Codex's, Gemini's) counts the cache's reads in it. A record
+    /// that never started its agent says nothing of either, and is read by its names: a harness
+    /// named `claude…`, a Claude leaf family (`claude-sr2`), or the `cmux` router's profile
+    /// (family `claude`). Plain family `claude` alone is not one, as opencode on a Claude model
+    /// is filed under it with its own usage.
     pub fn input_excludes_cache(&self) -> bool {
         if self.claude_profile.is_some()
             || self.agent_session_family.as_deref().is_some_and(|f| f.starts_with("claude"))
