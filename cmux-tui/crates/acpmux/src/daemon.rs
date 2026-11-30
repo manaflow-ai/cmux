@@ -72,7 +72,7 @@ mod managed_unit;
 mod launchd_standby;
 // A take-over start yields to a successor of its own build (`daemon/take_over_yield.rs`).
 mod take_over_yield;
-use managed_unit::managed_unit_connect_with;
+use managed_unit::{managed_unit_connect_with, managed_unit_restart_wait};
 mod take_over;
 use take_over::{acquire_daemon_lock, managed_by_acpmux_unit};
 mod token_rotation;
