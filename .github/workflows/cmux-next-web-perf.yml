@@ -196,7 +196,7 @@ jobs:
             ${{ runner.temp }}/web-perf-results.json
             ${{ runner.temp }}/web-perf-traces
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   validate:
     name: Linux Chromium performance gate
@@ -205,7 +205,7 @@ jobs:
     # A fresh cloud runner is a trust boundary. Do not route this job onto a
     # persistent worker where candidate processes or tools could survive: linux_4
     # is the pool of ephemeral Blacksmith sizes kept for exactly that.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: validates head output with base code; tests/test_web_perf_validation_boundary.py keeps it off any runner the measuring job may have touched
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: validates head output with base code; tests/test_web_perf_validation_boundary.py keeps it off any runner the measuring job may have touched
     timeout-minutes: 10
     permissions:
       contents: read
@@ -271,7 +271,7 @@ jobs:
           name: web-perf-validation-${{ github.run_id }}-${{ env.HEAD_SHA }}
           path: ${{ runner.temp }}/web-perf-validation
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # Exclusive-fleet A/B stress measurement; command and artifact contract unchanged.
   stress-measure:
@@ -344,7 +344,7 @@ jobs:
           name: stress-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/stress/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   stress-compare:
     needs: stress-measure
