@@ -525,6 +525,11 @@ impl Timing {
                 "finishMs",
                 "finishSteps",
                 "listedMs",
+                "guardMs",
+                "folderMs",
+                "envMs",
+                "receiveMs",
+                "targetMs",
                 "via",
             ] {
                 if let Some(value) = target.get(key) {
