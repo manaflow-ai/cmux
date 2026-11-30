@@ -39,7 +39,7 @@ nonisolated extension SidebarLayout {
         listed.nodes = section.nodes.filter {
             if case let .group(g) = $0 { g.id == group.id || g.parent == group.id } else { false }
         }
-        let label = SidebarRowIndex.machineLabel(section, options: o)
+        let label = SidebarLayout.machineLabel(section, options: o)
         guard let reply = SidebarLayoutWire.call("sidebar_layout_fold", rule: "fold", [
             "layout": SidebarLayoutWire.layout(self, rows: block),
             "group": SidebarLayoutWire.group(group, machine: label, metrics: m, options: o),

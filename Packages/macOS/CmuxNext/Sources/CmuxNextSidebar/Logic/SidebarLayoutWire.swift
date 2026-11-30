@@ -24,7 +24,7 @@ nonisolated enum SidebarLayoutWire {
         case let .machine(machine): .object(["machine": .object(["id": .string(machine.id.rawValue), "kind": .string(machine.kind.rawValue)])])
         case let .custom(custom): .object(["custom": .string(custom.id)])
         }
-        let label = SidebarRowIndex.machineLabel(s, options: o)
+        let label = SidebarLayout.machineLabel(s, options: o)
         return .object([
             "kind": kind, "isCollapsed": .bool(s.isCollapsed), "isHostGroup": .bool(s.isHostGroup),
             "drawsAsGroup": .bool(s.drawsAsGroup),
@@ -250,7 +250,7 @@ nonisolated enum SidebarLayoutWire {
         guard case let .object(r) = value, let key = r["key"].flatMap(readKey), let section = r["section"].flatMap(readSectionID) else { return nil }
         var row = SidebarRow(
             key: key, y: CGFloat(r["y"]?.double ?? 0), height: CGFloat(r["height"]?.double ?? 0), section: section,
-            group: r["group"]?.string.map(GroupID.init(rawValue:)), siblingIndex: r["siblingIndex"]?.int ?? 0,
+            group: r["group"]?.string.map(GroupID.init), siblingIndex: r["siblingIndex"]?.int ?? 0,
             parentIndex: r["parentIndex"]?.int, isLastInGroup: r["isLastInGroup"]?.bool ?? false,
             isCollapsed: r["isCollapsed"]?.bool ?? false, childCount: r["childCount"]?.int ?? 0,
             groupColor: r["groupColor"]?.string.flatMap(GroupColor.init(rawValue:))
@@ -264,7 +264,7 @@ nonisolated enum SidebarLayoutWire {
     static func readSectionID(_ value: SidebarJSON) -> SectionID? {
         if value.string == "pinned" { return .pinned }
         guard case let .object(o) = value else { return nil }
-        if let id = o["machine"]?.string { return .machine(MachineID(rawValue: id)) }
+        if let id = o["machine"]?.string { return .machine(MachineID(id)) }
         if let id = o["custom"]?.string { return .custom(id) }
         return nil
     }
@@ -279,7 +279,7 @@ nonisolated enum SidebarLayoutWire {
         case "projects": kind = .projects
         default: return nil
         }
-        return SidebarDoneFoldID(section: section, group: o["group"]?.string.map(GroupID.init(rawValue:)), kind: kind,
+        return SidebarDoneFoldID(section: section, group: o["group"]?.string.map(GroupID.init), kind: kind,
                                  folder: o["folder"]?.string)
     }
 
@@ -288,10 +288,10 @@ nonisolated enum SidebarLayoutWire {
         let (tag, body) = (entry.key, entry.value)
         switch tag {
         case "section": return readSectionID(body).map(SidebarRowKey.section)
-        case "group": return body.string.map { .group(GroupID(rawValue: $0)) }
-        case "workspace": return body.string.map { .workspace(WorkspaceID(rawValue: $0)) }
+        case "group": return body.string.map { .group(GroupID($0)) }
+        case "workspace": return body.string.map { .workspace(WorkspaceID($0)) }
         case "empty_section": return readSectionID(body).map(SidebarRowKey.emptySection)
-        case "empty_group": return body.string.map { .emptyGroup(GroupID(rawValue: $0)) }
+        case "empty_group": return body.string.map { .emptyGroup(GroupID($0)) }
         case "folder":
             guard case let .array(pair) = body, pair.count == 2, let id = readSectionID(pair[0]), let folder = pair[1].string else { return nil }
             return .folder(id, folder)

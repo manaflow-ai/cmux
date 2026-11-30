@@ -22,7 +22,7 @@ nonisolated extension SidebarLayout {
                               pending: Set<Int> = []) -> Bool {
         let section = insertion.section
         let m = base.resolved(for: o)
-        let label = SidebarRowIndex.machineLabel(section, options: o)
+        let label = SidebarLayout.machineLabel(section, options: o)
         var fields: [String: SidebarJSON] = [
             "section": SidebarLayoutWire.section(section, metrics: m, options: o), "node": .number(Double(insertion.node)),
         ]
@@ -41,7 +41,7 @@ nonisolated extension SidebarLayout {
     /// is not its node's own row at the top level of the section in node order.
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
         let m = base.resolved(for: o)
-        let label = SidebarRowIndex.machineLabel(removal.section, options: o)
+        let label = SidebarLayout.machineLabel(removal.section, options: o)
         return splice(rule: "remove_loose", in: removal.section.id, [
             "removal": .object([
                 "section": SidebarLayoutWire.section(removal.section, metrics: m, options: o), "node": .number(Double(removal.node)),
