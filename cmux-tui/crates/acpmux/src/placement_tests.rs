@@ -216,8 +216,12 @@ fn ties_go_to_the_registry_rank_then_fewer_live_agents() {
     reg["machines"]["light"]["lanes"]["rank"] = json!(0);
     let v = place(&[c("big", same(0)), c("light", same(0))], Some(&reg), Work::Agent);
     assert_eq!(v["pick"], "light", "rank breaks a tie: {v:#}");
+    // Agent lanes pack (RFD 0220 B7): with the same cap, the fuller host under 85% of it first.
     let v = place(&[c("big", same(2)), c("small", same(1))], Some(&reg), Work::Agent);
-    assert_eq!(v["pick"], "small", "fewer live agents break a tie: {v:#}");
+    assert_eq!(v["pick"], "big", "lanes pack: {v:#}");
+    // Fewer live agents still break a tie for a build, which spreads.
+    let v = place(&[c("big", same(2)), c("small", same(1))], Some(&reg), Work::Build);
+    assert_eq!(v["pick"], "small", "builds spread: {v:#}");
 }
 
 #[test]
@@ -568,19 +572,21 @@ fn a_full_freestyle_vm_loses_to_a_gcp_vm_with_room() {
 }
 
 #[test]
-fn no_or_a_malformed_placement_preference_keeps_the_most_room_first() {
+fn no_or_a_malformed_placement_preference_weighs_no_tier() {
+    // With no tier, agent lanes pack (RFD 0220 B7): fs-vm (3 of 8, 4 after this lane, under 85%)
+    // before the empty gcp-vm, so an awake host fills before another stays awake.
     let cands =
         [c("fs-vm", health(12.0, 8, 4.0, 200.0, 3)), c("gcp-vm", health(60.0, 32, 0.0, 400.0, 0))];
     let mut reg = tiered();
     reg.as_object_mut().unwrap().remove("lane_place");
     let v = place(&cands, Some(&reg), Work::Agent);
-    assert_eq!((&v["pick"], &v["tier"]), (&json!("gcp-vm"), &Value::Null), "{v:#}");
+    assert_eq!((&v["pick"], &v["tier"]), (&json!("fs-vm"), &Value::Null), "{v:#}");
     for bad in
         [json!("freestyle"), json!(["freestyle", "freestyle"]), json!(["nowhere"]), json!([1])]
     {
         reg["lane_place"] = json!({"placement_preference": bad});
         let v = place(&cands, Some(&reg), Work::Agent);
-        assert_eq!((&v["pick"], &v["tier"]), (&json!("gcp-vm"), &Value::Null), "{bad}: {v:#}");
+        assert_eq!((&v["pick"], &v["tier"]), (&json!("fs-vm"), &Value::Null), "{bad}: {v:#}");
     }
 }
 
@@ -1067,6 +1073,9 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     assert_eq!(v["pick"], "sized");
     // 12 GB free holds an agent lane's peak, not a build's.
     let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
-    assert_eq!(host(&place(&[mid.clone()], Some(&reg), Work::Agent), "roomy")["ok"], true);
+    assert_eq!(
+        host(&place(std::slice::from_ref(&mid), Some(&reg), Work::Agent), "roomy")["ok"],
+        true
+    );
     assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }
