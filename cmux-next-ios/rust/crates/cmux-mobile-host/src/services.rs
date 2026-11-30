@@ -67,6 +67,21 @@ impl Peer {
     }
 }
 
+/// Parse the phone API contract (`phone-api.json`, ~580 KB) on its own thread.
+/// The daemon policy checks every request's fields against it, so the first
+/// request after a start would otherwise parse it inline: a phone's first
+/// keystroke waited 69 ms (debug, idle) to 169 ms (a loaded CI runner) on it.
+/// hostd calls this at start; a request that arrives first waits only for the
+/// parse already under way.
+pub fn warm_contract() -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("contract-warm".into())
+        .spawn(|| {
+            cmux_mobile_api::contract();
+        })
+        .ok()
+}
+
 /// Serve one incoming channel to completion. With pairing on, only `auth`
 /// is served until the link's phone proved keys the Mac approved; a channel
 /// opened after `auth` waits for it.
@@ -2252,6 +2267,7 @@ fn side_requirements(line: &[u8]) -> Option<(bool, bool, bool)> {
         Some(Ownership::PinnedWorkspaceTile { .. }) => Some((false, false, true)),
         Some(Ownership::OwnGroup { .. }) => Some((true, true, false)),
         Some(Ownership::PlaceWorkspace { group, .. }) => Some((true, group.is_some(), false)),
+        Some(Ownership::DocumentWorkspaceItem { .. }) => Some((true, false, false)),
         None => serde_json::from_slice::<Value>(line)
             .ok()
             .filter(|v| {
@@ -2282,6 +2298,9 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
             registry_id(tree).is_some_and(|registry| {
                 cache.personal().as_ref().is_some_and(|personal| owns_group(personal, registry, group))
             })
+        }),
+        Ownership::DocumentWorkspaceItem { session, workspace } => tree.as_ref().is_some_and(|tree| {
+            registry_id(tree) == Some(session.as_str()) && lists_workspace(tree, workspace)
         }),
         Ownership::PlaceWorkspace { workspace, group } => tree.as_ref().is_some_and(|tree| {
             lists_workspace(tree, workspace)

@@ -234,7 +234,7 @@ PY
 t=sys.stdin.read()
 try:
     rows=json.loads(t).get("tabs", [])
-    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points")} for r in rows], separators=(",", ":"))[:900])
+    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points","window_visible","window_occluded","window_on_active_space","window_miniaturized","window_alpha","window_level","app_active","metal_layers")} for r in rows], separators=(",", ":"))[:1500])
 except Exception:
     print("SSR diag tabs unreadable: " + t[:300].replace(chr(10), " "))'
 }
