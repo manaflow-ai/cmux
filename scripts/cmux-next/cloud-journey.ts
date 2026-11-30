@@ -161,6 +161,18 @@ export const MACHINE_REQUEST_STEP = "break glass: machine request";
 /** The break-glass keep-warm step: `cmux machine keep-warm` holds off the idle pause for an hour (billed, its $/h said), then 0 ends it. */
 export const KEEP_WARM_STEP = "break glass: keep warm";
 
+/**
+ * True when a guest's `cmux machine VERB` answer says the image's cmux has no such verb, so its step skips. A cmux
+ * from before the verb answers `usage.invalid` "unknown or incomplete machine action" (run 46357175759: image
+ * 5231729c from before #68546 added `machine keep-warm`); older ones print usage or "unknown/unrecognized
+ * subcommand". An answer with an outcome is never "not on this image".
+ */
+export function verbNotOnImage(verb: string, out: string, outcomes: readonly string[]): boolean {
+  if (outcomes.length > 0) return false;
+  const usage = new RegExp(`usage: cmux(-tui)? machine ${verb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
+  return usage.test(out) || /unknown (command|subcommand)|unrecognized subcommand|unknown or incomplete machine action/i.test(out);
+}
+
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
   const read = `${size?.cpu ?? "?"}/${size?.memory_mb ?? "?"}/${size?.disk_mb ?? "?"}`;
@@ -4686,6 +4698,17 @@ export function journeyReadFileCommand(cwd: string, nonce: string): string {
 }
 
 /**
+ * journeyReadFileCommand in the chat's own folder, read in the same guest shell: `acp session info` names the cwd
+ * (a bare path or `cwd<TAB>path`), and the file is written there. `prelude` sets $c to the guest's cmux-tui (GUEST).
+ */
+export function journeyChatFileCommand(prelude: string, session: string, nonce: string): string {
+  return `${prelude}i=$("$c" acp session info ${shq(session)} --fields cwd 2>&1); ` +
+    `d=$(printf '%s\\n' "$i" | sed -n 's/^\\(cwd\t\\)\\{0,1\\}\\(\\/[^[:space:]]*\\)$/\\2/p' | head -n1); ` +
+    `if [ -z "$d" ]; then printf 'no cwd: %s\\n' "$i" | tail -c 200; exit 3; fi; ` +
+    `f="$d/.journey-"${shq(nonce)}".txt"; printf '%s-tool\\n' ${shq(nonce)} > "$f" && echo "@@file $f"`;
+}
+
+/**
  * The journey's own test-login installer, next to this script. The app copies no login to a Cloud machine (its agents
  * reach models through the Cloud service's model route), so these programs are the journey's, not the app's.
  */
@@ -8000,7 +8023,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine request|unknown (command|subcommand)|unrecognized subcommand/i.test(out) && outcomes.length === 0)
+        if (verbNotOnImage("request", out, outcomes))
           J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "fits" && outcomes[1] === "unavailable")
           J.record({ step: MACHINE_REQUEST_STEP, status: "pass", ms: Date.now() - askAt, detail: `fits, gpu unavailable` });
@@ -8022,7 +8045,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+        if (verbNotOnImage("keep-warm", out, outcomes))
           J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "kept" && outcomes[1] === "ended")
           J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
@@ -8596,12 +8619,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             J.skip("stub file in the chat's folder", "Codex has no file-read tool; its stub turn is text only (journeyTextTurnScript)");
           } else if (modelStub || gatewayStub) {
             sendText = await J.step("stub file in the chat's folder", async () => {
-              const info = await exec(`${GUEST}"$c" acp session info ${shq(session)} --fields cwd 2>&1`, 45_000);
-              const cwd = /^(?:cwd\t)?(\/\S*)$/m.exec(info.stdout)?.[1] ?? "";
-              if (!cwd) throw new Error(`no cwd for ${session}: ${info.stdout.trim().slice(-200)}`);
-              const w = await exec(journeyReadFileCommand(cwd, nonce), 45_000);
+              // One exec, not two: the cwd read and the write ran as two guest round trips inside the first-text
+              // clock (2626 ms, run 46347240102); journeyChatFileCommand does both in one guest shell.
+              const w = await exec(journeyChatFileCommand(GUEST, session, nonce), 45_000);
               const file = /@@file (\S+)/.exec(w.stdout)?.[1];
-              if (!file) throw new Error(`exit ${w.code} ${w.stdout.slice(-200)} ${w.stderr.slice(-200)}`);
+              if (!file) throw new Error(`no file in ${session}'s folder: exit ${w.code} ${w.stdout.trim().slice(-200)} ${w.stderr.slice(-200)}`);
               return { value: journeyReadPrompt(prompt, file), detail: `${file} (a Read asks nobody under policy ask)` };
             });
           }
