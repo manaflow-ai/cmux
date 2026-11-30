@@ -15,7 +15,9 @@ A literal ending in `..Default::default()` (a pattern ending in `..`) survives a
 pull request that adds, in Rust test code, a struct literal or pattern of a struct that implements `Default` and
 does not end with `..`. Test code is a `tests/` directory, a `tests.rs` or `*_tests.rs` file, or a
 `#[cfg(test)] mod NAME { ... }` block. Only literals whose opening line the pull request adds count, so there is no
-baseline to keep. A name defined as a struct more than once counts only when every definition implements Default.
+baseline to keep. A test moved out of `X.rs` into `X_tests.rs` adds its lines to a new file but not its literals: a
+literal BASE already had in `X.rs` (a crate's `tests.rs`: its `lib.rs`) or in the same file is not new, though
+rustfmt rewrapped it. A name defined as a struct more than once counts only when every definition implements Default.
 
   check_test_struct_literals.py check --base SHA [--head REF]   fail on literals BASE..HEAD adds
   check_test_struct_literals.py list                            every such literal in the working tree (burn-down)
@@ -237,6 +239,33 @@ def added_lines(repo: Path, base: str, head: str) -> dict[str, set[int]]:
     return added
 
 
+def squash(code: str) -> str:
+    """CODE with no whitespace and no trailing comma, so a literal rustfmt rewrapped after a move reads the same."""
+    return re.sub(r",([)}\]])", r"\1", re.sub(r"\s+", "", code))
+
+
+def base_code(repo: Path, base: str, path: str) -> str:
+    """PATH at BASE and the files its tests came from, squashed: `X.rs` for `X_tests.rs`, the crate root or the
+    parent module for `tests.rs`. A literal found there was moved, not written."""
+    d, _, name = path.rpartition("/")
+    siblings = [path]
+    if name.endswith("_tests.rs"):
+        siblings.append(f"{d}/{name[: -len('_tests.rs')]}.rs")
+    elif name in ("tests.rs", "test.rs"):
+        siblings += [f"{d}/{n}" for n in ("lib.rs", "main.rs", "mod.rs")] + [f"{d}.rs"]
+    return "".join(squash(strip_code(read_at(repo, base, sib) or "")) for sib in siblings)
+
+
+def literal_code(text: str, lineno: int, name: str) -> str:
+    """The squashed literal of NAME opening on line LINENO of TEXT."""
+    code = strip_code(text)
+    start = sum(len(line) + 1 for line in code.splitlines()[: lineno - 1])
+    m = re.compile(r"\b" + re.escape(name) + r"\s*\{").search(code, start)
+    if not m:
+        return ""
+    return squash(code[m.start(): close_brace(code, m.end() - 1) + 1])
+
+
 def defining_files(repo: Path, head: str | None, names: set[str]) -> list[str]:
     """The Rust files at HEAD (None: the working tree) that define, or implement Default for, any of NAMES: one
     `git grep` instead of reading every file."""
@@ -299,7 +328,11 @@ def main(argv: list[str] | None = None) -> int:
                 names.update(m.group(2) for m in LITERAL.finditer(line))
     index = struct_index(repo, defining_files(repo, head, names), head) if names else {}
     for path, (text, lines) in texts.items():
-        rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
+        found = findings(path, text, index, lines)
+        if found:
+            held = base_code(repo, args.base, path)
+            found = [f for f in found if not (lit := literal_code(text, f[0], f[1])) or lit not in held]
+        rows += [(path, line, name, dflt) for line, name, dflt in found]
     for path, line, name, dflt in rows:
         how = HOW if dflt else HOW_NO_DEFAULT.format(name=name)
         print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (defined in another file) "

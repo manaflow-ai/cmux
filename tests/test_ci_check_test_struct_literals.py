@@ -115,6 +115,25 @@ class Gate(unittest.TestCase):
         r = run(self.repo, "check", "--base", self.git("rev-parse", "HEAD~1").strip())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_a_test_moved_out_of_its_file_is_not_a_new_literal(self):
+        lit = "        let _ = Options { a: true, b: false, c: None };\n"
+        self.write("crates/a/src/other.rs", "fn p() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n" + lit + "    }\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "inline test")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("crates/a/src/other.rs", "fn p() {}\n#[cfg(test)]\n#[path = \"other_tests.rs\"]\nmod tests;\n")
+        self.write("crates/a/src/other_tests.rs", "use super::*;\n#[test]\nfn t() {\n" + lit.replace("        ", "    ") + "}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "move the test out")
+        r = run(self.repo, "check", "--base", base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A literal the move did not carry still fails in the same file.
+        self.write("crates/a/src/other_tests.rs", "use super::*;\n#[test]\nfn t() {\n    let _ = Options { a: false, b: false, c: None };\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "a new literal")
+        r = run(self.repo, "check", "--base", base)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
     def test_strings_comments_and_enum_variants_are_not_literals(self):
         r = self.change("crates/a/tests/new.rs", 'fn t() {\n    let _ = "Options { a: true, b: false, c: None }";\n'
                         "    // Options { a: true, b: false, c: None }\n"
