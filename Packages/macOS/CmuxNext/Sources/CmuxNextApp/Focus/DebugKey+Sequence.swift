@@ -43,7 +43,7 @@ extension DebugKey {
                                                        probeSeconds: probe.flatMap { NSEvent(cgEvent: $0)?.timestamp }) else {
             return .object(["error": .string("no event timestamp to start the sequence from")])
         }
-        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { [weak addressee] in NSEvent.postKey($0, addressedTo: addressee) }
+        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { [weak addressee] in NSEvent.postKey($0, addressedTo: addressee, ticksPerSecond: stamp.ticksPerSecond) }
         return sequence.scheduledReply(stamp: stamp, keyWindow: keyWindow, delivery: addressee == nil ? .keyWindow : .addressed)
     }
 

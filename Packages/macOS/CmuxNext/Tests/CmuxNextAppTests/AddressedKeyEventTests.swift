@@ -34,6 +34,8 @@ struct AddressedKeyEventTests {
         #expect(addressed.modifierFlags.contains(.command))
         #expect(addressed.timestamp == event.timestamp, "the intended press time the bench times the press by")
         #expect(addressed.charactersIgnoringModifiers == event.charactersIgnoringModifiers)
+        // The sequence's intended press time, where AppKit does not read the event's ticks as seconds (macOS 27).
+        #expect(event.keyEvent(addressedTo: window, at: 1234.5)?.timestamp == 1234.5)
     }
 
     @Test func aKeyUpAndAModifierChangeAreAddressedAndOtherEventsAreNot() throws {
