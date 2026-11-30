@@ -118,7 +118,8 @@ pub fn group_placement(
         return GroupPlacement::none();
     };
     let old = old as i64;
-    let position = |id: &str| groups.iter().position(|candidate| candidate.id == id).map(|i| i as i64);
+    let position =
+        |id: &str| groups.iter().position(|candidate| candidate.id == id).map(|i| i as i64);
     // An insertion index into `groups`, or none when it leaves the group where it is.
     let move_to = |insertion: i64| {
         let landed = if insertion > old { insertion - 1 } else { insertion };
@@ -136,18 +137,23 @@ pub fn group_placement(
     if !mixed {
         return match previous {
             Some(MixedNode::Group { id: before }) => match position(before) {
-                Some(target) => GroupPlacement { move_to: move_to(target + 1), ..GroupPlacement::none() },
+                Some(target) => {
+                    GroupPlacement { move_to: move_to(target + 1), ..GroupPlacement::none() }
+                }
                 None => GroupPlacement::none(),
             },
             _ => GroupPlacement::none(),
         };
     }
     let top = match follower {
-        Some(MixedNode::Workspace { row: Some(row) }) => Some((*row).max(home.map_or(0, |home| home + 1))),
+        Some(MixedNode::Workspace { row: Some(row) }) => {
+            Some((*row).max(home.map_or(0, |home| home + 1)))
+        }
         _ => None,
     };
     // The groups at the same place show first: this one goes after them.
-    let last = (0..groups.len() as i64).rev().find(|i| *i != old && place(&groups[*i as usize]) == top);
+    let last =
+        (0..groups.len() as i64).rev().find(|i| *i != old && place(&groups[*i as usize]) == top);
     let move_after = last.and_then(|last| if last > old { move_to(last + 1) } else { None });
     GroupPlacement::top(top, move_after)
 }
@@ -159,7 +165,9 @@ pub fn anchor_index(top: Option<i64>, rows: &[String], moving: &BTreeSet<String>
     let staying: Vec<&String> = rows.iter().filter(|row| !moving.contains(*row)).collect();
     let end = staying.len() as i64;
     let Some(top) = top.filter(|top| *top >= 0 && (*top as usize) < rows.len()) else { return end };
-    let Some(anchor) = rows[top as usize..].iter().find(|row| !moving.contains(*row)) else { return end };
+    let Some(anchor) = rows[top as usize..].iter().find(|row| !moving.contains(*row)) else {
+        return end;
+    };
     staying.iter().position(|row| *row == anchor).map_or(end, |index| index as i64)
 }
 
@@ -207,15 +215,35 @@ pub enum MixedOrderRequest {
         mixed: bool,
     },
     #[serde(rename_all = "camelCase")]
-    MixedDrop { nodes: Vec<MixedNode>, slot: i64, groups: Vec<MixedGroup>, rows: Vec<String>, moving: BTreeSet<String> },
+    MixedDrop {
+        nodes: Vec<MixedNode>,
+        slot: i64,
+        groups: Vec<MixedGroup>,
+        rows: Vec<String>,
+        moving: BTreeSet<String>,
+    },
 }
 
 /// Answers a `personal_mixed_order` request as JSON.
 pub fn respond_mixed_order(request: &MixedOrderRequest) -> serde_json::Value {
     match request {
-        MixedOrderRequest::GroupPlacement { group, previous, follower, groups, rows, home, mixed } => {
-            serde_json::to_value(group_placement(group, previous.as_ref(), follower.as_ref(), groups, *rows, *home, *mixed))
-        }
+        MixedOrderRequest::GroupPlacement {
+            group,
+            previous,
+            follower,
+            groups,
+            rows,
+            home,
+            mixed,
+        } => serde_json::to_value(group_placement(
+            group,
+            previous.as_ref(),
+            follower.as_ref(),
+            groups,
+            *rows,
+            *home,
+            *mixed,
+        )),
         MixedOrderRequest::MixedDrop { nodes, slot, groups, rows, moving } => {
             serde_json::to_value(mixed_drop(nodes, *slot, groups, rows, moving))
         }
@@ -244,9 +272,17 @@ pub struct LifeRow {
 
 /// The unpinned groups that `leaving` leaves with no live member when they move
 /// to `target` (none: loose, or a new group).
-pub fn emptied(groups: &[LifeGroup], rows: &[LifeRow], leaving: &BTreeSet<String>, target: Option<&str>) -> Vec<String> {
-    let sources: BTreeSet<&str> =
-        rows.iter().filter(|row| leaving.contains(&row.member)).filter_map(|row| row.group.as_deref()).collect();
+pub fn emptied(
+    groups: &[LifeGroup],
+    rows: &[LifeRow],
+    leaving: &BTreeSet<String>,
+    target: Option<&str>,
+) -> Vec<String> {
+    let sources: BTreeSet<&str> = rows
+        .iter()
+        .filter(|row| leaving.contains(&row.member))
+        .filter_map(|row| row.group.as_deref())
+        .collect();
     groups
         .iter()
         .filter(|group| {
@@ -254,7 +290,9 @@ pub fn emptied(groups: &[LifeGroup], rows: &[LifeRow], leaving: &BTreeSet<String
                 && Some(group.id.as_str()) != target
                 && sources.contains(group.id.as_str())
                 && !rows.iter().any(|row| {
-                    row.group.as_deref() == Some(group.id.as_str()) && !leaving.contains(&row.member) && row.live
+                    row.group.as_deref() == Some(group.id.as_str())
+                        && !leaving.contains(&row.member)
+                        && row.live
                 })
         })
         .map(|group| group.id.clone())
@@ -287,7 +325,11 @@ pub fn is_empty(rows: &[LifeRow], group: &str) -> bool {
 /// The groups of closing workspaces that their close may delete: unpinned ones
 /// only, since a pinned (saved) group stays when its last workspace closes.
 pub fn prunable(groups: &[LifeGroup], closing: &BTreeSet<String>) -> Vec<String> {
-    closing.iter().filter(|id| groups.iter().any(|group| group.id == **id && !group.pinned)).cloned().collect()
+    closing
+        .iter()
+        .filter(|id| groups.iter().any(|group| group.id == **id && !group.pinned))
+        .cloned()
+        .collect()
 }
 
 /// The `personal_group_lifecycle` request.
@@ -301,9 +343,19 @@ pub enum LifecycleRequest {
         #[serde(default)]
         target: Option<String>,
     },
-    Whole { groups: Vec<LifeGroup>, rows: Vec<LifeRow>, members: BTreeSet<String> },
-    IsEmpty { rows: Vec<LifeRow>, group: String },
-    Prunable { groups: Vec<LifeGroup>, closing: BTreeSet<String> },
+    Whole {
+        groups: Vec<LifeGroup>,
+        rows: Vec<LifeRow>,
+        members: BTreeSet<String>,
+    },
+    IsEmpty {
+        rows: Vec<LifeRow>,
+        group: String,
+    },
+    Prunable {
+        groups: Vec<LifeGroup>,
+        closing: BTreeSet<String>,
+    },
 }
 
 /// Answers a `personal_group_lifecycle` request as JSON: `{groups}` for
@@ -314,9 +366,13 @@ pub fn respond_lifecycle(request: &LifecycleRequest) -> serde_json::Value {
         LifecycleRequest::Emptied { groups, rows, leaving, target } => {
             json!({ "groups": emptied(groups, rows, leaving, target.as_deref()) })
         }
-        LifecycleRequest::Whole { groups, rows, members } => json!({ "group": whole(groups, rows, members) }),
+        LifecycleRequest::Whole { groups, rows, members } => {
+            json!({ "group": whole(groups, rows, members) })
+        }
         LifecycleRequest::IsEmpty { rows, group } => json!({ "empty": is_empty(rows, group) }),
-        LifecycleRequest::Prunable { groups, closing } => json!({ "groups": prunable(groups, closing) }),
+        LifecycleRequest::Prunable { groups, closing } => {
+            json!({ "groups": prunable(groups, closing) })
+        }
     }
 }
 

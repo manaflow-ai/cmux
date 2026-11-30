@@ -21,7 +21,10 @@ fn rows(items: &[&str]) -> Vec<String> {
 
 #[test]
 fn an_unknown_group_sends_nothing() {
-    assert_eq!(group_placement("x", None, None, &[g("a", None)], 3, None, true), GroupPlacement::none());
+    assert_eq!(
+        group_placement("x", None, None, &[g("a", None)], 3, None, true),
+        GroupPlacement::none()
+    );
 }
 
 #[test]
@@ -29,7 +32,10 @@ fn before_a_group_it_takes_its_place_and_moves_before_it() {
     let groups = [g("a", Some(1)), g("b", Some(2)), g("c", None)];
     // c before a: takes a's place 1, moves to insertion 0.
     let placed = group_placement("c", None, Some(&grp("a")), &groups, 5, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(1), move_to: Some(0) });
+    assert_eq!(
+        placed,
+        GroupPlacement { top: TopChange::Set, top_index: Some(1), move_to: Some(0) }
+    );
     // a before b: insertion 1 lands where a already is: no move.
     let placed = group_placement("a", None, Some(&grp("b")), &groups, 5, None, true);
     assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(2), move_to: None });
@@ -46,9 +52,15 @@ fn before_a_group_past_the_rows_it_clears_its_place() {
 fn without_the_mixed_order_only_the_group_order_moves() {
     let groups = [g("a", Some(1)), g("b", None), g("c", None)];
     let before = group_placement("c", None, Some(&grp("a")), &groups, 5, None, false);
-    assert_eq!(before, GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(0) });
+    assert_eq!(
+        before,
+        GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(0) }
+    );
     let after = group_placement("a", Some(&grp("c")), None, &groups, 5, None, false);
-    assert_eq!(after, GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(3) });
+    assert_eq!(
+        after,
+        GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(3) }
+    );
     let loose = group_placement("a", Some(&ws(2)), Some(&ws(3)), &groups, 5, None, false);
     assert_eq!(loose, GroupPlacement::none());
 }
@@ -65,7 +77,15 @@ fn before_a_loose_row_it_takes_the_row_never_at_or_before_home() {
 #[test]
 fn a_row_without_an_index_or_the_end_clears_the_place() {
     let groups = [g("a", Some(2))];
-    let placed = group_placement("a", Some(&ws(1)), Some(&MixedNode::Workspace { row: None }), &groups, 5, None, true);
+    let placed = group_placement(
+        "a",
+        Some(&ws(1)),
+        Some(&MixedNode::Workspace { row: None }),
+        &groups,
+        5,
+        None,
+        true,
+    );
     assert_eq!(placed, GroupPlacement { top: TopChange::Clear, top_index: None, move_to: None });
 }
 
@@ -74,7 +94,10 @@ fn it_follows_the_other_groups_at_the_same_place() {
     // a moves to row 2 where b and c already are: after c (insertion 3).
     let groups = [g("a", None), g("b", Some(2)), g("c", Some(2))];
     let placed = group_placement("a", None, Some(&ws(2)), &groups, 5, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(2), move_to: Some(3) });
+    assert_eq!(
+        placed,
+        GroupPlacement { top: TopChange::Set, top_index: Some(2), move_to: Some(3) }
+    );
     // c already follows a, b at the end: no move when the last one is before it.
     let groups = [g("a", None), g("b", None), g("c", Some(1))];
     let placed = group_placement("a", None, None, &groups, 5, None, true);
@@ -132,7 +155,12 @@ fn leaving_the_last_live_member_empties_an_unpinned_group() {
 #[test]
 fn whole_is_the_group_whose_live_members_are_exactly_these() {
     let groups = [lg("g", false), lg("h", false)];
-    let rows = [lr("s/a", Some("g"), true), lr("s/b", Some("g"), false), lr("s/c", Some("h"), true), lr("s/d", Some("h"), true)];
+    let rows = [
+        lr("s/a", Some("g"), true),
+        lr("s/b", Some("g"), false),
+        lr("s/c", Some("h"), true),
+        lr("s/d", Some("h"), true),
+    ];
     assert_eq!(whole(&groups, &rows, &set(&["s/a"])), Some("g".into()));
     assert_eq!(whole(&groups, &rows, &set(&["s/c"])), None);
     assert_eq!(whole(&groups, &rows, &set(&[])), None);
