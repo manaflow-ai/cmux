@@ -19,6 +19,7 @@
     "CmuxNextProcessEnvironment": {"layer": "core"},
     "CmuxNextRemoteLayer": {"layer": "core"},
     "CmuxNextMallocZone": {"layer": "core"},
+    "CmuxNextLinkOrder": {"layer": "core", "note": "the link order probe: empty outside a CMUX_LINK_ORDER_PROBE build"},
     "CmuxNextWorkspaceNaming": {"layer": "core"},
     "CmuxNextAgentPanePlacement": {"layer": "core", "note": "the right-column placement rule and subagent pane tracker, out of AgentPane"},
 
@@ -45,6 +46,7 @@
     "CmuxNextVSCodeServer": {"layer": "service"},
     "CmuxNextHostPressure": {"layer": "service"},
     "CmuxNextHostPressureTunables": {"layer": "service", "note": "host pressure Debug Settings tunables; they read DesignTokens, so they stay out of CmuxNextHostPressure (the Linux shape)"},
+    "CmuxNextHostPressureUI": {"layer": "ui", "note": "host pressure gauges view (RFD 0182 B10), out of CmuxNextApp"},
     "CmuxNextChromiumRuntime": {"layer": "service"},
     "CmuxNextChromiumWarmup": {"layer": "service", "plan": "depend on BrowserCore, not Browser"},
     "CmuxNextControl": {"layer": "service"},

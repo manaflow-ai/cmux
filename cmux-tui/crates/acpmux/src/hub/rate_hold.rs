@@ -367,7 +367,10 @@ impl Hub {
                 (None, None) => return false,
             }
         };
-        let idle = u64::try_from(self.idle_period(session, idle).as_millis()).unwrap_or(u64::MAX);
+        // The chat's period under the daemon's idle policy (`residency.rs`): under `adaptive-v1` a
+        // hold longer than its period hibernates it, as its idle timer does.
+        let idle =
+            u64::try_from(self.idle_period_for(session, idle).as_millis()).unwrap_or(u64::MAX);
         until > now_ms().saturating_add(idle) && self.continuation_waits_on_hold(session)
     }
 
@@ -429,7 +432,7 @@ impl Hub {
             self.park_rate_hold(session, turn, strikes, now);
             return true;
         }
-        let limits = session.meta().usage_limits;
+        let limits = session.read_meta(|m| m.usage_limits.clone());
         let reset = super::auto_resume::reset_hint::reset_at(error, limits.as_ref(), now);
         let until = reset.max(not_before).unwrap_or(now + MIN_HOLD_MS);
         self.hold_for_rate_limit(session, turn, until, false);
@@ -603,7 +606,7 @@ impl Hub {
             .or_else(|| self.spawned_by_session(session))
             .and_then(|p| self.resolve(&p).ok())
             .filter(|p| p.id != session.id);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let Some(parent) = parent else {
             tracing::warn!(session = %session.id, strikes, "rate limit: parked, no session to tell");
             return;

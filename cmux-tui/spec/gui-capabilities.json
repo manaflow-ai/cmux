@@ -533,6 +533,11 @@
       "`agent-session-btw`: the composer's `/btw` on a Cloud chat, as acpmux's inline",
       "`_acpmux/btw` on the tab's own session (owner only)."
     ]},
+    {"case": "agentSessionHostCall", "wire": "agent-session-host-call-v1", "tier": "optional", "doc": [
+      "`agent-session-host-call`: an agent in a chat on that machine asks this app for one operation on",
+      "the chat's own place here (`agent-session-host-call` event, `agent-session-host-reply`); the app's",
+      "CloudCallerPolicy decides (cmux#66086)."
+    ]},
     {"case": "agentSessionPageBytes", "wire": "agent-session-page-bytes-v1", "tier": "optional", "doc": [
       "`max_bytes` on `agent-session-attach` and `-events`: a chat page's byte budget, passed to",
       "that machine's acpmux. Without it a page gets acpmux's 1 MiB default (hq#14027)."

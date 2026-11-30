@@ -114,7 +114,7 @@ fn a_v4_store_backfills_live_and_removed_rows_once() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 7);
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }

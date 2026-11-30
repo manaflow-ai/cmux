@@ -52,7 +52,7 @@ export function validateProvenance(value: any): NightlyProvenance {
 }
 export function verifyRuntimeFiles(p: NightlyProvenance, binary: string) {
   check(realpathSync(binary) === realpathSync(p.binary_path), "launched binary differs from publication receipt");
-  for (const name of ["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud"]) {
+  for (const name of ["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud", "cmux-cloud-plugin"]) {
     check(!existsSync(path.join(path.dirname(binary), name)) || p.runtime_binaries[name], `published companion receipt missing: ${name}`);
   }
   for (const [name, entry] of Object.entries(p.runtime_binaries)) {
@@ -196,7 +196,7 @@ function runtimeProcesses(rows: ProcessIdentity[], receipt: NightlyProvenance) {
     const files = r.stdout.split("\n").filter(s => s.startsWith("n/")).map(s => s.slice(1));
     for (const file of files) {
       const name = path.basename(file);
-      if (!["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud"].includes(name)) continue;
+      if (!["cmux-tui", "acpmux", "cmux-tui-host", "cmux-holder", "cmux-cloud", "cmux-cloud-plugin"].includes(name)) continue;
       check(receipt.runtime_binaries[name], `unbound running companion: ${name}`);
       const sha256 = fileHash(file);
       check(sha256 === receipt.runtime_binaries[name].sha256, `running companion differs from NIGHTLY: ${name}`);
