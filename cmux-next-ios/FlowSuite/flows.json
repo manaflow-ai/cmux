@@ -379,6 +379,20 @@
       ]
     },
     {
+      "id": "feed-reply-above-keyboard",
+      "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
+      "source": ["regression:24"],
+      "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests", "CmuxMobileLiveTests/FeedReaderPlaceTests"],
+      "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedReplyReveal.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift"
+      ]
+    },
+    {
       "id": "chat-links-open",
       "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
       "source": ["issue:69228"],
