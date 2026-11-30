@@ -1263,7 +1263,37 @@ impl Hub {
     /// the peers. Counted, never built, and nothing awaited: under load the full status waits on
     /// its host, disk and agent reads (up to their 1 s budget each), and `ls --json` read it
     /// before its list (#58414).
-    pub fn list_counts(&self) -> Value {
+    /// [`Hub::list_counts_now`], built on the blocking pool: its `peers` read files.
+    pub async fn list_counts(&self) -> Value {
+        self.off_runtime(Hub::list_counts_now).await
+    }
+
+    /// [`Hub::peers`] built on the blocking pool (`off_runtime`): every peer's row, the fleet and
+    /// elastic registries' and the maker's files, read with no runtime worker held.
+    pub(crate) async fn peers_off(&self) -> Vec<Value> {
+        self.off_runtime(Hub::peers).await
+    }
+
+    /// `{"peers": [...]}`, the reply of `_acpmux/peers` and of a peer change: [`Hub::peers_off`].
+    pub(crate) async fn peers_reply(&self) -> Value {
+        json!({"peers": self.peers_off().await})
+    }
+
+    /// `work` on this hub, built on the blocking pool while the request's task yields its worker
+    /// (`qos::off_runtime`): a read that walks every chat, peer or file (the list, `peers`,
+    /// `status`) holds no runtime worker for its build. A hub outside a runtime, which holds no
+    /// self-reference, runs it in place.
+    pub(crate) async fn off_runtime<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Hub) -> T + Send + 'static,
+    ) -> T {
+        match self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
+            Some(hub) => crate::qos::off_runtime(move || work(&hub)).await,
+            None => crate::qos::off_worker(|| work(self)),
+        }
+    }
+
+    pub fn list_counts_now(&self) -> Value {
         let (all, live_ids) = self.session_counts();
         let closed = self.closed_listed(all.saturating_sub(live_ids));
         json!({
@@ -1308,39 +1338,28 @@ impl Hub {
         // (`RemoteAgentDaemon.idleForKeyedRestart`) and say nothing of other builds.
         let (live, other_build) =
             agents.map_or((Value::Null, Value::Null), |(l, o)| (json!(l), json!(o)));
-        let stuck: Vec<Value> = sessions
-            .iter()
-            .filter_map(|s| {
-                let m = s.meta();
-                let (reason, since, error) = (m.status != SessionStatus::Closed)
-                    .then(|| m.harness_failures.stuck())
-                    .flatten()?;
-                Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
-                "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
-                "stuckSince": since, "stuckError": error}))
-            })
-            .collect();
+        // The reads that walk every chat or peer, or read a file (the update inventory and turns,
+        // the supervisor's ledger, the fleet registry under `peers`, the login session), built on
+        // the blocking pool: status holds no runtime worker while they run (`Hub::off_runtime`).
+        let reads = self.off_runtime(move |hub| hub.status_reads(&sessions)).await;
         // Read after every wait above and held through no other.
         let cfg = self.config.read().await;
-        let exe_unstable = crate::daemon::exe_path::current_unstable();
         let closed = self.closed_listed(all.saturating_sub(live_ids));
         let (now, evictions, rehydrations) = self.eviction_counts();
         let (samples, p50, p99) = self.evicted.rehydrate_quantiles();
         let evicted = json!({"now": now, "evictions": evictions, "rehydrations": rehydrations,
             "residentCap": self.evicted.cap(), "rehydrateSamples": samples,
             "rehydrateP50Us": p50, "rehydrateP99Us": p99});
-        json!({
+        let mut status = json!({
             "version": VERSION,
             "build": build(),
             // The wire ABI range this build serves (`protocol/range.rs`), and what the last
             // update of this host's binary did (`update_inventory.rs`): the version inventory
             // NOW reads per host through the census (`acpmux_lag`).
             "abiRange": crate::protocol::range::AbiRange::ours().json(),
-            "updateInventory": crate::update_inventory::read(),
             // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
             // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
             // upgrade too.
-            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
             // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).
@@ -1360,13 +1379,10 @@ impl Hub {
             // Its own executable, and whether it runs as `cmux-tui acp …`, so a
             // client (host enroll) tells which program runs it without scanning
             // processes. Never its command line: `--token` is on it.
-            "exe": std::env::current_exe().ok().map(|e| e.to_string_lossy().into_owned()),
             "runsAsCmuxTuiAcp": runs_as_cmux_tui_acp(std::env::args_os()),
             // Whether that executable is a stable install, and why not (`runner-work`, `temp`,
             // `build-tree`): reach, lane-place and `host ls` flag a daemon that a runner's
             // cleanup can delete (`daemon/exe_path.rs`).
-            "exeStable": exe_unstable.is_none(),
-            "exeUnstable": exe_unstable,
             "startedAt": self.started_at,
             // How many restarts this pid came through as an exec in place (`daemon/handoff.rs`):
             // 0 on a normal start. `daemon restart` waits for it to grow.
@@ -1383,7 +1399,6 @@ impl Hub {
             "home": crate::config::home(),
             // The supervisor contract's health: this daemon's owner record, today's stops and
             // their causes, and `restart-budget-exceeded` past the budget (`daemon/supervision.rs`).
-            "supervisor": crate::daemon::supervision::status(&crate::config::home()),
             "userHome": dirs::home_dir(),
             "socket": crate::config::socket_path(),
             "store": cfg.store,
@@ -1404,16 +1419,9 @@ impl Hub {
             "hostsOnOtherBuilds": other_build,
             // The idle policy and what the chats cost now: resident, busy, what a lane cap
             // counts, hibernated (`residency.rs`, versioned `v`).
-            "residency": self.residency_status(&sessions),
-            "stuckSessions": stuck,
             "disk": disk,
             // macOS: whether this daemon's agents can read the login keychain
             // (`daemon/login_session.rs`); absent elsewhere.
-            "loginSession": daemon_login_session(),
-            "ownHome": crate::daemon::login_placement::own_home(
-                &crate::config::home(),
-                &crate::config::default_home()
-            ),
             // `deny`: this daemon starts no agent process (cx-9ettq).
             "agentLaunch": crate::launch_policy::status_word(),
             // Hidden pre-created sessions; never counted above.
@@ -1424,7 +1432,6 @@ impl Hub {
             "harnesses": cfg.harnesses.keys().collect::<Vec<_>>(),
             "defaultHarness": cfg.default_harness,
             "permissionPolicy": cfg.permission_policy.to_string(),
-            "peers": self.peers(),
             // This daemon's scale-up: idle, adding or cooling, and the last run's outcome
             // (`fleet_elastic.rs`, version 1).
             "scaleUp": super::admission_scale_up::ScaleUp::daemon().status(std::time::Instant::now()),
@@ -1466,6 +1473,61 @@ impl Hub {
             // The fleet hold while it holds (`session_hold.rs`): who set it, until when, how
             // many chats it holds. A hold nobody saw idled a host's chats (2026-11-25).
             "fleetHold": self.fleet_hold_shown(),
+        });
+        if let (Value::Object(status), Value::Object(reads)) = (&mut status, reads) {
+            status.extend(reads);
+        }
+        status
+    }
+
+    /// The part of [`Hub::status`] that reads files or walks every chat or peer, run off the
+    /// runtime's workers. `sessions`: the live chats status counts.
+    fn status_reads(&self, sessions: &[Arc<Session>]) -> Value {
+        let stuck: Vec<Value> = sessions
+            .iter()
+            .filter_map(|s| {
+                let m = s.meta();
+                let (reason, since, error) = (m.status != SessionStatus::Closed)
+                    .then(|| m.harness_failures.stuck())
+                    .flatten()?;
+                Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
+                "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
+                "stuckSince": since, "stuckError": error}))
+            })
+            .collect();
+        let exe_unstable = crate::daemon::exe_path::current_unstable();
+        json!({
+            // What the last update of this host's binary did (`update_inventory.rs`): the version
+            // inventory NOW reads per host through the census (`acpmux_lag`).
+            "updateInventory": crate::update_inventory::read(),
+            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
+            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
+            // upgrade too.
+            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
+            // Its own executable, and whether it runs as `cmux-tui acp …`, so a client (host
+            // enroll) tells which program runs it without scanning processes. Never its command
+            // line: `--token` is on it.
+            "exe": std::env::current_exe().ok().map(|e| e.to_string_lossy().into_owned()),
+            // Whether that executable is a stable install, and why not (`runner-work`, `temp`,
+            // `build-tree`): reach, lane-place and `host ls` flag a daemon that a runner's
+            // cleanup can delete (`daemon/exe_path.rs`).
+            "exeStable": exe_unstable.is_none(),
+            "exeUnstable": exe_unstable,
+            // The supervisor contract's health: this daemon's owner record, today's stops and
+            // their causes, and `restart-budget-exceeded` past the budget (`daemon/supervision.rs`).
+            "supervisor": crate::daemon::supervision::status(&crate::config::home()),
+            // The idle policy and what the chats cost now: resident, busy, what a lane cap
+            // counts, hibernated (`residency.rs`, versioned `v`).
+            "residency": self.residency_status(sessions),
+            "stuckSessions": stuck,
+            // macOS: whether this daemon's agents can read the login keychain
+            // (`daemon/login_session.rs`); absent elsewhere.
+            "loginSession": daemon_login_session(),
+            "ownHome": crate::daemon::login_placement::own_home(
+                &crate::config::home(),
+                &crate::config::default_home()
+            ),
+            "peers": self.peers(),
         })
     }
 }

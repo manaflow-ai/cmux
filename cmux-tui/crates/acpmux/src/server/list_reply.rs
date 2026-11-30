@@ -74,6 +74,7 @@ fn excludes_closed(params: &Value) -> bool {
 
 /// `text` with the list position a watch's list is current to: read before the list was, so every
 /// change after it reaches the watcher as a notice (`row_log.rs`).
+/// Runs inside the list's off-runtime build: the cursor's copy of the whole text holds no worker.
 fn with_watch_cursor(hub: &Hub, text: Arc<String>, cursor: Option<Cursor>) -> Arc<String> {
     match cursor {
         Some(Cursor { head, reset }) => {
@@ -112,15 +113,18 @@ async fn page(
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
     let text = {
-        // Built off the runtime's workers (`qos::off_worker`), as an attach's log read is.
-        crate::qos::off_worker(|| {
-            let picked = hub.session_page(params)?;
+        // Built on the blocking pool while this task yields its worker (`Hub::off_runtime`).
+        let params = params.clone();
+        hub.off_runtime(move |hub| {
+            let picked = hub.session_page(&params)?;
             within_limit(raw, LIST_PAGE_BYTES, |budget| {
-                Ok(hub.session_page_text(&picked, params, tools, budget))
+                Ok(hub.session_page_text(&picked, &params, tools, budget))
             })
-        })?
+            .map(|text| with_watch_cursor(hub, text, cursor))
+        })
+        .await?
     };
-    send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
+    send_list(hub, conn, text).await
 }
 
 /// A read with no `limit` (`params`: the whole list, a filter of it, or a byte page by its `h`
@@ -139,22 +143,25 @@ async fn whole_read(
     let text = {
         // A peer's page is masked, which parses it: one of a few at once (`parse_budget.rs`).
         let _parse = crate::parse_budget::permit().await;
-        // Every row is built here, and masked for a peer: off the runtime's workers
-        // (`qos::off_worker`), so a watch's list never queues a hello, a status or another chat's
+        // Every row is built here, and masked for a peer: on the blocking pool
+        // (`Hub::off_runtime`), so a watch's list never queues a hello, a status or another chat's
         // attach behind it. One lane host, 2026-11-29T12:15Z: three watches held a worker
         // 47 s (one 22.5 s), and the daemon's own bench answered in 1.2 to 5.3 s.
-        crate::qos::off_worker(|| {
+        let params = params.clone();
+        hub.off_runtime(move |hub| {
             within_limit(raw, LIST_PAGE_BYTES, |budget| {
-                let text = hub.session_list_text(params, tools, own_only, budget)?;
+                let text = hub.session_list_text(&params, tools, own_only, budget)?;
                 // `page_text` writes a page's cursor first.
                 if own_only && text.starts_with("{\"nextCursor\"") {
-                    return hub.session_list_text(params, tools, false, budget);
+                    return hub.session_list_text(&params, tools, false, budget);
                 }
                 Ok(text)
             })
-        })?
+            .map(|text| with_watch_cursor(hub, text, cursor))
+        })
+        .await?
     };
-    send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
+    send_list(hub, conn, text).await
 }
 
 fn with_tools(params: &Value) -> Result<bool, RpcError> {
@@ -305,14 +312,17 @@ async fn follow(
     own_only: bool,
     tools: bool,
 ) -> Option<Result<Value, RpcError>> {
-    let text = crate::qos::off_worker(|| {
-        within_limit(conn.raw_text, LIST_PAGE_BYTES, |budget| {
-            hub.list_follow(after, own_only, tools, budget)
-                .map(|follow| follow.text)
-                .ok_or_else(|| RpcError::internal("reset"))
+    let raw = conn.raw_text;
+    let text = hub
+        .off_runtime(move |hub| {
+            within_limit(raw, LIST_PAGE_BYTES, |budget| {
+                hub.list_follow(after, own_only, tools, budget)
+                    .map(|follow| follow.text)
+                    .ok_or_else(|| RpcError::internal("reset"))
+            })
         })
-    })
-    .ok()?;
+        .await
+        .ok()?;
     Some(send_list(hub, conn, text).await)
 }
 

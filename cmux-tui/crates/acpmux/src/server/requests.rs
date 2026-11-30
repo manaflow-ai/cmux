@@ -2541,7 +2541,7 @@ async fn dispatch_method(
         // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
         // status's budgeted host, disk and agent reads; an older daemon sends the full status.
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
-            Ok(hub.list_counts())
+            Ok(hub.list_counts().await)
         }
         method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
@@ -2714,7 +2714,7 @@ async fn dispatch_method(
             }
             Ok(json!({"policy":policy.to_string()}))
         }
-        "_acpmux/peers" => Ok(json!({"peers": hub.peers()})),
+        "_acpmux/peers" => Ok(hub.peers_reply().await),
         "_acpmux/host_health" => Ok(super::peer_status::host_health(hub, conn.origin).await),
         crate::peer::wg_learn::ADMIT => {
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await
@@ -2842,7 +2842,7 @@ async fn dispatch_method(
         crate::catalog::RPC_REFRESH => Ok(hub.catalog.refresh(false).await),
         "_acpmux/peer_add" => {
             let waited = hub.add_peer_from(&params).await?;
-            Ok(with_wait(json!({"peers": hub.peers()}), waited))
+            Ok(with_wait(hub.peers_reply().await, waited))
         }
         // A peer that lasts as long as this connection (`hub/peer_lease.rs`):
         // the unix socket only (`remote_guard.rs`).
@@ -2867,7 +2867,7 @@ async fn dispatch_method(
             } else {
                 Value::Null
             };
-            Ok(with_wait(json!({"lease": name, "peers": hub.peers()}), waited))
+            Ok(with_wait(json!({"lease": name, "peers": hub.peers_off().await}), waited))
         }
         "_acpmux/peer_reconnect" => {
             let name = str_param(&params, "name")
@@ -2876,13 +2876,13 @@ async fn dispatch_method(
             // A link that is open stays up unless the caller forces it (`host reconnect`).
             let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
             let waited = hub.reconnect_peer_with(name, wait, force).await?;
-            Ok(with_wait(json!({"peers": hub.peers()}), waited))
+            Ok(with_wait(hub.peers_reply().await, waited))
         }
         "_acpmux/peer_remove" => {
             let name = str_param(&params, "name")
                 .ok_or_else(|| RpcError::invalid_params("name is required"))?;
             hub.remove_peer(name).await?;
-            Ok(json!({"peers": hub.peers()}))
+            Ok(hub.peers_reply().await)
         }
         method::MUX_HARNESSES => hub.harnesses_reply(&params, conn.origin.web_class()).await,
         method::MUX_RELOAD_CONFIG => hub.reload_catalog().await,

@@ -235,7 +235,45 @@ pub fn background<T>(work: impl FnOnce() -> T) -> T {
 pub fn off_worker<T>(work: impl FnOnce() -> T) -> T {
     let multi = tokio::runtime::Handle::try_current()
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
-    if multi { tokio::task::block_in_place(work) } else { work() }
+    if !multi {
+        return work();
+    }
+    // The time in it is not a worker's: a request's busy time (`caller_stats::polled`) leaves it
+    // out, so a handler's busy says what it held a worker for.
+    let from = std::time::Instant::now();
+    let out = tokio::task::block_in_place(work);
+    OFF_WORKER_MICROS.with(|t| {
+        t.set(t.get().saturating_add(u64::try_from(from.elapsed().as_micros()).unwrap_or(u64::MAX)))
+    });
+    out
+}
+
+thread_local! {
+    /// Microseconds this thread spent in [`off_worker`] (its worker handed over), ever.
+    static OFF_WORKER_MICROS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// [`OFF_WORKER_MICROS`] of this thread: `caller_stats::polled` takes the growth across a poll out
+/// of that poll's busy time.
+pub fn off_worker_micros() -> u64 {
+    OFF_WORKER_MICROS.with(std::cell::Cell::get)
+}
+
+/// Run `work` (blocking) on the runtime's blocking pool and wait for it without holding a worker:
+/// the request's task yields while the reply is built. Unlike [`off_worker`] the worker thread is
+/// never taken (no hand-over, no new worker started), at the cost of a `'static` closure. Outside
+/// any runtime it runs in place. A panic in `work` panics here, as an inline call would.
+pub async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return work();
+    }
+    match tokio::task::spawn_blocking(work).await {
+        Ok(out) => out,
+        // Only a runtime shutting down cancels a blocking task: nothing waits for this reply.
+        Err(e) => std::panic::resume_unwind(
+            e.try_into_panic().unwrap_or_else(|e| Box::new(e.to_string())),
+        ),
+    }
 }
 
 /// Run `work` (blocking) with this thread in [`Tier::OnScreen`], then put the
