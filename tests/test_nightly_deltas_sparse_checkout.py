@@ -48,6 +48,8 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
         sparse = checkout("generate-nightly-deltas")["with"]["sparse-checkout"].split()
         for job in JOBS:
             for step in jobs()[job]["steps"]:
+                if step.get("id") == "mirror-action":
+                    continue  # brings the mirror-checkout action itself from the host mirror, not the build tree
                 for path in REPO_PATH.findall(step.get("run", "")):
                     with self.subTest(job=job, step=step.get("name"), path=path):
                         self.assertTrue(any(path.startswith(f"{d}/") for d in sparse), path)

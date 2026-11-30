@@ -217,7 +217,9 @@ class WorkflowTests(unittest.TestCase):
                 self.assertFalse(checkouts[0]["with"]["persist-credentials"], name)
                 if mirrors:
                     self.assertLess(tooling.index(mirrors[0]), tooling.index(checkouts[0]), name)
-                    self.assertEqual(checkouts[0].get("if"), f"steps.{mirrors[0]['id']}.outputs.served != 'true'", name)
+                    gate = str(checkouts[0].get("if"))
+                    self.assertTrue(gate == (want := f"steps.{mirrors[0]['id']}.outputs.served != 'true'")
+                                    or gate.endswith(f" && {want}"), (name, gate))
             else:  # the job's own checkout is the workflow commit
                 checkout = next(s for s in steps if "actions/checkout" in str(s.get("uses", "")))
                 self.assertIn(checkout.get("with", {}).get("ref", "${{ github.sha }}"), ("${{ github.sha }}",), name)
@@ -229,8 +231,13 @@ class WorkflowTests(unittest.TestCase):
         expanded = workflow_jobs.jobs(nightly_text())
         for name in ("republish-nightly-deltas",):
             steps = expanded[name]["steps"]
-            tooling = next(s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling")
+            tooling = next(s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"
+                           and "actions/checkout@" in str(s.get("uses", "")))
             self.assertEqual(tooling["with"]["ref"], "${{ github.sha }}", name)
+            for mirror in (s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"
+                           and s.get("uses") == "./.github/actions/mirror-checkout"):
+                # The host-mirror copy serves the same file list.
+                self.assertEqual(mirror["with"]["sparse"].split(), tooling["with"]["sparse-checkout"].split(), name)
             for script in ("scripts/ci/publish-release-assets.py", "scripts/ci/gh_app_token.sh"):
                 self.assertIn(script, tooling["with"]["sparse-checkout"], name)
             # The republish run block lives in scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh, run from
