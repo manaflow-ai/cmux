@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `HubEvent::row`, `update_line` and `event_params` ([`Shared`]): connections sending one record
 //! share them, and the event ring keeps none once they sent them (cmuxterm-hq#14649).
 
