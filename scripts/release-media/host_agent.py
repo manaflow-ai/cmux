@@ -101,8 +101,25 @@ def probe(binary, *args):
     return json.loads(run([binary] + [str(a) for a in args]).stdout)
 
 
+def console_session_user():
+    """The account on the physical console, from IOConsoleUsers.
+
+    /dev/console's owner is the last login, which a Screen Sharing login to a
+    hidden pool account takes over while the console session stays someone
+    else's. Falls back to /dev/console when IORegistry has no answer.
+    """
+    try:
+        out = run(["ioreg", "-n", "Root", "-d1", "-a"]).stdout
+        for entry in plistlib.loads(out.encode()).get("IOConsoleUsers", []):
+            if entry.get("kCGSSessionOnConsoleKey"):
+                return (entry.get("kCGSSessionUserNameKey") or "").strip()
+    except Exception:
+        pass
+    return run(["stat", "-f", "%Su", "/dev/console"]).stdout.strip()
+
+
 def check_console_user():
-    console = run(["stat", "-f", "%Su", "/dev/console"]).stdout.strip()
+    console = console_session_user()
     me = run(["id", "-un"]).stdout.strip()
     if console != me:
         raise AgentError(
