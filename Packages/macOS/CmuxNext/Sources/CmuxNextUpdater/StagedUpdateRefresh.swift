@@ -157,6 +157,15 @@ final class StagedUpdateRefresh {
             return install()
         }
         let why = pulled ? "staged build \(staged) was pulled" : "build \(newer ?? "") is newer than staged build \(staged)"
+        // The pulled list read ahead of the click (``prefetch(updater:)``) already dropped this build and fetches the
+        // newest one quietly (``UpdaterService/followPulled()``): the click joins that fetch and carries over to its
+        // build. It is not the build "staged again": a second cancel and the update sheet would end the click there.
+        if pulled, updater.newestFetch == .stagedPulled, updater.droppedPulled.contains(staged) {
+            updater.log.append("install click: \(why) and is already being replaced: installing the newest build once it is staged")
+            updater.installAfterSwap = true
+            updater.newestFetch = .click
+            return
+        }
         guard isCancellable(updater), updater.cancelStagedUpdate() else {
             guard !pulled else {
                 // A pulled build is never installed: the update sheet says what failed, so the click never ends in silence.
