@@ -354,7 +354,7 @@ jobs:
           name: remote-commands-timing
           path: ${{ runner.temp }}/rct-out
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3  # retention-class: report
 
       - name: Remove the credentials file and the app
         if: always()
