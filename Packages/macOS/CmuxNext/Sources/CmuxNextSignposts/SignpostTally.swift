@@ -80,11 +80,11 @@ public final class SignpostTally: Sendable {
 
     /// The window so far (or the last one, once stopped) and its sums.
     public func snapshot() -> Snapshot {
-        let now = clock()
         let recording = isOn
         return state.withLock { state in
-            let end = state.stoppedAt != 0 ? state.stoppedAt : now
-            let window = state.startedAt == 0 ? 0 : end &- state.startedAt
+            // The clock is read under the lock, so a start() racing this read never leaves now before startedAt.
+            let end = state.stoppedAt != 0 ? state.stoppedAt : clock()
+            let window = state.startedAt == 0 || end < state.startedAt ? 0 : end - state.startedAt
             let entries = state.entries.sorted { $0.value.totalNanos != $1.value.totalNanos
                 ? $0.value.totalNanos > $1.value.totalNanos : $0.key < $1.key }
             return Snapshot(recording: recording, windowNanos: window, entries: entries.map { (key: $0.key, entry: $0.value) })

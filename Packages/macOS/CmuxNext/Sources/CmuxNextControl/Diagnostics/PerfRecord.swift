@@ -34,8 +34,8 @@ public final class PerfRecord: Sendable {
 
     private let tally: SignpostTally
     private let log: HangLog
-    /// The watchdog's newest record when the window started; nil before any start.
-    private let startSequence = Mutex<UInt64?>(nil)
+    /// The watchdog's newest record when the window started and, once stopped, when it stopped; nil before any start.
+    private let marks = Mutex<(start: UInt64, end: UInt64?)?>(nil)
 
     init(tally: SignpostTally = .shared, log: HangLog) {
         self.tally = tally
@@ -47,11 +47,13 @@ public final class PerfRecord: Sendable {
         switch params["action"]?.stringValue {
         case "start":
             let mark = log.lastSequence
-            startSequence.withLock { $0 = mark }
+            marks.withLock { $0 = (start: mark, end: nil) }
             tally.start()
             return report(tally.snapshot())
         case "stop":
-            return report(tally.stop())
+            let snapshot = tally.stop()
+            closeWindow()
+            return report(snapshot)
         case nil, "read":
             return report(tally.snapshot())
         case let other?:
@@ -62,6 +64,13 @@ public final class PerfRecord: Sendable {
     /// Ends a recording (the probes went off).
     func stop() {
         if tally.isOn { tally.stop() }
+        closeWindow()
+    }
+
+    /// Stalls the watchdog records after a stop are not the window's.
+    private func closeWindow() {
+        let mark = log.lastSequence
+        marks.withLock { if let open = $0, open.end == nil { $0 = (start: open.start, end: mark) } }
     }
 
     func report(_ snapshot: SignpostTally.Snapshot) -> JSONValue {
@@ -78,8 +87,8 @@ public final class PerfRecord: Sendable {
             if parts.count > 1 { object["detail"] = .string(parts[1]) }
             return .object(object)
         }
-        let mark = startSequence.withLock { $0 }
-        let stalls = mark.map { log.records(after: $0) } ?? []
+        let window = marks.withLock { $0 }
+        let stalls = window.map { window in log.records(after: window.start).filter { $0.sequence <= window.end ?? .max } } ?? []
         let listed = stalls.filter { $0.kind == .stall && $0.duration >= Self.stallFloor }
             .sorted { $0.duration > $1.duration }
         return [
@@ -93,7 +102,7 @@ public final class PerfRecord: Sendable {
 
     /// One stall with its symbolicated stack, top frame first. Symbolicates; call off the main thread.
     static func stallJSON(_ record: HangRecord) -> JSONValue {
-        let frames = record.frames.prefix(maxFrames)
+        let frames = StackSymbolicator().frames(for: Array(record.addresses.prefix(maxFrames)))
         var object: [String: JSONValue] = [
             "duration_ms": .number(rounded(record.duration.fractionalMilliseconds)),
             "cpu_ms": .number(rounded(record.cpu.fractionalMilliseconds)),
