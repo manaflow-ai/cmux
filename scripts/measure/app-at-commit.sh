@@ -98,7 +98,17 @@ measure_app_at_commit() {
   progress=$!
   # CMUX_STRINGS_BEST_EFFORT=1: a bench measures speed, so a translation the commit lacks warns instead of failing
   # the strict gen-strings in its webviews build (a bench of #58024 died there on a branch-wide l10n red, 2026-11-27).
-  (cd "$tree" && CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 ./scripts/reload.sh --tag "$tag" \
+  # CMUX_RELOAD_NATIVE_ARCH=1: the asked commit's own reload.sh decides the architectures, and one older than #66819
+  # (2026-11-29) builds universal in any step that is not class exclusive. A light step's launch-tti at 59044978 then
+  # built x86_64 too and failed at the link, since the app FFI xcframework is arm64 only ("symbol(s) not found for
+  # architecture x86_64", step b25248e9, 2.9 h in). A bench only runs this Mac's slice; a caller's own value wins.
+  # Every arm shares the kept DerivedData, so its explicit precompiled modules go stale when the next arm's commit
+  # changes a C header a module map names (drag step 306c44bc, cmux22, 2026-11-30: the head arm failed on
+  # "cmux_layout_reducer_ffi.h has been modified since the module file"; glass-parity.sh cleared them for its own
+  # step only). They rebuild in seconds; the compiled Swift stays.
+  rm -rf "$root/.build/DerivedData/cmux-measure-at/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
+  (cd "$tree" && CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}" \
+    ./scripts/reload.sh --tag "$tag" \
     --derived-data "$root/.build/DerivedData/cmux-measure-at" "$@") 2>&1 | tee "$tree.reload.log" >&2 \
     && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}" # reload.sh's status, not tee's (no pipefail here)
   kill "$progress" 2>/dev/null || true
