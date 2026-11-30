@@ -586,6 +586,13 @@ class Run:
     def launch(self, app: App, round_no: int, kind: str, profile: str, urls: list[str] | None = None) -> bool:
         """One measured launch: window ms, then peak footprint and CPU over --after s. Leaves the app running."""
         load = self.quiet()
+        if app.name not in SYSTEM and app.source and app.bundle != app.source and not os.path.isdir(app.bundle):
+            # The copy went away before its launch: say so with the disk's free space, and copy it again once.
+            free = shutil.disk_usage(os.path.dirname(app.bundle) if os.path.isdir(os.path.dirname(app.bundle))
+                                     else self.work).free / 2**30
+            log(f"{app.name} r{round_no} {kind}: copy gone before launch ({app.bundle}); {free:.1f} GiB free, copying again")
+            os.makedirs(os.path.dirname(app.bundle), exist_ok=True)
+            subprocess.run(["cp", "-R", app.source, app.bundle], check=True, timeout=900)
         prefixes = [os.path.join(os.path.realpath(app.bundle), "Contents/MacOS/")]
         if app.translocated and translocation_root():
             prefixes.append(translocation_root())  # only quarantined apps opened in place run from there
@@ -763,7 +770,10 @@ class Run:
             time.sleep(2)  # bench: the quit's last writes
 
     def session(self, app: App, round_no: int, purge: bool):
-        copies = os.path.join(self.args.cache, "rivals-copies")
+        # Under the step's own work folder, not --cache: a fleet worker below its disk floor prunes caches while a
+        # step runs, and both RFD 0062 born-at-idle soaks lost the copy between cp and open (cmux-ci e9b589d9 on
+        # cmux23, a196b6ca on cmux17, with updates already off: "no such file" ~75 s after the copy was measured).
+        copies = os.path.join(self.work, "rivals-copies")
         copy_dir = os.path.join(copies, f"{app.name}-r{round_no}-{os.getpid()}")
         profile = os.path.join(self.work, "runs", f"{app.name}-r{round_no}")
         make_writable_and_remove(profile)
@@ -818,7 +828,7 @@ class Run:
         if app.name in SYSTEM:
             self.record(app.name, round_no, "quarantined-window", None, note="a sealed system app is never downloaded")
             return
-        copy_dir = os.path.join(self.args.cache, "rivals-copies", f"{app.name}-q{round_no}-{os.getpid()}")
+        copy_dir = os.path.join(self.work, "rivals-copies", f"{app.name}-q{round_no}-{os.getpid()}")
         profile = os.path.join(self.work, "runs", f"{app.name}-q{round_no}")
         make_writable_and_remove(profile)
         try:
