@@ -35,6 +35,25 @@ commits take about log2(N) runs of one job; a range of one commit needs none.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import fnmatch
@@ -160,8 +179,11 @@ FORCE_CANCEL_AFTER_MINUTES = 60
 # its judge never ran; a batch whose runtime passes the bound is cancelled every time and no base red is judged.
 QUEUED_STALL_MINUTES = 30
 # A batch live this long with no judge is superseded even with every job running (a job hung under a long bound:
-# linux's is 2880 min). The slowest healthy batch read was over 207 min; 480 leaves it twice that.
-RUNNING_STALL_MINUTES = 480
+# linux's is 2880 min). Sized from measured batches: 176 and 207 min (jobs 141198680755, 141246839536) and 216 min
+# (46246862008, 11-29: its alone steps ran unbudgeted on a green job, now bounded by ci_steps.py). The linux batch
+# job is now its parallel phase (about 45 min) plus CI_ALONE_BUDGET_MINUTES (120): about 165 min. 270 is 1.25x the
+# slowest measured batch; at 480 that batch's hang would have held every later batch for 8 h, not 4.5.
+RUNNING_STALL_MINUTES = 270
 SHA_RE =re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 PIECES_DRILL = "lane/post-merge-drill-pieces-"
@@ -279,11 +301,12 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 if not out.returncode or RATE_LIMITED.search(text) or not TRANSIENT_READ.search(text):
                     break
                 print(f"gh api {method} {path}: {text[-200:]}; retrying in {wait} s", file=sys.stderr)
-                sleep(wait)
+                job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
                 out = run(argv, input=data, capture_output=True, text=True, env=env)
             if not out.returncode:
                 return json.loads(out.stdout) if out.stdout.strip() else None
-            text = (out.stderr or out.stdout).strip()
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            text = gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
             if not RATE_LIMITED.search(text):
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
@@ -411,6 +434,7 @@ class Suite:
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
     leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
     root_probe: str = ""  # job id whose matrix legs are named by their bare root (rust-workspaces' workspace)
+    every_hours: float = 0  # 0: every batch the paths reach; else at most once per this many hours (cadence_skip)
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -482,7 +506,8 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
         key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
-                     leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""))
+                     leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""),
+                     every_hours=float(spec.get("every_hours") or 0))
         for key, spec in data["suites"].items()
     }
 
@@ -894,7 +919,8 @@ def tick(args: argparse.Namespace) -> int:
                               waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
         age = (now - parse_time(r["created_at"])).total_seconds() / 60
-        bound = stall if age < max(stall, RUNNING_STALL_MINUTES) else max(stall, RUNNING_STALL_MINUTES)
+        # A batch with a job waiting on a runner is bounded by stall at any age; else by the running bound.
+        bound = stall if waiting_on_runner(jobs_of(r["id"]), now) else max(stall, RUNNING_STALL_MINUTES)
         how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
         print(f"supersede: batch run {r.get('id')} on {str(r.get('head_sha'))[:11]} is {r.get('status')} {age:.0f} min "
               f"with no judge started (bound {stall} min with a job waiting on a runner, else "
@@ -933,8 +959,46 @@ def tip_compile_passed(jobs: list[dict]) -> bool:
     )
 
 
+# A suite with "every_hours" in .github/post-merge-batch.json runs at most once per that window, on the first batch
+# past it whose commits since the suite last ran reach its paths. The advisory chat-size ladder and the acpmux
+# simulation sweep ran on every batch: 11 batches a day (7 judge-chained, 4 tick) spent 1,201 job-min on the sweep and
+# 506 on the ladder (controller timing feed, 24 h to 2026-11-30 08:00Z), for a verdict a day is enough for. The
+# judge already compares a red with the last batch run where its job ran, so a skipped batch is not a green.
+# POST_MERGE_CADENCE=0 runs every suite on every batch again.
+CADENCE_ENV = "POST_MERGE_CADENCE"
+# How many earlier batch runs the plan reads jobs of to find where a cadence suite last ran (~3 days at 11 a day).
+# Past it, or when the runs are unreadable, the suite runs: a cadence never hides a suite for longer than its window.
+CADENCE_LOOKBACK = 32
+
+
+def batch_ran_suite(jobs: list[dict], key: str) -> bool:
+    """Whether a batch run's jobs include one of suite key's that ran (any conclusion but skipped or cancelled)."""
+    return any((j.get("name") or "").startswith(f"{key} / ") and j.get("conclusion") not in (None, "skipped", "cancelled")
+               for j in jobs)
+
+
+def cadence_last(suite: Suite, earlier: list[dict], ran, now: datetime) -> tuple[bool, dict | None]:
+    """(skip, last): skip when suite last ran inside its every_hours window; last is that run (None: not found)."""
+    if suite.every_hours <= 0 or (os.environ.get(CADENCE_ENV) or "1").strip() == "0":
+        return False, None
+    for r in earlier[:CADENCE_LOOKBACK]:
+        try:
+            if not ran(r["id"], suite.key):
+                continue
+        except RuntimeError:
+            return False, None
+        created = r.get("created_at") or ""
+        try:
+            age_h = (now - parse_time(created)).total_seconds() / 3600
+        except ValueError:
+            return False, None
+        return age_h < suite.every_hours, r
+    return False, None
+
+
 def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since, judged=lambda run_id: True,
-               branch: str = "", tip_verified=lambda run_id: False) -> dict:
+               branch: str = "", tip_verified=lambda run_id: False, ran=lambda run_id, key: True,
+               now: datetime | None = None) -> dict:
     """The suites a batch run calls: every one the commits since the newest earlier batch run reach.
     Only a run whose judge succeeded counts: one whose plan died (drill run 44881749105, rate limit)
     tested nothing, and planning past it skipped the suites its commits reached. A hot swap out drill
@@ -953,13 +1017,23 @@ def plan_batch(sha: str, runs: list[dict], suites: dict[str, Suite], files_since
         if tip_base != base:
             tip_files = files_since(tip_base) if verified else None
     picked = []
+    held = []
+    now = now or datetime.now(timezone.utc)
     for key, suite in suites.items():
         suite_files = tip_files if key == TIP_COMPILE_SUITE else files
+        skip, last = cadence_last(suite, earlier, ran, now)
+        if skip:
+            held.append(key)
+            continue
+        if last is not None and last.get("head_sha") and last["head_sha"] != base:
+            # Reach by every commit since the suite last ran, not since the newest batch.
+            suite_files = files_since(last["head_sha"])
         if suite_files is None or suite.reached(suite_files):
             picked.append(key)
     if branch.startswith(PIECES_DRILL) and "drill" in suites:
         picked = ["drill"]
-    return {"base": base, "tip_compile_base": tip_base, "suites": picked, "files": None if files is None else len(files)}
+    return {"base": base, "tip_compile_base": tip_base, "suites": picked, "files": None if files is None else len(files),
+            "held": held}
 
 
 def write_outputs(path: str | None, values: dict[str, str]) -> None:
@@ -1037,7 +1111,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
 
     try:
         plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
-                          judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)))
+                          judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
+                          lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
         # Past the wait budget the runs are unreadable: run every suite rather than none, so the
         # tip is still tested; the next batch's judge compares against this run as usual.
@@ -1051,6 +1126,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
     )
     covered = f"since `{plan['base'][:11]}` ({plan['files']} files changed)" if plan["base"] else "with no earlier batch run (every suite)"
     summary(args.summary, f"Batch on `{args.sha[:11]}` {covered}: {', '.join(plan['suites']) or 'no suite reached'}.")
+    if plan.get("held"):
+        summary(args.summary, f"- Held by their cadence (ran inside every_hours): {', '.join(plan['held'])}.")
     if plan["tip_compile_base"] == "--all":
         summary(args.summary, "No verified tip compile checkpoint was available. The fleet will compile all macOS package test targets.")
     return 0
@@ -1306,7 +1383,14 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
             continue
-        start = chain_start(good, first["head_sha"]) if chain_start else ""
+        try:
+            start = chain_start(good, first["head_sha"]) if chain_start else ""
+        except RuntimeError as err:
+            # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
+            # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
+            # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
+            skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
+            continue
         done = 0
         for p in mine:
             if start and not (p.get("display_title") or "").endswith(f" at {start}"):
@@ -1618,9 +1702,20 @@ def known_verdict(runs: list[dict], probe: Probe, jobs_of, steps_of=None) -> tup
     "skipped" counts too: the job's own condition skipped it there, and would again."""
     # A states probe also reads the whole render's verdict at the same commit: it rendered those states too.
     titles = {probe_title(probe), probe_title(Probe(**{**probe.__dict__, "states": ""}))}
+    # A lone probe also reads the whole suite's run at the same commit: a lone job that does not run alone falls back
+    # to it (cmd_judge), so that run holds the lone job's verdict.
+    whole = Probe(**{**probe.__dict__, "only": "", "states": ""}) if probe.only.startswith(LONE_PREFIX) else probe
+    titles.add(probe_title(whole))
     for run in runs:
         if (run.get("display_title") or "") in titles and run.get("status") == "completed":
-            conclusion = probe_conclusion(jobs_of(run["id"])[0], probe, steps_of(run["id"]) if steps_of else None)
+            verdicts = jobs_of(run["id"])[0]
+            steps = steps_of(run["id"]) if steps_of else None
+            conclusion = probe_conclusion(verdicts, probe, steps)
+            # Skipped by its own condition in a whole-suite run with nothing lost: the same probe skips again. Not
+            # read here, every new batch's bisect re-ran it: `web / webviews-test-history` at 872d9a8096b ran the
+            # whole web suite three times on 11-29/30 (runs 46321153447, 46333172519, 46337581915: ~850 runner-min).
+            if not conclusion and steps is not None and whole_suite_skip(verdicts, whole, steps):
+                conclusion = "skipped"
             if conclusion in ("success", "failure", "skipped"):
                 return conclusion, run
     return None

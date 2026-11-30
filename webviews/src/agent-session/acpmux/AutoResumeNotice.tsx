@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { AutoResumeStatus } from "./autoResumeStatus";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { useT } from "./i18n";
@@ -9,7 +10,7 @@ import { retryLabel } from "./subagents/retryState";
 /// retry usually runs under it, and the person can do nothing about the wait). A turn it already
 /// resumed shows nothing; the reply says so itself. The slot's line lies over the transcript's foot
 /// (noticeSlotModel.ts `DOCK_NOTICE`), so showing it moves no row.
-export function AutoResumeNotice({ state }: { state: AutoResumeStatus | undefined }) {
+function AutoResumeNoticeView({ state }: { state: AutoResumeStatus | undefined }) {
   const t = useT();
   const retry = state?.retry;
   const lasting = useConnectionQuiet(Boolean(retry));
@@ -21,3 +22,7 @@ export function AutoResumeNotice({ state }: { state: AutoResumeStatus | undefine
     </Notice>
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const AutoResumeNotice = memo(AutoResumeNoticeView);

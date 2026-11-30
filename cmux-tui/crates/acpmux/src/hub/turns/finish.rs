@@ -38,7 +38,7 @@ impl Hub {
         // `take_turn`: that read took `turn` ahead of `auto_resume`, against Stop's order
         // (`auto_resume/turn_completion_tests.rs`).
         let (detached, started_at) = {
-            let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+            let _ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
             let taken = self.take_turn(session, turn_id, in_place);
             let started_at = taken.as_ref().map(|t| t.started_at);
             let took = taken.as_ref().is_some_and(|t| t.turn_id == turn_id);
@@ -121,7 +121,7 @@ impl Hub {
         // Quit Everything already recorded this turn as cancelled. It ends the lane's parent too and
         // no agent starts after it, so the lane reports nothing (`lane_reports.rs`). A restart
         // handed it to the next daemon, which continues it: its end is that daemon's to write.
-        if self.settled_by_shutdown.lock().unwrap().contains(turn_id) {
+        if self.settled_by_shutdown.read().unwrap().contains(turn_id) {
             if self.hands_off(session) {
                 super::digest::forget_joined(joined);
             }
@@ -364,13 +364,16 @@ impl Hub {
         git.extend(super::turn_checkpoint::turn_checkpoint(session, turn_id).await);
         // The folder's work leaves this machine at each turn end (`wip_ref.rs`; off by default).
         self.save_wip_in_background(session);
+        // Its read side: ends run side by side, and the shutdown (its only writer) waits for each.
+        // As one mutex every turn end on a host queued here, each blocking a runtime worker, and
+        // a host's new requests waited for a free one (fan-in off-CPU profile at n=2000, cut 7).
         // The end is written from here with no wait, under the shutdown's lock: a shutdown that
         // settled the turn meanwhile wrote its end (Quit Everything) or handed it on, and its
         // sweep finds this one either written or still to settle (`shutdown.rs` `settle_ends`).
         // In a block of its own: a guard only dropped would still count as held at the awaits
         // below, and the prompt futures that end here are spawned (`Send`).
         let stopped_early = {
-            let ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+            let ends = self.settled_by_shutdown.read().unwrap_or_else(|e| e.into_inner());
             if ends.contains(turn_id) {
                 drop(ends);
                 if self.hands_off(session) {
@@ -684,8 +687,10 @@ impl Hub {
         }
         self.append(session, "mux", "turn_error", record);
         // `errorText` as a started turn's failure has it: its `lastTurn` and its parent's
-        // `turn_ended` say why.
-        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+        // `turn_ended` say why. `agentStarted: false`: the prompt never reached an agent, so
+        // it made no model call (`HarnessFailures::agent_never_ran`), whatever refused it (a
+        // remote start's refusal, a host that did not answer) and whether or not it is typed.
+        let mut msg = json!({"status": "failed", "error": e.message, "errorText": e.message, "code": e.code, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger, "agentStarted": false});
         if let Some(o) = msg.as_object_mut() {
             o.extend(typed);
         }

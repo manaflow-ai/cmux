@@ -1,7 +1,6 @@
-// The Keyboard Shortcuts page's state owner on the page side: query state, the loaded table, the
-// recording flow and the write intents. The table is a projection of the provider
-// (`cmux.keybindings.list`); the page keeps no optimistic copy: a write re-reads after the
-// provider confirms. React reads it through `useSyncExternalStore` (no effects).
+// State owner for the Keyboard Shortcuts page: query, loaded table, recording flow, write intents.
+// The table projects the provider (`cmux.keybindings.list`); no optimistic copy, a write re-reads
+// after the provider confirms. React reads it via `useSyncExternalStore`.
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -10,6 +9,7 @@ import {
   filterBindings,
   identity,
   isReadOnly,
+  keepUnchanged,
   keyMatches,
   normalizeWhen,
   reconcileSelection,
@@ -37,42 +37,41 @@ export type Recording =
   | {
       target: "row";
       row: string;
-      /** The row as it is now; after a save, the keys it was saved with. */
+      /** The row now; after a save, the keys it was saved with. */
       binding: Binding;
       key: string;
       display: string;
       held: string;
-      /** Counts the saves of this recording (the recorder's confirm light plays on each). */
+      /** Saves of this recording (the confirm light plays on each). */
       confirmed: number;
-      /** Set while the recorder asks about new keys that take other actions' keys. */
+      /** Set while the recorder asks about keys that take other actions' keys. */
       prompt?: ConflictPrompt;
-      /** Why the recorded keys were not saved (the app's refusal: a key another action always
-       *  runs); the next key clears it. */
+      /** Why the keys were not saved (app refusal: another action always runs the key); next key clears it. */
       refusal?: string;
-      /** The action that holds the refused keys, when the app names one. */
+      /** The action holding the refused keys, when the app names one. */
       refusalOwner?: string;
-      /** Counts the times the recorder said keys are taken (its red light plays on each). */
+      /** Times the recorder said keys are taken (red light plays on each). */
       warned: number;
-      /** Return came while the released keys' save was on the way: that save closes the recorder. */
+      /** Return came while the released keys' save was pending: that save closes the recorder. */
       closing?: boolean;
-      /** This recording, among the page's recordings: an answer for an older one changes nothing. */
+      /** This recording's number: answers for an older one change nothing. */
       session: number;
     };
 
-/** New keys that take other actions' keys, waiting for Overwrite, Ignore or Cancel. */
+/** Keys that take other actions' keys, awaiting Overwrite, Ignore or Cancel. */
 export interface ConflictPrompt {
   key: string;
   display: string;
-  /** The entries the keys would take (`cmux.keybindings.conflicts`). */
+  /** Entries the keys would take (`cmux.keybindings.conflicts`). */
   conflicts: Binding[];
-  /** After the answer: the recording goes on (a release asked), or closes (Close or Return). */
+  /** After the answer: keep recording (a release) or close (Close, Return). */
   after: "continue" | "close";
 }
 
 export type Notice = { kind: "unsupported" } | { kind: "failed"; message: string };
 
 export interface KeybindingsSnapshot {
-  /** The whole table, sorted by title then key. */
+  /** Whole table sorted by title then key. Ids are page ids (model.ts `keepUnchanged`). */
   bindings: Binding[];
   /** The rows the query shows. */
   rows: Binding[];
@@ -131,7 +130,7 @@ export class KeybindingsStore {
     };
   };
 
-  /** Subscribes to the change and record streams and loads the table. Idempotent. */
+  /** Subscribes to change and record streams, loads the table. Idempotent. */
   async start(): Promise<void> {
     if (!this.client || this.started) return;
     this.started = true;
@@ -161,7 +160,7 @@ export class KeybindingsStore {
     this.stops = [];
   }
 
-  /** A stream the owner does not serve yet is fine (no live updates); other failures are not. */
+  /** A stream the owner doesn't serve yet is fine (no live updates); other failures aren't. */
   private async tolerate(start: () => Promise<() => void>): Promise<void> {
     try {
       this.stops.push(await start());
@@ -185,7 +184,8 @@ export class KeybindingsStore {
     try {
       const result = await this.client.call<BindingListResult>(KeybindingOps.list, {});
       if (generation !== this.generation) return;
-      const bindings = sortBindings(result.bindings ?? []);
+      // Sort first: wire ids break ties before keepUnchanged assigns page ids.
+      const bindings = keepUnchanged(this.snapshot.bindings, sortBindings(result.bindings ?? []));
       let selection = this.snapshot.selection;
       const pending = this.pendingSelect;
       if (pending) {
@@ -208,13 +208,13 @@ export class KeybindingsStore {
     }
   }
 
-  /** A recording row whose keys a save changed has a new identity after the re-read: the recorder
-   *  stays on it. A row that is gone (another edit took it) ends the recording. */
+  /** A recording row whose keys a save changed gets a new identity on re-read; the recorder follows it.
+   *  A vanished row (another edit took it) ends the recording. */
   private followRecording(bindings: readonly Binding[]): void {
     const recording = this.snapshot.recording;
     if (recording?.target !== "row") return;
     const { command, key, when } = recording.binding;
-    // The saved row can carry another `when` (a default's own conditions, not cmux.json's).
+    // The saved row may carry another `when` (a default's own, not cmux.json's).
     const same = (binding: Binding) =>
       !binding.removed &&
       binding.command === command &&
@@ -268,7 +268,7 @@ export class KeybindingsStore {
     if (this.snapshot.editing) this.set({ editing: undefined });
   }
 
-  /** Return in the editor: a new user entry with the new `when` replaces the old entry. */
+  /** Return in the editor: a new user entry with the new `when` replaces the old one. */
   async commitWhen(binding: Binding, text: string): Promise<void> {
     this.set({ editing: undefined });
     const when = normalizeWhen(text);
@@ -278,18 +278,18 @@ export class KeybindingsStore {
 
   // Recording.
 
-  /** The "Record keys" toggle: strokes fill the search and filter by key prefix. */
+  /** "Record keys" toggle: strokes fill the search and filter by key prefix. */
   async toggleSearchRecording(): Promise<void> {
     if (this.snapshot.recording) {
       this.endRecording();
       return;
     }
-    // An empty field, so its placeholder says it records (and that Esc stops).
+    // Empty field so the placeholder says it records (Esc stops).
     if (this.snapshot.text) this.setText("");
     await this.beginRecording({ target: "search" });
   }
 
-  /** "Change keybinding" (a click on the keys): the recorded strokes become this row's new keys. */
+  /** "Change keybinding": recorded strokes become this row's new keys. */
   async changeKeybinding(binding: Binding): Promise<void> {
     if (isReadOnly(binding)) return;
     if (this.snapshot.recording) this.endRecording();
@@ -315,8 +315,7 @@ export class KeybindingsStore {
     if (this.snapshot.recording) this.endRecording();
   }
 
-  /** The recorder's Close button, as Return: keys recorded so far become the row's keys (asking
-   *  first when they take another action's); with none, it only closes. */
+  /** Recorder's Close, as Return: keys so far become the row's (asking first if they take another action's); with none, just closes. */
   closeRecording(): void {
     const recording = this.snapshot.recording;
     if (recording?.target !== "row") return;
@@ -325,7 +324,7 @@ export class KeybindingsStore {
       this.endRecording();
       return;
     }
-    // The released keys' save is still on the way: that save closes the recorder.
+    // Released keys' save pending: it closes the recorder.
     if (recording.key && this.commitsNow(recording)) {
       this.set({ recording: { ...recording, closing: true } });
       return;
@@ -334,8 +333,7 @@ export class KeybindingsStore {
     else this.endRecording();
   }
 
-  /** The recorder's answer to keys another action has: `overwrite` takes them from the other
-   *  actions first, then saves them; `close` saves nothing and closes. A new shortcut instead drops the question (onRecorded). */
+  /** Answer to a conflict: `overwrite` takes the keys from other actions, then saves; `close` saves nothing and closes. A new shortcut drops the question (onRecorded). */
   async resolveConflict(choice: "overwrite" | "close"): Promise<void> {
     const recording = this.snapshot.recording;
     if (recording?.target !== "row" || !recording.prompt) return;
@@ -352,11 +350,9 @@ export class KeybindingsStore {
       display: prompt.display,
       held: "",
     };
-    // While the writes run the recorder holds no keys of its own: Return's release (the key
-    // that answered) must not commit these keys a second time.
+    // During the writes the recorder holds no keys: Return's release must not commit them twice.
     this.set({ recording: { ...asked, key: "" } });
-    // The keys first: a save the app refuses for any other reason than these conflicts (keys it
-    // cannot hold for this action) takes nothing from the other actions.
+    // Keys first: a save the app refuses for another reason takes nothing from other actions.
     let saved = await this.save(asked, { conflictFirst: true });
     if (saved === "failed") {
       const current = this.snapshot.recording;
@@ -364,8 +360,7 @@ export class KeybindingsStore {
         await this.recapture(current);
       return;
     }
-    // Only entries the new keys cover everywhere lose theirs; one that runs in more places keeps
-    // its keys there (a browser-only Cmd-T never unbinds New Tab everywhere).
+    // Only entries the keys cover everywhere lose theirs; one running in more places keeps them there (browser-only Cmd-T never unbinds New Tab everywhere).
     for (const other of prompt.conflicts.filter((conflict) => conflict.takesAll !== false)) {
       try {
         await this.client?.call(KeybindingOps.remove, {
@@ -378,8 +373,7 @@ export class KeybindingsStore {
         // The keys stay the other action's: the recorder says why.
         const current = this.snapshot.recording;
         const shown = failure(error);
-        // Only the recorder that asked says why: another row's, opened while the removal ran, has
-        // its own keys, and the failure goes to the page's notice instead.
+        // Only the asking recorder shows the reason: another row's, opened meanwhile, has its own keys; the failure goes to the page notice.
         if (current?.target === "row" && current.session === recording.session && shown.notice?.kind === "failed") {
           this.set({ recording: { ...current, refusal: shown.notice.message, warned: current.warned + 1 } });
         } else this.set(shown);
@@ -387,27 +381,27 @@ export class KeybindingsStore {
         return;
       }
     }
-    // The app refused them in the same place as the other actions': saved now they are free.
+    // Refused only for sharing a place with the others': now they're free, so save.
     if (saved === "conflict") saved = await this.save(asked);
     else await this.reload();
     const current = this.snapshot.recording;
-    // Another row's recorder took over while the writes ran: it stays as it is.
+    // Another row's recorder took over during the writes: leave it.
     if (current?.target !== "row" || current.session !== recording.session) return;
     if (prompt.after === "close" && !current.refusal) this.endRecording();
     else await this.recapture(current);
   }
 
-  /** A click on the recorder's keys: start over from no keys ("edit further"). */
+  /** Click on the recorder's keys: start over from no keys. */
   async restartRecording(): Promise<void> {
     const recording = this.snapshot.recording;
     if (recording?.target !== "row") return;
     await this.recapture({ ...recording, prompt: undefined, key: "", display: "", held: "" });
   }
 
-  /** The recorder stays open with `recording`; only the app's capture starts over. */
+  /** Recorder stays open with `recording`; only the app's capture restarts. */
   private async recapture(recording: Extract<Recording, { target: "row" }>): Promise<void> {
     if (!this.client) return;
-    // `record.start` starts the app's capture over in place: no gap in which a key runs an action.
+    // `record.start` restarts capture in place: no gap where a key runs an action.
     this.set({ recording });
     await this.beginRecording(recording);
   }
@@ -422,17 +416,16 @@ export class KeybindingsStore {
     }
   }
 
-  /** The app's dispatcher captured a stroke (the page never reads key events itself). */
+  /** The app's dispatcher captured a stroke (the page never reads key events). */
   private onRecorded(event: RecordedEvent): void {
     let recording = this.snapshot.recording;
     if (!recording) return;
-    // A refusal shows until the next key goes down (the next shortcut, shown live).
+    // A refusal shows until the next key goes down.
     if (recording.target === "row" && recording.refusal && (event.key || event.held) && !event.released) {
       recording = { ...recording, refusal: undefined, refusalOwner: undefined };
       this.set({ recording });
     }
-    // The recorder asks about a conflict: Return overwrites, Escape cancels, a new stroke drops
-    // the question and records new keys; modifiers alone change nothing.
+    // Conflict question: Return overwrites, Escape cancels, a new stroke drops it and records; modifiers alone change nothing.
     if (recording.target === "row" && recording.prompt) {
       const only = strokes(event.key);
       if (event.cancelled) {
@@ -443,15 +436,13 @@ export class KeybindingsStore {
         void this.resolveConflict("overwrite");
         return;
       }
-      // Any key going down drops the question and shows live; the same keys again get the same
-      // answer at the release.
+      // Any key down drops the question; the same keys again get the same answer at release.
       if (event.released || (!event.key && !event.held)) return;
       recording = { ...recording, prompt: undefined };
       this.set({ recording });
     }
     if (event.released) {
-      // Search by keys: every key up ends that shortcut; the search records on, and the next
-      // key starts a new one, which replaces it as the filter.
+      // Search: key-up ends that shortcut; recording continues and the next key's shortcut replaces it as filter.
       if (recording.target === "search") return;
       // Every key is up: no modifier is held any more.
       const released = { ...recording, held: "" };
@@ -461,7 +452,7 @@ export class KeybindingsStore {
     }
     const finished = event.done || event.cancelled;
     if (recording.target === "search") {
-      // A bare Return as a shortcut's first key stops the search, as Escape does.
+      // A bare Return as first key stops the search, like Escape.
       const only = strokes(event.key);
       if (!event.cancelled && only.length === 1 && (only[0] === "return" || only[0] === "enter")) {
         this.endRecording();
@@ -473,9 +464,7 @@ export class KeybindingsStore {
       if (finished) this.endRecording();
       return;
     }
-    // The first key of a shortcut (at the start, or after a release saved one): a bare Delete
-    // removes the row's keys, a bare Return (the app's recorder records it as a stroke when no
-    // key came first) closes the recorder.
+    // First key of a shortcut: bare Delete removes the row's keys; bare Return (recorded as a stroke when no key came first) closes the recorder.
     if (!event.cancelled && strokes(event.key).length === 1) {
       const first = strokes(event.key)[0];
       if (first === "delete" || first === "backspace") {
@@ -484,7 +473,7 @@ export class KeybindingsStore {
         return;
       }
       if (first === "return" || first === "enter") {
-        // Right after a release whose save is still on the way: that save closes the recorder.
+        // Just after a release whose save is pending: that save closes the recorder.
         if (recording.target === "row" && recording.key && this.commitsNow(recording)) {
           this.set({ recording: { ...recording, closing: true } });
           return;
@@ -494,8 +483,7 @@ export class KeybindingsStore {
       }
     }
     if (!finished) {
-      // Nothing down and no stroke (a modifier change after a release): the keys shown stay; a
-      // new modifier or key going down starts the next shortcut.
+      // Nothing down, no stroke (modifier change after release): shown keys stay; a new key or modifier starts the next shortcut.
       if (!event.key && !event.held) {
         if (recording.held) this.set({ recording: { ...recording, held: "" } });
         return;
@@ -504,17 +492,14 @@ export class KeybindingsStore {
       return;
     }
     if (event.done && event.key) {
-      // The last stroke (Return, or the fourth): the keys shown are these, then the commit.
+      // Last stroke (Return, or the fourth): shown keys are these, then commit.
       const done = { ...recording, key: event.key, display: event.display, held: "" };
       this.set({ recording: done });
       void this.commit(done, "close");
     } else this.endRecording();
   }
 
-  /** New keys for the recording row: saved at once, unless they take another action's keys
-   *  (`cmux.keybindings.conflicts`); then the recorder asks (Overwrite, Ignore, Cancel) and the
-   *  app's capture stays on for its Return and Escape. `after`: the recording goes on (a release),
-   *  or closes (Close, Return, a press outside). */
+  /** Saves new keys at once unless they take another action's (`cmux.keybindings.conflicts`); then the recorder asks (Overwrite, Ignore, Cancel) and capture stays on for Return/Escape. `after`: continue (release) or close (Close, Return, outside press). */
   private async commit(recording: Extract<Recording, { target: "row" }>, after: "continue" | "close"): Promise<void> {
     const committing = { session: recording.session, key: recording.key };
     this.committing = committing;
@@ -525,10 +510,10 @@ export class KeybindingsStore {
     }
   }
 
-  /** The keys `commit` checks and saves now (Return while they are on the way waits for them). */
+  /** Keys `commit` is checking and saving; Return meanwhile waits for them. */
   private committing?: { session: number; key: string };
 
-  /** `recording`'s keys are being checked and saved now (another recording's never count). */
+  /** `recording`'s keys are being checked and saved (other recordings never count). */
   private commitsNow(recording: Extract<Recording, { target: "row" }>): boolean {
     return this.committing?.session === recording.session && this.committing.key === recording.key;
   }
@@ -544,7 +529,7 @@ export class KeybindingsStore {
     // Newer keys went down (or another row records) while the app answered: they decide.
     if (current?.target !== "row" || current.row !== recording.row || current.key !== key || current.prompt) return;
     const warned = current.warned + 1;
-    // A refusal first: keys an action always runs never offer Overwrite (the app never takes them).
+    // Refusal first: keys an action always runs never offer Overwrite.
     if (refusal) {
       // Never saved: the recorder says why and records the next shortcut.
       await this.recapture({
@@ -580,14 +565,13 @@ export class KeybindingsStore {
     else if (after === "close" || now.closing) this.endRecording();
   }
 
-  /** The entries `key` would take from other actions, and the app's refusal of the keys; none
-   *  when the app cannot say. */
+  /** Entries `key` would take from other actions, and the app's refusal; none if the app can't say. */
   private async conflictsOf(
     binding: Binding,
     key: string,
   ): Promise<{ conflicts: Binding[]; refusal?: string; owner?: string }> {
     try {
-      // As `set` gets them (setParams), so the app works out the `when` the write would carry.
+      // Same params as `set` (setParams), so the app computes the write's `when`.
       const { idempotency_key: _, ...params } = this.setParams(binding, key, binding.when);
       const result = await this.client?.call<ConflictsResult>(KeybindingOps.conflicts, params);
       return {
@@ -600,19 +584,16 @@ export class KeybindingsStore {
     }
   }
 
-  /** Saves the recording's keys as its row's (the shortcut so far, a release or a confirmed
-   *  conflict); the recording goes on, its light confirming. `conflictFirst`: the app's refusal
-   *  of keys another action holds in the same place is `conflict`, with nothing shown. */
+  /** Saves the recording's keys as its row's (shortcut so far, release, or confirmed conflict); recording continues, light confirming. `conflictFirst`: a refusal for keys held in the same place is `conflict`, silently. */
   private async save(
     recording: Extract<Recording, { target: "row" }>,
     options: { conflictFirst?: boolean } = {},
   ): Promise<"saved" | "failed" | "conflict"> {
     const { binding, key, display } = recording;
     const same = !binding.unset && keyMatches(key, { key: binding.key, exact: true });
-    // The recorder follows the new keys before the write: the provider's `changed` re-read can
-    // land before the write's reply, and must find the row by them.
+    // Follow the new keys before the write: the provider's `changed` re-read can beat the write's reply and must find the row by them.
     const saved: Binding = { ...binding, key, display, unset: false };
-    // The current state, not the copy the caller held across its awaits (live keys, a followed row).
+    // Current state, not the caller's copy from before its awaits (live keys, followed row).
     const now = this.snapshot.recording;
     if (now?.target === "row" && now.row === recording.row)
       this.set({ recording: { ...now, binding: saved }, notice: undefined });
@@ -628,8 +609,7 @@ export class KeybindingsStore {
           return "conflict";
         }
         const shown = failure(error);
-        // A refused save shows in the recorder (its keys and why), not in the page's notice: the
-        // app's reason, also for keys only keybindings.json could hold.
+        // A refused save shows in the recorder (keys and reason), not the page notice: the app's reason, also for keys only keybindings.json could hold.
         const why =
           shown.notice?.kind === "failed"
             ? shown.notice.message
@@ -649,7 +629,7 @@ export class KeybindingsStore {
       this.pendingSelect = { command: params.command, key, when: params.when ?? null };
     }
     const current = this.snapshot.recording;
-    // Still this row on these keys (a re-read may have put the listed row in its place).
+    // Still this row on these keys (a re-read may have swapped the listed row).
     if (
       current?.target === "row" &&
       current.binding.command === binding.command &&
@@ -661,7 +641,7 @@ export class KeybindingsStore {
     return "saved";
   }
 
-  /** Ends the capture on both sides; the app may have ended it already (stop is idempotent). */
+  /** Ends capture on both sides; the app may have ended it already (stop is idempotent). */
   private endRecording(): void {
     this.set({ recording: undefined });
     void this.client?.call(KeybindingOps.recordStop, {}).catch(() => undefined);
@@ -694,7 +674,7 @@ export class KeybindingsStore {
     }
   }
 
-  /** Import Keymap…: the host asks for a file and imports it; the table re-lists. */
+  /** Import Keymap…: the host asks for a file and imports; the table re-lists. */
   async importKeymap(): Promise<void> {
     if (!this.client) return;
     try {
@@ -714,7 +694,7 @@ export class KeybindingsStore {
       when,
       idempotency_key: this.key(),
     };
-    // An unset row has no entry to replace: the new keys bind the action again.
+    // An unset row has no entry to replace: the new keys rebind the action.
     if (!binding.unset) params.replaces = { key: binding.key, when: binding.when };
     if (binding.args) params.args = binding.args;
     return params;
@@ -733,8 +713,7 @@ export class KeybindingsStore {
       this.pendingSelect = { command, key, when: when ?? null };
     }
     if (this.snapshot.notice) this.set({ notice: undefined });
-    // The provider also sends `cmux.keybindings.changed`; re-reading here keeps the page correct
-    // when the event is late, and the generation check drops the older reply.
+    // The provider also sends `cmux.keybindings.changed`; re-reading covers a late event, and the generation check drops older replies.
     await this.reload();
   }
 
@@ -754,8 +733,7 @@ export class KeybindingsStore {
   }
 }
 
-/** The keybinding owner words these refusals for the person (KeybindingStrings); a failed write or
- *  keymap file shows the plain sentence. */
+/** The owner words these refusals (KeybindingStrings); a failed write or keymap file shows the plain sentence. */
 const SENTENCES = {
   [UNSUPPORTED]: OWNER_SENTENCE,
   "cmux.keybindings.refused": OWNER_SENTENCE,

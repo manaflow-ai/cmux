@@ -30,20 +30,24 @@ TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 # CLAUDE_CODE_OAUTH_TOKEN is shared with claude.yml and a dozen journeys; its limit turned proof run 46236449453's
 # start-chat (staging and prod, both past every machine step) into "API Error 429 rate limit".
 POOL_ENV = "CMUX_JOURNEY_CLAUDE_OAUTH_POOL"
+# The journey's own login (a cmux-next-cloud-journey environment secret, cloud-journey-prod's first choice). Proof run
+# 46252005432's prod job saw no pool there, only the shared login, which answered 429 ("slot 0 of 1 spent").
+JOURNEY_TOKEN_ENV = "CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN"
 PREFLIGHT_URL = "https://api.anthropic.com/v1/messages"
 PREFLIGHT_MODEL = "claude-haiku-5-5"
 
 
 def token_from(env) -> str:
-    """The first candidate login (pool, then CLAUDE_CODE_OAUTH_TOKEN), unasked: what `valid` checks at parse time."""
+    """The first candidate login (pool, the journey's login, then CLAUDE_CODE_OAUTH_TOKEN), unasked: what `valid` checks at parse time."""
     found = candidates(env)
     return found[0] if found else ""
 
 
 def candidates(env) -> list[str]:
-    """claude-login-pool.ts claudeLoginCandidates: the pool lines, then CLAUDE_CODE_OAUTH_TOKEN; trimmed, each once."""
+    """claude-login-pool.ts claudeLoginCandidates: the pool lines, the journey's own login, then CLAUDE_CODE_OAUTH_TOKEN;
+    trimmed, each once."""
     out: list[str] = []
-    for value in [*str(env.get(POOL_ENV) or "").splitlines(), env.get(TOKEN_ENV)]:
+    for value in [*str(env.get(POOL_ENV) or "").splitlines(), env.get(JOURNEY_TOKEN_ENV), env.get(TOKEN_ENV)]:
         token = str(value or "").strip()
         if token and not token.startswith("#") and token not in out:
             out.append(token)
