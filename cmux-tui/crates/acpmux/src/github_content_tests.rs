@@ -1,4 +1,4 @@
-//! `github_content.rs` against gh_quota.py: `github_content_cases.json` holds what the Python's
+//! `github_content.rs` against the Python original: `github_content_cases.json` holds what the Python's
 //! `content_kind` and `empty_write` answered for each call, generated from the Python itself.
 
 use super::{content_kind, empty_write, parse};

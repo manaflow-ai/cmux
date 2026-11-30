@@ -5,9 +5,8 @@
 //! or that cannot be told (`github_content::empty_write`); exit 0 either way (no process exit:
 //! the crash ratchet).
 //!
-//! The PATH shim's (leo-workspace `tools/gh-quota-shim`, `GH_SHIM_HELPERS_VIA_ACPMUX=1`) stand-in
-//! for `gh_quota.py content-kind` and the check of `gh_quota.py content-empty`: no daemon, no
-//! state, no interpreter. Any other exit (a usage error is 2) or other output means "ask gh_quota.py".
+//! For a `gh` wrapper on PATH that classifies content writes: no daemon, no state, no
+//! interpreter. Any other exit (a usage error is 2) or other output means "use your own fallback".
 
 use anyhow::Result;
 
@@ -31,7 +30,7 @@ pub fn run(args: GhContentArgs) -> Result<()> {
             Ok(())
         }
         Some(file) => {
-            // As gh_quota.py content-empty: an output that cannot be read is not judged empty.
+            // As the Python original content-empty: an output that cannot be read is not judged empty.
             let Ok(bytes) = std::fs::read(file) else { return Ok(()) };
             let out = String::from_utf8_lossy(&bytes);
             let why = crate::github_content::empty_write(&args.args, &out, None);
