@@ -3,6 +3,7 @@
 import datetime as dt
 from pathlib import Path
 import sys
+import http.client
 import unittest
 import urllib.error
 
@@ -77,6 +78,40 @@ class Listing(unittest.TestCase):
         # No prefix: the census sees the whole bucket, unlike the cache census's v1/.
         self.assertTrue(all("prefix" not in query for _, query in calls))
         self.assertTrue(all(path == "/bin" for path, _ in calls))
+
+    def test_a_page_cut_mid_body_is_read_again(self):
+        # Census (binaries) 2026-11-30 07:24Z: one IncompleteRead voided the whole walk.
+        calls = []
+
+        def getter(endpoint, path, query):
+            calls.append(path)
+            if len(calls) == 1:
+                raise http.client.IncompleteRead(b"x" * 10, 20)
+            return page([("a/x", 1, 1)])
+
+        text = census.list_page("https://r2.example", "bin", None, getter=getter)
+        self.assertIn("a/x", text)
+        self.assertEqual(len(calls), 2)
+
+    def test_retries_stop_at_the_bound_and_raise(self):
+        sleeps = []
+
+        def getter(endpoint, path, query):
+            raise http.client.IncompleteRead(b"", 5)
+
+        with self.assertRaises(http.client.IncompleteRead):
+            census.get_with_retry(getter, "https://r2.example", "/bin", {}, attempts=3, sleep=sleeps.append)
+        self.assertEqual(sleeps, [2, 4])
+
+    def test_a_refusal_is_not_retried(self):
+        calls = []
+
+        def getter(endpoint, path, query):
+            calls.append(path)
+            raise urllib.error.HTTPError("https://r2.example/", 403, "denied", {}, None)
+
+        self.assertIsNone(census.list_buckets("https://r2.example", getter=getter))
+        self.assertEqual(len(calls), 1)
 
     def test_a_key_that_cannot_list_buckets_falls_back(self):
         def refused(endpoint, path, query):
