@@ -1,3 +1,4 @@
+public import CMUXAuthCore
 public import CmuxNextCloud
 public import CmuxNextDaemon
 public import Foundation
@@ -5,12 +6,13 @@ import os
 
 public nonisolated extension CloudCredentialRelay {
     /// One install-bound relay shared by the app provider and private link carrier.
-    static func live(identity: MacInstallIdentity, baseURL: URL, capability: CloudPreApproval? = nil,
+    static func live(identity: MacInstallIdentity, baseURL: URL, buildSpace: CMUXBuildSpaceState, machineIO: CloudMachineIO?, capability: CloudPreApproval? = nil,
                      signedIn: @escaping @Sendable () async -> Bool,
                      allowedOps: @escaping @Sendable () async -> Set<String>,
                      carrierSocket: @escaping CarrierSocket = CloudCredentialRelay.noCarrier) -> CloudCredentialRelay {
-        let transport = InstallHTTPTransport(baseURL: baseURL)
+        let transport = InstallHTTPTransport(baseURL: baseURL, buildSpace: buildSpace, machineIO: machineIO)
         let headers = identity.requestHeaders
+        let backendOrigin = CloudCredentialRelay.normalizedOrigin(baseURL.absoluteString)
         return CloudCredentialRelay(
             // The person's pre-approval rides on every call (cmux-platform#1126); none held, the server checks in full.
             post: { path, body, bearer in
@@ -18,8 +20,12 @@ public nonisolated extension CloudCredentialRelay {
                 return try await transport.post(path, json: body, bearer: bearer.token, headers: headers.merging(approved) { $1 })
             },
             // The generation is read before the await: a drop while the token is minted makes this bearer stale.
+            // Signed in but not bound yet (the first call of a launch): wait for the bind, well inside the relay's deadline.
             token: {
                 let generation = capability?.generation()
+                if await signedIn() {
+                    return Bearer(token: try await identity.installToken(awaitingBind: .seconds(8)), generation: generation)
+                }
                 return Bearer(token: try await identity.installToken(), generation: generation)
             },
             invalidate: { capability?.drop(); await identity.invalidate() },
@@ -27,10 +33,14 @@ public nonisolated extension CloudCredentialRelay {
                 guard await signedIn() else { return Session(signedIn: false, team: nil) }
                 // Bill the install token's backend team, never the Stack team ID.
                 let token = try? await identity.installToken()
-                return Session(signedIn: true, team: token.flatMap(MacInstallIdentity.team(ofToken:)))
+                return Session(signedIn: true, team: token.flatMap(MacInstallIdentity.team(ofToken:)), backend: backendOrigin)
             },
+            // The relay's own checks never mint: a relayed op mints once, in its `token` step.
+            signedIn: signedIn,
             allowedOps: allowedOps,
-            carrierSocket: carrierSocket)
+            carrierSocket: carrierSocket,
+            backendOrigin: backendOrigin,
+            tokenTeam: MacInstallIdentity.team(ofToken:))
     }
 }
 
@@ -42,11 +52,16 @@ public struct CloudPreApproval: Sendable {
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
     private let platform: URL
     private let headers: [String: String]
+    private let buildSpace: CMUXBuildSpaceState
+    private let machineIO: CloudMachineIO?
 
-    /// `platform`: the origin that serves `POST /v1/cloud/capability`; `headers`: the install's request headers.
-    public init(platform: URL, headers: [String: String]) {
+    /// `platform`: the origin that serves `POST /v1/cloud/capability`; `headers`: the install's request headers;
+    /// `buildSpace`: a tagged dev build's cloud data space (``CloudConfiguration/buildSpace``); `machineIO`: the bundled cmux that sends.
+    public init(platform: URL, headers: [String: String], buildSpace: CMUXBuildSpaceState, machineIO: CloudMachineIO?) {
         self.platform = platform
         self.headers = headers
+        self.buildSpace = buildSpace
+        self.machineIO = machineIO
     }
 
     /// The account generation, read in the same step as a bearer is captured (before its await); Rust refuses a
@@ -83,7 +98,7 @@ public struct CloudPreApproval: Sendable {
     /// never by its time.
     private func fetch(team: String, installToken: String, id: Double?) {
         let sent = Self.nowMs()
-        let transport = InstallHTTPTransport(baseURL: platform)
+        let transport = InstallHTTPTransport(baseURL: platform, buildSpace: buildSpace, machineIO: machineIO)
         // task-owner: fire and forget; bounded by the transport's own timeout, and its answer only reaches Rust.
         Task { [headers] in
             let answer: (status: Int, body: Data) = (try? await transport.post("v1/cloud/capability", json: Data("{}".utf8), bearer: installToken, headers: headers)) ?? (status: 0, body: Data())
