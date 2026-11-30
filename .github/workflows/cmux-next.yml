@@ -1047,7 +1047,8 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
-          # Why: 2026-11-29-path-route-workspace.md
+          # Why: docs/ci/cmux-next-workflow-notes/2026-11-28-pool-ws-per-sparse-list.md
+          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
           ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
           key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
           have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
@@ -1147,15 +1148,29 @@ jobs:
           CI_HEAVY_AT_LAND: ${{ vars.CI_HEAVY_AT_LAND || '1' }}
           CI_LAND_TIER_AT_ASK: ${{ vars.CI_LAND_TIER_AT_ASK || '1' }}
         run: bash -e scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
+      - &ats
+        name: Check out the App token spread action
+        # Why: .github/actions/app-token-spread (#64871); no if: the step is continue-on-error and only the mint is gated.
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
+          persist-credentials: false
       - name: Mint a read token with its own quota
         id: base-red-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
       # Why: 2026-11-24-path_route-3.md, 2026-11-26-route-retry.md, 2026-11-27-base-red-token-burn.md
       - name: Jobs red on the base right now
@@ -1397,7 +1412,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
@@ -1411,15 +1425,19 @@ jobs:
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-owned-pool-routing-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -1449,15 +1467,19 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
+      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-glaeda-read-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
           permission-pull-requests: read
 
@@ -1793,6 +1815,14 @@ jobs:
         id: test-notification-centers
         continue-on-error: true
         run: scripts/cmux-next/check-test-notification-centers.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
+
+      # Why: cmuxterm-hq docs/handbook/test-argument-reads-main-actor.md (cmux#67167 broke CmuxNextAppTests' compile)
+      - name: Test arguments read no main-actor value
+        id: test-arguments-isolation
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
+          python3 -I scripts/cmux-next/check-test-arguments-isolation.py
 
       - name: String tables (21 languages)
         id: l10n
@@ -2191,6 +2221,7 @@ jobs:
             ${{ steps.crash-safety.outcome }}|Crash safety
             ${{ steps.raw-kvc.outcome }}|Private KVC is checked
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
+            ${{ steps.test-arguments-isolation.outcome }}|Test arguments read no main-actor value
             ${{ steps.l10n.outcome }}|String tables (21 languages)
             ${{ steps.module-resources.outcome }}|Module resource bundles
             ${{ steps.scrollbars.outcome }}|Scrollbars thin, one style
@@ -2580,7 +2611,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-app-compile-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
@@ -2590,13 +2620,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2801,7 +2839,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-fast-tier-rerun-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
@@ -2811,13 +2848,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2987,7 +3032,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
@@ -2997,13 +3041,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -3030,13 +3082,21 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
+      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-glaeda-read-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-actions: read
+          permission-pull-requests: read
 
       # Why: note-425
       - name: Restore the shared pool snapshot
@@ -3881,7 +3941,7 @@ jobs:
     needs: [path_route, push-head-preflight, web-bundles]
     if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 165
@@ -4440,7 +4500,7 @@ jobs:
     needs: [path_route, push-head-preflight, web-bundles]
     if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_DAEMON_TEST_STEP || '0') != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
     name: cmux-next daemon tests (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 135
@@ -4979,16 +5039,20 @@ jobs:
           # Why: 2026-11-24-generated-files-base-red-1.md
           path: .base-red-src
           sparse-checkout: scripts/ci
+      - *ats
       - name: Mint a read token with its own quota
         id: base-red-token
         # Why: 2026-11-29-github-token-403-app-token.md
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
       - name: Red on the base right now?
         id: decide
@@ -6066,15 +6130,19 @@ jobs:
           permission-organization-self-hosted-runners: read
           permission-actions: read
 
+      - *ats
       - name: Mint the owned-pool read token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-owned-pool-read-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
           permission-actions: read
@@ -6139,7 +6207,7 @@ jobs:
     needs: [path_route, push-head-preflight, dev-daily-tree-wait, web-bundles]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_DEV_RELEASE_FLEET || '0') != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
     name: cmux NEXT DEV Release compile (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 115
@@ -6856,13 +6924,22 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with-3
 
+      - *ats
       - name: Mint the owned-pool read token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-read-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
+          permission-actions: read
       - name: Place the compile
         id: place
         env:
