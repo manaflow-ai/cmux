@@ -72,6 +72,53 @@ pub(crate) fn agent_vm_in(registry: &Value, name: &str, url: &str) -> bool {
         == Some(&Value::Bool(true))
 }
 
+/// The registry's names, indexed once, for a caller that asks [`agent_vm_in`] of many peers
+/// (`Hub::peers`, one call per row): [`machine_named`] walks every machine per word, which at
+/// 191 machines and 293 rows was most of a `peers` call's time on the daemon's workers.
+/// Same answers: the first machine, in the registry's order, that lists the word.
+pub(crate) struct RegistryNames<'r> {
+    registry: &'r Value,
+    names: std::collections::HashMap<String, &'r str>,
+}
+
+impl<'r> RegistryNames<'r> {
+    pub(crate) fn new(registry: &'r Value) -> Self {
+        let mut names = std::collections::HashMap::new();
+        let machines = registry.get("machines").and_then(Value::as_object);
+        for (key, m) in machines.into_iter().flatten() {
+            let origin = registry.pointer(&format!(
+                "/origins/{}/hostnames",
+                key.replace('~', "~0").replace('/', "~1")
+            ));
+            let listed = [m.get("aliases"), origin]
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter_map(Value::as_str);
+            for word in std::iter::once(key.as_str()).chain(listed) {
+                names.entry(word.to_lowercase()).or_insert(key.as_str());
+            }
+        }
+        Self { registry, names }
+    }
+
+    fn machine_named(&self, word: &str) -> Option<&'r str> {
+        self.names.get(&word.trim().to_lowercase()).copied()
+    }
+
+    /// [`agent_vm_in`] against the indexed registry.
+    pub(crate) fn agent_vm(&self, name: &str, url: &str) -> bool {
+        let Some(host) = ssh_host(url) else { return false };
+        let Some(machine) = self.machine_named(name) else { return false };
+        if self.machine_named(&host) != Some(machine) {
+            return false;
+        }
+        self.registry.get("machines").and_then(|m| m.get(machine)).and_then(|m| m.get("agent_vm"))
+            == Some(&Value::Bool(true))
+    }
+}
+
 /// [`agent_vm_in`] against this machine's fleet registry now (module docs).
 pub(crate) fn registry_agent_vm(name: &str, url: &str) -> bool {
     let (source, set) = super::admission::registry_source();

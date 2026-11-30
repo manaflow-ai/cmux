@@ -115,11 +115,11 @@ path = "tests/test_ci_cargo_affected.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_cargo_lock_members.py"
+path = "tests/test_ci_cargo_delta_matched_entry.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_cargo_delta_matched_entry.py"
+path = "tests/test_ci_cargo_lock_members.py"
 lane = "linux-guard"
 
 [[test]]
@@ -128,6 +128,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cdn_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cef_shim_compile_route.py"
 lane = "linux-guard"
 
 [[test]]
@@ -145,6 +149,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_check_repo_variables.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_check_test_struct_literals.py"
 lane = "linux-guard"
 
 [[test]]
@@ -231,6 +239,10 @@ lane = "linux-guard"
 path = "tests/test_ci_db_expand_contract.py"
 lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
+path = "tests/test_ci_dead_label_reaper.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
@@ -542,11 +554,11 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_public_user_agent.py"
+path = "tests/test_ci_ios_sim_public_requeue.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_public_requeue.py"
+path = "tests/test_ci_ios_sim_public_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
@@ -555,8 +567,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_auto_request.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_verify_auto_request.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_detach.py"
@@ -601,11 +612,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_staging_journey_builds_bounded.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
 
 [[test]]
 path = "tests/test_ci_label_has_provider.py"
@@ -1365,6 +1371,11 @@ path = "tests/test_ci_spec_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
+
+[[test]]
 path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
@@ -1401,6 +1412,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ci_tailnet_oidc_identity_scope.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tailscale_action_keeps_host_identity.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1468,6 +1483,10 @@ path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_warm.py"
 lane = "linux-guard"
 
@@ -1477,10 +1496,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_tui_build_first_attempt_cap.py"
 lane = "linux-guard"
 
 [[test]]

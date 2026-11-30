@@ -109,13 +109,17 @@ pub fn derive(registry: Option<&Value>, name: &str) -> Option<Value> {
 /// `elastic` there wins over the registry's `lanes.elastic`, and a draining or drained slot
 /// accepts no new lanes. A slot the maker names gets `elastic` even with no `lanes` entry.
 pub fn derive_with(registry: Option<&Value>, maker: Option<&Value>, name: &str) -> Option<Value> {
+    derive_for(placement::machine(registry, name), maker, name)
+}
+
+/// [`derive_with`] given the registry entry `name` answers to (`placement::machine`).
+fn derive_for(machine: Option<&Value>, maker: Option<&Value>, name: &str) -> Option<Value> {
     let run = maker
         .and_then(|m| m.get("slots"))
         .and_then(|s| s.get(name))
         .and_then(|s| s.get("elastic"))
         .filter(|e| e.get("state").and_then(Value::as_str).is_some());
-    let lanes =
-        placement::machine(registry, name).and_then(|m| m.get("lanes")).filter(|l| l.is_object());
+    let lanes = machine.and_then(|m| m.get("lanes")).filter(|l| l.is_object());
     if lanes.is_none() && run.is_none() {
         return None;
     }
@@ -218,11 +222,14 @@ pub fn annotate(rows: &mut [Value], registry: Option<&Value>) {
 }
 
 /// [`annotate`] with the maker's fresh states ([`maker_states`]) over the registry.
+/// The registry's names are indexed once for all rows (`placement::machines_by_name`), not
+/// walked per row.
 pub fn annotate_with(rows: &mut [Value], registry: Option<&Value>, maker: Option<&Value>) {
+    let by_name = placement::machines_by_name(registry);
     for row in rows {
         let Some(name) = row.get("name").and_then(Value::as_str) else { continue };
-        if let (Some(elastic), Some(obj)) =
-            (derive_with(registry, maker, name), row.as_object_mut())
+        let machine = by_name.get(&placement::canonical(name)).copied();
+        if let (Some(elastic), Some(obj)) = (derive_for(machine, maker, name), row.as_object_mut())
         {
             obj.insert("elastic".into(), elastic);
         }
