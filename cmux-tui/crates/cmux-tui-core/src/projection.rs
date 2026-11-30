@@ -130,8 +130,7 @@ use serde_json::{Value, json};
 pub const PROJECTION_CAPABILITY: &str = "projection-v1";
 /// The capability that carries `"head"` and `"extend"` on `projection.serve`.
 pub const PROJECTION_EXTEND_CAPABILITY: &str = "projection-extend-v1";
-/// The wire version a `projection.serve` line and its answer name for binary lines and packed
-/// answers (module docs).
+/// Wire version: binary lines, packed answers.
 pub const WIRE: u32 = 2;
 /// The one op: a dial that serves a projection.
 pub const SERVE: &str = "projection.serve";
@@ -139,11 +138,11 @@ pub const SERVE: &str = "projection.serve";
 pub const LAYER: &str = "projection.layer";
 pub const FILES: &str = "projection.files";
 pub const DROP: &str = "projection.drop";
-/// Bring Back carried the upper layer, as it was at a mark, to the Mac: free it.
+/// Layer brought back to a mark: free it.
 pub const BROUGHT_BACK: &str = "projection.brought_back";
 /// The chat is archived or deleted: free its projection.
 pub const RELEASE: &str = "projection.release";
-/// The folder was removed from its chat: seal and unmount it, keep its edits (module docs).
+/// Folder left chat: seal; keep its edits.
 pub const DETACH: &str = "projection.detach";
 /// Pinned folders' dials (module docs).
 pub const PIN: &str = "projection.pin";
@@ -155,14 +154,13 @@ pub const WARM: &str = "projection.warm";
 pub const WARM_MAX_FILES: usize = 256;
 /// The most bytes one [`WARM`] fetches.
 pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
-/// What the agent changed that Bring Back would carry, and what stays on the machine, as counts
-/// (module docs).
+/// Counts: Bring Back's changes, what stays here.
 pub const UNSYNCED: &str = "projection.unsynced";
 /// How much of the folder this machine holds (module docs).
 pub const SYNC_STATUS: &str = "projection.sync_status";
 #[path = "projection_sync_status.rs"]
 mod sync_status;
-/// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
+/// First reap delay (lets acpmux start).
 const REAP_FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the reaper runs.
 pub const REAP_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
@@ -170,7 +168,7 @@ pub const REAP_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 
 const CHATS_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 /// The most bytes of paths a `projection.files` dial may send.
 const MAX_PATHS_BYTES: u64 = 256 * 1024 * 1024;
-/// The largest encoded manifest a dial may send (a 1.1 M-entry folder encodes to 14 MB).
+/// Manifest cap (1.1 M entries ≈ 14 MB).
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -180,34 +178,30 @@ struct ServeLine {
     at: String,
     #[serde(default)]
     manifest_bytes: u64,
-    /// A running server reconnecting, including when it resends its entire manifest.
+    /// Reconnect, even with a full manifest.
     #[serde(default)]
     redial: bool,
     /// The bytes after this line, both ways, travel as [`LineWriter`] lines.
     #[serde(default)]
     lines: bool,
-    /// [`WIRE`] or more: the Mac reads binary lines and packed answers (module docs).
+    /// [`WIRE`]+: binary, packed answers.
     #[serde(default)]
     wire: u32,
-    /// With no manifest bytes and no mount of this name: the stored revision to mount instead
-    /// (RFD 0007, open question 3). The Mac sends this on a resume, so the listing comes from the
-    /// store and not over its uplink.
+    /// No manifest and no mount: mount this stored revision (RFD 0007 Q3); sent on resume so
+    /// the listing skips the uplink.
     #[serde(default)]
     revision: Option<RevisionRef>,
-    /// `projection-extend-v1`: the manifest is a head, and the folder's sync barrier is held at
-    /// its head until the extend.
+    /// `projection-extend-v1`: head; barrier holds.
     #[serde(default)]
     head: bool,
-    /// `projection-extend-v1`: the manifest is the whole folder's, for the mount of `name`.
+    /// `projection-extend-v1`: full manifest
     #[serde(default)]
     extend: bool,
-    /// The folder on the Mac this projects, as that Mac names it. The mount table carries it
-    /// ([`fsname_for`]), so the agent's `this_folder` tool can say which Mac folder it mirrors.
+    /// The Mac's name for this folder; in the mount table ([`fsname_for`]) for `this_folder`.
     #[serde(default)]
     from: Option<String>,
-    /// RFD 0211, read-only projection: mount with no upper layer, so every write in the folder
-    /// answers `EROFS` and nothing the machine does is there to come back. The answer says
-    /// `"read_only": true` once it is; a machine that answers without it ignored this field.
+    /// RFD 0211: no upper layer, writes get `EROFS`. Answer has `"read_only": true`;
+    /// lacking it, the machine ignored this.
     #[serde(default)]
     read_only: bool,
 }
@@ -245,20 +239,17 @@ fn fetch_revision(revision: &RevisionRef) -> Result<cmux_projection::manifest::M
     .map_err(|error| unavailable(format!("{error:#}")))
 }
 
-/// The first byte of every [`LineWriter`] line: never a JSON value's first byte, so a carrier
-/// that sorts lines by their JSON never reads one as a request or a reply.
+/// Leads each [`LineWriter`] line; not a JSON first byte, so never read as a request.
 const LINE_MARK: u8 = b'~';
-/// The first byte of every binary [`LineWriter`] line: never a JSON value's first byte either.
+/// Leads binary lines; not a JSON first byte.
 const BINARY_MARK: u8 = b'!';
-/// In a binary line, the byte that escapes the next: `\\` is itself and `\n` a newline.
+/// Escape: `\\` is itself, `\n` a newline.
 const ESCAPE: u8 = b'\\';
-/// The most bytes one [`LineWriter`] line carries (1.4 MB of text, or at most 2 MiB of escaped
-/// binary, far below the carrier's 16 MiB line limit).
+/// Per line: 1.4 MB as text, ≤2 MiB escaped; carrier's limit is 16 MiB.
 const LINE_BYTES: usize = 1024 * 1024;
 
-/// Bytes written as lines: each `write` of up to [`LINE_BYTES`] becomes one line, `~` and its
-/// base64, or with [`LineWriter::binary`] `!` and the bytes with each newline and [`ESCAPE`]
-/// escaped (0.8% more on compressed bytes, against base64's 33%).
+/// A line per `write` ≤ [`LINE_BYTES`]: `~`+base64, or `!`+[`ESCAPE`]-escaped
+/// ([`LineWriter::binary`]; +0.8% vs +33%).
 pub struct LineWriter<W: Write> {
     inner: W,
     binary: bool,
@@ -269,7 +260,7 @@ impl<W: Write> LineWriter<W> {
         Self { inner, binary: false }
     }
 
-    /// A writer of binary lines, for a reader that said it takes them (`"wire": 2`).
+    /// Binary, for a `"wire": 2` reader.
     pub fn binary(inner: W) -> Self {
         Self { inner, binary: true }
     }
@@ -358,7 +349,7 @@ impl<R: std::io::BufRead> Read for LineReader<R> {
     }
 }
 
-/// The bytes of a binary line's `escaped` text (after its mark, before its newline).
+/// `escaped` excludes mark and newline.
 fn unescape(escaped: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(escaped.len());
     let mut rest = escaped.iter();
@@ -386,14 +377,13 @@ fn wants_lines(first: &str) -> bool {
     serde_json::from_str::<ServeLine>(first).is_ok_and(|line| line.lines)
 }
 
-/// Whether the dial line `first` is a `projection.serve` whose Mac reads binary lines and packed
-/// answers ([`WIRE`]).
+/// A `projection.serve` dial with `wire` ≥ [`WIRE`].
 fn wants_wire(first: &str) -> bool {
     serde_json::from_str::<ServeLine>(first)
         .is_ok_and(|line| line.cmd == SERVE && line.wire >= WIRE)
 }
 
-/// `projection.serve` (or one of Bring Back's dials) when `line` asks for it, exactly.
+/// `projection.serve` or Bring Back's dial
 #[must_use]
 pub fn frame_command(line: &str) -> Option<&'static str> {
     if !line.contains("projection.") {
@@ -411,8 +401,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
         .find(|known| *known == cmd)
 }
 
-/// The capabilities to advertise: [`PROJECTION_CAPABILITY`] where a projection can mount (Linux,
-/// with this daemon's file roots installed).
+/// [`PROJECTION_CAPABILITY`] on Linux with file roots installed.
 #[must_use]
 pub fn advertised() -> Vec<&'static str> {
     if cfg!(target_os = "linux") && crate::fs_ops::installed().is_some() {
@@ -426,8 +415,7 @@ pub fn advertised() -> Vec<&'static str> {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Projected {
     link: Arc<cmux_projection::link::Link>,
-    /// What the manifest it mounted hashed to (a dial with another manifest remounts); after an
-    /// extend, the full manifest's.
+    /// Manifest hash (others remount); full one's once extended.
     digest: AtomicU64,
     at: PathBuf,
     /// Mounted with no upper layer ([`ServeLine::read_only`]).
@@ -435,10 +423,10 @@ struct Projected {
     /// What the mount serves: its pins are read and changed here.
     #[cfg(target_os = "linux")]
     overlay: Arc<cmux_projection::overlay::Overlay>,
-    /// The full manifest's mapping once the mount was extended (the streams then speak its indices).
+    /// Full manifest's indices, once extended.
     #[cfg(target_os = "linux")]
     ext: Mutex<Option<Arc<cmux_projection::lower::Ext>>>,
-    /// The folder's sync barrier, held at its head from a `"head": true` dial until the extend.
+    /// Held from `"head": true` until extend.
     #[cfg(target_os = "linux")]
     barrier: Mutex<Option<BarrierSync>>,
     #[cfg(target_os = "linux")]
@@ -449,7 +437,7 @@ struct Projected {
 }
 
 impl Projected {
-    /// The mapping a stream of this mount speaks through: the full manifest's once extended.
+    /// Stream mapping (full once extended).
     fn ext(&self) -> Option<Arc<cmux_projection::lower::Ext>> {
         #[cfg(target_os = "linux")]
         {
@@ -470,9 +458,7 @@ fn projections() -> &'static Mutex<HashMap<String, Arc<Projected>>> {
 /// An error answer's code and message.
 type Refusal = (&'static str, String);
 
-/// Serves one projection dial: `first` is its first line, `leftover` what was read after it.
-/// `roots` are the folders a projection may mount below (the daemon's file roots). Returns when
-/// the Mac closes the dial.
+/// Serves a projection dial (`first` line, then `leftover`) below file `roots` until the Mac closes it.
 pub fn serve(stream: &UnixStream, first: &str, leftover: Vec<u8>, roots: &[PathBuf]) {
     let (Ok(reader), Ok(writer)) = (stream.try_clone(), stream.try_clone()) else { return };
     let _ = stream.set_read_timeout(None);
@@ -480,9 +466,8 @@ pub fn serve(stream: &UnixStream, first: &str, leftover: Vec<u8>, roots: &[PathB
     serve_io(reader, writer, first, leftover, roots);
 }
 
-/// [`serve`] on a dial given as its two halves: what the Mac sends (after `first` and
-/// `leftover`) and where its answers go. The Cloud carrier's dials arrive this way, as a line
-/// connection of the local socket (server `fs_wire::serve_local_projection`).
+/// [`serve`] on split halves (Mac's bytes, answers): Cloud carrier dials
+/// (server `fs_wire::serve_local_projection`).
 pub fn serve_io(
     reader: impl Read,
     writer: impl Write + Send + 'static,
@@ -503,8 +488,7 @@ pub fn serve_io(
     }
 }
 
-/// Mounts (or attaches) and answers on `writer`, then serves the projection's asks with
-/// `framed(writer)` until the Mac closes the dial.
+/// Mount/attach, answer, serve via `framed(writer)` until close
 fn serve_dial<R: Read, W: Write + Send + 'static, F: Write + Send + 'static>(
     mut reader: R,
     mut writer: W,
@@ -541,15 +525,13 @@ fn serve_dial<R: Read, W: Write + Send + 'static, F: Write + Send + 'static>(
             return;
         }
     };
-    // The Mac is back: the next read that fails for its absence starts a new episode.
+    // Mac back; next absence: new episode.
     #[cfg(target_os = "linux")]
     projected.away.back();
     projected.link.serve_with(reader, framed(writer), projected.ext());
 }
 
-/// Where an away episode's notice goes: `(mount point, chat also told, prompt id, notice title,
-/// notice text)`.
-/// The daemon installs it once ([`tell_away_with`]); with none, nobody is told.
+/// Away notice sink `(mount, chat told, prompt id, title, text)`; [`tell_away_with`] sets it.
 type AwayTeller = Box<dyn Fn(&Path, Option<&str>, &str, &str, &str) + Send + Sync>;
 
 fn away_teller() -> &'static OnceLock<AwayTeller> {
@@ -557,8 +539,7 @@ fn away_teller() -> &'static OnceLock<AwayTeller> {
     &TELLER
 }
 
-/// Sends every projection's away notices through `teller` (the first call wins): the daemon
-/// hands each one to the agent sessions working in the folder.
+/// Sends away notices to `teller` (first wins): the folder's agent sessions.
 pub(crate) fn tell_away_with(
     teller: impl Fn(&Path, Option<&str>, &str, &str, &str) + Send + Sync + 'static,
 ) {
@@ -568,9 +549,8 @@ pub(crate) fn tell_away_with(
 /// The sender an away notice names.
 pub(crate) const AWAY_SENDER: &str = "cmux";
 
-/// The title and body of the notice that tells the agent about away episode `report` of the
-/// projection mounted at `at` (RFD 0007: "The session tells the agent once, in its context, that
-/// the Mac is away and which reads failed; it does not retry on its own").
+/// Notice (title, body) for away episode `report` at `at`: RFD 0007 tells the agent once
+/// which reads failed, without retrying.
 #[must_use]
 pub(crate) fn away_notice(at: &Path, report: &cmux_projection::away::Report) -> (String, String) {
     let reads = if report.failed == 1 { "read" } else { "reads" };
@@ -606,21 +586,19 @@ pub(crate) fn away_notice(at: &Path, report: &cmux_projection::away::Report) -> 
     (title, body)
 }
 
-/// The prompt text of a notice from [`AWAY_SENDER`] (acpmux's `prompt_provenance::notice_text`
-/// for a `warn` notice with no host or links), so an agent or page that knows no notice reads it.
+/// [`AWAY_SENDER`]'s notice as plain prompt (acpmux `prompt_provenance::notice_text`, `warn`).
 #[must_use]
 pub(crate) fn away_prompt(title: &str, body: &str) -> String {
     format!("[notice from {AWAY_SENDER} · WARN] {title}\n{body}")
 }
 
-/// Tells the installed teller about episode `report` of projection `name` at `at`.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn tell_away(name: &str, at: &Path, report: &cmux_projection::away::Report) {
     let (title, body) = away_notice(at, report);
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
-    // Unique across daemon restarts: acpmux answers a resent prompt id from its log.
+    // Restart-unique: acpmux dedups by id.
     let prompt_id = format!("projection-away-{name}-{started}-{}", report.episode);
     eprintln!(
         "cmux-tui: projection {name}: the Mac is away, {} reads failed; telling the agent",
@@ -658,8 +636,7 @@ struct WayBackLine {
     /// [`DETACH`]'s chat: the one that removed the folder.
     #[serde(default)]
     chat: Option<String>,
-    /// [`LAYER`]: leave dependency, cache and build folders out of the listing
-    /// (`cmux_projection::layer::Layer::collect_pruned`); they follow it as `pruned_bytes`.
+    /// [`LAYER`]: deps/caches/builds as `pruned_bytes` (`Layer::collect_pruned`)
     #[serde(default)]
     prune: bool,
 }
@@ -678,8 +655,7 @@ fn state_of(name: &str) -> Result<PathBuf, Refusal> {
         .ok_or(("projection.unavailable", "no state folder".to_owned()))
 }
 
-/// Serves one of Bring Back's dials (module docs): its answer line on `writer`, the bytes after
-/// it through `framed(writer)` (text lines on a `"lines": true` dial), or the refusal.
+/// Serves a Bring Back dial: answer line, then bytes via `framed(writer)`, or refusal.
 fn way_back<W: Write, F: Write>(
     cmd: &str,
     first: &str,
@@ -722,8 +698,7 @@ enum WayBackBody {
     Files(PathBuf, Vec<String>),
 }
 
-/// The `data` of one of Bring Back's answers and the bytes that follow it, after reading what
-/// the dial sends.
+/// A Bring Back answer's `data` and following bytes.
 fn way_back_answer(
     cmd: &str,
     first: &str,
@@ -741,8 +716,7 @@ fn way_back_answer(
             if !state.is_dir() {
                 return Err(("projection.unknown", format!("no projection {} here", line.name)));
             }
-            // Taken before the listing: a write between the two makes the mark older than the
-            // listing, so `projection.brought_back` finds it changed and keeps everything.
+            // Mark first: a write between makes `projection.brought_back` keep all.
             let mark = cmux_projection::state::mark(&state).map_err(|error| io(&error))?;
             let (layer, pruned) = if line.prune {
                 cmux_projection::layer::Layer::collect_pruned(&state)
@@ -752,8 +726,7 @@ fn way_back_answer(
             .map_err(|error| io(&error))?;
             let mut encoded = layer.encode().map_err(|error| io(&error))?;
             let data = if line.prune {
-                // The pruned folders follow the listing, so a dial with thousands of them
-                // (`__pycache__` in every package) never makes a long answer line.
+                // Sent after, so many `__pycache__` never make a long answer line.
                 let more = cmux_projection::layer::Layer::encode_pruned(&pruned)
                     .map_err(|error| io(&error))?;
                 let data = json!({"bytes": encoded.len(), "upper": layer.upper.len(),
@@ -814,7 +787,7 @@ fn way_back_answer(
 /// The most pruned folders [`UNSYNCED`]'s answer names.
 const UNSYNCED_FOLDERS: usize = 256;
 
-/// [`UNSYNCED`]'s answer for the projection whose state folder is `state` (module docs).
+/// [`UNSYNCED`]'s answer for `state`.
 fn unsynced(state: &Path, prune: bool) -> anyhow::Result<Value> {
     let (layer, pruned) = if prune {
         cmux_projection::layer::Layer::collect_pruned(state)?
@@ -839,7 +812,7 @@ fn unsynced(state: &Path, prune: bool) -> anyhow::Result<Value> {
     })
 }
 
-/// [`PIN`], [`UNPIN`] or [`PINS`] of projection `line.name`, mounted here (module docs).
+/// [`PIN`], [`UNPIN`] or [`PINS`] here.
 fn pin_answer(cmd: &str, line: &WayBackLine) -> Result<Value, Refusal> {
     let projected =
         projections().lock().unwrap_or_else(PoisonError::into_inner).get(&line.name).cloned();
@@ -887,8 +860,7 @@ fn pin_answer(cmd: &str, line: &WayBackLine) -> Result<Value, Refusal> {
     Ok(data)
 }
 
-/// A pin's or an unpin's `errno` as an answer's code and message.
-/// `missing` says what `ENOENT` means for it.
+/// Pin `errno` as refusal; `missing` explains `ENOENT`.
 fn pin_refusal(errno: i32, path: &str, missing: &str) -> Refusal {
     let shown = if path.is_empty() { "the whole folder" } else { path };
     match errno {
@@ -935,10 +907,8 @@ impl Projected {
     }
 }
 
-/// [`BROUGHT_BACK`] or [`RELEASE`] of projection `line.name`, whose state folder is `state`: the
-/// record says why, the projection ends and its state goes; the bytes freed. A brought-back upper
-/// layer written since the Mac's mark (before the unmount or after it) stays whole:
-/// `projection.edited_since`.
+/// [`BROUGHT_BACK`]/[`RELEASE`] of `line.name`: record why, end, free `state`; an upper
+/// edited since Mac's mark stays (`projection.edited_since`).
 fn free(cmd: &str, line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
     use cmux_projection::reap::{self, Why};
     use cmux_projection::state::{self as record, BroughtBack, Release, Released};
@@ -956,7 +926,7 @@ fn free(cmd: &str, line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
         .map(|r| r.at.clone())
         .or_else(|| table.get(&line.name).map(|projected| projected.at.clone()))
         .unwrap_or_default();
-    // Detach gave up this path. Only the state directory still belongs to this projection.
+    // Detached: only the state dir is ours.
     let at = (!recorded_at.as_os_str().is_empty() && !record.is_some_and(|r| r.detached.is_some()))
         .then_some(recorded_at.as_path());
     let why = if cmd == BROUGHT_BACK {
@@ -1016,8 +986,7 @@ pub(crate) fn detach_notice(at: &Path) -> (String, String) {
     (title, body)
 }
 
-/// [`DETACH`] of projection `line.name`, whose state folder is `state`: sealed now, unmounted
-/// lazily, recorded detached, the agents told. Never deletes state.
+/// [`DETACH`] `line.name`: seal, lazy-unmount, record, tell agents; keep state.
 fn detach(line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
     detach_with_timeout(line, state, std::time::Duration::from_secs(5))
 }
@@ -1042,8 +1011,7 @@ fn detach_with_timeout(
     let mut table = projections().lock().unwrap_or_else(PoisonError::into_inner);
     #[cfg(target_os = "linux")]
     if let Some(projected) = table.get(&line.name).cloned() {
-        // An admitted copy-up can be waiting for bytes from the Mac. Other projections
-        // must remain usable while it finishes. Only unmount the instance we sealed.
+        // A copy-up may await Mac bytes; others stay usable. Unmount only ours.
         drop(table);
         if !projected.overlay.seal(drain_timeout) {
             return Err((
@@ -1077,8 +1045,7 @@ fn detach_with_timeout(
         {
             // Out of the folder tree now; the session ends once the last open file closes.
             cmux_projection::mount::unmount_stale(&projected.at);
-            // The empty mount point goes too, so a write there after the removal fails (ENOENT)
-            // instead of landing on this machine's disk outside every projection. Only if empty.
+            // Drop the empty mount point: later writes fail (ENOENT), not hit local disk.
             let _ = std::fs::remove_dir(&projected.at);
             if let Some(mounted) =
                 projected.mounted.lock().unwrap_or_else(PoisonError::into_inner).take()
@@ -1111,8 +1078,7 @@ fn detach_with_timeout(
     Ok(json!({"detached": true, "was_mounted": was_mounted, "mark": mark}))
 }
 
-/// Ends projection `name`: this daemon's mount of it, or a dead daemon's mount left at `at`.
-/// `table` is [`projections`], held.
+/// Ends `name`: ours, or a dead daemon's at `at`; `table` held.
 fn end(table: &mut HashMap<String, Arc<Projected>>, name: &str, at: Option<&Path>) {
     if let Some(old) = table.remove(name) {
         old.link.detach();
@@ -1130,7 +1096,7 @@ fn end(table: &mut HashMap<String, Arc<Projected>>, name: &str, at: Option<&Path
     let _ = at;
 }
 
-/// Whether `at` is a mount point (or a dead one: a FUSE mount whose daemon is gone fails `stat`).
+/// Mount point, or dead FUSE (fails `stat`).
 #[cfg(target_os = "linux")]
 fn is_mount(at: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
@@ -1175,8 +1141,7 @@ impl cmux_projection::reap::Live for DaemonMounts {
     }
 }
 
-/// One reaper pass now: this machine's chats from acpmux at `acpmux_socket`, then
-/// [`cmux_projection::reap::pass`] over the projections' state. Logs each reclaim.
+/// Reads acpmux chats, runs [`cmux_projection::reap::pass`]; logs reclaims.
 pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report {
     use cmux_projection::reap;
     let chats = acpmux_socket.map_or_else(reap::Chats::unread, |socket| {
@@ -1218,12 +1183,10 @@ pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report 
     report
 }
 
-/// One aging pass over every projection's content store
-/// (`cmux_projection::overlay::content::Content::age`: unread bytes go cold, then are deleted
-/// unless pinned): a mounted one through its overlay, an unmounted one through
-/// `cmux_projection::overlay::age_unmounted` (its persisted pins; compress-only when they cannot
-/// be read), with the projection table locked so no mount opens that store meanwhile. Then the machine's held number (`cmux_projection::hold::held`) written to
-/// `projection-held.json` in the workspace state folder for NOW's now-bytes source. Logs both.
+/// Ages each content store (`Content::age`: unread goes cold, then deleted unless pinned):
+/// via overlay if mounted, else `overlay::age_unmounted` (compress-only if pins
+/// unreadable), table locked. Writes `cmux_projection::hold::held` to state's
+/// `projection-held.json` for NOW.
 pub fn age_once() -> Option<cmux_projection::hold::Held> {
     let started = std::time::Instant::now();
     #[cfg(target_os = "linux")]
@@ -1257,8 +1220,7 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
         let states = crate::platform::workspace_state_dir().map(|dir| dir.join("projections"));
         for entry in states.iter().flat_map(std::fs::read_dir).flatten().filter_map(Result::ok) {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-            // Held across the pass: a mount of this name waits for it (`mount` opens the store
-            // with the table locked), as the reaper's frees do.
+            // Held for the pass: `mount` opens the store locked, so it waits.
             let table = projections().lock().unwrap_or_else(PoisonError::into_inner);
             if table.contains_key(&name) {
                 continue;
@@ -1300,8 +1262,7 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
     Some(held)
 }
 
-/// Starts the reaper thread: a pass [`REAP_FIRST_AFTER`] the daemon starts, then every
-/// [`REAP_EVERY`]. Only where this daemon serves projections (Linux, with file roots), and once.
+/// Once, Linux with roots: reap [`REAP_FIRST_AFTER`] after start, then each [`REAP_EVERY`].
 pub fn start_reaper(acpmux_socket: Option<PathBuf>) {
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Some(state) = crate::platform::workspace_state_dir() {
@@ -1340,7 +1301,7 @@ fn allow_redial(state: &Path, name: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Reads the dial's manifest and mounts it (or finds the mount it attaches to again).
+/// Mounts the manifest or reattaches.
 fn attach(
     first: &str,
     reader: &mut impl Read,
@@ -1371,8 +1332,7 @@ fn attach(
     let digest = fnv(&encoded);
     let table = projections().lock().unwrap_or_else(PoisonError::into_inner);
     let existing = table.get(&line.name).cloned();
-    // A timed-out detach keeps the old overlay until its admitted edits drain. A redial
-    // may supply those edits' missing bytes, but a serve/extend must not replace their state.
+    // Timed-out detach drains: a redial may feed it, a serve/extend can't replace it.
     #[cfg(target_os = "linux")]
     if line.extend || (!line.redial && !encoded.is_empty()) {
         allow_replacement(existing.as_ref(), &line.name)?;
@@ -1380,8 +1340,7 @@ fn attach(
     if line.extend {
         drop(table);
         let (extended, data) = extend(&line.name, &at, &encoded, existing, started)?;
-        // The old mount can finish extending after detach or replacement. Only a live mount
-        // can refresh its record, under the same lock that removes it.
+        // Late extend: only a live mount updates its record (removal's lock).
         let table = projections().lock().unwrap_or_else(PoisonError::into_inner);
         if !table.get(&line.name).is_some_and(|current| Arc::ptr_eq(current, &extended)) {
             return Err((
@@ -1392,8 +1351,7 @@ fn attach(
         attached_in(&state, &at);
         return Ok((extended, data));
     }
-    // An existing server redials without a manifest. Only a new explicit serve may add back a
-    // detached folder. Check alongside detach's table update, before offering a manifest retry.
+    // Only a new serve revives a detached folder; check under detach's lock, before a retry.
     if line.redial || encoded.is_empty() {
         allow_redial(&state, &line.name)?;
     }
@@ -1410,7 +1368,7 @@ fn attach(
     drop(table);
     let mut from_store = None;
     let (manifest, digest) = if encoded.is_empty() {
-        // Not mounted here (a resume, a daemon restart): the stored revision, when the Mac named one.
+        // Not here (resume, restart): stored revision.
         let Some(revision) = &line.revision else {
             return Err(("projection.unknown", format!("no projection {} here", line.name)));
         };
@@ -1424,7 +1382,7 @@ fn attach(
     };
     let (files, bytes) = manifest.totals();
     let entries = manifest.len();
-    // The upper layer and the cache: this daemon's own state, beside the folder roots, never in them.
+    // Upper and cache: our state, outside roots.
     let projected = mount(&line, manifest, &state, &at, digest)?;
     if let (Some(dir), Some(home)) = (state.parent(), std::env::var_os("HOME")) {
         if let Err(error) = git_stat::keep(dir, Path::new(&home), &at) {
@@ -1464,8 +1422,7 @@ fn allow_replacement(existing: Option<&Arc<Projected>>, name: &str) -> Result<()
     Ok(())
 }
 
-/// `projection-extend-v1`: the mount of `name` at `at` takes the full manifest `encoded` in place
-/// of the one it mounted, and its sync barrier (held at the head by a `"head": true` dial) opens.
+/// `projection-extend-v1`: `name` takes full manifest `encoded`; its barrier opens.
 #[cfg(target_os = "linux")]
 fn extend(
     name: &str,
@@ -1482,7 +1439,7 @@ fn extend(
     }
     let digest = fnv(encoded);
     if projected.digest.load(Ordering::Relaxed) == digest {
-        // The same manifest again (a dial that retried): nothing to swap, the barrier may still wait.
+        // Retried dial: no swap; barrier may wait.
         open_barrier(&projected)?;
         return Ok((projected, json!({"at": at, "extended": true, "added": 0})));
     }
@@ -1526,7 +1483,7 @@ fn extend(
     Err(("projection.unavailable", "projected folders mount on Linux only".into()))
 }
 
-/// Marks the folder's sync barrier ready, when a `"head": true` dial left it held at the head.
+/// Opens a `"head": true` dial's barrier.
 #[cfg(target_os = "linux")]
 fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
     let held = projected.barrier.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -1538,8 +1495,7 @@ fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
     }
 }
 
-/// `at` as a mount point: absolute, below one of `roots`, and a folder that is empty (made when
-/// missing). A dead mount left there by an earlier daemon is cleared first.
+/// `at`: absolute, under `roots`, empty (made if missing), dead mounts cleared.
 fn mount_point(at: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
     let path = PathBuf::from(at);
     let refused = |why: &str| ("projection.params_invalid", format!("{at}: {why}"));
@@ -1551,9 +1507,7 @@ fn mount_point(at: &str, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
         return Err(refused("not an absolute, plain path"));
     }
     let parent = path.parent().ok_or_else(|| refused("no folder above it"))?;
-    // Resolve the nearest existing ancestor first. This validates symlinked and existing
-    // components before creating anything, so a rejected request cannot leave an arbitrary tree
-    // outside the daemon's approved roots.
+    // Check the nearest existing ancestor (symlinks too) first, so a refusal creates nothing outside roots.
     let mut existing = parent;
     while !existing.exists() {
         existing = existing.parent().ok_or_else(|| refused("no existing ancestor"))?;
@@ -1608,16 +1562,14 @@ fn mount(
     let name = &line.name;
     let head = line.head;
     let from = line.from.as_deref();
-    // Preparing a manifest can overlap detach. Recheck under the lock that detach
-    // holds, before replacing a mount or clearing its persisted detached state.
+    // Races detach: recheck under its lock before remount clears detached state.
     if line.redial || line.manifest_bytes == 0 {
         allow_redial(state, name)?;
     }
     allow_replacement(table.get(name), name)?;
-    // A barrier the old mount held at its head: a remount that is no head dial has the whole
-    // folder to offer, so it opens (below, once that mount is up); another head dial takes its own.
+    // Old head barrier: a non-head remount opens it once up; a head dial holds its own.
     let mut old_barrier = None;
-    // Another manifest for the same name (the Mac's folder changed shape): the old mount goes.
+    // New manifest, same name: old mount goes.
     if let Some(old) = table.remove(name) {
         old_barrier = old.barrier.lock().unwrap_or_else(PoisonError::into_inner).take();
         old.link.detach();
@@ -1651,8 +1603,7 @@ fn mount(
     )
     .map_err(|error| io("opening the projection", &format!("{error:#}")))?
     .with_away(away.clone());
-    // RFD 0065 piece 8: record this start's first reads and replay the last start's list.
-    // `CMUX_PROJECTION_REPLAY=0` keeps the folder read-ahead alone, as before.
+    // RFD 0065 piece 8: record/replay first reads; `CMUX_PROJECTION_REPLAY=0`: off.
     let replay = std::env::var_os("CMUX_PROJECTION_REPLAY").is_none_or(|value| value != "0");
     let overlay = if replay { overlay.with_replay("start") } else { overlay };
     let overlay = Arc::new(overlay);
@@ -1664,8 +1615,7 @@ fn mount(
     };
     let mounted = match cmux_projection::mount::mount_with(overlay.clone(), at, named) {
         Ok(mounted) => Ok(mounted),
-        // The Mac folder's name in the mount table is a label only: a mount that refuses it
-        // mounts as before, under the plain name.
+        // Mac folder name is a label; refused, use the plain name.
         Err(error) if from.is_some() => {
             eprintln!("cmux-tui: projection {name}: mounting with its Mac folder named: {error:#}");
             // Still read-only when asked: the label is what goes, never the guard.
@@ -1675,30 +1625,23 @@ fn mount(
         Err(error) => Err(error),
     }
     .map_err(|error| ("projection.mount_failed", format!("{error:#}")))?;
-    // Pinned folders an earlier mount recorded are fetched whole in the background, so they read
-    // with the Mac away again (a new manifest starts a fresh cache). Mac away: it stops at the
-    // first absence, and the next mount tries again.
+    // Fetch recorded pins in background for Mac-away reads; first absence stops it till next mount.
     if !overlay.pins().is_empty() {
         let pinned = overlay.clone();
         let _ = std::thread::Builder::new().name("projection-pins".into()).spawn(move || {
             let _ = pinned.hydrate_pins();
         });
     }
-    // The last start's access list is fetched in the background, so its files are local before
-    // the agent asks (it stops at the first batch the Mac is away for).
+    // Prefetch the last start's access list; stops at a Mac-away batch.
     if !overlay.replay_list().is_empty() {
         let replaying = overlay.clone();
         let _ = std::thread::Builder::new().name("projection-replay".into()).spawn(move || {
             let _ = replaying.replay_prefetch();
         });
     }
-    // RFD 0065 piece 11: behind the mount, the rest of the tree comes down at low priority so the
-    // folder ends up local (Leo, 2026-11-27: "first with projectionfs then with the full or
-    // compressed amount fast"). On unless `CMUX_PROJECTION_BULK_COPY=0`: it rides the wire's
-    // batched answers at nice 19, pauses after every batch (ten times longer while the agent's own
-    // reads fault), stops when the Mac is away and never fills the cache past three quarters, so
-    // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
-    // says why.
+    // RFD 0065 piece 11: bulk-copy the tree (Leo, 2026-11-27: "first with projectionfs then with
+    // the full or compressed amount fast"). Off: `CMUX_PROJECTION_BULK_COPY=0`. Batched, nice 19,
+    // pauses per batch (10x on agent faults), stops if Mac away, cache ≤3/4; logs why it ended.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
         let copying = overlay.clone();
         let named = name.to_owned();
@@ -1730,7 +1673,7 @@ fn mount(
     if head {
         // Its marker beside the folder is the old one's too: that sync lets go first.
         drop(old_barrier.take());
-        // The mount is the head (a few entries): the harness may start, its tools wait for the extend.
+        // Head mounted: harness starts, tools wait.
         let held = BarrierSync::begin(at).map(|mut barrier| {
             barrier.head_ready();
             barrier
@@ -1756,12 +1699,9 @@ fn mount(
     } else if let Some(barrier) = old_barrier.take() {
         let _ = barrier.complete();
     }
-    // RFD 0007, seed bundles: carry is on by default. The sender's live git probe adds a depth-1
-    // pack and base to the manifest, and the machine switches from projection to that repository.
-    // CMUX_PROJECTION_GIT_SWAP=off is the diagnostic kill switch. The swap's `.git` link names the
-    // state folder, and the machine's fs-v1 (rooted at HOME) follows only links that stay under its
-    // root: with the state outside HOME, Bring Back's `.git/cmux-sync.json` read would be refused
-    // (fs.permission_denied), so that folder keeps its projected `.git`.
+    // RFD 0007 seed bundles (default on; CMUX_PROJECTION_GIT_SWAP=off): a depth-1 pack swaps in
+    // the repo. Its `.git` links into state, and fs-v1 (rooted at HOME) refuses links out of
+    // HOME (fs.permission_denied on Bring Back's `.git/cmux-sync.json`), so keep `.git`.
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cmux_projection::git_swap::enabled() && swap_link_served(at, state, home.as_deref()) {
         let swapping = projected.clone();
@@ -1780,9 +1720,7 @@ fn mount(
             }
         });
     }
-    // The record the reaper reads: where it is, since when, and a release or Bring Back undone (a
-    // dial again means the chat is live). One that cannot be written leaves the state to the orphan grace,
-    // never freed early.
+    // Reaper's record: where, since when; a dial undoes a release/Bring Back. Unwritten: orphan grace.
     let now = cmux_projection::state::ms_of(std::time::SystemTime::now());
     let _ = cmux_projection::state::update(state, at, |record| {
         if record.created_ms == 0 {
@@ -1797,9 +1735,8 @@ fn mount(
     Ok(projected)
 }
 
-/// Whether fs-v1, rooted at `home`, follows a `.git` link from `at` into `state`: either the folder
-/// is not under `home` (fs-v1 does not serve it), or the state folder is under it too, as the
-/// default state folder (`~/.local/state`) is. fs-v1 matches its root as given and canonical.
+/// fs-v1 (root `home`) follows `.git` into `state` if `at` is outside `home` or `state`
+/// inside (`~/.local/state`), as given or canonical.
 #[cfg(target_os = "linux")]
 pub(crate) fn swap_link_served(at: &Path, state: &Path, home: Option<&Path>) -> bool {
     let Some(home) = home else { return true };
@@ -1825,9 +1762,8 @@ fn mount(
     Err(("projection.unavailable", "projected folders mount on Linux only".into()))
 }
 
-/// The mount table's source for a projection: [`FSNAME`], then `:` and the Mac folder it mirrors
-/// when the Mac named one, percent-encoded so no mount option separator, space or escape is in
-/// it (decoded by acpmux's `this_folder`). `CMUX_PROJECTION_NAMES_MAC_FOLDER=0` leaves it out.
+/// [`FSNAME`]`:` + percent-encoded Mac folder (decoded by acpmux's `this_folder`);
+/// `CMUX_PROJECTION_NAMES_MAC_FOLDER=0` omits it.
 pub fn fsname_for(from: Option<&str>) -> String {
     let off = std::env::var("CMUX_PROJECTION_NAMES_MAC_FOLDER")
         .is_ok_and(|value| matches!(value.as_str(), "0" | "false"));
@@ -1849,17 +1785,14 @@ pub fn fsname_for(from: Option<&str>) -> String {
     name
 }
 
-/// The mount table's source of every projection, alone or before `:` and its Mac folder.
+/// Mount source, maybe `:` + Mac folder.
 pub const FSNAME: &str = "cmux-projection";
 /// The longest Mac folder name a mount carries; a longer one is left out.
 const MAX_FROM_BYTES: usize = 1024;
 
-/// Git in a projected folder compares a file's size and whole-second mtime only. The index came
-/// from the Mac, so its inode, device, owner and ctime never match this mount's: with git's
-/// default checks every `git status` would read every tracked file once, fetching all of them
-/// from the Mac (cmuxterm-hq: 1.1 GB and minutes before an agent's first answer, against 3 s).
-/// Only this machine's git settings change, never the folder: `~/.gitconfig` includes
-/// [`MOUNTS`], which holds one `includeIf "gitdir:<mount>/"` per mount, naming [`STAT`].
+/// Git here checks only size and whole-second mtime: the Mac's index never matches local
+/// inode, device, owner or ctime, so `git status` fetches every file (cmuxterm-hq: 1.1 GB,
+/// minutes, vs 3 s). `~/.gitconfig` includes [`MOUNTS`]: per mount, an `includeIf` of [`STAT`].
 mod git_stat {
     use std::io::Write as _;
     use std::path::Path;
@@ -1868,13 +1801,9 @@ mod git_stat {
     pub(super) const MOUNTS: &str = "git-mounts.config";
     const STAT_TEXT: &str = "[core]\n\tcheckStat = minimal\n\ttrustctime = false\n";
 
-    /// Makes `at` (and every repository below it) use [`STAT`]; `dir` is the projections'
-    /// state folder, `home` the work user's home.
-    ///
-    /// `~/.gitconfig` includes [`MOUNTS`], so a torn [`MOUNTS`] (power cut mid-append) breaks
-    /// every git command on the machine ("bad config line"). Our two files are therefore
-    /// replaced whole, synced, then renamed in ([`replace`]), and [`MOUNTS`] is rebuilt from
-    /// its well-formed sections only ([`heal`]).
+    /// Makes `at` and repos below use [`STAT`]; `dir`: state folder, `home`: work user's.
+    /// A torn [`MOUNTS`] breaks all git ("bad config line"): files go in whole ([`replace`]),
+    /// [`heal`] keeps well-formed sections.
     pub(super) fn keep(dir: &Path, home: &Path, at: &Path) -> std::io::Result<()> {
         let stat = dir.join(STAT);
         if std::fs::read_to_string(&stat).ok().as_deref() != Some(STAT_TEXT) {
@@ -1895,7 +1824,7 @@ mod git_stat {
         let include = include(&mounts);
         let text = std::fs::read_to_string(&global).unwrap_or_default();
         if !text.contains(&include) {
-            // Appended, not replaced: `~/.gitconfig` is the person's (often a dotfiles link).
+            // Append: `~/.gitconfig` is the user's.
             let lead = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
             let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&global)?;
             file.write_all(format!("{lead}{include}").as_bytes())?;
@@ -1904,8 +1833,7 @@ mod git_stat {
         Ok(())
     }
 
-    /// Rewrites `dir`'s [`MOUNTS`] without what it cannot parse (a daemon start: a machine
-    /// powered off mid-write gets git back before its next mount). `Ok(false)`: nothing to do.
+    /// At start, drops unparsable [`MOUNTS`] lines (power-cut torn). `Ok(false)`: no-op.
     pub(super) fn heal(dir: &Path) -> std::io::Result<bool> {
         let mounts = dir.join(MOUNTS);
         let Ok(known) = std::fs::read(&mounts) else { return Ok(false) };
@@ -1917,8 +1845,7 @@ mod git_stat {
         Ok(true)
     }
 
-    /// The well-formed `includeIf` sections in `text`, each once, in order; a torn tail, NULs
-    /// or any other line is dropped.
+    /// `text`'s valid `includeIf` sections, deduped, in order.
     fn sections(text: &str, stat: &Path) -> Vec<String> {
         let path = format!("\tpath = {}", stat.display());
         let lines: Vec<&str> = text.split('\n').collect();
@@ -1945,8 +1872,7 @@ mod git_stat {
         kept
     }
 
-    /// Writes `to` whole or not at all: a synced temp file renamed over it, then the folder
-    /// synced, so a power cut leaves the old file or the new one, never a torn one.
+    /// Atomic write: synced temp, rename, folder sync; a power cut leaves old or new.
     fn replace(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut name = to.file_name().unwrap_or_default().to_owned();
         name.push(format!(".{}.new", std::process::id()));
@@ -1970,7 +1896,7 @@ mod git_stat {
         Ok(())
     }
 
-    /// The `includeIf` for `at`: git adds `**` after a trailing `/`, so it holds below `at` too.
+    /// Trailing `/` makes git add `**` (subdirs).
     pub(super) fn section(at: &Path, stat: &Path) -> String {
         format!("[includeIf \"gitdir:{}/\"]\n\tpath = {}\n", at.display(), stat.display())
     }
@@ -1987,8 +1913,7 @@ fn fnv(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Whether a projected start copies the rest of its tree behind the mount: on unless
-/// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
+/// On unless `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
 fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
     !value.is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -1996,7 +1921,7 @@ fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
     })
 }
 
-/// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
+/// Bulk copy log: moved, took, why ended.
 fn bulk_copy_line(
     report: &cmux_projection::overlay::bulk::BulkReport,
     took: std::time::Duration,
