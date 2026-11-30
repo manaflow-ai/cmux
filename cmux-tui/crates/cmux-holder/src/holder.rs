@@ -1047,6 +1047,8 @@ impl Holder {
                 self.queue(Kind::Pong, 0, &frame.payload, Vec::new());
                 Ok(())
             }
+            Some(Kind::SuspendNotice) => self.suspend_notice(&frame.payload),
+            Some(Kind::Resumed) => self.resumed(&frame.payload),
             _ => Err((error_code::UNKNOWN_KIND, "unknown kind".to_string())),
         };
         if let Err((code, message)) = result {
@@ -1840,6 +1842,9 @@ fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
     } == 0;
     ok.then_some(cred.uid)
 }
+
+#[path = "holder_suspend.rs"]
+mod suspend_frames;
 
 #[cfg(test)]
 #[path = "holder_orphan_since_tests.rs"]

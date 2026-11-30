@@ -111,10 +111,14 @@ export function deriveRowFailureAction(error: unknown, retriedRows: number): "de
  * that never answered its guest agent. Either way no VM came back, so asking
  * for a new one is safe. Rebake run 46028301324 attempt 3 (11-27) lost a
  * verify whose first machine had passed to one 409 on the second start.
+ * A 5xx counts too: Freestyle failed the start on its side and handed back no
+ * VM. Rebake runs 46168557029 and 46169870249 (11-28, both near 17:44Z) lost a
+ * passing bake and verify, and a bake's first start, to one 503 INTERNAL_ERROR
+ * each from POST /v5/vms.
  */
 export function isFreestyleStartRetryable(error: unknown): boolean {
   const e = error as { status?: unknown; code?: unknown } | null;
-  return isFreestyleOverload(error) || (e?.status === 409 && e?.code === "VM_NON_RESPONSIVE");
+  return isFreestyleTransient(error) || (e?.status === 409 && e?.code === "VM_NON_RESPONSIVE");
 }
 
 /**
@@ -1574,6 +1578,23 @@ export const DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS = 10;
 
 export function devboxSettleBeforeSnapshotCommand(): string {
   return `sync && sleep ${DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS} && sync && echo "settled $(cut -d' ' -f1-3 /proc/loadavg)"`;
+}
+
+/**
+ * The bake's Claude state reset, run in `clean` after the daemon is parked and
+ * before claude-onboarding seeds both homes again. It removes each home's
+ * `~/.claude.json` and the whole `~/.config/cmux/claude-team` dir. Anything
+ * the daemon ran during the bake can start Claude in team mode before that point:
+ * agent-auth.sh seeds the team config, then Claude rewrites it with ids
+ * unique to that one install (firstStartTime, machineID, userID), drops
+ * `theme`, and writes its own state beside it. claude-onboarding.py never
+ * overwrites a file that exists, so a file left here would ship in every
+ * clone (rebake 46248413354: the work user's team config had a machineID
+ * from 10:08:27, during the websocket smoke). Removing the dir resets that
+ * whole class of change, whichever daemon path starts Claude next.
+ */
+export function devboxClaudeBakeStateResetCommand(homes: readonly string[] = ["/root", DEVBOX_WORK_HOME]): string {
+  return `rm -f ${homes.map((h) => `${h}/.claude.json`).join(" ")} && rm -rf ${homes.map((h) => `${h}/.config/cmux/claude-team`).join(" ")}`;
 }
 
 /**

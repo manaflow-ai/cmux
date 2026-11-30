@@ -13,26 +13,26 @@ extension UpdaterService {
     /// found update the person closed or snoozed (``updateSnooze``) stays
     /// hidden; a check they ask for clears that first (``checkForUpdates()``).
     public var card: UpdateCard? {
-        // A found update nobody asked about (downloads wait for a click) is the sidebar footer's quiet
-        // Update Available button (``availableButton``), not this card; a check they asked for shows here.
+        // A found update nobody asked about is this card under Notify Only (``foundUpdateAsksOnCard``,
+        // cmux#66319), else the footer's quiet button (``availableButton``); a check they asked for shows here.
         if let newestCard { return newestCard }
         if let cancelledDownloadCard { return cancelledDownloadCard }
         if let healthCard { return healthCard }
-        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: true) else { return nil }
+        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: !foundUpdateAsksOnCard) else { return nil }
         if card == .installing, installCardDismissed { return nil }
         if case .available(let version) = card, updateSnooze.hides(version: version, at: now()) { return nil }
         return card
     }
 
     /// The sidebar footer's quiet Update Available button: a found update that waits for a click
-    /// (`updates.downloadAutomatically` off, or downloads deferred on a metered network); a click
+    /// (downloads deferred on a metered network; under Notify Only the card asks); a click
     /// downloads it (``downloadClicked()``), and the staged update then asks before relaunching
     /// (with `updates.oneClickInstall`, it installs and relaunches instead).
     /// Nil otherwise, and for a version the
     /// person closed or snoozed (``updateSnooze``), and while a check the person asked for shows
     /// it on the notice card (``card``).
     public var availableButton: UpdateAvailableButton? {
-        guard !flow.userAsked, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
+        guard !flow.userAsked, !foundUpdateAsksOnCard, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
         return UpdateAvailableButton(version: version, restarts: preferences.oneClickInstall)
     }
 
@@ -88,8 +88,12 @@ extension UpdaterService {
     /// (``stagedPulledHeld``), cancel the staged update's installer before the app exits. A pulled
     /// build whose installer this app does not hold (Sparkle's silent cycle still resuming) cannot
     /// be cancelled: the quit proceeds and says so.
+    ///
+    /// Every decided quit stops the staged build's pre-warm first (cmux#63767): its processes outlive the app, and
+    /// Sparkle installs (or the cancel below removes) the staged copy they run from as the app exits.
     @discardableResult
     public func prepareForQuit() -> UpdateQuitAction {
+        stopPrewarm(" for the quit")
         syncFlowPhase()
         if case .downloading(let transfer) = flow.phase,
            transfer.stage != .preparing,
@@ -103,13 +107,13 @@ extension UpdaterService {
             // A rollback's quit: a staged update would install over the build just put in place
             // and relaunch forward (cmux#41013 review F2). One staged after the swap is cancelled.
             if let staged = stagedBuild(), !staged.isEmpty {
-                log.append(cancelStaged() ? "quit: a rollback quits, cancelled the staged update \(staged)"
+                log.append(cancelStagedUpdate() ? "quit: a rollback quits, cancelled the staged update \(staged)"
                                           : "quit: a rollback quits, but the staged update \(staged) could not be cancelled")
             }
             return .cancelPendingInstall
         }
         if action == .proceed, stagedPulledHeld {
-            if cancelStaged() {
+            if cancelStagedUpdate() {
                 log.append("quit: the staged build was pulled, cancelled it instead of installing on quit")
                 action = .cancelPendingInstall
             } else {
@@ -117,7 +121,7 @@ extension UpdaterService {
             }
         } else if action == .cancelPendingInstall {
             log.append("quit: install on quit is off, cancelling the staged update")
-            _ = cancelStaged()
+            _ = cancelStagedUpdate()
         }
         return action
     }
@@ -153,6 +157,10 @@ extension UpdaterService {
     private func perform(_ effect: UpdateFlowEffect) {
         switch effect {
         case .install:
+            // A repeat click installs again: never nothing.
+            log.append(installClickWaiting ? "install click: repeat click while the last one has not relaunched; installing again"
+                                           : "install click: installing")
+            installClickWaiting = true
             stagedRefresh.installStarted()
             installClickedAt = ContinuousClock.now
             picturesAtClick?()
@@ -163,9 +171,9 @@ extension UpdaterService {
             // The newest build of the ring, not a stale staged one (one click, one relaunch); then the
             // staged build's pre-warm, bounded, so its first launch is pre-warmed for a click that came
             // right after the update staged (Leo's NIGHTLY: 3 s).
-            stagedRefresh.beforeInstall(updater: self) { [weak self] in
-                self?.installAfterPrewarm { [weak self] in self?.installStagedNow() }
-            }
+            // No wait for the pre-warm either: the relaunch starts at the click (Leo 2026-11-29: "go restart to
+            // update asap"); a pre-warm still running is stopped for the install (``stopPrewarmForInstall()``).
+            stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
             acceptAvailable()
@@ -204,6 +212,7 @@ extension UpdaterService {
         case .note:
             installAfterSwap = false
             log.append("install click: the newer build's check failed")
+            installClickWaiting = false
             presentUpdateUI?()
         case .hidden, .installing:
             break
@@ -228,6 +237,10 @@ extension UpdaterService {
         }
         #endif
         flowMoves &+= 1
+        if installClickWaiting, !(phase.isReady) {
+            // The click's wait ended in a move: Sparkle's own phase (installing, a note, a newer download) shows now.
+            installClickWaiting = false
+        }
         let wasInstalling = flow.phase == .installing
         let wasReady = if case .ready = flow.phase { true } else { false }
         let clickedInstall = flow.installRequested
@@ -315,6 +328,7 @@ extension UpdaterService {
         }
         // Update When Idle installs what it downloaded: it downloads found updates too.
         downloadSetting = (downloadAutomatically || installWhenIdle != nil, metered)
+        if foundUpdateAsksOnCard == downloadSetting.enabled { foundUpdateAsksOnCard = !downloadSetting.enabled }
         settingsApplied = true
         // `updates.downloadAutomatically` downloads found updates and stages them; it never installs
         // them. The app restarts only on the person's click (Restart to Update) unless the person

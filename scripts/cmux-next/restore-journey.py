@@ -113,6 +113,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402  (next to this script; restore-journey-slot.sh copies both)
 import rj_rows  # noqa: E402  (next to this script, copied the same way)
 import rj_update  # noqa: E402  (next to this script, copied the same way)
+import rj_seed  # noqa: E402  (next to this script, copied the same way)
 import launch_shift  # noqa: E402  (next to this script, copied the same way)
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -278,6 +279,17 @@ class App:
             problems.append("not a capture slot's app (pass --allow-non-slot for another tagged DEV build)")
         if problems:
             sys.exit("restore-journey refuses this app: " + "; ".join(problems))
+
+    def reaps_helpers(self):
+        """Whether this app ends its terminals when it exits: a tagged DEV build (`com.cmuxterm.app.debug.<tag>`, not
+        the `next` daily) starts `cmux-tui __dev-reaper` at launch unless CMUX_DEV_KEEP_HELPERS=1
+        (DevBuildReaper.swift). The reaper ends the terminal owner, its holders and every shell once the app's process
+        is gone, and the journey's relaunch comes after that: every terminal row then measures the reaper, not the
+        restore (ask-f9684bc5a1, relaunch-shift d9bc572f: counter.alive true -> false, every terminal tab missing)."""
+        prefix = "com.cmuxterm.app.debug."
+        bundle_id = self.bundle_id or ""
+        return (bundle_id.startswith(prefix) and bundle_id[len(prefix):] not in ("", "next")
+                and self.env.get("CMUX_DEV_KEEP_HELPERS") != "1")
 
     def refresh(self):
         info = rpc("system.identify")
@@ -944,7 +956,7 @@ def seed_term():
     write(ws["terminal_id"], f"cd {shlex.quote(opts.out)}; for i in $(seq 1 {SCROLLBACK_LINES}); do echo rj-line-$i-{RUN}; done; echo rj-scrollback-done\n")
     right = split(ws["pane_id"], "right")
     if right.get("terminal_id"):
-        write(right["terminal_id"], f"sh -c 'echo $$ > {shlex.quote(PIDFILE)}; i=0; while :; do i=$((i+1)); echo rj-tick-$i; sleep 1; done'\n")
+        write(right["terminal_id"], rj_seed.counter_command(PIDFILE))
         down = split(right["pane_id"], "down")
         if down.get("terminal_id"):
             write(down["terminal_id"], "top -s 1\n")
@@ -958,6 +970,13 @@ def seed_term():
         for _ in range(FONT_STEPS * bool(right.get("tab_id"))):
             # The font size actions take the terminal's tab, not its pane.
             action("terminal.increaseFontSize", target=f"tab:{right['tab_id']}")
+        if right.get("tab_id"):
+            # The zoom is read later from the drawn view (`debug.surfaces` font_scale): confirm it took here, so a
+            # zoom that did not take names itself in the seed log instead of only failing the check.
+            scale = wait(lambda: (lambda v: v if (v or 0) > 1.05 else None)(
+                ((view_panes()[1].get(right["pane_id"]) or {}).get("font_scale"))), 10, 0.5)
+            say(f"  term: counter pane font_scale after {FONT_STEPS} steps: "
+                f"{scale if scale else (view_panes()[1].get(right['pane_id']) or {}).get('font_scale')}")
 
 
 def seed_split():
@@ -1371,8 +1390,13 @@ def chat_items(label, items, raw):
                 if pane and pane not in shown_tabs:
                     shown_tabs[pane] = pane_active_tab(pane)
                 cli("tab", tab["id"], "focus", quiet=True)
+                prompts = items.get(f"{c}.prompts") or []
                 state = wait(lambda: (lambda r: r if isinstance(r, dict) and "error" not in r and r.get("connection") != "connecting"
                                       and r.get("sessionId") == chat["session"] else None)(page(pane, "chat_state")), 45, 1) or page(pane, "chat_state")
+                # The page reports its session when it attaches, before its rows load: wait for the seeded turns too.
+                if isinstance(state, dict) and "error" not in state and not rj_seed.transcript_loaded(state, prompts):
+                    state = wait(lambda: (lambda r: r if isinstance(r, dict) and rj_seed.transcript_loaded(r, prompts) else None)(
+                        page(pane, "chat_state")), 20, 0.5) or page(pane, "chat_state")
                 raw[f"{c}.chat_state"] = state
                 if not isinstance(state, dict) or "error" in state:
                     items[f"{c}.page"] = f"chat_state: {json.dumps(state)[:120]}"
@@ -1389,8 +1413,7 @@ def chat_items(label, items, raw):
                 ok = not pick.get("model") or current == pick["model"]
                 items[f"{c}.page.picked"] = True if ok else f"chips {json.dumps(chips)[:100]}, model {current!r}; picked {json.dumps(pick)}"
                 # The seeded turns, by first line (the long chat of --record-launch is its own chat, so these stay in the page's rows).
-                lines = [str(r.get("text")).split("\n")[0] for r in state.get("transcript") or []]
-                items[f"{c}.page.transcript"] = [t for t in lines if "rj chat turn" in t or t.startswith("echo: rj chat turn")]
+                items[f"{c}.page.transcript"] = rj_seed.seeded_transcript(state)
                 # Live: a new turn is answered by the agent and shows on the page. Sent through acpmux, so
                 # the composer's draft stays as seeded.
                 text = f"rj live {chat['label']} {label} {RUN}"
@@ -1493,6 +1516,11 @@ def seed_w3():
     Window, which opens a window on the space with a new workspace there (rj-w3). (Its sidebar stays:
     `toggleSidebar` acts on the key window, and a no-activate slot has none; MultiWindowRestoreTests
     covers a hidden sidebar.)"""
+    # Spaces are off by default (cmux#48355), and Open Space in New Window is refused while they are: turn them on
+    # first, as a person who uses spaces has them (2026-11-28 relaunch-shift runs: "Spaces is off", no third window).
+    spaces = rpc("settings.set", {"path": "sidebar.showSpaces", "value": True})
+    if not rj_seed.spaces_on_reply_ok(spaces):
+        say(f"  w3: Show Spaces not set: {json.dumps(spaces)[:160]}")
     answer = cli("room", "create", "--name", f"rj-room-{RUN}")
     room = answer.get("value", answer) if isinstance(answer, dict) else {}
     room_id = room.get("id") or room.get("room_id") or (room.get("room") or {}).get("id")
@@ -2594,6 +2622,45 @@ def finish_turn_in_flight(variant, turn):
         pass
 
 
+def helper_pids():
+    """{"daemon": [...], "hosts": [...]}: this app's daemon and its terminal hosts (`--bootstrap-stdio`, owned by
+    its bundle id), as `ps` lists them now."""
+    out = subprocess.run(["ps", "axo", "pid=,args="], capture_output=True, text=True).stdout
+    owner = f"--owner {APP.bundle_id}:" if getattr(APP, "bundle_id", None) else None
+    hosts = [int(line.split(None, 1)[0]) for line in out.splitlines()
+             if owner and len(line.split(None, 1)) == 2 and "--bootstrap-stdio" in line and owner in line]
+    return {"daemon": APP.daemon_pids(), "hosts": hosts}
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def survived_exit(variant, before):
+    """Rows: the counter, the daemon and the terminal hosts outlive the app's exit, measured after the app ended and
+    before the relaunch (a DEV reaper acts then; ask-f9684bc5a1). Tells a quit that ends them apart from a relaunch
+    that loses them, which the snapshot after the relaunch cannot. The caller leaves its wait out of the timings."""
+    time.sleep(3)  # a reaper starts once the app's process ends
+    counter = int(open(PIDFILE).read().strip() or 0) if os.path.exists(PIDFILE) else 0
+    alive = {"daemon": [p for p in before["daemon"] if pid_alive(p)], "hosts": [p for p in before["hosts"] if pid_alive(p)]}
+    say(f"  after the exit: counter {counter} alive {pid_alive(counter) if counter else None}; daemon {before['daemon']} -> "
+        f"{alive['daemon']}; hosts {len(before['hosts'])} -> {len(alive['hosts'])}")
+    if counter:
+        RESULTS.append((f"{variant}: the counter outlives the app's exit", pid_alive(counter),
+                        f"pid {counter} {'alive' if pid_alive(counter) else 'ended'} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the daemon outlives the app's exit", bool(before["daemon"]) and alive["daemon"] == before["daemon"],
+                    f"{before['daemon']} -> {alive['daemon']} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the terminal hosts outlive the app's exit", len(alive["hosts"]) == len(before["hosts"]),
+                    f"{len(before['hosts'])} -> {len(alive['hosts'])} before the relaunch", "terminal"))
+    return alive
+
+
 def journey(base):
     global SINCE
     seed(base)
@@ -2637,6 +2704,7 @@ def journey(base):
             CHAT_AT_QUIT[variant] = {"view": (watched.get("snapshot") or {}).get("view"),
                                      "writes": (watched.get("snapshot") or {}).get("writes")}
             say(f"  {variant}: chat at the quit {json.dumps(CHAT_AT_QUIT[variant])}")
+        helpers = helper_pids() if variant not in DAEMON_VARIANTS else None
         started = SINCE = time.time()
         if sampler:
             sampler.start(started)
@@ -2652,6 +2720,10 @@ def journey(base):
             return
         if sampler:
             sampler.killed = time.time() - started
+        if helpers is not None and variant != "reboot":
+            paused = time.time()
+            survived_exit(variant, helpers)
+            started += time.time() - paused  # "N s after the quit" leaves out this check's wait
         # Reports count from here: the old app's pages keep reporting until its process ends, and
         # one of those would pass for a reopened page that has not reported yet (cx-p1xs5).
         if variant == "update" and opts.update_to and not UPDATED and not update_build():
@@ -2888,6 +2960,12 @@ atexit.register(restore_engine_config)
 def main():
     global APP
     APP = App()
+    # A run whose app reaps its helpers at the quit loses every terminal at each relaunch: say so as a harness row.
+    reaps = APP.reaps_helpers()
+    if reaps:
+        say("  this tagged DEV build ends its terminals when it exits (DEV reaper); launch it with CMUX_DEV_KEEP_HELPERS=1")
+    RESULTS.append(("the app keeps its terminals across its own exit (no DEV reaper)", not reaps,
+                    "the DEV reaper ends them: launch with CMUX_DEV_KEEP_HELPERS=1" if reaps else "kept", "harness"))
     if opts.engine:
         use_engine(opts.engine)
     server, base = start_server()

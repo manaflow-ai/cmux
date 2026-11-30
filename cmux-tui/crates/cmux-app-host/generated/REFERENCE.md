@@ -583,6 +583,8 @@ Ops no app may call:
 - `client.metadata.update`
 - `client.sizing.release`
 - `client.sizing.set`
+- `cloud.allotment.set`
+- `cloud.artifacts.read`
 - `cloud.billing.checkout`
 - `cloud.environment.boot`
 - `cloud.environment.build`
@@ -737,6 +739,7 @@ Ops no app may call:
 - `sidebar_view.attach`
 - `sso.connection.activate`
 - `sso.connection.create`
+- `sso.connection.create_saml`
 - `sso.connection.disable`
 - `sso.connection.list`
 - `sso.connection.set_secret`
@@ -756,6 +759,10 @@ Ops no app may call:
 - `team.members.remove`
 - `team.models_policy.get`
 - `team.models_policy.set`
+- `team.provider_key.remove`
+- `team.provider_key.set`
+- `team.provider_key.status`
+- `team.provider_key.test`
 - `team_vm.rebuild`
 - `team_vm.retired.delete`
 - `team_vm.retired.export`
