@@ -279,6 +279,9 @@ PLATFORM_MSGS = frozenset({
     "inference.call_shared",
     "inference.config_invalid",
     "inference.finish_failed",
+    # cmux-platform#2648 (InferenceGatewayRoute.ts staleTokenRetry): a machine token just past its expiry, answered 503
+    # and retried instead of 401; the line says which route and how many seconds stale.
+    "inference.gateway_token_stale",
     "inference.request",
     "inference.settle_failed",
     "inference.spend.read_failed",
@@ -513,6 +516,8 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
                  "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
+                 "stale_s": INT,
                  # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
                  # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
                  # a mesh whose every pass is refused names the limit it hits.
@@ -521,7 +526,11 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
+# cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
+# refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
+STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
@@ -912,6 +921,39 @@ def edge_dns_addr_kind(text):
     return "public"
 
 
+# guest.resolv (cmux-platform#2777 NeverBoundProbe.ts edge_dns_resolv): `link:TARGET` or `file`, then /etc/resolv.conf's
+# nameserver, search and options lines, joined by `|`. Only which known resolv.conf owner the link points at, the
+# nameservers' count and address kinds, and flags leave; the search and options words stay on the machine.
+EDGE_DNS_RESOLV_LINKS = (
+    ("stub", "/run/systemd/resolve/stub-resolv.conf"),
+    ("uplink", "/run/systemd/resolve/resolv.conf"),
+    ("resolvconf", "/run/resolvconf/resolv.conf"),
+    ("networkmanager", "/run/NetworkManager/resolv.conf"),
+)
+
+
+def edge_dns_resolv(text):
+    """guest.resolv's typed projection: the link kind, nameserver count and kinds, and search/options flags."""
+    lines = [x.strip() for x in text.split("|") if x.strip()]
+    head = lines[0] if lines else ""
+    if head == "file":
+        link = "file"
+    elif head.startswith("link:"):
+        target = head[5:].strip()
+        link = next((k for k, t in EDGE_DNS_RESOLV_LINKS if target.endswith(t.lstrip("/")) or target == t), "other")
+    else:
+        link = "none"
+    servers = [x.split()[1] for x in lines if x.startswith("nameserver") and len(x.split()) > 1]
+    search = " ".join(x for x in lines if x.startswith("search"))
+    return {
+        "link": link,
+        "nameservers": len(servers),
+        "nameserver_kinds": sorted({edge_dns_addr_kind(x) for x in servers})[:6],
+        "search_internal": "cmux.internal" in search,
+        "options_lines": sum(1 for x in lines if x.startswith("options")),
+    }
+
+
 def edge_dns_guest(g):
     """cloud.machine.edge_dns `guest`'s typed projection: counts and flags, never the guest's text."""
     out = {}
@@ -932,6 +974,9 @@ def edge_dns_guest(g):
         out["status_internal_scope"] = "~cmux.internal" in status
         out["status_current_server"] = any("Current DNS Server:" in x for x in lines)
         out["status_servers"] = len(EDGE_DNS_IPV4.findall(" ".join(x for x in lines if "DNS Servers:" in x)))
+    resolv = g.get("resolv")
+    if isinstance(resolv, str):
+        out["resolv"] = edge_dns_resolv(resolv)
     journal = g.get("journal")
     if isinstance(journal, str):
         lines = [x for x in journal.split("|") if x.strip()]
@@ -1406,6 +1451,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "inference.gateway_token_stale" and "route" in j:
+        out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:
