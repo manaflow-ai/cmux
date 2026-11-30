@@ -1060,6 +1060,55 @@ struct RecordedRelays {
     granted: Arc<Mutex<Vec<(std::time::Instant, std::net::SocketAddr)>>>,
 }
 
+impl RecordedRelays {
+    /// A relay socket on a port this server has not granted before, while the range
+    /// has one: upstream picks a random port, so a roam's new allocation could get
+    /// the port its released one just held (1 in 100), and a test could not tell
+    /// the new allocation from the old (`roaming_gate`, cmux#66797). Ports another
+    /// process holds are skipped; a full range falls back to upstream's pick.
+    async fn fresh_conn(
+        &self,
+        use_ipv4: bool,
+        requested_port: u16,
+    ) -> Result<(Arc<dyn webrtc::util::Conn + Send + Sync>, std::net::SocketAddr), webrtc::turn::Error> {
+        use webrtc::turn::relay::RelayAddressGenerator as _;
+        if requested_port != 0 {
+            return self.inner.allocate_conn(use_ipv4, requested_port).await;
+        }
+        let (min, max) = (self.inner.min_port, self.inner.max_port);
+        let (used, last) = {
+            let granted = self.granted.lock().unwrap_or_else(PoisonError::into_inner);
+            let used: std::collections::HashSet<u16> = granted.iter().map(|(_, addr)| addr.port()).collect();
+            (used, granted.last().map(|(_, addr)| addr.port()))
+        };
+        let span = u32::from(max - min) + 1;
+        // The first allocation starts anywhere in the range: nextest runs each test in its
+        // own process, all on the same range, and a shared start would make them queue.
+        let seed = || {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_nanos());
+            nanos ^ std::process::id().wrapping_mul(2_654_435_761)
+        };
+        let start = last.map_or_else(seed, |port| u32::from(port.saturating_sub(min)) + 1);
+        let mut tries = 0;
+        for step in 0..span {
+            let port = min + u16::try_from((start + step) % span).expect("port in range");
+            if used.contains(&port) {
+                continue;
+            }
+            if let Ok(found) = self.inner.allocate_conn(use_ipv4, port).await {
+                return Ok(found);
+            }
+            tries += 1;
+            if tries >= self.inner.max_retries.max(1) {
+                break;
+            }
+        }
+        self.inner.allocate_conn(use_ipv4, 0).await
+    }
+}
+
 #[async_trait::async_trait]
 impl webrtc::turn::relay::RelayAddressGenerator for RecordedRelays {
     fn validate(&self) -> Result<(), webrtc::turn::Error> {
@@ -1071,7 +1120,7 @@ impl webrtc::turn::relay::RelayAddressGenerator for RecordedRelays {
         use_ipv4: bool,
         requested_port: u16,
     ) -> Result<(Arc<dyn webrtc::util::Conn + Send + Sync>, std::net::SocketAddr), webrtc::turn::Error> {
-        let (conn, relayed) = self.inner.allocate_conn(use_ipv4, requested_port).await?;
+        let (conn, relayed) = self.fresh_conn(use_ipv4, requested_port).await?;
         // The relay socket listens on 127.0.0.1 and reports `relay_address`
         // (also 127.0.0.1): both spellings are the same socket.
         RELAYED.lock().unwrap_or_else(PoisonError::into_inner).push(relayed);

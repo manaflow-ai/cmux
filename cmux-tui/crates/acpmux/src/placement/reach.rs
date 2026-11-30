@@ -85,7 +85,17 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
                     | "deadline_exceeded"
             )
     };
-    if reason.is_some_and(callers) || data_says("fullAccessRefusedBy") {
+    // The mesh hub failing before it passed a start on is the team's hub, not the host's
+    // refusal (`mesh_control_send::start_error`, `teamWide`), and a start still pending there may
+    // have begun: neither is the host's word. Before, every hub-only host a start was tried on in
+    // a hub outage left the pick for ten minutes while `machine ls` listed it connected
+    // (2026-11-29: cmux23, fs-agent-lane-25 and -58 recorded "refused" for a 503).
+    let team_wide = error.data.as_ref().and_then(|d| d.get("teamWide")) == Some(&Value::Bool(true));
+    if reason.is_some_and(callers)
+        || team_wide
+        || reason == Some("mesh.start_pending")
+        || data_says("fullAccessRefusedBy")
+    {
         return None;
     }
     let message: String = error.message.chars().take(160).collect();
@@ -230,6 +240,61 @@ pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
             tracing::warn!(%host, "could not note a start's outcome for machine pick: {error:#}");
         }
     });
+}
+
+/// The field `machine ls` sets on a row it lists as connected while `machine pick` passes it over
+/// ([`mark_unplaceable`]), with why.
+pub const PASSED_OVER: &str = "pickPassesOver";
+
+/// The detector for a machine listed as connected that placement will not take: each
+/// `connected` row of `_acpmux/peers` (`peers`) whose reading ([`row_unreachable`]) or recorded
+/// failure ([`Failures::failure`]) keeps it out of `machine pick`, with why, by name. On
+/// 2026-11-29 `machine ls` (and the `machines` tool) listed cmux23 `connected: true` while its
+/// start had been recorded as refused, so a caller had no way to tell from the listing that the
+/// pick would skip it.
+pub fn listed_unplaceable(list: &Value, now: u64, failures: &Failures) -> Vec<(String, String)> {
+    list.get("peers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|row| row.get("connected").and_then(Value::as_bool) == Some(true))
+        .filter_map(|row| {
+            let name = row.get("name")?.as_str()?;
+            let why = row_unreachable(row, now).or_else(|| failures.failure(name, now))?;
+            Some((name.to_owned(), why))
+        })
+        .collect()
+}
+
+/// [`listed_unplaceable`] written onto the listing: each such row gets [`PASSED_OVER`] (why), and
+/// the listing an `unplaceable` count, so the listing and the pick never disagree silently. A row
+/// is never dropped. Returns how many it marked.
+pub fn mark_unplaceable(list: &mut Value, now: u64, failures: &Failures) -> usize {
+    let marked = listed_unplaceable(list, now, failures);
+    for row in list.get_mut("peers").and_then(Value::as_array_mut).into_iter().flatten() {
+        let name = row.get("name").and_then(Value::as_str).unwrap_or_default();
+        if let Some((_, why)) = marked.iter().find(|(n, _)| n == name)
+            && let Some(o) = row.as_object_mut()
+        {
+            o.insert(PASSED_OVER.into(), json!(why));
+        }
+    }
+    if let Some(o) = list.as_object_mut() {
+        o.insert("unplaceable".into(), json!(marked.len()));
+    }
+    marked.len()
+}
+
+/// `_acpmux/peers` as `machine ls` lists it: [`mark_unplaceable`] against the failures on disk now.
+pub fn marked_now(mut list: Value) -> Value {
+    mark_unplaceable(&mut list, crate::store::now_ms(), &Failures::load());
+    list
+}
+
+/// The line `machine ls` prints under a row the pick passes over ([`PASSED_OVER`]), if it is one.
+pub fn passed_over_line(row: &Value) -> Option<String> {
+    let why = row.get(PASSED_OVER).and_then(Value::as_str)?;
+    Some(format!("{:<16} machine pick passes it over: {why}", ""))
 }
 
 #[cfg(test)]
