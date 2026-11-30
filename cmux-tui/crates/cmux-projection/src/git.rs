@@ -1,13 +1,19 @@
-//! A git commit as a projection's lower layer for lane VMs and CI (hq
-//! `docs/investigations/prior-art-projected-checkouts-2026-11-18.md`, step 6): manifest from
-//! `git ls-tree -r -l`, blobs read from the host's object store on first read; no Mac, no writes.
+//! A git commit as a projection's lower layer, for lane VMs and CI (hq
+//! `docs/investigations/prior-art-projected-checkouts-2026-11-18.md`, step 6): the manifest is the
+//! commit's tree (`git ls-tree -r -l`), and a file's bytes are its blob, read from the host's own
+//! git object store on first read. No Mac is in the loop and no file is written to make a checkout.
 //!
-//! - **Stable mtimes.** A [`Book`] keeps a path's mtime while its blob is unchanged, else "now",
-//!   so a fresh checkout leaves `target/` fresh.
-//! - **Build output on disk.** `target/`, `node_modules/`, `.build/` link to real folders
-//!   ([`Projection::real_dirs`]).
-//! - **git state on disk.** `.git` names a [`Worktree`] of the mirror whose index has the
-//!   mount's stat data, so `git status` reads no file.
+//! Three things keep tools working on it:
+//! - **Stable mtimes.** Each path's mtime comes from a [`Book`] kept beside the mount: a path whose
+//!   blob is the one it had last time keeps last time's mtime, and a path with new content gets
+//!   "now". That is what a disk checkout looks like to cargo, so a fresh checkout at the same
+//!   commit and the same mount path leaves `target/` fresh, and changed files still rebuild.
+//! - **Build output on the real disk.** `target/` next to every `Cargo.lock`, `node_modules/` next
+//!   to every `package.json` and `.build/` next to every `Package.swift` are links to folders on
+//!   the machine's disk ([`Projection::real_dirs`]), so a build writes no byte through the mount.
+//! - **git's own state on the real disk.** `.git` is a file naming a worktree of the host's mirror
+//!   ([`Worktree`]), whose index is written here with the stat data the mount serves, so
+//!   `git status` matches every file by stat and reads none.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -22,7 +28,7 @@ use std::time::{Duration, Instant};
 use sha1::{Digest as _, Sha1};
 
 use crate::manifest::{Case, Item, Kind, Manifest};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use crate::sparse::Sparse;
 use crate::{Fetch, FetchError};
 
@@ -41,7 +47,7 @@ pub enum Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeItem {
     pub path: String,
-    /// git's file mode (`0o100644` etc.).
+    /// git's mode: `0o100644`, `0o100755`, `0o120000` (a link) or `0o160000` (a submodule).
     pub mode: u32,
     /// The blob's id, or the submodule's commit.
     pub oid: String,
@@ -88,7 +94,7 @@ pub fn object_format(git_dir: &Path) -> anyhow::Result<ObjectFormat> {
     }
 }
 
-/// A commit not projectable; use a checkout.
+/// A commit the projection cannot represent as text; callers should use an ordinary checkout.
 #[derive(Debug)]
 pub struct Unsupported(pub String);
 
@@ -124,14 +130,16 @@ pub fn resolve(git_dir: &Path, rev: &str) -> anyhow::Result<(String, i64)> {
     Ok((id.to_owned(), time.parse()?))
 }
 
-/// `commit`'s tree id: keys kept listings, so a merge reuses its parent's.
+/// The id of `commit`'s tree: what a kept listing is keyed by, so a commit that changed no file
+/// (a merge, a message edit) remounts from the listing of the commit before it.
 pub fn tree_of(git_dir: &Path, commit: &str) -> anyhow::Result<String> {
     let mut command = git(git_dir);
     command.args(["rev-parse"]).arg(format!("{commit}^{{tree}}"));
     Ok(String::from_utf8(output(command)?)?.trim().to_owned())
 }
 
-/// Ids in `oids` not in the store; never fetches (`GIT_NO_LAZY_FETCH`).
+/// The ids in `oids` the object store does not have. Never fetches (`GIT_NO_LAZY_FETCH`), so a
+/// partial clone's promisor is not asked one blob at a time.
 pub fn absent(git_dir: &Path, oids: &BTreeSet<&str>) -> anyhow::Result<Vec<String>> {
     if oids.is_empty() {
         return Ok(Vec::new());
@@ -161,7 +169,7 @@ pub fn absent(git_dir: &Path, oids: &BTreeSet<&str>) -> anyhow::Result<Vec<Strin
         .collect())
 }
 
-/// `commit`'s blobs absent from the store.
+/// The blobs `commit` names that the object store does not have (a partial clone's mirror).
 pub fn missing(git_dir: &Path, commit: &str) -> anyhow::Result<Vec<String>> {
     let mut command = git(git_dir);
     command.args(["rev-list", "--objects", "--no-walk", "--missing=print", commit]);
@@ -169,7 +177,8 @@ pub fn missing(git_dir: &Path, commit: &str) -> anyhow::Result<Vec<String>> {
     Ok(text.lines().filter_map(|line| line.strip_prefix('?')).map(str::to_owned).collect())
 }
 
-/// Fetches `oids` from the promisor in one request.
+/// Fetches `oids` from the mirror's promisor remote in one request, as `git checkout` does for a
+/// partial clone.
 pub fn fetch_missing(git_dir: &Path, oids: &[String]) -> anyhow::Result<()> {
     if oids.is_empty() {
         return Ok(());
@@ -197,15 +206,19 @@ pub fn ls_tree(git_dir: &Path, commit: &str) -> anyhow::Result<Vec<TreeItem>> {
     parse_ls_tree(&output(command)?)
 }
 
-/// [`ls_tree`] kept in `cache`: listings never change, and cold `ls-tree -l` reads every blob
-/// header (11 s for cmux's 58,000 files, 0.2 s warm). A new commit takes sizes from the newest
-/// listing beside it and asks git only the rest (sizeless `ls-tree`: 1.2 s cold vs 11.9 s).
+/// [`ls_tree`], kept in `cache` (a file for this commit): the listing of a commit never changes,
+/// and with a cold page cache `ls-tree -l` reads every blob's header out of the packs (about 11 s
+/// for cmux's 58,000 files, against 0.2 s warm), so a remount after a reboot skips git. A commit
+/// with no listing yet takes its sizes from the newest other listing in `cache`'s folder and asks
+/// git only for the blobs that one lacks: `ls-tree` without sizes reads only trees (1.2 s cold
+/// for cmux, against 11.9 s with them).
 pub fn ls_tree_cached(git_dir: &Path, commit: &str, cache: &Path) -> anyhow::Result<Vec<TreeItem>> {
     ls_tree_cached_with(git_dir, commit, cache, &|_| Ok(()))
 }
 
-/// [`ls_tree_cached`] for a partial store: blobs with no known size go to `fill` in one
-/// call before mount; others wait for first read.
+/// [`ls_tree_cached`] for a store that may lack blobs: a blob's size is the one thing a mount
+/// needs of it, so only blobs with no size in a kept listing and none in the store are handed to
+/// `fill` (before the mount, in one call); every other missing blob waits for its first read.
 pub fn ls_tree_cached_with(
     git_dir: &Path,
     commit: &str,
@@ -230,17 +243,21 @@ pub fn ls_tree_cached_with(
     Ok(items)
 }
 
-/// Listings folder shared by all mounts of `git_dir` (in the mirror): a worktree's own
-/// starts empty, costing 31-195 s for cmux's 77,000 files on a loaded lane VM (2026-11-27) vs
-/// 1-2 s from the last listing.
+/// The listings folder every mount of `git_dir` shares by default: a new worktree's own keep
+/// starts empty, and with no listing beside it `ls_tree_cached_with` reads every blob's size and
+/// fetches each absent blob before the mount comes up (31-195 s for cmux's 77,000 files on a
+/// loaded lane VM, 2026-11-27, against 1-2 s from the last commit's listing). In the mirror, so
+/// wt, the cloud start and any other caller of one mirror share it with no flag.
 pub fn shared_trees(git_dir: &Path) -> PathBuf {
     git_dir.join("cmux-projection-trees")
 }
 
-/// Listings kept (~10 MB each for cmux); older ones rebuild from these in ~1 s.
+/// Listings a shared folder keeps (about 10 MB each for cmux): the newest are the ones a new
+/// commit's sizes come from, and an older commit's listing is rebuilt from them in about a second.
 pub const KEPT_LISTINGS: usize = 8;
 
-/// Keeps the newest [`KEPT_LISTINGS`]; skips dot temp files.
+/// Removes all but the newest [`KEPT_LISTINGS`] listings in `folder` (temp files, named with a
+/// dot, are left to their writers).
 fn prune_listings(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let mut listings: Vec<_> = entries
@@ -254,7 +271,7 @@ fn prune_listings(folder: &Path) {
     }
 }
 
-/// Sizes from the newest sibling of `cache`.
+/// Each blob's size in the newest listing beside `cache` (its folder's other files), if any.
 fn sizes_kept_beside(cache: &Path) -> Option<HashMap<String, u64>> {
     let newest = std::fs::read_dir(cache.parent()?)
         .ok()?
@@ -267,7 +284,8 @@ fn sizes_kept_beside(cache: &Path) -> Option<HashMap<String, u64>> {
     Some(items.into_iter().map(|item| (item.oid, item.size)).collect())
 }
 
-/// `ls-tree -r -l -z` output, unknown sizes via `cat-file`.
+/// `ls-tree -r -l -z` output for `commit`, its sizes from `sizes` and, for blobs not in it,
+/// from one `cat-file --batch-check`.
 fn listing_with_sizes(
     git_dir: &Path,
     commit: &str,
@@ -319,7 +337,8 @@ fn object_sizes(git_dir: &Path, oids: &BTreeSet<&str>) -> anyhow::Result<HashMap
     if oids.is_empty() {
         return Ok(HashMap::new());
     }
-    // Ids go in a file, not a pipe, so git can't deadlock.
+    // The ids come from a file, not a pipe: a long answer can never block git while the ids are
+    // still being written to it.
     let input: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -370,7 +389,8 @@ pub fn parse_ls_tree(bytes: &[u8]) -> anyhow::Result<Vec<TreeItem>> {
     Ok(items)
 }
 
-/// Each path's last blob and mtime per mount path. Lines: `OID MTIME_NS PATH`.
+/// Each path's last blob and mtime at one mount path: the record that keeps mtimes the same for
+/// the same content, checkout after checkout. One line per path: `OID MTIME_NS PATH`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Book {
     paths: HashMap<String, (String, i64)>,
@@ -393,7 +413,8 @@ impl Book {
         Self { paths }
     }
 
-    /// Old mtime if `oid` is unchanged, else `now_ns`; records `path` for [`Book::retain`].
+    /// The mtime to serve for `path` holding `oid`: last time's when the blob is the same, else
+    /// `now_ns`. The book then holds exactly the paths asked for since [`Book::retain`].
     pub fn mtime(&mut self, path: &str, oid: &str, now_ns: i64) -> i64 {
         match self.paths.get(path) {
             Some((last, ns)) if last == oid => *ns,
@@ -404,12 +425,12 @@ impl Book {
         }
     }
 
-    /// Forgets paths not in `keep` (new if back).
+    /// Forgets every path not in `keep`, so a path that comes back later counts as new content.
     pub fn retain(&mut self, keep: &BTreeSet<&str>) {
         self.paths.retain(|path, _| keep.contains(path.as_str()));
     }
 
-    /// Saves atomically via a temp file.
+    /// Writes the book to `file` (through a temporary file, so a crash leaves the old one).
     pub fn save(&self, file: &Path) -> anyhow::Result<()> {
         let mut text = String::new();
         for (path, (oid, ns)) in &self.paths {
@@ -434,7 +455,7 @@ pub struct IndexEntry {
     pub entry: u32,
 }
 
-/// Mountable commit: manifest, sources, index.
+/// A commit ready to mount: its manifest, where each entry's bytes come from, and its index.
 pub struct Projection {
     pub commit: String,
     pub manifest: Manifest,
@@ -452,8 +473,9 @@ pub struct Layout<'a> {
     pub now_ns: i64,
     /// The `.git` file's text (`gitdir: ...`), or none.
     pub gitfile: Option<String>,
-    /// Disk folder for build output, or none: no build links (a shared read-only lower, where
-    /// each checkout's upper keeps `target/`).
+    /// The folder on the machine's disk that holds the build output folders, or none: no links
+    /// to build output folders at all (a read-only lower that many checkouts share, where each
+    /// checkout's own upper keeps its `target/`).
     pub real_root: Option<&'a Path>,
     /// Link texts of the commit's symlinks, by blob id.
     pub links: &'a HashMap<String, String>,
@@ -464,7 +486,7 @@ const REAL_DIRS: [(&str, &str); 3] =
     [("Cargo.lock", "target"), ("package.json", "node_modules"), ("Package.swift", ".build")];
 
 impl Projection {
-    /// Projects `items`; updates `book`.
+    /// The projection of `commit`'s `items`, with mtimes from `book` (updated to this commit).
     pub fn build(
         commit: &str,
         items: &[TreeItem],
@@ -599,8 +621,9 @@ impl Projection {
     }
 }
 
-/// Index v2 with the mount's stat (manifest times, inode entry + 1, `uid`/`gid`): git sees
-/// every file unchanged.
+/// The index (version 2) of `entries`, with the stat data the mount serves for each: mtime and
+/// ctime from the manifest, inode number entry + 1, owner `uid`/`gid`. git then finds every file
+/// unchanged by stat alone.
 pub fn index_bytes(
     entries: &[IndexEntry],
     format: ObjectFormat,
@@ -610,8 +633,9 @@ pub fn index_bytes(
     index_bytes_sparse(entries, &[], format, uid, gid)
 }
 
-/// [`index_bytes`] plus `skipped` sparse paths as skip-worktree (no stat), so git sees nothing
-/// deleted; then index v3.
+/// [`index_bytes`], plus `skipped`: the commit's paths a sparse checkout leaves out, as git
+/// records them (skip-worktree, no stat), so the index still holds the whole commit and git sees
+/// nothing deleted. Index version 3 when there are any (its extended flags carry the bit).
 pub fn index_bytes_sparse(
     entries: &[IndexEntry],
     skipped: &[TreeItem],
@@ -653,7 +677,8 @@ pub fn index_bytes_sparse(
             (u64::from(entry.entry) + 1, uid, gid, entry.size)
         };
         let start = out.len();
-        // ctime, mtime (s, ns), dev, ino, mode, uid, gid, size: low 32 bits.
+        // ctime, mtime (seconds, nanoseconds), dev, ino, mode, uid, gid, size: 32 bits each, the
+        // low bits of a wider number, as git stores them.
         let fields = [
             seconds as u32,
             nanos as u32,
@@ -700,13 +725,14 @@ fn hex(oid: &str, format: ObjectFormat) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Mirror worktree whose files are the mount; state in `worktrees/NAME` on disk.
+/// A worktree of the host's mirror whose files are the mount: its state folder lives in the
+/// mirror (`worktrees/NAME`), on the real disk, as `git worktree add` would make it.
 pub struct Worktree {
     pub admin: PathBuf,
 }
 
 impl Worktree {
-    /// Checks the admin dir is ours; no writes.
+    /// Checks that an existing admin directory belongs to this projection, without writing it.
     pub fn validate(git_dir: &Path, name: &str, at: &Path) -> anyhow::Result<Self> {
         let name_path = Path::new(name);
         anyhow::ensure!(
@@ -748,8 +774,10 @@ impl Worktree {
         Ok(Self { admin })
     }
 
-    /// Registers worktree `name` at `at` on detached `commit` with `index`, `locked` against
-    /// `git worktree prune`; `excludes` (build links) go in its own config.
+    /// Registers worktree `name` of `git_dir` at `at` on `commit` (detached), with `index`, and a
+    /// `locked` note so `git worktree prune` keeps it while the mount is down. `excludes` are
+    /// paths git should not list as untracked (the build output links), kept in this worktree's
+    /// own config.
     pub fn write(
         git_dir: &Path,
         name: &str,
@@ -775,8 +803,11 @@ impl Worktree {
         extension.args(["config", "--bool", "extensions.worktreeConfig"]);
         let extension_enabled = output(extension).is_ok_and(|out| config_is_true(&out));
         if shared_bare {
-            // worktreeConfig makes every worktree inherit a shared `core.bare=true`, failing their
-            // `git status`; move it to the mirror's own worktree config first.
+            // A bare mirror's `core.bare=true` used to live in the shared config.  Once
+            // worktreeConfig is enabled that value is inherited by every ordinary worktree,
+            // making `git status` there fail with "must be run in a work tree".  Move the
+            // setting to the mirror's own worktree config before enabling the extension, then
+            // remove it from the shared config so ordinary worktrees stay non-bare.
             let main_config = git_dir.join("config.worktree");
             let mut command = Command::new("git");
             command.arg("config").arg("--file").arg(&main_config);
@@ -796,12 +827,14 @@ impl Worktree {
         match std::fs::create_dir(admin) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                // A racing claimant may have made it: revalidate first.
+                // A concurrent claimant may have created this directory after the first
+                // validation. Re-read all ownership markers before touching any file.
                 Self::validate(git_dir, name, at)?;
             }
             Err(error) => return Err(error.into()),
         }
-        // Write only changed bytes: build scripts watch `HEAD` and would rerun.
+        // Each file is written only when its bytes change: build scripts watch `HEAD` (cmux's
+        // build identity does), and a rewrite with the same commit would rerun them.
         write_if_changed(&admin.join("commondir"), b"../..\n")?;
         let gitdir = format!("{}\n", at.join(".git").display());
         write_if_changed(&admin.join("gitdir"), gitdir.as_bytes())?;
@@ -814,7 +847,8 @@ impl Worktree {
         }
         write_if_changed(&exclude, text.as_bytes())?;
         write_if_changed(&admin.join("index"), index)?;
-        // Needs extensions.worktreeConfig (bare too), else build links show untracked.
+        // Git reads a worktree's own config only with extensions.worktreeConfig. Enable it for
+        // bare mirrors too; without it the build output links show as untracked.
         if bare || extension_enabled {
             let config = admin.join("config.worktree");
             let mut read = Command::new("git");
@@ -836,16 +870,20 @@ impl Worktree {
         Ok(worktree)
     }
 
-    /// Whether `admin` already has `sparse` patterns (none equals no file); else rewrite the index.
+    /// Whether the worktree at `admin` already has `sparse` as its patterns (no `--sparse` and no
+    /// `info/sparse-checkout` count as the same), so an index written for other patterns is
+    /// written again.
     #[must_use]
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub fn sparse_matches(admin: &Path, sparse: Option<&Sparse>) -> bool {
         let held = std::fs::read_to_string(admin.join("info").join("sparse-checkout")).ok();
         held.as_deref() == sparse.map(Sparse::text)
     }
 
-    /// Sets sparse patterns like `git sparse-checkout set --no-cone`; None turns sparse off.
-    #[cfg(any(target_os = "linux", test))]
+    /// Records `sparse` as this worktree's sparse patterns the way `git sparse-checkout set
+    /// --no-cone` does: the patterns in `info/sparse-checkout`, `core.sparseCheckout=true` and
+    /// `core.sparseCheckoutCone=false` in the worktree's own config. None turns sparse off again.
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub fn set_sparse(&self, git_dir: &Path, sparse: Option<&Sparse>) -> anyhow::Result<()> {
         let file = self.admin.join("info").join("sparse-checkout");
         let config = self.admin.join("config.worktree");
@@ -892,8 +930,9 @@ impl Worktree {
     }
 }
 
-/// Whether remount may reset HEAD and index; a symbolic HEAD (`git switch -c topic`) refuses
-/// unless fresh, keeping that work.
+/// Whether remounting may replace the worktree's HEAD and index.  A symbolic HEAD means that
+/// somebody used ordinary Git in the mounted checkout (for example `git switch -c topic`), so a
+/// non-fresh remount must refuse instead of silently discarding that branch and its staged state.
 pub fn remount_needs_reset(admin: &Path, commit: &str, fresh: bool) -> anyhow::Result<bool> {
     let head = std::fs::read_to_string(admin.join("HEAD")).ok();
     if !fresh && head.as_deref().is_some_and(|head| head.trim_start().starts_with("ref:")) {
@@ -908,7 +947,8 @@ fn config_is_true(value: &[u8]) -> bool {
     value.strip_suffix(b"\n").unwrap_or(value) == b"true"
 }
 
-/// Writes `bytes` via a temp file only if changed, so mtime tracks content.
+/// Writes `bytes` to `file` (through a temporary file) unless it already holds them, so its mtime
+/// moves only when its content does.
 fn write_if_changed(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     if std::fs::read(file).is_ok_and(|held| held == bytes) {
         return Ok(());
@@ -919,7 +959,7 @@ fn write_if_changed(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Symlink texts by blob id, one `cat-file`.
+/// Link texts of every symlink in `items`, by blob id, read in one `git cat-file --batch`.
 pub fn link_texts(git_dir: &Path, items: &[TreeItem]) -> anyhow::Result<HashMap<String, String>> {
     let oids: BTreeSet<&str> =
         items.iter().filter(|item| item.mode == LINK).map(|item| item.oid.as_str()).collect();
@@ -948,7 +988,8 @@ struct CatFile {
 }
 
 impl Drop for CatFile {
-    /// Kills and reaps: no open pack, no zombie. Only idle processes are dropped.
+    /// Ends and reaps the process, so a retired one keeps no pack open and leaves no zombie. Only
+    /// a process no read is using is dropped: the pool hands each to one read at a time.
     fn drop(&mut self) {
         let _ = self._child.kill();
         let _ = self._child.wait();
@@ -966,15 +1007,19 @@ impl CatFile {
         Self::spawn_from(git(git_dir))
     }
 
-    /// Reader that never lazy-fetches: `GIT_NO_LAZY_FETCH` (git 2.44+) or `GIT_ALLOW_PROTOCOL=none`.
-    /// git exits on a missing blob, so respawn ([`ObjectReader`]).
+    /// A reader that answers only from the objects `git_dir` holds: a blob it lacks is never
+    /// fetched from its promisor remote. `GIT_NO_LAZY_FETCH` turns lazy fetches off (git 2.44 and
+    /// later); `GIT_ALLOW_PROTOCOL=none` makes one fail at once without the network on an older
+    /// git. Either way git ends the process on the first blob it lacks, so the caller spawns a
+    /// fresh one ([`ObjectReader`]).
     fn spawn_local(git_dir: &Path) -> anyhow::Result<Self> {
         let mut command = git(git_dir);
         command.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
         Self::spawn_from(command)
     }
 
-    /// `lazy_fetch` false: no promisor fetch (see [`CatFile::spawn_local`]).
+    /// `lazy_fetch` false: a blob the store lacks is answered from nothing, not fetched from the
+    /// promisor remote (the caller asks its own sources first; see [`CatFile::spawn_local`]).
     fn spawn_with(git_dir: &Path, lazy_fetch: bool) -> anyhow::Result<Self> {
         if lazy_fetch { Self::spawn(git_dir) } else { Self::spawn_local(git_dir) }
     }
@@ -1059,7 +1104,7 @@ impl CatFile {
         Ok(())
     }
 
-    /// Skips the payload's trailing newline.
+    /// Reads the newline after a payload read to its end: the stream is at the next header.
     fn newline(&mut self) -> Result<(), FetchError> {
         let mut newline = [0_u8; 1];
         self.stdout.read_exact(&mut newline).map_err(|_| FetchError::Failed)?;
@@ -1089,8 +1134,11 @@ impl CatFile {
     }
 }
 
-/// Reads a store's local blobs by id for a seed ([`crate::peers::serve`]). Plain `cat-file` on
-/// the partial-clone mirror fetched each missing blob from GitHub: 54 blobs at ~560 ms (30 s).
+/// Reads blobs of a git object store by id, for a seed ([`crate::peers::serve`]), from what the
+/// store holds and nothing else. A seed's mirror is a partial clone, so a plain `cat-file` fetched
+/// every blob it lacked from GitHub, one round trip per blob, inside the batch stream: a checkout
+/// that asked the seed for 54 blobs it lacked waited about 560 ms each (30 s), when the next
+/// source could have answered them in one request.
 pub struct ObjectReader {
     git_dir: PathBuf,
     cat: Option<CatFile>,
@@ -1101,18 +1149,20 @@ impl ObjectReader {
         Ok(Self { git_dir: git_dir.to_owned(), cat: Some(CatFile::spawn_local(git_dir)?) })
     }
 
-    /// Reader without promisor fetches.
+    /// A reader that refuses promisor fetches, for a seed serving only local objects.
     pub fn spawn_local(git_dir: &Path) -> anyhow::Result<Self> {
         Self::spawn(git_dir)
     }
 
-    /// The blob, or `None` if absent; a miss may end `cat-file`, so respawn next.
+    /// The blob's bytes, or `None` when the store has no blob by that id. A miss may have ended
+    /// the `cat-file` (see [`CatFile::spawn_local`]), so the next read starts a fresh one.
     pub fn blob(&mut self, oid: &str) -> Option<Vec<u8>> {
         let cat = match &mut self.cat {
             Some(cat) => cat,
             None => self.cat.insert(CatFile::spawn_local(&self.git_dir).ok()?),
         };
-        // Unbounded locally; the peer path enforces MAX_HTTP_BODY_BYTES.
+        // Local object readers serve S3 uploads and seed responses. Keep the local path
+        // unbounded; the peer receive path applies MAX_HTTP_BODY_BYTES independently.
         let bytes = cat.blob(oid).ok();
         if bytes.is_none() {
             self.cat = None;
@@ -1121,18 +1171,22 @@ impl ObjectReader {
     }
 }
 
-/// Blob cache caps, so piecewise reads cost one read.
+/// The most blobs kept in memory, and their bytes, so a file read in many pieces costs one
+/// object read.
 const RECENT_FILES: usize = 64;
 const RECENT_BYTES: usize = 64 * 1024 * 1024;
-/// Read whole up to this; bigger ones by range, holding only what's asked (not 5 GiB).
+/// Blobs up to this size are read whole and kept. A bigger one is read a range at a time, and only
+/// the ranges asked for are held: reading any part of a 5 GiB blob used to hold all 5 GiB.
 const WHOLE_BYTES: u64 = 8 * 1024 * 1024;
-/// `cat-file`s held mid-blob to resume. Below [`MAX_CATS`] so small reads find one; at the
-/// cap the oldest ends.
+/// The most `git cat-file` processes held part way through a big blob, ready to go on from where
+/// they stopped. Fewer than [`MAX_CATS`], so a small file's read always finds a process; a read at
+/// the cap ends the oldest stream first.
 const STREAMS: usize = 2;
-/// Ended streams with this much left drain to reuse the process.
+/// A stream ended with at most this much of its blob left is read to the end, so its process
+/// serves again; with more left the process ends.
 const DRAIN_BYTES: u64 = 1024 * 1024;
 
-/// Held bytes: a whole blob or one range.
+/// Bytes held from a blob: the whole of it (`start` 0, `bytes` of length `size`) or one range.
 struct Piece {
     entry: u32,
     start: u64,
@@ -1142,7 +1196,7 @@ struct Piece {
 }
 
 impl Piece {
-    /// `len` at `offset`, if all held.
+    /// `len` bytes at `offset` (fewer at the blob's end), when this holds all of them.
     fn get(&self, entry: u32, offset: u64, len: u64) -> Option<Vec<u8>> {
         if entry != self.entry || offset < self.start {
             return None;
@@ -1155,7 +1209,7 @@ impl Piece {
     }
 }
 
-/// `cat-file --batch` at byte `at` of `entry`.
+/// A `git cat-file --batch` part way through blob `entry`'s payload, at byte `at` of its `size`.
 struct Stream {
     entry: u32,
     at: u64,
@@ -1165,31 +1219,38 @@ struct Stream {
     used: Instant,
 }
 
-/// `len` at `offset` of bytes from `start`.
+/// `len` bytes at `offset` of a blob whose bytes from `start` on are `bytes` (fewer at its end).
 fn range(bytes: &[u8], start: u64, offset: u64, len: u64) -> Vec<u8> {
     let from = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX).min(bytes.len());
     let to = from.saturating_add(usize::try_from(len).unwrap_or(usize::MAX)).min(bytes.len());
     bytes.get(from..to).unwrap_or_default().to_vec()
 }
 
-/// What [`GitBlobs::open`] returns.
+/// What [`GitBlobs::open`] found: a small blob's bytes, or a stream at the start of a big one.
 enum Opened {
     Whole(Arc<Vec<u8>>),
     Stream(Stream),
 }
 
-/// Idle time before a `git cat-file --batch` and recent blobs are freed: each holds tens
-/// of MB (some >150 MB); freeing idle ones packs more agents per host.
+/// How long a pooled `git cat-file --batch` may sit unused, and the recent blobs stay held, before
+/// the mount gives that memory back. Each process keeps its own delta-base cache and heap (tens of
+/// MB, some past 150 MB). An agent's checkout sits idle most of its life: that memory is what packs
+/// more agents on a host.
 const IDLE: Duration = Duration::from_secs(30);
 /// How often the reaper looks.
 const SWEEP: Duration = Duration::from_secs(10);
-/// Pack check interval: `git cat-file --batch` holds its packs open, so after `git repack -ad`
-/// a busy process keeps deleted bytes on disk, unseen by `du` (62 GB on a lane VM).
+/// How often the reaper checks the store's packs. A `git cat-file --batch` opens the packs it
+/// finds and keeps them open for its life: after a `git repack -ad` (gc, or the mirror's own
+/// maintenance) deletes them, a pooled process that is never idle for [`IDLE`] keeps their bytes
+/// on the disk, out of sight of `du` (a lane VM had 62 GB held so, by processes days old).
 const PACK_CHECK: Duration = Duration::from_secs(60);
-/// Max `git cat-file --batch` processes per mount: one starts on first read, more only while
-/// all are busy; past the cap a read waits (~1 ms per blob). Pooling all 16 FUSE workers had
-/// 128 checkouts hold 1,459 processes and 73 GB on a lane VM. 4 keeps builds moving: page
-/// cache and recent blobs answer repeats.
+/// The most `git cat-file --batch` processes one mount runs at once. The pool starts empty, the
+/// first read starts one, and a second (up to this cap) starts only while every live one is busy;
+/// past the cap a read waits for the next free one (a blob read takes about a millisecond). The
+/// mount runs 16 FUSE workers, and the pool used to grow to all 16: on one lane VM 128 checkouts
+/// held 1,459 git processes and 73 GB, and the host thrashed. 4 keeps a parallel build's reads
+/// moving (the kernel's page cache and the recent blobs below answer most repeats) at a quarter of
+/// the worst case.
 const MAX_CATS: usize = 4;
 
 struct Pooled {
@@ -1199,7 +1260,8 @@ struct Pooled {
     generation: u64,
 }
 
-/// `objects/pack`'s last mtime; each change starts a generation, retiring older processes.
+/// The store's `objects/pack` folder, as last seen: its mtime moves whenever a pack is added or
+/// deleted, and each move is a new generation. A process from an older generation is retired.
 struct Packs {
     dir: PathBuf,
     mtime: Option<std::time::SystemTime>,
@@ -1214,7 +1276,8 @@ impl Packs {
         Self { dir, mtime, checked: Instant::now(), generation: 0 }
     }
 
-    /// Per [`PACK_CHECK`]: new generation if mtime moved.
+    /// Reads the folder's mtime when [`PACK_CHECK`] (`every`) has passed, and starts a new
+    /// generation when it moved.
     fn check(&mut self, now: Instant, every: Duration) {
         if now.saturating_duration_since(self.checked) < every {
             return;
@@ -1228,7 +1291,7 @@ impl Packs {
     }
 }
 
-/// Objects folder, following `commondir`.
+/// The object folder of `git_dir`, or of the repository it shares one with (`commondir`).
 fn objects_dir(git_dir: &Path) -> PathBuf {
     let common = std::fs::read_to_string(git_dir.join("commondir"))
         .map(|text| git_dir.join(text.trim()))
@@ -1236,23 +1299,23 @@ fn objects_dir(git_dir: &Path) -> PathBuf {
     common.join("objects")
 }
 
-/// Free processes and the live count.
+/// The pool's processes: the free ones, and how many are alive (free and in use).
 #[derive(Default)]
 struct Pool {
-    /// MRU last: oldest age out first.
+    /// Most recently used last: a read takes from the end, so the oldest age out first.
     free: Vec<Pooled>,
     live: usize,
 }
 
-/// State shared weakly with the reaper.
+/// What [`GitBlobs`] holds between reads, shared with its reaper thread by a weak handle.
 struct Held {
     pool: Mutex<Pool>,
-    /// Wakes a read waiting at the cap.
+    /// Signalled when a process goes back to the pool or ends, for a read waiting at the cap.
     freed: Condvar,
     /// The most processes alive at once (tests and the bench).
     peak: AtomicUsize,
     recent: Mutex<VecDeque<Piece>>,
-    /// Streams by MRU, at most [`STREAMS`].
+    /// Processes part way through a big blob, most recently used first (at most [`STREAMS`]).
     streams: Mutex<VecDeque<Stream>>,
     last_read: Mutex<Instant>,
     packs: Mutex<Packs>,
@@ -1264,8 +1327,10 @@ impl Held {
         self.packs.lock().unwrap_or_else(PoisonError::into_inner).generation
     }
 
-    /// Free, new (< [`MAX_CATS`]) or next-freed process and its generation; `lazy_fetch`
-    /// as in [`CatFile::spawn_with`].
+    /// A free process, a new one while fewer than [`MAX_CATS`] live, or the next one freed;
+    /// with the pack generation it started in.
+    /// `lazy_fetch` false: the new process never fetches a blob the store lacks
+    /// ([`CatFile::spawn_with`]); every process of one mount is spawned the same way.
     fn take(&self, git_dir: &Path, lazy_fetch: bool) -> Result<(CatFile, u64), FetchError> {
         let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
@@ -1307,7 +1372,7 @@ impl Held {
         }
     }
 
-    /// Repools if the rest is short; else ends.
+    /// Ends `stream`: a short rest is read so the process goes back to the pool; else it ends.
     fn finish(&self, mut stream: Stream) {
         let rest = stream.size.saturating_sub(stream.at);
         if rest <= DRAIN_BYTES && stream.cat.skip(rest).and_then(|()| stream.cat.newline()).is_ok()
@@ -1319,7 +1384,7 @@ impl Held {
         }
     }
 
-    /// Keeps it; ends LRU past [`STREAMS`].
+    /// Holds `stream` for the next range, ending the least recently used past [`STREAMS`].
     fn keep_stream(&self, mut stream: Stream) {
         stream.used = Instant::now();
         let retired = {
@@ -1350,7 +1415,8 @@ impl Held {
         recent.iter().find_map(|piece| piece.get(entry, offset, len))
     }
 
-    /// Capped by [`RECENT_FILES`]/[`RECENT_BYTES`]; none over [`WHOLE_BYTES`].
+    /// Holds `piece`, forgetting the oldest until at most [`RECENT_FILES`] pieces and
+    /// [`RECENT_BYTES`] bytes are held. A piece over [`WHOLE_BYTES`] is not held.
     fn hold(&self, piece: Piece) {
         if piece.bytes.len() as u64 > WHOLE_BYTES || piece.bytes.is_empty() {
             return;
@@ -1369,7 +1435,8 @@ impl Held {
         recent.truncate(keep);
     }
 
-    /// Repools, or ends it if a repack since its start may have dropped its packs.
+    /// Puts a process that answered back in the pool, or ends it when it started before the
+    /// store's packs last changed (a repack may have deleted a pack it holds open).
     fn give(&self, cat: CatFile, generation: u64) {
         if generation != self.generation() {
             drop(cat);
@@ -1384,7 +1451,7 @@ impl Held {
         self.freed.notify_one();
     }
 
-    /// `n` gone (failed reads drop theirs).
+    /// Counts `n` processes gone (a failed read drops its process: its pipe state is unknown).
     fn ended(&self, n: usize) {
         let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
         pool.live = pool.live.saturating_sub(n);
@@ -1392,9 +1459,12 @@ impl Held {
         self.freed.notify_all();
     }
 
-    /// Ends pooled processes idle `idle` (closed stdin exits git) or from an old pack
-    /// generation (checked per `pack_check`); after `idle` unread, drops recent blobs and trims
-    /// the heap. Busy ones end on return ([`Held::give`]).
+    /// Ends every pooled process unused for `idle` (dropping it closes its stdin, and git exits),
+    /// and every one that started before the store's packs last changed (checked once per
+    /// `pack_check`: a repack that deletes a pack moves the folder's mtime); when the mount was
+    /// not read for `idle`, drops the recent blobs and gives the freed heap back to the system.
+    /// A process a read is using is not in the pool: it finishes that read, and is ended instead
+    /// of pooled when it comes back ([`Held::give`]).
     fn sweep(&self, now: Instant, idle: Duration, pack_check: Duration) {
         let generation = {
             let mut packs = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1440,8 +1510,9 @@ impl Held {
     }
 }
 
-/// glibc holds freed heap (up to 64 MB of blobs, buffers) until asked; idle mounts kept
-/// peak RSS.
+/// Returns freed heap pages to the system. glibc keeps what a burst of reads freed (the recent
+/// blobs, up to 64 MB, and the read buffers) mapped in the process until asked, so an idle mount
+/// kept its busiest moment's RSS.
 fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: malloc_trim only returns free heap pages to the system; it touches no live allocation.
@@ -1450,8 +1521,9 @@ fn trim_heap() {
     }
 }
 
-/// Bytes from the host git store: pooled `git cat-file --batch` plus recent blobs, no disk
-/// copy; a reaper frees both after [`IDLE`].
+/// A projection's bytes from the host's git object store: a pool of `git cat-file --batch`
+/// processes and the last few blobs read. Nothing is copied to disk. Both are given back after
+/// [`IDLE`] unused, by a thread that ends with the mount.
 pub struct GitBlobs {
     git_dir: PathBuf,
     sources: Vec<Source>,
@@ -1459,7 +1531,8 @@ pub struct GitBlobs {
     filler: Option<Filler>,
 }
 
-/// Fills a missing blob (peers, controller disk, R2, blobless fetch); true if then present.
+/// Gets one blob into the object store (peers, the controller disk, R2, then a blobless fetch),
+/// true when it is there afterwards: what a first read of a missing blob calls.
 pub type Filler = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 impl GitBlobs {
@@ -1475,7 +1548,7 @@ impl GitBlobs {
             packs: Mutex::new(Packs::new(git_dir)),
         });
         let weak: Weak<Held> = Arc::downgrade(&held);
-        // No reaper: works, never frees memory.
+        // Without the thread (spawn refused) the mount still works; it only keeps its memory.
         let _ = std::thread::Builder::new().name("projection-reaper".into()).spawn(move || {
             loop {
                 std::thread::sleep(SWEEP);
@@ -1486,7 +1559,7 @@ impl GitBlobs {
         Self { git_dir: git_dir.to_owned(), sources, held, filler: None }
     }
 
-    /// `filler` fetches missing blobs lazily.
+    /// Blobs the store lacks are got by `filler` on their first read, not before the mount.
     #[must_use]
     pub fn with_filler(mut self, filler: Filler) -> Self {
         self.filler = Some(filler);
@@ -1512,7 +1585,8 @@ impl GitBlobs {
         recent.iter().map(|piece| piece.bytes.len()).sum()
     }
 
-    /// A process at `oid`'s header, with generation and size; odd answers end it.
+    /// A process at the header of blob `oid`, with its generation and the blob's size. A process
+    /// that answered anything else ends: its stream state is unknown.
     fn start(&self, oid: &str, lazy: bool) -> Result<(CatFile, u64, u64), FetchError> {
         let (mut cat, generation) = self.held.take(&self.git_dir, lazy)?;
         match cat.record(oid) {
@@ -1530,8 +1604,9 @@ impl GitBlobs {
         }
     }
 
-    /// Whole if ≤[`WHOLE_BYTES`], else a stream. With a filler, a missing blob is filled and
-    /// read by a fresh process (the `missing` one ended).
+    /// Starts reading blob `entry`: the whole of it, held, when it is at most [`WHOLE_BYTES`];
+    /// else a stream at its start. A mount with a filler reads only what the store holds; a blob
+    /// it lacks is filled, then read by a fresh process (the one that answered `missing` ended).
     fn open(&self, entry: u32, oid: &str) -> Result<Opened, FetchError> {
         let lazy = self.filler.is_none();
         let started = match self.start(oid, lazy) {
@@ -1568,7 +1643,8 @@ impl GitBlobs {
         Ok(Opened::Whole(bytes))
     }
 
-    /// `len` at `offset`; the stream resumes after.
+    /// `len` bytes at `offset` of big blob `stream`, holding only them; the stream goes on from
+    /// where they end.
     fn read_stream(
         &self,
         mut stream: Stream,
@@ -1629,7 +1705,8 @@ impl Fetch for GitBlobs {
         self.read_stream(stream, offset, len)
     }
 
-    /// Small whole files only; over [`WHOLE_BYTES`] is refused (big ones read by range).
+    /// Whole files, for small ones only: a blob over [`WHOLE_BYTES`] is refused (the overlay asks
+    /// whole only for files up to its chunk size, and reads a big file a range at a time).
     fn batch(&self, entries: &[u32]) -> Vec<Result<Vec<u8>, FetchError>> {
         *self.held.last_read.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
         entries

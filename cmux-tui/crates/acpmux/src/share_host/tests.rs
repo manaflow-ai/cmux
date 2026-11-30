@@ -1639,3 +1639,41 @@ fn a_stopped_link_offers_no_account_so_the_app_keeps_its_own_device() {
     assert_eq!(stopped["ok"], true);
     assert!(stopped["result"].get("user_id").is_none());
 }
+
+/// An idle daemon on a machine not joined read the join every minute (daemon_idle on the fleet,
+/// 2026-11-29: `share-host-join-wait` ran at 60 s, a tokio worker and the stall watch with it, in
+/// a test that allows each thread one window of six). Watched, the check waits for a change of the
+/// join's files or a [`super::recheck`], with no timer.
+#[tokio::test(start_paused = true)]
+async fn idle_wake_a_watched_join_check_has_no_timer() {
+    let waited =
+        tokio::time::timeout(Duration::from_secs(24 * 3600), super::next_join_check(true)).await;
+    assert!(waited.is_err(), "the watched join check woke on a timer");
+}
+
+/// A join written while the daemon runs (`acpmux machine join` writes the credential by rename)
+/// wakes the check; a write of another file in the home does not.
+#[cfg(target_os = "macos")]
+#[test]
+fn idle_wake_a_join_written_wakes_the_join_watch_and_other_files_do_not() {
+    let home = tempfile::tempdir().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watch = super::watch_join(home.path(), move || {
+        let _ = tx.send(());
+    })
+    .expect("the join's files are watched");
+    std::fs::write(home.path().join("store.json"), b"{}").unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a write of another file woke the join check"
+    );
+    let staged = home.path().join("machine-credential.json.tmp");
+    std::fs::write(&staged, b"{}").unwrap();
+    std::fs::rename(&staged, home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
+    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "a new join did not wake the check");
+    std::fs::remove_file(home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "a removed join did not wake the check"
+    );
+}
