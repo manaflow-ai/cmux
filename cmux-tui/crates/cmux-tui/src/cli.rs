@@ -77,6 +77,8 @@ mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
 #[cfg(unix)]
+mod chat_pause;
+#[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
 mod chat_start;
@@ -166,6 +168,7 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+mod egress_status;
 mod event_match;
 #[cfg(unix)]
 mod ext;
@@ -1136,6 +1139,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_move::run_if_requested(args) {
         return code;
     }
+    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
+    #[cfg(unix)]
+    if let Some(code) = chat_pause::run_if_requested(args) {
+        return code;
+    }
     // `chat send` from a coding agent is the agent's message, not the owner's
     // (chief/chat_scope.rs): a Chief's chat is sent here, any other chat runs
     // the app action with its text labelled.
@@ -1175,6 +1183,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_if_requested(args))
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
+        .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))

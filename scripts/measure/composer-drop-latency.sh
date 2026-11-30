@@ -173,7 +173,11 @@ def log_lines(pid, since_unix, path):
 KEY_LOG = re.compile(r"drag|drop|attach|poster|thumbnail|chip|composer|pasteboard|promise|upload|file|asset|video|movie", re.I)
 
 def drop(pid, label, file_path, report):
-    subprocess.run(["open", "-R", str(file_path)], timeout=30)
+    try:
+        subprocess.run(["open", "-R", str(file_path)], timeout=60)
+    except subprocess.TimeoutExpired:
+        # A busy Finder can take long to answer the reveal; the helper looks for the window itself.
+        print(f"DROPLAT-LOG {label}: open -R took over 60 s", flush=True)
     time.sleep(2.5)  # harness: Finder opens the window and selects the item
     log_path = Path(out) / "logs" / f"{label}.ndjson"
     with open(log_path, "wb") as handle:

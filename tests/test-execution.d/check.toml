@@ -56,5 +56,9 @@ path = "tests/test_check_toast_targets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_ui_shell_scenes.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_check_xcstrings_diff.py"
 lane = "linux-guard"

@@ -94,7 +94,72 @@ fn append(path: &std::path::Path, line: &Value) -> std::io::Result<()> {
     file.write_all(&bytes)
 }
 
+/// The hub fields a refused post asked for its recipient by, as words: `session id X on host H`.
+pub(crate) fn asked_as(to: &crate::mesh::Target) -> String {
+    let fields = [
+        to.team_address.as_ref().map(|a| format!("team address `{a}`")),
+        to.session_id.as_ref().map(|id| format!("session id `{id}`")),
+        to.name.as_ref().map(|name| format!("name `{name}`")),
+        to.host.as_ref().map(|host| format!("on host `{host}`")),
+    ];
+    fields.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// What a bounce tells its sender to do next. A `mesh.unknown_recipient` says only that the hub
+/// matched no live session to the fields it was asked by; it is no proof the session is gone. So
+/// the notice says which fields those were and what this daemon's own lists (its peers' rows, the
+/// hub's book it last read) show for the target:
+///
+/// - listed under another address: an address form the hub did not resolve, never an ownership
+///   change, and the notice names the address that is listed. "Find who holds it now" there
+///   loops: `acpmux ls` already showed it running (2026-11-29, leo-relay's two bounces to
+///   lane-host-b's session, by its bare id and by an inbox's `NAME (label: NAME)`);
+/// - listed under the same address: the lists and the hub disagree (a heartbeat behind);
+/// - listed nowhere: it may have stopped, moved or been renamed, and finding it is the step.
+///
+/// Any other failure keeps the advice it had.
+pub(crate) fn advice(
+    reason: &str,
+    target: &str,
+    asked: Option<&crate::mesh::Target>,
+    listed: Option<&str>,
+) -> String {
+    if !reason.contains("unknown_recipient") {
+        return "Find who holds it now (`acpmux ls`, `acpmux role ls`) and send it again.".into();
+    }
+    let tried = asked.map(asked_as).filter(|t| !t.is_empty());
+    let tried = tried.map(|t| format!(" when asked by {t}")).unwrap_or_default();
+    let head = format!("The mesh hub matched no live session to `{target}`{tried}");
+    match listed {
+        Some(listed) if listed != target => format!(
+            "{head}, but this daemon lists it live as `{listed}`: the address form did not \
+             resolve, nothing moved. Send it again to `{listed}`."
+        ),
+        Some(listed) => format!(
+            "{head}, though this daemon still lists `{listed}` live: the hub's book may be a \
+             heartbeat behind. Check it (`acpmux resolve {listed}`) and send it again."
+        ),
+        None => format!(
+            "{head}, and this daemon's lists (its peers' and the hub's book) show none by it \
+             either: it may have stopped, moved or been renamed. Find it (`acpmux ls`, \
+             `acpmux role ls`, `acpmux resolve`) and send it again."
+        ),
+    }
+}
+
 impl Hub {
+    /// The `HOST/ID` this daemon's lists give `target` (an inbox's shown name read as the
+    /// address it decorates): a peer's row, else the one hub-book row that names it by id,
+    /// `HOST/ID`, name or handle. None when neither lists it.
+    pub(crate) fn listed_as(&self, target: &str) -> Option<String> {
+        let key = super::inbox::address_of_shown(target).unwrap_or(target);
+        if let Some((peer, id, _)) = self.resolve_remote(key) {
+            return Some(format!("{}/{id}", peer.name));
+        }
+        let id = self.mesh_book_resolve(key)?;
+        Some(format!("{}/{id}", self.mesh_book_host(&id)?))
+    }
+
     /// Drains the outbox's failures: each one is a dead letter and a bounce to its sender. Once
     /// per hub; a second call does nothing.
     pub fn start_bounces(self: &Arc<Self>) {
@@ -125,20 +190,22 @@ impl Hub {
                 tracing::warn!(delivery = %d.id, "a dead letter was not written: {e}");
             }
         }
-        tracing::warn!(delivery = %d.id, target = %d.target, reason = %entry["reason"], "bounced");
+        let reason = entry.get("reason").and_then(Value::as_str).unwrap_or("failed");
+        tracing::warn!(delivery = %d.id, target = %d.target, reason, "bounced");
         let Some(session) = d.caller.as_deref().and_then(|c| self.session_get(c)) else { return };
         let notice = json!({
             "sender": "acpmux",
             "severity": "warn",
             "title": format!("your message to {} was not delivered", d.target),
         });
+        let listed = self.listed_as(&d.target);
+        let asked = d.relay_post.as_ref().map(|post| &post.to);
         let body = format!(
-            "[bounce] to {} failed: {}\ndelivery {} (in {kept_in}). Find who holds it now \
-             (`acpmux ls`, `acpmux role ls`) and send it again.\n---\n{}",
+            "[bounce] to {} failed: {reason}\ndelivery {} (in {kept_in}). {}\n---\n{}",
             d.target,
-            entry["reason"].as_str().unwrap_or("failed"),
             d.id,
-            entry["text"].as_str().unwrap_or_default(),
+            advice(reason, &d.target, asked, listed.as_deref()),
+            entry.get("text").and_then(Value::as_str).unwrap_or_default(),
         );
         let text = crate::prompt_provenance::notice_text(&notice, &body);
         let mut provenance = crate::prompt_provenance::notice(&notice, &session.id);

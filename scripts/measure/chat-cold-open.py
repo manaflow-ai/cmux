@@ -77,11 +77,10 @@ def one_open(app, out, port, settle, label):
             tracer.kill()
             return None
         opened = bench.rpc("action.run", {"action": "palette.newAgentChat", "focus": True})
-        tracer.stdin.write("opened\n")
-        tracer.stdin.flush()
-        tracer.stdin.close()
         try:
-            stdout, stderr = tracer.communicate(timeout=settle / 1000 + 120)
+            # communicate() writes and closes stdin itself; closing it first makes
+            # Python 3.14's communicate() flush a closed file (ValueError).
+            stdout, stderr = tracer.communicate(input="opened\n", timeout=settle / 1000 + 120)
         except subprocess.TimeoutExpired:
             tracer.kill()
             print(f"CHAT-COLD-OPEN {label} tracer timed out", flush=True)

@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, holdOff, holdPinned, holdReleases, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -48,6 +48,19 @@ describe("G6 hold values", () => {
       expect(holdReleases(v, SHA)).toBe(false)
       expect(holdPinned(v)).toBeUndefined()
     }
+  })
+  it("a hold with no until, or a past until, is stale (it still holds)", () => {
+    const now = Date.parse("2026-11-29T07:00:00Z")
+    const live = "on: held after exact-SHA promote of 2fb993087b (GitHub gone-installation fix)"
+    expect(holdStale(live, now)).toContain("names no end")
+    expect(holdStale(live, now)).toContain("held after exact-SHA promote of 2fb993087b")
+    expect(holdReleases(live, SHA)).toBe(false)
+    expect(holdStale("on until:2026-11-29T06:59:59Z launch", now)).toContain("ended at 2026-11-29T06:59:59Z")
+    expect(holdStale("on until:not-a-date", now)).toContain("names no end")
+  })
+  it("off, a one-shot release, or an until still ahead is not stale", () => {
+    const now = Date.parse("2026-11-29T07:00:00Z")
+    for (const v of [undefined, "", "released", `released:${SHA}`, "on until:2026-11-30T00:00:00Z for the launch"]) expect(holdStale(v, now)).toBeUndefined()
   })
 })
 

@@ -923,6 +923,73 @@ class MergeBaseTests(unittest.TestCase):
             risk.gh_json = saved
 
 
+class GitEntriesTests(unittest.TestCase):
+    """The changed files come from the base history's clone, not `pulls/N/files`: that read was the REST call whose
+    budget refusals were risk evidence's false reds (7 of 22 cmux false reds in the 4 h to 2026-11-29 08Z)."""
+
+    def git(self, repo, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def fixture(self, repo):
+        self.git(repo, "init", "-q")
+        Path(repo, "keep.txt").write_text("one\ntwo\nthree\n")
+        Path(repo, "gone.txt").write_text("bye\n")
+        Path(repo, "old name.txt").write_text("".join(f"line {n}\n" for n in range(20)))
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "fork")
+        fork = self.git(repo, "rev-parse", "HEAD")
+        Path(repo, "keep.txt").write_text("one\n2\nthree\n")
+        Path(repo, "gone.txt").unlink()
+        Path(repo, "new.txt").write_text("hi\n")
+        self.git(repo, "mv", "old name.txt", "new name.txt")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "head")
+        return fork, self.git(repo, "rev-parse", "HEAD")
+
+    def test_git_lists_the_files_api_entries(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, head = self.fixture(repo)
+            got = {e["filename"]: e for e in risk.git_entries(repo, fork, head)}
+        self.assertEqual(set(got), {"keep.txt", "gone.txt", "new.txt", "new name.txt"})
+        self.assertEqual(got["keep.txt"]["status"], "modified")
+        self.assertEqual(got["keep.txt"]["patch"], "@@ -1,3 +1,3 @@\n one\n-two\n+2\n three")
+        self.assertEqual(got["gone.txt"]["status"], "removed")
+        self.assertEqual(got["gone.txt"]["patch"], "@@ -1 +0,0 @@\n-bye")
+        self.assertEqual(got["new.txt"]["status"], "added")
+        self.assertEqual(got["new name.txt"]["status"], "renamed")
+        self.assertEqual(got["new name.txt"]["previous_filename"], "old name.txt")
+        self.assertEqual(got["new name.txt"]["patch"], "")
+        self.assertEqual(risk.deleted_ranges(got["keep.txt"]["patch"]), [(2, 2)])
+
+    def test_git_that_cannot_answer_whole_is_none(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, _head = self.fixture(repo)
+            self.assertIsNone(risk.git_entries(repo, fork, HEAD))
+            self.assertIsNone(risk.git_entries(None, fork, fork))
+            self.assertIsNone(risk.git_entries(repo, "main", fork))
+
+    def test_pr_mode_with_the_clone_makes_no_files_call(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as tmp:
+            fork, head = self.fixture(repo)
+            listed = []
+            saved = risk.gh_json, risk.gh_items
+            risk.gh_json = lambda *args: {"head": {"sha": head}, "base": {"sha": fork}, "body": "", "labels": [],
+                                          "user": {"login": "a"}}
+            risk.gh_items = lambda endpoint: listed.append(endpoint) or []
+            try:
+                out = Path(tmp) / "out"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    risk.main(["pr", "--repo", "o/r", "--number", "7", "--github-output", str(out),
+                               "--repo-dir", repo])
+            finally:
+                risk.gh_json, risk.gh_items = saved
+            self.assertEqual([e for e in listed if "/files" in e], [])
+            self.assertIn("tier=", out.read_text())
+
+
 class RenderTests(unittest.TestCase):
     def test_a_file_name_cannot_start_a_workflow_command(self):
         name = "docs/a\n::add-mask::x`b.md"

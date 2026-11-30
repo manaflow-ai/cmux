@@ -185,7 +185,7 @@ async fn handle(
             req.worktree,
             crate::placement::sub_fork::this_machine().as_deref(),
         );
-        let checkout = req.cwd.clone().unwrap_or_else(|| parent.meta().cwd.clone());
+        let checkout = req.cwd.clone().unwrap_or_else(|| parent.read_meta(|m| m.cwd.clone()));
         let fork_outcome = crate::placement::sub_fork::on_start(
             &sub_fork,
             &req.prompt,

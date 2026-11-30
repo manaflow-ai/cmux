@@ -175,6 +175,10 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_shown.rs"]
+mod shown;
+use shown::display_sender_name;
+pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
 #[path = "inbox_surge.rs"]
@@ -207,8 +211,6 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
-/// How long a message that wakes no one waits in an idle chat, or FYIs alone wait for a running
-/// turn, before a notice brings them anyway.
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
 /// interval at fifteen minutes bounds a quiet coordinator to at most four
 /// notice turns per hour while urgent classes still wake immediately.
@@ -233,6 +235,8 @@ const NEWEST_BYTES: usize = 8 * 1024;
 const NEWEST_TOTAL_BYTES: usize = 32 * 1024;
 /// Messages a chat keeps in memory; the oldest read ones go first (the log keeps them all).
 pub(super) const KEEP: usize = 500;
+/// Message text bytes a chat keeps in memory, as [`KEEP`].
+pub(super) const KEEP_BYTES: usize = 2 * 1024 * 1024;
 /// The client a notice goes under.
 const CLIENT: &str = "acpmux";
 
@@ -763,30 +767,6 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
     match subagent_label(sender) {
         Some(sub) => format!("{shown}'s {sub}"),
         None => shown,
-    }
-}
-
-fn display_sender_name(sender: &Value, fallback: &str) -> String {
-    if let Some(name) = relayed_name(sender) {
-        return name;
-    }
-    let label = sender.get("label").and_then(Value::as_str).filter(|v| !v.is_empty());
-    let declared = sender.get("labelDeclared").and_then(Value::as_bool) == Some(true);
-    let authenticated = sender.get("authenticated").and_then(Value::as_bool) == Some(true);
-    // A name this host's sender token proved (`sender_token.rs`) is no self-declared label.
-    let token = sender.get(crate::sender_token::VERIFIED_BY_KEY).and_then(Value::as_str)
-        == Some(crate::sender_token::VERIFIED_BY);
-    match (label, declared, authenticated) {
-        (Some(label), true, false) if token => label.to_owned(),
-        (Some(label), true, false) => format!("{label} (self-declared, unauthenticated)"),
-        (Some(label), true, true) if fallback.is_empty() => label.to_owned(),
-        (Some(label), true, true) => format!("{fallback} (label: {label})"),
-        // A session with a given name reads by it, with the name it was known by
-        // (`Mango · HOST/NAME`, `prompt_provenance::display_label`).
-        _ => crate::prompt_provenance::display_label(
-            sender.get("displayName").and_then(Value::as_str),
-            fallback,
-        ),
     }
 }
 
@@ -1927,7 +1907,7 @@ impl Hub {
             .with_data(json!({"reason": "inbox.no_sender"})));
         };
         let target = self.resolve(&to)?;
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let prompt_id = uuid::Uuid::now_v7().to_string();
         let provenance = crate::prompt_provenance::session_message(&session.id, &name, &target.id);
         // A thread named by its sender's key here is named by ours there.
@@ -1973,9 +1953,11 @@ fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     Some((notice, Err(error)))
 }
 
-/// Keeps at most [`KEEP`] messages: the oldest read and noticed ones go first.
+/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of text: the oldest read ones go first.
 fn trim(inbox: &mut Inbox) {
-    if inbox.items.len() <= KEEP {
+    let weight = |i: &Item| i.text.len();
+    let mut bytes = inbox.items.iter().map(weight).sum::<usize>();
+    if inbox.items.len() <= KEEP && bytes <= KEEP_BYTES {
         return;
     }
     // A message a notice carries that has not gone in yet may be new again: never trimmed.
@@ -1990,14 +1972,14 @@ fn trim(inbox: &mut Inbox) {
         i.surge_held
             || (i.read && i.noticed && i.answered.is_some() && !carried.contains(&i.prompt_id))
     };
-    // The oldest `excess` messages that may go, in one pass. One `Vec::remove` each moved every
-    // later message, so restoring a long inbox cost its length squared.
-    let mut excess = inbox.items.len() - KEEP;
+    // The oldest messages that may go, in one pass (`Vec::remove` each was quadratic).
+    let mut excess = inbox.items.len().saturating_sub(KEEP);
     let items = std::mem::take(&mut inbox.items);
-    let mut kept = Vec::with_capacity(items.len() - excess);
+    let mut kept = Vec::with_capacity(items.len());
     for item in items {
-        if excess > 0 && gone(&item) {
-            excess -= 1;
+        if (excess > 0 || bytes > KEEP_BYTES) && gone(&item) {
+            excess = excess.saturating_sub(1);
+            bytes = bytes.saturating_sub(weight(&item));
             // The archive reader and resend ledger still resolve an evicted held post.
             if item.surge_held {
                 inbox.archive_pending.push(fold::archive_line(&item));

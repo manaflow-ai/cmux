@@ -7,7 +7,7 @@
 # and the launch pages in fewer pages. Commit the order file the artifact holds; a stale one is harmless (ld only
 # warns about a symbol it no longer has), it just orders less.
 #   cmux-ci run --class isolated --display --script scripts/measure/link-order.sh --ref <sha> \
-#     [--arg=config=bench|Release] [--arg=dump_ms=8000] --artifact .build/link-order/report.tgz --timeout 2400
+#     [--arg=config=bench|Release] [--arg=dump_ms=8000] --artifact .build/link-order/report.tgz --timeout 5400
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 config=bench
@@ -53,8 +53,25 @@ trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; pack' EX
 exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 framework="$(find "$app/Contents/Frameworks" -path '*CmuxNextApp.framework*' -type f -name CmuxNextApp | head -n 1)"
 [[ -n "$framework" ]] || { echo "LINK-ORDER the app has no CmuxNextApp framework (a live code build links it in)" >&2; exit 3; }
-nm -m "$framework" | grep -q '___sanitizer_cov_trace_pc_guard$' \
-  || { echo "LINK-ORDER the framework has no coverage guards: not a probe build" >&2; exit 3; }
+# reload.sh runs xcodebuild into its own log (/tmp/cmux-reload-TAG.log); the artifact keeps it so a failed probe
+# shows which compile or link missed the probe flags.
+cp -f /tmp/cmux-reload-linkorder.log "$out/xcodebuild.log" 2>/dev/null || true
+if ! nm -m "$framework" | grep -q '___sanitizer_cov_trace_pc_guard$'; then
+  echo "LINK-ORDER the framework has no coverage guards: not a probe build" >&2
+  echo "LINK-ORDER framework guard symbols (nm -m, first 10):" >&2
+  nm -m "$framework" | grep '___sanitizer_cov_trace_pc_guard' | head -n 10 >&2
+  echo "LINK-ORDER app executable guard symbols (nm -m, first 10):" >&2
+  nm -m "$app/Contents/MacOS/$exe" | grep '___sanitizer_cov_trace_pc_guard' | head -n 10 >&2
+  if [[ -f "$out/xcodebuild.log" ]]; then
+    echo "LINK-ORDER xcodebuild.log: $(grep -c 'sanitize-coverage' "$out/xcodebuild.log") lines name sanitize-coverage," \
+      "$(grep -c 'DCMUX_LINK_ORDER_PROBE=1' "$out/xcodebuild.log") name -DCMUX_LINK_ORDER_PROBE=1;" \
+      "probe banner: $(grep -c 'link order probe build' "$out/xcodebuild.log")" >&2
+    grep -m 3 'link_order_probe.c' "$out/xcodebuild.log" | cut -c1-600 >&2
+  else
+    echo "LINK-ORDER no /tmp/cmux-reload-linkorder.log to keep" >&2
+  fi
+  exit 3
+fi
 calls="$out/first-calls.tsv"
 rm -f -- "$calls"
 # console-session.sh passes only its own variables into the GUI session, so the probe's go in the command.

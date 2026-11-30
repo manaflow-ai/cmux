@@ -630,6 +630,53 @@ async fn a_resolve_before_the_first_book_read_waits_for_it() {
     assert!(began.elapsed() < std::time::Duration::from_secs(1), "no wait once read");
 }
 
+/// A hub that is failing (503 `mesh.unavailable`) is not a hub that lacks the machine: `resolve`
+/// looks again within 2 s, answers a machine the next read lists, and when none comes says the hub
+/// is unavailable (never "not one of your machines"). A healthy hub's miss stays immediate.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_resolve_while_the_hub_fails_retries_and_names_the_hub() {
+    use super::transfer_pull::HUB_UNAVAILABLE;
+    let hub = hub();
+    hub.apply_mesh_book(
+        AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() },
+        "person-1",
+        Some("d-a"),
+    );
+    hub.set_mesh_hub_failure(Some("the hub answered 503 mesh.unavailable".into()));
+
+    // The next read lists it within the retry window: found.
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let found = asked.await.expect("join").expect("listed by the next read");
+    assert_eq!(found["host"], "machine-b");
+
+    // No read comes: a bounded wait, then the hub is named, not the machine.
+    hub.set_mesh_hub_failure(Some("the hub answered 503 mesh.unavailable".into()));
+    let began = tokio::time::Instant::now();
+    let err = hub.transfer_hub(&json!({"resolve": "machine-z"})).await.expect_err("unlisted");
+    assert!(err.message.contains(HUB_UNAVAILABLE), "{}", err.message);
+    assert!(!err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(err.data.as_ref().expect("data")["retryable"], true);
+    assert_eq!(began.elapsed(), std::time::Duration::from_secs(2));
+
+    // A known machine is answered from the last list at once, hub failing or not.
+    let began = tokio::time::Instant::now();
+    hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect("last-known list");
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+
+    // A read that succeeds clears the failure: a miss is the plain, immediate "not listed".
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let began = tokio::time::Instant::now();
+    let err = hub.transfer_hub(&json!({"resolve": "machine-z"})).await.expect_err("unlisted");
+    assert!(err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+}
+
 /// A hub row's `updatedAt` is when the chat last changed on its machine, as its heartbeat says,
 /// not when this daemon first saw it: a restarted reader lists the same time, so a fleet's rows do
 /// not all move to the restart's millisecond (2026-11-26: 1,675 of 1,866 rows read 22:59-23:00Z

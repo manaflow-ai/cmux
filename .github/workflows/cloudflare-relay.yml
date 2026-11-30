@@ -123,7 +123,8 @@ jobs:
   cloudflare-relay:
     name: Cloudflare Durable Object relay
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (cmux-has-netem keeps it on a pool VM, off lane-host runners)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
     timeout-minutes: 30
     permissions:
       contents: read
@@ -450,8 +451,11 @@ jobs:
             # circuits (CMUX_RELAY_VIEWER_CIRCUITS, RFD 0163 pick 6; wrangler.toml and production keep it off), so the
             # staging journey crosses them before any production deploy and the far-viewer measure has a relay to hit.
             # Repo variable RELAY_STAGING_VIEWER_CIRCUITS=0 turns it off on the next staging deploy, no PR needed.
+            # CMUX_RELAY_DIAG: staging answers GET /diag/v1/far-viewer (src/diag.rs), the probe an outside
+            # vantage (Globalping) measures circuit placement with; production never sets it.
             npx --no-install wrangler deploy --config wrangler.toml --name "$WORKER" \
               --var "CMUX_SOURCE_REVISION:$SHA" --var "CMUX_RELAY_VIEWER_CIRCUITS:$VIEWER_CIRCUITS" \
+              --var "CMUX_RELAY_DIAG:1" \
               --message "cmux $SHA (run $GITHUB_RUN_ID)"
           fi
       - name: Health and /version check; roll back on red

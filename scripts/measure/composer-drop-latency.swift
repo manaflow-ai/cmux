@@ -318,6 +318,9 @@ func px(_ p: CGPoint) -> [String: Int] { ["x": Int((p.x * scale).rounded()), "y"
 let name = (filePath as NSString).lastPathComponent
 let stem = (name as NSString).deletingPathExtension
 let folderName = ((filePath as NSString).deletingLastPathComponent as NSString).lastPathComponent
+let stemHead = String(stem.prefix(12)), stemTail = String(stem.suffix(6))
+/// What each Finder lookup saw, for the report when the item is not found.
+var lookupTrail: [[String: Any]] = []
 guard let finderApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { finish("Finder not running") }
 let finderPid = finderApp.processIdentifier
 
@@ -329,24 +332,41 @@ func findItem() -> (window: [String: Any], frame: CGRect)? {
         .sorted { (($0["title"] as? String) == folderName ? 0 : 1) < (($1["title"] as? String) == folderName ? 0 : 1) }
     for window in windows {
         guard let id = window["window_id"] else { continue }
-        let state = cua("get_window_state", ["pid": finderPid, "window_id": id, "query": stem, "include_screenshot": false], timeout: 90)
-        var found: [[String: Any]] = []
-        elements(state, &found)
-        var best: (rank: Int, frame: CGRect)?
-        for e in found {
-            let text = ["label", "value", "title", "description"].compactMap { e[$0] as? String }.joined(separator: "|")
-            guard text.contains(stem), let f = rect(e["frame"]), f.width > 4, f.height > 4 else { continue }
-            let rank = ((e["role"] as? String) ?? "").lowercased().contains("image") ? 0 : 1
-            if best == nil || rank < best!.rank { best = (rank, f) }
+        // Finder's icons sit deep in its tree (scroll area, collection, cell, image): past the default depth. The
+        // query projection can miss them, so the whole tree is walked once when it finds nothing.
+        for query in [stem, nil] as [String?] {
+            var args: [String: Any] = ["pid": finderPid, "window_id": id, "include_screenshot": false, "max_depth": 80, "max_elements": 8000]
+            if let query { args["query"] = query }
+            let state = cua("get_window_state", args, timeout: 90)
+            var found: [[String: Any]] = []
+            elements(state, &found)
+            var best: (rank: Int, frame: CGRect)?
+            for e in found {
+                let text = ["label", "value", "title", "description", "identifier"].compactMap { e[$0] as? String }.joined(separator: "|")
+                // Finder cuts a long name in its middle ("Screen Recording 2026-…AM.mov"): its two ends name it too.
+                let named = text.contains(stem) || (text.contains(stemHead) && text.contains(stemTail))
+                guard named, let f = rect(e["frame"]), f.width > 4, f.height > 4 else { continue }
+                let rank = ((e["role"] as? String) ?? "").lowercased().contains("image") ? 0 : 1
+                if best == nil || rank < best!.rank { best = (rank, f) }
+            }
+            if let best { return (window, best.frame) }
+            lookupTrail.append(["window": window["title"] ?? NSNull(), "query": query ?? NSNull(), "elements": found.count,
+                                "counts": ["element_count", "returned_element_count", "total_element_count", "elements_complete"]
+                                    .reduce(into: [String: Any]()) { $0[$1] = dig(state, $1) ?? NSNull() },
+                                "sample": found.prefix(40).map { e in ["role", "label", "value", "title"].compactMap { e[$0] as? String }.joined(separator: "|") },
+                                "error": state["error"] ?? NSNull()])
         }
-        if let best { return (window, best.frame) }
     }
+    if windows.isEmpty { lookupTrail.append(["list_windows": short(listed)]) }
     return nil
 }
 var hit: (window: [String: Any], frame: CGRect)?
 let findUntil = Date().addingTimeInterval(30)
 while hit == nil, Date() < findUntil { hit = findItem(); if hit == nil { pump(0.3) } }
-guard let found = hit, let finderID = found.window["window_id"] else { finish("no Finder item named \(name) (CuaDriver's accessibility tree)") }
+guard let found = hit, let finderID = found.window["window_id"] else {
+    result["finder_lookup"] = Array(lookupTrail.suffix(6))
+    finish("no Finder item named \(name) (CuaDriver's accessibility tree; finder_lookup has what it saw)")
+}
 // The Finder window over the top of the cmux window, clear of the composer at its bottom.
 let finderTarget = CGRect(x: cmuxRect.minX + 40, y: cmuxRect.minY + 60, width: min(560, cmuxRect.width - 80), height: min(320, cmuxRect.height * 0.4))
 let moved = cua("set_window_frame", ["pid": finderPid, "window_id": finderID, "x": finderTarget.minX, "y": finderTarget.minY,

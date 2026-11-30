@@ -244,6 +244,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/cmux-next/base-autofix-push-preflight.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # A read-only token of the push App, so the rulesets' current_user_can_bypass answers for the App that pushes.

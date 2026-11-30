@@ -1,3 +1,4 @@
+@testable import CmuxScreenEngine
 @testable import CmuxVNCWebRTC
 import Foundation
 import Testing
@@ -36,10 +37,10 @@ struct FrameRateTests {
         #expect(auto.frameRate == 120)
         #expect(auto.settings == ScreenQuality.Settings(degradation: .maintainResolution, maxBitrate: 24_000_000, minBitrate: nil,
                                                         maxFramerate: 120, scaleDown: 1.6))
-        #expect(auto.settings.degradation.preference == .maintainResolution)
+        #expect(CmuxScreenEngine.VNCPeerLink.preference(auto.settings.degradation.rawValue) == .maintainResolution)
         let low = try #require(ScreenQuality.low.encoding(sourceHeight: 1440, rules: rules))
         #expect(low.frameRate == 30 && low.settings.minBitrate == 1_500_000 && low.settings.scaleDown == 2)
-        #expect(low.settings.degradation.preference == .disabled)
+        #expect(CmuxScreenEngine.VNCPeerLink.preference(low.settings.degradation.rawValue) == .disabled)
         #expect(ScreenQuality.medium.encoding(rules: rules) == nil, "an answer the rules do not give is none")
     }
 

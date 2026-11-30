@@ -545,6 +545,34 @@
    "affects_why": "SidebarChiefLagTests and ChiefFaceFlushBenchTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG number.",
    "skip_docs_only": true
   },
+  "cmux-next-ui-shells.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/Sources/**",
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh",
+    "scripts/cmux-next/check-ui-shell-scenes.py",
+    "scripts/cmux-next/ui-preview-worker.py",
+    "tests/test_check_ui_shell_scenes.py",
+    ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/Sources/**",
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh",
+    "scripts/cmux-next/check-ui-shell-scenes.py",
+    "scripts/cmux-next/ui-preview-worker.py",
+    "tests/test_check_ui_shell_scenes.py",
+    ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
+   "skip_docs_only": true
+  },
   "bench-relevance-pr.yml": {
    "types": [
     "opened",

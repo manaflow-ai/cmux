@@ -395,31 +395,30 @@ async fn a_send_whose_record_cannot_be_saved_is_refused_and_not_kept() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// RFD 0124 R6: the sender can distinguish a full disk and retry the same prompt.
+/// The duress `disk` leg: a send on a full disk is queued, not refused. The delivery waits in
+/// memory, and the next write that fits puts it on disk with whatever follows.
 #[cfg(unix)]
 #[tokio::test]
-async fn an_outbox_enospc_answers_busy_disk_full() {
+async fn an_outbox_enospc_holds_the_send_and_writes_it_once_there_is_room() {
     let (hub, _) = setup(FakeHub::default());
     let dir = tempfile::tempdir().unwrap();
-    hub.outbox.open(&dir.path().join("outbox.json"));
+    let path = dir.path().join("outbox.json");
+    hub.outbox.open(&path);
     *hub.outbox.next_write_error.lock().unwrap() =
         Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
 
-    let params = request("huge-blue/lane", "retry-after-enospc");
-    let error = call(&hub, method::MUX_SEND_QUEUE, params.clone()).await.unwrap_err();
-    assert_eq!(error["code"], crate::rpc::BUSY_CODE);
-    assert_eq!(error["data"]["reason"], "disk_full");
-    assert_eq!(error["data"]["retryable"], true);
-    assert!(hub.outbox.list(None, 10).0.is_empty());
+    let held = call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "held-on-full"))
+        .await
+        .unwrap();
+    assert!(held["deliveryId"].is_string(), "{held}");
+    assert_eq!(hub.outbox.list(None, 10).0.len(), 1);
 
-    let daemon = crate::client::DaemonError(serde_json::from_value(error).unwrap());
-    let envelope = crate::cli::errors::classify(&daemon.into()).envelope();
-    assert_eq!(envelope["error"]["code"], "busy");
-    assert_eq!(envelope["error"]["detail"], "disk_full");
-    assert_eq!(envelope["error"]["retryable"], true);
-
-    let queued = call(&hub, method::MUX_SEND_QUEUE, params).await.unwrap();
-    assert!(queued["deliveryId"].is_string(), "{queued}");
+    // The disk has room again: the next send's write carries the held one too.
+    let next =
+        call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "after-room")).await.unwrap();
+    assert!(next["deliveryId"].is_string(), "{next}");
+    let journal = std::fs::read_to_string(crate::hub::outbox::journal_path(&path)).unwrap();
+    assert!(journal.contains("held-on-full") && journal.contains("after-room"), "{journal}");
 }
 
 /// Another peer's link coming back (`peer_ready` is one signal for every peer) does not end the

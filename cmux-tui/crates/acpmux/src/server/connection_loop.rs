@@ -361,9 +361,21 @@ pub(super) async fn serve_connection_from(
                         list_reply::scope(id.clone(), &m, claim, route).await
                     };
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
+                    // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
+                    let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let serve = crate::caller_stats::polled(serve, &busy);
+                    let handler_from = std::time::Instant::now();
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);
                     let served = crate::request_cancel::until_either(cancel, also, serve).await;
+                    crate::caller_stats::global().observe_handler(
+                        &conn.stats_caller(),
+                        &m,
+                        std::time::Duration::from_micros(
+                            busy.load(std::sync::atomic::Ordering::Relaxed),
+                        ),
+                        handler_from.elapsed(),
+                    );
                     // Cancelled: the cancel answered it, and a copy sent on another path gets
                     // that answer too (`dual_requests.rs`).
                     let Some((result, sent)) = served.filter(|_| conn.in_flight.finish(&ticket))

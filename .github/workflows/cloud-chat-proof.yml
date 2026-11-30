@@ -883,6 +883,9 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
+          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
           # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
           CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
@@ -983,6 +986,9 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
+          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-staging"
@@ -1196,6 +1202,9 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
+          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
           # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
           CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
@@ -1235,6 +1244,9 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
+          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-prod"

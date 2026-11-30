@@ -138,11 +138,13 @@ else
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 # Where before= is fetched from: a cmux-ci step tree has no `origin` remote, so origin's URL when
 # there is one, else the repository's own URL.
 fetch_url="${ACPMUX_OVERHEAD_FETCH_URL:-$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)}"
 work="$root/.build/acpmux-overhead"
-rm -rf "$work"
+measure_remove_scratch "$work"
 mkdir -p "$work/bin" "$work/tools"
 if [[ "$bench" == daemon ]]; then
   echo "ACPMUX-PERF-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cpu=\"$(sysctl -n machdep.cpu.brand_string)\" cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD) load=\"$(sysctl -n vm.loadavg)\""

@@ -63,7 +63,7 @@ hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make hotapply --from "$work/app/cmux NIGHTLY.app" --label "cmux hot-apply" >&2 || exit 3
 app="$("$side" path hotapply)"
 eval "$("$side" env hotapply)"
-"$side" launch hotapply >&2 || exit 3
+"$side" launch hotapply -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/hot-apply-nightly.py --app "$app" --sha "$sha" --pid-file "$CMUX_SIDE_ROOT/hotapply/pid" ${prefetch[@]+"${prefetch[@]}"} ${sessions[@]+"${sessions[@]}"} \
   ${acpmux[@]+"${acpmux[@]}"} ${rounds[@]+"${rounds[@]}"} \
   --out "$out" 2>&1 | tee "$out/run.log"

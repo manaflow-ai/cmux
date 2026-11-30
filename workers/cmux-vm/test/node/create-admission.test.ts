@@ -528,12 +528,29 @@ describe("reserved provider operations under sustained fleet pressure", () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     await queue.admit("bulk-a", SETTINGS, false, "bulk");
     await queue.admit("bulk-b", SETTINGS, false, "bulk");
-    const waiting = queue.admit("bulk-c", SETTINGS, false, "bulk");
+    await queue.admit("bulk-c", SETTINGS, false, "bulk"); // nobody else waits: the third slot is not left idle
+    const waiting = queue.admit("bulk-d", SETTINGS, false, "bulk");
+    const chat = queue.admit("chat", SETTINGS, false, "new-account");
     await vi.advanceTimersByTimeAsync(0);
-    expect(queue.state).toMatchObject({ inFlight: 2, queued: 1 });
-    expect(await queue.admit("chat", SETTINGS, false, "new-account")).toMatchObject({ admitted: true, waitedMs: 0 });
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 2 });
     await queue.release("bulk-a");
+    // bulk-d is older, but bulk holds its share while another account waits: the freed slot goes to chat.
+    expect(await chat).toMatchObject({ admitted: true });
+    await queue.release("bulk-b");
     expect(await waiting).toMatchObject({ admitted: true });
+  });
+
+  it("does not leave a slot idle while one tenant's creates queue (staging 2026-11-29 09:12Z: inFlight 2, queued 11-15)", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const id of ["a", "b", "c"]) await queue.admit(id, SETTINGS, false, "bench");
+    const waiting = [1, 2, 3].map((n) => queue.admit(`w${n}`, SETTINGS, false, "bench"));
+    await vi.advanceTimersByTimeAsync(0);
+    await queue.release("a");
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 2 });
+    await queue.release("b");
+    await queue.release("c");
+    expect(queue.state).toMatchObject({ inFlight: 3, queued: 0 });
+    expect(await Promise.all(waiting)).toEqual(expect.arrayContaining([expect.objectContaining({ admitted: true })]));
   });
 
   it("preserves background classification and tenant through renewal and restart", async () => {

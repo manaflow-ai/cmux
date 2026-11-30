@@ -20,6 +20,7 @@ on:
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/agent-pane/stylesheet-guard.json"
+      - "schemas/deeplinks/web-routes.json"
       - "schemas/settings/source/general.json"
       - "webviews/src/apps/scene/extTemplateScenes.json"
       - "schemas/type-scale/scene-type.json"
@@ -231,6 +232,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "schemas/agent-pane/stylesheet-guard.json"
+      - "schemas/deeplinks/web-routes.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/settings/source/general.json"
       - "webviews/src/apps/scene/extTemplateScenes.json"
@@ -1456,7 +1458,8 @@ jobs:
             --require python,typescript,rust,go,java,cpp,zig \
             --cmux-tui-bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
 
-      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal, and N idle
+      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal (plus the one
+      # spare host kept ahead of the next new tab, R81), and N idle
       # terminals cost at most 1% + 0.02% each (cmux-tui/scripts/idle-scale-gate.py; fanout-budget-gate,
       # Leo: "we need to improve cmux"). Same exact headless daemon as above.
       - name: Idle scale gate (processes and idle CPU flat in sessions)

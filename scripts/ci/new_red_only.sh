@@ -16,8 +16,15 @@ shift
 [[ "${1:-}" == "--" ]] && shift
 (( $# > 0 )) || { echo "usage: new_red_only.sh NAME -- CMD [ARG...]" >&2; exit 2; }
 
-"$@"
-rc=$?
+# NEW_RED_ONLY_LINES (an extended regex, optional): the output lines that name one red each. A base red on the same
+# check no longer excuses the change whole: the change fails when its output has a matching line (read up to its
+# second colon, so a count changing is not a new line) the base's output lacks. Why: the base had 3 to 6 UI text
+# budget reds at the parent of each of five PRs that each added one more (c7374503966e, 2ec030cb2a94, a20c15dcae36,
+# 9c65bc3ae7fe, 458bd5974a65); the whole-check exit read "red on the base too" and passed all five.
+out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
+trap 'rm -f "$out" "${base_out:-}"' EXIT
+"$@" 2>&1 | tee "$out"
+rc=${PIPESTATUS[0]}
 (( rc == 0 )) && exit 0
 
 base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
@@ -26,15 +33,25 @@ if [[ -z "$base" ]]; then
   exit "$rc"
 fi
 tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; }
+cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -f "$out" "${base_out:-}"; }
 trap cleanup EXIT
 if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
   exit "$rc"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
-( cd "$tree" && "$@" )
-base_rc=$?
+base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+( cd "$tree" && "$@" ) 2>&1 | tee "$base_out"
+base_rc=${PIPESTATUS[0]}
+if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_LINES:-}" ]]; then
+  reds() { grep -E -- "$NEW_RED_ONLY_LINES" "$1" | cut -d: -f1,2 | sort -u; }
+  added="$(comm -23 <(reds "$out") <(reds "$base_out"))"
+  if [[ -n "$added" ]]; then
+    echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds reds the base lacks:"
+    echo "$added"
+    exit "$rc"
+  fi
+fi
 if (( base_rc != 0 )); then
   echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. Compare the two outputs above for a red this change adds."
   exit 0

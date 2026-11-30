@@ -13,6 +13,8 @@ async fn tags_rules_and_unread() {
         .await
         .unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
+    c.request("_acpmux/view", json!({"sessionId": id, "visible": true})).await.unwrap();
     // Tags with and without expiry.
     let v = c.request(method::MUX_TAG, json!({"sessionId": id, "set": {"task": "review", "owner": "orchestrator"}, "ttlSeconds": 3600})).await.unwrap();
     assert_eq!(v["tags"]["task"], "review");

@@ -244,8 +244,9 @@ benches = ["v2", "icount", "turn_overhead", "acpmux-watch-bytes", "agent-turn", 
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux",
   "cargo bench --manifest-path cmux-tui/Cargo.toml --profile gate -p acpmux --bench icount --locked -- check",
+  "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux --lib -- link_v2::gates::v2_pr08_ --ignored --nocapture --test-threads=1",
 ]
-budget = "icount within 2% of benches/icount_baseline.json; AcpmuxChatRowsBench 100k-row p95 within 1.2x of 100 rows"
+budget = "icount within 2% of benches/icount_baseline.json; AcpmuxChatRowsBench 100k-row p95 within 1.2x of 100 rows; v2 row 8 (20 live chats against 11k/500, 30 peers) within 1.2x, RSS rise under 20 MB, the three gates under 180 s on a pull request"
 
 [[area]]
 name = "acpmux core"

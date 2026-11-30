@@ -481,6 +481,35 @@ fn service_answer(answer: &Result<(), ServiceRefusal>) -> Bytes {
     Bytes::from(value.to_string())
 }
 
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";
+
 /// The far end's answer record, read back.
 fn read_service_answer(record: &[u8]) -> Result<(), ServiceRefusal> {
     let bad = || ServiceRefusal::new("service.bad_answer", "the machine sent no service answer");
@@ -1379,6 +1408,9 @@ impl HubCarrier {
                                 };
                             }
                         }
+                        if unanswered_retries(&hello, early, &first) {
+                            return KeptOpen::Plain(UNANSWERED_FRESH.into());
+                        }
                         match first {
                             Ok(Ok(stream)) => {
                                 record_call(lane, false);
@@ -1420,6 +1452,14 @@ impl HubCarrier {
                 via: direct::Via::Hub,
                 early: early.len(),
             };
+            // Alive, but its service never answered the open: one fresh circuit for this dial
+            // (the caller's plain dial), the kept circuit and its other streams left as they are.
+            if unanswered_retries(&hello, early, &opened) {
+                tracing::info!(
+                    "hub carrier: a kept circuit's open went unanswered; dialing a fresh circuit"
+                );
+                return KeptOpen::Plain(UNANSWERED_FRESH.into());
+            }
             if matches!(opened, Ok(Ok(_))) {
                 crate::gauges::carrier::global().kept_stream(report.stream);
                 record_call(lane, true);

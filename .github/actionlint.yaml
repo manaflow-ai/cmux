@@ -74,3 +74,12 @@ paths:
       # it), but the pinned actionlint's schema predates the key. Drop this when the
       # pinned build knows it.
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/cmux-mobile-ffi-release.yml:
+    ignore:
+      # The publish and repin jobs read CMUX_FFI_RELEASE_APP_ID/KEY from their
+      # ffi-release environment. The file's workflow_call does not declare them:
+      # declared and not passed, GitHub hands the called job an empty value
+      # (run 46247187514), and the wildcard-push caller may never pass them
+      # (tests/test_mobile_ffi_pin.py). actionlint only allows declared secrets
+      # in a called workflow, so it flags these two names.
+      - 'property "cmux_ffi_release_app_(id|key)" is not defined in object type'

@@ -48,8 +48,8 @@ and created before the newest base tier run is superseded and the kick cancels i
 only): the tip's run covers every landing it would have, and
 base_red_excuse.py reads the newest base verdict, not a given commit's. With the Mac pools saturated
 (2026-10-31) base tier runs waited up to two hours and 682 of their 826 Mac minutes in a day started
-after a newer base tier run had been dispatched. A run whose Mac job had started when read is never
-cancelled, nor is anything that is not a base tier run (a nightly, DEV or promote build above all).
+after a newer base tier run had been dispatched. A run whose Mac job had started when read, or whose
+Linux checks or generated-files verdict job (VERDICT_JOBS) was running, is never cancelled, nor is anything that is not a base tier run (a nightly, DEV or promote build above all).
 A run whose Mac job waits for a Mac runner keeps its place in the Mac queue and is not cancelled either,
 and while one waits the kick dispatches nothing (KEEP_QUEUED; CMUX_NEXT_BASE_TIER_KEEP_QUEUED=0 turns
 that off). With a Mac queue wait longer than the window, cancelling queued runs meant none ever reached a Mac.
@@ -98,6 +98,13 @@ COMPARE_FILES_MAX = 300
 # A base tier run where one of these has started (or finished) is never cancelled. generated-files is the
 # Mac fallback; "cmux-next generated files" is now generated-files-linux, a Linux job.
 MAC_JOBS = ("cmux-next daemon tests", "cmux-next generated files (Mac fallback)", "cmux app scheme compile (Debug)")
+# The base tier's Linux verdict jobs (cmux-next.yml's checks and generated-files-linux names). A run where
+# one of these is running is never cancelled: the checks job takes about 16 minutes, longer than the
+# 15-minute window, so on a busy branch the next kick cancelled every run before its checks verdict
+# (2026-11-29: runs 46247249152 and 46248515807, checks cancelled at 15.2 and 15.6 minutes; 46244710232
+# and 46236632701 finished red at 16.4 and 15.4). One that already finished has its verdict and holds
+# nothing back.
+VERDICT_JOBS = ("cmux-next checks (god files, concurrency, crash safety, l10n)", "cmux-next generated files")
 # A run in one of these states has not finished.
 OPEN = ("queued", "in_progress", "waiting", "pending", "requested")
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -213,8 +220,8 @@ def base_tier_runs(api: Api, repo: str) -> dict[str, float]:
 
 
 def mac_state(api: Api, repo: str, run_id: int) -> str:
-    """Where the base tier run's Mac jobs are: "started" (one is running or has a verdict; anything
-    unreadable counts as started), "queued" (none started, one waits for a Mac runner) or "none" (no Mac
+    """Where the base tier run's Mac jobs are: "started" (one is running or has a verdict, or a Linux
+    verdict job (VERDICT_JOBS) is running; anything unreadable counts as started), "queued" (none started, one waits for a Mac runner) or "none" (no Mac
     job yet, or every one skipped or cancelled)."""
     try:
         listed = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
@@ -222,6 +229,8 @@ def mac_state(api: Api, repo: str, run_id: int) -> str:
         return "started"
     queued = False
     for job in listed.get("jobs") or []:
+        if job.get("name") in VERDICT_JOBS and job.get("status") == "in_progress":
+            return "started"
         if job.get("name") not in MAC_JOBS:
             continue
         if job.get("status") == "in_progress":

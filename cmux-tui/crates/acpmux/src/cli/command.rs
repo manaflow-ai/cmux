@@ -155,6 +155,9 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
+    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
+    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
+    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -252,6 +255,11 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
+    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
+    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
+    /// gh's output and exits with its code (`cli/gh_write.rs`).
+    #[command(name = "gh-write")]
+    GhWrite(crate::cli::gh_write::GhWriteArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -1271,8 +1279,10 @@ pub enum Command {
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
@@ -1543,8 +1553,11 @@ pub enum DaemonCmd {
     /// shows its list replies by client instead.
     Stats {
         /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        /// Sort: requests or busy.
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
         since: String,
@@ -1964,7 +1977,9 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
-            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::Stats { by, sort, since, top } => {
+                Command::DaemonStats { by, sort, since, top }
+            }
             DaemonCmd::HeapDump { start, stop, top } => {
                 Command::DaemonHeapDump { start, stop, top }
             }

@@ -93,6 +93,7 @@ members = [
     "crates/cmux-app-feed",
     "crates/cmux-phone-core",
     "crates/cmux-browser-rules",
+    "crates/cmux-app-closed-tabs",
     "crates/cmux-app-workspace-creation",
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
@@ -122,6 +123,7 @@ members = [
     "crates/cmux-signed-bundle",
     "crates/cmux-signed-envelope",
     "crates/cmux-web-pieces",
+    "crates/cmux-web-route",
     "crates/cmux-scope",
     "crates/cmux-file-lock",
     "crates/cmux-tcp-listeners",
@@ -307,6 +309,7 @@ default-members = [
     "crates/cmux-app-feed",
     "crates/cmux-phone-core",
     "crates/cmux-browser-rules",
+    "crates/cmux-app-closed-tabs",
     "crates/cmux-app-workspace-creation",
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
@@ -329,6 +332,7 @@ default-members = [
     "crates/cmux-signed-bundle",
     "crates/cmux-signed-envelope",
     "crates/cmux-web-pieces",
+    "crates/cmux-web-route",
     "crates/cmux-scope",
     "crates/cmux-file-lock",
     "crates/cmux-tcp-listeners",
@@ -506,6 +510,7 @@ cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
 cmux-rollout = { path = "crates/cmux-rollout" }
 cmux-cas = { path = "crates/cmux-cas" }
 cmux-web-pieces = { path = "crates/cmux-web-pieces" }
+cmux-web-route = { path = "crates/cmux-web-route" }
 cmux-projection = { path = "crates/cmux-projection" }
 cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }

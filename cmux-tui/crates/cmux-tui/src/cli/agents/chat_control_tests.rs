@@ -1,5 +1,5 @@
 use super::{
-    CODEX_AGENT_CHAT_STOP_CONDITION, on_target_words, parse_new, session_meta, take_attach,
+    CODEX_AGENT_CHAT_STOP_CONDITION, no_app, on_target_words, parse_new, session_meta, take_attach,
 };
 use serde_json::json;
 
@@ -116,4 +116,16 @@ fn a_chat_on_a_target_is_the_chat_start() {
     }
     let top = strings(&["agents", "chat", "new", "--top", "--on", "cloud", "go"]);
     assert!(on_target_words(&top).unwrap().is_err());
+}
+
+#[test]
+fn a_chat_started_with_no_app_stays_and_an_app_refusal_ends_it() {
+    // A fleet host or lane VM has no app: the new chat stays, reachable by id (RFD 0183).
+    for code in ["app.not_found", "app.unreachable", "socket.no_app"] {
+        assert!(no_app(&json!({"code": code})), "{code}");
+    }
+    // An app that is there and refused the open still ends a chat no workspace holds.
+    for code in ["not_found", "action.failed", "timeout"] {
+        assert!(!no_app(&json!({"code": code})), "{code}");
+    }
 }

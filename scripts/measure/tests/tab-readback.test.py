@@ -80,6 +80,58 @@ class ReadTest(unittest.TestCase):
     def test_a_row_with_nothing_to_click_by_is_not_clicked(self):
         self.assertIn("error", rb.press(1, {"role": "AXStaticText", "_window": 7}))
 
+    def test_a_markdown_row_is_clicked_by_snapshot_token_when_index_is_refused(self):
+        # Step 0ad27be5 (11-29): the right-click on Mango was refused "click: unknown argument
+        # element_index; accepted: ... element_token ...", so Mango stayed pinned and the pin part failed.
+        row, _ = self.read(STATE, rb.mango_row)
+        self.assertEqual(row["element_token"], "s0000077f:7")
+        clicks = []
+
+        def cua(tool, args, timeout=90):
+            clicks.append(args)
+            if "element_index" in args:
+                return {"status": "refused", "refusal": {"code": "invalid_arguments", "message":
+                        "click: unknown argument element_index; accepted: action, button, element_token, pid, "
+                        "scope, target, window_id, x, y"}}
+            return {"ok": True}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, row, "right")
+        finally:
+            rb.lkr.cua = old
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(clicks[0]["element_token"], "s0000077f:7")
+        self.assertEqual(clicks[0]["button"], "right")
+
+    def test_a_refused_index_falls_back_to_the_index_as_token(self):
+        clicks = []
+
+        def cua(tool, args, timeout=90):
+            clicks.append(args)
+            if "element_index" in args:
+                return {"status": "refused", "refusal": {"message": "click: unknown argument element_index; "
+                                                                    "accepted: element_token, pid, window_id"}}
+            return {"ok": True}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, {"role": "AXRow", "element_index": 15, "_window": 7})
+        finally:
+            rb.lkr.cua = old
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual([sorted(c) for c in clicks], [["element_index", "pid", "window_id"],
+                                                       ["element_token", "pid", "window_id"]])
+        self.assertEqual(clicks[1]["element_token"], "15")
+
+    def test_every_refusal_is_an_error_not_a_click(self):
+        def cua(tool, args, timeout=90):
+            return {"status": "refused", "refusal": {"message": "nope"}}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, {"role": "AXRow", "element_index": 15, "_window": 7})
+        finally:
+            rb.lkr.cua = old
+        self.assertIn("refused", reply["error"])
+
     def test_an_empty_answer_keeps_the_raw_replies(self):
         found, _ = self.read({"tree_format": "markdown", "tree_markdown": ""})
         self.assertEqual(found, [])

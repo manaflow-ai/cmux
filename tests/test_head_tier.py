@@ -2178,10 +2178,11 @@ class PostMergeTierTests(unittest.TestCase):
                                                    "CI_RED_BASE_MERGE_RERUN": "0"}):
             self.assertNotEqual(head_tier.decide("pull_request", ev)[0], "none")
 
-    def test_both_workflows_pass_the_switch_default_on(self) -> None:
-        for workflow in ("cmux-tui-spec.yml", "rust-workspaces.yml"):
+    def test_both_workflows_pass_the_switch(self) -> None:
+        # rust-workspaces keeps the rule on; cmux-tui-spec went back to tier 2 (RFD 0200's rollback rule): default off.
+        for workflow, default in (("cmux-tui-spec.yml", "0"), ("rust-workspaces.yml", "1")):
             text = (ROOT / ".github" / "workflows" / workflow).read_text()
-            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '1' }}", text, workflow)
+            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '%s' }}" % default, text, workflow)
 
     def test_a_sparse_tier_job_checks_out_the_post_merge_config(self) -> None:
         # head_tier.py's post-merge rule reads these two files; a job that runs `head_tier.py tier` from a sparse

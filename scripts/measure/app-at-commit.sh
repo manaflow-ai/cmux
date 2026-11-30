@@ -26,10 +26,8 @@
 # seconds (300 by default), whatever its caller redirected.
 exec 9>&1
 
-measure_remove_scratch() {
-  chmod -R u+w "$1" 2>/dev/null || true
-  rm -rf -- "$1"
-}
+# measure_remove_scratch lives in remove-scratch.sh, which scripts that build no app at a commit source alone.
+. "$(dirname "${BASH_SOURCE[0]}")/remove-scratch.sh"
 
 # measure_sparse_excludes_only FILE: FILE's sparse patterns check out everything but some folders.
 measure_sparse_excludes_only() {

@@ -365,6 +365,7 @@ jobs:
             /scripts/measure/screen-stream-eval/
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: a fail naming the last step reached
         if: steps.kept.outputs.artifacts == '0'
