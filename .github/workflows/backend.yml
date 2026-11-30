@@ -535,8 +535,25 @@ jobs:
         env:
           SHARDS: ${{ needs.api-workerd.result }}
         run: |
-          echo "::error title=API Worker tests::the API Worker tests (workerd) ended ${SHARDS}; see the api-workerd jobs and the rerun step above."
-          exit 1
+          needs_verdict() {  # scripts/ci/needs_verdict.py SHELL_RULE, copied verbatim (tests/test_needs_verdict.py)
+            local what=$1 failed="" unjudged="" pair name result; shift
+            for pair in "$@"; do
+              name=${pair%%=*}; result=${pair#*=}
+              if [[ "$name" == *"?" ]]; then name=${name%"?"}; [[ "$result" == skipped ]] && result=success; fi
+              case "${result%%[ :]*}" in
+                success) ;;
+                failure|invalid) failed+=" $name: $result;" ;;
+                *) unjudged+=" $name ${result:-none}," ;;
+              esac
+            done
+            if [[ -n "$failed" ]]; then echo "::error::summary red: $what:${failed%;}"; return 1; fi
+            if [[ -n "$unjudged" ]]; then
+              echo "::error::no verdict: $what:${unjudged%,}; nothing it summarizes was judged: re-run the run"; return 3
+            fi
+            echo "$what: every job passed"
+          }
+          # A cancelled or abandoned shard judged nothing: no verdict (exit 3), never this change's red.
+          needs_verdict "API Worker tests (workerd; see the api-workerd jobs and the rerun step above)" "api-workerd=$SHARDS"
 
       # Save the marker once all 12 shards passed in a run that ran them (not on a hit), and the rest of `test` passed.
       # A cache key holding a date, no secrets; only for a pull request from this repository, never a fork.
