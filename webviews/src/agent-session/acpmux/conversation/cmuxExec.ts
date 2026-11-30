@@ -187,14 +187,16 @@ export function execView(tool: Tool, args: unknown): ExecView {
 
 const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status === "in_progress";
 
-/// The tools a script's source calls, in order, each once: `cmux.call("name", …)` and
-/// `cmux.<name>(…)`, `cmux.docs` aside (it is a search, not a call).
+/// The tools a script's source calls, in order, each once: `cmux.call("name", …)`,
+/// `cmux.<name>(…)`, and `cu.<name>(…)` (the Computer Use prelude namespace, normalized to
+/// `cu_<name>`), `cmux.docs` aside (it is a search, not a call).
 export function scriptCalls(source: string): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
-  const pattern = /\bcmux\s*\.\s*(?:call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|([A-Za-z_]\w{0,127})\s*\()/g;
+  const pattern =
+    /\bcmux\s*\.\s*(?:call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|([A-Za-z_]\w{0,127})\s*\()|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(/g;
   for (const match of source.slice(0, 256 << 10).matchAll(pattern)) {
-    const name = match[2] ?? match[3]!;
+    const name = match[4] ? `cu_${match[4]}` : (match[2] ?? match[3]!);
     if (name === "call" || name === "docs" || seen.has(name)) continue;
     seen.add(name);
     names.push(name);
