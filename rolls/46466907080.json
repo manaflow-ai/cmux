@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46466907080",
+  "recorded_at": "2026-11-30T17:04:40Z",
+  "reason": "cmux-tui c40af75eecc9 changes the image's cmux-tui (pinned 00a7429dbbcf)",
+  "dry_run": false,
+  "cmux_tui": "c40af75eecc94422d294f2e6b956e595e3cd2533",
+  "fixes": [
+    {
+      "sha": "25c8a6a7f08b79c7fbd16fcdc1109c0e9b0190c8",
+      "mergedAt": "2026-11-30T16:16:47Z",
+      "subject": "acpmux: an explicit Cloud Claude start waits for a young machine's team origin to resolve (#69170)"
+    },
+    {
+      "sha": "19308da329806c00b6ac331610e3bfbaf851f496",
+      "mergedAt": "2026-11-30T16:16:15Z",
+      "subject": "acpmux: the adoption fold keeps the checkpoint's folds once, not four copies (#69597)"
+    },
+    {
+      "sha": "353a5ba33299051ed4b89050ac53ca380390f4a3",
+      "mergedAt": "2026-11-30T16:16:07Z",
+      "subject": "Cloud spare: write the person's agent instructions, skills and git identity before its agents warm (#68046)"
+    },
+    {
+      "sha": "55edf0564da78816a1a40b3e34c40c4719c3d422",
+      "mergedAt": "2026-11-30T16:16:05Z",
+      "subject": "cmux-vmd: work-machine loss drill on real Firecracker (OOM, disk, wedge, crash) (#68156)"
+    },
+    {
+      "sha": "97bbb65b751816f516e10b6bed49ad9a4c92dc3c",
+      "mergedAt": "2026-11-30T08:13:10-08:00",
+      "subject": "acpmux tests: send_burst settles only when no turn is coming"
+    },
+    {
+      "sha": "35381300f51207488344b1db377692960e4b8c1e",
+      "mergedAt": "2026-11-30T08:13:10-08:00",
+      "subject": "cmux-tui: fix the 10 indexing_slicing hits the panic ratchet refused"
+    },
+    {
+      "sha": "9888f89d46f78aa639b0582b7168e343c1c093ae",
+      "mergedAt": "2026-11-30T08:13:10-08:00",
+      "subject": "acpmux: share_host's idle-wake test waits on its own Notify"
+    },
+    {
+      "sha": "dabb169a4107c9955c5f48fb941b121bcb52b363",
+      "mergedAt": "2026-11-30T08:13:10-08:00",
+      "subject": "acpmux: mark the quiet-client registry and mesh relay cache as no test hook"
+    },
+    {
+      "sha": "916640cf217f9484e92ba7920774d8b566bf3738",
+      "mergedAt": "2026-11-30T08:13:09-08:00",
+      "subject": "acpmux: google_oauth_logout removes its token file through home_fs"
+    },
+    {
+      "sha": "2d1321ac77852317fe42d6637a96dfc74071e7a5",
+      "mergedAt": "2026-11-30T16:12:23Z",
+      "subject": "acpmux: split hub_carrier.rs (150 KB) into dial, kept, circuit, serving, incoming modules (next-no-huge-files) (#68809)"
+    },
+    {
+      "sha": "d312ab89004b3f1ce1e2f663e79c59429bf5b684",
+      "mergedAt": "2026-11-30T16:11:44Z",
+      "subject": "Readers ignore what they don't know: remote rpc and machine-provider kinds get a catch-all (tolerant readers 57 -> 50) (#68863)"
+    },
+    {
+      "sha": "eebaf4e5b4c2c63922d9a7bbf236a4442989a1ba",
+      "mergedAt": "2026-11-30T16:10:08Z",
+      "subject": "ci: fixed build stamps in the PR compile check so acpmux stays fresh in the clippy seed (#69711)"
+    },
+    {
+      "sha": "e6483f2842437b54d1f0da91c7faf9d479217c9e",
+      "mergedAt": "2026-11-30T16:10:00Z",
+      "subject": "Workspace blueprint: move blueprint and builder rules to Rust (step A) (#69358)"
+    },
+    {
+      "sha": "cd88214f9338611edf4cd603e04cb26368f143a4",
+      "mergedAt": "2026-11-30T16:09:01Z",
+      "subject": "Claim checks: a failed chain blames only its check; an older page keeps the live stamp target (#39685)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T17:04:40Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
