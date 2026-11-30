@@ -87,7 +87,7 @@ nonisolated public struct KeptVersionStore: Sendable {
     public func list(teams: Bool = true) -> [KeptVersion] {
         let files = FileManager.default
         guard let builds = try? files.contentsOfDirectory(atPath: root.path) else { return [] }
-        return builds.compactMap { build -> KeptVersion? in
+        let kept = builds.compactMap { build -> KeptVersion? in
             let folder = root.appending(path: build, directoryHint: .isDirectory)
             guard let app = (try? files.contentsOfDirectory(atPath: folder.path))?.first(where: { $0.hasSuffix(".app") && !$0.hasPrefix(".") })
             else { return nil }
@@ -101,7 +101,9 @@ nonisolated public struct KeptVersionStore: Sendable {
                                bundle: bundle, storeSchemas: plistSchemas ?? record?.trustedStoreSchemas(key: recordKey()), teamID: team,
                                keptAt: record?.keptAt, date: record?.date, commit: info["CMUXCommit"] as? String)
         }
-        .sorted { Self.isNewer($0.build, than: $1.build) }
+        // Newest build first, in Rust (`kept.newest_first`, cmux-app-ffi src/updater/kept.rs).
+        let order = UpdaterRust.call("kept.newest_first", ["builds": kept.map(\.build)]) as? [Int] ?? Array(kept.indices)
+        return order.filter(kept.indices.contains).map { kept[$0] }
     }
 
     /// The team `kept` is signed by, checked for a rollback to it: the record's while the bundle's
@@ -170,33 +172,25 @@ nonisolated public struct KeptVersionStore: Sendable {
     /// Keeps the `limit` builds kept most recently (the one just kept always among them), so the
     /// build this Mac came from stays even when a newer one was kept before it (a rollback keeps
     /// the build it left). Builds with no record count as kept long ago, newest build first.
+    /// Rust picks the ones to remove (`kept.prune`); no answer removes nothing.
     private func prune(limit: Int, keeping build: String? = nil) {
-        let order = list(teams: false).sorted { a, b in
-            if (a.build == build) != (b.build == build) { return a.build == build }
-            let (x, y) = (a.keptAt ?? .distantPast, b.keptAt ?? .distantPast)
-            return x != y ? x > y : Self.isNewer(a.build, than: b.build)
-        }
-        for old in order.dropFirst(limit) {
-            try? FileManager.default.removeItem(at: old.bundle.deletingLastPathComponent())
+        let kept = list(teams: false)
+        var request: [String: Any] = ["kept": kept.map { version -> [String: Any] in
+            var fields: [String: Any] = ["build": version.build]
+            fields["keptAt"] = version.keptAt?.timeIntervalSince1970
+            return fields
+        }, "limit": limit]
+        request["keeping"] = build
+        for index in UpdaterRust.call("kept.prune", request) as? [Int] ?? [] where kept.indices.contains(index) {
+            try? FileManager.default.removeItem(at: kept[index].bundle.deletingLastPathComponent())
         }
     }
 
     /// Removes what a keep or swap cut short left behind: a build folder with no app in it (a
     /// clone stopped half way, `.partial` only, or a swap that took the app out). Run at launch,
-    /// off the main thread.
+    /// off the main thread (`kept.sweep` reads and removes folders in Rust). The builds removed.
     public func sweep() -> [String] {
-        let files = FileManager.default
-        guard let builds = try? files.contentsOfDirectory(atPath: root.path) else { return [] }
-        var removed: [String] = []
-        for build in builds where !build.hasPrefix(".") {
-            let folder = root.appending(path: build, directoryHint: .isDirectory)
-            let entries = (try? files.contentsOfDirectory(atPath: folder.path)) ?? []
-            if !entries.contains(where: { $0.hasSuffix(".app") && !$0.hasPrefix(".") }) {
-                try? files.removeItem(at: folder)
-                removed.append(build)
-            }
-        }
-        return removed
+        UpdaterRust.call("kept.sweep", ["root": root.path]) as? [String] ?? []
     }
 
     /// Numeric build order (CFBundleVersion is monotonic, R78).
