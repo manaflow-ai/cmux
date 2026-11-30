@@ -31,6 +31,8 @@ on:
       - .github/workflows/cmux-next-ui-shells.yml
       - Prototypes/UiLayerHost/**
       - scripts/ci/ui-shell-shoot.sh
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/fleet-client/action.yml
 
 permissions: {}
 
