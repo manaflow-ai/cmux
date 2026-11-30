@@ -8453,8 +8453,16 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: *stage-mirror-checkout
-
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
