@@ -929,6 +929,46 @@ jobs:
           echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-}"
           { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; } >> "$GITHUB_OUTPUT"
 
+  # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
+  # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
+  # 46286537254: 15 reds, the checks job red on 5 of 5 base tier runs, 2026-11-29). Each guard whose inputs the change
+  # touches runs here; a red the base has too is base debt (a warning), so only a red this pull request adds fails.
+  # Like compile-route it skips no land tier (no build, about 3 minutes); vars.CI_FAST_STATIC_CHECKS=0 turns it off.
+  static-checks:
+    name: static checks (changed inputs)
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the merge ref
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The base (HEAD^1) too: a red is judged against it.
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout the merge ref"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Run the checks job's guards the change reaches
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+            echo "no merge commit (the head conflicts with its base): nothing to judge"; exit 0
+          fi
+          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY"
+
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
   # the pipeline's linux job gets there). A `fail` is red here at once, with the fleet's first error and log; no
