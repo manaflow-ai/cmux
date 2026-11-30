@@ -72,7 +72,7 @@ fn new_machine_options_parse_into_one_request() {
     );
     assert_eq!(
         body,
-        json!({"value": {"name": "lane-vm-1", "size": "medium", "memoryMb": 8192, "persistent": false,
+        json!({"value": {"name": "lane-vm-1", "size": "medium", "cpu": 4, "memoryMb": 8192, "persistent": false,
                "bootstrapPath": "/Users/me/boot.sh", "bootstrapKind": "lane", "machineConfigPath": null, "repo": null}})
     );
     let request = body["value"].clone();

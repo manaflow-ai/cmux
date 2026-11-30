@@ -4054,6 +4054,10 @@ function steeredLiveTurn(
       ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
       durationMs: Math.max(0, steer.at - user.at),
     };
+    // The turn itself has not ended: drop the provisional summary and the ended-turn edited-files
+    // card (`editsCard`, `ended: true`) that `shapeTurn` appends after the stretch, so the card
+    // never lands above a steer (or under an earlier steer) mid-turn and only appears once at the
+    // end of the turn.
     ended = shapeTurn(
       user,
       [...before, provisional],
@@ -4069,7 +4073,7 @@ function steeredLiveTurn(
       endedBackground,
       turnStartedAtMs,
       before.some(isFinalAnswer),
-    ).filter((row) => row.id !== provisional.id);
+    ).filter((row) => row.id !== provisional.id && !row.ended);
     // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
     // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
