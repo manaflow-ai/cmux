@@ -34,7 +34,7 @@ def seed_job(doc: dict) -> dict:
     raise SystemExit("no job runs the prune")
 
 
-def run_prune(script: str, *, end_in: int | None, prune_s: float, leave: int = 150) -> tuple[int, str, float]:
+def run_prune(script: str, *, end_in: int | None, prune_s: float, leave: int = 180) -> tuple[int, str, float]:
     """Runs the step with scripts/ci/r2_cache_prune.py replaced by a sleep of prune_s seconds."""
     with tempfile.TemporaryDirectory() as tmp:
         stand_in = Path(tmp) / "scripts" / "ci"
@@ -62,11 +62,11 @@ def main() -> int:
     check(str(prune.get("env", {}).get("PRUNE_LEAVE_S", "")).isdigit(), "the prune names its PRUNE_LEAVE_S")
     script = prune["run"]
 
-    code, out, took = run_prune(script, end_in=150 + 10, prune_s=5)
+    code, out, took = run_prune(script, end_in=180 + 10, prune_s=5)
     check(code == 0 and "Prune skipped" in out and "pruned" not in out and took < 3,
           f"with 10 s left the prune must be skipped and exit 0 (code {code}, {took:.1f}s): {out}")
 
-    code, out, took = run_prune(script, end_in=150 + 32, prune_s=50)
+    code, out, took = run_prune(script, end_in=180 + 32, prune_s=50)
     check(code == 0 and "Prune cut at" in out and "pruned" not in out and took < 45,
           f"a prune longer than the time left must be cut and exit 0 (code {code}, {took:.1f}s): {out}")
 

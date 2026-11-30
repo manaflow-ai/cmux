@@ -483,7 +483,7 @@ jobs:
           # It also stops PRUNE_LEAVE_S before the job's deadline (JOB_END_EPOCH): with 4 min it still ran past the 30
           # min limit after a 23 min fast tier, so seed run 46315225357 saved both seeds and was still cancelled. A
           # prune cut short or skipped is a notice and the job ends green; the next seed or the daily prune finishes it.
-          PRUNE_LEAVE_S: "150"
+          PRUNE_LEAVE_S: "180"
         run: |
           left=230
           if [ -n "${JOB_END_EPOCH:-}" ]; then
