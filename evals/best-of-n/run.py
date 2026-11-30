@@ -55,7 +55,10 @@ TASKS = HERE / "tasks"
 # perf bounds, counter-default rules and random op sequences checked against a model; 27 tasks). haiku still solves
 # tasks_deep at 0.92 single (gain +0.05); codex/gpt-5.6-luna at effort low solves 0.70 single, 0.96 picked by a sonnet
 # judge (gain +0.26, judge gap 0; results/tasks_deep-*.json).
-SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep")
+# `tasks_crux` (2026-11-30): aimed at claude/haiku single ~0.37, where a perfect judge gains the most
+# (1-(1-p)^4-p peaks at p=1-4^(-1/3)): each hidden test checks several independent, spec-stated rules that a
+# hurried fix misses one of, so four attempts differ and one is right more often than any single attempt.
+SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep", "tasks_crux")
 REPORT_SETS = ("tasks_report",)
 
 
