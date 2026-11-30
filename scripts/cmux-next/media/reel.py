@@ -37,6 +37,7 @@ import argparse
 import html
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -373,6 +374,45 @@ def entries_for(prs: list[dict[str, Any]], clips: dict[int, dict[str, Any]]) -> 
     return entries
 
 
+# Fields of an entry that carry text from a pull request or a clip; the pr number and clip URL are ours.
+SCREENED = ("title", "author", "note", "error")
+WITHHELD = "(withheld: shows a {labels})"
+
+
+def screen_entries(entries: list[dict[str, Any]], env=None) -> list[int]:
+    """Withhold, in place, every entry text that the pr-media privacy gate would refuse.
+
+    The reel lists every title in the build, so one title naming a fleet host or a
+    personal machine or account would refuse the page, the report and the reel
+    together (nightly run 46309573249, 2026-11-29). The gate's own detector and
+    terms (pr_media_privacy.findings, load_private_terms) read each field first,
+    and a flagged field becomes WITHHELD with its categories, never the text it
+    matched. The gate still checks all three files before upload. Returns the pull
+    request numbers with a withheld field.
+    """
+    privacy = pr_media.privacy_module()
+    terms, _source = privacy.load_private_terms(os.environ if env is None else env)
+    patterns = [*privacy.GENERIC_PATTERNS, *privacy.term_patterns(terms)]
+    flagged = []
+    for entry in entries:
+        for field in SCREENED:
+            text = entry.get(field)
+            if not isinstance(text, str) or not text:
+                continue
+            kinds = sorted({hit["kind"] for hit in privacy.findings(text.splitlines() or [text], patterns)})
+            if kinds:
+                entry[field] = WITHHELD.format(labels=privacy.kind_labels(kinds))
+                if entry["pr"] not in flagged:
+                    flagged.append(entry["pr"])
+    return flagged
+
+
+def report_withheld(flagged: list[int], when: str) -> None:
+    if flagged:
+        print(f"note: withheld text that shows a private name {when}: "
+              + ", ".join(f"#{pr}" for pr in flagged), file=sys.stderr)
+
+
 def render_html(build: str, repo: str, entries: list[dict[str, Any]], reel: bool) -> str:
     """A self-contained page: the reel, then every pull request with its clip or "no clip"."""
     e = html.escape
@@ -457,12 +497,16 @@ def main(argv: list[str] | None = None) -> int:
     else:
         clips, truncated = discover(args, prs)
     entries = entries_for(prs, clips)
+    # Before the log, the title cards and the page: none of them may show a private name.
+    report_withheld(screen_entries(entries), "in the notes")
 
     print(f"build {args.build}: {len(entries)} pull requests, {sum(e['clip'] != NO_CLIP for e in entries)} with clips")
     for entry in entries:
         note = f" ({entry['note']})" if entry.get("note") else ""
         print(f"  #{entry['pr']} {entry['title'][:70]}: {entry['clip']}{note}")
     reel = False if args.dry_run else build_reel(entries, args.out, args.repo)
+    # A clip's error can quote a path or URL; screened again before reel.json and the page.
+    report_withheld(screen_entries(entries), "in clip errors")
     write_json(args.out, args, source, entries, truncated, reel)
     if not args.dry_run:
         (args.out / "index.html").write_text(render_html(args.build, args.repo, entries, reel), encoding="utf-8")
