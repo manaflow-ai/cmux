@@ -430,5 +430,15 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
     func deleteAccountData() async throws {}
 
     func removeThisPhoneFromMacs() async {}
+
+    /// The mock account's Macs as Screen Sharing lists them: each once, sharing its screen,
+    /// online as Devices shows it.
+    static func hubDevices(_ macs: [MacDevice]) -> [HubDevice] {
+        macs.reduce(into: [HubDevice]()) { out, mac in
+            guard !out.contains(where: { $0.id == mac.id }) else { return }
+            out.append(HubDevice(id: mac.id, name: mac.name, platform: .macos, lastSeenAt: mac.lastSeenAt,
+                                 macScreenShared: true, online: mac.isOnline))
+        }
+    }
 }
 #endif
