@@ -2103,7 +2103,9 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
@@ -2373,7 +2375,7 @@ jobs:
           name: panic-clippy-pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The runtime half of the ratchet above: each registered rail draws at 100 and 10,000
       # items and its per-frame work (walked, cloned, built) stays flat in N, or keeps a baseline
