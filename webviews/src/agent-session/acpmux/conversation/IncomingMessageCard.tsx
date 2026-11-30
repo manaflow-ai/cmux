@@ -30,7 +30,8 @@
 // commit SHA reads as quiet monospace, and a message from another machine names that machine's
 // files, which draw with its name and a lock (chips/messageScope.ts).
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { usePaneLanguage, useT, type StringKey } from "../i18n";
+import { useHoverMarquee } from "../../../ui/hoverMarquee";
+import { useT, type StringKey, usePaneLanguage } from "../i18n";
 import { intl } from "../../../ui/intl";
 import type { PromptImage } from "../model";
 import { messagePreview, unsigned, type IncomingMessage, type IncomingRelation } from "./incomingMessage";
@@ -224,6 +225,16 @@ export function SenderChip({
   withMark?: boolean;
 }) {
   const t = useT();
+  // A cut name or machine ("m5pro-24…") scrolls once to show its end while the pointer rests on it
+  // (Leo, 2026-11-27: "it shows all the way, and when you hover it pushes to the left"; ui/hoverMarquee.ts).
+  // Each part is the box that clips its own words: the chip's label (or the plain tag) and the machine.
+  const chipNode = useRef<HTMLSpanElement | null>(null);
+  useHoverMarquee(chipNode, (node) => [
+    ...[...node.querySelectorAll<HTMLElement>(".cv-agent-tag")].map(
+      (tag) => tag.querySelector<HTMLElement>(".cv-agent-tag__label") ?? tag,
+    ),
+    ...node.querySelectorAll<HTMLElement>(".cv-received__host"),
+  ]);
   const language = usePaneLanguage();
   // A Chief's message names the Chief and draws its avatar (chiefFace.ts); its turn session is no
   // chat of the list, so no listed chat with its name stands in for it, and it is no chat to open.
@@ -311,7 +322,7 @@ export function SenderChip({
   const open = openHost ? t("subagents.openOnHost", { name, host: openHost }) : t("subagents.open", { name });
   return (
     // Its own part of the line: the name opens the sender's chat or nothing, never the message.
-    <span className="cv-received__sender" data-own-click="">
+    <span ref={chipNode} className="cv-received__sender" data-own-click="">
       {withMark && (
         <span
           className="cv-received__mark"
@@ -508,7 +519,13 @@ export function IncomingMessageLine({
     reveal?.repaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [inText, inRaw, reveal]);
-  const raw = notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw);
+  // A lane's report holds its own Details (laneReport.ts `detailsText`), only what its card does not
+  // already show: its prompt as sent is the card's words again ("[name] headline · turn 2, idle"),
+  // so with none left there are no Details (Leo: "idk what this output is supposed to be trying to do").
+  const raw =
+    notice?.kind === "report"
+      ? notice.details
+      : (notice?.details ?? (message.raw.trim() === message.text ? undefined : message.raw));
   // A Chief's message names the Chief (chiefFace.ts): its name and avatar as the sidebar shows them.
   // Its turn session is no chat of the list, so no listed chat with its name stands in for it.
   const chief = useChiefFace(message.chief);
