@@ -10141,7 +10141,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scroll to Bottom"
+            "value": "Scroll Terminal to Bottom"
           }
         },
         "ja": {
@@ -10403,7 +10403,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scroll to Top"
+            "value": "Scroll Terminal to Top"
           }
         },
         "ja": {
