@@ -36,7 +36,7 @@ public struct CloudMachineRoute: Sendable {
 
     private let exec: Exec
     /// The exec as given, with no start of a machine that does not run (``report()``).
-    private let plain: Exec
+    let plain: Exec // internal: CloudMachineRoute+Facts.swift
 
     public init(exec: @escaping Exec, start: (@Sendable () async throws -> Void)? = nil) {
         self.exec = Self.startingWhenStopped(exec, start: start)
@@ -315,8 +315,8 @@ public struct CloudMachineRoute: Sendable {
         }
     }
 
-    private struct Request: Encodable { var stdout: String? }
-    private struct Reply: Decodable { var command: String, verdict: Verdict? }
+    struct Request: Encodable { var stdout: String? }
+    struct Reply: Decodable { var command: String, verdict: Verdict? }
 
     /// How long a start waits for its machine to run the app's own machine software (the update pushes the
     /// app's pinned build and restarts the machine's services on it) before it gives up with ``Refused``:

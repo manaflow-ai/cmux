@@ -114,7 +114,7 @@ final class CloudMachineSession {
     func applyRecord(_ record: CloudMachine) {
         let previous = machine.status
         let wasResuming = machine.pendingChange == .starting
-        machine = record
+        if machine != record { machine = record } // a list read of 216 machines rewrites none that did not change: each write woke the sidebar pass
         // The error may have arrived before acknowledgement, while the mutation remained
         // pending. Its settlement, not a change in displayed error text, authorizes recovery.
         if let failedMutationID = record.failedMutationID {
@@ -221,8 +221,8 @@ final class CloudMachineSession {
         }
         appTicket = nil
         daemon.shutdownConnection()
-        linkEnded = nil
-        linkDropped = false
+        if linkEnded != nil { linkEnded = nil }
+        if linkDropped != false { linkDropped = false }
         // A new connect is this link's answer: the ended link's list read no longer holds it.
         linkEndRead.confirming = false
         resumeFailure = nil
@@ -236,7 +236,7 @@ final class CloudMachineSession {
             if disconnected || suspends != suspendsBefore || Task.isCancelled || machine.holdsConnect(origin: origin, appLink: true) {
                 noteMutationInterruption()
                 await appLink.end(reason: "connect cancelled")
-                linkPhase = .idle
+                if linkPhase != .idle { linkPhase = .idle }
                 return
             }
             // An ended link on a paused machine reads as the pause; a failed
@@ -252,12 +252,12 @@ final class CloudMachineSession {
             await appLink.end(reason: "connect cancelled")
             appTicket = nil
             daemon.shutdownConnection()
-            linkPhase = .idle
+            if linkPhase != .idle { linkPhase = .idle }
             return
         }
         interruptedMutation = nil
         appTicket = ticket.id
-        linkPhase = .up
+        if linkPhase != .up { linkPhase = .up }
         let localIdentity = localIdentity
         daemon.start(remote: { [weak self] in
             do {
@@ -321,10 +321,10 @@ final class CloudMachineSession {
         linkEndedDetail = daemon.endedDetail(error)
         daemon.shutdownConnection()
         daemon.store.markFailed(message)
-        linkEnded = message
-        linkDropped = CloudLinkError.isDrop(error)
+        if linkEnded != message { linkEnded = message }
+        if linkDropped != CloudLinkError.isDrop(error) { linkDropped = CloudLinkError.isDrop(error) }
         linkRefusal.ended(error)
-        linkPhase = .failed(message)
+        if linkPhase != .failed(message) { linkPhase = .failed(message) }
         guard let refresher else { return }
         linkEndRead.ended(dropped: linkDropped, paused: machine.status == .paused, connects: connects,
                           connectsNow: { [weak self] in self?.connects }, read: refresher)
@@ -336,7 +336,7 @@ final class CloudMachineSession {
     private func noteLinkStarting(since suspendsBefore: Int? = nil) {
         if let suspendsBefore, suspends != suspendsBefore { return }
         if case .failed = linkPhase { return }
-        linkPhase = .starting
+        if linkPhase != .starting { linkPhase = .starting }
     }
 
     /// A machine list read's record for this machine (`CloudService.reconcile`):
@@ -446,7 +446,7 @@ final class CloudMachineSession {
 
     func disconnect() {
         disconnected = true
-        linkPhase = .idle
+        if linkPhase != .idle { linkPhase = .idle }
         connectHop?.cancel()
         daemon.shutdownConnection()
         let previous = linkTransition
