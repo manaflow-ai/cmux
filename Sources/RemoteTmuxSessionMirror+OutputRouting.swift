@@ -31,8 +31,10 @@ extension RemoteTmuxSessionMirror {
     /// escape stream, then catches that stream up across the capture boundary.
     func routeSeed(paneId: Int, seed: RemoteTmuxPaneSeed) {
         // A seed with history rows replaces the surface's scrollback, so a full-history
-        // load painted earlier is gone (a running load's own seed is ignored).
-        if seed.kind == .fullHistory { fullHistorySearchByPane[paneId]?.historyWasReseeded() }
+        // load painted earlier is gone. A load's own seed carries a delivery id and is not one.
+        if seed.kind == .fullHistory, seed.deliveryID == nil {
+            fullHistorySearchByPane[paneId]?.historyWasReseeded()
+        }
         var liveFilter = titleFilters[paneId] ?? RemoteTmuxScreenTitleFilter()
         var liveNotificationFilter = notificationFilters[paneId]
             ?? RemoteTmuxNotificationOSCFilter()
@@ -66,7 +68,7 @@ extension RemoteTmuxSessionMirror {
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
             let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
-            settleLoadSeed(seed, painted: painted)
+            settleLoadSeed(seed, paneId: paneId, painted: painted)
             return
         }
 
@@ -113,7 +115,7 @@ extension RemoteTmuxSessionMirror {
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
             let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
-            settleLoadSeed(seed, painted: painted)
+            settleLoadSeed(seed, paneId: paneId, painted: painted)
             return
         }
         guard renderedBytes.count <= perPanePendingSeedByteCeiling else {
@@ -257,8 +259,15 @@ extension RemoteTmuxSessionMirror {
 
     /// Tells the connection whether a full-history load's seed, routed at once rather
     /// than queued, reached the pane's surface.
-    private func settleLoadSeed(_ seed: RemoteTmuxPaneSeed, painted: Bool) {
+    private func settleLoadSeed(_ seed: RemoteTmuxPaneSeed, paneId: Int, painted: Bool) {
         guard let deliveryID = seed.deliveryID else { return }
+        settleLoadSeed(deliveryID, paneId: paneId, painted: painted)
+    }
+
+    /// Reports a load seed's delivery to the connection, and to the pane's load when its
+    /// rows reached the surface.
+    private func settleLoadSeed(_ deliveryID: UUID, paneId: Int, painted: Bool) {
+        if painted { fullHistorySearchByPane[paneId]?.loadRowsWerePainted() }
         connection.settlePaneSeedDelivery(deliveryID, painted: painted)
     }
 
@@ -325,7 +334,7 @@ extension RemoteTmuxSessionMirror {
         for data in liveOutput {
             routeCleanedOutput(paneId: paneId, data: data)
         }
-        if let deliveryID { connection.settlePaneSeedDelivery(deliveryID, painted: painted) }
+        if let deliveryID { settleLoadSeed(deliveryID, paneId: paneId, painted: painted) }
         startDeferredFullPaneReseedIfReady(paneId: paneId)
     }
 
