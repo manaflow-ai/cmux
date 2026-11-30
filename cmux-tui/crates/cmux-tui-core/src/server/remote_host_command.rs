@@ -211,7 +211,7 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             computer_use_session(&caller, &params)?;
             // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote,
             // Linux, Windows): the person's Stop, Resume, Show Cursor and Show Window go to it.
-            let own = &mux.control_clients.computer_use;
+            let own = &mux.computer_use;
             if own.configured() {
                 let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
                 return own

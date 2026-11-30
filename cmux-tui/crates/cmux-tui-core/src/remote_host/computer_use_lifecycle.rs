@@ -114,7 +114,7 @@ impl Mux {
             return;
         }
         // The daemon's own worker when it runs one (a build with no cmux Remote), else cmux Remote's.
-        let own = self.control_clients.computer_use.clone();
+        let own = self.computer_use.clone();
         let mux = Arc::downgrade(self);
         let spawned = std::thread::Builder::new().name("cu-preview".into()).spawn({
             let inner = Arc::clone(&inner);
