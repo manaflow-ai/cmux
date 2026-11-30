@@ -1217,7 +1217,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// change-above rule follows (what is on screen does not move: a row changing on or below the screen's top
     /// keeps its top, rows changing above it move the list by what they gain).
     private func applyHeldHeights() {
-        guard rowsSettled, !jumpingToTop, !heldBatchBuilding, !heldHeights.isEmpty else { return }
+        guard !heldBatchBuilding, !heldHeights.isEmpty else { return } // MUTATION apply-moving
         let held = heldHeights
         heldHeights.removeAll()
         var keys: [FeedRowKey] = []
