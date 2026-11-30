@@ -49,13 +49,21 @@ final class RemoteTmuxFindWindowModel {
     }
 
     @ObservationIgnored private let environment: Environment
+    /// The panes ``open()`` found, in tab order.
     @ObservationIgnored private var candidates: [RemoteTmuxFindWindowCandidate] = []
+    @ObservationIgnored private var candidateIndexByID: [RemoteTmuxFindWindowCandidate.ID: Int] = [:]
     @ObservationIgnored private var texts: [RemoteTmuxFindWindowCandidate.ID: RemoteTmuxPaneText] = [:]
     @ObservationIgnored private let textBudgetBytes: Int
     @ObservationIgnored private var textBudget: RemoteTmuxFindWindowTextBudget
     @ObservationIgnored private var search: RemoteTmuxFindWindowSearch?
     @ObservationIgnored private var nameResults: [RemoteTmuxFindWindowResult] = []
-    @ObservationIgnored private var contentResults: [RemoteTmuxFindWindowCandidate.ID: [RemoteTmuxFindWindowResult]] = [:]
+    /// Each pane's content hits, by its index in ``candidates``.
+    @ObservationIgnored private var contentResults: [Int: [RemoteTmuxFindWindowResult]] = [:]
+    /// Indexes of the panes with content hits, ascending, so publishing walks only those.
+    @ObservationIgnored private var contentPaneIndexes: [Int] = []
+    /// The last pane whose hits made the published list, once the list reached
+    /// ``RemoteTmuxFindWindowSearch/maximumContentHits``; hits from panes after it change nothing.
+    @ObservationIgnored private var lastListedContentPaneIndex: Int?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var paneSearchTasks: [Task<Void, Never>] = []
@@ -71,7 +79,11 @@ final class RemoteTmuxFindWindowModel {
     func open() {
         close()
         isOpen = true
-        candidates = environment.candidates()
+        candidates = environment.candidates().sorted { $0.order < $1.order }
+        candidateIndexByID = Dictionary(
+            candidates.enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         paneCount = candidates.count
         settledPaneCount = 0
         unreadPaneCount = 0
@@ -80,7 +92,7 @@ final class RemoteTmuxFindWindowModel {
         runSearch()
         var hostOrder: [String] = []
         var panesByHost: [String: [RemoteTmuxFindWindowCandidate]] = [:]
-        for candidate in candidates.sorted(by: { $0.order < $1.order }) {
+        for candidate in candidates {
             if panesByHost[candidate.id.hostKey] == nil { hostOrder.append(candidate.id.hostKey) }
             panesByHost[candidate.id.hostKey, default: []].append(candidate)
         }
@@ -148,6 +160,7 @@ final class RemoteTmuxFindWindowModel {
         paneSearchTasks.forEach { $0.cancel() }
         paneSearchTasks = []
         contentResults = [:]
+        contentPaneIndexes = []
         do {
             search = try RemoteTmuxFindWindowSearch(query: query, options: options)
             queryError = nil
@@ -190,22 +203,50 @@ final class RemoteTmuxFindWindowModel {
         generation: Int
     ) {
         guard generation == self.generation else { return }
-        contentResults.merge(found) { _, new in new }
-        publish()
+        var changesList = false
+        for (id, hits) in found {
+            guard let index = candidateIndexByID[id] else { continue }
+            let hadHits = contentResults[index] != nil
+            contentResults[index] = hits.isEmpty ? nil : hits
+            // A full list already ends at an earlier pane, so this pane's hits would not show.
+            if lastListedContentPaneIndex.map({ index <= $0 }) ?? true { changesList = true }
+            switch (hadHits, hits.isEmpty) {
+            case (false, false): contentPaneIndexes.insert(index, at: insertionPoint(of: index))
+            case (true, true): contentPaneIndexes.removeAll { $0 == index }
+            default: break
+            }
+        }
+        if changesList { publish() }
+    }
+
+    /// Where `index` goes in ``contentPaneIndexes`` to keep it ascending.
+    private func insertionPoint(of index: Int) -> Int {
+        var low = 0
+        var high = contentPaneIndexes.count
+        while low < high {
+            let middle = (low + high) / 2
+            if contentPaneIndexes[middle] < index { low = middle + 1 } else { high = middle }
+        }
+        return low
     }
 
     /// Names and titles first, then content hits in tab order, keeping the
-    /// selection on the same result when it is still there.
+    /// selection on the same result when it is still there. Walks only panes with hits,
+    /// and stops once the list holds ``RemoteTmuxFindWindowSearch/maximumContentHits``.
     private func publish() {
         let selectedID = selectedResult?.id
         var merged = nameResults
         var contentCount = 0
-        for candidate in candidates.sorted(by: { $0.order < $1.order }) {
-            guard contentCount < RemoteTmuxFindWindowSearch.maximumContentHits,
-                  let hits = contentResults[candidate.id] else { continue }
+        lastListedContentPaneIndex = nil
+        for index in contentPaneIndexes {
+            guard let hits = contentResults[index] else { continue }
             let kept = hits.prefix(RemoteTmuxFindWindowSearch.maximumContentHits - contentCount)
             contentCount += kept.count
             merged.append(contentsOf: kept)
+            if contentCount >= RemoteTmuxFindWindowSearch.maximumContentHits {
+                lastListedContentPaneIndex = index
+                break
+            }
         }
         results = merged
         selectedIndex = selectedID.flatMap { id in merged.firstIndex { $0.id == id } } ?? 0
