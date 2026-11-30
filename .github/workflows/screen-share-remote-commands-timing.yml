@@ -85,7 +85,27 @@ jobs:
           fi
           printf '%s' "$PR" | grep -Eqx '[0-9]{1,7}' || { echo "::error::pr must be a pull request number"; exit 1; }
           printf '%s' "$RUNS" | grep -Eqx '([1-9]|1[0-9]|20)' || { echo "::error::runs must be 1-20"; exit 1; }
-          read -r head repo < <(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv')
+          # A failed read must not read as a fork: run 46359778127's GET was refused by a spent installation
+          # budget (HTTP 403), `read < <(...)` swallowed it, and the step said "#67638 is from a fork ()".
+          # Retry a rate-limit refusal for up to 5 min, then name it; any other refusal fails as itself.
+          tries=0
+          while :; do
+            if pr_row=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv' 2>"$RUNNER_TEMP/pr.err"); then
+              break
+            fi
+            cat "$RUNNER_TEMP/pr.err" >&2
+            if ! grep -qiE 'rate limit|HTTP 429' "$RUNNER_TEMP/pr.err"; then
+              echo "::error::could not read #$PR: $(tail -n1 "$RUNNER_TEMP/pr.err")"
+              exit 1
+            fi
+            tries=$((tries + 1))
+            if [ "$tries" -ge 10 ]; then
+              echo "::error::screen-share-timing.rate-limited {endpoint:pulls/$PR,tries:$tries,graded:false}: GitHub's API budget stayed spent for 5 min; dispatch again after it resets"
+              exit 1
+            fi
+            sleep 30
+          done
+          read -r head repo <<<"$pr_row"
           if [ "$repo" != "$GH_REPO" ]; then
             echo "::error::#$PR is from a fork ($repo); only this repository's branches are built beside the staging account"
             exit 1
