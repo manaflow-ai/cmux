@@ -138,8 +138,27 @@ export class VmSnapshotIdempotencyConflictError extends Data.TaggedError("VmSnap
   readonly vmId: string;
 }> {}
 
+/** This machine already retains the maximum number of provider snapshots. */
+export class VmSnapshotQuotaExceededError extends Data.TaggedError("VmSnapshotQuotaExceededError")<{
+  readonly vmId: string;
+  readonly limit: number;
+}> {}
+
 export class VmCreateInProgressError extends Data.TaggedError("VmCreateInProgressError")<{
   readonly idempotencyKey: string;
+}> {}
+
+/**
+ * The create opted into waiting and found no address or capacity: its row is
+ * waiting (services/vms/createWait.ts) and a same-key retry after
+ * `retryAfterSeconds` starts it once room frees, until `deadline`.
+ */
+export class VmCreateWaitingError extends Data.TaggedError("VmCreateWaitingError")<{
+  readonly idempotencyKey: string;
+  readonly state: "waiting_for_address" | "waiting_for_fleet" | "waiting_for_capacity";
+  readonly since: number;
+  readonly deadline: number;
+  readonly retryAfterSeconds: number;
 }> {}
 
 export class VmCreateFailedError extends Data.TaggedError("VmCreateFailedError")<{
@@ -237,7 +256,7 @@ export class VmSavedLimitExceededError extends Data.TaggedError("VmSavedLimitExc
   readonly limit: number;
   readonly current: number;
 }> {}
-export class VmGoShapeError extends Data.TaggedError("VmGoShapeError") {}
+export class VmGoShapeError extends Data.TaggedError("VmGoShapeError")<Record<string, never>> {}
 
 export class VmCreateCreditsInsufficientError extends Data.TaggedError("VmCreateCreditsInsufficientError")<{
   readonly itemId: string;
@@ -320,12 +339,14 @@ export type VmWorkflowError =
   | VmSnapshotNotFoundError
   | VmSnapshotInProgressError
   | VmSnapshotIdempotencyConflictError
+  | VmSnapshotQuotaExceededError
   | VmFileNotFoundError
   | VmFirewallRuleNotFoundError
   | VmFirewallRuleInvalidError
   | VmFirewallRuleLimitError
   | VmFreeAccessExpiredError
   | VmCreateInProgressError
+  | VmCreateWaitingError
   | VmCreateFailedError
   | VmCreateDisabledError
   | VmAccountDeletionInProgressError
@@ -482,12 +503,14 @@ const vmWorkflowErrorTagRecord = {
   VmSnapshotNotFoundError: true,
   VmSnapshotInProgressError: true,
   VmSnapshotIdempotencyConflictError: true,
+  VmSnapshotQuotaExceededError: true,
   VmFileNotFoundError: true,
   VmFirewallRuleNotFoundError: true,
   VmFirewallRuleInvalidError: true,
   VmFirewallRuleLimitError: true,
   VmFreeAccessExpiredError: true,
   VmCreateInProgressError: true,
+  VmCreateWaitingError: true,
   VmCreateFailedError: true,
   VmCreateDisabledError: true,
   VmAccountDeletionInProgressError: true,
