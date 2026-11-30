@@ -20,11 +20,19 @@ extension AcpmuxStatusClient {
                                       limit: limit, requiredFeature: requiredFeature, requiredCapability: requiredCapability)
             }
         }
-        let result = try await oneShot(socketPath: socketPath, method: method, params: params, deadline: deadline, detailed: detailed,
-                                       limit: limit, requiredFeature: requiredFeature, requiredCapability: requiredCapability)
-        // The daemon stops or swaps: the held line's next call connects to whatever answers next.
-        if AcpmuxHeldLine.oneShotMethods.contains(method) { await AcpmuxHeldLine.line(socketPath: socketPath).reset() }
-        return result
+        // The daemon stops or swaps (or may have, when the call failed): the held line's next call
+        // connects to whatever answers next.
+        let resets = AcpmuxHeldLine.oneShotMethods.contains(method)
+        do {
+            let result = try await oneShot(socketPath: socketPath, method: method, params: params, deadline: deadline,
+                                           detailed: detailed, limit: limit, requiredFeature: requiredFeature,
+                                           requiredCapability: requiredCapability)
+            if resets { await AcpmuxHeldLine.line(socketPath: socketPath).reset() }
+            return result
+        } catch {
+            if resets { await AcpmuxHeldLine.line(socketPath: socketPath).reset() }
+            throw error
+        }
     }
 
     /// `initialize`, then `method`, on a connection of its own, closed after.
