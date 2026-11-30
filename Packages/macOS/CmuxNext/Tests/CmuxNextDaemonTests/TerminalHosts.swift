@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+@testable import CmuxNextDaemon
 
 /// Terminal host processes (one PTY each) that a daemon spawned: its
 /// children running `cmux-tui __terminal-host`. Teardown checks that none
