@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46389753506",
+  "recorded_at": "2026-11-30T09:56:17Z",
+  "reason": "image inputs changed in b8dc3e9354645294e8d999f69647af3cd80db8bc..a0affe0472990ee41882767dcf515c4333414022; cmux-tui stays fb1229538ec9 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "fb1229538ec9ef12a1c014388f4c4f977869f2b7",
+  "fixes": [
+    {
+      "sha": "a0affe0472990ee41882767dcf515c4333414022",
+      "mergedAt": "2026-11-30T09:21:23Z",
+      "subject": "cmux-vm image: cmux-dns-scope.service has no start limit, so a resume's burst of path events cannot fail it (#69488)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T09:56:17Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
