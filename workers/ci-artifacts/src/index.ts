@@ -300,3 +300,6 @@ export default {
     return artifactHandler(request, env, caller.runId, caller.runAttempt);
   },
 } satisfies ExportedHandler<Env>;
+
+// PLANTED COMPILE BREAK (cmux#69925 demo, never merge): fast-gates compile-affected must refuse this.
+export const plantedCompileBreak: number = "not a number";
