@@ -50,6 +50,10 @@ public final class AgentPaneLoadingView: NSView {
     private(set) var markTurn = 0
     private let paintTimer = DemandTimer(owner: "agentPane.paintCheck")
     private var onGiveUp: (@MainActor () -> Void)?
+    /// The pane's open, from this loading state to its page's first paint, logged in every build (``AgentPaneOpenTiming``).
+    var openTiming: AgentPaneOpenTiming?
+    /// Reports an open still unpainted at ``AgentPaneOpenTiming/notLoadedAfter``.
+    let openTimingTimer = DemandTimer(owner: "agentPane.openTiming")
     /// Whether the page's bridge is up: it answered the handshake, so it speaks for itself.
     var pageIsAlive: (@MainActor () -> Bool)?
     /// Whether this cover may show the busy mark. Every loading chat shows it (cmux#48605); only a
@@ -171,7 +175,7 @@ public final class AgentPaneLoadingView: NSView {
     /// The pane is on screen: its window is ordered in, and the pane is neither hidden nor
     /// outside the window's content (a parked New Tab spare). Not the window's occlusion state:
     /// WebKit's own view of it is what holds the paint.
-    private var paneIsSeen: Bool {
+    var paneIsSeen: Bool {
         guard let pane = superview, let window, window.isVisible, let content = window.contentView,
               !pane.isHiddenOrHasHiddenAncestor else { return false }
         // Window coordinates: `visibleRect` does not clip to views that do not clip to bounds.
@@ -245,8 +249,9 @@ extension AgentPaneView {
     }
 
     /// Shows the loading state over a page that has not painted; the page's first frame ends it.
-    func beginLoadingState() {
+    func beginLoadingState(openKind: AgentPaneOpenTiming.Kind = .cold) {
         guard !model.hasPainted else { return }
+        beginOpenTiming(kind: openKind)
         pageContent.alphaValue = 0
         loadingView.frame = topBar.contentFrame(in: bounds)
         addSubview(loadingView, positioned: .above, relativeTo: nil)
@@ -287,6 +292,7 @@ extension AgentPaneView {
 
     /// The page shows and the loading state goes (``AgentPaneLoadingView/leave(over:fades:)``).
     func endLoadingState() {
+        endOpenTiming()
         ground.isHidden = false // a picture that stood in below (``standOverPicture()``) ends with the page's paint
         #if DEBUG || CMUX_BENCH_HOOKS
         // The handshake's painted answer ends the loading state in the same turn.

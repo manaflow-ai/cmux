@@ -195,6 +195,11 @@
 #           reconnect-drops=10,60 (FlowSuite's reconnect-after-drop: the Mac app and
 #           its hostd freeze for each drop; the phone must reattach within 30 s
 #           with no tap; reconnect-after-drop.mp4 records the phone).
+#           flaps=N (1-99: a flapping Wi-Fi/cellular path, ask-7a463b923d; N flips
+#           alternate UDP blocked and all blocked through the pf anchor
+#           com.apple/cmuxflap, `sudo -n pfctl`; one row per flip, time from
+#           unblock to the phone attached again, p50/p95/max, flaps.json; no
+#           root pf is NOT RUN, a failure).
 #           webpane (in place of the theme, upload, attach and restart legs): the
 #           Mac's React agent pane on the paired phone (AgentPaneWebView, DEBUG
 #           -cmux-mobile-web-pane) against the rig Mac's acpmux; passes when the
@@ -476,7 +481,11 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         n="${word#reconnect-drops=}"
         [[ "$n" =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2}){0,3}$ ]] || { echo "cmux-next-ios-sim.sh: reconnect-drops= wants up to 4 comma-separated seconds (1-999), got '$n'" >&2; exit 2; }
         pair_upload+=(--reconnect-drops "$n") ;;
-      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S and webpane, got '$word'" >&2; exit 2 ;;
+      flaps=*)
+        n="${word#flaps=}"
+        [[ "$n" =~ ^([1-9][0-9]?|duration:[1-9][0-9]{1,3},every:[1-9][0-9]?-[1-9][0-9]?)$ ]] || { echo "cmux-next-ios-sim.sh: flaps= wants 1-99 flips or duration:S,every:A-B (seconds), got '$n'" >&2; exit 2; }
+        pair_upload+=(--flaps "$n") ;;
+      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, flaps=N|duration:S,every:A-B and webpane, got '$word'" >&2; exit 2 ;;
     esac
   done
 fi
