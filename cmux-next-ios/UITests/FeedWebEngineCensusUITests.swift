@@ -61,6 +61,46 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
     }
 
+    /// A Feed of 5,000 events (every sixth a math body) flicked through fast, a snapshot every few flicks: the
+    /// web views alive stay under the bound however far the Feed goes.
+    @MainActor
+    func testALongStressFeedHoldsBoundedWebViews() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "5000"
+        app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launch()
+        _ = feedChipsAfterSetup(app, timeout: 120)
+        let census = app.descendants(matching: .any)["feed.webCensus"]
+        XCTAssertTrue(census.waitForExistence(timeout: 60), "no web census element (CMUX_MOBILE_WEB_CENSUS)")
+        var peak = 0
+        var lines: [String] = []
+        for round in 0 ..< 8 {
+            for _ in 0 ..< 5 { app.swipeUp(velocity: .fast) }
+            // Let the Feed settle (its rows on screen take their web views), then a full snapshot.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 1.5)
+            let start = Date()
+            _ = app.debugDescription
+            let seconds = Date().timeIntervalSince(start)
+            let value = census.value as? String ?? ""
+            peak = max(peak, Self.number("peak", in: value) ?? -1)
+            let line = String(format: "WEBCENSUS stress5000 round=%d snapshot_s=%.2f %@", round, seconds, value)
+            print(line)
+            lines.append(line)
+        }
+        let note = XCTAttachment(string: lines.joined(separator: "\n"))
+        note.name = "web-census-5000"
+        note.lifetime = .keepAlways
+        add(note)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "feed-5000-after-flicks"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertGreaterThanOrEqual(peak, 0, "the census never read a peak")
+        XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
+    }
+
     static func number(_ key: String, in text: String) -> Int? {
         guard let range = text.range(of: "\(key)=") else { return nil }
         return Int(text[range.upperBound...].prefix { $0.isNumber })

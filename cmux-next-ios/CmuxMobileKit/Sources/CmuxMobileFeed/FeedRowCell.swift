@@ -114,14 +114,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         made.insert("web")
         return view
     }()
-    private lazy var webPlaceholder: UILabel = {
-        let label = UILabel()
-        label.numberOfLines = 0
-        body.addSubview(label)
-        made.insert("webPlaceholder")
-        FeedRowCell.drawAsync(label)
-        return label
-    }()
     private lazy var fade: FeedFadeView = {
         let view = FeedFadeView()
         view.isUserInteractionEnabled = false
@@ -341,7 +333,8 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         alpha = 1
         transform = .identity
         selection.end()
-        if made.contains("web") { web.release() }
+        // A parked cell holds no web view (the list grants one again when the row shows on screen).
+        if made.contains("web") { web.engine = .none }
         resignQuestionOther()
         if composerText.value?.isFirstResponder == true { composerText.value?.resignFirstResponder() }
     }
@@ -354,7 +347,10 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     var shownRead: Bool? { current?.isRead }
     private(set) var timeDrawnAt: CFTimeInterval = 0
 
-    func apply(_ layout: FeedRowLayout, item shown: FeedItem?, settled: Bool) {
+    /// Binds the row to `layout`. A web body shows its native fallback until the list lets the row hold a
+    /// web view (`webEngine`): this never takes one, so a cell made off screen (an accessibility walk, a
+    /// sizing pass, a prefetch, the warm-up) never starts a WebContent process.
+    func apply(_ layout: FeedRowLayout, item shown: FeedItem?) {
         #if DEBUG
         let t0 = CACurrentMediaTime()
         defer { FeedCellTiming.log("apply \(layout.key.item.id)", t0) }
@@ -395,7 +391,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             chip.isHidden = true
         }
 
-        applyBody(layout.body, settled: settled)
+        applyBody(layout.body)
         applyAnswer(layout)
         applyErrorAndReplies(layout)
         applyComposer(layout)
@@ -420,11 +416,16 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         unread.accessibilityElementsHidden = item.isRead
     }
 
-    /// The Feed stopped scrolling: web bodies render now.
-    func scrollSettled() {
-        guard let layout else { return }
-        applyBody(layout.body, settled: true)
+    /// What the row's web body may do with a web view; only the list sets it (`syncWebBodies`), from
+    /// whether the row shows on screen and the Feed is settled.
+    var webEngine: WebMarkdownUIView.Engine {
+        get { made.contains("web") ? web.engine : .none }
+        // A row with no web body has no host to tell.
+        set { if made.contains("web") { web.engine = newValue } }
     }
+
+    /// The row's web body holds a web view (tests).
+    var holdsWebView: Bool { made.contains("web") && web.isShowing }
 
     private func applyHeader(_ layout: FeedRowLayout) {
         timeDrawnAt = CACurrentMediaTime()
@@ -466,13 +467,15 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         time.frame = CGRect(x: source.frame.maxX + 4, y: frame.minY, width: timeWidth, height: line)
     }
 
-    private func applyBody(_ part: FeedRowLayout.Body, settled: Bool) {
+    private func applyBody(_ part: FeedRowLayout.Body) {
         body.frame = part.frame
         let full = CGRect(x: 0, y: 0, width: part.frame.width, height: part.fullHeight)
         inlineText.isHidden = true
         if made.contains("markdown") { markdown.isHidden = true }
-        if made.contains("web") { web.isHidden = true }
-        if made.contains("webPlaceholder") { webPlaceholder.isHidden = true }
+        if case .web = part.content {} else if made.contains("web") {
+            web.clear()
+            web.isHidden = true
+        }
         switch part.content {
         case .inline(let text):
             inlineText.isHidden = false
@@ -483,16 +486,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             markdown.frame = full
             markdown.apply(native)
         case .web(let source, let height, let placeholder):
-            if settled || (made.contains("web") && web.isShowing) {
-                web.frame = full
-                web.isHidden = false
-                web.show(source, contentHeight: height)
-            } else {
-                // While the Feed moves, the body's text stands in at the web view's height.
-                webPlaceholder.isHidden = false
-                webPlaceholder.attributedText = placeholder
-                webPlaceholder.frame = full
-            }
+            // The body's text stands in at the web body's height until a web view the list lets the row
+            // hold has drawn it.
+            web.frame = full
+            web.isHidden = false
+            web.show(source, contentHeight: height, fallback: placeholder)
         }
         let fades = part.overflowing && part.frame.height < part.fullHeight
         if fades || made.contains("fade") {

@@ -100,7 +100,15 @@ final class FeedCollectionController: UIViewController {
 
 final class FeedCollectionView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
+    /// Every layout pass (each scroll frame, a resize) and window change: the list grants web views to the
+    /// rows that show (`FeedListController.syncWebBodies`).
+    var onLayout: (() -> Void)?
     private var lastWidth: CGFloat = 0
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onLayout?()
+    }
 
     override func layoutSubviews() {
         if abs(bounds.width - lastWidth) > 0.5 {
@@ -112,6 +120,7 @@ final class FeedCollectionView: UITableView {
             }
         }
         super.layoutSubviews()
+        onLayout?()
     }
 }
 
@@ -163,8 +172,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var width: CGFloat = 0
     private var scale: CGFloat = 3
     private var textSize: String { collectionView?.traitCollection.preferredContentSizeCategory.rawValue ?? UIContentSizeCategory.large.rawValue }
-    /// The Feed has not scrolled for a moment: web bodies render.
+    /// The Feed has not scrolled for a moment: rows on screen may take a web view (`syncWebBodies`).
     private(set) var rowsSettled = true
+    /// Rows the list lets hold a web view now (`syncWebBodies`).
+    private let webRows = NSHashTable<FeedRowCell>.weakObjects()
     private var lastScroll: CFTimeInterval = 0
     private var settleTask: Task<Void, Never>?
     private var replyChats: [String: AgentChatStore] = [:]
@@ -233,6 +244,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         catcher.isArmed = { [weak self] in self?.jumpingToTop ?? false }
         view.addGestureRecognizer(catcher)
         view.onWidthChange = { [weak self] width in self?.widthChanged(width) }
+        view.onLayout = { [weak self] in self?.syncWebBodies() }
 
         dataSource = FeedTableDataSource(tableView: view) { [weak self] tableView, indexPath, id in
             MainActor.assumeIsolated { () -> UITableViewCell in
@@ -254,7 +266,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 guard let self, let row = cell as? FeedRowCell, let layout = self.layout(for: id) else { return cell }
                 row.delegate = self
                 self.cellsConfigured += 1
-                row.apply(layout, item: self.items[id], settled: self.rowsSettled)
+                row.apply(layout, item: self.items[id])
                 row.leadsStack = self.stackHeads.contains(id)
                 return row
             }
@@ -699,7 +711,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 let cell = self.warmCell
                 cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
                 cell.overrideUserInterfaceStyle = self.collectionView?.traitCollection.userInterfaceStyle ?? .unspecified
-                cell.apply(layout, item: self.items[layout.key.item.id], settled: false)
+                cell.apply(layout, item: self.items[layout.key.item.id])
                 cell.layoutIfNeeded()
                 let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
                 _ = renderer.image { context in cell.layer.render(in: context.cgContext) }
@@ -1038,6 +1050,51 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
     }
 
+    // MARK: Web bodies
+
+    /// The one place a Feed row is let hold a web view (each is a WebContent process): a row the table shows,
+    /// its frame on screen, takes one once the Feed is settled and keeps it while the Feed moves; every other
+    /// cell (off screen, parked for reuse, made by an accessibility walk or a sizing pass, the warm-up cell)
+    /// holds none and shows its body's text at the same height. Runs on every layout pass of the table.
+    ///
+    /// Out of its window (another tab, or a Feed that went but that an accessibility cache still keeps) the Feed
+    /// holds none: its web views go back to the renderer's ready pool, and come out again when it returns.
+    func syncWebBodies() {
+        guard let table = collectionView else { return }
+        let bounds = table.bounds
+        var granted = Set<ObjectIdentifier>()
+        if table.window == nil {
+            for case let cell as FeedRowCell in table.visibleCells { cell.webEngine = .none }
+            webRows.allObjects.forEach { $0.webEngine = .none }
+            webRows.removeAllObjects()
+            return
+        }
+        // From the rows the table shows, by their own rects: a cell an accessibility walk prepared can sit in
+        // `visibleCells` (announced to willDisplay) at a frame that is not its row's.
+        for path in table.indexPathsForVisibleRows ?? [] where path.section != 0 && !table.isHidden {
+            let rect = table.rectForRow(at: path)
+            guard rect.intersects(bounds), let cell = table.cellForRow(at: path) as? FeedRowCell,
+                  abs(cell.frame.minY - rect.minY) < 1 else { continue }
+            cell.webEngine = rowsSettled ? .attach : .keep
+            granted.insert(ObjectIdentifier(cell))
+            webRows.add(cell)
+        }
+        for case let cell as FeedRowCell in table.visibleCells where !granted.contains(ObjectIdentifier(cell)) {
+            cell.webEngine = .none
+        }
+        for cell in webRows.allObjects where !granted.contains(ObjectIdentifier(cell)) {
+            cell.webEngine = .none
+            webRows.remove(cell)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        // Off screen now: its web view goes back at once, not when the table next reuses the cell.
+        guard let row = cell as? FeedRowCell else { return }
+        row.webEngine = .none
+        webRows.remove(row)
+    }
+
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // A reused cell may have missed redraws (a read flag, the minute) while off screen.
         if let cell = cell as? FeedRowCell, let id = cell.layout?.key.item.id, let item = items[id] {
@@ -1096,7 +1153,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #endif
     }
 
-    /// The Feed moved: web bodies wait (placeholders) until it has been still for a moment.
+    /// The Feed moved: rows coming on screen show their bodies' text until it has been still for a moment.
     private func markMoving() {
         rowsSettled = false
         lastScroll = CACurrentMediaTime()
@@ -1111,7 +1168,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             guard let self else { return }
             self.settleTask = nil
             self.rowsSettled = true
-            self.visibleCells.forEach { $0.scrollSettled() }
+            self.syncWebBodies()
         }
     }
 
@@ -1226,7 +1283,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         } else {
             shownKeys[id] = layout.key
             shownHeights[id] = layout.height
-            cell(id)?.apply(layout, item: items[id], settled: rowsSettled)
+            cell(id)?.apply(layout, item: items[id])
         }
     }
 

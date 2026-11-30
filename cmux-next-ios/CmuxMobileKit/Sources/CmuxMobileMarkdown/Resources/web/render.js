@@ -65,22 +65,42 @@
   var content = null;
   var lastHeight = -1;
   function height() { return Math.ceil(content.getBoundingClientRect().height); }
+  // The math font loads on first use in each web process: no height goes out while it does (the row would
+  // take the height of the system font's fallback glyphs, then change again).
+  function fontsLoading() { return document.fonts && document.fonts.status === 'loading'; }
+  function whenFontsReady(fn) {
+    if (fontsLoading()) { document.fonts.ready.then(fn); } else { fn(); }
+  }
   function post() {
+    if (fontsLoading()) return;
     var h = height();
     if (h === lastHeight) return;
     lastHeight = h;
     try { window.webkit.messageHandlers.cmuxMobile.postMessage({ type: 'height', height: h }); } catch (e) {}
   }
-  // Renders and returns the laid-out height synchronously (used for measuring too).
-  window.cmuxMobileRender = function (markdown, compact, selectable) {
+  // Renders and returns the laid-out height synchronously. With a token, posts `painted` once the frame
+  // that draws it has gone by (two animation frames), so the host swaps its fallback out with no blank frame.
+  var renders = 0;
+  window.cmuxMobileRender = function (markdown, compact, selectable, token) {
     document.body.className = compact ? 'compact' : '';
     document.body.classList.toggle('selectable', !!selectable);
     content.innerHTML = markdown ? marked.parse(markdown) : '';
+    var render = ++renders;
     fitMath();
     markScrollers();
     lastHeight = -1;
     var h = height();
-    post();
+    whenFontsReady(function () {
+      if (render !== renders) return;
+      fitMath();
+      post();
+      if (token === undefined) return;
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          try { window.webkit.messageHandlers.cmuxMobile.postMessage({ type: 'painted', token: token }); } catch (e) {}
+        });
+      });
+    });
     return h;
   };
   // Display math wider than the column scales down to fit (the views are not scrollable).
@@ -89,6 +109,8 @@
     for (var i = 0; i < blocks.length; i++) {
       var b = blocks[i], m = b.firstElementChild;
       if (!m) continue;
+      // From the full size each time: it runs again once the math font has loaded.
+      m.style.fontSize = '';
       var w = m.getBoundingClientRect().width, avail = b.clientWidth;
       if (w > avail && avail > 0) { m.style.fontSize = Math.max(0.55, avail / w) * 100 + '%'; }
     }
