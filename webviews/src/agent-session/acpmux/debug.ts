@@ -8,7 +8,13 @@ import { chatSnapshotTimes } from "./chatSnapshot/live";
 import { openPicker, pickerLabels } from "./pickerOpeners";
 import { takeNativePosts } from "./native";
 import type { StreamOptions } from "./streamDebug";
-import type { LoadRunOptions, LoadTickOptions, LoadToolsOptions, SessionChurnOptions } from "./loadDebug";
+import type {
+  LoadRunOptions,
+  LoadTickOptions,
+  LoadToolsOptions,
+  SessionChurnOptions,
+  LoadStreamStartOptions,
+} from "./loadDebug";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { acpWire, type AcpWireLog } from "./wire";
 import { tickWatch } from "./tickWatch";
@@ -50,7 +56,8 @@ export type AcpmuxDebug = {
   /// "waiting-steers", or with the worked turn under a running goal, the Goal banner over the composer
   /// (goalFixture.ts), when it is "goal", or with two finished subagents whose report cards a capture opens
   /// (subagentReportFixture.ts) when it is "subagent-report", or with a reply holding the user's ```mermaid
-  /// chart (mermaidFixture.ts) when it is "mermaid".
+  /// chart (mermaidFixture.ts) when it is "mermaid", or with `count` synthetic rows whose prompts each carry a
+  /// screenshot (imagesFixture.ts) when it is "images".
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
   flingStats(): Record<string, unknown>;
@@ -107,6 +114,10 @@ export type AcpmuxDebug = {
   loadSeed(turns?: number, options?: { light?: boolean; queued?: number }): Promise<Record<string, unknown>>;
   /** Streams a turn at full speed into it while scrolling, and reports every frame (loadDebug.ts). */
   loadRun(options?: LoadRunOptions): Promise<Record<string, unknown>>;
+  /** Starts a reply streaming into the open load session and returns at once, leaving the scroll to the caller
+   * (transcript-scroll-roundtrip.bench.ts STREAM=1); `loadStreamDone` resolves with its counts (loadDebug.ts). */
+  loadStreamStart(options?: LoadStreamStartOptions): Promise<Record<string, unknown>>;
+  loadStreamDone(): Promise<Record<string, unknown>>;
   typingLoad(options?: TypingLoadOptions): Promise<Record<string, unknown>>;
   /** Scrolls it while a tool call runs and another chat changes, and counts row renders (loadDebug.ts). */
   loadTick(options?: LoadTickOptions): Promise<Record<string, unknown>>;
@@ -218,6 +229,7 @@ export function createAcpmuxDebug(
         subagentReportLog,
         CAPPED_ID,
         goalSnapshot,
+        imageRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
@@ -253,10 +265,12 @@ export function createAcpmuxDebug(
                                 ? waitingSteersRows(Date.now() - 90_000)
                                 : fixture === "subagent-report"
                                   ? subagentReportRows(Date.now() - 5_000_000)
-                                  : syntheticRows(
-                                      Math.max(3, Math.floor(count)),
-                                      fixture === "short" ? "short" : "mixed",
-                                    );
+                                  : fixture === "images"
+                                    ? imageRows(Math.max(3, Math.floor(count)))
+                                    : syntheticRows(
+                                        Math.max(3, Math.floor(count)),
+                                        fixture === "short" ? "short" : "mixed",
+                                      );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
@@ -600,6 +614,14 @@ export function createAcpmuxDebug(
     async loadRun(options = {}) {
       const { loadRun } = await import("./loadDebug");
       return loadRun({ sessionId: () => host.sessionId?.(), rowCount: host.rowCount }, options);
+    },
+    async loadStreamStart(options = {}) {
+      const { startLoadStream } = await import("./loadDebug");
+      return startLoadStream(host.sessionId?.(), options);
+    },
+    async loadStreamDone() {
+      const { loadStreamDone } = await import("./loadDebug");
+      return loadStreamDone();
     },
     async typingLoad(options = {}) {
       const { typingLoad } = await import("./typingLoadDebug");
