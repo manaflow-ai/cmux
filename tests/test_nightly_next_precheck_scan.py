@@ -164,6 +164,41 @@ class ScanTests(unittest.TestCase):
         self.assertIn(covering[:12], plan[superseded][1])
         self.assertEqual(plan[base][0], "skip")
 
+    def test_a_hung_running_compile_does_not_hold_the_promotion_of_an_older_green_commit(self) -> None:
+        # 2026-11-29: nightly-next sat at 45a777e from 12:52Z with 261 commits waiting while a fleet
+        # Release compile (job 5168d278, fss-1129-063908-27, from 11:42Z) stayed "running": its worker
+        # kept renewing the lease. Every later push was superseded by the newest tip, whose compile
+        # was deferred behind it. The hung run must not stand for its descendants, and the walk must
+        # still reach the newest commit the fleet compiled green.
+        green = self.commit("app/a.swift")
+        Results.records[green] = record(green, "pass")
+        hung = self.commit("app/b.swift")
+        Results.records[hung] = record(hung, "running")
+        superseded = [self.commit(f"app/s{i}.swift") for i in range(3)]
+        tip = self.commit("app/tip.swift")
+        Results.records[tip] = record(tip, "deferred")
+        for sha in superseded:
+            Results.records[sha] = (200, {**record(sha, "superseded")[1], "superseded_by": tip})
+        plan = self.scan()
+        self.assertEqual(plan[green], ("ask", "the build fleet compiled it in Release"))
+        for sha in [hung, *superseded, tip]:
+            self.assertEqual(plan[sha][0], "skip", plan[sha])
+            self.assertIn("not prechecked yet", plan[sha][1])
+            self.assertIn(green[:12], plan[sha][1], "names the green commit it stopped at")
+
+    def test_a_hung_running_compile_is_not_a_verdict_for_its_app_unchanged_descendants(self) -> None:
+        green = self.commit("app/a.swift")
+        Results.records[green] = record(green, "pass")
+        hung = self.commit("app/b.swift")
+        Results.records[hung] = record(hung, "running")
+        docs = self.commit("docs/readme.md")
+        plan = self.scan()
+        # The running record is passed over as no verdict; the nearest verdict is green's, and the
+        # app changed since (app/b.swift), so docs is not prechecked. green is still asked.
+        self.assertEqual(plan[docs][0], "skip", plan[docs])
+        self.assertEqual(plan[hung][0], "skip", plan[hung])
+        self.assertEqual(plan[green][0], "ask")
+
     def test_an_unreadable_service_asks_every_commit(self) -> None:
         sha = self.commit("app/a.swift")
         Results.records[sha] = (500, None)
@@ -441,6 +476,24 @@ class TickStepBoundTests(unittest.TestCase):
         total = int(env["TICK_SCAN_SECONDS"]) + int(env["TICK_WALK_BUDGET_SECONDS"]) + int(env["TICK_COMMIT_SECONDS"])
         self.assertLess(total, int(step["timeout-minutes"]) * 60)
         self.assertIn(".tick-tooling/scripts/ci/nightly_next_precheck_scan.py", step["run"])
+
+
+class FleetCompileCheckBoundTests(unittest.TestCase):
+    """A dispatched fleet compile-check cannot hold fleet/compile-check pending past its job bound."""
+
+    def test_the_client_bounds_fit_inside_the_job_timeout(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "fleet-compile-check.yml").read_text())
+        job = workflow["jobs"]["compile-check"]
+        run = "\n".join(step.get("run", "") for step in job["steps"])
+        import re
+
+        run_timeout = re.search(r"--timeout (\d+)", run)
+        queue_timeout = re.search(r"--queue-timeout (\d+)", run)
+        self.assertIsNotNone(run_timeout, "the client call carries a run bound")
+        self.assertIsNotNone(queue_timeout, "the client call carries a queue bound")
+        self.assertLess(int(run_timeout.group(1)) + int(queue_timeout.group(1)), int(job["timeout-minutes"]) * 60)
+        # No verdict (a hang, a timeout) posts error, never leaves pending behind.
+        self.assertIn('post error "No build-fleet verdict', run)
 
 
 if __name__ == "__main__":
