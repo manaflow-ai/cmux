@@ -67,7 +67,10 @@ async fn group_capturing(
         ..SshProviderConfig::default()
     })
     .unwrap();
-    provider.connect(ConnectRequest::for_test("ssh://host.example")).await.unwrap()
+    provider
+        .connect(ConnectRequest::for_test(Url::parse("ssh://host.example").unwrap()))
+        .await
+        .unwrap()
 }
 
 /// Opens one link of `generation` and waits for its ssh run to end.
@@ -144,7 +147,10 @@ async fn a_redial_that_opens_the_shared_master_gives_it_the_redial_timeout() {
         ..SshProviderConfig::default()
     })
     .unwrap();
-    let group = provider.connect(ConnectRequest::for_test("ssh://host.example")).await.unwrap();
+    let group = provider
+        .connect(ConnectRequest::for_test(Url::parse("ssh://host.example").unwrap()))
+        .await
+        .unwrap();
     let open = |generation| {
         group.open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation })
     };

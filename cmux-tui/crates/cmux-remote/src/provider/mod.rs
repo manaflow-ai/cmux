@@ -143,9 +143,9 @@ pub struct ConnectRequest {
 impl ConnectRequest {
     /// A single-lane request to `endpoint` with no routing hints, for tests: a field
     /// added here then breaks no test literal in another file.
-    pub(crate) fn for_test(endpoint: &str) -> Self {
+    pub(crate) fn for_test(endpoint: Url) -> Self {
         Self {
-            endpoint: Url::parse(endpoint).unwrap(),
+            endpoint,
             session: SessionId::ZERO,
             lane_policy: LanePolicy::Single,
             routing: BTreeMap::new(),
