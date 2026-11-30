@@ -22,16 +22,17 @@ def run(*, controller=False, **changes):
 
 
 class DispatchTests(unittest.TestCase):
-    def test_exact_dispatch_then_one_identity_read_and_condition_wait(self):
-        reader = Mock(side_effect=[{"workflow_run_id": 42}, run()])
+    def test_exact_dispatch_then_condition_wait_with_no_github_run_read(self):
+        # A GitHub read of the new run answered 404, then 403, right after the dispatch (cmux#62287):
+        # the controller's held read checks its identity instead.
+        reader = Mock(side_effect=[{"workflow_run_id": 42}])
         waiter = Mock()
         result = snapshot.dispatch(HEAD, "90:2", PRODUCER, "http://fleet", "token", read=reader, waiter=waiter)
         self.assertEqual(result, {"producer_run": "42", "producer_sha": PRODUCER, "request_id": "90:2"})
-        self.assertEqual(reader.call_count, 2)
+        self.assertEqual(reader.call_count, 1)
         request = reader.call_args_list[0].kwargs["body"]
         self.assertEqual(request, {"ref": "main", "return_run_details": True, "inputs": {
             "op": "publication-snapshot", "head_sha": HEAD, "request_id": "90:2"}})
-        self.assertTrue(reader.call_args_list[1].args[0].endswith("/actions/runs/42"))
         waiter.assert_called_once_with("http://fleet", 42, PRODUCER)
 
     def test_no_scan_or_retry_when_dispatch_has_no_exact_run(self):
@@ -42,13 +43,20 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(reader.call_count, 1)
 
     def test_main_movement_or_other_run_identity_is_not_accepted(self):
-        for changes in ({"id": 43}, {"head_sha": HEAD}, {"head_branch": "other"}, {"run_attempt": 2},
-                        {"path": "other.yml"}, {"event": "pull_request"}, {"repository": {"full_name": "fork/cmux"}}):
-            reader = Mock(side_effect=[{"workflow_run_id": 42}, run(**changes)])
-            waiter = Mock()
+        # The controller's run carries the identity; a terminal success of any other run is no verdict.
+        for changes in ({"id": 43}, {"head_sha": HEAD}, {"head_branch": "other"}, {"attempt": 2},
+                        {"path": "other.yml"}, {"event": "pull_request"}, {"repo": "fork/cmux"}):
+            reader = Mock(side_effect=[{"workflow_run_id": 42},
+                                       {"known": True, "terminal": True, "run": run(controller=True, **changes)}])
             with self.subTest(changes=changes), self.assertRaises(snapshot.NoVerdict):
-                snapshot.dispatch(HEAD, "90:2", PRODUCER, "http://fleet", "token", read=reader, waiter=waiter)
-            waiter.assert_not_called()
+                snapshot.dispatch(HEAD, "90:2", PRODUCER, "http://fleet", "token", read=reader,
+                                  waiter=lambda c, i, p: snapshot.wait_run(c, i, p, read=reader))
+
+    def test_success_needs_the_controllers_run(self):
+        reader = Mock(side_effect=[{"workflow_run_id": 42}, {"known": True, "terminal": True, "run": None}])
+        with self.assertRaises(snapshot.NoVerdict):
+            snapshot.dispatch(HEAD, "90:2", PRODUCER, "http://fleet", "token", read=reader,
+                              waiter=lambda c, i, p: snapshot.wait_run(c, i, p, read=reader))
 
     def test_no_authority_or_invalid_binding_never_dispatches(self):
         for args in ((HEAD, "90:2", PRODUCER, "http://fleet", ""),
