@@ -34,6 +34,7 @@ DEFAULTS = {
     "NIGHTLY_RUNNER": "false",
     "MACOS_RUNNER": "",
     "LINUX_ARM64_RUNNER": "",
+    "LINUX_FAT_RUNNER_LABEL": "",
 }
 
 # The thin and nightly fat musl legs' label (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL); see plan-build's comment.
@@ -48,7 +49,7 @@ def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
     lto = env["LTO"]
     nightly = env["NIGHTLY_RUNNER"] == "true"
     thin_push = lto == "thin" and env.get("EVENT_NAME") == "push" and env.get("GIT_REF") == "refs/heads/feat-cmux-next"
-    fat = FAT_RUNNER if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
+    fat = (env.get("LINUX_FAT_RUNNER_LABEL") or FAT_RUNNER) if owner == "manaflow-ai" and (nightly and lto != "thin" or thin_push) else ""
     return linux, fat
 
 

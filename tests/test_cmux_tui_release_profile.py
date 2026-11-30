@@ -92,7 +92,8 @@ def resolve(value):
         # scripts/ci/cmux-machine-channel-pr-plan.sh, which prints machine_channel), so
         # `inputs.K || needs.plan.outputs.K` reads that profile value too.
         plan = re.fullmatch(r"\$\{\{\s*(?:inputs\.([a-z0-9_]+)\s*\|\|\s*)?needs\.plan\.outputs\.([a-z0-9_]+)\s*\}\}", value)
-        if plan and plan.group(1) in (None, plan.group(2)):
+        # Plan outputs that are not profile keys (x86_64_matrix: the push's prebuilt targets_matrix) stay as is.
+        if plan and plan.group(1) in (None, plan.group(2)) and plan.group(2) in profiles()["machine_channel"]:
             return profiles()["machine_channel"][plan.group(2)]
     return value
 
