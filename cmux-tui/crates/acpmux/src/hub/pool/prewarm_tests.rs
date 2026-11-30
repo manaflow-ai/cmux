@@ -60,3 +60,57 @@ async fn a_bound_claude_token_is_accepted_and_its_withdrawal_supersedes_the_hint
         assert_eq!(hub.pool.hint_gen.load(Ordering::SeqCst), before + 1);
     }
 }
+
+/// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
+/// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
+/// instead of missing the pool.
+#[tokio::test]
+async fn immediate_prewarm_skips_pool_debounce() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.pool.debounce_ms = 5_000;
+    let hub = Hub::new(cfg, Box::new(store));
+    hub.enable_agent_hosts();
+    let started = std::time::Instant::now();
+    let request = PrewarmRequest {
+        harness: Some("nonexistent-harness-for-debounce-test".to_owned()),
+        cwd: Some(root.path().to_path_buf()),
+        wait: true,
+        immediate: true,
+        ..Default::default()
+    };
+    let result = hub.prewarm(request).await;
+    assert!(result.is_err(), "unknown harness should fail immediately without waiting for debounce");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "immediate prewarm waited for debounce_ms: {:?}",
+        started.elapsed()
+    );
+}
+
+/// A `session/new` claim waiting on a warming entry is counted for its key while it waits, and
+/// its arrival wakes a pooled Claude Code's warm call (`start.rs` `warm_claude`), so the claim
+/// never waits on that call's API round trip (run 46309451110: warm `session_new` 7532 ms).
+#[tokio::test]
+async fn a_claim_waiting_on_a_warming_entry_is_seen_by_its_warm_call() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let hub = Hub::new(crate::config::Config::default(), Box::new(store));
+    let (a, b) = (super::key_tests::key("a"), super::key_tests::key("b"));
+    assert!(!hub.pool_claim_waits(&a));
+    let arrived = hub.pool.claim_arrived.notified();
+    {
+        let _one = hub.pool_claim_waiting(&a);
+        let _two = hub.pool_claim_waiting(&a);
+        assert!(hub.pool_claim_waits(&a));
+        assert!(!hub.pool_claim_waits(&b), "another key's warm call is not cut short");
+        tokio::time::timeout(Duration::from_secs(1), arrived)
+            .await
+            .expect("a claim wakes the warm call");
+        drop(_one);
+        assert!(hub.pool_claim_waits(&a), "a second claim still waits");
+    }
+    assert!(!hub.pool_claim_waits(&a));
+    assert!(lock(&hub.pool.claim_waits).is_empty());
+}
