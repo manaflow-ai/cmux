@@ -24,6 +24,7 @@ import {
   cloudVmTunnelEnrollmentLocks,
   cloudVms,
   cloudVmUsageEvents,
+  hexclaveTeams,
   observedDestroyCleanupValidityPredicate,
   stackSessionRevocations,
 } from "../../db/schema";
@@ -476,6 +477,8 @@ export type VmRepositoryShape = Partial<VmHealthRepositoryMethods> & {
   readonly clearPauseIntent?: (input: { readonly id: string; readonly epoch: number }) => Effect.Effect<void, VmDatabaseError>;
   /** Running Freestyle machines for the idle cron, least recently checked (never checked first). */
   readonly idlePauseCandidates?: (input: { readonly limit: number }) => Effect.Effect<CloudVmRow[], VmDatabaseError>;
+  /** Team IDs whose entitlement override explicitly enables `neverSleep`. */
+  readonly teamNeverSleepIds?: () => Effect.Effect<ReadonlySet<string>, VmDatabaseError>;
   /**
    * Note a person's exec, files or attach call (epoch ms) for the idle timer.
    * Not a lifecycle mutation: `updated_at` stays. Skipped (false) when the row
@@ -2261,6 +2264,14 @@ export const vmRepositoryLiveShape: VmRepositoryShape = {
         asc(cloudVms.id),
       )
       .limit(input.limit)),
+  teamNeverSleepIds: () =>
+    dbEffect("teamNeverSleepIds", async () => {
+      const rows = await cloudDb()
+        .select({ id: hexclaveTeams.id })
+        .from(hexclaveTeams)
+        .where(sql`(${hexclaveTeams.clientReadOnlyMetadata} -> 'cmuxEntitlementOverride' ->> 'neverSleep') = 'true'`);
+      return new Set(rows.map((row) => row.id));
+    }),
   recordVmApiActivity: (input) =>
     dbEffect("recordVmApiActivity", async () => {
       const rows = await cloudDb()

@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
 import { hasProviderTlsRuleLimitCause, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
+import { isTeamNeverSleep } from "./teamEntitlementOverride";
 import { isVmProviderHang, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
 import * as Layer from "effect/Layer";
 import type {
@@ -1284,8 +1285,10 @@ type CreateVmInput = {
 /** Build the repository reservation and entitlement inputs for a new VM row. */
 function createVmBeginInput(input: CreateVmInput): CreateVmInput & Pick<Parameters<VmRepositoryShape["beginCreate"]>[0], "resourcePool" | "resourcePoolPhase" | "planMaxMemoryMb" | "planMaxVcpus"> {
   const resourceReservation = input.resourceReservation ?? vmResourceReservationForCreate({ memoryMb: input.memoryMb, imageSize: input.imageSize });
+  const neverSleep = isTeamNeverSleep({ override: input.entitlementOverride, teamId: input.billingTeamId });
   return {
     ...input,
+    ...(input.idlePauseMinutes === undefined && neverSleep ? { idlePauseMinutes: 0 as const } : {}),
     // Reserve the logical CPU and memory profile when memoryMb is present,
     // while retaining the baked image's actual disk claim. A direct caller
     // may instead provide only imageSize; in that form the image is the
@@ -1452,6 +1455,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
             ? homeVolumeNameForUser(input.userId)
             : undefined,
         runtimeBudgetSeconds,
+        ...(isTeamNeverSleep({ override: input.entitlementOverride, teamId: input.billingTeamId }) ? { neverSleep: true } : {}),
         memoryMb: input.memoryMb,
         imageSize: input.imageSize,
         edgeRules: materials?.edgeRules,
@@ -3997,8 +4001,11 @@ function boundedVmStatusReconcileLimit(limit: number | undefined): number {
 }
 
 const RESUME_STATUS_PROBE_TIMEOUT = "5 seconds";
-const RESUME_SETTLE_ATTEMPTS = 10;
-const RESUME_SETTLE_INTERVAL = "1 second";
+// Freestyle resumes take ~107 s at the median; 45 * 2 s = 90 s gives a slow
+// memory restore time to settle before rolling back or reporting a conflict.
+const RESUME_SETTLE_ATTEMPTS = 45;
+const RESUME_SETTLE_INTERVAL = "2 seconds";
+const RESUME_RETRY_BACKOFF = "1 second";
 type VmResumeSource = "exec" | "attach" | "ssh" | "scp" | "fork" | "open_port" | "resize" | "user" | "idle_pause_lost";
 
 type ResumePreflightOptions = {
@@ -4037,16 +4044,18 @@ function waitForRunningStatus(
  * Polls until the machine runs. `observedNotRunning` is true when at least
  * one probe read a status, so a false `settled` is a confirmed machine state;
  * otherwise every probe failed and `probeFailure` is the last failure.
+ * Returns early when the machine reverts to `paused` so callers can wake it.
  */
 function waitForRunningOutcome(
   providers: VmProviderGatewayShape,
   vm: CloudVmRow,
   providerVmId: string,
-): Effect.Effect<{ readonly settled: boolean; readonly observedNotRunning: boolean; readonly probeFailure: unknown }, never> {
+): Effect.Effect<{ readonly settled: boolean; readonly observedNotRunning: boolean; readonly lastStatus: VMStatus | null; readonly probeFailure: unknown }, never> {
   return Effect.gen(function* () {
     const getStatus = providers.getStatus;
-    if (!getStatus) return { settled: true, observedNotRunning: false, probeFailure: undefined };
+    if (!getStatus) return { settled: true, observedNotRunning: false, lastStatus: "running", probeFailure: undefined };
     let observedNotRunning = false;
+    let lastStatus: VMStatus | null = null;
     let probeFailure: unknown;
     for (let attempt = 0; attempt < RESUME_SETTLE_ATTEMPTS; attempt += 1) {
       const status = yield* getStatus(vm.provider, providerVmId).pipe(
@@ -4064,11 +4073,15 @@ function waitForRunningOutcome(
           return null as VMStatus | null;
         })),
       );
-      if (status === "running") return { settled: true, observedNotRunning, probeFailure };
-      if (status !== null) observedNotRunning = true;
+      if (status === "running") return { settled: true, observedNotRunning, lastStatus: status, probeFailure };
+      if (status !== null) {
+        observedNotRunning = true;
+        lastStatus = status;
+        if (status === "paused") return { settled: false, observedNotRunning, lastStatus, probeFailure };
+      }
       yield* Effect.sleep(RESUME_SETTLE_INTERVAL);
     }
-    return { settled: false, observedNotRunning, probeFailure };
+    return { settled: false, observedNotRunning, lastStatus, probeFailure };
   });
 }
 
@@ -4099,6 +4112,7 @@ function resumeUntilRunning(
   providers: VmProviderGatewayShape,
   vm: CloudVmRow,
   providerVmId: string,
+  neverSleep = false,
 ): Effect.Effect<void, VmWorkflowError> {
   return Effect.gen(function* () {
     const resume = providers.resume;
@@ -4108,21 +4122,31 @@ function resumeUntilRunning(
     } else {
       yield* requirePlanBudget(vm.billingPlanId, vm.userId, null);
     }
-    yield* resumeAndWaitRunning(providers, vm, providerVmId);
+    yield* resumeAndWaitRunning(providers, vm, providerVmId, neverSleep);
   });
 }
 
-/** Resume at the provider and wait for running; a machine that never gets there is paused again. No budget gate. */
-function resumeAndWaitRunning(
+function probeProviderStatusBestEffort(
   providers: VmProviderGatewayShape,
   vm: CloudVmRow,
   providerVmId: string,
+): Effect.Effect<VMStatus | null, never> {
+  const getStatus = providers.getStatus;
+  if (!getStatus) return Effect.succeed(null);
+  return getStatus(vm.provider, providerVmId).pipe(
+    Effect.timeout(RESUME_STATUS_PROBE_TIMEOUT),
+    Effect.catchAll(() => Effect.succeed(null as VMStatus | null)),
+  );
+}
+
+function settleResumedHandle(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  providerVmId: string,
+  handleStatus: VMStatus,
 ): Effect.Effect<void, VmWorkflowError> {
+  if (handleStatus === "running") return Effect.void;
   return Effect.gen(function* () {
-    const resume = providers.resume;
-    if (!resume) return;
-    const handle = yield* resume(vm.provider, providerVmId, { customer: vmProviderCustomer(vm) }).pipe(Effect.tapError(() => bestEffortPause(providers, vm, providerVmId)));
-    if (handle.status === "running") return;
     const settled = yield* waitForRunningStatus(providers, vm, providerVmId);
     if (settled) return;
     // The provider start already happened; roll back so a started-but-
@@ -4135,6 +4159,66 @@ function resumeAndWaitRunning(
         cause: new Error("VM did not reach running after resume"),
       }),
     );
+  });
+}
+
+/**
+ * When provider.resume() errors (e.g. a 502/503 after start succeeded or a
+ * concurrent wake race), check the live state before rolling back:
+ * - already running: recover without pausing
+ * - starting (`creating`): wait for it to settle without pausing
+ * - still paused: retry resume once after a short backoff
+ * Only roll back if recovery fails and the machine may have been left running.
+ */
+function recoverFromResumeError(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  providerVmId: string,
+  resumeOpts: { readonly customer?: ProviderCustomer | null; readonly neverSleep?: boolean },
+  originalError: VmProviderOperationError,
+): Effect.Effect<void, VmWorkflowError> {
+  return Effect.gen(function* () {
+    const observed = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
+    if (observed === "running") return;
+    if (observed === "creating") {
+      const settled = yield* waitForRunningStatus(providers, vm, providerVmId);
+      if (settled) return;
+      yield* bestEffortPause(providers, vm, providerVmId);
+      return yield* Effect.fail(originalError);
+    }
+    if (observed === "paused" && providers.resume) {
+      yield* Effect.sleep(RESUME_RETRY_BACKOFF);
+      const retry = yield* providers.resume(vm.provider, providerVmId, resumeOpts).pipe(Effect.either);
+      if (Either.isRight(retry)) {
+        return yield* settleResumedHandle(providers, vm, providerVmId, retry.right.status);
+      }
+      const afterRetry = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
+      if (afterRetry === "running") return;
+      if (afterRetry === "creating" && (yield* waitForRunningStatus(providers, vm, providerVmId))) return;
+      if (afterRetry !== "paused") yield* bestEffortPause(providers, vm, providerVmId);
+      return yield* Effect.fail(retry.left);
+    }
+    yield* bestEffortPause(providers, vm, providerVmId);
+    return yield* Effect.fail(originalError);
+  });
+}
+
+/** Resume at the provider and wait for running; recovers from transient resume errors before rolling back. */
+function resumeAndWaitRunning(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  providerVmId: string,
+  neverSleep = false,
+): Effect.Effect<void, VmWorkflowError> {
+  return Effect.gen(function* () {
+    const resume = providers.resume;
+    if (!resume) return;
+    const resumeOpts = { customer: vmProviderCustomer(vm), ...(neverSleep ? { neverSleep: true } : {}) };
+    const first = yield* resume(vm.provider, providerVmId, resumeOpts).pipe(Effect.either);
+    if (Either.isLeft(first)) {
+      return yield* recoverFromResumeError(providers, vm, providerVmId, resumeOpts, first.left);
+    }
+    yield* settleResumedHandle(providers, vm, providerVmId, first.right.status);
   });
 }
 
@@ -4368,6 +4452,17 @@ export function isDeliberatePauseSince(row: CloudVmRow, epoch: number, now: numb
   return (cause === "user" || cause === "allowance") && (vmPauseIntentEpochFromRow(row) ?? -1) > epoch;
 }
 
+function ensureNeverSleepIdlePauseOff(
+  repo: VmRepositoryShape,
+  vm: CloudVmRow,
+  neverSleep: boolean,
+): Effect.Effect<void, never> {
+  if (!neverSleep || !repo.setIdlePauseMinutes || vmIdlePauseMinutesFromRow(vm) === 0) {
+    return Effect.void;
+  }
+  return repo.setIdlePauseMinutes({ id: vm.id, minutes: 0 }).pipe(Effect.catchAll(() => Effect.void));
+}
+
 function preflightResumeIfSuspended(
   repo: VmRepositoryShape,
   providers: VmProviderGatewayShape,
@@ -4386,7 +4481,7 @@ function preflightResumeIfSuspended(
     // provider can idle-pause a VM while Postgres still says `running`.
     if (vm.status === "running" && !forceProviderProbe) return false;
 
-    const status = yield* getStatus(vm.provider, providerVmId).pipe(
+    let status = yield* getStatus(vm.provider, providerVmId).pipe(
       Effect.timeoutFail({
         duration: RESUME_STATUS_PROBE_TIMEOUT,
         onTimeout: () =>
@@ -4426,7 +4521,27 @@ function preflightResumeIfSuspended(
       // Another caller's resume is in flight; wait for it rather than
       // minting endpoints or running commands against a not-yet-ready VM.
       const outcome = yield* waitForRunningOutcome(providers, vm, providerVmId);
-      if (!outcome.settled) {
+      if (outcome.settled) {
+        // Persist the observed running state ourselves in case the resuming
+        // caller dies before its own durable write. An already-running row
+        // still matches the update (returns true); false means the row was
+        // destroyed or replaced concurrently, so fail closed. No pause
+        // rollback here: the caller that started the VM owns compensation.
+        const recorded = yield* repo.markProviderObservedStatus({
+          id: vm.id,
+          providerVmId,
+          status: "running",
+        });
+        if (!recorded) {
+          return yield* Effect.fail(new VmNotFoundError({ vmId: providerVmId }));
+        }
+        return false;
+      }
+      // If the concurrent wake aborted and reverted to paused, fall through
+      // and wake the machine ourselves instead of failing with a conflict.
+      if (outcome.lastStatus === "paused") {
+        status = "paused";
+      } else {
         // Only a status the provider actually reported is a state conflict;
         // when every probe failed, the failure is the provider's, not the
         // machine's state.
@@ -4440,20 +4555,6 @@ function preflightResumeIfSuspended(
           }),
         );
       }
-      // Persist the observed running state ourselves in case the resuming
-      // caller dies before its own durable write. An already-running row
-      // still matches the update (returns true); false means the row was
-      // destroyed or replaced concurrently, so fail closed. No pause
-      // rollback here: the caller that started the VM owns compensation.
-      const recorded = yield* repo.markProviderObservedStatus({
-        id: vm.id,
-        providerVmId,
-        status: "running",
-      });
-      if (!recorded) {
-        return yield* Effect.fail(new VmNotFoundError({ vmId: providerVmId }));
-      }
-      return false;
     }
     if (status === "running") {
       // A provider-side action can resume a VM entirely outside the control
@@ -4475,8 +4576,9 @@ function preflightResumeIfSuspended(
     if (status !== "paused") return false;
     if (options.allowPausedSnapshot) return false;
 
+    const neverSleep = isTeamNeverSleep({ override: options.entitlementOverride, teamId: vm.ownerTeamId || vm.billingTeamId });
     const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, options.maxActiveVms, options.callerPlanId, options.entitlementOverride);
-    yield* resumeUntilRunning(providers, vm, providerVmId).pipe(
+    yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
       Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
     );
     yield* recordRunningTransition(
@@ -4488,6 +4590,7 @@ function preflightResumeIfSuspended(
     ).pipe(
       Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
     );
+    yield* ensureNeverSleepIdlePauseOff(repo, vm, neverSleep);
     if (reserved) yield* recordResumeUsageEvent(repo, vm, resumeSource);
     return true;
   });
@@ -4562,8 +4665,9 @@ function withResumeOnSuspendedAfterFailure<A>(
           return yield* Effect.fail(originalError);
         }
 
+        const neverSleep = isTeamNeverSleep({ override: entitlementOverride, teamId: vm.ownerTeamId || vm.billingTeamId });
         const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, maxActiveVms, callerPlanId, entitlementOverride);
-        yield* resumeUntilRunning(providers, vm, providerVmId).pipe(
+        yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
           Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
           // An allowance refusal is the answer the caller needs; any other
           // resume failure reports the operation's own error.

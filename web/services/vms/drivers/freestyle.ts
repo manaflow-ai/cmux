@@ -210,6 +210,8 @@ const EXEC_DEFAULT_TIMEOUT_MS = 30_000;
 const SCP_PREPARE_EXEC_TIMEOUT_MS = 20_000;
 /** Cloud machines are durable boxes; only an explicit pause/stop should put one to sleep. */
 export const FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS = -1;
+/** Freestyle sentinel that removes a configured runtime limit (`maxRunSeconds`, `maxRunTotalSeconds`). */
+export const FREESTYLE_NO_LIMIT_SECONDS = -1;
 /** Metadata key tying a Freestyle VM to the one create call that asked for it. */
 export const FREESTYLE_CREATE_ATTEMPT_METADATA_KEY = "cmuxCreateAttempt";
 /** The exec API rejects timeoutMs above 300000 (5 minutes per exec). */
@@ -1249,7 +1251,12 @@ export class FreestyleProvider implements VMProvider {
             automaticRestart: options.runtimeBudgetSeconds === undefined,
             ...(options.runtimeBudgetSeconds !== undefined
               ? { maxRunTotalSeconds: Math.max(0, Math.floor(options.runtimeBudgetSeconds)) }
-              : {}),
+              : options.neverSleep
+                ? {
+                  maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                  maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                }
+                : {}),
             metadata: { cmux: "cloud" },
             ...freestyleCreateCustomer(options.customer),
             firewall: { rules: freestyleFirewallRules({ publicDaemonIngress: !networkId, memberIngressNetworkId: options.network?.memberIngress ? networkId : undefined, networkRules: options.networkRules }) },
@@ -1480,9 +1487,31 @@ export class FreestyleProvider implements VMProvider {
           // Older cmux machines were created while the provider's account
           // default supplied a finite idle timeout. Clear that legacy policy
           // the first time the user wakes one so the box stays available after
-          // this explicit wake. A provider rejection is non-fatal: the VM is
-          // still awake and the next attach can retry the policy update.
-          if (typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
+          // this explicit wake. For never-sleep teams, also clear any runtime
+          // caps and enforce automaticRestart. A provider rejection is
+          // non-fatal: the VM is still awake and the next attach can retry.
+          if (options?.neverSleep) {
+            try {
+              await vm.update({
+                idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+                maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+                automaticRestart: true,
+              });
+              span.setAttribute("cmux.vm.idle_timeout_seconds", FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS);
+              span.setAttribute("cmux.vm.never_sleep", true);
+            } catch (policyError) {
+              recordSpanError(span, policyError);
+              try {
+                await vm.update({
+                  idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+                  automaticRestart: true,
+                });
+              } catch (fallbackError) {
+                recordSpanError(span, fallbackError);
+              }
+            }
+          } else if (typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
             try {
               await vm.update({ idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS });
               span.setAttribute("cmux.vm.idle_timeout_seconds", FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS);

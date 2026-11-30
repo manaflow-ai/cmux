@@ -21,6 +21,7 @@ import {
 } from "./idlePause";
 import { VmProviderGateway } from "./providerGateway";
 import { VmRepository, type CloudVmRow } from "./repository";
+import { isTeamNeverSleep } from "./teamEntitlementOverride";
 import {
   isDeliberatePauseSince,
   pauseIdleVmRow,
@@ -73,10 +74,13 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const limit = input.limit ?? VM_IDLE_PAUSE_BATCH_LIMIT;
     const startedAt = Date.now();
     const rows = yield* candidates({ limit });
+    const neverSleepTeamIds = repo.teamNeverSleepIds
+      ? yield* repo.teamNeverSleepIds().pipe(Effect.catchAll(() => Effect.succeed(new Set<string>() as ReadonlySet<string>)))
+      : (new Set<string>() as ReadonlySet<string>);
     let checked = 0;
     const now = input.now ?? Date.now;
     const results = yield* Effect.forEach(rows, (vm) => Effect.gen(function* () {
-      const decision = yield* checkMachine(vm, now).pipe(
+      const decision = yield* checkMachine(vm, now, neverSleepTeamIds).pipe(
         Effect.catchAll((error) => Effect.sync((): CheckDecision => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
           return { outcome: "error", reason: "check_failed" };
@@ -131,7 +135,16 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
   console.warn("[VM] idle pause run saturated", JSON.stringify({ checked, limit, elapsedMs }));
 }
 
-function checkMachine(vm: CloudVmRow, now: () => number) {
+function isVmTeamNeverSleep(vm: CloudVmRow, neverSleepTeamIds: ReadonlySet<string>): boolean {
+  return (
+    isTeamNeverSleep({ teamId: vm.ownerTeamId }) ||
+    isTeamNeverSleep({ teamId: vm.billingTeamId }) ||
+    neverSleepTeamIds.has(vm.ownerTeamId) ||
+    (vm.billingTeamId !== null && neverSleepTeamIds.has(vm.billingTeamId))
+  );
+}
+
+function checkMachine(vm: CloudVmRow, now: () => number, neverSleepTeamIds: ReadonlySet<string>) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
     if (!providerVmId || vm.status === "destroyed") return { outcome: "off", reason: "machine_unavailable" } as const;
@@ -141,6 +154,7 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
       return { outcome, reason: `recover_claim:${outcome}` };
     }
     if (vm.status !== "running") return { outcome: "off", reason: "not_running" } as const;
+    if (isVmTeamNeverSleep(vm, neverSleepTeamIds)) return { outcome: "off", reason: "team_never_sleep" } as const;
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const decide = (probe: VmIdleProbe | null, at: number) => decideVmIdlePause({

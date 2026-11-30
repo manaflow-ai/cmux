@@ -110,6 +110,8 @@ export type CreateOptions = {
   forked?: boolean;
   /** Provider-enforced lifetime runtime allowance for this allocation. */
   runtimeBudgetSeconds?: number;
+  /** Disable provider-side idle timeout and runtime caps so the machine never auto-sleeps. */
+  neverSleep?: boolean;
   /** Human-facing machine label; providers may ignore this cosmetic field. */
   displayName?: string;
   /** Current prompt name, written into the guest rather than a shell environment. */
@@ -217,6 +219,8 @@ export type ResumeOptions = {
    * Absent: leave the customer alone.
    */
   readonly customer?: ProviderCustomer | null;
+  /** Enforce never-sleep policy (no idle timeout or runtime caps, automatic restart on). */
+  readonly neverSleep?: boolean;
 };
 
 /** Private guest SSH, with the host key read through the authenticated provider API.

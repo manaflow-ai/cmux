@@ -93,6 +93,7 @@ export async function setTeamEntitlementOverride(input: {
           poolVcpus: override.poolVcpus,
           poolMemoryMb: override.poolMemoryMb,
           maxMemoryMb: override.maxMemoryMb,
+          ...(typeof override.neverSleep === "boolean" ? { neverSleep: override.neverSleep } : {}),
         };
       } else {
         delete client[TEAM_ENTITLEMENT_OVERRIDE_METADATA_KEY];
