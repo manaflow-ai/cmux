@@ -18,7 +18,12 @@ into numbers per window and for the whole launch:
                       or the window itself moved or resized
   pixel_frames        frames after the first in which at least PIXEL_SHARE of the cells changed by more than
                       PIXEL_DELTA (a region filling in, a flash, a fade; a caret or a ticking counter stays under it)
-  blank_frames        frames after the first that are flat (a flash to one color)
+  blank_frames        frames after the first that are flat (a flash to one color), or pane-blank
+  pane_blank_frames   frames after the first in which most of what the settled frame draws shows as empty: at least
+                      PANE_BLANK_SHARE of the settled frame's content cells (off its background by more than
+                      CONTENT_DELTA) read as that background (within EMPTY_DELTA). A chat pane gone all white (or all
+                      its ground color) while the sidebar and the tab row still draw: the whole window is not flat, so
+                      blank_frames alone missed it (relaunch-shift frames 857786b9 at d790eb02: 8 white frames, 0 blank)
   layout_passes       window layout passes after the first frame, the process's (every window's) while this one
                       records; the launch total is the largest of them, not their sum
                       (a lower bound: the passes before a window's first frame, and after its recording ends, are not counted)
@@ -71,6 +76,10 @@ import re
 import sys
 
 FLAT = 4  # cells (0..255) within this of each other: one flat color
+CONTENT_DELTA = 24  # a settled cell draws content when it is off the settled background by more than this
+EMPTY_DELTA = 12  # a cell shows the background when within this of it (a white pane's cells: 244 to 255 on 252)
+PANE_BLANK_SHARE = 0.75  # a frame is pane-blank when this share of the settled content cells show the background
+PANE_BLANK_MIN_CELLS = 8  # a settled frame with fewer content cells than this has no pane to go blank
 PIXEL_DELTA = 8  # a cell changed when its luminance moved by more than this (of 255)
 PIXEL_SHARE = 0.03  # a frame changed when at least this share of its cells did (8 of 256)
 ROW_NAME = re.compile(r"^(\S+) ")
@@ -98,6 +107,28 @@ def grid(text):
 
 def flat(cells):
     return cells is not None and max(cells) - min(cells) <= FLAT
+
+
+def background(cells):
+    """The most common cell luminance of a frame (to 8 levels): its ground color."""
+    return collections.Counter(v // 8 for v in cells).most_common(1)[0][0] * 8 + 4
+
+
+def content_cells(settled):
+    """(background, the settled frame's cells that draw content): see pane_blank."""
+    if settled is None:
+        return None, []
+    bg = background(settled)
+    return bg, [k for k, v in enumerate(settled) if abs(v - bg) > CONTENT_DELTA]
+
+
+def pane_blank(cells, bg, content):
+    """Whether most of what the settled frame draws (`content`, its cells off its background `bg`) shows as that
+    background in `cells`: a pane gone blank while the rest of the window draws."""
+    if cells is None or len(content) < PANE_BLANK_MIN_CELLS:
+        return False
+    empty = sum(1 for k in content if abs(cells[k] - bg) <= EMPTY_DELTA)
+    return empty >= PANE_BLANK_SHARE * len(content)
 
 
 def changed_share(a, b, delta=PIXEL_DELTA):
@@ -149,7 +180,8 @@ def window(frames, name="window"):
     times = frames.get("times") or []
     n = len(times)
     out = {"window": name, "frames": n, "ended_by": frames.get("endedBy"), "first_paint_ms": None,
-           "blank_first": None, "geometry_frames": 0, "pixel_frames": 0, "blank_frames": 0, "layout_passes": 0,
+           "blank_first": None, "geometry_frames": 0, "pixel_frames": 0, "blank_frames": 0, "pane_blank_frames": 0,
+           "layout_passes": 0,
            "view_layouts": 0, "last_change_ms": 0, "first_vs_final": None, "window_moves": 0, "events": [], "views": {},
            "blind_frames": 0, "recorder_blind": None}
     if not n:
@@ -161,6 +193,7 @@ def window(frames, name="window"):
     if has_cells:
         out["blank_first"] = flat(cells[0])
         out["first_vs_final"] = round(changed_share(cells[0], cells[-1]), 3)
+    bg, content = content_cells(cells[-1] if has_cells else None)
     views = collections.Counter()
     rects = frames.get("window") or []
     for i in range(1, n):
@@ -182,7 +215,10 @@ def window(frames, name="window"):
         if share >= PIXEL_SHARE:
             out["pixel_frames"] += 1
             kinds.append("pixels")
-        if has_cells and flat(cells[i]) and not flat(cells[i - 1]):
+        pane = has_cells and not (blinds is not None and blinds[i]) and pane_blank(cells[i], bg, content)
+        if pane:
+            out["pane_blank_frames"] += 1
+        if has_cells and flat(cells[i]) and not flat(cells[i - 1]) or pane:
             out["blank_frames"] += 1
             kinds.append("blank")
         out["layout_passes"] += at(frames.get("windowLayouts"), i, 0) or 0
@@ -367,7 +403,7 @@ def summarize(folder, marks=None):
     # A window that closed while recorded (the launch's own window, replaced by the restored ones) still counts:
     # it was on screen.
     total = {"windows": len(windows), "errors": len(windows) - len(ok)}
-    for key in ("geometry_frames", "pixel_frames", "blank_frames", "window_moves", "blind_frames"):
+    for key in ("geometry_frames", "pixel_frames", "blank_frames", "pane_blank_frames", "window_moves", "blind_frames"):
         total[key] = sum(w.get(key) or 0 for w in ok)
     # The layout counters are the process's (LayoutPassGuard), not the window's: each window's recording counts every
     # window's layouts while it records, so the launch's total is the longest recording's, never their sum.
@@ -408,7 +444,7 @@ def summarize(folder, marks=None):
 def table(summary):
     """A Markdown table: one row per window and a total."""
     keys = ["settled_match_ms", "first_frame_is_final", "shift_score", "alpha_changes", "first_paint_ms",
-            "blank_first", "geometry_frames", "pixel_frames", "blank_frames", "blind_frames", "layout_passes",
+            "blank_first", "geometry_frames", "pixel_frames", "blank_frames", "pane_blank_frames", "blind_frames", "layout_passes",
             "last_change_ms", "first_vs_final", "recorder_blind", "ended_by"]
     lines = [headline(summary["total"]), "", "| window | " + " | ".join(keys) + " |", "|" + "---|" * (len(keys) + 1)]
     for w in summary["windows"]:
