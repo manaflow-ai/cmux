@@ -203,7 +203,7 @@ protocol RemoteTmuxSessionSource: AnyObject {
     /// Keeps a full-history load waiting on a seed the consumer queued instead of painting,
     /// while that seed (``RemoteTmuxPaneSeed/deliveryID``) is being handed over.
     func holdPaneSeedDelivery(_ deliveryID: UUID)
-    /// Reports a held seed painted or dropped, which ends its full-history load.
+    /// Reports a full-history seed painted or dropped, which ends its load.
     func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool)
     /// Reports a pane's terminal colors to the remote tmux (kept across reconnects).
     func setPaneColors(_ colors: RemoteTmuxPaneColors, paneId: Int)

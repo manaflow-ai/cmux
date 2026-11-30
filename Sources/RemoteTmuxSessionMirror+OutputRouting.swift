@@ -65,7 +65,8 @@ extension RemoteTmuxSessionMirror {
                 deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
-            routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            settleLoadSeed(seed, painted: painted)
             return
         }
 
@@ -111,7 +112,8 @@ extension RemoteTmuxSessionMirror {
                 deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
             }
             discardPendingPaneSeedDelivery(paneId: paneId)
-            routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            let painted = routeCleanedOutput(paneId: paneId, data: renderedBytes)
+            settleLoadSeed(seed, painted: painted)
             return
         }
         guard renderedBytes.count <= perPanePendingSeedByteCeiling else {
@@ -243,12 +245,21 @@ extension RemoteTmuxSessionMirror {
         return true
     }
 
-    private func routeCleanedOutput(paneId: Int, data: Data) {
-        guard !data.isEmpty else { return }
-
+    /// Writes bytes to the pane's surface. Returns whether a surface took them; a pane no
+    /// window of this mirror shows drops them.
+    @discardableResult
+    private func routeCleanedOutput(paneId: Int, data: Data) -> Bool {
         guard let windowId = windowIdContaining(pane: paneId),
-              let mirror = windowMirrorByWindowId[windowId] else { return }
-        mirror.routeOutput(paneId: paneId, data: data)
+              let mirror = windowMirrorByWindowId[windowId] else { return false }
+        guard !data.isEmpty else { return true }
+        return mirror.routeOutput(paneId: paneId, data: data)
+    }
+
+    /// Tells the connection whether a full-history load's seed, routed at once rather
+    /// than queued, reached the pane's surface.
+    private func settleLoadSeed(_ seed: RemoteTmuxPaneSeed, painted: Bool) {
+        guard let deliveryID = seed.deliveryID else { return }
+        connection.settlePaneSeedDelivery(deliveryID, painted: painted)
     }
 
     /// Delivers an intercepted OSC 777/9 notification through the same bounded
@@ -310,11 +321,11 @@ extension RemoteTmuxSessionMirror {
         if seedKind == .fullHistory {
             deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
         }
-        routeCleanedOutput(paneId: paneId, data: seed)
+        let painted = routeCleanedOutput(paneId: paneId, data: seed)
         for data in liveOutput {
             routeCleanedOutput(paneId: paneId, data: data)
         }
-        if let deliveryID { connection.settlePaneSeedDelivery(deliveryID, painted: true) }
+        if let deliveryID { connection.settlePaneSeedDelivery(deliveryID, painted: painted) }
         startDeferredFullPaneReseedIfReady(paneId: paneId)
     }
 

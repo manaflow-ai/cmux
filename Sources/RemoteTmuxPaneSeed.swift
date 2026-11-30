@@ -20,9 +20,10 @@ struct RemoteTmuxPaneSeed: Equatable {
     let snapshot: Data
     let catchUpOutput: [Data]
     let state: Data
-    /// Set on a full-history load's seed. A consumer that cannot paint the seed at once
-    /// holds this delivery and settles it once the rows reach the surface or are dropped
-    /// (see ``RemoteTmuxSessionSource/holdPaneSeedDelivery(_:)``).
+    /// Set on a full-history load's seed. The consumer settles this delivery when the rows
+    /// reach the surface or are dropped, and holds it first when it has to queue the seed
+    /// (see ``RemoteTmuxSessionSource/holdPaneSeedDelivery(_:)``). A seed nobody settles
+    /// or holds fails its load.
     var deliveryID: UUID? = nil
 
     /// Compatibility projection for observers that have not registered a typed

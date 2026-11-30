@@ -508,8 +508,12 @@ final class RemoteTmuxWindowMirror: RemoteTmuxControlPaneMutationOwner {
     }
 
     /// Routes a tmux `%output` to the surface for `paneId` (no-op if unknown).
-    func routeOutput(paneId: Int, data: Data) {
-        panelsByPaneId[paneId]?.surface.processRemoteOutput(data)
+    /// Returns whether a surface took the bytes.
+    @discardableResult
+    func routeOutput(paneId: Int, data: Data) -> Bool {
+        guard let panel = panelsByPaneId[paneId] else { return false }
+        panel.surface.processRemoteOutput(data)
+        return true
     }
 
     /// (`%window-pane-changed` or the rects fetch) — the strip dot follows

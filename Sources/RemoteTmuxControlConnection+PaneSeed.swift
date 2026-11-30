@@ -110,8 +110,9 @@ extension RemoteTmuxControlConnection {
             return
         }
         // A full-history load succeeds only once its rows reach the surface. A consumer
-        // that has to queue the seed holds it while it is being handed over, and settles
-        // it later; otherwise the seed was written to the surface by the time this returns.
+        // that paints the seed settles it while it is being handed over, and one that has
+        // to queue it holds it and settles it later. A seed nobody settled or held reached
+        // no surface (no mirror listens, or none shows the pane), so the load fails.
         let deliveryID: UUID? = completed.loadsHistory ? seedID : nil
         if let deliveryID {
             fullHistorySeeds.delivering[deliveryID] = .init(
@@ -136,7 +137,7 @@ extension RemoteTmuxControlConnection {
             )
         )
         if let deliveryID, fullHistorySeeds.delivering[deliveryID]?.isHeld == false {
-            settlePaneSeedDelivery(deliveryID, painted: true)
+            settlePaneSeedDelivery(deliveryID, painted: false)
         }
     }
 
