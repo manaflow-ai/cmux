@@ -34,7 +34,7 @@ SWITCHES = {
     "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
     "CI_GATE_SKIP_FLEET": "cmux-gcp-gate-jit-x64",
 }
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
+LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue)-jit-x64)' }}")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
 QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
