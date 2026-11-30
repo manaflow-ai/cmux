@@ -41,6 +41,7 @@ fn layout(sections: Vec<Value>, options: Value) -> Layout {
     .expect("request");
     match respond(&request) {
         Reply::Make(layout) => *layout,
+        other => panic!("not a layout: {other:?}"),
     }
 }
 
