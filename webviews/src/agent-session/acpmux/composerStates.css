@@ -34,6 +34,13 @@
      a part of the page that caps them below (SEND-SLIM) without reading its own value. */
   --agent-motion-send-root: var(--agent-motion-send);
   --agent-motion-send-fade-root: var(--agent-motion-send-fade);
+  /* The fade and move tokens as the root holds them (the host's, after ui.animationSpeed, Reduce
+     Motion and animations off), for the transcript's scroll thumb: the chat's MINIMAL-MOTION below
+     zeroes the chat's own, and under it the thumb went from full to none in one frame as the pointer
+     left its bar and as a scroll up through loading history stopped (Leo's NIGHTLY, 2026-11-20).
+     A thumb's fade moves nothing; it is the reader's own input answered. */
+  --agent-motion-in-root: var(--agent-motion-in);
+  --agent-motion-move-root: var(--agent-motion-move);
   --agent-ease-send: var(--cmux-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   /* SEND-RISE: the clock and curve the thread rises on into a sent prompt's room (followChase.ts
      `sendRiseMs`). Unset unless the send pop is on (below): the readers then fall back to the node's
@@ -1091,7 +1098,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
    look (modelPicker.css). */
 .acpmux-queued-action.acpmux-queued-steer {
   width: auto;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   padding: 0 6px 0 4px;
   font: inherit;
   font-size: var(--text-detail);
@@ -1325,8 +1332,8 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   bottom: 4px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
+  gap: var(--ds-space-fixed-1);
+  padding: 0 var(--ds-space-fixed-1);
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
   /* As tall as its glyph, so on a 36 px tile the chip sits under the poster's middle, which the
