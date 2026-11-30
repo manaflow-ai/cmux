@@ -743,6 +743,27 @@
           "omit": [
             "transaction"
           ]
+        },
+        "set-divider-visible": {
+          "name": "SetDividerVisibleRequest",
+          "doc": [
+            "A split's divider drawn or not (`split-divider-visibility-v1`): a hidden divider draws no line",
+            "and still drags. The daemon keeps it on the split node, so it persists with the layout."
+          ],
+          "allow_unadvertised_capability": "split-divider-visibility-v1",
+          "order": [
+            "split",
+            "visible"
+          ],
+          "omit": [
+            "transaction"
+          ],
+          "fields": {
+            "split": {
+              "type": "SplitID"
+            }
+          },
+          "response": "EmptyResponse"
         }
       }
     },
@@ -1481,7 +1502,7 @@
       }
     },
     "Session": {
-      "$comment": "Hand-written still: browser-host-provider and device-setup (the schema adds a capability the app lacks), client-hello (not in the schema), set-client-info (sends person_name, which the schema lacks; defaults kind), ScopedPageCredentialRequest (a second type for page-credential). Chief inspect and machine-listening-tcp are hand-written for the same capability reason.",
+      "$comment": "Hand-written still: browser-host-provider (the schema adds a capability the app lacks), client-hello (not in the schema), set-client-info (sends person_name, which the schema lacks; defaults kind), ScopedPageCredentialRequest (a second type for page-credential). Chief inspect is hand-written for the same capability reason.",
       "enums": {},
       "requests": {
         "shutdown-daemon": {
@@ -1688,6 +1709,34 @@
             }
           },
           "response": "EmptyResponse"
+        },
+        "device-setup": {
+          "name": "DeviceSetupRequest",
+          "doc": [
+            "`device-setup {device, verb}`: Set Up cmux (`setup`) or Start cmux (`start`) on one of the person's",
+            "own Macs, run by the daemon (cmux-tui `devices`, the same steps as `cmux device setup|start`). Each",
+            "step comes as a `device-setup-step` event first (``stepEvent``); the reply is the run's summary",
+            "`{device, summary, changed}`. A daemon without it answers unknown command: the app hides the buttons."
+          ],
+          "allow_unadvertised_capability": "device-setup-v1",
+          "order": [
+            "device",
+            "verb"
+          ],
+          "omit": [
+            "allow_agents",
+            "dry_run"
+          ],
+          "response": "JSONValue"
+        },
+        "machine-listening-tcp": {
+          "name": "MachineListeningTCPRequest",
+          "doc": [
+            "`machine-listening-tcp` (cmux-tui protocol 12, `machine-listening-tcp-v1`): the host's `ss -H -ltn`",
+            "table, read over the machine's own link."
+          ],
+          "allow_unadvertised_capability": "machine-listening-tcp-v1",
+          "response": "hand-written"
         }
       },
       "objects": {
@@ -2086,7 +2135,7 @@
       }
     },
     "TabMove": {
-      "$comment": "Hand-written still: MoveTabToWorkspaceRequest (the schema gates move-tab-to-workspace by tab-workspace-move-v1, which the app never required); the other move-tab-to-split requests (one binding per command) and move-tab-to-column (a drop target and a dock pin the emitter cannot encode).",
+      "$comment": "Hand-written still: the other move-tab-to-split requests (one binding per command) and move-tab-to-column (a drop target and a dock pin the emitter cannot encode).",
       "requests": {
         "move-tab": {
           "name": "MoveTabRequest",
@@ -2161,6 +2210,31 @@
             },
             "respawn": {
               "type": "SplitRespawn"
+            },
+            "transaction": {
+              "type": "ClientTransactionID"
+            }
+          },
+          "response": "TabMoveResult"
+        },
+        "move-tab-to-workspace": {
+          "name": "MoveTabToWorkspaceRequest",
+          "doc": [
+            "Move into an existing workspace's active pane, or a new workspace when `workspace` is nil",
+            "(`tab-workspace-move-v1`)."
+          ],
+          "allow_unadvertised_capability": "tab-workspace-move-v1",
+          "order": [
+            "surface",
+            "workspace",
+            "transaction"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "workspace": {
+              "type": "WorkspaceHandle"
             },
             "transaction": {
               "type": "ClientTransactionID"
@@ -3618,6 +3692,27 @@
           ],
           "response": "ConversationRunRows"
         },
+        "cloud-conversation-runs": {
+          "name": "CloudConversationRunsRequest",
+          "doc": [
+            "Persisted runs of one hosted Chief; the brain lists newest first."
+          ],
+          "order": [
+            "conversation",
+            "agent",
+            "before_started_at",
+            "limit"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always",
+              "default": "100"
+            }
+          },
+          "response": "ConversationRunsRequest.Response"
+        },
         "cloud-conversation-snapshot": {
           "name": "CloudConversationSnapshotRequest",
           "doc": [
@@ -3700,6 +3795,43 @@
           "allow_unadvertised_capability": "cloud-conversations-v1",
           "response": "EmptyResponse"
         },
+        "cloud-host-replica-clear": {
+          "name": "CloudHostReplicaClearRequest",
+          "doc": [
+            "`cloud-host-replica-clear`: drops the lease. `purge` deletes the cloud copy first; the lease goes",
+            "when the cloud confirms."
+          ],
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "fields": {
+            "purge": {
+              "optional": false,
+              "encode": "always"
+            }
+          },
+          "response": "CloudHostReplicaState"
+        },
+        "cloud-host-replica-set": {
+          "name": "CloudHostReplicaSetRequest",
+          "doc": [
+            "`cloud-host-replica-set`: leases the install token to the publisher. The daemon keeps it in memory",
+            "only and never returns it. A lease for the same user, install and origin is a renewal that keeps the",
+            "open socket. The token-free `description` is in CloudHostReplicaRequests.swift."
+          ],
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "order": [
+            "api_base_url",
+            "install_token",
+            "expires_at",
+            "client_version",
+            "host_name"
+          ],
+          "response": "CloudHostReplicaState"
+        },
+        "cloud-host-replica-status": {
+          "name": "CloudHostReplicaStatusRequest",
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "response": "CloudHostReplicaState"
+        },
         "cloud-inbox-list": {
           "name": "CloudInboxListRequest",
           "doc": [
@@ -3740,6 +3872,16 @@
           "allow_unadvertised_capability": "cloud-conversations-v1",
           "response": "EmptyResponse"
         },
+        "cloud-requests-list": {
+          "name": "CloudMessageRequestsRequest",
+          "doc": [
+            "`cloud-requests-list`: the account's open message requests (the Worker's `home.requests.list`): invites",
+            "from people the user is not connected to, for the verified email the app's lease is for. Answered with",
+            "`CloudConversationOp.acceptRequest` or `.dismissRequest(block:)`."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudMessageRequests"
+        },
         "cloud-selfhost-info": {
           "name": "CloudSelfHostInfoRequest",
           "response": "CloudSelfHostInfo",
@@ -3748,6 +3890,37 @@
             "the lease names says the person is (`GET /v1/selfhost/info`, asked by the",
             "daemon without a token). Refused (`not_selfhost`) under a bearer lease."
           ]
+        },
+        "cloud-session-clear": {
+          "name": "CloudSessionClearRequest",
+          "doc": [
+            "`cloud-session-clear`: ends the lease (sign-out, account switch)."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudSessionState"
+        },
+        "cloud-session-set": {
+          "name": "CloudSessionSetRequest",
+          "doc": [
+            "`cloud-session-set`: leases the signed-in account's access token to the daemon (`auth` absent: a bearer",
+            "token), or names a self-hosted chat server the daemon reaches over Tailscale with no token (`auth:",
+            "\"tailscale\"`, `cloud-selfhost-v1`). The daemon keeps a token in memory only and never returns it.",
+            "`tailscale(apiBaseURL:)` and the token-free `description` are in CloudSessionRequests.swift."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "order": [
+            "api_base_url",
+            "auth",
+            "access_token",
+            "expires_at",
+            "client_version"
+          ],
+          "response": "CloudSessionState"
+        },
+        "cloud-session-status": {
+          "name": "CloudSessionStatusRequest",
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudSessionState"
         }
       }
     },
