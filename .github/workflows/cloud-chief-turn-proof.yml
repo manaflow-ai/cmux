@@ -6,8 +6,12 @@ name: Cloud Chief turn proof (staging)
 # (to a refusing 127.0.0.1, the state OPTCHAT_CHIEF_TURN_CREDENTIALS=1 is for: the script's header), runs
 # measure/chief_driver.py there (one turn, the machine's own cmux-tui and acpmux) without the opt-in (expected:
 # no model reply) and with it (expected: "OK"), and deletes the machine, pass or fail. The summary quotes the replies.
+# No real model: the credential is made up and the endpoint the opted-in turn reaches is the shared model stub
+# (tests/fixtures/model-stub) on the machine, which must log that credential; the control's turn must never reach it.
+# Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on what
+# kinds of tools and folders they expect at this point".
 #
-# Secrets: CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD in cmux-next-vm-image-dev; the Claude token is the journey's.
+# Secrets: CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD in cmux-next-vm-image-dev; no model credential.
 # Runs on a same-repo pull request that changes this file, the script, or optchat-chief's credential code, and by
 # manual dispatch on feat-cmux-next.
 
@@ -18,6 +22,7 @@ on:
     paths:
       - .github/workflows/cloud-chief-turn-proof.yml
       - scripts/cmux-next/cloud-chief-turn-proof.ts
+      - tests/fixtures/model-stub/model_stub.py
       - Native/OptChat/optchat-chief/src/turn_credential.rs
       - Native/OptChat/optchat-chief/tests/turn_model_route.rs
 
@@ -81,8 +86,6 @@ jobs:
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bun scripts/cmux-next/cloud-chief-turn-proof.ts --backend staging --bundle "$RUNNER_TEMP/chief.tgz" --run "${GITHUB_RUN_ID}x${GITHUB_RUN_ATTEMPT}" --out "$RUNNER_TEMP/chief-proof"
       - name: Summary
         if: always()

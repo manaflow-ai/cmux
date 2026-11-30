@@ -1,7 +1,8 @@
 // The Chief turn proof's verdicts: which faults are staging's or the shared credential's (NOT JUDGED, exit 0) and
 // which are the code's (FAIL). The quoted lines are the red runs of 2026-11-25. No network and no secret.
 import { describe, expect, it } from "bun:test"
-import { infraFault, judge, notJudged, type RunResult } from "./cloud-chief-turn-proof.ts"
+import { createHash } from "node:crypto"
+import { claudeWrapper, infraFault, judge, madeUpLogin, notJudged, stubRows, stubVerdict, type RunResult } from "./cloud-chief-turn-proof.ts"
 
 const run = (label: string, replies: string[]): RunResult => ({ label, exit: "exit 0", replies, timeout: null, why: "" })
 
@@ -42,5 +43,43 @@ describe("Chief turn proof: infra faults are not judged", () => {
     expect(judge("proof", run("proof", ["OK"]))).toBe(true)
     expect(judge("control", run("control", []))).toBe(true)
     expect(judge("control", run("control", ["OK"]))).toBe(false)
+  })
+})
+
+describe("Chief turn proof: the model stub", () => {
+  const login = madeUpLogin("ab".repeat(24))
+  const sha = createHash("sha256").update(login).digest("hex")
+  const turn = (cred: string) => ({ method: "POST", step: 0, tools: ["Bash"], cred_sha256: cred })
+
+  it("makes up a setup-token shaped login", () => {
+    expect(login).toMatch(/^sk-ant-oat01-[\x21-\x7e]{19,}$/)
+  })
+
+  it("reads only model requests from the stub log", () => {
+    const log = [JSON.stringify(turn(sha)), "not json", JSON.stringify({ method: "GET", path: "/__stub/info" }), JSON.stringify({ method: "POST", step: 0, side: true })].join("\n")
+    expect(stubRows(log).length).toBe(2)
+  })
+
+  it("passes a proof whose turns carry the login and a control that never reached the stub", () => {
+    expect(stubVerdict([], [turn(sha)], login).error).toBeNull()
+    expect(stubVerdict([{ method: "POST", step: 0, side: true }], [turn(sha)], login).error).toBeNull()
+  })
+
+  it("fails a control turn that reached the stub, a proof with another credential, or none", () => {
+    expect(stubVerdict([turn(sha)], [turn(sha)], login).error).toContain("control")
+    expect(stubVerdict([], [turn("0".repeat(64))], login).error).toContain("did not carry")
+    expect(stubVerdict([], [], login).error).toContain("no chat turn")
+  })
+
+  it("points only an agent with no base URL at the stub", async () => {
+    const dir = (await import("node:fs")).mkdtempSync("/tmp/chief-wrap-")
+    const fs = await import("node:fs")
+    fs.writeFileSync(`${dir}/real`, "#!/bin/sh\necho \"$ANTHROPIC_BASE_URL\"\n", { mode: 0o755 })
+    fs.writeFileSync(`${dir}/claude`, claudeWrapper(`${dir}/real`, 4321, `${dir}/starts.log`), { mode: 0o755 })
+    const run = (env: Record<string, string>) => Bun.spawnSync([`${dir}/claude`], { env: { PATH: "/usr/bin:/bin", ...env } }).stdout.toString().trim()
+    expect(run({})).toBe("http://127.0.0.1:4321")
+    expect(run({ ANTHROPIC_BASE_URL: "https://route.example" })).toBe("https://route.example")
+    expect(fs.readFileSync(`${dir}/starts.log`, "utf8")).toBe("start base_url=stub\nstart base_url=inherited\n")
+    fs.rmSync(dir, { recursive: true })
   })
 })
