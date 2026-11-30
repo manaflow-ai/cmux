@@ -481,9 +481,9 @@
    Transparency. A held button changes only its fill (design/pressed-state.md). */
 /* chat-surface-allow: the default-off glass toolbar groups experiment (#47172), kept as tried until it ships */
 [data-glass-toolbar]{--acpmux-glass-size:calc(var(--grid-pill,24px) + 2px);--acpmux-glass-fill:var(--glass-tint,color-mix(in srgb,var(--agent-text) 6%,transparent));gap:var(--grid-step,8px)}
-[data-glass-toolbar] .acpmux-header-tool{width:auto;min-width:var(--acpmux-glass-size);height:var(--acpmux-glass-size);border-radius:999px}
+[data-glass-toolbar] .acpmux-header-tool{width:auto;min-width:var(--acpmux-glass-size);height:var(--acpmux-glass-size);border-radius:var(--ds-radius-full, 999px)}
 /* The capsule is one glass surface; its buttons are glyphs on it, each with the hover and on fills of the plain row. */
-[data-glass-toolbar] .acpmux-glass-capsule{gap:0;padding:0 var(--grid-half-step);height:var(--acpmux-glass-size);border-radius:999px}
+[data-glass-toolbar] .acpmux-glass-capsule{gap:0;padding:0 var(--grid-half-step);height:var(--acpmux-glass-size);border-radius:var(--ds-radius-full, 999px)}
 [data-glass-toolbar] .acpmux-glass-capsule .acpmux-header-tool{min-width:var(--grid-pill,24px);height:var(--grid-pill,24px);background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 /* Hover and on: the plain row's fills, over the glass (as specific as the rules above, after them). */
 /* chat-surface-allow: the default-off glass toolbar groups experiment (#47172), kept as tried until it ships */
