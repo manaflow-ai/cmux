@@ -24,6 +24,13 @@ Secrets come only from the environment and are never printed: CMUX_GITHUB_TEST_L
 GitHub test user), CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD (the staging account, step 4's read), and
 CLAUDE_CODE_OAUTH_TOKEN (the chat's Claude login, as the chat proof). The TOTP code is masked (`::add-mask::`)
 before it is used. `--dry-run` stops before GitHub's sign-in and needs none of the GitHub secrets.
+
+`--model-stub` takes no Claude login and calls no model (Leo, 2026-11-30: "id rather we just remove all the true calls
+to models cuz we've basically got a handle on what kinds of tools and folders they expect at this point"). Steps 1-4
+run as before; steps 5-6 (chat, pr) are SKIP with the reason (MODEL_STUB_CHAT_SKIP), never a pass: the composer's
+Cloud start makes its own machine, and no automation verb points it at a machine the run made first, so the model
+stub cannot be on the machine before the agent's first turn (installing it after the machine appears races that
+turn, and a lost race asks a real model).
 """
 from __future__ import annotations
 
@@ -63,6 +70,8 @@ parser.add_argument("--api", default="https://cloud-api-staging.cmux.dev")
 parser.add_argument("--frame-interval", type=float, default=1.0)
 parser.add_argument("--close-pr", action="store_true", help="close the PR in GitHub's page after step 6")
 parser.add_argument("--dry-run", action="store_true", help="steps 1-2 only: stop before GitHub's sign-in")
+parser.add_argument("--model-stub", action="store_true",
+                    help="no Claude login and no model call: steps 1-4 run, chat and pr are SKIP with the reason")
 args = parser.parse_args()
 
 OUT = Path(args.out)
@@ -87,6 +96,11 @@ RETRY = {
     "chat": "rerun; the chat's own card says why (no Claude login, no machine); the machine is killed at the end",
     "pr": "rerun; the PR list of the repo shows whether the agent pushed a branch (name in steps.json)",
 }
+
+# Why --model-stub skips steps 5-6 (see the docstring); the summary and steps.json carry it.
+MODEL_STUB_CHAT_SKIP = ("model stub: the composer's Cloud start makes its own machine and no debug.agent_pane verb "
+                        "points it at one made first, so the stub cannot be on the machine before the agent's first "
+                        "turn; needs a pick_machine automation verb (App.tsx onCloudMachinePicked)")
 
 steps: list[dict] = []
 state = {"step": None, "t0": 0.0, "clicks": 0, "typed": 0, "paused": False, "stop": False}
@@ -323,7 +337,7 @@ def finish(result: str) -> None:
     total = round(sum(s["seconds"] for s in steps), 1)
     lines = [f"## GitHub main path ({result})", "", "| # | step | ok | seconds | clicks | fields typed | read back |",
              "|---|---|---|---|---|---|---|"]
-    lines += [f"| {i} | {s['step']} | {'yes' if s['ok'] else 'NO'} | {s['seconds']} | {s['clicks']} | {s.get('typed', 0)} | "
+    lines += [f"| {i} | {s['step']} | {ok_word(s['ok'])} | {s['seconds']} | {s['clicks']} | {s.get('typed', 0)} | "
               f"{s['detail'].replace('|', '/')} |"
               for i, s in enumerate(steps, 1)]
     lines += ["", f"Total {total} s, {sum(s['clicks'] for s in steps)} clicks. Video: "
@@ -335,7 +349,12 @@ def finish(result: str) -> None:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write("\n".join(lines) + "\n")
     say("\n".join(lines))
-    sys.exit(0 if result == "pass" else 1)
+    sys.exit(0 if result == "pass" or result.startswith("pass, ") else 1)
+
+
+def ok_word(ok: bool | None) -> str:
+    """A step's ok column: yes, NO, or SKIP (a step that did not run is never a yes)."""
+    return "SKIP" if ok is None else "yes" if ok else "NO"
 
 
 def api_get(token: str, path: str) -> tuple[int, dict]:
@@ -355,7 +374,7 @@ def main() -> None:
     login = os.environ.get("CMUX_GITHUB_TEST_LOGIN", "")
     password = os.environ.get("CMUX_GITHUB_TEST_PASSWORD", "")
     seed = os.environ.get("CMUX_GITHUB_TEST_TOTP_SEED", "")
-    claude = claude_login_cache.token_from(os.environ)
+    claude = "" if args.model_stub else claude_login_cache.token_from(os.environ)
     if not args.dry_run:
         missing = [n for n, v in (("CMUX_GITHUB_TEST_LOGIN", login), ("CMUX_GITHUB_TEST_PASSWORD", password),
                                   ("CMUX_GITHUB_TEST_TOTP_SEED", seed), ("CMUX_DOGFOOD_STACK_EMAIL",
@@ -367,7 +386,7 @@ def main() -> None:
             totp(seed)
         except (ValueError, binascii.Error):
             fail("CMUX_GITHUB_TEST_TOTP_SEED is not a base32 TOTP seed")
-        if not claude_login_cache.valid(claude):
+        if not args.model_stub and not claude_login_cache.valid(claude):
             fail(f"{claude_login_cache.TOKEN_ENV} is not a `claude setup-token` login (the chat in step 5 needs it)")
 
     # The app's own scratch cmux.json: GitHub's pages open in a cmux browser tab (so the run can drive and record
@@ -506,6 +525,12 @@ def main() -> None:
         fail(f"the staging API did not read the connection active with {REPO} listed within 120 s "
              f"(the tab is at {tab_url(tab)[:120]})")
     done(read)
+
+    if args.model_stub:
+        for name in ("chat", "pr"):
+            steps.append({"step": name, "ok": None, "seconds": 0, "clicks": 0, "detail": f"SKIP: {MODEL_STUB_CHAT_SKIP}"})
+        say(f"::warning::chat and pr skipped: {MODEL_STUB_CHAT_SKIP}")
+        finish("pass, chat and pr SKIP")
 
     begin("chat")
     for method, params in (("action.run", {"action": "palette.newAgentChat", "focus": True}),
