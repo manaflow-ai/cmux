@@ -205,7 +205,7 @@ struct CloudStartSession {
         let gateway = services.cloud.gateway.onlineBeside(within: .seconds(10)) { [setup = services.cloud.setup, agent = request.agent, model = request.model] in await setup.choose(harness: agent, model: model, account: nil) } // No login step: only the first turn needs this Mac's gateway, so it comes up beside the steps; a chat its connection, the organization's key or another gateway of the person's serves waits for none (PersonalGateway.servedElsewhere)
         let (session, made) = try await machine(request, invocation, account: account, byPerson: byPerson, capCard: capCard, askedBy: askedBy)
         steps.done("machine") // the list read and the take, or the create's answer
-        return try await releasing(made: made, name: session.machine.title, id: session.machineID, account: account, delete: { [services] in try await services.cloud.deleteMachine(session.machineID) }) {
+        return try await releasing(made: made, name: session.machine.title, id: session.machineID, account: account, facts: { [services] in await CloudMachineRoute(api: services.cloud.machineAPI, machineID: session.machineID).facts() }, delete: { [services] in try await services.cloud.deleteMachine(session.machineID) }) {
             try await started(on: session, made: made, request, invocation, context, account: account, byPerson: byPerson, revealing: revealing, steps: steps, gateway: gateway)
         }
     }
@@ -406,18 +406,17 @@ struct CloudStartSession {
         }
     }
 
-    /// `body`, the start past its machine. A failure that strands the start (``CloudMoveCLI/StartChatPlan/strands(_:)``) on a
-    /// machine this run made (`made`), in the account that asked, deletes that machine; a delete that fails says how to.
-    func releasing<T>(made: Bool, name: String, id: String, account: [String?], delete: () async throws -> Void, _ body: () async throws -> T) async throws -> T {
+    /// `body`, the start past its machine. A failure that strands the start (``CloudMoveCLI/StartChatPlan/strands(_:)``) on a machine this run made (`made`), in the account that asked,
+    /// reads that machine's `facts` (bounded, ``CloudMachineRoute/facts()``) into the failure's details, then deletes it; a delete that fails says how to (cmuxterm-hq run 46263726369).
+    func releasing<T>(made: Bool, name: String, id: String, account: [String?], facts: () async -> [String: String], delete: () async throws -> Void, _ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
         } catch let ended {
             guard made, CloudMoveCLI.StartChatPlan.strands(ended), account == services.cloud.account else { throw ended }
-            do { try await delete() } catch {
-                let kept = CloudStartSessionStrings.newMachineKept(name, id: id), failure = ended as? ActionFailure
-                throw ActionFailure(message: (failure?.message ?? CloudStrings.errorText(ended)) + " " + kept, isNotFound: failure?.isNotFound ?? false, isQuiet: failure?.isQuiet ?? false)
-            }
-            throw (ended as? ActionFailure).flatMap { f in CloudStartSessionStrings.newMachineDeleted(name, id: id, after: f.message).map { ActionFailure(message: $0, isNotFound: f.isNotFound, isQuiet: f.isQuiet) as Error } } ?? ended
+            let failure = ActionFailure.of(ended, adding: await facts(), text: CloudStrings.errorText) // before the delete, which runs whatever facts() answered
+            do { try await delete() } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
+            guard ended is ActionFailure else { throw ended } // another error keeps its own type
+            throw failure.with(message: CloudStartSessionStrings.newMachineDeleted(name, id: id, after: failure.message) ?? failure.message)
         }
     }
 

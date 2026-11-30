@@ -85,7 +85,6 @@ cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_engine
 cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_tools_list
 cmux-tui/crates/cmux-cookie-sync/include/cmux_cookie_sync.h	cmux_cookie_sync_abi_version
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_abi_version
-cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_call
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_bucket_count
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_free
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_new
@@ -200,6 +199,9 @@ cmux-tui/crates/cmux-rd-core/include/cmux_screen_kit.h	cmux_screen_clamp_to_fram
 cmux-tui/crates/cmux-rd-core/include/cmux_screen_kit.h	cmux_screen_cursor_cache_current
 cmux-tui/crates/cmux-rd-core/include/cmux_screen_kit.h	cmux_screen_normalized
 cmux-tui/crates/cmux-rd-core/include/cmux_screen_kit.h	cmux_screen_trackpad_set_timings
+cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_clipboard_offer_item
+cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_clipboard_on_control_item
+cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_clipboard_set_media
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_receiver_note_frame_decode
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_session_clock
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_session_note_frame_decode
