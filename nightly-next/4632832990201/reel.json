@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "build": "4632832990201",
+  "notes": "notes/4632832990201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 68691,
+      "title": "measure: cloud chat switch proof (picker kept, no blank, clone failure named) for ask-17e4ae3662",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68882,
+      "title": "ci(degenerate-lab): a refused read skips a lab a push already started (perf-jit red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68586,
+      "title": "cmux-next: a @Test(arguments:) that reads a main-actor static is refused before merge, not at the base's test compile",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68035,
+      "title": "Keep follow through a nudge that lands with a streamed chunk",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68035/hv-4b29f696415f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68742,
+      "title": "ci(next): compile the CEF shim on the pull request that changes it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68917,
+      "title": "measure: key-to-paint for Claude Code in a terminal vs the cmux composer, one harness",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68894,
+      "title": "gallery-advisory: post cmux/visual-baseline with the cmux-bot App's own budget as a spare",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68235,
+      "title": "webviews: park the New Tab's chat dock out of the page's flow",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68235/hv-c3bf4bfa09e0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 67805,
+      "title": "Mac app handshake: ask Rust's handshake_verdict, not protocol == 12",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68864,
+      "title": "nightly-next: a classic NIGHTLY published mid-build no longer refuses this run's own build",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 46288,
+      "title": "GitHub page: the CI dashboard draws only the visible jobs, and redraws only the jobs that changed",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/46288/hv-ab8c9e469d3f-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 66980,
+      "title": "acpmux tests: fix the base-red backlog the time cap hid (4 product regressions + stale tests)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68786,
+      "title": "cmux-tui tree request: a commit with no run of its own takes a same-key neighbour's run",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68613,
+      "title": "tests: fast-gates and fleet-waits tests follow their workflows",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68395,
+      "title": "fast gates: compile the iPhone Rust workspace on the merge the gates judge",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68642,
+      "title": "cmux-tui-core: core's last control_clients() and test server reads go through ClientsPort and ServerHooks; the daemon installs the hooks (RFD 0174 step 5b)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
