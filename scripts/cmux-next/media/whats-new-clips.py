@@ -157,6 +157,19 @@ NIGHTLY_TIP_LAG = 6 * 3600
 # on every tour of 11-29. Move both when that pin moves (a test holds them together).
 BEFORE_BUILD_FLOOR = "12b1f9c79ea9017e8f8543399bfaf172f7e65aa2"
 BEFORE_BUILD_FLOOR_XCODE = "27.2"
+
+
+def build_floor(xcode: str | None) -> str:
+    """The before floor for the tour's Xcode (XCODE: a version or an Xcode_<version>.app path, from
+    cmux_next_media_runner.py's tour_xcode_app()): BEFORE_BUILD_FLOOR when it is BEFORE_BUILD_FLOOR_XCODE or
+    newer, or unknown; none for an older Xcode, which builds those trees. Runs 46407060369 and 46409970234
+    (2026-11-30) had 27.2 pinned with no 27.2 gui runner, so the tour takes 26.6, and a before older than the
+    floor builds there instead of being dropped."""
+    match = re.search(r"([0-9]+(?:\.[0-9]+)*)(?:\.app)?/?$", (xcode or "").strip())
+    if not match:
+        return BEFORE_BUILD_FLOOR
+    key = lambda version: tuple(int(part) for part in version.split("."))
+    return BEFORE_BUILD_FLOOR if key(match.group(1)) >= key(BEFORE_BUILD_FLOOR_XCODE) else ""
 AUTO_ROLES = ("after", "before")
 # Spec step keys only `cmux-ci capture` reads: `clip` marks the clip's steps, `record` where its video starts.
 CAPTURE_ONLY_STEP_KEYS = {"clip", "record"}
@@ -846,7 +859,8 @@ def shipped_tips(until: int) -> list[str]:
 
 def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=published,
          root: Path = ROOT, days: int = CLIP_REANNOUNCE_DAYS, extra_befores: int = PLAN_EXTRA_BEFORES,
-         app: str | None = None, marker=None, tips=None, before_only: int = PLAN_BEFORE_ONLY) -> list[dict]:
+         app: str | None = None, marker=None, tips=None, before_only: int = PLAN_BEFORE_ONLY,
+         xcode: str | None = None) -> list[dict]:
     """With APP, only the specs that record that app (the media workflow plans "mac", the iPhone clips
     workflow "iphone"; each has its own LIMIT). The highlights the tour records (highlight_rows): New or Improved, a valid spec, no `clip:` line, and
     a role whose clip is not on pr-media yet; an Improved one with a `clip:` line records its before alone (the
@@ -934,7 +948,7 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
             counted += 1
     if waiting:
         print(f"::notice title=What's New clip::{waiting} more wait for the next nightly")
-    shared_before(earlier, root, tips)
+    shared_before(earlier, root, tips, floor=build_floor(xcode))
     return [row for row in rows if row["roles"]]
 
 
@@ -1340,6 +1354,7 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--tours", type=Path, required=True)
     n.add_argument("--limit", type=int, default=PLAN_LIMIT)
     n.add_argument("--app", choices=APPS, help="only the specs that record this app")
+    n.add_argument("--xcode", help="the tour's Xcode (version or app path); below BEFORE_BUILD_FLOOR_XCODE, no floor")
     w = sub.add_parser("write-tours")
     w.add_argument("--plan", type=Path, required=True)
     w.add_argument("--tours", type=Path, required=True)
@@ -1384,7 +1399,7 @@ def main(argv: list[str] | None = None) -> int:
             if files is None:
                 files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
-                        marker=listed(files, failure_marker), tips=shipped_tips)
+                        marker=listed(files, failure_marker), tips=shipped_tips, xcode=a.xcode)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")
             print(len(rows))
             return 0
