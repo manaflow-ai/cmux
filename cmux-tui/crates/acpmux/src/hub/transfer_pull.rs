@@ -104,6 +104,20 @@ pub(super) fn refused(why: &str) -> RpcError {
         .with_data(json!({"refused": true, "detail": why}))
 }
 
+/// The hub listed no `daemon` for the whole of [`crate::mesh_retry::UNLISTED_RIDE`], and holds
+/// nothing of its `op`: refused, so the client gives the chat back at once.
+pub(super) fn unlisted_refusal(daemon: &str, op: &str, e: &crate::mesh::HubError) -> RpcError {
+    pull_error(
+        "hub",
+        format!(
+            "the hub has not listed {daemon} for {}s, so it never took the {op}: {}",
+            crate::mesh_retry::UNLISTED_RIDE.as_secs(),
+            e.message
+        ),
+    )
+    .with_data(json!({"refused": true, "code": e.code, "reason": "transfer.hub_unlisted"}))
+}
+
 /// No answer from `daemon` to its `op`: the move stays frozen, its watch ends it.
 pub(super) fn unanswered(daemon: &str, op: &str) -> RpcError {
     pull_error("unanswered", format!("{daemon} did not answer the {op} in time"))
@@ -747,9 +761,17 @@ impl Hub {
         // idempotency key, so a send the hub took before a lost answer is one message.
         let started = tokio::time::Instant::now();
         let deadline = started + wait;
-        let mut receipt = crate::mesh_retry::ride_out(true, deadline, || mesh.send(&message))
-            .await
-            .map_err(hub_error)?;
+        // So is a hub that briefly lists no `daemon` (a late heartbeat): it was resolved before
+        // this. Still unlisted past that, and provably never queued, the control is refused here,
+        // so the caller ends the move now instead of leaving the chat frozen for its lease.
+        let mut receipt =
+            match crate::mesh_retry::ride_out_listing(deadline, || mesh.send(&message)).await {
+                Ok(receipt) => receipt,
+                Err(u) if u.nothing_held && crate::mesh_retry::unlisted(&u.error) => {
+                    return Err(unlisted_refusal(daemon, op, &u.error));
+                }
+                Err(u) => return Err(hub_error(u.error)),
+            };
         loop {
             match receipt.state.as_str() {
                 "delivered" => return Ok(Ok(receipt.result)),
@@ -1058,6 +1080,7 @@ pub(crate) const HUB_UNAVAILABLE: &str = "the team hub is unavailable";
 /// The waits between `resolve`'s looks at the list while the hub fails: 3 looks over 2 s.
 #[cfg(feature = "hub-carrier")]
 const HUB_RETRY_WAITS: [std::time::Duration; 2] =
+    // timeout: pauses between list reads while the hub fails, not a deadline; after them `resolve` answers the hub is unavailable.
     [std::time::Duration::from_millis(500), std::time::Duration::from_millis(1500)];
 
 /// `v[k]` without the indexing lint: Null when absent.
