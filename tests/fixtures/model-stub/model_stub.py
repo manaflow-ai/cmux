@@ -20,6 +20,10 @@ the same answer. Past the last step the last step repeats. A step is one of:
   {"error": {"status": 429, "type": "rate_limit_error", "message": "...", "retry_after": 2}}
                                      an HTTP error in the protocol's own error shape (Anthropic {"type": "error",
                                      "error": {...}}, OpenAI {"error": {"type", "code", "message"}}), with Retry-After.
+  {"read": "PATH"}                   one file read, as the client reads a file: Claude Code's Read tool
+                                     ({"file_path": PATH}), or for Codex a shell `cat PATH`, so a check can prove a
+                                     folder reached the agent (put the folder's secret word in a file, reply with
+                                     {{result.N}}).
 Any step may also carry "delay_ms": N, a pause before the answer, so a test can hold a turn open (steer, transfer or
 revoke access while it runs).
 Any step may also carry "pause": S (0 to 10 seconds): the stub waits that long before it answers with the step, so a
@@ -46,12 +50,20 @@ that turn's steps, from the latest matching message: its step is the number of t
 {{result.N}} and {{prompt}} read only that turn (its results from 0, its matching message). A turn of 100 numbered
 tool calls (the Cloud chaos leg's counting turn) can so run in a session whose earlier turns already called tools.
 
+A script (or --expect-auth JSON) may carry "auth": the credential each sign-in route should present, so a check
+proves the login reached the agent without a real model call: {"kind": "bearer" | "x-api-key", "sha256": HEX,
+"prefix": "sk-ant-oat", "route": "/v1/messages", "headers": {NAME: REGEX}}, every key optional. A model request
+(POST /v1/messages, /v1/messages/count_tokens, /v1/responses) that misses any of them gets a 401
+authentication_error naming what was missing and is logged with "auth_mismatch"; one that meets them all is logged
+with "auth_ok": true. GET /__stub/auth returns the expectation and the counts of each.
+
 Every request is one JSON line in --log: the protocol, path, model, whether it streamed, the step it got, the tool
-names offered and the SHA-256 of the credential it carried (Authorization bearer or x-api-key, never the value), so
+names offered, the credential's kind ("bearer", "x-api-key" or "") and the SHA-256 of the credential it carried (Authorization bearer or x-api-key, never the value), so
 a test can prove a forwarded login reached the harness without the test ever holding a real one. GET /__stub/info
 returns the version and the nonce; GET /__stub/log returns the log rows.
 
   python3 model_stub.py [--host 127.0.0.1] [--port 0] [--script FILE] [--nonce N] [--log FILE] [--ready-file FILE]
+                        [--expect-auth JSON]
 
 It prints one line, {"port": P, "url": "http://HOST:P", "version": V}, once it listens (and writes it to
 --ready-file). Scripts the tests share are in this directory (*.json).
@@ -63,6 +75,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import threading
 import time
@@ -71,7 +84,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 5  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults
+STUB_VERSION = 6  # 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: "auth" expectations, "read" steps, cred_kind
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
@@ -98,6 +111,62 @@ def check_error(error: Any, where: str) -> None:
         raise ValueError(f"{where}: an error's type and message are strings")
     if "retry_after" in error and not isinstance(error["retry_after"], (int, float)):
         raise ValueError(f"{where}: retry_after is a number of seconds")
+
+
+AUTH_KEYS = {"kind", "sha256", "prefix", "route", "headers"}
+
+
+def check_auth(auth: Any, where: str) -> dict[str, Any]:
+    """An "auth" expectation: the credential kind, its SHA-256 or prefix, the path prefix and header regexes."""
+    if not isinstance(auth, dict) or not auth.keys() <= AUTH_KEYS:
+        raise ValueError(f"{where}: auth is an object with keys from {sorted(AUTH_KEYS)}")
+    if auth.get("kind") not in (None, "bearer", "x-api-key"):
+        raise ValueError(f"{where}: auth kind is bearer or x-api-key")
+    sha = auth.get("sha256")
+    if sha is not None and not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+        raise ValueError(f"{where}: auth sha256 is 64 lowercase hex digits")
+    for k in ("prefix", "route"):
+        if not isinstance(auth.get(k, ""), str):
+            raise ValueError(f"{where}: auth {k} is a string")
+    headers = auth.get("headers", {})
+    if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
+        raise ValueError(f"{where}: auth headers is {{NAME: REGEX}}")
+    for k, v in headers.items():
+        try:
+            re.compile(v)
+        except re.error as e:
+            raise ValueError(f"{where}: auth header {k}: bad regex {v!r}: {e}") from None
+    return auth
+
+
+def credential(headers: Any) -> tuple[str, str]:
+    """(kind, value): a bearer Authorization, else an x-api-key, else ("", "")."""
+    auth = headers.get("authorization") or ""
+    if auth.lower().startswith("bearer ") and auth[7:].strip():
+        return "bearer", auth[7:].strip()
+    if headers.get("x-api-key"):
+        return "x-api-key", headers.get("x-api-key")
+    return ("bearer", auth) if auth else ("", "")
+
+
+def auth_misses(auth: dict[str, Any] | None, path: str, headers: Any) -> list[str]:
+    """What a model request lacks of the expected sign-in: [] when it meets every part (or nothing is expected)."""
+    if not auth:
+        return []
+    kind, value = credential(headers)
+    misses = []
+    if auth.get("route") and not path.startswith(auth["route"]):
+        misses.append(f"route {path} is not under {auth['route']}")
+    if auth.get("kind") and kind != auth["kind"]:
+        misses.append(f"credential is {kind or 'absent'}, not {auth['kind']}")
+    if auth.get("prefix") and not value.startswith(auth["prefix"]):
+        misses.append(f"credential does not start with {auth['prefix']}")
+    if auth.get("sha256") and hashlib.sha256(value.encode()).hexdigest() != auth["sha256"]:
+        misses.append("credential sha256 differs")
+    for name, pattern in (auth.get("headers") or {}).items():
+        if not re.search(pattern, headers.get(name) or ""):
+            misses.append(f"header {name} does not match {pattern}")
+    return misses
 
 
 def check_delay(value: Any, where: str) -> None:
@@ -133,6 +202,8 @@ def load_script_value(script: Any, path: str = "script") -> dict[str, Any]:
     if not isinstance(script, dict) or script.get("version") != 1 or not isinstance(script.get("steps"), list) or not script["steps"]:
         raise ValueError(f"{path}: a script is {{\"version\": 1, \"steps\": [...]}} with at least one step")
     check_steps(path, script["steps"])
+    if "auth" in script:
+        check_auth(script["auth"], path)
     turns = script.get("turns", [])
     if not isinstance(turns, list):
         raise ValueError(f"{path}: turns is a list of {{\"match\": REGEX, \"steps\": [...]}}")
@@ -149,16 +220,17 @@ def load_script_value(script: Any, path: str = "script") -> dict[str, Any]:
 
 def check_steps(path: str, steps: list[Any]) -> None:
     for i, step in enumerate(steps):
-        if not isinstance(step, dict) or len({"text", "shell", "tool", "error"} & step.keys()) != 1:
-            raise ValueError(f"{path}: step {i} must have exactly one of text, shell, tool or error")
+        if not isinstance(step, dict) or len({"text", "shell", "tool", "error", "read"} & step.keys()) != 1:
+            raise ValueError(f"{path}: step {i} must have exactly one of text, shell, tool, read or error")
         if "error" in step:
             check_error(step["error"], f"{path}: step {i}")
         if "delay_ms" in step:
             check_delay(step["delay_ms"], f"{path}: step {i}")
         if "tool" in step and not (isinstance(step["tool"], dict) and isinstance(step["tool"].get("name"), str)):
             raise ValueError(f"{path}: step {i}: a tool step is {{\"tool\": {{\"name\": ..., \"input\": {{...}}}}}}")
-        if ("text" in step and not isinstance(step["text"], str)) or ("shell" in step and not isinstance(step["shell"], str)):
-            raise ValueError(f"{path}: step {i}: text and shell are strings")
+        if ("text" in step and not isinstance(step["text"], str)) or ("shell" in step and not isinstance(step["shell"], str)) or \
+                ("read" in step and not isinstance(step["read"], str)):
+            raise ValueError(f"{path}: step {i}: text, shell and read are strings")
         pause = step.get("pause", 0)
         if isinstance(pause, bool) or not isinstance(pause, (int, float)) or not 0 <= pause <= 10:
             raise ValueError(f"{path}: step {i}: pause is a number of seconds from 0 to 10")
@@ -265,9 +337,7 @@ def tool_names(body: dict[str, Any]) -> list[str]:
 
 
 def credential_sha256(headers: Any) -> str:
-    auth = headers.get("authorization") or ""
-    cred = auth[7:] if auth.lower().startswith("bearer ") else auth
-    cred = cred or headers.get("x-api-key") or ""
+    cred = credential(headers)[1]
     return hashlib.sha256(cred.encode()).hexdigest() if cred else ""
 
 
@@ -275,6 +345,8 @@ def anthropic_tool_call(step: dict[str, Any], offered: list[str], nonce: str, re
     if "tool" in step:
         t = step["tool"]
         return {"name": t["name"], "input": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
+    if "read" in step:
+        return {"name": "Read", "input": {"file_path": render(step["read"], nonce, results)}}
     return {"name": "Bash", "input": {"command": render(step["shell"], nonce, results), "description": "model stub step"}}
 
 
@@ -284,7 +356,10 @@ def openai_tool_call(step: dict[str, Any], offered: list[str], nonce: str, resul
         t = step["tool"]
         args = render_value(t.get("arguments", t.get("input", {})), nonce, results)
         return {"kind": "function_call", "name": t["name"], "arguments": json.dumps(args)}
-    cmd = render(step["shell"], nonce, results)
+    if "read" in step:
+        cmd = "cat " + shlex.quote(render(step["read"], nonce, results))
+    else:
+        cmd = render(step["shell"], nonce, results)
     if "exec_command" in offered:
         return {"kind": "function_call", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}
     if "shell_command" in offered:
@@ -297,8 +372,10 @@ def openai_tool_call(step: dict[str, Any], offered: list[str], nonce: str, resul
 
 
 class Stub:
-    def __init__(self, script: dict[str, Any], nonce: str, log_path: str | None):
+    def __init__(self, script: dict[str, Any], nonce: str, log_path: str | None, auth: dict[str, Any] | None = None):
         self.script, self.nonce, self.log_path = script, nonce, log_path
+        self.auth = auth if auth is not None else script.get("auth")
+        self.auth_counts = {"ok": 0, "mismatch": 0}
         self.rows: list[dict[str, Any]] = []
         self.faults: list[dict[str, Any]] = []
         self.lock = threading.Lock()
@@ -405,7 +482,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             if path == "/__stub/faults":
                 with stub.lock:
                     return self._json(200, {"faults": [dict(f) for f in stub.faults]})
-            stub.log({"protocol": "-", "method": "GET", "path": path, "cred_sha256": credential_sha256(self.headers)})
+            if path == "/__stub/auth":
+                with stub.lock:
+                    return self._json(200, {"expect": stub.auth, **stub.auth_counts})
+            stub.log({"protocol": "-", "method": "GET", "path": path, "cred_kind": credential(self.headers)[0], "cred_sha256": credential_sha256(self.headers)})
             if path.endswith("/models"):
                 model = {"id": "stub-model", "object": "model", "type": "model", "display_name": "Model stub", "created": 0, "owned_by": "stub"}
                 # "data" is the Anthropic and OpenAI list; "models" is Codex's (empty: it keeps its fallback model metadata).
@@ -442,8 +522,18 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                     pending = len(stub.faults)
                 return self._json(200, {"pending": pending})
             row = {"method": "POST", "path": path, "model": body.get("model"), "stream": bool(body.get("stream")),
-                   "cred_sha256": credential_sha256(self.headers), "tools": tool_names(body),
+                   "cred_kind": credential(self.headers)[0], "cred_sha256": credential_sha256(self.headers), "tools": tool_names(body),
                    **({"unread_body": len(raw), "encoding": self.headers.get("content-encoding") or ""} if unread else {})}
+            if stub.auth and (path.endswith("/messages") or path.endswith("/messages/count_tokens") or path.endswith("/responses")):
+                misses = auth_misses(stub.auth, path, self.headers)
+                with stub.lock:
+                    stub.auth_counts["mismatch" if misses else "ok"] += 1
+                if misses:
+                    stub.log({"protocol": "anthropic" if "/messages" in path else "openai", **row, "auth_mismatch": misses})
+                    return self._error(path if not path.endswith("/count_tokens") else "/v1/messages", {
+                        "status": 401, "type": "authentication_error",
+                        "message": "model stub: the sign-in did not reach the agent as expected: " + "; ".join(misses)})
+                row["auth_ok"] = True
             if path.endswith("/messages/count_tokens"):
                 stub.log({"protocol": "anthropic", **row})
                 return self._json(200, {"input_tokens": 10})
@@ -568,9 +658,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int = 0, log_path: str | None = None) -> tuple[ThreadingHTTPServer, Stub]:
+def serve(script: dict[str, Any], nonce: str, host: str = "127.0.0.1", port: int = 0, log_path: str | None = None,
+          auth: dict[str, Any] | None = None) -> tuple[ThreadingHTTPServer, Stub]:
     """Start the stub on a thread (for tests in Python); returns the server (server_address has the port) and the stub."""
-    stub = Stub(script, nonce, log_path)
+    stub = Stub(script, nonce, log_path, check_auth(auth, "auth") if auth is not None else None)
     server = ThreadingHTTPServer((host, port), make_handler(stub))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -585,9 +676,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--nonce", default="")
     p.add_argument("--log")
     p.add_argument("--ready-file")
+    p.add_argument("--expect-auth", help="JSON auth expectation (overrides the script's \"auth\")")
     a = p.parse_args(argv)
     nonce = a.nonce or uuid.uuid4().hex[:12]
-    stub = Stub(load_script(a.script), nonce, a.log)
+    auth = check_auth(json.loads(a.expect_auth), "--expect-auth") if a.expect_auth else None
+    stub = Stub(load_script(a.script), nonce, a.log, auth)
     server = ThreadingHTTPServer((a.host, a.port), make_handler(stub))
     server.daemon_threads = True
     ready = json.dumps({"port": server.server_address[1], "url": f"http://{a.host}:{server.server_address[1]}", "version": STUB_VERSION, "nonce": nonce})
