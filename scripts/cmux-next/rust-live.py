@@ -617,7 +617,12 @@ class Builder:
     def build(self, daemons: list[str]) -> tuple[bool, str]:
         cargo = shlex.join(cargo_args(daemons, self.target))
         if self.host:
-            script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
+            # The host's tree is synced files with no .git: cmux-build-identity's build script panics
+            # without the commit, so it is sent (a build-host swap failed on it, 2026-11-30).
+            commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.tree, capture_output=True,
+                                    text=True).stdout.strip()
+            stamp = f"export CMUX_TUI_BUILD_COMMIT={shlex.quote(commit + '-live')}; " if commit else ""
+            script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; {stamp}"
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
