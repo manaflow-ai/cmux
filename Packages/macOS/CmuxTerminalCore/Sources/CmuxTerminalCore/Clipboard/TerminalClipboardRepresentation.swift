@@ -20,3 +20,12 @@ public struct TerminalClipboardRepresentation: Equatable, Sendable {
         self.string = string
     }
 }
+
+extension Collection where Element == TerminalClipboardRepresentation {
+    /// The number of characters a plain-text paste of this write inserts:
+    /// the `text/plain` payload's, or the first payload's when none is plain.
+    public var copiedCharacterCount: Int {
+        let pasted = first(where: { terminalClipboardMIMETypeIsPlain($0.mimeType) }) ?? first
+        return pasted?.string.count ?? 0
+    }
+}
