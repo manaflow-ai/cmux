@@ -69,6 +69,7 @@ pub(crate) use chats::{
     close_chat_shares, close_listed_chat_shares, close_unlisted_chat_shares,
     detach_transferred_chat_shares, open_chat_shares,
 };
+use chats::changed_chats;
 #[path = "agent_session_share_open.rs"]
 mod open;
 #[path = "agent_session_share_room.rs"]
@@ -1742,21 +1743,6 @@ impl LinkShares {
         room::expired(self);
         self.settle(mux);
     }
-}
-
-/// The chats whose shares read differently in `now` than in `start` (`-list`'s view at `at`: a
-/// share made, ended or dropped, an invite, an uninvite, a join, a kick; a room's own bookkeeping
-/// is not shown, so it changes nothing), each once.
-fn changed_chats(start: &[LinkShare], now: &[LinkShare], at: u64) -> BTreeSet<String> {
-    if start == now {
-        return BTreeSet::new();
-    }
-    let same = |a: &LinkShare, others: &[LinkShare]| {
-        others.iter().any(|b| b.share_id == a.share_id && b.shown(at) == a.shown(at))
-    };
-    let made_or_changed = now.iter().filter(|share| !same(share, start));
-    let dropped = start.iter().filter(|was| !now.iter().any(|s| s.share_id == was.share_id));
-    made_or_changed.chain(dropped).map(|share| share.session.clone()).collect()
 }
 
 /// The kind of a queued room operation (`kick`, `delete`).

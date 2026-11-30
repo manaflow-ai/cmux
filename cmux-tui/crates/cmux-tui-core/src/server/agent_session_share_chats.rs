@@ -1,8 +1,8 @@
 //! A chat's lifecycle reaching its link shares: closed, listed or moved away.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::ShareState;
+use super::{LinkShare, ShareState};
 use crate::mux::Mux;
 
 /// The agent chat `session` was closed or removed: its link shares close (design 4.2, "Closing
@@ -73,4 +73,19 @@ pub(crate) fn close_unlisted_chat_shares(
             && !mux.agent_transfers.moving_session(&s.session)
     });
     shares.settle(mux);
+}
+
+/// The chats whose shares read differently in `now` than in `start` (`-list`'s view at `at`: a
+/// share made, ended or dropped, an invite, an uninvite, a join, a kick; a room's own bookkeeping
+/// is not shown, so it changes nothing), each once.
+pub(super) fn changed_chats(start: &[LinkShare], now: &[LinkShare], at: u64) -> BTreeSet<String> {
+    if start == now {
+        return BTreeSet::new();
+    }
+    let same = |a: &LinkShare, others: &[LinkShare]| {
+        others.iter().any(|b| b.share_id == a.share_id && b.shown(at) == a.shown(at))
+    };
+    let made_or_changed = now.iter().filter(|share| !same(share, start));
+    let dropped = start.iter().filter(|was| !now.iter().any(|s| s.share_id == was.share_id));
+    made_or_changed.chain(dropped).map(|share| share.session.clone()).collect()
 }
