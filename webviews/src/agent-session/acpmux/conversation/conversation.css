@@ -2041,12 +2041,6 @@ img.cv-user__image {
 .cv-iconbtn.cv-codeblock__action[aria-pressed="true"] {
   color: var(--cv-text);
 }
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): Copy's glyph read 1.7:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-iconbtn.cv-codeblock__action {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
 .cv-codeblock__body {
   display: block;
   margin: 0 1px 13px 13px;
@@ -5776,6 +5770,11 @@ button.cv-video-frames__frame:focus-visible {
   padding-inline: var(--ds-space-1);
   border-radius: 6px;
   white-space: nowrap;
+  /* One line, never two: its box is the one line model.ts places (`lineRow()`), so a line with actions
+     (DisclosureRow.tsx `fit`, a `.cv-fit-row` that wraps, cardFit.css) never puts its words on a second
+     line under a long sender, out of the box and over the next row (Leo, 2026-11-29: "ok so failed
+     tasks make overlays we need to help this"). The sender gives way instead, cut by its ellipsis. */
+  flex-wrap: nowrap;
   user-select: none;
 }
 /* No plate under the line on hover, as a sent message's and a tool's line have none (cmux#28113
@@ -5859,6 +5858,15 @@ button.cv-video-frames__frame:focus-visible {
   max-width: 100%;
   height: var(--cv-message-line);
   gap: var(--cv-row-icon-gap);
+}
+/* Beside the line's toggle, the sender shrinks at 1. The toggle's basis is 0 and its floor is 8em
+   (DisclosureRow.css), so once that floor holds it, the sender is all that is left to shrink. Flex
+   gives the shrinking items only their factors' sum of the overflow when that sum is under 1, so at
+   0.0001 the sender kept its whole name and ran the title off the line's end (Leo, 2026-11-29: "ok
+   so failed tasks make overlays we need to help this"). The toggle has no basis to shrink, so this
+   cuts the name only when the line is full. */
+.cv-received > .cv-disclosure__line > .cv-received__sender {
+  flex-shrink: 1;
 }
 .cv-received__mark {
   display: inline-flex;
@@ -9424,12 +9432,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   min-width: 0;
   height: 100%;
   cursor: default;
-}
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): "Working for" read 4.39:1. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-worked__toggle {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 /* The label and its chevron, hugging (#55615), and an unseen copy of them at the widest time in the
    same cell: the cell is as wide as the wider, so the slack while the seconds tick sits after the

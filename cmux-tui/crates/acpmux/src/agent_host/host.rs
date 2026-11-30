@@ -1406,10 +1406,13 @@ impl State {
             tr.inbound(&raw).await
         })
         .await;
-        self.push(Entry::Tap {
-            dir: TapDir::In,
-            msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
-        });
+        // A hook run's report is counted (claude_stdio/hook_bytes.rs), not logged.
+        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+            self.push(Entry::Tap {
+                dir: TapDir::In,
+                msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
+            });
+        }
         let translated = match translated {
             Ok(translated) => translated,
             Err(why) => {
