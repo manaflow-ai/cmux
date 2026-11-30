@@ -34,6 +34,8 @@ on:
       - Packages/iOS/**
       - scripts/ci/cmux-next-ios-sim.sh
       - .github/workflows/ios-sim-screenshot-loop.yml
+      # Prose (package READMEs, the App Review notes) no build or screenshot reads (tests/test_ci_docs_only_prs.py).
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -47,7 +49,7 @@ concurrency:
 jobs:
   # The first push of each 30-minute window runs the loop; the window's other pushes skip it, no runner taken.
   coalesce:
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' && github.repository_owner == 'manaflow-ai' }}
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
     permissions:
       actions: read

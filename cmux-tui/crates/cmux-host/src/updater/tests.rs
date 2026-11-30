@@ -790,7 +790,7 @@ fn a_pause_the_watch_found_starts_the_connect_hold() {
     watch.looked(at(65 + 2400).0, true);
     let resumed = at(65 + 2401);
     assert!(role::hold_if_paused(&paths, &watch, &handled, resumed));
-    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
     // Handled: the next look, with the watch fresh, holds no more.
     watch.looked(at(65 + 2404).0, false);
     assert!(!role::hold_if_paused(&paths, &watch, &handled, at(65 + 2405)));
@@ -874,7 +874,7 @@ fn a_three_minute_pause_during_a_check_that_returns_early_holds() {
         role::Outcome::Busy(vec!["acpmux: timed out".to_owned()])
     });
     assert!(matches!(outcome, role::Outcome::Busy(_)), "{outcome:?}");
-    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 
     // A quick check that returns early holds nothing.
     let dir = tempfile::tempdir().unwrap();
@@ -900,7 +900,7 @@ fn a_three_minute_pause_during_a_check_holds_its_flip() {
     let mut last = Some(0);
     assert!(role::flip_look(&paths, &watch, &handled, None, &mut last, 0, at(182)));
     let gate = gate::Gate::new(&paths);
-    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
     // The flip runs inside the gate, which refuses it while the hold is on.
     assert!(gate.run(at(182).1, gate::Honor::All, |_| ()).is_err(), "the flip ran under the hold");
 }
@@ -987,7 +987,7 @@ fn a_pause_found_between_two_steps_holds() {
     // The check starts after that and returns early; its look still holds.
     let clock = || at(255);
     role::check_step(&paths, &watch, &handled, &clock, || role::Outcome::Current("abc".to_owned()));
-    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 }
 
 /// Review F1 of #39049: where a restore stops the boot clock, the pause watch
@@ -1793,7 +1793,7 @@ fn a_pause_published_during_the_read_still_holds() {
         role::hold_if_paused(&paths, &watch, &handled, at(181)),
         "a pause published during the read was missed"
     );
-    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 }
 
 /// A spare paused 40 minutes in its pool (its watch's last look at `B0`),

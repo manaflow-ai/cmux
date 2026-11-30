@@ -58,11 +58,13 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/screen-share-replay.XXXXXX")"
 mkdir -p "$work/side" "$work/app"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ssreplay"
-mnt="" motion_pid="" vdisplay_pid=""
+mnt="" motion_pid="" vdisplay_pid="" vd="" awake_pid=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   [[ -n "$motion_pid" ]] && kill "$motion_pid" 2>/dev/null
-  if [[ -n "$vdisplay_pid" ]]; then kill "$vdisplay_pid" 2>/dev/null || true; wait "$vdisplay_pid" 2>/dev/null || true; fi  # the helper this script started
+  [[ -n "$awake_pid" ]] && kill "$awake_pid" 2>/dev/null
+  # the helper this script started: `open` made it, so it is found by its own app path under this run's folder
+  if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
@@ -71,6 +73,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Hold the display awake for the whole run (hq docs/handbook/gui-probe-idles-until-the-display-sleeps.md): an idle
+# console's display sleep takes every window off screen, macOS then gives the layer no present time and every
+# frame counts as unpresented (decode fine, frames_presented 0: cmux31, cmux33, austin-mini-0, 2026-11-29). -u also
+# wakes a display that was already asleep. It ends with this script (-w) and in cleanup.
+caffeinate -d -i -u -w $$ >/dev/null 2>&1 &
+awake_pid=$!
 
 # vdisplay=HZ: the same helper burst-bench.sh runs (scripts/ci/frame-pacing/vdisplay.m), made the main display so the
 # motion window, the recording and the viewer tab all land on it.
@@ -81,14 +90,18 @@ if [[ -n "$vdisplay_hz" ]]; then
       scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2> "$vd/clang.err"; then
     cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
     codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
-    "$vd/VDisplay.app/Contents/MacOS/VDisplay" "$vdisplay_hz" 3600 main 1920x1200 > "$vd/out" 2> "$vd/err" &
-    vdisplay_pid=$!
+    # Through LaunchServices, as burst-bench.sh does: run straight from the step's shell the helper made the display
+    # main but AppKit never listed it (visible=0x0 drawn=0.00) and no frame got a present time (cmux33, cmux-austin-mini-0,
+    # 2026-11-29).
+    : > "$vd/out"; : > "$vd/err"
+    open --stdout "$vd/out" --stderr "$vd/err" "$vd/VDisplay.app" --args "$vdisplay_hz" 3600 main 1920x1200
+    vdisplay_pid=1
     for _ in $(seq 20); do
       grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
-      kill -0 "$vdisplay_pid" 2>/dev/null || break
       sleep 1  # bounded wait for the helper's own ready line
     done
     echo "SSR vdisplay: $(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo 'the virtual display never reported')"
+    echo "SSR vdisplay out: $(tr '\n' ';' < "$vd/out" | head -c 500) err: $(tr '\n' ';' < "$vd/err" | head -c 500)"
     vd_id="$(sed -n 's/^ready \([0-9]*\) [0-9.]* main=\1 .*/\1/p' "$vd/out" 2>/dev/null | head -1 || true)"
     if [[ -n "$vd_id" ]]; then
       vd_main="" vd_deadline=$((SECONDS + 15))
@@ -169,6 +182,19 @@ sleep 2  # the new tab is on screen before frames are waited for
 # once (wake the display, bring the app and the tab forward) before the verdict.
 diag() {
   echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
+  # The first line's console_user is /dev/console's owner, the LAST GUI login (a hidden cmuxci-gui-NN account reads
+  # there while the step runs in cmux's on-console session; hq docs/handbook/console-user-read-as-last-login.md).
+  # Ask CoreGraphics from this step's own session instead: is it the on-console one, and which displays are active
+  # and awake, which one is main, and is it a built-in/virtual one (CGDisplayIsBuiltin, vendor 0).
+  echo "SSR diag cg: $(xcrun swift -e 'import CoreGraphics
+import Foundation
+let s = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+var n: UInt32 = 0
+var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+CGGetActiveDisplayList(16, &ids, &n)
+var d: [String] = []
+for i in 0..<Int(n) { let x = ids[i]; d.append("\(x):\(CGDisplayPixelsWide(x))x\(CGDisplayPixelsHigh(x)) asleep=\(CGDisplayIsAsleep(x)) main=\(CGDisplayIsMain(x)) builtin=\(CGDisplayIsBuiltin(x)) vendor=\(CGDisplayVendorNumber(x)) online=\(CGDisplayIsOnline(x))") }
+print("user=\(s["kCGSSessionUserNameKey"] ?? "?") onconsole=\(s["kCGSSessionOnConsoleKey"] ?? "?") locked=\(s["CGSSessionScreenIsLocked"] ?? "no") active=\(n) main=\(CGMainDisplayID()) [\(d.joined(separator: "; "))]")' 2>&1 | tr '\n' ' ' | head -c 700)"
   echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
   # Is the display one macOS draws to: the wrangler's power state, the console session's flags, and whether
   # the display is a virtual or dummy one (no connection type, no vendor), which present no frames.

@@ -4,9 +4,11 @@ verifies and whose contents match (RFD 0100 step 6). Needs qemu-img; skipped on 
 from __future__ import annotations
 import hashlib
 import io
+import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -106,6 +108,49 @@ class PresignTest(unittest.TestCase):
         r = subprocess.run(["python3", str(PRESIGN), "--endpoint-url", "https://a.example", "--bucket", "b", "--key", "k"],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 2)
+
+
+class RootfsExportTest(unittest.TestCase):
+    """vm-image-rootfs-export.yml with rootfs_only exports just rootfs.tar.zst: a cmux-vmd host needs no qcow2."""
+
+    def setUp(self) -> None:
+        import yaml
+
+        self.job = yaml.safe_load((ROOT / ".github/workflows/vm-image-rootfs-export.yml").read_text())["jobs"]["export"]
+
+    def run_mask_step(self, rootfs_only: bool, names: list[str]) -> tuple[subprocess.CompletedProcess, str]:
+        step = next(s for s in self.job["steps"] if s["name"].startswith("Mask the staged URLs"))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            urls = {n: f"https://example.invalid/{i}" for i, n in enumerate(names)}
+            event = {"inputs": {"snapshot": "sh-ab12", "tag": "ci-1-1", "urls": json.dumps(urls),
+                                "rootfs_only": "true" if rootfs_only else "false"}}
+            (t / "event.json").write_text(json.dumps(event))
+            env = dict(os.environ, GITHUB_EVENT_PATH=str(t / "event.json"), RUNNER_TEMP=tmp, GITHUB_ENV=str(t / "env"))
+            run = subprocess.run([sys.executable, "-c", step["run"]], env=env, capture_output=True, text=True)
+            return run, (t / "env").read_text() if (t / "env").exists() else ""
+
+    def test_rootfs_only_takes_three_urls_and_skips_the_qcow2(self) -> None:
+        run, env = self.run_mask_step(True, ["probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("QCOW2_SKIP=1", env)
+        run, _ = self.run_mask_step(True, ["probe PUT", "rootfs.tar.zst PUT"])
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_full_export_still_wants_the_qcow2_urls(self) -> None:
+        three = ["probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET"]
+        run, env = self.run_mask_step(False, three + ["cmux-vm-ci-1-1.qcow2 PUT", "cmux-vm-ci-1-1.qcow2.sha256 PUT"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("QCOW2_SKIP=0", env)
+        run, _ = self.run_mask_step(False, three)
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_publish_script_stops_before_the_qcow2_build_when_skipped(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        skip = text.index('if [ "${QCOW2_SKIP:-0}" = 1 ]; then')
+        self.assertLess(text.index("qcow2-export.ts"), skip)
+        self.assertLess(skip, text.index("vm-image-qcow2.sh\" --rootfs-tar"))
+        self.assertGreaterEqual(self.job["timeout-minutes"], 120)
 
 
 class RollWiringTest(unittest.TestCase):

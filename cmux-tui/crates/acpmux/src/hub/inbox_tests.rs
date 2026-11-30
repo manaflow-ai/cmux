@@ -16,7 +16,7 @@ impl Item {
             from: from.to_owned(),
             from_session: None,
             asker: None,
-            sender: crate::prompt_provenance::sender_record(None, None, None),
+            sender: crate::prompt_provenance::sender_record(None, None, None).into(),
             class: PromptClass::Result,
             report: false,
             waited: false,
@@ -69,7 +69,7 @@ fn item(
         from: from.to_owned(),
         from_session: None,
         asker: None,
-        sender: Value::Null,
+        sender: Value::Null.into(),
         class,
         report: false,
         waited: false,
@@ -437,7 +437,7 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
         (i.noticed, i.read) = (true, true);
         // The first two are answered; the third went in with no answer yet (its notice runs).
         if n < 2 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -456,7 +456,7 @@ fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
         (i.noticed, i.read) = (true, true);
         // The last two are not answered yet: they stay however many bytes the rest hold.
         if n < 8 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -1166,7 +1166,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         1,
         &relayed_text("7f70dca3", name, &long),
     );
-    a.sender = verified;
+    a.sender = verified.into();
     let mut b = item(
         "p2",
         "declared:gcp-codex-swarm-05/cloud-start-matrix",
@@ -1175,7 +1175,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         2,
         &relayed_text("56d7d1c5", "gcp-codex-swarm-05/cloud-start-matrix", "matrix green"),
     );
-    b.sender = declared;
+    b.sender = declared.into();
     let (text, parts) = render(&[&a, &b]);
     // What the agent reads: the label in a message's text, and a declared sender said so.
     assert!(
@@ -1258,7 +1258,7 @@ mod agent_messaging {
         // Waiting on its send: this turn's reply goes back to it.
         let mut asked = item("p1", "from:claude-17", "claude-17", PromptClass::Question, 1, "2+2?");
         asked.from_session = Some("s-lead".into());
-        asked.sender = sender.clone();
+        asked.sender = sender.clone().into();
         let (tx, _rx) = tokio::sync::watch::channel(None);
         asked.answer = Some(tx);
         // Its caller reads the reply (`send --wait`) and is still connected.
@@ -1327,7 +1327,7 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
     let session = hub.resolve("inbox-open").unwrap();
     let declared = crate::prompt_provenance::named_sender("dot", "inbox-open");
     let mut message = item("p1", "declared:dot", "dot", PromptClass::Result, 1, "hello");
-    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None);
+    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None).into();
     session.inbox().items.push(message);
     let thread = hub.inbox_thread(&session, "declared:dot", false);
     let m = &thread["messages"][0];
@@ -1406,7 +1406,7 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
     let from = "studio-mac/claude-sr2-coord-old";
     assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-sr2-coord-old");
     let mut mango = item("p1", "from:coord-old-id", from, PromptClass::Fyi, 1, "PR is green");
-    mango.sender = sender;
+    mango.sender = sender.into();
     let (text, _) = render(&[&mango]);
     assert!(text.contains("from Mango · studio-mac/claude-sr2-coord-old"), "{text}");
     // No given name: the old line.
@@ -1572,7 +1572,7 @@ fn the_one_pass_trim_lets_go_of_what_the_removing_loop_did() {
                 match n % stride {
                     0 => {
                         (i.noticed, i.read) = (true, true);
-                        i.answered = Some(Ok(Value::Null));
+                        i.answered = Some(Ok(Value::Null).into());
                     }
                     1 => i.surge_held = n % 2 == 0,
                     _ => i.read = true,

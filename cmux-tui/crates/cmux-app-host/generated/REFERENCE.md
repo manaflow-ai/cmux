@@ -759,6 +759,10 @@ Ops no app may call:
 - `team.members.remove`
 - `team.models_policy.get`
 - `team.models_policy.set`
+- `team.provider_key.remove`
+- `team.provider_key.set`
+- `team.provider_key.status`
+- `team.provider_key.test`
 - `team_vm.rebuild`
 - `team_vm.retired.delete`
 - `team_vm.retired.export`

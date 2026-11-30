@@ -153,10 +153,22 @@ class PickTests(unittest.TestCase):
             self.assertEqual((host, pin), ("cmux15", LABEL_ONLY), why)
 
     def test_a_non_signer_host_is_never_a_slot(self):
-        runners = [runner("cmux7s-mac-mini-glaeda"), *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
-                                                            ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
+        runners = [runner("cmux7s-mac-mini-glaeda", signer=False),
+                   *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True), ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
         host, _, _ = pick_mod.pick(runners, [])
         self.assertIn(host, pick_mod.HOSTS)
+
+    def test_a_third_signer_host_is_picked_with_no_code_change(self):
+        """Leo, 2026-11-29: "and why is there a cmux15-glaeda called as such anyways". The signers are whoever the
+        census shows with the signer label, not a host list: a third Mac given the label takes a build and the hedge."""
+        runners = [runner("cmux7s-mac-mini-glaeda"), *fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True),
+                                                            ultra1_glaeda=runner("ultra1-glaeda", busy=True))]
+        host, pin, why = pick_mod.pick(runners, [])
+        self.assertEqual(host, "cmux7s-mac-mini", why)
+        self.assertTrue(pin.startswith(f'["{SIGNER}",'), pin)
+        runners = [runner("cmux7s-mac-mini-glaeda"), runner("cmux15-glaeda"), runner("ultra1-glaeda", busy=True)]
+        hedge_host, _, why = pick_mod.hedge(runners, [], "cmux15")
+        self.assertEqual(hedge_host, "cmux7s-mac-mini", why)
 
     def test_a_runner_without_the_signer_label_is_never_pinned(self):
         runners = [runner("ultra1-glaeda", signer=False), runner("cmux15-glaeda", busy=True)]
