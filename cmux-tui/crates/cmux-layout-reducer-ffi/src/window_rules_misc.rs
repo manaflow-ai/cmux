@@ -52,6 +52,7 @@ use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
 
+#[path = "window_rules_misc/blueprint_ops.rs"]
 mod blueprint_ops;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
