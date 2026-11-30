@@ -68,9 +68,9 @@ extension DebugKey {
             guard let other = NSApp.windows.first(where: { $0.identifier?.rawValue == wanted && $0.isVisible }) else { return ("no visible window \(wanted)", nil) }
             window = other
         }
-        shell.orderFrontRegardless()
-        window.makeKey()
-        return NSApp.keyWindow === window || window.isKeyWindow ? (nil, nil) : NSApp.isActive ? ("the \(wanted) window did not become key", nil) : (nil, window)
+        shell.orderFrontRegardless(); window.makeKey()
+        let keyed = NSApp.keyWindow === window || window.isKeyWindow, refusal: String? = keyed || !NSApp.isActive ? nil : "the \(wanted) window did not become key"
+        return (refusal, keyed || NSApp.isActive ? nil : window)
     }
 }
 #endif
