@@ -14,9 +14,8 @@
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
 
 use std::path::Path;
-use std::sync::atomic::Ordering;
 
-use super::prefetch::{Plan, Ref};
+use super::{Plan, Ref};
 
 /// The carried files as prompt references: whole files, cued, so a later prompt fetches them
 /// as a first does. Relative to the chat's folder, resolved under it.
@@ -40,13 +39,18 @@ pub(super) fn attached(plan: &Plan, folder: Option<&Path>, carried: &[String]) -
         .collect()
 }
 
-impl super::Hub {
+impl crate::hub::Hub {
     /// The working set `session`'s manifest carries, for this daemon's first turn of it; empty
     /// on every later turn, with the switch off, or when its manifest holds for another folder.
-    pub(super) fn arrival_set(&self, session: &super::Session) -> Vec<String> {
-        if !crate::session_manifest::on() || session.working_set_sent.swap(true, Ordering::SeqCst) {
+    pub(super) fn arrival_set(&self, session: &crate::hub::Session) -> Vec<String> {
+        if !crate::session_manifest::on() {
             return Vec::new();
         }
+        let mut slot = session.prefetch.lock().unwrap_or_else(|e| e.into_inner());
+        if std::mem::replace(&mut slot.arrival_looked, true) {
+            return Vec::new();
+        }
+        drop(slot);
         session.read_meta(|m| {
             crate::session_manifest::arrival_set(true, m.manifest.as_ref(), Path::new(&m.cwd))
         })

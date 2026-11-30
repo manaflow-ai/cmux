@@ -512,6 +512,19 @@ pub fn plan_refs(
 
 /// The running turn's prefetch and the reads of its files seen since.
 #[derive(Debug, Default, Clone)]
+/// A session's prefetch state: the running turn's, and whether the working set its manifest
+/// carries was looked at for this daemon's first turn of it (`prefetch_arrival.rs`), set once
+/// so the set is attached at most once per daemon.
+#[derive(Default)]
+pub struct PrefetchSlot {
+    pub(super) turn: Option<PrefetchTurn>,
+    pub(super) arrival_looked: bool,
+}
+
+/// The carried working set, attached on arrival (RFD 0181 B7 step 20).
+#[path = "prefetch_arrival.rs"]
+mod arrival;
+
 pub struct PrefetchTurn {
     pub turn_id: String,
     /// Canonical paths, and the forms the prompt named each by.
@@ -693,7 +706,7 @@ impl super::Hub {
         turn_id: &str,
         blocks: &mut Vec<Value>,
     ) {
-        *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        session.prefetch.lock().unwrap_or_else(|e| e.into_inner()).turn = None;
         // The working set its manifest carries, on its first turn here (`prefetch_arrival.rs`).
         let carried = self.arrival_set(session);
         // Most prompts name no file: no settings read, no thread.
@@ -710,11 +723,11 @@ impl super::Hub {
                 return None;
             }
             let mut refs = extract(&text);
-            refs.extend(super::prefetch_arrival::refs(&carried));
+            refs.extend(arrival::refs(&carried));
             let (total, file) = (TOTAL_TOKENS * CHARS_PER_TOKEN, FILE_TOKENS * CHARS_PER_TOKEN);
             let plan = plan_refs(refs, &cwd, dirs::home_dir().as_deref(), first, total, file)?;
             let folder = std::fs::canonicalize(&cwd).ok();
-            let arrived = super::prefetch_arrival::attached(&plan, folder.as_deref(), &carried);
+            let arrived = arrival::attached(&plan, folder.as_deref(), &carried);
             Some((plan, folder, arrived))
         });
         let Ok(Ok(Some((plan, folder, arrived)))) = tokio::time::timeout(BUDGET, job).await else {
@@ -724,7 +737,7 @@ impl super::Hub {
             self.keep_working_set(session, &folder, &plan);
         }
         crate::session_manifest::note_arrival_attached(arrived.len());
-        *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) =
+        session.prefetch.lock().unwrap_or_else(|e| e.into_inner()).turn =
             Some(PrefetchTurn::new(turn_id, &plan).arrived(arrived));
         blocks.push(plan.block);
     }
@@ -749,7 +762,7 @@ impl super::Hub {
 
     /// A tool call of the running turn (`stalled_turn.rs` `note_tool_update`).
     pub(super) fn note_prefetch_read(&self, session: &super::Session, update: &Value) {
-        if let Some(p) = session.prefetch.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if let Some(p) = session.prefetch.lock().unwrap_or_else(|e| e.into_inner()).turn.as_mut() {
             p.observe(update);
         }
     }
@@ -761,6 +774,7 @@ impl super::Hub {
         turn_id: &str,
     ) -> Map<String, Value> {
         let mut slot = session.prefetch.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = &mut slot.turn;
         match slot.as_ref() {
             Some(p) if p.turn_id == turn_id => slot
                 .take()
