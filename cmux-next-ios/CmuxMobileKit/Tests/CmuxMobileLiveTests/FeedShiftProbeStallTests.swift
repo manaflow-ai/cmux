@@ -171,5 +171,15 @@ import Testing
         frames[6].steps = [(-30, frames[6].at - 0.001)]
         #expect(Self.replay(frames)[6].against == nil)
     }
+
+    /// The size stacks skip the list's own commits by FeedListController's mangled name, as `dladdr` names
+    /// its methods; runF a3a5248b kept 6 commits because the plain type name never matched.
+    @Test func theListsOwnCommitsAreToldApartByTheirMangledName() {
+        let commit = "CmuxMobileKit $s14CmuxMobileFeed0C14ListControllerC12applyPending33_9000BD80D71BD0D2A1EA2B8B27E4F621LLyyF"
+        #expect(FeedShiftProbe.listControllerSymbol == "14CmuxMobileFeed0C14ListControllerC")
+        #expect(commit.contains(FeedShiftProbe.listControllerSymbol))
+        #expect(!commit.contains("FeedListController"))
+        #expect(!"CmuxMobileKit $s14CmuxMobileFeed0C14CollectionViewC6boundsSo6CGRectVvsTo".contains(FeedShiftProbe.listControllerSymbol))
+    }
 }
 #endif

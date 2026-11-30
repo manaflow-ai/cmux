@@ -293,6 +293,11 @@ final class FeedShiftProbe {
             explained += credit.explained
             if step { deceleration.step(move, at: CACurrentMediaTime()) }
             unexplained += credit.unexplained
+            // Who set it: kept like a set at rest (runE 194.86's layout pass, unnamed in that run).
+            if !step, abs(move) > 0.5 {
+                capture(inTableLayout ? "decel-set-layout" : "decel-set",
+                        String(format: "decel set %+.1f to %.1f%@", move, offset, inTableLayout ? " in layout" : ""))
+            }
         } else {
             // At rest no scroll moves the list: what moves on screen moved for another reason.
             lastTranslation = nil
@@ -464,8 +469,12 @@ final class FeedShiftProbe {
     // MARK: Stacks: who moved the list while it looked at rest
 
     /// Stacks of what moved the list at rest: each offset set that is not the list's own correction,
-    /// and each content height change made outside FeedListController. Captured as return addresses (a
-    /// few microseconds) and named only when kept. Two kinds are kept, both bounded: the first
+    /// and each content height change made outside FeedListController; and in any state, each bounds-only
+    /// set outside the table's layout pass (the offset moved with no contentOffset set: runF a3a5248b's
+    /// silent moves before a pan began were each a content height set with a bounds-only set of the same
+    /// size, at rest, outside layout) and each offset set while decelerating that is not UIKit's step
+    /// (runE 194.86: a table layout pass set the offset back -4.7 mid-fling). Captured as return addresses
+    /// (a few microseconds) and named only when kept. Two kinds are kept, both bounded: the first
     /// `firstCap` of each kind in a run (what the list's own passes look like), and for each shifted
     /// frame, up to `frameStackCap` of those captured since the frame before it (what moved that frame),
     /// for at most `shiftedCap` shifted frames. At most about 60 stacks of 30 frames per launch. They go
@@ -550,7 +559,20 @@ final class FeedShiftProbe {
     /// The table's content height changed (`FeedCollectionView.contentSize`).
     func sizeSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
         guard measuring, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
-        capture("size", String(format: "size %+.1f to %.1f", new - old, new), skipping: "FeedListController")
+        capture("size", String(format: "size %+.1f to %.1f", new - old, new), skipping: Self.listControllerSymbol)
+    }
+
+    /// FeedListController's methods as `dladdr` names them: mangled (`$s14CmuxMobileFeed0C14ListControllerC…`,
+    /// "Feed" a substituted word), so the plain type name never matched (runF a3a5248b: the 6 size stacks
+    /// kept were all the list's own commits). The type's own mangled name is that prefix.
+    static let listControllerSymbol = _mangledTypeName(FeedListController.self) ?? "FeedListController"
+
+    /// The table's bounds moved with no contentOffset set (`FeedCollectionView.bounds`): UIKit moving the
+    /// offset itself. Kept outside the table's layout pass, where the estimate swaps are.
+    func boundsSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+        guard measuring, !isCorrecting, !inTableLayout, abs(new - old) > 0.5 else { return }
+        let state = table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"
+        capture("bounds", String(format: "bounds-only %+.1f to %.1f %@", new - old, new, state))
     }
 
     private func capture(_ kind: String, _ what: String, skipping: String? = nil) {
