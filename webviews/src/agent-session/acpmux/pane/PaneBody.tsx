@@ -174,6 +174,8 @@ type CloudStartShown =
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
     knowsWhatItIs: boolean;
+    /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
+    headerToolsWait: boolean;
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
@@ -511,6 +513,7 @@ export const PARKED_DOCK_STYLE = {
 
 export function drawPaneBody({
   knowsWhatItIs,
+  headerToolsWait,
   shortcuts,
   setShell,
   inTabRow,
@@ -1393,7 +1396,11 @@ export function drawPaneBody({
                       </span>
                     )}
                   </ChatHeaderStatus>
-                  <div className="acpmux-handoff-header-tools" ref={tabRowTools}>
+                  <div
+                    className="acpmux-handoff-header-tools"
+                    ref={tabRowTools}
+                    style={headerToolsWait ? { visibility: "hidden" } : undefined}
+                  >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
                     )}
