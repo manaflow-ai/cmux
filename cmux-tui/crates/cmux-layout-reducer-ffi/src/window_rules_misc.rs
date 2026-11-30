@@ -18,7 +18,6 @@
 //! - `window_sidebar_group_drag_*`
 //! - `window_sidebar_list_drag_*`
 //! - `window_tab_drag_session_*`
-//! - `window_tab_drop_targets_*`
 //! - `window_tab_strip_drag_*`
 //! - `window_update_*`
 
@@ -50,9 +49,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
-
-#[path = "window_rules_misc/tab_drop_targets_ops.rs"]
-mod tab_drop_targets_ops;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
@@ -279,7 +275,6 @@ const DOMAINS: &[&[u8]] = &[
     b"window_sidebar_group_drag_",
     b"window_sidebar_list_drag_",
     b"window_tab_drag_session_",
-    b"window_tab_drop_targets_",
     b"window_tab_strip_drag_",
     b"window_update_",
 ];
@@ -292,10 +287,6 @@ pub(crate) fn handles(operation: &[u8]) -> bool {
 /// One op of the smaller window handlers.
 pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
     let answer = match operation {
-        // The tab drag session's drop target rules (the app's `TabDropTargets` and the session's commit, workspace and merge rules).
-        operation if operation.starts_with(b"window_tab_drop_targets_") => {
-            tab_drop_targets_ops::respond(operation, request)?
-        }
         // Which saved windows a launch makes now (the front one) and which follow, one per turn.
         b"window_restore_order" => {
             let request: RestoreOrder = read(request)?;

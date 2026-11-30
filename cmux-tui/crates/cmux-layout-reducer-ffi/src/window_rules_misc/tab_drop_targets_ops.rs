@@ -1,6 +1,7 @@
 //! The `window_tab_drop_targets_*` ops: the tab drag session's drop target rules (the app's
 //! `TabDropTargets`, `BonsplitDropRules`, `TabPromotion`, `StripOrder`, and `TabDragSession`'s
-//! `+Commit`, `+State`, `+Workspaces`, `+WorkspaceMerge` and `+SourceWorkspace`).
+//! `+Commit`, `+State`, `+Workspaces`, `+WorkspaceMerge` and `+SourceWorkspace`). `window_rules.rs`
+//! declares and routes it: `window_rules_misc.rs` is at its god-file ceiling.
 
 use cmux_window_rules::tab_drop_targets;
 use serde::Deserialize;
