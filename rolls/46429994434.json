@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46429994434",
+  "recorded_at": "2026-11-30T13:48:27Z",
+  "reason": "cmux-tui e96e1edb1768 changes the image's cmux-tui (pinned f36b9fe28e2e)",
+  "dry_run": false,
+  "cmux_tui": "e96e1edb1768c055ebd1f2c1c2b8ab257f4654dd",
+  "fixes": [
+    {
+      "sha": "84002795c90f892865dd4065620fc91cc1aa4077",
+      "mergedAt": "2026-11-30T12:41:27Z",
+      "subject": "acpmux god_chat: a reader told it lagged is not short; pace the warm-up like the stream (#69311)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T13:48:27Z",
+    "snapshot_id": "sh-d9ab818e66384a56b09d94b776052bd7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46429994434): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "dc9e3626a7937de5dc7639b9031c33a0066c0c4f",
+    "image": "cloud-native-auto-e96e1edb-46429994434-1",
+    "revision": "ci-46429994434-1",
+    "at": "2026-11-30T13:48:27Z"
+  },
+  "rolled_back": false
+}
