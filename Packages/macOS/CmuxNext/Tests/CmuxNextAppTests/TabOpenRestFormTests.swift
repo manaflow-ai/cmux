@@ -118,7 +118,8 @@ import Testing
             }
             #expect(visible > 2, "SETUP: the open shows only \(visible) frames")
             let report = problems.prefix(12).joined(separator: "\n")
-            #expect(problems.isEmpty, "\(open.rawValue) \"\(title)\", rest \(rest), \(problems.count) of \(visible) frames off:\n\(report)")
+            let summary = "\(open.rawValue) \"\(title)\", rest \(rest), \(problems.count) of \(visible) frames off:\n\(report)"
+            #expect(problems.isEmpty, Comment(rawValue: summary))
         }
     }
 }
