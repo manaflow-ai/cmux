@@ -1053,6 +1053,14 @@
   mask: linear-gradient(#000 0 0), var(--acpmux-seam);
   mask-composite: exclude;
 }
+/* Internal hairline between the queued prompts (or their foldbar) and the input box in the default
+   joined layout, matching the row dividers (.acpmux-composer-queue > li + li) without brightening
+   with the focused outer rim. Top-strip variants and stacked-glass already separate them. */
+:root:not([data-top-strip])
+  .acpmux-composer[data-queue]:not([data-shell-look^="stacked-glass"])
+  > :is(.acpmux-composer-queue, .acpmux-queue-foldbar):has(+ .acpmux-composer-box) {
+  border-bottom: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
+}
 
 /* The top strip's Debug variants (agentPane.debug.topStripStyle, DEV and NIGHTLY; the app sets
    data-top-strip on <html>). Without the attribute nothing below applies, so the default is the
