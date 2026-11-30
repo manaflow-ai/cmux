@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46326173678",
+  "recorded_at": "2026-11-30T00:21:29Z",
+  "reason": "cmux-tui 5ef3865cf829 changes the image's cmux-tui (pinned c929d8e6152d)",
+  "dry_run": false,
+  "cmux_tui": "5ef3865cf829659c98948ffad07327fcfbccce78",
+  "fixes": [
+    {
+      "sha": "5ef3865cf829659c98948ffad07327fcfbccce78",
+      "mergedAt": "2026-11-29T23:19:53Z",
+      "subject": "Settings: Connect Your Tailnet row with the policy lines and Copy (RFD 0169) (#58106)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T00:21:29Z",
+    "snapshot_id": "sh-379c05b5dd4d45298fe0e27447a00075",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46326173678): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0bb2e899e95e29d0b7b33bf69dda8c3665e9de6a",
+    "image": "cloud-native-auto-5ef3865c-46326173678-1",
+    "revision": "ci-46326173678-1",
+    "at": "2026-11-30T00:21:29Z"
+  },
+  "rolled_back": false
+}
