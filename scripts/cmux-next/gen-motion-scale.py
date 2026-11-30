@@ -264,7 +264,7 @@ export type MotionSpringName = keyof typeof MOTION_SPRINGS;
            spring_for=data["spring"]["for"], spring_step=data["spring"]["step"], spinner=data["spinner"]["ms"],
            settle=bezier(data, data["settle"]["bezier"]), settle_for=data["settle"]["for"],
            settle_ms=data["settle"]["ms"], springs_for=data["springs"]["for"],
-           springs="\n".join('  "%s": { ms: %s, bounce: %g, easing: "%s" },' % (name, ms, bounce, curve)
+           springs="\n".join('  "%s": {\n    ms: %s,\n    bounce: %g,\n    easing:\n      "%s",\n  },' % (name, ms, bounce, curve)
                               for name, ms, bounce, curve in spring_tokens(data)))
 
 
@@ -310,12 +310,14 @@ public nonisolated struct MotionScale: Sendable {{
     }}
 
     /// Springs that move a thing through space.
-    public enum Spatial {{
+    public struct Spatial {{
+        public init() {{}}
 {spatial}
     }}
 
     /// Springs that change colour, opacity or blur; they never overshoot.
-    public enum Effects {{
+    public struct Effects {{
+        public init() {{}}
 {effects}
     }}
 }}
