@@ -231,7 +231,7 @@ extension CloudFrontedChats {
         }
         let profile = source.signInProfile(), localhost = services.remoteLocalhost, cache = services.cache, id = machine.machineID
         // task-owner: one page made, then one tab asked for beside the chat; ends once the tab is asked for.
-        Task { @MainActor [weak source] in
+        Task { [weak source] in
             guard let page = try? await cache.makeCEFTab(BrowserTabConfiguration(profile: profile.engine, navigationGuard: .noLoopback)) else { return }
             guard let source else { return page.close() }
             // An open queued behind another beside the chat runs `make` later: only `make` or a refusal now closes the page.
