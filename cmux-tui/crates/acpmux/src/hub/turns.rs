@@ -23,8 +23,6 @@ mod prompt_blocks;
 mod prompt_entry;
 mod run_prompt;
 
-#[cfg(test)]
-pub(super) use acceptance::KEPT_ACCEPTS;
 pub(super) use acceptance::release_acceptance;
 use acceptance::*;
 pub(super) use agent_blocks::agent_blocks;

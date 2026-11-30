@@ -2015,8 +2015,6 @@ async fn dispatch_method(
                     hub.resolve(id).ok().filter(|from| from.id == id).map(|from| from.meta())
                 })
             });
-            // A time watch's wake names its due time (`hub/cold_wake.rs` `due_wake`).
-            let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // Who the daemon knows sent it, apart from what the sender claims
             // (`prompt_provenance.rs` `verified`, `transport`, `claimed`): the proven person's
             // prompt carries none; one no proof attributes is `unverified`, never the person's.
@@ -2050,6 +2048,8 @@ async fn dispatch_method(
                     &params,
                 )),
             };
+            // Watch wake due stamp (`cold_wake.rs`), on the provenance just built.
+            let provenance = crate::hub::cold_wake::stamp_due(provenance, &params);
             // A named sender whose send matched this host's sender token is `verified` by it
             // (`sender_token::label`). A label only: nothing above (the person, the owner's
             // terminal, who may do what) read it, and it makes no prompt the person's.
@@ -2538,13 +2538,12 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), without the full
-        // status's budgeted host, disk and agent reads. A daemon before it sends the full status,
-        // which holds the same fields.
+        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
+        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(hub.status().await),
+        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2670,6 +2669,7 @@ async fn dispatch_method(
                 preset: s("preset"),
                 cwd: s("cwd").map(PathBuf::from),
                 wait: params.get("wait").and_then(Value::as_bool) == Some(true),
+                immediate: params.get("immediate").and_then(Value::as_bool) == Some(true),
                 release: params.get("release").and_then(Value::as_bool) == Some(true),
                 // LocalApp = same-user secret, equal to the unix socket for STARTING presets; writes stay unix-socket only.
                 remote: conn.origin.web_class(),

@@ -115,7 +115,9 @@ impl Provider {
         self.store(home).delete(id).map_err(|error| error.code())
     }
 
-    #[cfg(all(unix, test))]
+    // Its caller is gone; the tests still drive it.
+    #[cfg(unix)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn forget_lapsed_copilot(
         home: PathBuf,
         id: String,
@@ -226,6 +228,8 @@ pub(crate) struct Begun {
 enum SignIn {
     Device(Provider),
     #[cfg(test)]
+    // The OpenRouter sign-in (`openrouter.rs`) has no request yet; its tests drive it.
+    #[cfg_attr(not(test), allow(dead_code))]
     OpenRouter,
 }
 
@@ -233,6 +237,7 @@ struct Attempt {
     sign_in: SignIn,
     request: Option<DeviceRequest>,
     #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     started: Instant,
     cancel: watch::Sender<bool>,
     state: watch::Receiver<Status>,
@@ -287,6 +292,7 @@ impl Service {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
         let mut attempts = self.attempts.lock().unwrap_or_else(|poison| poison.into_inner());
         attempts.retain(|_, attempt| {
@@ -437,23 +443,11 @@ impl Service {
         attempt.cancel.send_replace(true);
         let mut state = attempt.state.clone();
         let _ = state.wait_for(|status| !matches!(status, Status::Pending)).await;
-
         state.borrow().clone()
     }
 
     pub async fn cancel(&self, id: &str) -> Result<Status, Failure> {
         Ok(Self::stop(self.attempt(id)?.as_ref()).await)
-    }
-
-    #[cfg(test)]
-    pub async fn token(
-        &self,
-        provider: Provider,
-        home: &Path,
-        id: &str,
-        margin: i64,
-    ) -> Result<(String, i64), Failure> {
-        self.grant(provider, home, id, margin).await.map(|(value, expiry, _)| (value, expiry))
     }
 
     pub async fn grant(

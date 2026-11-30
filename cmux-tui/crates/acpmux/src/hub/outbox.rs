@@ -1405,6 +1405,8 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 
 #[path = "outbox_cap.rs"]
 mod cap;
+#[path = "outbox_fail.rs"]
+mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
 #[cfg(test)]

@@ -26,10 +26,23 @@ enum Conn {
 
 #[derive(Debug)]
 enum Seen {
-    Open { conn: u64, path: String, auth: Option<String>, team: Option<String> },
-    Refused { status: u16 },
-    Text { text: String },
-    Closed { conn: u64 },
+    Open {
+        conn: u64,
+        path: String,
+        auth: Option<String>,
+        team: Option<String>,
+    },
+    Refused {
+        status: u16,
+    },
+    Text {
+        #[allow(dead_code, reason = "matched on, never compared")]
+        conn: u64,
+        text: String,
+    },
+    Closed {
+        conn: u64,
+    },
 }
 
 struct Server {
@@ -125,7 +138,7 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
     }
     while let Ok(message) = socket.read() {
         if let Message::Text(text) = message {
-            let _ = tx.send(Seen::Text { text: text.as_str().to_owned() });
+            let _ = tx.send(Seen::Text { conn, text: text.as_str().to_owned() });
         }
     }
     let _ = tx.send(Seen::Closed { conn });

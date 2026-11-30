@@ -294,6 +294,8 @@ where
     R: Fn() -> Option<(Duration, String)>,
 {
     let mut kept_after_owner = false;
+    // Whether the last wait was a relaunch's: its stop says the relaunch did not come.
+    let mut waited_relaunch: Option<String>;
     loop {
         let gone = *owner_gone.borrow_and_update();
         // The guard `wait_for` returns is a lock: read from it and drop it before any await.

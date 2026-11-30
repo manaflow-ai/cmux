@@ -310,20 +310,21 @@ pub fn sample(curve: &Curve, local: f64, duration: f64) -> Point {
         }
         Curve::Keyframes { values, times, discrete, ease: e } => {
             let progress = ease(*e, if duration > 0. { local / duration } else { 1. });
+            // No values draws nothing to move between: the origin.
             let Some(&last) = values.last() else { return Point::default() };
             let Some(next) = times.iter().position(|t| *t > progress) else { return last };
             let index = next.saturating_sub(1);
             if *discrete {
                 return values.get(index).copied().unwrap_or(last);
             }
-            let (Some(&a), Some(&b), Some(&t0), Some(&t1)) =
+            let (Some(&from), Some(&to), Some(&start), Some(&end)) =
                 (values.get(index), values.get(index + 1), times.get(index), times.get(index + 1))
             else {
                 return last;
             };
-            let span = t1 - t0;
-            let t = if span > 0. { (progress - t0) / span } else { 1. };
-            lerp(a, b, t)
+            let span = end - start;
+            let t = if span > 0. { (progress - start) / span } else { 1. };
+            lerp(from, to, t)
         }
     }
 }

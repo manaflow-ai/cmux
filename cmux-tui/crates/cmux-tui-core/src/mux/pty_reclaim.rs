@@ -366,6 +366,7 @@ impl Mux {
     /// (`park_eligibility.rs`) under `rules`: a shell another Mac or the phone shows, one that is
     /// kept, or one that runs anything keeps running. Returns the surfaces parked and each
     /// surface whose terminal stays, with the reason.
+    #[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
     pub(crate) fn park_idle_terminal_tabs(
         &self,
         surfaces: &[SurfaceId],
@@ -405,7 +406,8 @@ impl Mux {
             .collect();
         // Pinned and kept-awake workspaces keep their shells, as the app's planner keeps them.
         let presentation = self.presentation_snapshot();
-        let rows: Vec<ReclaimRow> = {
+        #[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
+        let rows: Vec<(TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut by_terminal: HashMap<TerminalPublicId, Vec<SurfaceId>> = HashMap::new();
             for (surface, content) in &state.resource_indexes.content_ids {

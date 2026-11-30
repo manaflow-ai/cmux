@@ -35,6 +35,8 @@ pub(super) mod agent_session_link;
 pub(super) mod agent_session_observe;
 #[path = "agent_session_start.rs"]
 pub(super) mod agent_session_start;
+#[cfg(all(test, unix))]
+pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
 mod agent_session_trust;
 #[path = "agent_session_bad_field.rs"]
@@ -735,8 +737,8 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
     };
     let (mut body, timeout) = match params.op.as_str() {
         "start" | "recover_start" => (json!({"agent": agent()?}), CALL_TIMEOUT * 6),
-        "status" | "logout" if agent() == Some("claude") => {
-            (json!({"agent": "claude"}), CALL_TIMEOUT * 6)
+        "status" | "logout" if matches!(agent(), Some("claude" | "gemini" | "antigravity")) => {
+            (json!({"agent": agent()?}), CALL_TIMEOUT * 6)
         }
         "finish" | "recover_finish" => {
             let login_id = text(&params.login_id)?;

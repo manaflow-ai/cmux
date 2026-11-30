@@ -28,6 +28,7 @@ pub(super) struct Endpoints {
     pub kimi_global_api: String,
     pub kimi_china_api: String,
     #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub openrouter: String,
 }
 

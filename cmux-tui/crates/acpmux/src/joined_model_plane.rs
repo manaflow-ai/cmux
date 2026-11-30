@@ -254,7 +254,7 @@ impl LastGood {
 
 static LAST_GOOD: std::sync::Mutex<LastGood> = std::sync::Mutex::new(LastGood(None));
 
-/// The proxy's entry now ([`now`]'s rules): a failed read serves the last credential read well
+/// The proxy's entry now ([`now`]'s rules, None when not joined): a failed read serves the last credential read well
 /// ([`LastGood`]), so the placeholder never goes toward the hub unfilled on a passing read error.
 pub(crate) fn secret_for_proxy() -> Option<Secret> {
     let read = read_now();

@@ -197,6 +197,7 @@ struct ServeLine {
     /// `projection-extend-v1`: the manifest is a head, and the folder's sync barrier is held at
     /// its head until the extend.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     head: bool,
     /// `projection-extend-v1`: the manifest is the whole folder's, for the mount of `name`.
     #[serde(default)]
@@ -204,6 +205,7 @@ struct ServeLine {
     /// The folder on the Mac this projects, as that Mac names it. The mount table carries it
     /// ([`fsname_for`]), so the agent's `this_folder` tool can say which Mac folder it mirrors.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     from: Option<String>,
     /// RFD 0211, read-only projection: mount with no upper layer, so every write in the folder
     /// answers `EROFS` and nothing the machine does is there to come back. The answer says
@@ -1989,6 +1991,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 /// Whether a projected start copies the rest of its tree behind the mount: on unless
 /// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
     !value.is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -1997,6 +2000,7 @@ fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn bulk_copy_line(
     report: &cmux_projection::overlay::bulk::BulkReport,
     took: std::time::Duration,

@@ -94,13 +94,15 @@ fn timings_name_each_phase_reached() {
         agent_home: Some(240),
         session_new_warm: Some(false),
         session_new_unshaped: Some("not_person".to_owned()),
+        session_new_cold: Some("no_entry".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false, "session_new_unshaped": "not_person"})
+               "session_new_warm": false, "session_new_unshaped": "not_person",
+               "session_new_cold": "no_entry"})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -531,6 +533,23 @@ fn session_new_unshaped_names_the_failed_pool_rule() {
     assert_eq!(session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
+/// `session_new_cold` names which way a `cold` start's pool claim missed, and nothing for a warm
+/// or unshaped start, a malformed reason, or an older acpmux that does not say.
+#[test]
+fn session_new_cold_names_the_claim_miss() {
+    let of = |acpmux: Value| {
+        super::session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
+    };
+    let cold = |why: Value| of(json!({"startPool": "cold", "startPoolWhy": why}));
+    assert_eq!(cold(json!("no_entry")).as_deref(), Some("no_entry"));
+    let key = cold(json!("key_changed,machine,tool_servers"));
+    assert_eq!(key.as_deref(), Some("key_changed,machine,tool_servers"));
+    assert_eq!(cold(json!("Key Changed!")), None);
+    assert_eq!(of(json!({"startPool": "cold"})), None);
+    assert_eq!(of(json!({"startPool": "unshaped", "startPoolWhy": "not_person"})), None);
+    assert_eq!(of(json!({"startPool": "warm"})), None);
+}
+
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran
 /// `background` (this daemon's unix socket proves no person to acpmux) and the gateway refused its
 /// turns from the interactive reserve with a 429. Every start on a Cloud machine, and a phone's,
@@ -554,7 +573,7 @@ fn restarting_acpmux(
     features: Value,
     close_on: &'static str,
     closes: usize,
-) -> (PathBuf, SeenCalls) {
+) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
     acpmux_restarting(features, close_on, closes, false)
 }
 
@@ -565,7 +584,7 @@ fn acpmux_restarting(
     close_on: &'static str,
     closes: usize,
     typed: bool,
-) -> (PathBuf, SeenCalls) {
+) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
     use std::io::{BufRead, BufReader, Write};
     let dir = std::env::temp_dir().join(format!(
         "ras-{}-{}",

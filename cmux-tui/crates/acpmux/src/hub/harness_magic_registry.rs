@@ -48,6 +48,7 @@ pub(crate) const FEATURES: &[Feature] = &[
 /// counters or verdict onto it. `name` only tells rows apart (the uniqueness test).
 pub(in crate::hub) struct TurnEnd {
     #[cfg(test)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub name: &'static str,
     pub run: fn(&Hub, &Session, &mut Value),
 }

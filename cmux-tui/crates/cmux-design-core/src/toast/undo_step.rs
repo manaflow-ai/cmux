@@ -343,7 +343,7 @@ impl Undos {
         self.run(entry.step, false, effects);
         let finishes = effects
             .get(before..)
-            .unwrap_or(&[])
+            .unwrap_or_default()
             .iter()
             .any(|e| matches!(e, Effect::RunInverse { finishes: Some(_), .. }));
         if !finishes && let Some(stack) = self.stacks.get_mut(manager) {
