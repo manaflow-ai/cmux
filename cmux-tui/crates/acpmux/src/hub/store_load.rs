@@ -92,21 +92,7 @@ impl Hub {
 
     pub async fn load_store_async(self: &Arc<Self>) {
         let hub = self.clone();
-        // Its own thread, below the runtime's priority on Linux: under CPU contention the full
-        // store read must not take the cores that INITIALIZE and an exact-UUID attach
-        // (`session_meta`) need. The nice dies with the thread (a pool thread could not lower
-        // it back unprivileged, `qos.rs`). A send never made means the load panicked.
-        let (done, result) = tokio::sync::oneshot::channel::<()>();
-        let spawned = std::thread::Builder::new().name("store-load".into()).spawn(move || {
-            #[cfg(target_os = "linux")]
-            // SAFETY: plain syscalls on the calling thread's own priority.
-            unsafe {
-                let tid = libc::gettid() as libc::id_t;
-                let current = libc::getpriority(libc::PRIO_PROCESS, tid);
-                if current < crate::qos::AGENT_NICE {
-                    libc::setpriority(libc::PRIO_PROCESS, tid, crate::qos::AGENT_NICE);
-                }
-            }
+        let result = tokio::task::spawn_blocking(move || {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store load");
             hub.load_from_store(true);
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store installed");
@@ -120,17 +106,10 @@ impl Hub {
             hub.sweep();
             // And the seal scratch a relaunch cut short in chats' pack stores (`pack_trust.rs`).
             hub.sweep_all_pack_work();
-            let _ = done.send(());
-        });
-        match spawned {
-            Ok(_) => {
-                if result.await.is_err() {
-                    tracing::error!(
-                        "reading the session store failed: the store-load thread panicked"
-                    );
-                }
-            }
-            Err(error) => tracing::error!("reading the session store failed: no thread: {error}"),
+        })
+        .await;
+        if let Err(error) = result {
+            tracing::error!("reading the session store failed: {error}");
         }
         self.watch_orphans();
         self.store_load.ready.send_replace(true);
