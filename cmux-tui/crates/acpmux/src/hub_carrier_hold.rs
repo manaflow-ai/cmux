@@ -13,7 +13,7 @@
 //! circuits this carrier holds, both lanes each. An idle held circuit costs one keepalive PING
 //! every [`super::Timings::keepalive`] on each lane. A machine is named by its hub `daemonId` (its
 //! node key) or by its host name, as `acpmux status` lists it (`build-box`): a name is looked up in
-//! the hub's address book once it is read ([`resolve_held`]), so a drop-in can name the machines
+//! the hub's address book once it is read ([`resolve_held`]), and again until it resolves, so a drop-in can name the machines
 //! without reading their keys, and a machine whose key changes is still held after a restart.
 
 use std::sync::Arc;
@@ -74,6 +74,24 @@ pub fn resolve_held(entries: &[String], book: &[(String, String)]) -> (Vec<Strin
         }
     }
     (keys, unlisted)
+}
+
+/// How soon a carrier reads the address book again while a held name is unresolved.
+pub const HOLD_NAME_RETRY: Duration = Duration::from_secs(15);
+
+/// How often a carrier reads the address book again once every held name resolved, so a
+/// machine whose key changed (a re-image) is held under its new key.
+pub const HOLD_NAME_RECHECK: Duration = Duration::from_secs(300);
+
+/// The keys `names` resolve to in `book` that `held` does not have yet, and the names `book`
+/// does not list ([`resolve_held`]).
+pub fn next_held(
+    names: &[String],
+    book: &[(String, String)],
+    held: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let (keys, unlisted) = resolve_held(names, book);
+    (keys.into_iter().filter(|k| !held.contains(k)).collect(), unlisted)
 }
 
 impl HubCarrier {
@@ -151,26 +169,52 @@ impl HubCarrier {
         let carrier = Arc::downgrade(self);
         let hub = Arc::downgrade(hub);
         mux::spawn_reopening(async move {
-            let Some(book) = (match hub.upgrade() {
-                Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
-                None => return,
-            }) else {
-                tracing::warn!(
-                    ?names,
-                    "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held"
-                );
-                return;
-            };
-            let (keys, unlisted) = resolve_held(&names, &book);
-            if !unlisted.is_empty() {
-                tracing::warn!(
-                    ?unlisted,
-                    "hub carrier: the address book lists no machine by these held names"
-                );
+            // Read the book again until every name resolves, then every [`HOLD_NAME_RECHECK`]:
+            // one read at start left a whole daemon's life unheld when the hub's first read
+            // came late (a 503) or a machine was not listed yet (ovh-2, 2026-11-30: 3 of 13
+            // starts in 2 h held neither or only one of cmux-cp-1/2).
+            let mut held: Vec<String> = Vec::new();
+            let mut said: Option<(bool, Vec<String>)> = None;
+            loop {
+                let book = match hub.upgrade() {
+                    Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
+                    None => return,
+                };
+                let Some(carrier) = carrier.upgrade() else { return };
+                let read = book.is_some();
+                let (fresh, unlisted) = match book {
+                    None => (Vec::new(), names.clone()),
+                    Some(book) => next_held(&names, &book, &held),
+                };
+                let done = read && unlisted.is_empty();
+                // Say each change once, not every retry.
+                let state = (read, unlisted.clone());
+                if said.as_ref() != Some(&state) {
+                    if !state.0 {
+                        tracing::warn!(
+                            ?names,
+                            "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held yet (reading again)"
+                        );
+                    } else if !unlisted.is_empty() {
+                        tracing::warn!(
+                            ?unlisted,
+                            "hub carrier: the address book lists no machine by these held names yet (reading again)"
+                        );
+                    }
+                    said = Some(state);
+                }
+                if !fresh.is_empty() {
+                    tracing::info!(
+                        ?names,
+                        held = fresh.len(),
+                        "hub carrier: holding circuits by name"
+                    );
+                    held.extend(fresh.iter().cloned());
+                    carrier.hold_machines(fresh);
+                }
+                drop(carrier);
+                tokio::time::sleep(if done { HOLD_NAME_RECHECK } else { HOLD_NAME_RETRY }).await;
             }
-            let Some(carrier) = carrier.upgrade() else { return };
-            tracing::info!(?names, held = keys.len(), "hub carrier: holding circuits by name");
-            carrier.hold_machines(keys);
         });
     }
 
