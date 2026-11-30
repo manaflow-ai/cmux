@@ -403,6 +403,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         title_thin: false,
         start_pool: None,
         start_pool_why: None,
+        start_phases_ms: Vec::new(),
         last_prompt: None,
         preview: None,
         event_count: 0,

@@ -233,6 +233,13 @@ pub struct SessionMeta {
     /// The answer carries it (`startPoolWhy`). Never stored.
     #[serde(skip)]
     pub start_pool_why: Option<String>,
+    /// How long this daemon run's create spent in each of its phases, in ms, in order
+    /// (`hub/lifecycle.rs` `CreatePhases`): `claim` (up to the pool's answer), `spawn` (the
+    /// agent's start or the warm one's take), `defaults` (model, effort and mode on the agent).
+    /// The answer carries them with the request's own (`startPhasesMs`), so a Cloud start's
+    /// `session_new` says where its time went (goal `cloud-instant-start`). Never stored.
+    #[serde(skip)]
+    pub start_phases_ms: Vec<(&'static str, u64)>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]
