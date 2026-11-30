@@ -2669,6 +2669,7 @@ async fn dispatch_method(
                 preset: s("preset"),
                 cwd: s("cwd").map(PathBuf::from),
                 wait: params.get("wait").and_then(Value::as_bool) == Some(true),
+                immediate: params.get("immediate").and_then(Value::as_bool) == Some(true),
                 release: params.get("release").and_then(Value::as_bool) == Some(true),
                 // LocalApp = same-user secret, equal to the unix socket for STARTING presets; writes stay unix-socket only.
                 remote: conn.origin.web_class(),
