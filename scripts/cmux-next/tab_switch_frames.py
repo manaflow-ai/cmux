@@ -1523,10 +1523,10 @@ def main(argv=None):
             extra["seed_s"] = seed_s
             if "chat-chat-return" in scenarios:
                 # Another shape of turn than the long chat's: two transcripts of "turn: N" end on the same thought,
-                # tool calls and Markdown, so at 480 px their pictures were one (steps 3b98b12c, 97a84be1, 11-30).
+                # tool calls and Markdown, so at 480 px their pictures were one (steps 3b98b12c, 97a84be1, 11-30). 30 rows a turn: 400 took over the 180 s a new session may take (c6c7629d, cmux17).
                 second_turns = max(2, min(40, args.chat_turns // 5))
-                second, second_s = agents.rows_chat(second_turns, 400)
-                say(f"second chat {second}: {second_turns} turns of 400 rows in {second_s} s")
+                second, second_s = agents.rows_chat(second_turns, 30)
+                say(f"second chat {second}: {second_turns} turns of 30 rows in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
