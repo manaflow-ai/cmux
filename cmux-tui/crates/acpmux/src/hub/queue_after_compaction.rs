@@ -8,7 +8,7 @@ use super::super::*;
 use super::Slot;
 use cmux_json::JsonSet as _;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "after_compaction_tests.rs"]
 mod after_compaction_tests;
 
