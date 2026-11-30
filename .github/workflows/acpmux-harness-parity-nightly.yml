@@ -18,6 +18,8 @@ on:
     paths:
       - .github/workflows/acpmux-harness-parity-nightly.yml
       - scripts/measure/acpmux-overhead-budgets.json
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/fleet-client/action.yml
   workflow_dispatch:
     inputs:
       n:

@@ -462,7 +462,7 @@
 .acpmux-unavailable[data-unavailable="connecting"] .acpmux-unavailable-copy>*{flex-shrink:0}
 /* A host failure above the composer (HostError.tsx HostUnavailableLine): one muted line cut to the
    width, and one small quiet button. Nothing shows while the host is still recovering. */
-.acpmux-host-line{display:flex;align-items:center;gap:var(--ds-space-fixed-2);min-width:0;margin:0 calc(var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2)))) - var(--acpmux-stack-outset,0px)) 0 calc(var(--cv-inset,max(18px,calc((100% - 760px)/2))) - var(--acpmux-stack-outset,0px));padding-bottom:var(--ds-space-fixed-2);color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing)}
+.acpmux-host-line{display:flex;align-items:center;gap:var(--ds-space-fixed-2);min-width:0;margin:0 calc(var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2)))) - var(--acpmux-stack-outset,0px)) 0 calc(var(--cv-inset,max(18px,calc((100% - 760px)/2))) + var(--cv-lead,0px) - var(--acpmux-stack-outset,0px));padding-bottom:var(--ds-space-fixed-2);color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing)}
 /* Its message is the fit text (cardFit.css, HostError.tsx): it takes the line, and in a narrow pane
    its buttons move under it, Restart and Retry down to their icons. */
 .acpmux-host-line-message{min-width:0;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;user-select:text;-webkit-user-select:text}
@@ -492,8 +492,8 @@
 .acpmux-host-slot>.acpmux-host-chip[data-chip="dot"]{width:20px}
 /* corner: the chip fixed in the pane's top end corner, away from the composer. */
 .acpmux-host-slot>.acpmux-host-chip[data-chip="corner"]{position:fixed;inset:8px 12px auto auto;bottom:auto;left:auto}
-/* A Fork Conversation acpmux has not answered (ForkPendingLine.tsx): the host line's look, with its
-   spinner first and its time after the words, in the same muted tone; Cancel is its quiet button. */
+/* A pending fork acpmux has not answered (ForkPendingLine.tsx): the host line's look, with its
+   spinner first and its time after the words, in the same muted tone. */
 .acpmux-fork-pending .acpmux-fork-pending-time{margin-left:var(--ds-space-1);font-variant-numeric:tabular-nums}
 /* The line and its Details text, one group: it may shrink like the line it wraps did, so a long
    reason is cut to the line and its button stays on screen. */
@@ -507,7 +507,7 @@
    opens sits under the line at the same inset, never red. */
 .acpmux-host-line .acpmux-host-line-details{padding:0 var(--ds-space-fixed-1);background:transparent;color:var(--agent-muted)}
 .acpmux-host-line .acpmux-host-line-details:hover:not(:disabled){background:transparent;color:var(--agent-text)}
-.acpmux-host-line-detail{margin:0 var(--cv-inset,max(18px,calc((100% - 760px)/2)));margin-right:var(--cv-inset-end,var(--cv-inset));padding-bottom:var(--ds-space-fixed-2);color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.acpmux-host-line-detail{margin:0 calc(var(--cv-inset-end,var(--cv-inset,max(18px,calc((100% - 760px)/2)))) - var(--acpmux-stack-outset,0px)) 0 calc(var(--cv-inset,max(18px,calc((100% - 760px)/2))) + var(--cv-lead,0px) - var(--acpmux-stack-outset,0px));padding-bottom:var(--ds-space-fixed-2);color:var(--agent-muted);font-size:var(--text-caption);line-height:var(--text-caption--line-height);letter-spacing:var(--text-caption--letter-spacing);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .acpmux-unavailable-detail{margin:0;max-width:420px;color:var(--agent-muted);font-size:var(--text-body);line-height:var(--text-body--line-height);overflow-wrap:anywhere;letter-spacing:var(--text-body--letter-spacing)}
 .acpmux-unavailable-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--ds-space-fixed-2);margin-top:6px}
 .acpmux-unavailable-action{height:28px;padding:0 var(--ds-space-fixed-3);border:0;border-radius:8px;background:var(--ds-surface-inset);color:var(--agent-text);font:inherit;font-size:var(--text-body);letter-spacing:var(--text-body--letter-spacing)}

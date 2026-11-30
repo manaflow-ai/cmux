@@ -862,6 +862,7 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
+#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
@@ -2596,6 +2597,12 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat saved before synthetic full access existed (e.g. an older or hibernated
+        // Antigravity session) still gets its synthetic Full access row on restore.
+        let family = crate::web_modes::family_of(&meta);
+        if let Some(modes) = meta.modes.as_mut() {
+            start_mode::augment_standin_modes(&family, modes);
+        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
@@ -2830,7 +2837,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
-        self.restore_kept_credential(&session, hibernated_at);
+        self.restore_kept_credential(&session);
         session
     }
 
