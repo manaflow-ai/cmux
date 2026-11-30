@@ -206,6 +206,22 @@ dev server on the port it fails with "No dev server answers at …"; start the
 server with `bg_start` first. Step shapes and limits:
 [references/repl-guide.md](references/repl-guide.md).
 
+## Passkeys: ask the person, do not stop and wait in chat
+
+A tab you drive refuses passkey (WebAuthn) ceremonies you start, and a
+background tab cannot run one. At a passkey or security-key step, request it:
+
+```bash
+cmux browser right passkey e11 --reason "GitHub sudo" --wait   # e11: the "Use passkey" button from a snapshot
+```
+
+The person gets one banner ("<agent> needs your passkey"); their click brings
+your tab forward, clicks the selector (none: the page already waits) and shows
+Touch ID. `--wait` returns once they clicked (`status: triggered`, exit 0) or
+the request lapsed (`expired`, 5 minutes; `--timeout-ms N`) or failed (exit
+1). Without `--wait`, read it later with `passkey-status REQUEST`. Then
+`snapshot` to see where the page went.
+
 ## What the per-tab CLI does not cover
 
 The per-tab commands have no saved state, console

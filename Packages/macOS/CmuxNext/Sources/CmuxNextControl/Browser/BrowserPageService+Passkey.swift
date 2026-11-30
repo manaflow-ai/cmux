@@ -9,7 +9,9 @@ import Foundation
 /// `request` and `status`: `triggered` when the tab was already in front,
 /// else `pending` until the person clicks the banner, which brings the tab
 /// forward focused and then clicks `selector`. `browser.page.passkey_status
-/// {request}` reads `pending`, `expired` or `unknown` (answered or replaced).
+/// {request}` reads `pending`, then how it ended: `triggered` (the person
+/// clicked it), `failed`, `expired`, or `unknown` (replaced). `cmux browser
+/// … passkey --wait` waits for that.
 extension BrowserPageService {
     func passkeyMethods() -> [ControlMethod] {
         guard let passkeys else { return [] }
