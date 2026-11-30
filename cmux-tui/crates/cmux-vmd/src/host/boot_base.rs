@@ -173,5 +173,11 @@ impl Host {
 }
 
 #[cfg(test)]
-#[path = "boot_base_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_names_image_and_size() {
+        assert_eq!(shape("autocloud", 2, 2048), "autocloud@2x2048");
+    }
+}
