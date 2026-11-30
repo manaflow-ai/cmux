@@ -168,12 +168,22 @@ impl Hub {
         let runtime = tokio::runtime::Handle::try_current().ok();
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
         let workers = background_workers(crate::gauges::host_overloaded(), cores);
-        Self::on_workers(workers, sessions, |session| {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let work = |session: &Arc<Session>| {
             let _entered = runtime.as_ref().map(tokio::runtime::Handle::enter);
             if crate::gauges::host_overloaded() {
                 std::thread::sleep(OVERLOAD_PAUSE);
             }
             self.load_session_log(session);
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..workers.min(sessions.len()) {
+                scope.spawn(|| {
+                    while let Some(s) = sessions.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        work(s);
+                    }
+                });
+            }
         });
     }
 
