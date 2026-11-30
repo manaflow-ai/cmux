@@ -48,6 +48,17 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      # acpmux's hub-carrier feature (#69636) pulls in ghostty-vt-sys, whose build script builds libghostty-vt
+      # from the ghostty-next submodule with zig. Without both, Build acpmux panics in ghostty-vt-sys build.rs
+      # ("missing build.zig: the ghostty-next submodule is empty"): run 46424760821.
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        env:
+          GHOSTTY_ZIG_SOURCE: ghostty-next
+        run: ./scripts/install-zig-ci.sh
+
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
