@@ -8,7 +8,8 @@
 // claude/live/status-thinking-line-token-counts, claude/live/transcript-tool-rows-and-task-list.
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { Thinking } from "./Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "./WorkingFor";
+import { WorkingCountsContext } from "./workingForModel";
+import { type WorkingCounts } from "./workingForModel";
 
 type Look = "muted" | "ink" | "weight" | "soft";
 type Props = { look: Look };
@@ -16,12 +17,6 @@ type Props = { look: Look };
 const START = Date.UTC(2026, 10, 7, 8, 0, 0);
 const now = () => START + 182_000;
 const counts: WorkingCounts = {
-  agents: 0,
-  commands: 0,
-  sessions: 0,
-  openAgents: () => {},
-  openCommands: () => {},
-  openSessions: () => {},
   tokens: 47_400,
 };
 

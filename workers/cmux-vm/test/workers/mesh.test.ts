@@ -75,7 +75,8 @@ describe("the experiment flag", () => {
         .replace("{meshId}", "mesh_00000000000000000000000000")
         .replace("{deviceId}", "dev_00000000000000000000000000")
         .replace("{tunnelId}", "tun_00000000000000000000000000")
-        .replace("{vmId}", "vm_00000000000000000000000000");
+        .replace("{vmId}", "vm_00000000000000000000000000")
+        .replace("{intentId}", "intent-1");
       const body =
         endpoint.name === "enrollDevice" || endpoint.name === "enrollOverlayServer" || endpoint.name === "createOverlayServerCode"
           ? await signedEnroll("mesh_00000000000000000000000000", "laptop", KEY_1)
@@ -199,6 +200,20 @@ describe("device enrollment", () => {
     expect((await call(`/v1/meshes/${meshId}/devices`, key, "POST", await signedEnroll(meshId, "x", "not-a-key"))).status).toBe(400);
     await enroll(key, meshId);
     expect((await call(`/v1/meshes/${meshId}/devices`, key, "POST", await signedEnroll(meshId, "y", KEY_1))).status).toBe(409);
+  });
+
+  it("spends mesh and ACL writes from their own rate bucket, so mesh churn cannot starve the tenant's VM creates", async () => {
+    // Production 2026-11-29: mesh ACL PUTs 429ed on the shared 60/min write bucket, which VM creates and pauses also spend.
+    await h.dispose();
+    await setup({ ratePerMinute: { write: 1, mesh: 2 } });
+    const key = await h.addKey(A, ALL_SCOPES);
+    const meshId = await createMesh(key);
+    expect((await putAcl(key, meshId, 0, [])).status).toBe(200);
+    const limited = await putAcl(key, meshId, 1, []);
+    expect(limited.status).toBe(429);
+    expect(await json(limited)).toMatchObject({ _tag: "QuotaExceeded", budget: "rate" });
+    // The write bucket is untouched by the mesh writes above.
+    expect((await h.request("/v1/vms", bearer(key), { method: "POST", body: {} })).status).toBe(201);
   });
 
   it("refuses a device past the device.perMesh budget before any provider call", async () => {
@@ -469,7 +484,7 @@ describe("tenant isolation", () => {
   };
 
   const pathFor = (template: string, ids: { meshId: string; vmId: string; deviceId: string; tunnelId: string }) =>
-    template.replace("{meshId}", ids.meshId).replace("{vmId}", ids.vmId).replace("{deviceId}", ids.deviceId).replace("{tunnelId}", ids.tunnelId);
+    template.replace("{meshId}", ids.meshId).replace("{vmId}", ids.vmId).replace("{deviceId}", ids.deviceId).replace("{tunnelId}", ids.tunnelId).replace("{intentId}", "intent-1");
 
   const bodyFor = async (name: string, ids: { meshId: string; deviceId: string }) =>
     name === "enrollDevice" || name === "enrollOverlayServer" || name === "createOverlayServerCode"

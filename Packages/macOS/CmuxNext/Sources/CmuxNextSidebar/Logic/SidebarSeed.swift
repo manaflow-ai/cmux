@@ -4,8 +4,10 @@
 /// (`SidebarRowState.stale`), or, for another machine, with placeholder
 /// rows when nothing was saved. While the app is launching, saved sections the live sidebar
 /// does not list yet (pinned, Cloud machines before the machine list
-/// arrives) keep their place. A section that stopped loading spends its
-/// saved rows, so they never come back later. A section given placeholders
+/// arrives) keep their place. A section whose machine has not loaded its rows
+/// yet (`unloaded`) is still loading, after the launch too: its saved rows
+/// never give way to an empty section before the live ones. A section that
+/// stopped loading spends its saved rows, so they never come back later. A section given placeholders
 /// at launch keeps them through the launch grace period. Once the launch has
 /// settled, an empty or unavailable machine section stays empty until live
 /// workspaces arrive. The bars wait out `grace` first, so a machine that
@@ -16,14 +18,12 @@ public struct SidebarSeed {
     static let placeholderCount = 3
 
     public private(set) var sections: [SidebarSection]
-    /// Once the launch has settled, a later reconnect must not resurrect the
-    /// launch-only placeholder bars.
-    private var settled = false
-    /// A failed first connection is terminal for this seed. If a transient
-    /// status callback still says `connecting`, it must not re-arm the bars.
-    private var suppressedSections: Set<SectionID> = []
+    /// `settled`: once the launch has settled, a later reconnect must not resurrect the launch-only placeholder bars.
+    /// `suppressed`: a failed first connection is terminal for this seed; a transient `connecting` callback must not
+    /// re-arm the bars. Its `saved` is filled from `sections` at each merge.
+    private var state = RustSidebarRules.SeedState()
     public let grace: SidebarPlaceholderGrace
-    /// Holds one list's "Connecting…" labels for the startup deadline (`holdingConnectingLabels`).
+    /// Keeps automatic connection labels quiet while retaining the saved rows (`holdingConnectingLabels`).
     public let connecting: SidebarPlaceholderGrace
 
     public init(sections: [SidebarSection] = [], grace: SidebarPlaceholderGrace = SidebarPlaceholderGrace(),
@@ -38,49 +38,47 @@ public struct SidebarSeed {
     /// `failed` lists machines whose first connection gave up while their
     /// header still says connecting: their placeholders end and do not
     /// reappear during a later connecting callback.
-    public mutating func merge(_ live: [SidebarSection], launching: Bool, failed: Set<MachineID> = []) -> [SidebarSection] {
-        if !launching, !settled {
-            settled = true
-            // Cancel a pending grace callback before it can repopulate rows
-            // from the launch-only projection.
-            grace.keep([])
+    /// `unloaded` lists machines whose rows have not been loaded yet (no first tree from their daemon).
+    public mutating func merge(_ live: [SidebarSection], launching: Bool, failed: Set<MachineID> = [],
+                               unloaded: Set<MachineID> = []) -> [SidebarSection] {
+        var request = RustSidebarRules.Request("seed_merge")
+        state.saved = sections.map { RustSidebarRules.key($0.id) }
+        request.state = state
+        request.launching = launching
+        request.failed = failed.map(\.rawValue).sorted()
+        request.unloaded = unloaded.map(\.rawValue).sorted()
+        request.live = live.map { section in
+            .init(id: RustSidebarRules.key(section.id), machine: section.machine.map {
+                .init(id: $0.id.rawValue, local: $0.kind == .local, status: $0.status.rawValue, needs_attention: $0.status.needsAttention)
+            }, has_workspaces: !section.workspaces.isEmpty)
         }
-        var result: [SidebarSection] = []
-        for section in live {
-            let loading = Self.isLoading(section, launching: launching)
-            let machineFailed = section.machine.map { failed.contains($0.id) || $0.status.needsAttention } ?? false
-            if machineFailed {
-                suppressedSections.insert(section.id)
-                grace.reset(section.id)
-            }
-            if !loading {
-                sections.removeAll { $0.id == section.id }
-                grace.reset(section.id)
-            }
-            guard loading, section.workspaces.isEmpty else {
-                result.append(section)
-                continue
-            }
-            var filled = section
-            if let saved = sections.first(where: { $0.id == section.id }) {
-                filled.nodes = saved.nodes
-            } else if let machine = section.machine, machine.kind != .local, launching, !settled, !machineFailed,
-                      !suppressedSections.contains(section.id) {
+        guard let plan = RustSidebarRules.seed(request), plan.steps.count == live.count else { return live }
+        // Cancel a pending grace callback before it can repopulate rows from the launch-only projection.
+        if plan.settle_now { grace.keep([]) }
+        var filled = live
+        for (index, step) in plan.steps.enumerated() {
+            if step.reset_grace { grace.reset(live[index].id) }
+            switch step.fill {
+            case "saved":
+                if let saved = sections.first(where: { $0.id == live[index].id }) { filled[index].nodes = saved.nodes }
+            case "placeholders_if_allowed":
                 // Only another machine shows placeholder bars: this Mac's daemon answers within the launch,
                 // so its section stays empty until its rows come, never a loading look (Lawrence 2026-10-16).
-                if grace.allows(section.id) { filled.nodes = Self.placeholders(machine: machine.id).map(SidebarNode.workspace) }
+                if let machine = live[index].machine, grace.allows(live[index].id) {
+                    filled[index].nodes = Self.placeholders(machine: machine.id).map(SidebarNode.workspace)
+                }
+            default:
+                break
             }
-            result.append(filled)
         }
-        let listed = Set(live.map(\.id))
-        if launching {
-            for (index, saved) in sections.enumerated() where !listed.contains(saved.id) {
-                result.insert(saved, at: min(index, result.count))
-            }
-        } else {
-            sections.removeAll { !listed.contains($0.id) }
-            grace.keep(listed)
+        let byID = Dictionary(sections.map { (RustSidebarRules.key($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        var result: [SidebarSection] = []
+        for entry in plan.order {
+            if let index = entry.live { result.append(filled[index]) } else if let id = entry.saved, let saved = byID[id] { result.append(saved) }
         }
+        sections = plan.state.saved.compactMap { byID[$0] }
+        state = plan.state
+        if plan.keep_listed { grace.keep(Set(live.map(\.id))) }
         return result
     }
 
@@ -90,13 +88,6 @@ public struct SidebarSeed {
     /// alone where the sidebar goes.
     public func isReadyForReveal(_ shown: [SidebarSection], launching: Bool) -> Bool {
         !launching || sections.allSatisfy(\.workspaces.isEmpty) || shown.contains { $0.workspaces.contains { $0.rowState != .placeholder } }
-    }
-
-    /// The local machine (and the pinned area, which holds its rows) loads
-    /// until the launch ends; another machine while it connects.
-    static func isLoading(_ section: SidebarSection, launching: Bool) -> Bool {
-        guard let machine = section.machine else { return launching }
-        return machine.kind == .local ? launching : machine.status == .connecting
     }
 
     /// Placeholder rows of machine `machine`; their ids never collide with

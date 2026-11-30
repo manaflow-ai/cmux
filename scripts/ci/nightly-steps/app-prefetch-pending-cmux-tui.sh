@@ -11,11 +11,18 @@
 #   start   start the background wait and install
 #   run     (the background command) wait for the tree's client, then install it on a scratch bundle
 set -euo pipefail
+# nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
+# before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
+# files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
+client_arch=universal
+[[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
 scratch="$RUNNER_TEMP/cmux-tui-prefetch/cmux.app"
 case "${1:-}" in
   start)
     rm -rf "${scratch%/*}"
     mkdir -p "$scratch/Contents"
+    # app-bundle-cmux-tui-client.sh counts its bounded tree wait from here, beside the compile.
+    date +%s >"${scratch%/*}/started_epoch"
     GH_TOKEN="${PREFETCH_GH_TOKEN:-}" \
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-client -- \
       bash "$0" run \
@@ -25,6 +32,7 @@ case "${1:-}" in
     read -r -a candidates <<<"$TREE_CANDIDATES"
     commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${candidates[@]}")"
     exec ./scripts/install-cmux-tui-client.sh "$scratch" \
+      --arch "$client_arch" \
       --manifest-url "https://files.cmux.com/cmux-tui/${commit}/manifest.json" \
       --expected-commit "$commit" \
       --require-capability wireguard-hub \
