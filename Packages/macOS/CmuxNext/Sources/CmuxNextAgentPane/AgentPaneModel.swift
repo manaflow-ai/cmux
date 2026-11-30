@@ -507,6 +507,8 @@ public final class AgentPaneModel {
     @ObservationIgnored public var neverPooled = false
     /// Its page was closed (``AgentPaneView/close()``): it is no longer a live page (``AgentPageLiveness``).
     @ObservationIgnored public internal(set) var pageClosed = false
+    /// When this tab's page got each step of opening (``AgentPageStamps``), reported by `agent.chat.perf` as `page_stamps`.
+    public var pageStamps = AgentPageStamps()
     /// What a new chat inherits from the tab it was opened from.
     @ObservationIgnored private(set) var seed: AgentPaneSeedSource?
 
@@ -691,6 +693,7 @@ public final class AgentPaneModel {
             // on that empty frame; the page reports again after mount.
             if newTab != nil, newTabDrawn == false { return AgentPaneReply.success() }
             AgentPaneLaunchTimings.shared.mark(newTab != nil ? "agent_pane.newtab_painted" : "agent_pane.painted")
+            if newTab == nil { pageStamps.mark("first_frame") }
             if settled, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.painted_settled") }
             // The live page drew the chat (not the saved copy): the relaunch bench's `page_painted_ms`.
             if !copy, newTab == nil { AgentPaneLaunchTimings.shared.mark("agent_pane.page_painted") }

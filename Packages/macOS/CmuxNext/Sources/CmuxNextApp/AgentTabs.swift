@@ -42,16 +42,6 @@ extension AgentTabStore {
     static func localMachineName(showcase: Bool, read: () async -> String) async -> String {
         showcase ? showcaseMachineName : await read()
     }
-
-    static func displayName(_ name: String) -> String? {
-        var result = ""
-        for character in name where !character.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
-            guard result.utf8.count + String(character).utf8.count <= 255 else { break }
-            result.append(character)
-        }
-        let trimmed = result.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? nil : trimmed
-    }
 }
 
 /// The pane views of agent chat tabs (the React acpmux pane, CmuxNextAgentPane).
@@ -166,7 +156,7 @@ final class AgentTabStore {
     var daemonListing: @MainActor (TabModel) -> DaemonService? = { _ in nil }
     /// This Mac's name for other Macs that show its tabs ("This chat runs on <name>"): ≤255 bytes, no control characters.
     var localHostName: String? {
-        didSet { localHostName = localHostName.flatMap(Self.displayName) }
+        didSet { localHostName = localHostName.flatMap(AgentMachineDisplayName.clean) }
     }
     /// Reads this Mac's `install:<id>` (AppServices: the Cloud device id), on need.
     var resolveLocalHost: @MainActor () -> String? = { nil }
@@ -230,6 +220,7 @@ final class AgentTabStore {
     /// Tab `key` got a page (built or adopted from the spare), drawn or not: a page built while its
     /// tab does not draw starts its hidden clock (`HiddenChatPages.pageBuilt`).
     var onPageBuilt: ((String) -> Void)?
+    let pageStampBook = AgentPageStampBook() // what a tab with no page yet was asked (`agent.chat.perf` `page_stamps`)
     /// Every page is asked what it holds now (true), or that ended (false) (`HiddenChatPages.holdAwake`).
     var onCollectingPages: ((Bool) -> Void)?
     /// Closed pages leave the view tree at once; their teardown waits (R81).
@@ -541,6 +532,7 @@ final class AgentTabStore {
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
         let tabKey = tabKey(key, machine: machine)
         if let view = views[tabKey] { return view }; if let front = frontedChats.front(of: tabKey) { return CloudFrontedChats.view(of: tabKey, front, in: self) } // a Mac tab that shows a Cloud chat draws its page (CloudFrontedChats)
+        pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
         guard let (record, store) = known ?? record(for: tabKey) else { return nil }
         let kind = hostKind(record, listedHere: daemon(for: tabKey)?.isLocal != false)
