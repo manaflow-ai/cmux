@@ -40,7 +40,13 @@ public struct AgentPaneOpenTiming: Sendable {
         case spare
     }
 
-    public init(kind: Kind, started: ContinuousClock.Instant = .now, launchMs: Int? = Self.msSinceProcessStart()) {
+    /// An open now, its launch time read from the process start. (A public default argument can't call
+    /// `msSinceProcessStart`: it reads Foundation and the process table, which this module imports internally.)
+    public init(kind: Kind, started: ContinuousClock.Instant = .now) {
+        self.init(kind: kind, started: started, launchMs: Self.msSinceProcessStart())
+    }
+
+    public init(kind: Kind, started: ContinuousClock.Instant = .now, launchMs: Int?) {
         self.kind = kind
         self.started = started
         self.launchMs = launchMs
@@ -48,8 +54,8 @@ public struct AgentPaneOpenTiming: Sendable {
 
     /// Milliseconds since this process started (`kinfo_proc.p_starttime`, one sysctl per open), by the
     /// wall clock; nil when the start is unread.
-    public static func msSinceProcessStart(now: Date = Date(),
-                                           startUs: UInt64? = EventSourceProcesses.startTime(getpid())) -> Int? {
+    static func msSinceProcessStart(now: Date = Date(),
+                                    startUs: UInt64? = EventSourceProcesses.startTime(getpid())) -> Int? {
         guard let startUs else { return nil }
         let nowUs = now.timeIntervalSince1970 * 1_000_000
         guard nowUs >= Double(startUs) else { return 0 }
