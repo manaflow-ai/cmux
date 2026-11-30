@@ -225,7 +225,7 @@ impl Host {
                 meta.own_mem = true;
                 meta.dirty_base = false;
                 meta.state_since_ms = now_ms();
-                write_json(&dir.join("meta.json"), &meta).await?;
+                write_json(&self.meta_path(id), &meta).await?;
                 write_json(&dir.join(MACHINE_MANIFEST), &man).await
             }
             .await;
