@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Wake kind 1 of a paused agent machine (cmuxterm-hq `docs/rfd/0017-pausing-agent-machines.md`):
 //! a message sent to a machine that is paused is held and delivered exactly once, also when the
 //! send is retried while the machine resumes, and also when the sending daemon restarts meanwhile.
