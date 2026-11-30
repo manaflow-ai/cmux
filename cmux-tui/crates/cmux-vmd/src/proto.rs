@@ -102,6 +102,9 @@ pub enum GuestResponse {
     Pong {
         /// Guest uptime in milliseconds, from /proc/uptime.
         uptime_ms: u64,
+        /// Memory and root disk now; absent from an agent older than the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        health: Option<GuestHealth>,
     },
     Exec {
         exit_code: i32,
@@ -109,6 +112,16 @@ pub enum GuestResponse {
         stdout: String,
         /// base64
         stderr: String,
+        /// The signal that ended the process, when one did (then `exit_code` is -1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        /// The guest kernel's OOM killer fired while the command ran (`oom_kill` in
+        /// /proc/vmstat moved).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oom_killed: bool,
+        /// The root disk was full (under 16 MiB or 0.5% free) when the command ended.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disk_full: bool,
     },
     File {
         /// base64
@@ -123,6 +136,15 @@ pub enum GuestResponse {
         exit_code: i32,
         stdout_len: u64,
         stderr_len: u64,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oom_killed: bool,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disk_full: bool,
     },
     Ok,
     /// The answer to [`GuestRequest::SetClock`]: how far the guest's clock moved (host time
@@ -133,6 +155,20 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+}
+
+/// A guest's memory and root disk, as its agent read them for one ping.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestHealth {
+    /// `MemTotal` and `MemAvailable` from /proc/meminfo.
+    pub mem_total_kib: u64,
+    pub mem_available_kib: u64,
+    /// statvfs of `/`: size and space free to unprivileged writers.
+    pub root_total_kib: u64,
+    pub root_free_kib: u64,
+    /// `oom_kill` from /proc/vmstat: OOM kills since boot.
+    #[serde(default)]
+    pub oom_kills: u64,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference

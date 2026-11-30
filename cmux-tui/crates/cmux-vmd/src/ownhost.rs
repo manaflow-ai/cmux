@@ -449,7 +449,7 @@ impl OwnHost {
             timeout_ms: 60_000,
             ..ExecRequest::default()
         };
-        let (code, _out, err) = self.host.exec(vm, req).await?;
+        let (code, _out, err, _facts) = self.host.exec(vm, req).await?;
         if code != 0 {
             return Err(backend(anyhow::anyhow!(
                 "guest edge setup exited {code}: {}",
@@ -833,13 +833,14 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         timeout_ms: b.timeout_ms,
         ..ExecRequest::default()
     };
-    let (exit_code, stdout, stderr) = own.host.exec(&id, req).await?;
-    Ok(Json(json!({
+    let (exit_code, stdout, stderr, facts) = own.host.exec(&id, req).await?;
+    let mut out = json!({
         "exit_code": exit_code,
         "stdout_b64": B64.encode(stdout),
         "stderr_b64": B64.encode(stderr),
-    }))
-    .into_response())
+    });
+    crate::server::merge_facts(&mut out, &facts);
+    Ok(Json(out).into_response())
 }
 
 async fn put_edge_rule(
