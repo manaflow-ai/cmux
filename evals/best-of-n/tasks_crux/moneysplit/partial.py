@@ -7,6 +7,16 @@ What is left over is handed out one `unit` at a time to the parts with the large
 the larger weight, then to the earlier part. A negative amount splits as its absolute value would, every share
 negated. A part with weight 0 always gets 0. Every share is a multiple of `unit`.
 
+`weights` may also be a dict of name -> weight: the result is then a dict with the same keys in the same
+order ("earlier" means earlier in that order). A weight may be a float: it counts as the decimal it prints as
+(0.1 is exactly one tenth), so shares that are equal on paper tie, whatever binary floats would say. split_even and describe take what split takes.
+
+split(..., cap=None): with a cap, no share's size (its absolute value) may exceed `cap`. Any part whose exact
+share would exceed it is held at exactly `cap`, and the rest of the amount is re-split by exact share among the
+other parts, again and again until no exact share exceeds `cap`; only then is anything rounded, as above (a part
+held at the cap gets no leftover unit). A cap that is not a multiple of `unit`, below 0, or too small for the
+parts with weight above 0 to hold the amount raises ValueError.
+
 ValueError: an amount that is not a multiple of `unit`, a unit below 1, a negative weight, or weights that are
 empty or all zero.
 """

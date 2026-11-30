@@ -91,3 +91,17 @@ def test_limiter_keys_and_forget_idle():
     assert lim.forget_idle(1) == 1  # b refilled to full by 1; a has 1 token
     assert lim.forget_idle(2) == 1  # a full at 2
     assert lim.allow("a", 2) and lim.allow("a", 2) and not lim.allow("a", 2)
+
+
+def test_failed_or_query_calls_leave_no_bucket():
+    lim = Limiter(1, 2)
+    raises(ValueError, lim.allow, "big", 0, 3)
+    raises(ValueError, lim.allow, "zero", 0, 0)
+    assert close(lim.retry_after("q", 0), 0.0)
+    assert close(lim.retry_after("q", 0, 2), 0.0)
+    raises(ValueError, lim.retry_after, "q", 0, 3)
+    assert lim.forget_idle(0) == 0  # none of those calls made a bucket
+    assert lim.allow("a", 0, 2)
+    assert close(lim.retry_after("a", 0, 2), 2.0)
+    raises(ValueError, lim.allow, "a", 0, 3)  # an existing key still raises, and keeps its bucket
+    assert lim.forget_idle(1) == 0 and lim.forget_idle(2) == 1

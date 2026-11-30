@@ -58,3 +58,42 @@ def test_invalid_raise():
 def test_never_matches_raises():
     raises(ValueError, next_run, "0 0 31 2 *", D(2026, 1, 1))
     raises(ValueError, next_run, "0 0 30 2 *", D(2026, 1, 1))
+
+
+def test_month_and_day_names():
+    # 2026-12-04 is a Friday
+    assert next_runs("0 9 * * mon-fri", D(2026, 12, 4, 10, 0), 2) == [D(2026, 12, 7, 9, 0), D(2026, 12, 8, 9, 0)]
+    assert next_run("0 9 * * SAT,Sun", D(2026, 12, 4, 10, 0)) == D(2026, 12, 5, 9, 0)
+    assert next_run("0 0 1 jun-aug/2 *", D(2026, 6, 2)) == D(2026, 8, 1)
+    assert next_run("0 0 1 Dec *", D(2026, 1, 1)) == D(2026, 12, 1)
+    # names and the day rule together: the 13th, or any Friday
+    assert next_runs("0 0 13 * fri", D(2026, 12, 4, 1, 0), 3) == [D(2026, 12, 11), D(2026, 12, 13), D(2026, 12, 18)]
+    raises(ValueError, next_run, "0 0 * * mon-xyz", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * jan/feb *", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * * fri-mon", D(2026, 1, 1))
+
+
+def test_last_day_of_month():
+    assert next_runs("0 0 L * *", D(2026, 1, 31, 1, 0), 3) == [D(2026, 2, 28), D(2026, 3, 31), D(2026, 4, 30)]
+    assert next_run("0 0 L feb *", D(2028, 1, 1)) == D(2028, 2, 29)
+    assert next_runs("0 0 1,L-1 * *", D(2026, 2, 1, 1, 0), 2) == [D(2026, 2, 27), D(2026, 3, 1)]
+    # L restricts day of month, so the day rule's OR applies: last day, or any Sunday (2026-12-06 is a Sunday)
+    assert next_runs("0 0 L * sun", D(2026, 11, 29, 1, 0), 2) == [D(2026, 11, 30), D(2026, 12, 6)]
+    raises(ValueError, next_run, "0 0 L-31 * *", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 L/2 * *", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * L *", D(2026, 1, 1))
+
+
+def test_nth_and_last_weekday():
+    # Fridays in Dec 2026: 4, 11, 18, 25; Jan 2027: 1, 8, 15
+    assert next_runs("0 9 * * fri#2", D(2026, 11, 30), 2) == [D(2026, 12, 11, 9, 0), D(2027, 1, 8, 9, 0)]
+    assert next_runs("0 9 * * 5L", D(2026, 12, 1), 2) == [D(2026, 12, 25, 9, 0), D(2027, 1, 29, 9, 0)]
+    assert next_run("0 0 * * 7#1", D(2026, 12, 1)) == D(2026, 12, 6)
+    assert next_run("0 0 * * sunL,mon#1", D(2026, 12, 1)) == D(2026, 12, 7)
+    # fri#5 skips months with four Fridays: Jan 2027 has five (1 ... 29)
+    assert next_run("0 0 * * fri#5", D(2026, 12, 1)) == D(2027, 1, 29)
+    # with day of month restricted too, the day rule ORs them: the 1st, or the 2nd Friday
+    assert next_runs("0 0 1 * fri#2", D(2026, 12, 2), 2) == [D(2026, 12, 11), D(2027, 1, 1)]
+    raises(ValueError, next_run, "0 0 * * fri#6", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * * fri#0", D(2026, 1, 1))
+    raises(ValueError, next_run, "0 0 * * mon-fri#2", D(2026, 1, 1))

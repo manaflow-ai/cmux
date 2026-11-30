@@ -9,7 +9,8 @@ False. A cost above burst raises ValueError, as do cost, rate or burst <= 0.
 retry_after(now, cost=1): seconds from `now` until allow(now + s, cost) would succeed (0.0 if now); changes nothing.
 
 Limiter(rate, burst): a bucket per key, full at first use. forget_idle(now) drops buckets full at `now`, returns
-the count dropped.
+the count dropped. Only a call that can succeed counts as a use: a Limiter.allow that raises, and any
+Limiter.retry_after on a key with no bucket (answered as a full bucket would), leave no bucket behind.
 """
 from __future__ import annotations
 
