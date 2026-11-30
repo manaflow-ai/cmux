@@ -148,7 +148,7 @@ pub fn drain(
                 }
                 match m.arm_retry() {
                     Ok(true) => {
-                        log(&format!("armed {RETRY_UNIT}.timer: looks again every {RETRY_EVERY}"))
+                        log(&format!("armed {RETRY_UNIT}.timer: looks again every {RETRY_EVERY}"));
                     }
                     Ok(false) => {}
                     Err(e) => log(&format!("arming {RETRY_UNIT}.timer: {e}")),
