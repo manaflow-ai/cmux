@@ -5,7 +5,7 @@ name: PR media on ready for review
 # Pick tours job for a label-event CI run (ci.yml's run-name ends `;trigger=label`). So marking a same-repository
 # pull request ready dispatches pr-media.yml for it, as `gh workflow run pr-media.yml -f pr=<n>` does: the plan
 # reads the head's latest CI run, and waits for one still running. Nothing from the pull request is checked out
-# or run here: the job reads the event and calls the dispatch API, on a GitHub-hosted runner.
+# or run here: the job reads the event and calls the dispatch API, on a one-job pull request control VM.
 on:
   pull_request_target:
     types: [ready_for_review]
@@ -18,7 +18,7 @@ env:
 jobs:
   dispatch:
     if: ${{ github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_QUOTA_HOLD != '1' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-pr-control-jit-x64' }} # ephemeral-required: pull_request_target with an actions-write token
     timeout-minutes: 3
     permissions:
       actions: write # dispatch pr-media.yml
