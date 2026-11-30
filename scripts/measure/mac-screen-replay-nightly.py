@@ -142,8 +142,8 @@ def retry_tabs(report: dict) -> list[str]:
     """The ids to `tab ID focus` before replaying once more, the store tab first: a replay that played into a tab
     but put no frame on glass.
 
-    `tab focus` resolves the store tab id (tab_...), not the page key: every 11-29/11-30 run (cmux31, cmux32,
-    cmux14, NIGHTLYs 4632599195001 and 4635901076201) focused `local-page:mac-screen:UUID` first, got "no tab
+    `tab focus` resolves the store tab id (tab_...), not the page key: every 11-29/11-30 fleet run (three Macs,
+    NIGHTLYs 4632599195001 and 4635901076201) focused `local-page:mac-screen:UUID` first, got "no tab
     matches", replayed into a pane nobody drew, and read frames_presented 0 with window_on_primary_display false."""
     if report.get("ok") is True and isinstance(report.get("decode_present_ms"), dict):
         return []

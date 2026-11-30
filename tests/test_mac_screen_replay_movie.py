@@ -103,7 +103,7 @@ class TabReadTest(unittest.TestCase):
         self.assertEqual(replay.retry_tabs({"ok": False, "error": "no app"}), [])
 
     def test_retry_focuses_the_store_tab_before_the_page_key(self) -> None:
-        # cmux31 2026-11-30 07:30Z: `tab local-page:mac-screen:UUID focus` -> "no tab matches"; tab.focus takes tab_...
+        # A fleet Mac, 2026-11-30 07:30Z: `tab local-page:mac-screen:UUID focus` -> "no tab matches"; tab.focus takes tab_...
         got = replay.retry_tabs({"ok": False, "tab": "local-page:mac-screen:e98f", "store_tab": "tab_10df",
                                  "frames_presented": 0})
         self.assertEqual(got, ["tab_10df", "local-page:mac-screen:e98f"])
