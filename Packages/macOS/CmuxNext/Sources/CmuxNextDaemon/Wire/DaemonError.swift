@@ -17,9 +17,6 @@ public enum DaemonError: Error, Sendable, Equatable, CustomStringConvertible {
     case wrongApp(String)
     case unsupportedProtocol(Int)
     case missingCapabilities([String])
-    /// The daemon is newer than this app and no longer speaks its protocol (its `min_protocol`
-    /// is past ours): update the app. Never handed off to the older bundled build.
-    case appTooOld(minProtocol: Int)
     /// No bundled or override cmux-tui binary was found.
     case binaryNotFound(searched: [String])
     case launchFailed(String)
@@ -47,8 +44,7 @@ public enum DaemonError: Error, Sendable, Equatable, CustomStringConvertible {
         case .command(let cmd, let message, let code, _, _): "\(cmd) failed: \(message)\(code.map { " [\($0)]" } ?? "")"
         case .malformedResponse(let detail): "malformed cmux-tui response: \(detail)"
         case .wrongApp(let app): "socket is served by \(app), not cmux-tui"
-        case .unsupportedProtocol(let version): "cmux-tui protocol \(version) is older than this app supports"
-        case .appTooOld(let minimum): "cmux-tui needs protocol \(minimum) or newer; this app is older"
+        case .unsupportedProtocol(let version): "cmux-tui protocol \(version) is not supported (need 12)"
         case .missingCapabilities(let names): "cmux-tui lacks capabilities: \(names.joined(separator: ", "))"
         case .binaryNotFound(let searched): "cmux-tui binary not found (searched \(searched.joined(separator: ", ")))"
         case .launchFailed(let detail): "cmux-tui server ensure failed: \(detail)"
@@ -76,12 +72,6 @@ extension DaemonError {
 
     /// Whether `error` is a ``DaemonError`` whose reply missed its deadline (``isMissedDeadline``).
     public static func missedDeadline(_ error: any Error) -> Bool { (error as? DaemonError)?.isMissedDeadline == true }
-
-    /// A newer daemon refused this older app (``appTooOld(minProtocol:)``): the app needs the update.
-    public var isNewerOwnerRefusal: Bool {
-        if case .appTooOld = self { return true }
-        return false
-    }
 
     /// A lost or restarting connection (retry), as opposed to the daemon's own refusal.
     public var isLostConnection: Bool {
@@ -116,10 +106,4 @@ extension DaemonError {
         if case .command(_, _, let code, _, _) = self { return code == Self.remoteDeniedCode }
         return false
     }
-}
-
-/// A machine's refusal of a request that carries the reason code its far daemon gave (acpmux's `data.reason`, such as
-/// `daemon.restarting`), for callers below the module that names the refusal (``CloudWait/linkDropped(_:)``).
-public protocol DaemonRefusalReason: Error {
-    var refusalReason: String? { get }
 }

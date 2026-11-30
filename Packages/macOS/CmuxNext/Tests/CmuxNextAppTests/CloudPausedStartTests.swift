@@ -115,24 +115,6 @@ struct CloudPausedStartTests {
         #expect(session.machine.status == .paused)
     }
 
-    /// A claimed spare: the claim's answer gave its record as running just now, so the start does not read the list
-    /// again first (a claimed spare's whole `connect.resume`); an answer past Rust's window, or a list's record, is read.
-    @Test func aStartTakesARecordTheClaimJustAnsweredRunning() async {
-        let session = Self.session(.running, LateReceiverResolver(refusing: 0, dials: CloudPausedStartTests.Dials()))
-        defer { session.disconnect() }
-        var reads = 0
-        session.refresher = { _ in reads += 1 }
-        session.answeredAt = .now
-        await session.refreshIfMaybePaused()
-        #expect(reads == 0)
-        session.answeredAt = ContinuousClock.now.advanced(by: .seconds(-11))
-        await session.refreshIfMaybePaused()
-        #expect(reads == 1)
-        session.answeredAt = nil
-        await session.refreshIfMaybePaused()
-        #expect(reads == 2)
-    }
-
     /// The record read running, the dial found the machine parked (its end's list read says paused): the start's
     /// wait resumes it and dials again, instead of ending on "didn't connect".
     @Test func aStartsWaitResumesAMachineThatTurnsOutPausedOnConnect() async {
@@ -221,51 +203,6 @@ struct CloudListedMachineRowTests {
         """#.utf8)
         let machine = try #require(CloudMachine(next: try JSONDecoder().decode(JSONValue.self, from: data)))
         #expect(machine.createdAt == Date(timeIntervalSince1970: 1_793_868_882))
-    }
-
-    /// cmux#66354: a send on a paused chat waited for Resume Machine's answer, which comes after the provider call
-    /// (answered p50 4.8 s, up to 23 s, on a 30 s pause; the guest ran at 3.1 s), and dialed only then. A person's
-    /// resume now dials on the first record that reads the machine started, while the start has not answered.
-    @Test func aPersonsResumeDialsOnTheStartedRecordBeforeTheStartAnswers() async {
-        let dials = CloudPausedStartTests.Dials()
-        let session = CloudPausedStartTests.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
-        defer { session.disconnect() }
-        let answer = AsyncStream<Void>.makeStream()
-        session.resumer = { [weak session] _, _ in
-            guard let session else { return }
-            var started = session.machine
-            started.status = .starting
-            started.pendingChange = .starting
-            session.applyRecord(started)
-            // The start's answer is still out.
-            for await _ in answer.stream { break }
-        }
-        session.attach(origin: .user)
-        #expect(await CloudWait.holds(within: .seconds(10)) { dials.answered > 0 },
-                "the started machine was dialed only after the start answered")
-        answer.continuation.yield()
-        answer.continuation.finish()
-    }
-
-    /// A resume already in flight (a typing prewarm or a wake on focus, whose start is out and whose record does
-    /// not read it started yet): Enter's attach used to do nothing and the dial waited for a running record. It
-    /// dials on the record that reads it started, and a script's attach still waits for running.
-    @Test func aPersonsAttachDuringAResumeInFlightDialsOnTheStartedRecord() async {
-        let dials = CloudPausedStartTests.Dials()
-        let session = CloudPausedStartTests.session(.paused, LateReceiverResolver(refusing: 0, dials: dials))
-        defer { session.disconnect() }
-        var waking = session.machine
-        waking.pendingChange = .starting
-        session.applyRecord(waking)
-        session.attach(origin: .user)
-        // The platform still reads it paused: no dial yet (it would be refused, `cloud.machine.paused`).
-        #expect(dials.answered == 0 && dials.refused == 0)
-        var started = session.machine
-        started.status = .starting
-        session.applyRecord(started)
-        #expect(await CloudWait.holds(within: .seconds(10)) { dials.answered > 0 },
-                "Enter during a resume in flight never dialed the started machine")
-        #expect(session.resumeFailure == nil)
     }
 }
 

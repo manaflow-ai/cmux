@@ -11,15 +11,23 @@ import Foundation
 extension SidebarMapping {
     /// The daemon's default for the next workspace (`workspace-N`, cmux-tui
     /// `Mux::default_workspace_name`): one more than the highest `workspace-N`
-    /// name and than the count of workspaces, the home workspace not counted
-    /// (cmux-app-workspace-creation `naming.rs`, op `workspace_creation_default_name`).
+    /// name and than the count of workspaces (the home workspace not counted).
     /// `existing` are the machine's listed workspace names (home left out);
     /// `reserved` are the names given to creates the daemon has not listed
     /// yet, so a key-repeat burst numbers each create once, in press order.
     /// The app sends this name with the create, so the row's title is the
     /// daemon's title from the press.
     public static func defaultWorkspaceName(existing: [String], reserved: [String]) -> String {
-        nextName(existing.map { ListedName(name: $0, kind: nil) }, reserved: reserved)
+        func number(_ name: String) -> Int? {
+            guard name.hasPrefix(defaultNamePrefix) else { return nil }
+            let digits = name.dropFirst(defaultNamePrefix.count)
+            guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return Int(digits)
+        }
+        // A reserved name the machine lists already is counted once.
+        let unlisted = reserved.filter { !existing.contains($0) }
+        let highest = (existing + unlisted).compactMap(number).max() ?? 0
+        return defaultNamePrefix + String(max(highest, existing.count + unlisted.count) + 1)
     }
 
     /// The prefix of the daemon's default workspace names.
@@ -28,18 +36,7 @@ extension SidebarMapping {
     /// `defaultWorkspaceName` for the machine of `store`: its listed
     /// workspaces but the home workspace.
     @MainActor public static func nextWorkspaceName(in store: DaemonStore, reserved: [String]) -> String {
-        nextName(store.workspaces.map { ListedName(name: $0.name, kind: $0.kind) }, reserved: reserved)
-    }
-
-    private struct ListedName: Encodable { var name: String, kind: String? }
-
-    /// The op's name for `workspaces` (home left out by its kind) and `reserved`; with no answer,
-    /// one past the count, which the op's rule never goes below.
-    private static func nextName(_ workspaces: [ListedName], reserved: [String]) -> String {
-        struct Request: Encodable { var workspaces: [ListedName], reserved: [String] }
-        struct Reply: Decodable { var name: String }
-        return WorkspaceCreationFFI.call("default_name", Request(workspaces: workspaces, reserved: reserved), as: Reply.self)?.name
-            ?? defaultNamePrefix + String(workspaces.count(where: { $0.kind != homeKind }) + Set(reserved).count + 1)
+        defaultWorkspaceName(existing: store.workspaces.filter { $0.kind != homeKind }.map(\.name), reserved: reserved)
     }
 
     /// The row of workspace `id` on `machine` while it is created, as the
