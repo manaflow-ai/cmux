@@ -39,7 +39,7 @@ import Testing
         updater.announcementsFetch = false
         updater.notesLoader = { _ in nil }
         let effects = Effects()
-        updater.acceptAvailable = { effects.downloads += 1 }
+        updater.acceptAvailable = { _ in effects.downloads += 1; return false }
         updater.installStaged = { effects.installs += 1 }
         updater.cancelStaged = { effects.cancels += 1; return true }
         updater.preflightOverride = { nil }
