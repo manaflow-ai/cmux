@@ -1425,6 +1425,25 @@ jobs:
       # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
       # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
       # as cold and adds 20 min.
+      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it every 30 min on feat-cmux-next, for the
+      # members the base fails to compile): a member the base already fails and this change does not touch is left out,
+      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the cmux-vmd
+      # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
+      # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
+      - name: Read the base's clippy verdict
+        id: base-verdict
+        if: ${{ steps.tree.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/clippy-base-verdict"
+          bash scripts/ci/clippy-base-seed.sh verdict "$dir" "$(git rev-parse HEAD^1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$dir/verdict.json" ]]; then echo "file=$dir/verdict.json" >> "$GITHUB_OUTPUT"; fi
+
       - name: Size the compile step's time bound
         if: ${{ steps.tree.outputs.hit != 'true' }}
         id: compile-size
@@ -1435,9 +1454,18 @@ jobs:
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/cmux-tui-compile-size"
-          rm -f "$out"
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --size-out "$out" >/dev/null 2>&1 || true
+          names="$RUNNER_TEMP/cmux-tui-compile-names"
+          rm -f "$out" "$names"
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --size-out "$out" --selected-out "$names" >/dev/null 2>&1 || true
           n="$(tr -dc 0-9 < "$out" 2>/dev/null || true)"; n="${n:-0}"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (#68897). At the 6 GiB-a-rustc first pass
+          # (-j4 in a 24 GiB slot) the kernel SIGKILLed it beside its dependents, and the -j1 rerun then ran into this
+          # bound: 5 of 16 sampled compile reds 12:30-16:10Z 2026-11-30 (jobs 141903108372, 141927408128,
+          # 141989651012: killed at 14-25 min, timed out at 25-45), each drawing a rerun. With acpmux selected the first
+          # pass runs at 10 GiB a rustc (-j2), as the other acpmux clippy steps do; without it, at 6.
+          gib=6
+          if grep -qx acpmux "$names" 2>/dev/null; then gib=10; fi
+          echo "gib=$gib" >> "$GITHUB_OUTPUT"
           minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
           target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
           fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
@@ -1445,7 +1473,7 @@ jobs:
           if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
           (( minutes <= 60 )) || minutes=60
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
-          echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min, $gib GiB a rustc" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compile the changed cmux-tui crates and their dependents
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -1453,6 +1481,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
@@ -1464,7 +1493,7 @@ jobs:
           # memory's 6 GiB a job (cargo-mem-jobs.sh default, at most 4); when a rustc was killed (cmux-tui-clippy-changed.py
           # prints "the compiler was killed"), the same command runs again at -j1, where cargo finds every unit the
           # first pass finished fresh and builds only the rest. CMUX_TUI_COMPILE_GIB_PER_RUSTC sizes the first pass.
-          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-6}" --max 4)"
+          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-${{ steps.compile-size.outputs.gib || 6 }}}" --max 4)"
           export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"

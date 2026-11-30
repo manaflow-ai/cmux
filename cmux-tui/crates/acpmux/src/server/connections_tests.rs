@@ -1350,3 +1350,20 @@ fn autocloud_keeps_mac_held_subscription_logins_off_cloud_machines() {
         assert!(c.enabled && c.signed_in, "{} still serves local chats", c.id);
     }
 }
+
+#[test]
+fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
+    let row = |id: &str| conn(id, "native-login", true, &[]);
+    let ids = |rows: Vec<Connection>| rows.into_iter().map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(superseded_gemini(vec![
+            row("antigravity-login"),
+            row("gemini-login"),
+            row("cursor-native-login")
+        ])),
+        ["antigravity-login", "cursor-native-login"]
+    );
+    // Gemini CLI alone (no Antigravity sign-in) still lists.
+    assert_eq!(ids(superseded_gemini(vec![row("gemini-login")])), ["gemini-login"]);
+    assert_eq!(NATIVE_SIGN_INS[0], (Agent::Antigravity, "antigravity-login", "Antigravity"));
+}
