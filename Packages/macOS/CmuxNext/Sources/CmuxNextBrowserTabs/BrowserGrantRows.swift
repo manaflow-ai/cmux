@@ -32,9 +32,14 @@ import Foundation
         let rows = (answer["grants"]?.arrayValue ?? []).compactMap { grant -> PageInfoAgents.Row? in
             guard let id = grant["id"]?.stringValue, let holder = grant["holder"]?.stringValue else { return nil }
             return PageInfoAgents.Row(id: id, holder: holder, tier: grant["tier"]?.stringValue ?? "read",
-                                      expiresInMs: Int64(grant["expires_in_ms"]?.doubleValue ?? 0))
+                                      expiresInMs: millis(grant["expires_in_ms"]))
         }
         let siteDefault = answer["site_default"]?.stringValue.flatMap(PageInfoAgents.SiteDefault.init(rawValue:)) ?? .ask
         return PageInfoAgents(rows: rows, siteDefault: siteDefault)
+    }
+
+    /// A `decimal` wire value (a decimal string; a number from an older daemon also reads).
+    nonisolated static func millis(_ value: JSONValue?) -> Int64 {
+        value?.stringValue.flatMap { Int64($0) } ?? value?.doubleValue.map { Int64($0) } ?? 0
     }
 }

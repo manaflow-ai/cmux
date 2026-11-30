@@ -19,6 +19,8 @@
     "browser.devices.remove_custom",
     "browser.forward",
     "browser.get",
+    "browser.grant.list",
+    "browser.grant.revoke",
     "browser.input.key",
     "browser.input.mouse",
     "browser.input.text",

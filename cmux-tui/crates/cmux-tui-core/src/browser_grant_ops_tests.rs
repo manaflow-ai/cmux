@@ -30,7 +30,8 @@ fn rows_are_the_live_leases_ending_first_on_top() {
     );
     let ids: Vec<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["soon", "late"]);
-    assert_eq!(rows[0]["expires_in_ms"], 1_000);
+    assert_eq!(rows[0]["expires_in_ms"], "1000");
+    assert_eq!(rows[0]["expires_at"], (NOW + 1_000).to_string());
     assert_eq!(rows[1]["holder"], "session-late");
     assert_eq!(rows[1]["tier"], "read");
 }

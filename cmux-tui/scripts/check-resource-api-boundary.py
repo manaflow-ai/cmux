@@ -667,10 +667,16 @@ def _rust_prefixes(path: Path, diagnostics: list[Diagnostic]) -> set[str]:
     # Comments blanked to spaces (same offsets): a commented-out row or a
     # `];` in a comment is not code.
     code = _blank_rust_comments(text)
-    selector = _balanced_body(
-        code,
-        re.compile(r"\bfn\s+is_registered_public_id\s*\([^)]*\)[^{]*\{"),
-    )
+    selector_re = re.compile(r"\bfn\s+is_registered_public_id\s*\([^)]*\)[^{]*\{")
+    selector = _balanced_body(code, selector_re)
+    # The selector and its prefix table live in resource.rs or in their own
+    # module, resource/public_id.rs (as the class table may live in class.rs).
+    module = path.with_suffix("") / "public_id.rs"
+    if selector is None and module.is_file():
+        module_text = _read(module, diagnostics)
+        if module_text is not None:
+            path, text, code = module, module_text, _blank_rust_comments(module_text)
+            selector = _balanced_body(code, selector_re)
     if selector is None:
         diagnostics.append(
             Diagnostic(path, 1, 1, "boundary.prefix", "missing is_registered_public_id")
