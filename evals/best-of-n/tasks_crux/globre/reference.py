@@ -17,7 +17,16 @@ def _class(pat: str, i: int):
         k += 1
     if k >= len(pat):
         return None
-    body = "".join("\\" + c if c in "\\^[]" else c for c in pat[start:k])
+    raw, m = pat[start:k], []
+    q = 0
+    while q < len(raw):
+        if raw[q] == "\\" and q + 1 < len(raw):
+            m.append(raw[q + 1])
+            q += 2
+        else:
+            m.append(raw[q])
+            q += 1
+    body = "".join("\\" + c if c in "\\^[]" else c for c in m)
     rx = f"[^{body}/]" if neg else f"(?!/)[{body}]"
     return rx, k + 1
 
@@ -83,7 +92,14 @@ def _tr(pat: str, seg_start: bool) -> str:
 
 def translate(pattern: str) -> str:
     """Regex source that matches a whole path when used with re.fullmatch."""
-    return _tr(pattern, True)
+    dir_only = pattern.endswith("/") and len(pattern) > 1
+    if dir_only:
+        pattern = pattern[:-1]
+    if pattern.startswith("/"):
+        pattern = pattern[1:]
+    elif "/" not in pattern:
+        pattern = "**/" + pattern
+    return _tr(pattern, True) + ("/.+" if dir_only else "")
 
 
 def match(pattern: str, path: str) -> bool:

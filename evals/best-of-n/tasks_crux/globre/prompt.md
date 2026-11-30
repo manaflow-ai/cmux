@@ -18,3 +18,10 @@ Contract:
   metacharacters included (`.`, `+`, `(`, `$`, ...).
 - Hidden files: at the start of a path segment, `*`, `?`, a class and `**` never match a leading `.`; a pattern
   segment that starts with a literal `.` (like `.*` or `.git/**`) can.
+- Anchoring: a pattern with no `/` in it matches the last segment at any depth (`*.py` matches `a.py` and
+  `d/e/a.py`). A pattern that starts with `/` is anchored at the root, the `/` itself dropped (`/build` matches
+  `build`, not `x/build`). A pattern that ends with `/` matches only paths inside such a directory (`build/` matches
+  `build/x` and `build/x/y`, not `build`); this applies after the other two rules (`/out/` is anchored, `out/`
+  is not special-cased as slash-free since it contains a `/`).
+- Inside `[...]`, `\` makes the next character a literal member (`[\]]` is the set of `]`, `[a\-z]` is `a`, `-`,
+  `z`).

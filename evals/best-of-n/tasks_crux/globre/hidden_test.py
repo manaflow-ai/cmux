@@ -18,7 +18,7 @@ def test_reported_globstar_matches_zero_segments():
 
 def test_star_and_question_stop_at_slash():
     yes("*.py", "a.py", "b.py")
-    no("*.py", "d/a.py")
+    no("d/*.py", "d/e/a.py")
     yes("a?c", "abc")
     no("a?c", "a/c", "ac")
 
@@ -74,3 +74,31 @@ def test_hidden_files():
     yes(".git/**", ".git/config")
     yes("a.*", "a.b")
     yes("*", "x.y")
+
+
+def test_slash_free_pattern_matches_at_any_depth():
+    yes("*.py", "d/a.py", "d/e/a.py")
+    yes("Makefile", "Makefile", "x/Makefile")
+    no("Makefile", "x/Makefile.bak")
+    no("*.py", "d/.a.py")
+
+
+def test_leading_slash_anchors():
+    yes("/build", "build")
+    no("/build", "x/build")
+    yes("/*.log", "a.log")
+    no("/*.log", "d/a.log")
+
+
+def test_trailing_slash_means_directory_contents():
+    yes("build/", "build/x", "build/x/y")
+    no("build/", "build", "x/build/y")
+    yes("/out/", "out/a")
+    no("/out/", "z/out/a", "out")
+    yes("**/node_modules/", "node_modules/a", "w/node_modules/a/b")
+
+
+def test_escape_inside_class():
+    yes("[\\]]", "]")
+    yes("[a\\-z]", "a", "-", "z")
+    no("[a\\-z]", "m")

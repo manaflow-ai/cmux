@@ -1,0 +1,113 @@
+"""A counted prefix trie for completion.
+
+Keys are strings ("" included). Each node keeps `count`, the number of held keys at or below it, so
+`count_prefix(p)` is O(len(p)). `delete` removes one key, `delete_prefix(p)` every key starting with p; neither leaves
+a node that leads to no key, so `node_count()` matches a fresh trie of the remaining keys. `complete(p, limit)` lists
+held keys starting with p, highest weight first, then alphabetically. Re-inserting a key replaces its weight.
+"""
+from __future__ import annotations
+
+
+class _Node:
+    __slots__ = ("kids", "count", "weight")
+
+    def __init__(self):
+        self.kids = {}
+        self.count = 0
+        self.weight = None  # None: no key ends here
+
+
+class PrefixTrie:
+    def __init__(self):
+        self._root = _Node()
+
+    def __len__(self):
+        return self._root.count
+
+    def _find(self, s):
+        node = self._root
+        for ch in s:
+            node = node.kids.get(ch)
+            if node is None:
+                return None
+        return node
+
+    def insert(self, key, weight=0):
+        node = self._find(key)
+        if node is not None and node.weight is not None:
+            node.weight = weight
+            return
+        node = self._root
+        node.count += 1
+        for ch in key:
+            node = node.kids.setdefault(ch, _Node())
+            node.count += 1
+        node.weight = weight
+
+    def get(self, key, default=None):
+        node = self._find(key)
+        return default if node is None or node.weight is None else node.weight
+
+    def __contains__(self, key):
+        node = self._find(key)
+        return node is not None and node.weight is not None
+
+    def count_prefix(self, prefix):
+        node = self._find(prefix)
+        return 0 if node is None else node.count
+
+    def _remove(self, path_key, gone, cut_subtree):
+        """Subtract GONE from every node on the path to PATH_KEY, pruning nodes whose count hits 0."""
+        node = self._root
+        node.count -= gone
+        for ch in path_key:
+            child = node.kids[ch]
+            child.count -= gone
+            if child.count == 0:
+                del node.kids[ch]
+                return
+            node = child
+        if cut_subtree:
+            node.kids.clear()
+        node.weight = None
+
+    def delete(self, key):
+        if key not in self:
+            return False
+        self._remove(key, 1, False)
+        return True
+
+    def delete_prefix(self, prefix):
+        node = self._find(prefix)
+        if node is None or node.count == 0:
+            return 0
+        n = node.count
+        if prefix == "":
+            self._root = _Node()
+            return n
+        self._remove(prefix, n, True)
+        return n
+
+    def complete(self, prefix, limit=10):
+        node = self._find(prefix)
+        if node is None:
+            return []
+        found = []
+        stack = [(prefix, node)]
+        while stack:
+            s, n = stack.pop()
+            if n.weight is not None:
+                found.append((s, n.weight))
+            for ch, kid in n.kids.items():
+                stack.append((s + ch, kid))
+        found.sort(key=lambda kw: (-kw[1], kw[0]))
+        return [k for k, _ in found[:limit]]
+
+    def node_count(self):
+        """Nodes in the trie, the root included."""
+        total, stack = 0, [self._root]
+        while stack:
+            n = stack.pop()
+            total += 1
+            stack.extend(n.kids.values())
+        return total
