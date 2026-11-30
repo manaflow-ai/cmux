@@ -270,6 +270,43 @@ fn ensure_refuses_the_owner_of_a_recreated_state_dir(round: usize) {
     assert!(error["message"].as_str().is_some_and(|m| m.contains("stop")), "{error}");
 }
 
+/// The NEXT app launcher owns its state dir: its ensure stops the owner of a
+/// deleted and recreated state dir and starts its own, instead of being
+/// refused at every retry while that owner keeps a client (the app's launch
+/// never finished: probe cloud-desktop-agent-production, 2026-11-30).
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_recreated_state_dir() {
+    let fixture = EnsureFixture::new("recreated-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+    let first_pid = first["pid"].as_u64().expect("owner pid");
+    let mut client =
+        std::os::unix::net::UnixStream::connect(first["socket"].as_str().unwrap()).unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    std::io::Write::write_all(&mut client, b"{\"id\":1,\"cmd\":\"identify\"}\n").unwrap();
+    let answered = std::io::BufRead::lines(std::io::BufReader::new(&client))
+        .map_while(Result::ok)
+        .any(|line| line.contains("\"id\":1"));
+    assert!(answered, "the first owner never answered identify");
+
+    let state = fixture.dir.join("state");
+    let deleted = fixture.dir.join("state-deleted");
+    fs::rename(&state, &deleted).unwrap();
+    let _ = fs::remove_dir_all(&deleted);
+    fs::create_dir_all(&state).unwrap();
+
+    let mut ensure = fixture.command("ensure");
+    // Only the launcher marker: no Cloud runtime, so no backend check runs.
+    ensure.env("CMUX_NEXT_CLOUD_LAUNCHER", "1").env_remove("CMUX_NEXT_CLOUD_RUNTIME");
+    let second = parse_success("ensure", &ensure.output().unwrap());
+    drop(client);
+    assert_eq!(second["status"], "started", "{second}");
+    assert_ne!(second["pid"].as_u64(), Some(first_pid), "{second}");
+    // SAFETY: signal 0 only checks that the pid exists.
+    let first_alive = unsafe { libc::kill(first_pid as libc::pid_t, 0) } == 0;
+    assert!(!first_alive, "the owner of the deleted state dir {first_pid} still runs");
+}
+
 /// Holds the state root's session coordinator lock, so an owner that starts
 /// now blocks inside its session restore (it takes that lock to claim the
 /// session) until the hold ends: a restore as slow as the test needs, with

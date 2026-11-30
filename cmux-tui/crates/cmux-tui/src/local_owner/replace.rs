@@ -214,6 +214,37 @@ pub(crate) fn replace_if_backend_changed(
     stop(spec, key)
 }
 
+/// Replaces an owner that serves another state directory than the app asked
+/// for: one whose state dir was deleted or replaced at the same path while a
+/// client kept it alive (headless/lost_paths.rs stops it only once no client
+/// is connected). Only the NEXT app launcher asks (`ensure_owner`): the app
+/// owns its state dir, and a plain ensure keeps refusing such an owner with
+/// `server.different_state` (cx-t1ok). Without this the app's every ensure
+/// was refused and its launch never finished (probe
+/// cloud-desktop-agent-production, 2026-11-30). Only the owner process is
+/// stopped, as for a backend change. `Ok(None)`: the socket is gone, serves
+/// another session, or serves the requested state now.
+pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
+    let Ok(probe) =
+        cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
+    else {
+        return Ok(None);
+    };
+    let key = probe.peer_process_key();
+    let mut connection = BufReader::new(probe);
+    let deadline = Instant::now() + PROBE_DEADLINE;
+    let Some(identity) = request(&mut connection, "identify", deadline) else {
+        return Ok(None);
+    };
+    if identity.get("session").and_then(|value| value.as_str()) != Some(spec.session.as_str()) {
+        return Ok(None);
+    }
+    if super::serves_requested_state(spec, &spec.session, &identity) {
+        return Ok(None);
+    }
+    stop(spec, key)
+}
+
 /// Whether the owner on `stream` is wedged: its `server-stats` name one
 /// holder of the workspace registry lock for `WEDGED_HOLD`. With `session`,
 /// only an owner of that session counts (an owner of another session is
