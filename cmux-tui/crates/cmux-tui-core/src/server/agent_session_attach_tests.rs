@@ -10,6 +10,10 @@
 //! announced on the attachment.
 use super::agent_session_attach::AGENT_SESSION_ATTACH_CAPABILITY;
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
