@@ -37,6 +37,10 @@ import UIKit
 /// finger rests, or undone as the pan begins, moves the row on screen past the finger: a shift.
 /// The deceleration, and the frames a finger lifts in or catches a deceleration in, are judged by the
 /// scroll's callbacks as below: UIKit's deceleration shows only as the offset, with no finger to read.
+/// A decelerating callback is the scroll's only when UIKit's deceleration step set the offset
+/// (``isDecelerationStep(_:)``: the setter's caller is `_smoothScrollSyncWithUpdateTime:`, not the
+/// list's code); any other set while it decelerates (the list's, or UIKit's for a content change) is
+/// not, so a set that moves the rows on screen mid-fling shows as a shift instead of passing as scroll.
 ///
 /// A deceleration that undoes the list's correction reads as the scroll's own move, so the shift
 /// would cancel out. Deceleration is smooth and one-way (UIKit slows it by `decelerationRate` each
@@ -291,10 +295,13 @@ final class FeedShiftProbe {
             if abs(part) > 0.5 { dragDirection = part > 0 ? 1 : -1 }
         } else if scrollView.isDecelerating {
             lastTranslation = nil
-            // Deceleration, the rubber band: UIKit's own motion (the list's own sets are not here:
-            // `correcting` took them out of the offset already).
-            explained += move
-            decelMove += move
+            // Deceleration, the rubber band: UIKit's own motion, only when its deceleration step set the
+            // offset (the list's own corrections are not here: `correcting` took them out already). Any
+            // other set while it decelerates is not the scroll's: judged on screen like a set at rest.
+            let credit = Self.decelerationCredit(move: move, step: decelerationStepSetThis())
+            explained += credit.explained
+            decelMove += credit.explained
+            unexplained += credit.unexplained
         } else {
             // At rest no scroll moves the list: what moves on screen moved for another reason.
             lastTranslation = nil
@@ -539,6 +546,61 @@ final class FeedShiftProbe {
         return all.isEmpty ? "" : Self.stackMarker + all.joined(separator: "\n")
     }
 
+    /// What each return address seen in a decelerating callback is, named once (``isDecelerationStep(_:)``).
+    private var frameKinds: [UInt: FrameKind] = [:]
+    enum FrameKind: Equatable { case notify, step, setter, list, other }
+
+    /// UIKit's deceleration step set the offset this scroll callback reports.
+    private func decelerationStepSetThis() -> Bool {
+        isStep(Thread.callStackReturnAddresses.prefix(64).map(\.uintValue))
+    }
+
+    /// The kinds of these return addresses, each named once.
+    func kinds(_ addresses: [UInt]) -> [FrameKind] {
+        addresses.map { address in
+            if let kind = frameKinds[address] { return kind }
+            let kind = Self.kind(of: Self.names([address])[0])
+            if frameKinds.count < 4096 { frameKinds[address] = kind }
+            return kind
+        }
+    }
+
+    /// These return addresses (innermost first) are a scroll callback for UIKit's deceleration step.
+    func isStep(_ addresses: [UInt]) -> Bool { Self.isDecelerationStep(kinds(addresses)) }
+
+    /// A decelerating callback's move: the scroll's when UIKit's deceleration step made it, else not.
+    nonisolated static func decelerationCredit(move: CGFloat, step: Bool) -> (explained: CGFloat, unexplained: CGFloat) {
+        step ? (move, 0) : (0, move)
+    }
+
+    /// A frame's kind from its "module symbol" name.
+    nonisolated static func kind(of name: String) -> FrameKind {
+        if name.contains("_notifyDidScroll") { return .notify }
+        // UIKit's deceleration (and its edge bounce): the display link's step sets the offset.
+        if ["_smoothScrollSyncWithUpdateTime:", "_smoothScrollWithUpdateTime:", "_smoothScrollDisplayLink:"].contains(where: name.contains) { return .step }
+        // The list's DEBUG offset setter (FeedCollectionView.contentOffset), between UIKit's setter and its caller.
+        if name.contains("CollectionViewC13contentOffset") { return .setter }
+        if name.contains("CmuxMobile") { return .list }
+        return .other
+    }
+
+    /// From the innermost frame: the callback's own frames up to UIKit's scroll notification, then the
+    /// setters; the first frame after them that is the list's (or a test's) code or UIKit's deceleration
+    /// step names who set the offset. The step, and only it, is the deceleration's own move. A set from a
+    /// scroll callback (the list setting the offset as it scrolls) has that callback's frames first: the
+    /// list's.
+    nonisolated static func isDecelerationStep(_ kinds: [FrameKind]) -> Bool {
+        guard let notify = kinds.firstIndex(of: .notify) else { return false }
+        for kind in kinds[(notify + 1)...] {
+            switch kind {
+            case .step: return true
+            case .list: return false
+            case .notify, .setter, .other: continue
+            }
+        }
+        return false
+    }
+
     /// The table's offset was set (`FeedCollectionView.contentOffset`).
     func offsetSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
         guard measuring, !isCorrecting, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
@@ -576,7 +638,7 @@ final class FeedShiftProbe {
     }
 
     /// "module symbol" per return address (dladdr: the symbol's mangled name).
-    private static func names<S: Sequence>(_ addresses: S) -> [String] where S.Element == UInt {
+    static func names<S: Sequence>(_ addresses: S) -> [String] where S.Element == UInt {
         addresses.map { address in
             var info = Dl_info()
             guard let pointer = UnsafeRawPointer(bitPattern: address), dladdr(pointer, &info) != 0 else { return String(format: "0x%lx", address) }
