@@ -1,6 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
-import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextSettings
 
@@ -34,9 +33,8 @@ extension DebugKey {
         }
         var keyWindow: JSONValue = .null, addressed: NSWindow?
         if let wanted = params["key_window"]?.stringValue {
-            let made = makeKey(wanted, params, services: services); addressed = made.addressed
-            if let refusal = made.refusal { return .object(["error": .string(refusal)]) }
-            keyWindow = .string(wanted)
+            let made = makeKey(wanted, params, services: services); if let refusal = made.refusal { return .object(["error": .string(refusal)]) }
+            keyWindow = .string(wanted); addressed = made.addressed
         }
         // The start in the event system's own units (``DebugKeySequence/Stamp``): the probe's, else the host clock.
         let source = CGEventSource(stateID: .privateState), probe = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
