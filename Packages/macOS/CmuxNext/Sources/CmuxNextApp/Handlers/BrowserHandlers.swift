@@ -140,7 +140,7 @@ enum BrowserHandlers {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
                 try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
-                                 context: context)
+                                 agentDriven: NewAtPlacement.isAutomated(invocation.origin), context: context)
             })
         }
     }
@@ -154,8 +154,9 @@ enum BrowserHandlers {
     ///
     /// Returns what the caller hands the registry (``ActionRegistry/settle(_:of:_:)``, or a bound handler's return).
     /// Where the daemon serves it the split and its tab show in the key's turn (BrowserTabSplitCommand); else one waiting effect (`daemonEcho`) opens the tab and moves it. Either failure is reported.
+    /// `agentDriven`: the CLI, MCP or a script asked for it; its new pane's pages fill no saved password (TabAgentMarks).
     static func splitBrowser(from pane: PaneController, direction: SplitDirection, url: URL? = nil, profile: String? = nil,
-                             byPerson: Bool, context: AppActionContext) throws -> ActionEffect {
+                             byPerson: Bool, agentDriven: Bool = false, context: AppActionContext) throws -> ActionEffect {
         let handle = pane.pane.handle, model = pane.pane
         let browserTabs = context.services.cache.browserTabs
         if let refusal = browserTabs.refusal(for: url) { throw ActionFailure(message: refusal) }
@@ -174,7 +175,7 @@ enum BrowserHandlers {
             return .done
         }
         if let refusal = browserTabs.refusal(in: model) { throw ActionFailure(message: refusal) }
-        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction) { _ in }); return .done } // as a link to the right
+        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, agentDriven: agentDriven) { _ in }); return .done } // as a link to the right
         // The split goes to the pane's own machine (cx-2cob); `refusal` named a disconnected one.
         let daemon = context.services.daemon(for: model)
         let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()

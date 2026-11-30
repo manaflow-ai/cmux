@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
@@ -243,6 +244,34 @@ import Testing
         try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
         #expect(creates.made[0].pane == PaneID(rawValue: 1))
         #expect(creates.made[0].split == ConversationTabSplit(direction: .right, paneID: provisional.paneID, splitID: provisional.splitID))
+    }
+
+    /// Leo 2026-11-30 (ask c-08552f8ea0): "the new tab at the top opening first in the main pane THEN in the right split
+    /// is still an issue". A run that may not change the view (the CLI's `cmux browser right`, MCP, a script without
+    /// `focus`) made the tab in the source pane and moved it; it now opens in its split the same way, taking no focus.
+    @Test(.timeLimit(.minutes(1))) func aCLISplitBrowserIsMadeInItsSplitNeverInTheSource() async throws {
+        let (services, pane, creates) = try Self.pane(capabilities: Self.served)
+        defer { pane.teardown() }
+        let store = services.daemon.store
+
+        try ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            #expect(PaneBrowserTabOpener(controller: pane).opensInSplit, "a CLI run fell back to make-then-move")
+            _ = try BrowserHandlers.splitBrowser(from: pane, direction: .right, byPerson: false, agentDriven: true,
+                                                 context: AppActionContext(services: services))
+        }
+
+        let intent = try #require(store.pendingIntents.first, "no split showed in the action's turn")
+        guard case .splitPane(_, let direction, _, let provisional) = intent else {
+            Issue.record("a CLI Split Browser did not open as a split intent: \(intent)")
+            return
+        }
+        #expect(direction == .right)
+        #expect(provisional.tab?.kind == .browser)
+        #expect(store.pane(PaneID(rawValue: 1))?.tabs.map(\.surface) == [SurfaceID(rawValue: 1)], "the new tab showed in the source pane")
+
+        if creates.made.isEmpty { for await _ in creates.heard { break } }
+        try #require(creates.made.count == 1, "one new-frontend-browser-tab, not a create and a move")
+        #expect(creates.made[0].split?.paneID == provisional.paneID)
     }
 
     /// The chat header's Browser opens the New Tab page on the chat's right through ``LinkOpener/browserSplit(_:profile:returningTo:)``
