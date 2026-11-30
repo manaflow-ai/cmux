@@ -48,6 +48,10 @@
   --transient-surface-gap: var(--ds-space-2);
   --transient-action-fill: var(--ds-color-accent);
   --transient-action-ink: var(--ds-color-on-accent);
+  /* The image lightbox's dim (ImageViewer.tsx), and its solid dim under Reduce Transparency. Hand-written
+     here, outside the generated design-scale block, which the build rewrites from design-scale.json. */
+  --lightbox-scrim: color-mix(in srgb, black 45%, transparent); /* the lightbox's dim: the chat stays visible behind a viewed image */
+  --lightbox-scrim-solid: color-mix(in srgb, black 70%, transparent); /* the same dim with Reduce Transparency on */
   /* The one inset between a page's content and the pane edge: headers, scrollers and first-level
      rows start here. A row with a hover pill pads its list by less so its text still lands on it.
      The pane is the page's only container: no page wraps its content in another rounded box. */
@@ -96,6 +100,15 @@ body {
   --ds-space-40: 40px; /* layout gap */
   --ds-space-48: 48px; /* layout gap */
   --ds-space-56: 56px; /* layout gap */
+  --ds-space-fixed-1: 4px;
+  --ds-space-fixed-2: 8px;
+  --ds-space-fixed-3: 12px;
+  --ds-space-fixed-4: 16px;
+  --ds-space-fixed-5: 24px;
+  --ds-space-fixed-6: 32px;
+  --ds-space-fixed-40: 40px;
+  --ds-space-fixed-48: 48px;
+  --ds-space-fixed-56: 56px;
   --ds-control-icon: 20px; /* an icon-only control's box */
   --ds-control-compact: 24px; /* pills and compact controls */
   --ds-control-row: 28px; /* compact rows, menu rows, default buttons */
@@ -280,6 +293,28 @@ body {
   --role-dialog-radius: calc(var(--role-control-radius) + var(--role-dialog-inset)); /* 32px */
 }
 /* design-scale:end */
+
+/* FLOATING MATERIAL B1 (experiment floating-material, ui/glass/floatingMaterial.experiment.ts; off by default,
+   the default needs Leo's word; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
+   material on the web, the theme surface at 88% in light and dark, blur 32, saturate 1. Under `b1` the
+   floating levels take it: popover 72/24 -> 88/32, menu 80/32 (72 dark) -> 88/32, chip 60/24 -> 88/32 (a
+   tooltip's host-fitted --cmux-tooltip-tint still wins over the chip fallback), the transient web tint
+   80 (72 dark) -> 88, and saturate 1.6 -> 1 on each. Chrome (docked, not floating), content, the lens and
+   the fisheye are not floating and stay. The blur is the menu level's 32 radius, so the levels stay the
+   design scale's. Reduce Transparency and Liquid Glass off keep their own (no blur, opaque): this block
+   never applies under them. */
+@media not (prefers-reduced-transparency: reduce) {
+  :root[data-floating-material="b1"]:not([data-reduce-transparency], [data-glass="off"]) {
+    --ds-glass-popover-tint: 88%;
+    --ds-glass-popover-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-glass-menu-tint: 88%;
+    --ds-glass-menu-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-glass-chip-tint: 88%;
+    --ds-glass-chip-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-transient-web-tint: 88%;
+    --ds-transient-web-saturation: 1;
+  }
+}
 
 @media (min-resolution: 2dppx) {
   :root {

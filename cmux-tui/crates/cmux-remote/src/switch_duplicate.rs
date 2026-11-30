@@ -168,7 +168,7 @@ impl FrameLink for PumpedLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         let closed = self.inner.close().await;
-        self.tasks.close(TASK_CLOSE).await;
+        let _ = self.tasks.close(TASK_CLOSE).await;
         closed
     }
 }
@@ -279,7 +279,7 @@ impl FrameLink for DuplicatingLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         let (primary, _) = tokio::join!(self.primary.close(), self.secondary.close());
-        self.tasks.close(TASK_CLOSE).await;
+        let _ = self.tasks.close(TASK_CLOSE).await;
         primary
     }
 }

@@ -40,6 +40,20 @@ fn a_chain_refusal_is_recorded_and_a_start_that_works_clears_it() {
     assert_eq!(book.fresh("vm", t), None);
 }
 
+/// An answer that comes before the start (a durable dispatch) clears nothing, yet its
+/// refusal is recorded.
+#[test]
+fn an_answer_before_the_start_clears_no_record() {
+    let book = StartRefusals::default();
+    book.record("box", 0, "remote chain refused: x");
+    book.note_answer("box", &Ok(()), false, 1);
+    assert!(book.fresh("box", 2).is_some(), "an Ok before the start cleared the record");
+    book.note_answer("vm", &Err::<(), _>(refused()), false, 3);
+    assert!(book.fresh("vm", 4).is_some());
+    book.note_answer("box", &Ok(()), true, 5);
+    assert_eq!(book.fresh("box", 6), None);
+}
+
 /// A record keeps a machine out for 30 minutes, then lapses by itself.
 #[test]
 fn a_refusal_is_fresh_for_thirty_minutes() {
