@@ -58,7 +58,8 @@ public struct CloudCarrierResolver: CloudLinkResolver {
 /// One Cloud session's `cmux carrier serve --machine <vm_id> --socket <path>` (#37278). Its whole lifecycle
 /// (launch, token refresh, stop, park, the account fence) is one state machine in Rust: `cmux carrier
 /// supervise` (cmux-tui `carrier/supervise.rs`, `carrier/serve_machine.rs`), which runs the serve child. This
-/// actor is only the app's edge: it starts the supervisor at the first connect and sends it each connect, a
+/// actor is only the app's edge (one link of the app's shared `carrier supervise --shared`,
+/// ``CloudCarrierSharedSupervisor``, cmux#68465): it starts the supervisor at the first connect and sends it each connect, a
 /// park, a stop or the account's end as one JSON line; it answers the supervisor's token reads with the
 /// connector's environment (the signed-in account's fresh access token, or that the account ended); and it
 /// keeps the refusal and answer the supervisor last reported. ``stop()`` and an account end are terminal: a
@@ -71,7 +72,9 @@ public actor CloudCarrierServe {
     private let readDeadline: Duration
     /// How long the supervisor may leave a connect without a terminal answer.
     private let connectDeadline: Duration
-    private var supervisor: ChildProcess?
+    /// The app's one shared supervisor, or nil for a per-machine one (tests' shell stand-ins).
+    private let sharedSupervisor: CloudCarrierSharedSupervisor?
+    private var supervisor: (any CarrierSupervisorChannel)?
     private var waiters: [UInt64: CheckedContinuation<String, any Error>] = [:]
     private var waiterDeadlines: [UInt64: DemandTimer] = [:]
     private var lastWaiter: UInt64 = 0
@@ -95,15 +98,17 @@ public actor CloudCarrierServe {
     /// The socket is the machine's `cmux-link-<12 hex>.sock` in this user's private temporary folder
     /// (``CloudPaths``), which the supervisor checks once its child is ready.
     public init(connector: CloudCarrierDial.Connector, paths: CloudPaths) {
-        self.init(connector: connector, socket: paths.linkSocket(machineID: connector.dial.machine))
+        self.init(connector: connector, socket: paths.linkSocket(machineID: connector.dial.machine),
+                  shared: CloudCarrierSharedSupervisor.shared(cli: connector.cli))
     }
 
     /// `tokenReadDeadline` and `connectDeadline`: tests shorten the carrier's bounded waits.
     init(connector: CloudCarrierDial.Connector, socket: String,
          tokenReadDeadline: Duration = CloudCarrierServe.tokenReadDeadline,
-         connectDeadline: Duration = CloudCarrierServe.connectDeadline) {
-        (self.connector, self.socket, self.readDeadline, self.connectDeadline) =
-            (connector, socket, tokenReadDeadline, connectDeadline)
+         connectDeadline: Duration = CloudCarrierServe.connectDeadline,
+         shared: CloudCarrierSharedSupervisor? = nil) {
+        (self.connector, self.socket, self.readDeadline, self.connectDeadline, self.sharedSupervisor) =
+            (connector, socket, tokenReadDeadline, connectDeadline, shared)
     }
 
     func observeOwnership(_ update: @escaping @Sendable (CloudCallerOwnership) async -> Void) { ownershipObserver = update }
@@ -123,7 +128,7 @@ public actor CloudCarrierServe {
                 await self?.connectTimedOut(waiter)
             }
             guard let supervisor = running() else { return }
-            if !supervisor.writeInput(line: #"{"connect":\#(waiter),"keep_refusal":\#(keepingRefusal)}"#) {
+            if !supervisor.send(#"{"connect":\#(waiter),"keep_refusal":\#(keepingRefusal)}"#) {
                 resume(waiter, with: .failure(Self.exited))
             }
         }
@@ -142,7 +147,7 @@ public actor CloudCarrierServe {
         let dial = lastWaiter
         let (answers, sink) = AsyncStream.makeStream(of: Bool.self, bufferingPolicy: .bufferingNewest(1))
         dials[dial] = sink
-        guard supervisor.writeInput(line: #"{"ahead":\#(dial),"keep_ms":\#(Int(min(3_600_000, max(0, keep / .milliseconds(1)))))}"#) else {
+        guard supervisor.send(#"{"ahead":\#(dial),"keep_ms":\#(Int(min(3_600_000, max(0, keep / .milliseconds(1)))))}"#) else {
             dials[dial] = nil
             return false
         }
@@ -168,24 +173,30 @@ public actor CloudCarrierServe {
         stopped = true
         refusal = Self.closed
         answerDials(false)
-        supervisor?.writeInput(line: #"{"stop":true}"#)
+        supervisor?.send(#"{"stop":true}"#)
         supervisor?.closeInput()
     }
 
     /// Ends the child while the machine is paused; the next connect starts a fresh one.
     public func park() {
         answerDials(false)
-        if supervisor?.writeInput(line: #"{"park":true}"#) == false {
+        if supervisor?.send(#"{"park":true}"#) == false {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): the park did not reach the supervisor")
         }
     }
 
     /// The running supervisor, started when none runs; nil (each waiter resumed) when it cannot start.
-    private func running() -> ChildProcess? {
+    private func running() -> (any CarrierSupervisorChannel)? {
         if let supervisor { return supervisor }
-        let process = ChildProcess(executable: connector.cli, arguments: connector.dial.superviseArguments(socket: socket))
+        let process: any CarrierSupervisorChannel
         do {
-            try process.startHoldingInput()
+            if let sharedSupervisor {
+                process = try sharedSupervisor.link(machine: connector.dial.machine, socket: socket)
+            } else {
+                let child = ChildProcess(executable: connector.cli, arguments: connector.dial.superviseArguments(socket: socket))
+                try child.startHoldingInput()
+                process = child
+            }
         } catch {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): did not start: \(error.localizedDescription, privacy: .public)")
             finish(Result.failure(CloudLinkError.helperNotRunning(reason: "cmux carrier supervise did not start: \(error.localizedDescription)")))
@@ -196,7 +207,7 @@ public actor CloudCarrierServe {
         // once; one that came first already did.
         if let streams = connector.streams {
             held = streams.hold(generation: connector.generation) { [weak self] in
-                process.writeInput(line: #"{"account_ended":true}"#)
+                process.send(#"{"account_ended":true}"#)
                 process.closeInput()
                 // task-owner: one hop that tells the serve its account ended
                 Task { await self?.stop() }
@@ -211,7 +222,7 @@ public actor CloudCarrierServe {
         return process
     }
 
-    private func received(_ text: String, from process: ChildProcess) {
+    private func received(_ text: String, from process: any CarrierSupervisorChannel) {
         guard process === supervisor,
               let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return }
         if let step = object["log"] as? String {
@@ -261,7 +272,7 @@ public actor CloudCarrierServe {
 
     /// Answers the supervisor's token read `read` with the connector's environment, always: within
     /// ``tokenReadDeadline`` an access token, `fenced` or why there is none.
-    private func readToken(_ read: UInt64, for process: ChildProcess) {
+    private func readToken(_ read: UInt64, for process: any CarrierSupervisorChannel) {
         let (connector, machine, deadline) = (connector, connector.dial.machine, readDeadline)
         Self.log.notice("carrier supervise \(machine, privacy: .public): token read \(read) asked")
         // task-owner: one token read, ended by its answer or its deadline; the supervisor drops an answer whose launch moved on
@@ -327,7 +338,7 @@ public actor CloudCarrierServe {
     /// nightly's link failure; an info or debug line is not kept (tests/test_cloud_carrier_os_log.py).
     static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.carrier")
 
-    private func exited(_ process: ChildProcess, status: Int32) {
+    private func exited(_ process: any CarrierSupervisorChannel, status: Int32) {
         guard process === supervisor else { return }
         supervisor = nil
         if let held { connector.streams?.release(held) }

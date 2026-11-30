@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{DialService, parse, parse_serve, supervise};
+use super::{DialService, parse, parse_serve, supervise, supervise_shared};
 
 fn children() -> Vec<Value> {
     let path =
@@ -53,6 +53,9 @@ fn every_child_the_app_spawns_parses_with_the_real_carrier_cli() {
                     .unwrap_or_else(|| panic!("{name}: `cmux {}` exits 64", argv.join(" ")));
                 assert_eq!(Some(serve.dial.machine.as_str()), machine, "{name}");
                 assert_eq!(serve.socket.to_str(), text(child, &["swift", "socket"]), "{name}");
+            }
+            Some("supervise") if args.get(1).is_some_and(|flag| flag == "--shared") => {
+                assert!(supervise_shared::parse(args), "{name}: `cmux {}` exits 64", argv.join(" "));
             }
             Some("supervise") => {
                 let (supervised, socket) = supervise::parse(args)

@@ -66,6 +66,9 @@ public struct CloudCarrierDial: Equatable, Sendable {
 
     /// `cmux carrier supervise`'s argv: the session's `cmux carrier serve` (a 0600 socket at `socket` that dials
     /// this machine's `mux` once per connection it accepts) and its whole lifecycle (``CloudCarrierServe``).
+    /// The app's one supervisor for every machine (cmux#68465): each line names its machine and socket.
+    public static let sharedSuperviseArguments = ["carrier", "supervise", "--shared"]
+
     public func superviseArguments(socket: String) -> [String] {
         ["carrier", "supervise", "--machine", machine, "--socket", socket]
     }

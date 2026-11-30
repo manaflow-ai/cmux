@@ -13,7 +13,8 @@ use super::super::supervise::{Config, Out};
 use super::*;
 
 const LINE_WAIT: Duration = Duration::from_secs(10);
-const READY: &str = r#"printf '{"ok":true,"socket":"%s","route":"carrier"}\n' "$1" >&2; cat >/dev/null"#;
+const READY: &str =
+    r#"printf '{"ok":true,"socket":"%s","route":"carrier"}\n' "$1" >&2; cat >/dev/null"#;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(format!("/tmp/cmux-sh-{name}-{}", std::process::id()));
@@ -100,7 +101,8 @@ impl Harness {
 
     async fn end(mut self) -> i32 {
         self.app = None;
-        let code = tokio::time::timeout(LINE_WAIT, self.done).await.expect("exits").expect("joined");
+        let code =
+            tokio::time::timeout(LINE_WAIT, self.done).await.expect("exits").expect("joined");
         let _ = std::fs::remove_dir_all(&self.dir);
         code
     }

@@ -10,6 +10,11 @@
       "name": "session serve supervisor",
       "swift": { "builder": "superviseArguments", "machine": "vm_0123456789abcdefghij", "service": "mux", "socket": "/tmp/cmux-link-0123456789ab.sock" },
       "argv": ["carrier", "supervise", "--machine", "vm_0123456789abcdefghij", "--socket", "/tmp/cmux-link-0123456789ab.sock"]
+    },
+    {
+      "name": "shared serve supervisor",
+      "swift": { "builder": "sharedSuperviseArguments", "machine": "vm_0123456789abcdefghij", "service": "mux" },
+      "argv": ["carrier", "supervise", "--shared"]
     }
   ]
 }
