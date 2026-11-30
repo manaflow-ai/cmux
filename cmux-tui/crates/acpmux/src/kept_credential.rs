@@ -217,6 +217,6 @@ mod sys {
     pub(super) fn forget(_desc: &str) {}
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kept_credential_tests.rs"]
 mod tests;

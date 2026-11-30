@@ -307,7 +307,9 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 |---|---|
 | `cmux-tui/crates/acpmux/benches/v2.rs` | cmux-tui-spec checks that it emits its gate rows, without timing; timed after merge in cmux-next-quality-report |
 | `cmux-tui/crates/acpmux/benches/icount.rs` | no (baseline file kept beside it) |
+| `cmux-tui/crates/acpmux/benches/stderr_clean.rs` | no (by hand: harness stderr cleaning, ns per line) |
 | `cmux-tui/crates/acpmux/benches/turn_overhead.rs` | no |
+| `cmux-tui/crates/cmux-chat-markdown/benches/parse.rs` | no (by hand: chat transcript parse, median of 2000) |
 | `cmux-tui/crates/cmux-api-compat/benches/rex_parity.rs` | no |
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
@@ -346,6 +348,8 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/diff-*.bench.ts*` | diff viewer | no (perf cron) |
 | `webviews/bench/diff-stream.bench.ts` | diff stream (`diff-stream`), the Diff view area's `run`; its find op counts, oracle and budgets are the test `webviews/test/diff-find-scale.test.ts` (`diff-find-scale`, run in webviews tests) | via `for-paths --run` |
 | `webviews/bench/model-picker-search.bench.ts` | model picker keystroke at 5,000 models (`model-picker-search`) | via `for-paths --run` |
+| `webviews/bench/anchor-scroll.bench.ts` | anchored menu updates while its scroller scrolls | no |
+| `webviews/bench/browser-sidebar-search-keystroke.bench.tsx` | browser sidebar search, per-keystroke main-thread cost | no |
 | `webviews/bench/new-tab-*.bench.ts*` | new tab | no |
 | `webviews/bench/*-visible-only.bench.ts` | page virtualization | no |
 | `webviews/bench/apps-catalog-*.bench.ts` | apps catalog | no |
