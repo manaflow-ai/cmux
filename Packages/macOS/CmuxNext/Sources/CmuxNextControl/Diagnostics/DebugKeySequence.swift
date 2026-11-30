@@ -32,6 +32,28 @@ public struct DebugKeySequence: Sendable, Equatable {
         public let offset: Duration
     }
 
+    /// How a sequence's events reach the window the call named (`key_window`); the reply's `delivery`.
+    public enum Delivery: String, Sendable, Equatable {
+        /// The window is the app's key window: the events take a real key's whole path.
+        case keyWindow = "key_window"
+        /// No window can be key (the app is not active) and the call allowed it: each event names the
+        /// window itself, and the app's dispatch routes it there.
+        case addressed
+
+        /// The delivery for a window after it was asked to become key, or nil: the call is refused.
+        ///
+        /// A window that did not become key in an active app is a fault (another window holds the
+        /// keys), so it is refused whatever the call allows.
+        ///
+        /// - Parameters:
+        ///   - becameKey: The window is now the app's key window.
+        ///   - appActive: The app is the active app.
+        ///   - addressWhenInactive: The call's `address_when_inactive`.
+        public init?(becameKey: Bool, appActive: Bool, addressWhenInactive: Bool) {
+            if becameKey { self = .keyWindow } else if addressWhenInactive, !appActive { self = .addressed } else { return nil }
+        }
+    }
+
     /// The event system's clock for one sequence: the start in its own ticks and its ticks per second.
     ///
     /// `CGEventTimestamp` is documented as nanoseconds, yet it follows the HID clock, whose ticks are

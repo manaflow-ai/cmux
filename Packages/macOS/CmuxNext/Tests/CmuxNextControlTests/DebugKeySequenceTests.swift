@@ -69,6 +69,18 @@ import Testing
                                             timebaseNumer: 0, timebaseDenom: 1) == nil)
     }
 
+    /// macOS 27 (cmux20 and cmux26, 2026-11-29): a never-activated app's window does not become key, so every burst
+    /// bench sequence was refused and `tab_close.*` never measured. A call that allows it is addressed to its window.
+    @Test func aWindowThatCannotBeKeyIsAddressedOnlyWhenTheCallAllowsItAndTheAppIsInactive() {
+        typealias Delivery = DebugKeySequence.Delivery
+        #expect(Delivery(becameKey: true, appActive: false, addressWhenInactive: true) == .keyWindow, "a key window is always the real path")
+        #expect(Delivery(becameKey: true, appActive: true, addressWhenInactive: false) == .keyWindow)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: true) == .addressed)
+        #expect(Delivery(becameKey: false, appActive: false, addressWhenInactive: false) == nil, "refused as before without the call's word")
+        #expect(Delivery(becameKey: false, appActive: true, addressWhenInactive: true) == nil, "an active app whose window is not key is a fault")
+        #expect(Delivery.keyWindow.rawValue == "key_window" && Delivery.addressed.rawValue == "addressed")
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func playerPostsEveryStepInOrderAtItsOffset() async throws {
         let sequence = try #require(DebugKeySequence(steps))
