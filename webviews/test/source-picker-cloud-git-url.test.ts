@@ -1,6 +1,6 @@
 // The Add project palette's Git URL with Cloud picked (cloudGitURLFolder): the probe's GitHub URL and GitLab URL
 // cells ended `no_git_url` because Cloud offered no Git URL row. A GitHub URL is the chat's `github:owner/name`; any
-// other host is refused in words, since the app's Cloud start carries a GitHub repository only.
+// other host's https URL is `git:URL`, which the Cloud machine clones.
 import { describe, expect, test } from "bun:test";
 import { cloudGitURLFolder } from "../src/agent-session/acpmux/sourcePickerModel";
 
@@ -17,9 +17,9 @@ describe("cloudGitURLFolder", () => {
       expect(cloudGitURLFolder(url)).toEqual({ folder: "github:octocat/Hello-World" });
     });
 
-  test("another host's https URL is refused as GitHub-only", () => {
+  test("another host's https URL is git:URL for the Cloud machine to clone", () => {
     expect(cloudGitURLFolder("https://gitlab.com/gitlab-org/gitlab-test")).toEqual({
-      error: "source.url.cloudGitHubOnly",
+      folder: "git:https://gitlab.com/gitlab-org/gitlab-test",
     });
   });
 

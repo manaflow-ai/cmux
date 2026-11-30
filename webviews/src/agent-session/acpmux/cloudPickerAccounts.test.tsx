@@ -8,13 +8,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "./model";
-import { ComposerPickers } from "./ComposerPickers";
-import { CloudServedContext, type CloudServed } from "./cloudServed";
-import { cloudPickerEntries, cloudServedEntries } from "./cloudPickerEntries";
-import { chipProbe } from "./chipProbe";
-import { resetStartModesForTests } from "./startMode";
-import { clearCloudModePick } from "./cloudModePick";
+import type { CloudServed } from "./cloudServed";
 import { settleReact } from "../../../test/support/domTeardown";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { ComposerPickers } = await importWithDom(() => import("./ComposerPickers"));
+const { CloudServedContext } = await importWithDom(() => import("./cloudServed"));
+const { cloudPickerEntries, cloudServedEntries } = await importWithDom(() => import("./cloudPickerEntries"));
+const { chipProbe } = await importWithDom(() => import("./chipProbe"));
+const { resetStartModesForTests } = await importWithDom(() => import("./startMode"));
+const { clearCloudModePick } = await importWithDom(() => import("./cloudModePick"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

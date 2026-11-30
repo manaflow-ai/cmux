@@ -51,14 +51,14 @@ const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// unified exec background terminals end when the agent hibernates, and only the whole feature
 /// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
 const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not a background shell of your own, which ends when this chat's agent hibernates \
-after 2 idle minutes; bg_output reads it later.";
+with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
+minutes; bg_output reads it later.";
 /// How every chat with the background tools is asked to pace its work: the reads and searches a
 /// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
 /// Some chats did read early and concurrently and others went one call at a time on the same
 /// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you already know you need as one batch \
-of independent tool calls, and keep working while a bg_start task runs.";
+const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
+independent tool calls, and keep working while a bg_start task runs.";
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
@@ -177,14 +177,14 @@ fn base_tools() -> Value {
     let mut all = json!([
         {
             "name": "inbox_read",
-            "description": "List inbox threads with unread counts. Pass thread to read its messages newest first and mark them read. Notices arrive at the next tool step and can wait.",
+            "description": "Inbox threads with unread counts; thread reads one's messages newest first and marks them read. Notices arrive at the next tool step and can wait.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "thread": {"type": "string", "description": "threadId from a notice or the thread list."},
-                    "unread": {"type": "boolean", "description": "List only threads with unread messages."},
-                    "from": {"type": "string", "description": "List only threads from this sender: a name, HOST/NAME or session id."},
-                    "limit": {"type": "integer", "minimum": 1, "description": "List at most this many threads, newest first as listed; the answer says how many more match."}
+                    "unread": {"type": "boolean", "description": "Only threads with unread messages."},
+                    "from": {"type": "string", "description": "Only threads from this sender (name, HOST/NAME or id)."},
+                    "limit": {"type": "integer", "minimum": 1, "description": "At most this many threads, newest first; the answer counts the rest."}
                 }
             }
         },
@@ -202,20 +202,20 @@ fn base_tools() -> Value {
         },
         {
             "name": "ls",
-            "description": "List the agent sessions on this machine and its peers, one line each: name, state and title, newest first. Closed sessions only with status closed; stops at limit and says how many more match.",
+            "description": "List agent sessions here and on peers, one line each: name, state and title, newest first. Closed ones only with status closed; stops at limit and says how many more match.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "description": "Only sessions in this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer contains this text (any case)."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions to list (default 50)."},
+                    "status": {"type": "string", "description": "Only this state: running, ready, idle, waiting, disconnected or closed."},
+                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions listed (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
             }
         },
         {
             "name": "last",
-            "description": "Read another session's last replies, newest last: what a lane said after your message.",
+            "description": "Another session's last replies, newest last: what a lane said after your message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -236,7 +236,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing capabilities name the next step.",
+            "description": "What this machine can do: identity, repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -244,7 +244,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (for example @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -256,18 +256,18 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_inbox",
-            "description": "List durable messages addressed to this agent's team address. Messages are information by default and are delivered when the agent reaches its next turn boundary.",
+            "description": "List durable messages to this agent's team address: information by default, delivered at its next turn boundary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "unreadOnly": {"type": "boolean", "description": "Only messages that have not been read or acknowledged (default true)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous response's next cursor."}
+                    "unreadOnly": {"type": "boolean", "description": "Only unread, unacknowledged messages (default true)."},
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous answer's next cursor."}
                 }
             }
         },
         {
             "name": "team_ack",
-            "description": "Acknowledge a team message after reading it. The acknowledgement is recorded by the team hub.",
+            "description": "Acknowledge a team message after reading it; the team hub records it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -278,7 +278,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts a listen (ttlSeconds 60..604800, the hub's default without it), ls lists yours and others' on your addresses, close ends one by id, read pages the messages the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts one (ttlSeconds 60..604800, else the hub's default), ls lists yours and others' on your addresses, close ends one by id, read pages its messages (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -286,14 +286,14 @@ fn base_tools() -> Value {
                     "to": {"type": "string", "description": "The address, @member/agent (open, read)."},
                     "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 604800, "description": "How long the listen stays open (open)."},
                     "id": {"type": "string", "description": "The listen id, lsn_... (close)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous read's next cursor (read)."}
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous read's next cursor (read)."}
                 },
                 "required": ["op"]
             }
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index: use it instead of grepping a transcript. Searches your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote earlier.",
+            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

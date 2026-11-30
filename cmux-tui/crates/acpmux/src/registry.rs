@@ -315,12 +315,14 @@ pub fn program_name(cmd: &str) -> Option<String> {
 /// per platform (poolside's `pool-linux-amd64`) lists each name.
 /// Requirements `uvx` adds beside a registry package (`uvx --with REQ`), for a
 /// package whose own dependency range lets a breaking release in: minion-code
-/// 0.1.44 asks for `agent-client-protocol>=0.7.0` and imports `text_block`
-/// from `acp`, which 1.0.0 removed (0.12.1 is the last that has it), so an
-/// unpinned start dies with an ImportError before `initialize`.
+/// 0.1.44 asks for `agent-client-protocol>=0.7.0` but imports names only
+/// 0.7.1 through 0.8.1 all have (checked against the PyPI wheels): 0.7.0
+/// lacks `schema.ForkSessionResponse`, 0.9.0 drops `schema.AuthMethod`,
+/// 0.12.1 lacks `schema.ModelInfo`, and 1.0.0 drops `text_block`. Any other
+/// version dies with an ImportError before `initialize`.
 fn uvx_with(id: &str) -> &'static [&'static str] {
     match id {
-        "minion-code" => &["agent-client-protocol<1"],
+        "minion-code" => &["agent-client-protocol>=0.7.1,<0.9"],
         _ => &[],
     }
 }

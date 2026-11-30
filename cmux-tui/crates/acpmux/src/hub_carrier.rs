@@ -161,16 +161,6 @@ impl std::fmt::Debug for CarrierAnswer {
     }
 }
 
-/// One echo's timings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EchoReport {
-    /// Opening the stream: a local read-and-write on an open kept circuit plus one round trip
-    /// for the answer to its hello, and a new circuit's handshakes first when none was open.
-    pub open: Duration,
-    /// The echo itself, once the stream was open: one round trip.
-    pub round_trip: Duration,
-}
-
 /// What a circuit reaches on the machine it was dialed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CircuitService {
@@ -768,6 +758,9 @@ pub struct HubCarrier {
     /// The services each of those machines serves, as the last Register ticket named them
     /// (`peer_services`), by key (standard base64). Empty when the ticket named none.
     peer_services: Arc<RwLock<HashMap<String, HashSet<String>>>>,
+    /// When a circuit from a key [`Self::allowed`] did not hold last asked the platform for
+    /// this machine's peers again ([`Self::admits`]); held across the ask, so one runs at a time.
+    peer_refresh: tokio::sync::Mutex<Option<Instant>>,
     timings: Timings,
     stats: Arc<Stats>,
     key_check: Option<KeyCheck>,
@@ -832,6 +825,7 @@ impl HubCarrier {
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
             peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: None,
@@ -874,6 +868,7 @@ impl HubCarrier {
             routes: Mutex::new(HashMap::new()),
             allowed: Arc::default(),
             peer_services: Arc::default(),
+            peer_refresh: tokio::sync::Mutex::new(None),
             timings,
             stats: Arc::default(),
             key_check: Some(check),
@@ -958,28 +953,6 @@ impl HubCarrier {
     /// healthy link reads under one period. None when no kept circuit to `daemon` is open.
     pub fn link_age(&self, daemon: &str) -> Option<Duration> {
         self.kept.live(daemon).iter().map(|mux| mux.heard_age()).min()
-    }
-
-    /// One echo through the real path to `daemon`: a stream on its kept circuit (a circuit first,
-    /// when none is open) and one round trip on it. A machine from before the echo service
-    /// refuses it `service.unknown`; the circuit's liveness ([`Self::link_age`]) is then the
-    /// health read.
-    pub async fn echo(&self, daemon: &str) -> Result<EchoReport, String> {
-        let opened = Instant::now();
-        let mut stream = self.dial_service(daemon, CircuitService::Echo).await?;
-        let open = opened.elapsed();
-        let nonce: [u8; 8] = std::array::from_fn(|i| (open.subsec_nanos() >> (i * 4)) as u8);
-        let started = Instant::now();
-        let answered = tokio::time::timeout(self.timings.handshake, async {
-            stream.write_all(&nonce).await.map_err(|e| e.to_string())?;
-            let mut back = [0u8; 8];
-            stream.read_exact(&mut back).await.map_err(|e| e.to_string())?;
-            (back == nonce).then_some(()).ok_or_else(|| "the echo came back changed".to_owned())
-        })
-        .await
-        .map_err(|_| "the machine did not echo in time".to_owned())?;
-        answered?;
-        Ok(EchoReport { open, round_trip: started.elapsed() })
     }
 
     /// This machine's key as the hub knows it (`daemonId`): standard base64.
@@ -2429,31 +2402,6 @@ impl HubCarrierSlot {
     }
 }
 
-/// The keys a circuit may come from: this person's other live machines, per the platform.
-struct PeerKeys(HashSet<[u8; 32]>);
-
-#[async_trait]
-impl ServerAuthenticator for PeerKeys {
-    async fn invitation_secret(&self, _id: &str) -> Result<Option<[u8; 32]>, CryptoError> {
-        Ok(None)
-    }
-
-    async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
-        if request.mode != AuthKind::Enrolled {
-            return Err("the hub carrier takes a machine key only".into());
-        }
-        if !self.0.contains(&request.device_public_key) {
-            return Err("not one of this person's machines".into());
-        }
-        Ok(AuthGrant {
-            device_id: public_key_fingerprint(&request.device_public_key),
-            daemon_name: DEVICE_NAME.into(),
-            revocation_generation: 0,
-            authority: ServiceAuthority::none(),
-        })
-    }
-}
-
 pub(crate) struct Incoming {
     carrier: Arc<HubCarrier>,
     websocket: SocketAddr,
@@ -2564,7 +2512,7 @@ impl Incoming {
     /// A circuit from the relay or a direct connection (`peer`): the Noise handshake against
     /// the admitted keys, then the service its first record names.
     async fn accept(self: Arc<Self>, link: Box<dyn FrameLink>, peer: NetworkPeer) {
-        let keys = PeerKeys(self.allowed.read().unwrap_or_else(|e| e.into_inner()).clone());
+        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
         let identity = self.carrier.identity();
         let accepted = tokio::time::timeout(
             self.carrier.timings.handshake,
@@ -2580,10 +2528,9 @@ impl Incoming {
             Err(_) => return,
         };
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
-        let from = keys
-            .0
-            .iter()
-            .find(|key| public_key_fingerprint(key) == accepted.grant.device_id)
+        let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
+        let from = proved
+            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
         let link = accepted.link;
         // The acpmux listener is reached at once, as before services were named: a circuit with
@@ -3246,7 +3193,10 @@ mod refusals;
 
 #[path = "hub_carrier_capacity.rs"]
 mod capacity;
+#[path = "hub_carrier_echo.rs"]
+mod echo;
 pub(crate) use capacity::*;
+pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
 pub(crate) use refusals::{
     carrier_not_serving, carrier_off, not_a_teammate_machine, relay_refusal, ticket_refusal,
 };
@@ -3275,6 +3225,10 @@ mod saved;
 #[path = "hub_carrier_kept_hedge.rs"]
 mod hedge;
 
+#[path = "hub_carrier_peers.rs"]
+mod peers;
+use peers::PeerKeys;
+
 /// Which path a kept circuit runs on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Path {
@@ -3297,6 +3251,10 @@ mod key_lock_tests;
 #[cfg(test)]
 #[path = "hub_carrier_services_tests.rs"]
 mod services_tests;
+
+#[cfg(test)]
+#[path = "hub_carrier_peer_refresh_tests.rs"]
+mod peer_refresh_tests;
 
 #[cfg(test)]
 #[path = "hub_carrier_silent_circuit_tests.rs"]

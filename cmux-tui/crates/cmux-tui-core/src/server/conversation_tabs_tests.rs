@@ -138,11 +138,11 @@ fn conversation_tab_projection_follows_the_connection_capability() {
 fn conversation_tab_capability_is_accepted_by_set_client_info() {
     let mux = test_mux_for_conversation_tabs();
     let (writer, _) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    mux.control_clients
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    mux.control_clients()
         .set_info(client, None, None, Some(vec!["conversation-tabs-v1".to_string()]))
         .unwrap();
-    assert!(mux.control_clients.supports_capability(client, "conversation-tabs-v1"));
+    assert!(mux.control_clients().supports_capability(client, "conversation-tabs-v1"));
     assert!(writer.conversation_tabs.conversation());
     let identity = run(&mux, json!({"cmd":"identify"})).unwrap();
     assert!(
@@ -264,10 +264,10 @@ fn conversation_tab_on_session_events_matches_session_snapshot() {
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let connect = |capable: bool| {
         let (writer, outbound) = writer_with_outbound();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         if capable {
             let capabilities = vec![CONVERSATION_TABS.to_string()];
-            mux.control_clients.set_info(client, None, None, Some(capabilities)).unwrap();
+            mux.control_clients().set_info(client, None, None, Some(capabilities)).unwrap();
         }
         (client, writer, outbound)
     };
