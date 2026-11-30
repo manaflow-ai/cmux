@@ -529,7 +529,7 @@ switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
 `machine-auth`, `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
 `stdio`, `cli-agent`, `uniichat-agent`, `pr-wait` and `ci` (wait on a pull request's checks or a
-workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `care`
+workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `gh-write` (one GitHub write, metered with every other agent's here), `care`
 (keep this machine's disk under budget: `care status`, `care why`, `care clean`), `scorecard` (tokens and steering per settled pull request),
 `fetch` (one large download over parallel ranges), `channel` (named byte channels to an agent on
 another machine: `channel listen SERVICE`, `channel open PEER SERVICE`), `listen` (read a
@@ -537,7 +537,10 @@ teammate's agent address while its grant lets you), `memory` (the memory mount s
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), and `skill` (this guide).
+corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
+machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
+back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
+`care status`, `care clean`), and `skill` (this guide).
 
 ## 8. Output
 

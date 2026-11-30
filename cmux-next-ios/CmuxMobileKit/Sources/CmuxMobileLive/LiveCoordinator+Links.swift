@@ -1178,9 +1178,7 @@ extension LiveCoordinator {
                 sourcedSessions[key] = (tabID: used.tabID, macID: used.macID, session: bound, provisional: false)
                 continue
             }
-            let listedSession = tree.agentTabs[used.tabID]?.session
-            chatSessionChanged(id: used.tabID, macID: used.macID,
-                               carryWaiting: !(used.session != nil && listedSession != nil && used.session != listedSession))
+            chatSessionChanged(id: used.tabID, macID: used.macID)
         }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)

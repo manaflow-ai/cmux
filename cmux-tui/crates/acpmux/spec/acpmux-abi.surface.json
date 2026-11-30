@@ -15238,6 +15238,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_echo": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_enroll": {
       "/*untyped*": {
         "ty": "json",
@@ -37105,6 +37111,12 @@
       }
     },
     "response:_acpmux/machine_consent_set": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_echo": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
