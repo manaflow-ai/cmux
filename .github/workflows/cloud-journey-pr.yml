@@ -138,17 +138,37 @@ jobs:
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
           sparse-checkout: scripts/ci
-      - name: Mint a read token with its own quota
-        id: base-red-token
-        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+      - name: Take a CI pool token over the routing App (base-red-token)
+        id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Mint a read token with its own quota
+        id: base-red-token-mint
+        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository) && steps.base-red-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
+      - name: Routing read token (base-red-token)
+        id: base-red-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          POOL: ${{ steps.base-red-token-pool.outputs.token }}
+          MINT: ${{ steps.base-red-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Red on the base right now?
         id: decide
         env:
@@ -321,9 +341,7 @@ jobs:
         run: bash scripts/cmux-next/cloud-journey-ci.sh
       # cmux#55501: `cmux cloud start-chat` with no app (the direct route lane VMs take), on staging.
       - name: Headless start-chat (staging, no app, this pull request's CLI)
-        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
-        # build) this step could only say `bun: command not found` and bury the build error.
-        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -333,9 +351,7 @@ jobs:
       # cmux#68203: `cmux vm usage --json` (direct route, no app) against the meter it reads, cloud.usage.current,
       # read just before and after it; each total must lie between the two readings. Dollars print as "$…".
       - name: Usage readback (staging, cmux vm usage vs the meter)
-        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
-        # build) this step could only say `bun: command not found` and bury the build error.
-        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -346,9 +362,7 @@ jobs:
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
       - name: AutoCloud readiness (staging, this pull request's daemon)
-        # After a red journey step, yes; after a failed build, no: with no CLI (and no Bun, set up after the
-        # build) this step could only say `bun: command not found` and bury the build error.
-        if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 14
         env:
