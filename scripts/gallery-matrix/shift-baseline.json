@@ -1967,7 +1967,7 @@
     "agent-pane.write-rows#done": 0,
     "agent-pane.write-rows#named-before-input": 0,
     "agent-pane.write-rows#running": 0,
-    "app.window#chat-session-info": 0.00141,
+    "app.window#chat-session-info": 0,
     "app.window#composer-effort-menu": 0.00141,
     "app.window#composer-model-picker": 0.00141,
     "app.window#environment-picker": 0,

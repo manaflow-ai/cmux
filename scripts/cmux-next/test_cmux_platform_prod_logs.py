@@ -637,6 +637,21 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
+        # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
+        # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "team": TEAM, "mesh": "mesh_secret",
+                               "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "backoff", "team": logs.base.tag(TEAM),
+                                      "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60})
+        for budget in ("has space", "x" * 65, "1abc"):
+            row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "budget": budget}))
+            self.assertNotIn("budget", row["log"])
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                               "unreached": 13}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                                      "unreached": 13})
+
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
         for msg in ("cloud.someday.new_line", "cloud.someday.new_line", "the merger closes friday",
@@ -686,6 +701,23 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(row["log"], {"msg": "cloud.spare.gateway_read", "team": logs.base.tag(TEAM),
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
+
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
 
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
@@ -870,6 +902,19 @@ class NeverBoundTests(unittest.TestCase):
         self.assertEqual(list(row["log"]["steps"]), ["driver", "edge", "ensure"])
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
+
+    def test_a_mesh_503_keeps_its_op_kind_and_type(self):
+        """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
+        `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
+        for msg, op in (("mesh.authority.unavailable", "member_role"), ("mesh.hub.unavailable", None)):
+            fields = {"msg": msg, "kind": "overloaded", "type": "error", "retried": False}
+            if op:
+                fields["op"] = op
+            row = logs.line(event(fields))
+            self.assertEqual(row["log"]["kind"], "overloaded", msg)
+            self.assertEqual(row["log"].get("op"), op, msg)
+        odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
+        self.assertEqual(odd["log"]["op"], "other")
 
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
