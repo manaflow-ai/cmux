@@ -4,13 +4,14 @@
 use super::*;
 
 impl Host {
-    /// Kill the Firecracker behind `dir`; one still exiting is held against `slot`.
+    /// Kill the Firecracker behind `dir`; one still exiting is held against `slot`. It leaves the
+    /// reaper's set first: a Firecracker ended on purpose is not a lost machine (host/lost.rs).
     pub(super) async fn kill_in_slot(&self, id: &str, dir: &Path, pid: u32, slot: u16) {
+        self.lock_state().children.remove(&pid);
         if let Some(j) = &self.cfg.jail
             && !id.is_empty()
             && j.kill(id).await
         {
-            self.lock_state().children.remove(&pid);
             return;
         }
         if pid != 0
@@ -21,7 +22,6 @@ impl Host {
             );
             self.lock_state().exiting.insert(slot, e);
         }
-        self.lock_state().children.remove(&pid);
     }
 
     /// Wait for the slot's previous Firecracker to exit: until it has, its tap device is busy and
