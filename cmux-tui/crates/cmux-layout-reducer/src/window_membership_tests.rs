@@ -2,6 +2,8 @@
 //! `WindowManager+Membership.swift`, over every combination of their boolean facts, plus the
 //! JSON channel as Swift calls it.
 
+#![allow(clippy::needless_update)] // literals end in `..Default::default()` (check_test_struct_literals)
+
 use super::*;
 
 fn bools(n: usize) -> impl Iterator<Item = Vec<bool>> {
@@ -35,6 +37,7 @@ fn show_matches_the_swift_branches_for_every_fact() {
                 window_incognito: b[7],
                 ephemeral: b[8],
                 normal_open: b[9],
+                ..Default::default()
             };
             let swift = if !f.view_change_allowed {
                 ShowRoute::None
@@ -71,6 +74,7 @@ fn show_after_claim_raises_only_what_the_origin_allows() {
                 guest_here: b[0],
                 other_owner_live: b[1],
                 owner_was_open: b[2],
+                ..Default::default()
             };
             let plan = show_after_claim(&f);
             assert_eq!(plan.in_owner, !b[0] && b[1]);
@@ -83,8 +87,10 @@ fn show_after_claim_raises_only_what_the_origin_allows() {
         guest_here: false,
         other_owner_live: true,
         owner_was_open: true,
+        ..Default::default()
     };
-    assert_eq!(show_after_claim(&pick), ShowAfterClaim { in_owner: true, raises: false });
+    let plan = show_after_claim(&pick);
+    assert!(plan.in_owner && !plan.raises);
 }
 
 #[test]
@@ -103,6 +109,7 @@ fn claim_matches_the_swift_branches_for_every_fact() {
             spaces_on: b[9],
             other_room: b[10],
             open_owner: b[11],
+            ..Default::default()
         };
         let shows = f.requested && f.view_change_allowed;
         let (route, quiet) = if f.crosses_incognito {
@@ -123,14 +130,20 @@ fn claim_matches_the_swift_branches_for_every_fact() {
                 (ClaimRoute::Move, quiet)
             }
         };
-        assert_eq!(claim(&f), ClaimPlan { route, shows, quiet }, "{f:?}");
+        let plan = claim(&f);
+        assert_eq!((plan.route, plan.shows, plan.quiet), (route, shows, quiet), "{f:?}");
     }
 }
 
 #[test]
 fn reveal_prefers_the_owner_then_the_active_window() {
     for b in bools(3) {
-        let f = RevealFacts { view_change_allowed: b[0], owner_open: b[1], has_active: b[2] };
+        let f = RevealFacts {
+            view_change_allowed: b[0],
+            owner_open: b[1],
+            has_active: b[2],
+            ..Default::default()
+        };
         let route = if b[1] {
             RevealRoute::Owner
         } else if b[2] {
@@ -138,14 +151,20 @@ fn reveal_prefers_the_owner_then_the_active_window() {
         } else {
             RevealRoute::NewWindow
         };
-        assert_eq!(reveal(&f), RevealPlan { route, shows: b[0] });
+        let plan = reveal(&f);
+        assert_eq!((plan.route, plan.shows), (route, b[0]));
     }
 }
 
 #[test]
 fn file_held_matches_the_swift_branches() {
     for b in bools(3) {
-        let f = FileHeldFacts { placed: b[0], ephemeral: b[1], normal_window: b[2] };
+        let f = FileHeldFacts {
+            placed: b[0],
+            ephemeral: b[1],
+            normal_window: b[2],
+            ..Default::default()
+        };
         let swift = if b[0] {
             FileHeldRoute::None
         } else if b[1] {
@@ -174,6 +193,7 @@ fn move_matches_the_swift_branches_for_every_fact() {
                 has_state: b[7],
                 keeping_space: b[8],
                 first_room: room.clone(),
+                ..Default::default()
             };
             let select = f.select && f.view_change_allowed;
             let (route, space) = if !f.window_open || f.empty {
@@ -192,7 +212,8 @@ fn move_matches_the_swift_branches_for_every_fact() {
             } else {
                 (MoveRoute::Move, MoveSpace::Keep)
             };
-            assert_eq!(move_workspaces(&f), MovePlan { route, select, space }, "{f:?}");
+            let plan = move_workspaces(&f);
+            assert_eq!((plan.route, plan.select, plan.space), (route, select, space), "{f:?}");
         }
     }
 }
