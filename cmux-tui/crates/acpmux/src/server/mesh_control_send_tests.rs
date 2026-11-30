@@ -169,6 +169,23 @@ fn the_apps_new_chat_on_a_hub_only_machine_starts_through_the_hub() {
     assert!(crate::server::trust_gate::gated(Origin::Peer, &forwarded));
 }
 
+/// While a named start through the hub runs, a send to its name (bare or `HOST/NAME`) is kept
+/// for it, not refused as no session; once it answers, it is not.
+#[test]
+fn a_running_start_keeps_sends_to_its_name() {
+    let name = format!("starting-{}", uuid::Uuid::now_v7());
+    assert!(!starting::pending(&name));
+    let start = starting::Start::new("lane-b", &name);
+    let again = starting::Start::new("lane-b", &name);
+    assert!(starting::pending(&name));
+    assert!(starting::pending(&format!("lane-b/{name}")));
+    assert!(!starting::pending(&format!("lane-c/{name}")));
+    drop(start);
+    assert!(starting::pending(&name), "the second start still runs");
+    drop(again);
+    assert!(!starting::pending(&name));
+}
+
 fn named() -> Asked {
     Asked { host: "cmux23".into(), auto: false }
 }
