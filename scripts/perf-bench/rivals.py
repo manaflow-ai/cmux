@@ -491,9 +491,14 @@ class App:
             config = os.path.join(profile, "cmux.json")
             if not os.path.exists(config):
                 with open(config, "w") as handle:
-                    json.dump({"updates": {"checkAutomatically": False, "downloadAutomatically": False}}, handle)
+                    # updates.automatic replaced checkAutomatically/downloadAutomatically; a bool under the old keys
+                    # no longer turns updates off, so nightly 4635901076201 downloaded a newer build and Sparkle's
+                    # install on quit took the copy away mid-run (cmux-ci steps e9b589d9, b92e35fe: "no such file").
+                    json.dump({"updates": {"automatic": "off", "installOnQuit": False}}, handle)
+            # CMUX_DISABLE_AUTO_UPDATE is the forced policy (ManagedUpdatePolicy): no check, whatever the config says.
             env.update({"USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1"})
+                        "CMUX_NEXT_CONFIG_FILE": config, "CMUX_MOCK_KEYCHAIN": "1", "CMUX_NEXT_NO_ACTIVATE": "1",
+                        "CMUX_DISABLE_AUTO_UPDATE": "1"})
             # A short path (a socket path caps at 104 bytes): the soak asks it which page a new renderer hosts.
             self.socket = f"/tmp/rivals-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"
             env.update({"CMUX_NEXT_SOCKET_PATH": self.socket, "CMUX_NEXT_SOCKET_MODE": "automation"})
