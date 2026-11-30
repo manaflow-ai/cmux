@@ -76,8 +76,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve:
@@ -1058,7 +1058,7 @@ jobs:
     needs: [compile-route, resolve]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 30
+    timeout-minutes: 70
     permissions:
       contents: read
     env:
@@ -1130,6 +1130,7 @@ jobs:
           [[ -n "$disk" ]] || exit 0
           hit="$(bash scripts/ci/machine-channel-warm-target.sh probe "$disk" clippy-x86_64-unknown-linux-gnu)"
           echo "pool warm clippy target: $hit at $disk"
+          echo "disk=$disk" >> "$GITHUB_OUTPUT"
           [[ "$hit" == hit ]] || exit 0
           bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
           if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
@@ -1252,8 +1253,44 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
+      # A slot's tree is only ever filled by a job that records it, and this job never did: cmux-tui-spec.yml's clippy
+      # job alone recorded the slot's tree, so a slot that job had not run on logged "pool warm clippy target: miss"
+      # here every time (32 of 35 sampled jobs on 2026-11-29 drew a new slot) and the compile started from the cargo
+      # cache's different -p feature set: job 141549580123 (PR #67380, acpmux) compiled serde_json, indexmap and the
+      # workspace cold, 25 min, killed. A miss now seeds the slot's tree from the restores above (the first job's
+      # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
+      - name: Seed the pool warm clippy target from the restores
+        id: pool-seed
+        if: ${{ steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-link.outputs.disk }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
+
+      # cmux-tui-clippy-changed.py's own selection (the changed crates and their dependents), counted without linting.
+      # A fixed 25 min fit 4 crates and killed 10 (job 141549580123: clippy 15 min, then the test modules). Cold, a
+      # crate costs about 3 min at -j1; 25 min floor, 60 cap.
+      - name: Size the compile step's time bound
+        id: compile-size
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/cmux-tui-compile-size"
+          rm -f "$out"
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --size-out "$out" >/dev/null 2>&1 || true
+          n="$(tr -dc 0-9 < "$out" 2>/dev/null || true)"; n="${n:-0}"
+          minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25; (( minutes <= 60 )) || minutes=60
+          echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
+          echo "- cmux-tui compile: $n package(s) selected, step bound $minutes min" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Compile the changed cmux-tui crates and their dependents
-        timeout-minutes: 25
+        id: compile
+        timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
         run: |
@@ -1272,6 +1309,10 @@ jobs:
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
           log="$RUNNER_TEMP/cmux-tui-compile.log"
+          # The step shell is `bash -e`: with pipefail, a first pass that fails ended the step right here, so the -j1
+          # pass below never ran after a SIGKILL (jobs 141558656932, 141560402586, 141565158228, 01Z 2026-11-30).
+          # Each pass's status is read into rc instead.
+          set +e
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
@@ -1280,6 +1321,24 @@ jobs:
           fi
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
+
+      # Red or green, as cmux-tui-spec.yml's clippy job: the tree is the slot's own and restore trusts a recorded mtime
+      # only for a source whose content still matches.
+      - name: Record the pool warm clippy target
+        if: ${{ !cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true') }}
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-link.outputs.disk }}
+        run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+
+      - name: Release the pool warm clippy target
+        if: ${{ always() && steps.pool-link.outputs.disk != '' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-link.outputs.disk }}
+        run: bash scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
   # The iPhone app's Rust (cmux-next-ios/rust, CmuxMobileLinkFFI), built on the same merge the gates judge: the pull
   # request's merge ref, and on a dispatch the pull request merged into feat-cmux-next's current tip (prepare). That
