@@ -133,6 +133,10 @@ import Testing
         var outcome = Outcome()
         for _ in 0..<Self.trials {
             let hub = hub(steady: steady)
+            // The channel returns 300 ms after the ask on the wall clock; the grace is the test's
+            // own wait here, wide enough that a CI runner busy with parallel suites cannot take the
+            // bind past it (a trial answered `offline` at 1 s in run 46329084290).
+            hub.readyGrace = .seconds(8)
             let comesBack = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(300))
                 await hub.bind(BenchMac(.healthy))

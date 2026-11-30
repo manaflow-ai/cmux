@@ -132,10 +132,6 @@ import UIKit
 
     /// Row tops on the live page (page points: the page view's, the window's while it is not
     /// scaled), by row id: rows the page shows.
-    static func liveLayout(_ window: UIWindow) -> ChatTranscriptLayout? {
-        find(ChatTranscriptCollectionView.self, in: window)?.collectionViewLayout as? ChatTranscriptLayout
-    }
-
     static func liveRows(_ window: UIWindow) -> [String: CGRect] {
         guard let page = window.rootViewController?.children.first?.view,
               let list = find(ChatTranscriptCollectionView.self, in: window),
@@ -156,13 +152,13 @@ import UIKit
     }
 
     /// Row tops in the card's preview laid out at the page's size (window points), by row id.
-    /// `only`: the ids this store's page owns. `PreviewRowProbe.report` is one process-wide static
-    /// and other suites draw tab cards in parallel, so rows of their stores land in it too (a CI
-    /// run showed `u-t-a`, `c-shot`, `u-kind-failed` on the card of a two-row store).
+    /// `only`: the store whose card is measured. `PreviewRowProbe.report` is one process-wide static
+    /// and other suites draw tab cards in parallel, so rows of their stores land in it too (CI runs
+    /// showed `u-t-a`, `c-shot` and a second `session-start`: ids repeat across stores).
     static func previewRows(_ harness: Harness, store: AgentChatStore, topInset: CGFloat, bottomInset: CGFloat,
-                            only: Set<String>? = nil) async -> [String: CGRect] {
+                            only: AgentChatStore? = nil) async -> [String: CGRect] {
         var rows: [String: CGRect] = [:]
-        PreviewRowProbe.report = { id, frame in if only?.contains(id) ?? true { rows[id] = frame } }
+        PreviewRowProbe.report = { owner, id, frame in if only == nil || owner === only { rows[id] = frame } }
         defer { PreviewRowProbe.report = nil }
         harness.show(CardPage(store: store, topInset: topInset, bottomInset: bottomInset))
         await harness.frames(10)
@@ -204,8 +200,7 @@ import UIKit
         try #require(!live.isEmpty, "the live page laid out its rows")
 
         let bottomInset = WorkspaceTabPage.bottomInset(surface: surface)
-        let owned = Set(Self.liveLayout(harness.window)?.items.map(\.id) ?? [])
-        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset, only: owned)
+        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset, only: store)
         let shift = Self.shift(card: card, live: live, cardHeight: harness.cardHeight)
         print("CARDOPENGEOMETRY measured turns=\(turns) page=\(harness.size) card=\(harness.cardHeight) worst=\(shift.worst): \(shift.line)")
         #expect(!shift.rows.isEmpty, "the card shows rows")
@@ -229,7 +224,7 @@ import UIKit
         let store = Self.store(turns: turns, paragraphs: paragraphs)
         let surface = AgentChatSurface()
         let bottomInset = WorkspaceTabPage.bottomInset(surface: surface)
-        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset)
+        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset, only: store)
 
         // The zoom: the page is built and drawn with no accessory; then the accessory lands.
         harness.show(LivePage(store: store, surface: surface, topInset: topInset, accessoryBottom: harness.accessoryBottom, showsAccessory: false))
@@ -269,7 +264,7 @@ import UIKit
 
         // The grid: the card is drawn from the tab's surface.
         let bottomInset = WorkspaceTabPage.bottomInset(surface: surface)
-        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset)
+        let card = await Self.previewRows(harness, store: store, topInset: topInset, bottomInset: bottomInset, only: store)
 
         // The zoom: the page, scaled from the card's size up to the screen's, no accessory.
         let page = harness.host.view!

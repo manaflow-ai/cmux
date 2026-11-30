@@ -383,12 +383,13 @@ import UIKit
         list.boundsMayHaveChanged()
         list.collectionView.layoutIfNeeded()
 
-        let before = source.earlierHistoryRequests
-        // `session-start` is the first stable row in the transcript snapshot.
+        // `session-start` is the first stable row in the transcript snapshot. The layout pass above
+        // may already have displayed its real cell (which asks, and holds `isLoadingEarlier`, so
+        // this call is then a no-op): one ask either way, never none and never two.
         list.collectionView(list.collectionView, willDisplay: UICollectionViewCell(),
                             forItemAt: IndexPath(item: 0, section: 0))
 
-        #expect(source.earlierHistoryRequests == before + 1)
+        #expect(source.earlierHistoryRequests == 1)
         #expect(store.isLoadingEarlier)
     }
 
