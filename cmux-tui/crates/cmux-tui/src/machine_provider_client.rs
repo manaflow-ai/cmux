@@ -28,7 +28,7 @@ use cmux_tui_machine_protocol::{
     CLIENT_CAPABILITY_NEGOTIATION_CAPABILITY, CONNECTION_PROGRESS_CLIENT_CAPABILITY,
     ClientDescriptor, CloseMachineParams, CloseMachineResult, DURABLE_NOTICES_CAPABILITY,
     EXTERNAL_MACHINE_CONNECT_CAPABILITY, EventEnvelope, HelloParams, HelloResult,
-    MACHINE_LIFECYCLE_CAPABILITY, MACHINE_METADATA_CLIENT_CAPABILITY,
+    LANE_MICROVM_CAPABILITY, MACHINE_LIFECYCLE_CAPABILITY, MACHINE_METADATA_CLIENT_CAPABILITY,
     MachineLifecycleSnapshotParams, MachineLifecycleSnapshotResult,
     NegotiateClientCapabilitiesParams, NegotiateClientCapabilitiesResult, NoticeDelivery, OpaqueId,
     OpenMachineParams, OpenMachineResult, PROVIDER_ACTION_TARGETS_CLIENT_CAPABILITY, Protocol,
@@ -110,8 +110,15 @@ impl ProviderRequestDeadlines {
 
     pub(crate) fn for_request(&self, request: &ProviderRequest) -> Duration {
         match request {
-            ProviderRequest::OpenMachine(_) => self.open,
-            ProviderRequest::CreateMachine(_) | ProviderRequest::CreateWorkspace(_) => self.create,
+            // A move suspends, ships a snapshot of up to several GiB and resumes it on another host.
+            ProviderRequest::OpenMachine(_) | ProviderRequest::LaneVmMove(_) => self.open,
+            // A full snapshot writes ~7.5 s per GiB of guest (RFD 0202), past the control bound
+            // from 4 GiB; a resume may first fetch it from another host.
+            ProviderRequest::CreateMachine(_)
+            | ProviderRequest::CreateWorkspace(_)
+            | ProviderRequest::LaneVmCreate(_)
+            | ProviderRequest::LaneVmSuspend(_)
+            | ProviderRequest::LaneVmResume(_) => self.create,
             ProviderRequest::Hello(_)
             | ProviderRequest::NegotiateClientCapabilities(_)
             | ProviderRequest::SubscribeNotices(_)
@@ -130,6 +137,7 @@ impl ProviderRequestDeadlines {
             | ProviderRequest::RestoreWorkspace(_)
             | ProviderRequest::PurgeWorkspace(_)
             | ProviderRequest::InvokeAction(_)
+            | ProviderRequest::LaneVmDelete(_)
             | ProviderRequest::CloseMachine(_) => self.control,
         }
     }
@@ -154,6 +162,11 @@ pub(crate) fn request_mutation_id_mut(request: &mut ProviderRequest) -> Option<&
         | ProviderRequest::RestoreWorkspace(params)
         | ProviderRequest::PurgeWorkspace(params) => Some(&mut params.mutation_id),
         ProviderRequest::InvokeAction(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmCreate(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmSuspend(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmResume(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmMove(params) => Some(&mut params.mutation_id),
+        ProviderRequest::LaneVmDelete(params) => Some(&mut params.mutation_id),
         ProviderRequest::Hello(_)
         | ProviderRequest::NegotiateClientCapabilities(_)
         | ProviderRequest::SubscribeNotices(_)
@@ -180,6 +193,11 @@ fn mutation_capability(request: &ProviderRequest) -> Option<&'static str> {
         | ProviderRequest::DeleteWorkspace(_)
         | ProviderRequest::RestoreWorkspace(_)
         | ProviderRequest::PurgeWorkspace(_) => Some(WORKSPACE_LIFECYCLE_CAPABILITY),
+        ProviderRequest::LaneVmCreate(_)
+        | ProviderRequest::LaneVmSuspend(_)
+        | ProviderRequest::LaneVmResume(_)
+        | ProviderRequest::LaneVmMove(_)
+        | ProviderRequest::LaneVmDelete(_) => Some(LANE_MICROVM_CAPABILITY),
         _ => None,
     }
 }

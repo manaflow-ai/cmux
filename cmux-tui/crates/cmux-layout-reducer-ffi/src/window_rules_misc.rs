@@ -1,12 +1,12 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
 //! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`): their tables and refusals.
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`): their tables and refusals.
 
 use cmux_window_rules::{
     appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
-    launch, launch_recovery, notification_policy, notifications, remote, restore, screen_share,
-    server, update_idle,
+    launch, launch_recovery, notification_policy, notifications, remote, restore, run_banner,
+    screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 13] = [
+const DOMAINS: [&[u8]; 16] = [
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
@@ -211,6 +211,9 @@ const DOMAINS: [&[u8]; 13] = [
     b"window_keybind_",
     b"window_server_",
     b"window_crash_",
+    b"window_sidebar_group_drag_",
+    b"window_tab_strip_drag_",
+    b"window_run_banner_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -667,6 +670,187 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
+        }
+        // A dragged sidebar group's drop rules (the app's `SidebarGroupDragPlan`): the list's top-level blocks.
+        b"window_sidebar_group_drag_blocks" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Row>,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "blocks": sidebar_group_drag::blocks_of(&facts.rows) })
+        }
+        // Where a whole group entering the list from another window lands (null for an empty list).
+        b"window_sidebar_group_drag_external_drop" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                y: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "drop": sidebar_group_drag::external_drop(facts.y, &facts.blocks) })
+        }
+        // The lifted card's height: the group cut to its header and `maxRows` rows (default 3).
+        b"window_sidebar_group_drag_card_height" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Range>,
+                top: f64,
+                full: f64,
+                max_rows: Option<usize>,
+            }
+            let facts: Facts = read(request)?;
+            let max_rows = facts.max_rows.unwrap_or(sidebar_group_drag::MAX_CARD_ROWS);
+            json!({ "height": sidebar_group_drag::card_height(&facts.rows, facts.top, facts.full, max_rows) })
+        }
+        // A drag's plan: the origin slot, the accepted slots, the gap, every slot's landing top, and the slot a card centre takes.
+        b"window_sidebar_group_drag_plan" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                group_top: f64,
+                card: f64,
+                lead: f64,
+                trail: f64,
+                allowed: Option<Vec<bool>>,
+                card_centre: Option<f64>,
+            }
+            let facts: Facts = read(request)?;
+            let plan = sidebar_group_drag::Plan::new(
+                facts.blocks,
+                facts.group_top,
+                facts.card,
+                facts.lead,
+                facts.trail,
+                facts.allowed,
+            );
+            json!({
+                "origin": plan.origin,
+                "allowed": plan.allowed,
+                "gap": plan.gap(),
+                "tops": (0..=plan.blocks.len()).map(|slot| plan.top_of(slot)).collect::<Vec<_>>(),
+                "slot": facts.card_centre.map(|centre| plan.slot(centre)),
+            })
+        }
+        // The strip's in-strip drag rules (the app's `TabStripView+Drag`): tear-off distance, trailing limit, held reorder, autoscroll, settled order.
+        b"window_tab_strip_drag_past_tear_off" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                x: f64,
+                y: f64,
+                width: f64,
+                height: f64,
+                distance: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "past": tab_strip_drag::past_tear_off(facts.x, facts.y, facts.width, facts.height, facts.distance) })
+        }
+        b"window_tab_strip_drag_trailing_limit" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                is_pinned: bool,
+                region_end: f64,
+                viewport_end: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "limit": tab_strip_drag::trailing_limit(facts.is_pinned, facts.region_end, facts.viewport_end) })
+        }
+        b"window_tab_strip_drag_held_index" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                index: usize,
+                current_index: usize,
+                group_changed: bool,
+                other_widths: Vec<f64>,
+                dragged_width: f64,
+                content_x: f64,
+                last_move_x: f64,
+                /// The density's reorder threshold at its max tab width, and that max (0 = no threshold).
+                reorder_threshold: f64,
+                max_width: f64,
+            }
+            let facts: Facts = read(request)?;
+            let threshold = |width: f64| {
+                if facts.max_width > 0.0 {
+                    facts.reorder_threshold * width / facts.max_width
+                } else {
+                    0.0
+                }
+            };
+            json!({ "index": tab_strip_drag::held_index(
+                facts.index,
+                facts.current_index,
+                facts.group_changed,
+                &facts.other_widths,
+                facts.dragged_width,
+                facts.content_x,
+                facts.last_move_x,
+                threshold,
+            ) })
+        }
+        b"window_tab_strip_drag_autoscroll_speed" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                local: f64,
+                band: f64,
+                edge: f64,
+                viewport_width: f64,
+                gain: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "speed": tab_strip_drag::autoscroll_speed(facts.local, facts.band, facts.edge, facts.viewport_width, facts.gain) })
+        }
+        b"window_tab_strip_drag_reordered_ids" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                ids: Vec<String>,
+                id: String,
+                index: i64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "ids": tab_strip_drag::reordered_ids(&facts.ids, &facts.id, facts.index) })
+        }
+        // The words of a finished Run's and hand-off's banner (the app's `SandboxRunNotices.text`, `HandoffNotices.text`); the caller sends its localized labels.
+        b"window_run_banner_run_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                task: String,
+                outcome: run_banner::Outcome,
+                labels: run_banner::RunLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::run_text(&facts.task, facts.outcome, &facts.labels))?
+        }
+        b"window_run_banner_handoff_summary" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                snapshot: String,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "summary": run_banner::handoff_summary(&facts.snapshot) })
+        }
+        b"window_run_banner_handoff_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                summary: Option<String>,
+                task: String,
+                outcome: run_banner::Outcome,
+                chat: Option<String>,
+                labels: run_banner::HandoffLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::handoff_text(
+                facts.summary.as_deref(),
+                &facts.task,
+                facts.outcome,
+                facts.chat.as_deref(),
+                &facts.labels,
+            ))?
         }
         _ => return Err(ERR_INVALID),
     };
