@@ -66,15 +66,6 @@ export function dnsScopeUnits(): Record<string, string> {
       "[Unit]",
       "Description=cmux: public resolvers behind the TLS-edge resolver, *.cmux.internal on it",
       "After=systemd-resolved.service",
-      // No start limit. Each pass changes what the path unit watches (the resolv.conf relink, the stub resolved
-      // rewrites on a reload or a link change), and the provider's agent rewrites 61-freestyle-tls.conf and
-      // resolv.conf as a clone resumes, so a clone's first seconds start this five or more times within 10 s:
-      // systemd's default limit. Past it the service fails `start-limit-hit`, the path unit fails with it and
-      // watches nothing for the rest of the boot, and the provider's next plain resolv.conf stays: every name on
-      // the edge resolver alone (cmuxterm-hq app-chat probes 2026-11-26..30: 6 of 21 stuck-machine looks read
-      // `nameserver 10.32.0.28` with the image's stub link gone). The pass is idempotent and bounded
-      // (TimeoutStartSec), so running it as often as the files change costs nothing.
-      "StartLimitIntervalSec=0",
       // No start limit: the path unit starts this on every change it watches, and a resumed clone
       // sees a burst of them (the provider's agent rewrites resolv.conf, resolved rewrites its stub
       // on each restart or reload, this pass's own relink and link settings). systemd's default of 5
@@ -98,7 +89,6 @@ export function dnsScopeUnits(): Record<string, string> {
       "[Unit]",
       "Description=cmux: rescope DNS when the provider's TLS-edge resolver config changes",
       "",
-      // The path unit's own trigger limit (200 in 2 s by default) is far above a resume's burst; it stays.
       "[Path]",
       "PathChanged=/etc/systemd/resolved.conf.d/61-freestyle-tls.conf",
       `PathChanged=${RESOLV_CONF}`,
