@@ -89,8 +89,7 @@ package struct OpenDescriptors: Sendable, Equatable {
         return isOver
     }
 
-    /// Which over-budget counts ``noteBudget(_:gate:)`` logs: the first one after a count under budget,
-    /// one that grew by ``growth`` past the last logged count (pipes or total), and one ``interval``
+    /// Which over-budget counts ``noteBudget(_:gate:)`` logs: the first one, one that grew by ``growth`` past the last logged count (pipes or total), and one ``interval``
     /// after the last line while the count holds. The rest are counted and named in the next line.
     package final class FaultGate: Sendable {
         package static let shared = FaultGate()
@@ -105,20 +104,23 @@ package struct OpenDescriptors: Sendable, Equatable {
             self.now = now
         }
 
-        /// `over`: the count when over budget, nil when under (the next crossing logs at once). Returns
-        /// nil when the count is not logged, else how many over-budget counts were not logged before it.
+        /// `over`: the count when over budget, nil when under. Returns nil when the count is not
+        /// logged, else how many over-budget counts were not logged before it. Dropping under budget
+        /// forgets the last count but not the last line's time: a count flapping across the budget
+        /// (each child opens and closes a few pipes) logs once per interval, not once per crossing.
         package func admit(_ over: OpenDescriptors?) -> Int? {
             let time = now()
             return state.withLock { state in
                 guard let over else {
-                    state = (nil, nil, 0)
+                    state.last = nil
                     return nil
                 }
-                if let last = state.last, let at = state.at,
-                   over.pipes < last.pipes + Self.growth, over.total < last.total + Self.growth,
-                   time - at < interval {
-                    state.suppressed += 1
-                    return nil
+                if let at = state.at, time - at < interval {
+                    let grew = state.last.map { over.pipes >= $0.pipes + Self.growth || over.total >= $0.total + Self.growth } ?? false
+                    if !grew {
+                        state.suppressed += 1
+                        return nil
+                    }
                 }
                 let suppressed = state.suppressed
                 state = (over, time, 0)
