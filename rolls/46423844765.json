@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46423844765",
+  "recorded_at": "2026-11-30T13:19:02Z",
+  "reason": "cmux-tui a6d2d926f610 changes the image's cmux-tui (pinned 6be5387a1410)",
+  "dry_run": false,
+  "cmux_tui": "a6d2d926f61008d1d9cb8dba3025559d21cef87c",
+  "fixes": [
+    {
+      "sha": "a6d2d926f61008d1d9cb8dba3025559d21cef87c",
+      "mergedAt": "2026-11-30T04:11:27-08:00",
+      "subject": "acpmux: a restore's proofs clone only the peer's open deliveries (#69069)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T13:19:02Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
