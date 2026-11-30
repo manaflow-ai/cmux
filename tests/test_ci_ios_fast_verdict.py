@@ -669,7 +669,7 @@ class WorkflowTest(unittest.TestCase):
         # non-manaflow clauses still come first, and the shared MACOS_RUNNER_* chain follows unchanged.
         pick = next(s for s in self.jobs["ios-fast-runner"]["steps"] if s.get("id") == "pool")
         variable = pick["env"]["RUNNER_VARIABLE"]
-        self.assertIn("'blacksmith-6vcpu-macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
+        self.assertIn("'macos-26' || vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || "
                       "vars.MACOS_RUNNER_IOS }}", variable)
         self.assertLess(variable.index("head.repo.full_name != github.repository"), variable.index("CI_IOS_FAST_RUNNER"))
         others = [s for job, spec in self.jobs.items() if job != "ios-fast-runner" for s in spec.get("steps", [])
