@@ -195,6 +195,7 @@ describe("team-level neverSleep setting", () => {
     await Effect.runPromise(
       createVm({
         userId: "user-1",
+        billingCustomerType: "team",
         billingTeamId: TECORIEN_TEAM_ID,
         billingPlanId: "team",
         provider: "freestyle",
