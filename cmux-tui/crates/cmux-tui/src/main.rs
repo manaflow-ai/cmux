@@ -696,7 +696,7 @@ struct Args {
     freeing_idle: Option<std::time::Duration>,
     /// `--measure-freeing-clock-fifo`: a FIFO the bench writes seconds to, each line letting that
     /// long pass for the freeing timer (`idle_freeing.rs`, the measure clock).
-    measure_freeing_clock_fifo: Option<std::path::PathBuf>,
+    measure_freeing_clock_fifo: Option<PathBuf>,
     exit_with_pid: Option<local_owner::ExitWith>,
 }
 
@@ -1150,7 +1150,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     // The source commit's time (`identify {revisions: true}`): what
     // `link machine update --if-older` orders two builds by.
     #[cfg(unix)]
-    let build_time = crate::build_identity::time();
+    let build_time = build_identity::time();
     #[cfg(not(unix))]
     let build_time = 0;
     // Test seam, debug builds only: a daemon that reports another build time,
@@ -1193,8 +1193,8 @@ fn version_report_json() -> serde_json::Value {
     let stamp = build_stamp();
     #[cfg(unix)]
     let (build_identity, build_time, remote_protocol) = (
-        Some(crate::build_identity::identity()),
-        crate::build_identity::time(),
+        Some(build_identity::identity()),
+        build_identity::time(),
         Some(u64::from(cmux_remote_protocol::REMOTE_PROTOCOL_VERSION)),
     );
     #[cfg(not(unix))]
@@ -1891,14 +1891,14 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
-    // SAFETY: still the first statements of main: one thread. Under a test,
-    // name the test process for every process this one starts (cx-leo45).
+    // SAFETY: still one thread. Under a test, name every process this one starts (cx-leo45).
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     unsafe {
         cmux_tui_core::test_owner::adopt();
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
+    cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
@@ -2077,7 +2077,7 @@ fn run_main() {
     // Terminal hosts this process starts run from the slim cmux-tui-host
     // beside it when that is this build (macOS; host_exe.rs).
     #[cfg(unix)]
-    cmux_tui_core::host_exe::use_sibling_host(crate::build_identity::identity());
+    cmux_tui_core::host_exe::use_sibling_host(build_identity::identity());
     // `cmux acp …` (and `cmux harness|chats …` = `cmux acp harness|chats …`) runs acpmux in
     // this process. It needs none of the mux's provider credentials or signal handlers.
     // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this

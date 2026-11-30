@@ -175,7 +175,7 @@ public final class AgentPaneLoadingView: NSView {
     /// The pane is on screen: its window is ordered in, and the pane is neither hidden nor
     /// outside the window's content (a parked New Tab spare). Not the window's occlusion state:
     /// WebKit's own view of it is what holds the paint.
-    private var paneIsSeen: Bool {
+    var paneIsSeen: Bool {
         guard let pane = superview, let window, window.isVisible, let content = window.contentView,
               !pane.isHiddenOrHasHiddenAncestor else { return false }
         // Window coordinates: `visibleRect` does not clip to views that do not clip to bounds.
