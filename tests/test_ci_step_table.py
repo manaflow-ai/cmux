@@ -3703,13 +3703,15 @@ class FailFastTest(unittest.TestCase):
         self.assertTrue(ran, out.getvalue())
 
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
-        text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
-        self.assertIn("CI_RUN_FAIL_FAST:", text)
-        self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
-        # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
-        self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
-        self.assertIn("export CI_RUN_FAIL_FAST=0", text)
+        # Both linux jobs: the batch copy kept the old base-red off switch after the pr-pipeline one was fixed.
+        for name in ("pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertIn("CI_RUN_FAIL_FAST:", text, name)
+            self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text, name)
+            # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
+            # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
+            self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text, name)
+            self.assertIn("export CI_RUN_FAIL_FAST=0", text, name)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things
