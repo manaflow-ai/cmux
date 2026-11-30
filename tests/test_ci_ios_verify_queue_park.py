@@ -65,6 +65,50 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
 
 
+class SignedStepDeadlineTest(unittest.TestCase):
+    """The signed pair-e2e step is followed only to SLOT_LEAVE_S before JOB_END_EPOCH, then parked in place: run
+    46294030573 followed it 150 min to the job's cancel, which cancelled the fleet step and kept nothing."""
+    step = {"name": "pair", "mode": "pair-e2e", "worker": None, "args": []}
+
+    def dispatch(self, code: int, end: str | None):
+        seen = {}
+
+        def stream(cmd, name, env=None, timeout=None):
+            seen["timeout"] = timeout
+            return code, "step 0123456789abcdef01234567 running"
+
+        env = {k: v for k, v in ios_verify.os.environ.items() if k != "JOB_END_EPOCH"}
+        if end is not None:
+            env["JOB_END_EPOCH"] = end
+        with mock.patch.dict(ios_verify.os.environ, env, clear=True), \
+                mock.patch.object(ios_verify, "stream", stream), \
+                mock.patch.object(ios_verify, "xcode_label", lambda: None), \
+                mock.patch.object(ios_verify, "sign_in", lambda s: "agent"), \
+                mock.patch.object(ios_verify.time, "time", lambda: 1000):
+            run = ios_verify.dispatch_step(dict(self.step), SHA, 1, False, "1", 600)
+        return run, seen["timeout"]
+
+    def test_bounded_by_the_job_deadline(self) -> None:
+        _, timeout = self.dispatch(0, str(1000 + 9000))
+        self.assertEqual(timeout, 9000 - ios_verify.SLOT_LEAVE_S)
+
+    def test_cut_at_the_deadline_parks(self) -> None:
+        run, _ = self.dispatch(124, str(1000 + 9000))
+        self.assertEqual(run["result"], "queued")
+
+    def test_a_verdict_before_the_deadline_is_kept(self) -> None:
+        self.assertEqual(self.dispatch(0, str(1000 + 9000))[0]["result"], "pass")
+        self.assertEqual(self.dispatch(1, str(1000 + 9000))[0]["result"], "fail")
+
+    def test_no_deadline_follows_to_the_end_as_before(self) -> None:
+        run, timeout = self.dispatch(124, None)
+        self.assertIsNone(timeout)
+        self.assertEqual(run["result"], "fail")
+
+    def test_the_workflow_sets_the_deadline(self) -> None:
+        self.assertIn("JOB_END_EPOCH", WORKFLOW.read_text())
+
+
 class StepQueueBoundTest(unittest.TestCase):
     """The others' queue bound: the flag, or the 60-min fallback beside a signed step, never unbounded."""
     steps = [{"name": "sim1", "mode": "test"}, {"name": "sim2", "mode": "pair-e2e"}]

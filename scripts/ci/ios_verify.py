@@ -32,7 +32,8 @@
 --queue-timeout S stops waiting for a simulator step still in the fleet queue after S seconds (cmux-ci's exit 75):
 the step keeps its place, nothing is posted, and this exits QUEUED_EXIT (75). The same command at the same head later
 attaches to the same steps (their keys; the controller answers a key with the step it already has, queued, running or
-done), so it posts once they ran. A run with a pair-e2e step ignores it: the signed-in session has to follow its step.
+done), so it posts once they ran. A run with a pair-e2e step ignores it: the signed-in session has to follow its step. That step is followed until
+IOS_VERIFY_SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH) instead, then left in place, and the run exits 75.
 """
 
 from __future__ import annotations
@@ -411,13 +412,18 @@ SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
 SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
 
 
+def job_left(now: float | None = None) -> int | None:
+    """Seconds until SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH), or None when that is not set."""
+    end = (os.environ.get("JOB_END_EPOCH") or "").strip()
+    if not end.isdigit():
+        return None
+    return int(end) - int(time.time() if now is None else now) - SLOT_LEAVE_S
+
+
 def slot_bound(now: float | None = None) -> int:
     """Seconds a slot test may run: SLOT_TEST_S, cut to SLOT_LEAVE_S before JOB_END_EPOCH when that is set."""
-    bound = SLOT_TEST_S
-    end = (os.environ.get("JOB_END_EPOCH") or "").strip()
-    if end.isdigit():
-        bound = min(bound, int(end) - int(time.time() if now is None else now) - SLOT_LEAVE_S)
-    return bound
+    left = job_left(now)
+    return SLOT_TEST_S if left is None else min(SLOT_TEST_S, left)
 
 
 def slot_owner(step: dict, pr: int, attempt: str) -> str:
@@ -630,12 +636,25 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
+    # A signed-in step takes no --queue-timeout and cannot detach: this client follows it to deliver its session.
+    # Unbounded, it was followed to the job's timeout-minutes: run 46294030573 (11-29, job 141443837060) queued 30
+    # min, ran, went back to the queue, waited about 85 min more and ran again until the 150 min cancel. A cancel
+    # stops the client with SIGTERM, which cancels its fleet step too, so nothing was posted or kept and the head's
+    # next run started that step over. Now its client is stopped SLOT_LEAVE_S before the job's deadline with SIGKILL,
+    # which leaves the step in place: the run parks (QUEUED_EXIT), and the requeue's run at this head attaches to the
+    # same step by its key and delivers the session to it.
+    bound = job_left() if sign_in(step) and not detach else None
     t0 = time.monotonic()
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
     # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
     # One submission per step: two merges each kept their own stream() call here, so every step was sent twice.
-    code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
+    env = {**os.environ, "CMUX_CI_PR": str(pr)}
+    code, text = stream(cmd, step["name"], env) if bound is None else stream(cmd, step["name"], env, max(bound, 1))
+    cut = bound is not None and code == 124
+    if cut:
+        print(f"ios verify: {step['name']}: still followed {SLOT_LEAVE_S} s before the job's deadline; the step keeps "
+              "its place and this head's next run attaches to it", file=sys.stderr, flush=True)
     receipt = detach_receipt(text) if detach and code == 0 else None
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
@@ -644,7 +663,7 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
            # the step's verdict, as without --detach.
            "result": "detached" if receipt else
-                     "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
+                     "queued" if cut or (wait and code == QUEUED_EXIT) else run_result(code, bool(sid)),
            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
@@ -1472,8 +1491,9 @@ def main(argv: list[str] | None = None) -> int:
             queued = [r for r in runs if r.get("result") == "queued"]
             if queued:
                 for r in queued:
-                    print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still in the fleet queue after "
-                          f"{queue_s} s; it keeps its place", file=sys.stderr, flush=True)
+                    print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still unfinished "
+                          f"({'at the job deadline' if r.get('exit') == 124 else f'in the fleet queue after {queue_s} s'}); "
+                          "it keeps its place", file=sys.stderr, flush=True)
                 print(f"ios verify: nothing posted at {head[:10]}; the same command at this head attaches to the same "
                       "steps and posts once they ran", file=sys.stderr, flush=True)
                 if a.queued_out:
