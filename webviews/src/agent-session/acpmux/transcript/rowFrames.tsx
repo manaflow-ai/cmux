@@ -221,6 +221,7 @@ export function drawRowFrames(
       inputs.enter = entering?.has(frameId) ?? false;
       inputs.loadFade = loadFade?.fades(row.id) ?? false;
       inputs.shelved = shelvedHeight(inputs.top, geometry.heightAt(absoluteIndex), view.shelfAbove);
+      inputs.held = holdsDrawnContent(inputs.top, geometry.heightAt(absoluteIndex), view.viewTop, view.viewHeight);
       inputs.older = older?.has(row.id) ? older : undefined;
       inputs.repository = view.githubRepository ?? view.rowRepositories?.(absoluteIndex);
       inputs.scope = view.scopeAt(absoluteIndex);
@@ -245,7 +246,7 @@ export function drawRowFrames(
         (isRowClone(drawnBefore, row) ||
           (drawnBefore.id === row.id &&
             rowKind(drawnBefore) === kind &&
-            holdsDrawnContent(inputs.top, geometry.heightAt(absoluteIndex), view.viewTop, view.viewHeight)))
+            inputs.held))
           ? drawnBefore
           : row;
       const Component = view.registry[kind] ?? NoticeRow;
