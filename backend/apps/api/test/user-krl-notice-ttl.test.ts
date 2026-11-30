@@ -50,10 +50,32 @@ describe("KRL notices are bounded by their TTL", () => {
     expect(Object.keys(r.state.ssh_revoke_pending ?? {}).sort()).toEqual([id("fresh", 0), id("fresh", 1), id("fresh", 2)])
   })
 
-  it("keeps a server install's notice past the TTL and a notice exactly at it", () => {
+  it("keeps a server install's notice past the TTL when its host team is not known, and a notice exactly at it", () => {
     const s = seed(0, 0, 2)
     const atEdge = { ...s, ssh_revoke_pending: { ...s.ssh_revoke_pending, edge: { user: USER, teams, at: NOW - KRL_NOTICE_TTL_MS } } }
     expect(dropStaleKrlNotices(atEdge, NOW)).toBe(atEdge)
+  })
+
+  // Probe run cmuxterm-hq 46285071916 (11-29, after cmux#67828 deployed): sign-in still answered owner.state_full,
+  // because a revoked VM install's notice waited on every team of the user for good.
+  it("narrows a server install's notice past the TTL to its host team, and drops one whose host team is not named", () => {
+    const s = seed(0, 0, 2)
+    const withHosts = { ...s, installs: { [id("srv", 0)]: { id: id("srv", 0), kind: "vm", bound_team: teams[2] }, [id("srv", 1)]: { id: id("srv", 1), kind: "vm", bound_team: "team_elsewhere0000000000" } } } as unknown as UserState
+    const out = dropStaleKrlNotices(withHosts, NOW)
+    expect(out.ssh_revoke_pending).toEqual({ [id("srv", 0)]: { user: USER, teams: [teams[2]], at: 0, server: true } })
+    // Narrowed once, it is stable: the next commit changes nothing.
+    expect(dropStaleKrlNotices(out, NOW)).toBe(out)
+  })
+
+  it("the alarm asks only a stale server notice's host team, and keeps it until that team confirms", async () => {
+    const s = { ...seed(0, 0, 1), installs: { [id("srv", 0)]: { id: id("srv", 0), kind: "vm", bound_team: teams[1] } } } as unknown as UserState
+    const asked: Array<string> = []
+    const env = { TEAM_DO: { idFromName: (t: string) => t, get: (t: string) => ({ revokeInstallCerts: async () => (asked.push(t), { ok: false }) }) } } as unknown as Env
+    const retry = { at: null, attempts: 0 }
+    expect(krlDueAt(s, retry, NOW)).toBe(NOW)
+    await deliverKrlNotices(env, s, retry, NOW, () => {})
+    expect(asked).toEqual([teams[1]])
+    expect(retry.attempts).toBe(1)
   })
 
   it("stays bounded under a steady revoke stream that no team ever confirms", () => {

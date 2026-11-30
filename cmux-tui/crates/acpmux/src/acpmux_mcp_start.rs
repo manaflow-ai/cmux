@@ -17,7 +17,10 @@
 //! session's start takes the policy and harness its CLI would: the session is the person's
 //! agent, not an outside app.
 
-use super::guest::{CliError, machine_rows, machines_text, new_result, run_bounded, session_name};
+use super::guest::{
+    CliError, late_outcome_path, machine_rows, machines_text, new_result, run_bounded,
+    run_bounded_noting, session_name,
+};
 use super::*;
 use cmux_json::JsonSet as _;
 
@@ -36,12 +39,12 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": MACHINES,
-            "description": "List the machines cmux reaches from here: this machine, the person's paired machines and their cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
+            "description": "List the machines cmux reaches: this one, the person's paired machines and cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": MACHINE_START,
-            "description": "Start a cmux Cloud machine: resume a paused one by name, or make a new one. Returns once it answers (or says it is still starting); then start chats on it with new. With the cmux app, the app may ask the person to confirm.",
+            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers (or says it is still starting); then start chats on it with new. The cmux app may ask the person to confirm.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -54,14 +57,14 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": NEW,
-            "description": "Start an agent chat with a task, on this machine or another (machines lists them), and return at once with its name and link; use it instead of acpmux new in a shell. It keeps working after this turn; read it with last or info, message it with send.",
+            "description": "Start an agent chat with a task, here or on another machine (machines lists them); returns at once with its name and link. Use it, not acpmux new in a shell. It keeps working after this turn; read it with last or info, message it with send.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this chat's context."},
-                    "machine": {"type": "string", "description": "A machine from machines, local for this one, or auto for the one with the most room. Default: as acpmux new places it."},
-                    "harness": {"type": "string", "description": "The harness, optionally with a model (claude/opus, codex/gpt-5.5). Default: as acpmux new picks it."},
-                    "folder": {"type": "string", "description": "The folder to work in, on that machine. Default: a scratch folder there."},
+                    "prompt": {"type": "string", "description": "The task, self-contained: the new chat has none of this context."},
+                    "machine": {"type": "string", "description": "A machine from machines, local for this one, or auto for the most room. Default: as acpmux new places it."},
+                    "harness": {"type": "string", "description": "Harness, optionally with model (claude/opus, codex/gpt-5.5). Default: as acpmux new picks."},
+                    "folder": {"type": "string", "description": "The folder there. Default: a scratch folder."},
                     "name": {"type": "string", "description": "A short readable name, 2 to 5 words (spaces become -)."}
                 },
                 "required": ["prompt"]
@@ -69,7 +72,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": FORK,
-            "description": "Fork a chat into a new one that shares its history so far, on the machine the chat is on: a name here, or HOST/CHAT for a chat on a peer. Returns the fork's name.",
+            "description": "Fork a chat into a new one sharing its history so far, on the chat's machine: a name here, or HOST/CHAT on a peer. Returns the fork's name.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -133,29 +136,20 @@ async fn new(args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    match run_acpmux(&argv, Some(&prompt), CLI_WAIT).await {
+    let outcome = late_outcome_path(&name);
+    match run_acpmux(&argv, Some(&prompt), CLI_WAIT, Some(outcome.clone())).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => still_starting(&name),
+        Err(CliError::Late) => super::guest::still_starting(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
 }
 
-fn still_starting(name: &str) -> Value {
-    ok(
-        format!(
-            "{name} is still starting (over {} s); check it with info or ls in a minute.",
-            CLI_WAIT.as_secs()
-        ),
-        json!({"name": name, "starting": true}),
-    )
-}
-
 async fn machines() -> Value {
     let argv = ["--json", "machine", "ls"].map(str::to_owned);
-    match run_acpmux(&argv, None, MACHINES_WAIT).await {
+    match run_acpmux(&argv, None, MACHINES_WAIT, None).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(list) => {
                 let rows = machine_rows(&list);
@@ -268,10 +262,11 @@ async fn run_acpmux(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
-    run_cli(&me, argv, stdin, wait).await
+    run_cli(&me, argv, stdin, wait, late).await
 }
 
 /// [`run_bounded`] on `me` with `argv`.
@@ -280,12 +275,13 @@ async fn run_cli(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
     command.envs(crate::tool_env::scoped());
-    run_bounded(command, "acpmux", argv, stdin, wait).await
+    run_bounded_noting(command, "acpmux", argv, stdin, wait, late).await
 }
 
 #[cfg(test)]

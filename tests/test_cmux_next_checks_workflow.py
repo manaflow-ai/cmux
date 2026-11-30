@@ -1614,6 +1614,10 @@ class PushPreflightBehavior(unittest.TestCase):
             git.write_text('''#!/bin/bash
 case "$*" in
   *ls-remote*) [[ -z "$REMOTE_SHA" ]] && exit 1; printf '%s\\trefs/heads/feat-cmux-next\\n' "$REMOTE_SHA" ;;
+  # cmux_tui_tree_key.py keys a revision by its own inputs list (#57274): `git show REV:LIST`. Without this
+  # answer it fell to the ls-tree branch, "fetched" the list blob (touching the remote-fetch marker) and read
+  # an empty list, so every key failed with "empty cmux-tui tree input directory ()".
+  *" show "*:scripts/cmux-next/cmux-tui-tree-inputs.txt) printf 'blob Cargo.toml\\n' ;;
   *fetch*) touch "$REMOTE_FETCH_MARKER" ;;
   *diff*) exit 0 ;;
   *cat-file*) exit 0 ;;
@@ -1663,6 +1667,8 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
+                   "POSTMERGE_BATCH_RUN": "true",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
@@ -1814,7 +1820,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
-        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "generated-files",
+        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "fast-tier-fleet-mac", "generated-files",
                                            "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
@@ -1912,6 +1918,11 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("steps.tree-final.outcome == 'failure'", report["if"])
         # The routed tiers come from the step before the probes, never from a probe.
         for name, value in route["outputs"].items():
+            if name == "at_land":
+                # The at-land skip reads the PR's labels and a repository variable, never a step's output.
+                with self.subTest(output=name):
+                    self.assertNotIn("steps.", value)
+                continue
             if not name.startswith("tree_") and name != "base_red_jobs":
                 with self.subTest(output=name):
                     self.assertTrue(value.strip().startswith("${{ steps.route.outputs."), value)
@@ -2764,7 +2775,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # cascade fills it first, so a seed pinned there sat queued (run 39351410275).
         self.assertEqual(pools["blacksmith"]["runner"], "blacksmith-6vcpu-macos-26")
         # blacksmith-root2: the same seed at the owned minis' second seed root's path (owned_spm_scratch).
-        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2"}, "no GitHub-hosted seed pool")
+        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2", "blacksmith-root3"}, "no GitHub-hosted seed pool")
+        self.assertEqual(pools["blacksmith-root3"]["workspace"], "/Users/runner/_work/cmux-3/cmux")
+        self.assertEqual(pools["blacksmith-root3"]["runner"], "blacksmith-6vcpu-macos-26")
         self.assertEqual(pools["blacksmith"]["workspace"], "/Users/runner/_work/cmux/cmux")
         self.assertEqual(pools["blacksmith-root2"]["workspace"], "/Users/runner/_work/cmux-2/cmux")
         self.assertEqual(pools["blacksmith-root2"]["runner"], "blacksmith-6vcpu-macos-26")
@@ -3222,65 +3235,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(job_env(job)["CMUX_NEXT_RUNNER"], label_copy(one_runs_on(job)))
 
 
-class _UnsetIsEmpty(dict):
-    def __missing__(self, key):
-        return ""
-
-
-class _RunnerPools(dict):
-    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool`."""
-
-    def __getattr__(self, name):
-        return self[name]
-
-
-DEFAULT_RUNNER_POOLS = json.dumps({
-    "linux_2": "blacksmith-2vcpu-ubuntu-2404",
-    "linux_4": "blacksmith-4vcpu-ubuntu-2404",
-    "linux_8": "blacksmith-8vcpu-ubuntu-2404",
-    "linux_16": "blacksmith-16vcpu-ubuntu-2404",
-    "linux_32": "blacksmith-32vcpu-ubuntu-2404",
-    "macos_15": "blacksmith-6vcpu-macos-15",
-    "macos_26": "blacksmith-6vcpu-macos-26",
-    "macos_26_large": "blacksmith-12vcpu-macos-26",
-})
-
-
-def evaluate(expression: str, context: dict):
-    """Evaluate a job `if:` or `runs-on:` against literal context values.
-
-    Covers the subset of GitHub's expression syntax this workflow uses: `&&`, `||`, `!`,
-    `==`, `!=`, `<=`, contains(), startsWith(), fromJSON(), format() and `!cancelled()` (true: the
-    run was not cancelled). A context name the test does not set reads as '' (unset).
-    """
-    text = expression.strip()
-    # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
-    # with any literal text between them, as GitHub renders it.
-    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
-    if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
-        return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
-                       for index, piece in enumerate(pieces))
-    if text.startswith("${{"):
-        text = text[3:].rsplit("}}", 1)[0]
-    text = text.replace("!cancelled()", "True")
-    text = re.sub(r"\b(?:github|needs|inputs|vars)\.[A-Za-z0-9_.*-]+",
-                  lambda match: f"_ctx[{match.group(0)!r}]", text)
-    text = text.replace("&&", " and ").replace("||", " or ")
-    text = re.sub(r"!(?!=)", " not ", text)
-    text = re.sub(r"(?<!')\btrue\b(?!')", "True", text)
-    # Blacksmith macOS on unless a test says otherwise (docs/ci/cmux-next-workflow-notes.md#note-350).
-    eval_context = {"vars.RUNNER_POOLS": DEFAULT_RUNNER_POOLS, "vars.CI_BLACKSMITH_MACOS": "on", **context}
-    names = {
-        "_ctx": _UnsetIsEmpty(eval_context),
-        "always": lambda: True,
-        "contains": lambda haystack, needle: needle in haystack,
-        "startsWith": lambda value, prefix: str(value).startswith(prefix),
-        "fromJSON": lambda value: (
-            _RunnerPools(json.loads(value)) if isinstance(json.loads(value), dict) else json.loads(value)
-        ),
-        "format": lambda template, *values: re.sub(r"\{(\d+)\}", lambda match: str(values[int(match.group(1))]), template),
-    }
-    return eval(text, {"__builtins__": {}}, names)  # noqa: S307 - this repository's workflow, not input
+from cmux_next_expr import DEFAULT_RUNNER_POOLS, _RunnerPools, _UnsetIsEmpty, evaluate  # noqa: E402,F401
 
 
 class ChecksAndRouterTakeOneLabel(unittest.TestCase):
@@ -4145,6 +4100,9 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             "github.base_ref": "feat-cmux-next",
             # Every macOS label full or dead: the fast tier is listed for its build-fleet client.
             "needs.macos-placement.outputs.fleet_jobs": " fast-tier ",
+            # fast-tier-fleet-mac on the gateway Mac, the route this guard covers; by default it waits on
+            # Linux (#67656, GatewayRunsOnlyTheFleetClient).
+            "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0",
         }
         if reading is not None:
             for placement in ("macos-placement", "app-compile-placement"):
@@ -4593,7 +4551,11 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's.
-    CLIENT_RUNS_ON = ("${{ needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
+    # #67656: a Linux waiter by default (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'); '0' is the gateway Mac this
+    # suite guards (2026-11-29-fast-tier-fleet-mac-linux.md).
+    LINUX_WAITER = "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'"
+    CLIENT_RUNS_ON = ("${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
+                      "|| needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
                       "&& needs.fast-tier-rerun-placement.outputs.gateway_runner "
                       "|| needs.macos-placement.outputs.gateway_runner }}")
 
@@ -4605,6 +4567,10 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         return {name: job for name, job in self.jobs().items()
                 if (route_text := runs_on_text(job)) is None
                 or ("gateway_runner" in route_text and "outputs.fleet_jobs" in str(job.get("if", "")) + route_text)}
+
+    def client_step(self) -> dict:
+        """fast-tier-fleet-mac's client step (id client), after the Linux waiter's checkout and fleet-client steps."""
+        return next(s for s in self.jobs()["fast-tier-fleet-mac"]["steps"] if s.get("id") == "client")
 
     def fleet_client_tiers(self) -> list[str]:
         place = next(step for step in self.jobs()["macos-placement"]["steps"] if step.get("id") == "place")
@@ -4622,13 +4588,18 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         for name, job in self.client_jobs().items():
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
-                self.assertEqual(job.get("permissions"), {}, "no token on the gateway")
+                # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
+                self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
                 for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):
                     self.assertNotIn(key, job, f"a client job has no {key}")
                 text = yaml.safe_dump(job)
                 self.assertEqual(workflow_jobs.secret_names(job), set())
                 self.assertNotIn("github.token", text)
                 for step in job["steps"]:
+                    if self.LINUX_WAITER in str(step.get("if", "")):
+                        # The Linux waiter's checkout and fleet-client action: off on the gateway route ('0').
+                        self.assertFalse(evaluate(step["if"], {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0"}))
+                        continue
                     self.assertEqual(set(step) - {"name", "id", "env", "run", "if"}, set(),
                                      "a client step is a run step: no uses, no shell override")
                     self.assertNotIn("uses", step)
@@ -4645,8 +4616,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     def run_client(self, scenario: dict[str, str], *, client: bool = True, ref: str | None = None
                    ) -> tuple[int, str, str]:
         """Run fast-tier-fleet-mac's step with PATH empty: a command that is not a builtin fails it."""
-        job = self.jobs()["fast-tier-fleet-mac"]
-        step = job["steps"][0]
+        step = self.client_step()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             fake = tmp_path / "cmux-ci"
@@ -4758,7 +4728,7 @@ esac
         self.assertEqual((status, self.verdict(output)), (1, "unavailable"))
 
     def test_the_client_tests_the_exact_commit(self):
-        step = self.jobs()["fast-tier-fleet-mac"]["steps"][0]
+        step = self.client_step()
         ref = step["env"]["REF"]
         # A pull request tests its merge commit (github.sha), the tree fast-tier's own checkout builds.
         self.assertEqual(evaluate(ref, {"github.event_name": "pull_request", "github.sha": self.REF,
@@ -4774,7 +4744,7 @@ esac
         for entry in registry["entries"]:
             if entry["kind"] == "swift" and entry["name"] not in held:
                 wanted.setdefault(entry["package"], set()).add(entry["filter"])
-        step = self.jobs()["fast-tier-fleet-mac"]["steps"][0]
+        step = self.client_step()
         listed = {"Packages/Shared/CmuxHomeRender": set(step["env"]["HOME_RENDER_SUITES"].split(",")),
                   "Packages/macOS/CmuxNext": set(step["env"]["CMUX_NEXT_SUITES"].split(","))}
         self.assertEqual(listed, wanted, "update fast-tier-fleet-mac's suites to fast-tier.json's swift entries")
@@ -4790,13 +4760,20 @@ esac
                 "needs.push-head-preflight.outputs.current": "true", "needs.path_route.outputs.macos": "true",
                 "needs.macos-placement.outputs.fleet_jobs": fleet,
                 "needs.macos-placement.outputs.gateway_attempt": gateway[0],
-                "needs.macos-placement.outputs.gateway_runner": gateway[1]})
+                "needs.macos-placement.outputs.gateway_runner": gateway[1],
+                # The gateway route this suite guards; the default Linux waiter is checked on its own (#67656).
+                "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0"})
 
     def test_the_client_runs_only_when_placement_listed_its_tier_with_an_idle_gateway(self):
         job = self.jobs()["fast-tier-fleet-mac"]
         push = self.context(event="push")
         self.assertTrue(evaluate(job["if"], push))
         self.assertEqual(evaluate(one_runs_on(job), push), "glaeda-gateway-xcode-26.6")
+        # #67656: by default the client is a Linux waiter, never the gateway Mac.
+        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": ""}
+        self.assertTrue(evaluate(job["if"], linux))
+        self.assertEqual(evaluate(one_runs_on(job), linux), "cmux-linux")
+        self.assertEqual(evaluate(one_runs_on(job), {**linux, "vars.CI_EVAL_STEP_GATEWAY": "cmux-eval"}), "cmux-eval")
         for why, context in (("not listed", self.context(event="push", fleet="")),
                              ("another tier", self.context(event="push", fleet=" swift-canary ")),
                              ("no idle gateway", self.context(event="push", gateway=("1", ""))),
@@ -4951,8 +4928,13 @@ esac
         # Blacksmith macOS, in the same attempt, and that run is the verdict.
         jobs = self.jobs()
         client, tier = jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
-        self.assertIn("--queue-timeout 1200 ", client["steps"][0]["run"])
-        self.assertGreaterEqual(client["timeout-minutes"] * 60, 1200 + 1500 + 300)
+        self.assertIn('--queue-timeout "${QUEUE_WAIT:-1200}" ', self.client_step()["run"])
+        # The gateway Mac waits 1200 s; the default Linux waiter holds no Mac and waits 2400 s (#67656).
+        for value, wait in (("0", 1200), ("", 2400)):
+            context = {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
+            with self.subTest(on_linux=value):
+                self.assertEqual(int(evaluate(self.client_step()["env"]["QUEUE_WAIT"], context)), wait)
+                self.assertGreaterEqual(int(evaluate(client["timeout-minutes"], context)) * 60, wait + 1500 + 300)
         status, output, log = self.run_client({"FAKE_HOME": "queued", "FAKE_NEXT": "pass"})
         self.assertEqual((status, self.verdict(output)), (0, "queued"), log)
         self.assertIn("runs the Swift suites itself", log)

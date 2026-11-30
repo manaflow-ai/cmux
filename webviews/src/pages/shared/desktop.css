@@ -184,6 +184,7 @@ body {
   --ds-color-divider: var(--cmux-chrome-divider, var(--cmux-sidebar-line, var(--ds-color-separator))); /* a page's chrome line against the window chrome (WebTheme: the separator x the divider strength, the window's sidebar line and split lines); an older app's sidebar line, else the separator */
   --ds-color-focus: var(--cmux-focus-ring-color, currentColor); /* the keyboard focus ring (desktop.css: the host's ring at 48%) */
   --ds-color-accent: var(--cmux-accent, var(--cmux-app-accent, CanvasText)); /* the theme accent: the text colour unless the theme names a hue */
+  --ds-color-accent-text: var(--cmux-app-accent-text, var(--ds-color-accent)); /* links and accented labels: the theme's 4.5:1 accent text (appTheme accentText); --ds-color-accent is the 3:1 mark */
   --ds-color-on-accent: var(--cmux-on-accent, var(--cmux-app-on-accent, Canvas)); /* text and glyphs on the accent */
   --ds-color-attention: var(--cmux-app-warning, light-dark(#a15c00, #f0c674)); /* warnings and needs-you marks */
   --ds-color-danger: var(--cmux-app-danger, light-dark(#c0392b, #ff6b6b)); /* errors and destructive actions */
@@ -279,6 +280,28 @@ body {
   --role-dialog-radius: calc(var(--role-control-radius) + var(--role-dialog-inset)); /* 32px */
 }
 /* design-scale:end */
+
+/* FLOATING MATERIAL B1 (experiment floating-material, ui/glass/floatingMaterial.experiment.ts; off by default,
+   the default needs Leo's word; RFD 0207 "Floating material to B1"). design-system-decisions B1: one floating
+   material on the web, the theme surface at 88% in light and dark, blur 32, saturate 1. Under `b1` the
+   floating levels take it: popover 72/24 -> 88/32, menu 80/32 (72 dark) -> 88/32, chip 60/24 -> 88/32 (a
+   tooltip's host-fitted --cmux-tooltip-tint still wins over the chip fallback), the transient web tint
+   80 (72 dark) -> 88, and saturate 1.6 -> 1 on each. Chrome (docked, not floating), content, the lens and
+   the fisheye are not floating and stay. The blur is the menu level's 32 radius, so the levels stay the
+   design scale's. Reduce Transparency and Liquid Glass off keep their own (no blur, opaque): this block
+   never applies under them. */
+@media not (prefers-reduced-transparency: reduce) {
+  :root[data-floating-material="b1"]:not([data-reduce-transparency], [data-glass="off"]) {
+    --ds-glass-popover-tint: 88%;
+    --ds-glass-popover-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-glass-menu-tint: 88%;
+    --ds-glass-menu-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-glass-chip-tint: 88%;
+    --ds-glass-chip-blur: blur(var(--ds-glass-menu-radius)) saturate(1);
+    --ds-transient-web-tint: 88%;
+    --ds-transient-web-saturation: 1;
+  }
+}
 
 @media (min-resolution: 2dppx) {
   :root {
