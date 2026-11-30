@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N (2)] [--disk-pause-seconds N (120)] [--no-pause-on-model-wait] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io]
 //!          [--forward-auth-config JSON] [--ingress-listen ADDR]
 //!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
@@ -51,6 +51,11 @@ async fn main() -> Result<()> {
             cfg.pause_to_disk = true;
             continue;
         }
+        // Keep a guest running while it waits on a model call (no P2 pause through the proxy).
+        if flag == "--no-pause-on-model-wait" {
+            cfg.pause_on_model_wait = false;
+            continue;
+        }
         // A full host refuses creates instead of writing its longest-paused machines to disk.
         // Serve edge rules: a proxy that adds a rule's headers to a VM's calls to its domains.
         if flag == "--edge" {
@@ -67,13 +72,18 @@ async fn main() -> Result<()> {
             continue;
         }
         // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
+        // Creates restore a base snapshot instead of cold-booting (host::boot_base).
+        if flag == "--boot-from-base" {
+            cfg.boot_from_base = true;
+            continue;
+        }
         if flag == "--raw-guest-io" {
             cfg.raw_guest_io = true;
             continue;
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N (2)] [--disk-pause-seconds N (120)] [--no-pause-on-model-wait] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io] [--boot-from-base]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -97,6 +107,7 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--disk-pause-seconds" => cfg.disk_pause_seconds = value.parse()?,
             "--jailer" => cfg.jail = Some(cmux_vmd::jail::Jail::new(value.into())),
             "--jail-uid-base" => jail_opt(&mut cfg, "--jail-uid-base")?.uid_base = value.parse()?,
             "--vm-cgroup-parent" => {
@@ -158,6 +169,8 @@ async fn main() -> Result<()> {
     let scope = cmux_scope::Scope::new("cmux-vmd credproxy");
     if let Some(path) = credproxy_rules {
         let proxy = cmux_vmd::credproxy::Proxy::new(cmux_vmd::credproxy::Rules::load(&path)?)?;
+        // P2: the host pauses a guest through each of its model waits (host.rs model_wait_begin).
+        let proxy = proxy.with_hook(std::sync::Arc::clone(&host) as _);
         let addr = std::net::SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], credproxy_port));
         let l =
             tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
