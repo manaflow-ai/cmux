@@ -199,14 +199,13 @@ fn num(value: &Value) -> Option<f64> {
 fn op(parts: &[Value]) -> Option<Op> {
     let (kind, args) = parts.split_first()?;
     let a: Vec<f64> = args.iter().map(num).collect::<Option<_>>()?;
-    let arity = |n: usize| (a.len() == n).then_some(());
-    Some(match kind.as_str()? {
-        "M" => arity(2).map(|_| Op::Move(a[0], a[1]))?,
-        "L" => arity(2).map(|_| Op::Line(a[0], a[1]))?,
-        "C" => arity(6).map(|_| Op::Curve(a[0], a[1], a[2], a[3], a[4], a[5]))?,
-        "Z" => arity(0).map(|_| Op::Close)?,
-        "circle" => arity(3).map(|_| Op::Circle(a[0], a[1], a[2]))?,
-        "arc" => arity(5).map(|_| Op::Arc(a[0], a[1], a[2], a[3], a[4]))?,
+    Some(match (kind.as_str()?, a.as_slice()) {
+        ("M", &[x, y]) => Op::Move(x, y),
+        ("L", &[x, y]) => Op::Line(x, y),
+        ("C", &[c1x, c1y, c2x, c2y, x, y]) => Op::Curve(c1x, c1y, c2x, c2y, x, y),
+        ("Z", &[]) => Op::Close,
+        ("circle", &[cx, cy, r]) => Op::Circle(cx, cy, r),
+        ("arc", &[cx, cy, r, start, end]) => Op::Arc(cx, cy, r, start, end),
         _ => return None,
     })
 }
@@ -214,26 +213,34 @@ fn op(parts: &[Value]) -> Option<Op> {
 /// The generator's `pixel_rects`: the ink of a pixel picture as rects, each row's runs, a run
 /// stacked on the same run just above merged into it.
 fn pixel_rects(art: &[&str]) -> Vec<Op> {
-    // [x, y, width, height]
-    let mut rects: Vec<[usize; 4]> = Vec::new();
+    struct Run {
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+    }
+    let mut rects: Vec<Run> = Vec::new();
     for (y, row) in art.iter().enumerate() {
-        let row = row.as_bytes();
-        let mut x = 0;
-        while x < row.len() {
-            if row[x] != b'#' {
-                x += 1;
+        let mut cells = row.bytes().enumerate().peekable();
+        while let Some((start, cell)) = cells.next() {
+            if cell != b'#' {
                 continue;
             }
-            let start = x;
-            while x < row.len() && row[x] == b'#' {
-                x += 1;
+            let mut width = 1;
+            while cells.next_if(|&(_, c)| c == b'#').is_some() {
+                width += 1;
             }
-            let width = x - start;
-            match rects.iter_mut().find(|r| r[0] == start && r[2] == width && r[1] + r[3] == y) {
-                Some(above) => above[3] += 1,
-                None => rects.push([start, y, width, 1]),
+            match rects
+                .iter_mut()
+                .find(|r| r.x == start && r.width == width && r.y + r.height == y)
+            {
+                Some(above) => above.height += 1,
+                None => rects.push(Run { x: start, y, width, height: 1 }),
             }
         }
     }
-    rects.iter().map(|r| Op::Rect(r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64)).collect()
+    rects
+        .iter()
+        .map(|r| Op::Rect(r.x as f64, r.y as f64, r.width as f64, r.height as f64))
+        .collect()
 }

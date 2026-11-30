@@ -78,17 +78,7 @@ public struct CloudAgentCredential: Sendable, Equatable, CustomStringConvertible
 /// over the machine session, and dropped.
 @MainActor
 public final class CloudAgentCredentials {
-    public enum Failure: Error, Equatable {
-        /// This Mac's acpmux did not give the connection's credential (not running, not the person,
-        /// no such connection, or a connection that does not serve Cloud).
-        case unavailable(connection: String)
-        case refused(reason: String)
-
-        public var requiresSignIn: Bool {
-            guard case .refused(let reason) = self else { return false }
-            return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
-        }
-    }
+    // `Failure` (and the source code a `.unavailable` names) is in CloudAgentCredentials+Failure.swift.
 
     /// One `_acpmux/connections/credential {id}` on this Mac's acpmux, as the person: its result.
     public typealias Read = @MainActor (_ connectionID: String) async throws -> Data
@@ -284,7 +274,7 @@ public final class CloudAgentCredentials {
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
             return true
-        } catch Failure.unavailable(_) {
+        } catch Failure.unavailable(_, _) {
             // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
             // The next key sync reads it again (a minute later, or on the next connection change or link).
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
@@ -412,7 +402,7 @@ public final class CloudAgentCredentials {
     }
 
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
-        guard let self else { throw Failure.unavailable(connection: id) }
+        guard let self else { throw Failure.unavailable(connection: id, source: Failure.Source.noReader) }
         return try await self.credential(forConnection: id)
     }
 
@@ -452,10 +442,10 @@ public final class CloudAgentCredentials {
         } else if let read {
             reply = try await read(id)
         } else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.noReader)
         }
         guard let credential = CloudAgentCredential(connectionID: id, reply: reply) else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.badReply)
         }
         return credential
     }
@@ -565,7 +555,7 @@ public final class CloudAgentCredentials {
     static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
         var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
         for _ in 0..<unavailableRetries {
-            do { return try await read() } catch Failure.unavailable(_) {
+            do { return try await read() } catch Failure.unavailable(_, _) {
                 // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
                 try await backoff.wait(owner: "cloud-credentials.launch-read")
             }
@@ -580,7 +570,7 @@ public final class CloudAgentCredentials {
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {
-                throw Failure.unavailable(connection: id)
+                throw Failure.unavailable(connection: id, source: Failure.Source.instanceMismatch)
             }
         }
         return credential
@@ -601,7 +591,7 @@ public final class CloudAgentCredentials {
         case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
             return credential
         case "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN":
-            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID) }
+            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding) }
             return credential
         default:
             throw Failure.refused(reason: "connections.move_unsupported")
@@ -620,8 +610,9 @@ public final class CloudAgentCredentials {
         tracked[key] = refresher.track(credential, push: push)
     }
 
-    /// The chat started on `credential`: its choice is spent, and a ChatGPT plan token is kept fresh
-    /// on that machine through `push` (``CloudAgentCredentialRefresher/track(_:push:)``).
+    /// The chat started on `credential`: its choice is spent, a ChatGPT plan token is kept fresh
+    /// on that machine through `push` (``CloudAgentCredentialRefresher/track(_:push:)``), and every
+    /// kind is sent again when this Mac's link to that machine comes back (``linkReturned(machine:)``).
     @discardableResult
     public func started(chat: String, machine: String, sessionID: String? = nil, on credential: CloudAgentCredential,
                         onReauth: @escaping @MainActor () -> Void = {},
@@ -630,6 +621,7 @@ public final class CloudAgentCredentials {
         let key = ChatKey(machine: machine, chat: chat)
         chosen[key] = nil
         stopRefresh(key)
+        live[machine, default: [:]][chat] = LiveChat(connection: credential.connectionID, push: push)
         guard let binding = credentialBinding(credential) else {
             keyDeliveries[key] = nil
             // A pre-instance Mac daemon still returns valid ChatGPT refresh tokens.
@@ -644,5 +636,41 @@ public final class CloudAgentCredentials {
         keyDeliveries[key] = delivery
         credentialConnectionsChanged()
         return trackRefresh(credential, chat: key, delivery: delivery)
+    }
+
+    /// Each live chat this app started on a credential, by machine and chat tab key: the
+    /// connection it runs on (an id, never a value) and the push to its machine session.
+    private struct LiveChat {
+        let connection: String
+        let push: CloudAgentCredentialRefresher.Push
+    }
+    private var live: [String: [String: LiveChat]] = [:]
+
+    /// The trigger: each handshake of `machine`'s daemon connection (`store`, its link back: a resume, a
+    /// reconnect, its daemon restarted) runs ``linkReturned(machine:)``.
+    public func watchLink(_ store: DaemonStore, machine: String) {
+        store.onConnected = { [weak self] in
+            // task-owner: one re-send per handshake; it ends after one read per connection and one push per chat.
+            Task { await self?.linkReturned(machine: machine) }
+        }
+    }
+
+    /// How many chats on `machine` get their credential again when its link comes back.
+    public func liveCount(machine: String) -> Int { live[machine]?.count ?? 0 }
+
+    /// This Mac's link to `machine` came back (a resume, a reconnect, its daemon restarted): the
+    /// machine's acpmux may have restarted and forgotten every credential, which lives only in its
+    /// memory (cmux#40159: no login is ever written onto a Cloud machine). Every live chat there
+    /// gets its credential again, any provider and kind, read now (one read per connection). A
+    /// chat its machine no longer has is dropped; a failed read or push waits for the next return.
+    public func linkReturned(machine: String) async {
+        guard let chats = live[machine], !chats.isEmpty else { return }
+        for (connection, group) in Dictionary(grouping: chats, by: { $0.value.connection }) {
+            guard let fresh = try? await credential(forConnection: connection) else { continue }
+            for (chat, entry) in group {
+                if await entry.push(fresh.env) == .gone { live[machine]?[chat] = nil }
+            }
+        }
+        if live[machine]?.isEmpty == true { live[machine] = nil }
     }
 }

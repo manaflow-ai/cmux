@@ -24,6 +24,7 @@ import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
 import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
+import { launchCredentialResendProgram } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -3829,6 +3830,25 @@ open(out, 'w').write(json.dumps(seen))
       rmSync(home, { recursive: true, force: true });
     }
   });
+  test("after a resume the app's re-send is agent/credentials.update for the chat, never on a command line", { timeout: 30_000 }, () => {
+    const home = mkdtempSync("/tmp/jl-");
+    try {
+      mkdirSync(join(home, ".cmux/acpmux"), { recursive: true });
+      writeFileSync(join(home, "fake.py"), FAKE_ACPMUX);
+      const token = "sk-ant-oat01-journeystub-abc123";
+      const program = launchCredentialResendProgram("s-1", "CLAUDE_CODE_OAUTH_TOKEN", token);
+      expect(program.split("\n")[0]).not.toContain(token);
+      const sock = join(home, ".cmux/acpmux/acpmux.sock");
+      const script = `python3 -I fake.py ${sock} seen.json & for i in $(seq 50); do [ -S ${sock} ] && break; sleep 0.1; done\n${program}\nwait`;
+      const r = spawnSync("bash", ["-c", script], { cwd: home, env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8", timeout: 20_000 });
+      expect(r.stdout).toContain("@@resent");
+      const seen = JSON.parse(readFileSync(join(home, "seen.json"), "utf8"));
+      expect(seen.map((m: any) => m.method)).toEqual(["initialize", "agent/credentials.update"]);
+      expect(seen[1].params).toEqual({ sessionId: "s-1", env: { CLAUDE_CODE_OAUTH_TOKEN: token } });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
   test("a start with no launch credential (a receipt spare's own login) sends session/new with no credentials", { timeout: 30_000 }, () => {
     const home = mkdtempSync("/tmp/jn-");
     try {
@@ -4590,5 +4610,28 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
     expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
     expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
+  });
+});
+
+describe("daemon restart step: where the killed daemon ran (staging chaos run 46312014298)", () => {
+  test("a daemon in acpmux.service, one outside it, and a gone pid read apart", () => {
+    const unit = "ActiveState=active SubState=running Result=success MainPID=20901 NRestarts=1";
+    expect(journey.describeDaemonUnitFacts(`@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service |${unit}\n`))
+      .toBe(`in acpmux.service; ${unit}`);
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/cmux-acpmux-keyed-1-2.scope |ActiveState=inactive\n"))
+      .toStartWith("outside acpmux.service (0::/user.slice/");
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=gone|ActiveState=failed Result=exit-code\n")).toBe("process gone; ActiveState=failed Result=exit-code");
+    expect(journey.describeDaemonUnitFacts("bash: oops")).toBe("no unit facts (bash: oops)");
+  });
+
+  test("the command runs in a plain shell and prints one @@unit line, also for a gone pid", () => {
+    for (const pid of [process.pid, 2 ** 22 + 7]) {
+      const r = spawnSync("sh", ["-c", journey.daemonUnitFactsCommand(pid)], { encoding: "utf8" });
+      const lines = r.stdout.split("\n").filter((l) => l.startsWith("@@unit "));
+      expect(lines.length).toBe(1);
+      const said = journey.describeDaemonUnitFacts(r.stdout);
+      expect(said).not.toStartWith("no unit facts");
+      if (pid !== process.pid) expect(said).toStartWith("process gone");
+    }
   });
 });
