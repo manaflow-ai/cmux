@@ -844,9 +844,8 @@ pub(super) trait Runner {
     fn cmux(&mut self, args: &[String]) -> Ran;
     fn pause(&mut self, duration: Duration);
     fn now(&mut self) -> Instant;
-    /// Up to `max` for machine `id` to be pushed as running or gone (`failed`, `deleting`, `destroyed`): that
-    /// status, or None when `max` passed with neither ([`super::vm_ready`]'s wait, behind
-    /// `CMUX_VM_READY_STATE_PUSH=1`). A runner that hears no pushes pauses `max` and answers None: the poll.
+    /// Up to `max` for `id`'s pushed state to settle (vm_ready/state_push.rs): its status, else None. A runner
+    /// that hears no pushes pauses `max`.
     fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
         let _ = (id, team);
         self.pause(max);
@@ -942,10 +941,6 @@ pub(super) struct SelfRunner {
     /// The app's machine list just read for this start ([`app_machines`]): the answer to the start's first
     /// `cloud list-machines`, once, with no child. Every later read asks the app.
     listed: Option<Ran>,
-    /// The machine-state sockets of [`Runner::wait_state`]: None until the first wait, `Some(None)` once they
-    /// could not be had (the flag is off, no credential, a refused watch), so each later wait is the poll.
-    #[cfg(unix)]
-    state: Option<Option<super::vm_ready::state_push::StateWait>>,
 }
 
 impl SelfRunner {
@@ -956,8 +951,6 @@ impl SelfRunner {
             exe: None,
             until: None,
             listed: None,
-            #[cfg(unix)]
-            state: None,
         }
     }
 
@@ -1068,20 +1061,7 @@ impl Runner for SelfRunner {
 
     #[cfg(unix)]
     fn wait_state(&mut self, id: &str, team: Option<&str>, max: Duration) -> Option<String> {
-        use super::vm_ready::state_push;
-        if self.state.is_none() {
-            let wanted = state_push::enabled(&|key: &str| std::env::var(key).ok());
-            self.state =
-                Some(wanted.then(|| state_push::StateWait::open(&self.global).ok()).flatten());
-        }
-        if let Some(Some(state)) = self.state.as_mut() {
-            match state.wait(id, team, max) {
-                Ok(status) => return status,
-                Err(_) => self.state = Some(None),
-            }
-        }
-        self.pause(max);
-        None
+        super::vm_ready::state_push::wait(&self.global, id, team, max)
     }
 
     fn now(&mut self) -> Instant {
@@ -1124,24 +1104,6 @@ impl Runner for SelfRunner {
         let mut stream = super::app::connect_command(&self.global).ok()?;
         super::app::request_by(&mut stream, method, params, timeout, self.until).ok()
     }
-}
-
-/// A new machine's name for [`Runner::fresh_name`] (also the Chief's `cloud_chat_start`, mcp/cloud_tools.rs).
-pub(super) fn fresh_machine_name() -> String {
-    // The app reads this shape as generated (`record::is_generated_name`), never as a title.
-    cmux_cloud_machine::record::chat_machine_name(&uuid::Uuid::new_v4().simple().to_string())
-}
-
-/// The globals a step needs to reach the same app.
-pub(super) fn forwarded_globals(global: &GlobalArgs) -> Vec<String> {
-    let mut words = Vec::new();
-    if let Some(socket) = &global.app_socket {
-        words.extend(["--app-socket".to_owned(), socket.display().to_string()]);
-    }
-    if let Some(socket) = &global.socket {
-        words.extend(["--socket".to_owned(), socket.display().to_string()]);
-    }
-    words
 }
 
 /// What the command answers: the result object, or an error object and its exit code.
@@ -3530,6 +3492,8 @@ pub(in crate::cli) mod direct;
 mod fault;
 mod folder;
 mod fresh;
+mod globals;
+pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod make_room;

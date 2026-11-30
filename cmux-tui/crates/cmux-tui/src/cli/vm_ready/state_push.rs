@@ -4,7 +4,7 @@
 //! Off unless `CMUX_VM_READY_STATE_PUSH=1`. Every failure (no credential, no socket, a socket that closed or says
 //! nothing) is the same 3 s list read it was before: [`StateWait::wait`] then only waits out the poll.
 
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use cmux_tui_core::machine_state_push::{EVENT, Host, MachineStatePush, Sink, Watch};
@@ -20,6 +20,36 @@ const CLIENT: u64 = 1;
 
 pub(in crate::cli) fn enabled(read: &dyn Fn(&str) -> Option<String>) -> bool {
     read(FLAG).is_some_and(|value| value == "1")
+}
+
+/// The sockets of this process: None until the first wait, `Some(None)` once they could not be had (the flag is
+/// off, no credential, a refused watch), so each later wait is the poll alone.
+static STATE: Mutex<Option<Option<StateWait>>> = Mutex::new(None);
+
+/// [`super::super::cloud_start_chat::Runner::wait_state`] for this binary: up to `max` for `id` to be pushed as
+/// running or gone for good, on the machine's socket when the flag is on; else (and whenever the socket cannot be
+/// had) a pause of `max` and None, the 3 s poll it was.
+pub(in crate::cli) fn wait(
+    global: &GlobalArgs,
+    id: &str,
+    team: Option<&str>,
+    max: Duration,
+) -> Option<String> {
+    let started = Instant::now();
+    if let Ok(mut state) = STATE.lock() {
+        if state.is_none() {
+            let wanted = enabled(&|key: &str| std::env::var(key).ok());
+            *state = Some(wanted.then(|| StateWait::open(global).ok()).flatten());
+        }
+        if let Some(Some(socket)) = state.as_mut() {
+            match socket.wait(id, team, max) {
+                Ok(status) => return status,
+                Err(_) => *state = Some(None),
+            }
+        }
+    }
+    std::thread::sleep(max.saturating_sub(started.elapsed()));
+    None
 }
 
 /// The CLI behind the sockets: one bearer for the whole wait, nothing to hand a frame to.
@@ -63,7 +93,7 @@ impl StateWait {
 
     fn with(platform: String, bearer: Zeroizing<String>) -> Self {
         let (sender, records) = mpsc::channel();
-        let sender = std::sync::Mutex::new(sender);
+        let sender = Mutex::new(sender);
         let sink: Sink = Arc::new(move |event: &Value| {
             event.get("kind").and_then(Value::as_str) != Some("record")
                 || sender.lock().is_ok_and(|sender| sender.send(event.clone()).is_ok())
