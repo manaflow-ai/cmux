@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46511887586",
+  "recorded_at": "2026-11-30T21:13:40Z",
+  "reason": "cmux-tui c5b244b45319 changes the image's cmux-tui (pinned f70376d304c5)",
+  "dry_run": false,
+  "cmux_tui": "c5b244b453191e11454ae423ad6fb16de7c7fa3c",
+  "fixes": [
+    {
+      "sha": "ddfec28d1d51beff31d1c73a43faa3162f138e06",
+      "mergedAt": "2026-11-30T20:18:43Z",
+      "subject": "Replace internal machine names in public runtime strings with generic labels (#69764)"
+    },
+    {
+      "sha": "93a90835692546b69f1ff97a965bd3fcfc26f04f",
+      "mergedAt": "2026-11-30T20:16:04Z",
+      "subject": "cmux-design-core: port DesignSettings live logic, Borders, CalmMode and MetricTunable value (slice 6 PR A) (#70129)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T21:13:40Z",
+    "snapshot_id": "sh-d7fe97231ddf43a485baaa6f8df9bf3c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46511887586): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f15aecf5193560a46fd9c51f7c50de9322310ff9",
+    "image": "cloud-native-auto-c5b244b4-46511887586-1",
+    "revision": "ci-46511887586-1",
+    "at": "2026-11-30T21:13:40Z"
+  },
+  "rolled_back": false
+}
