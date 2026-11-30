@@ -14,7 +14,7 @@ nonisolated extension SidebarSection {
     /// drops: a window that lists every workspace it is given (one window, the usual case) gets `sections` back as
     /// they are, no copy, and otherwise only the sections that lose a row are rebuilt. It copied every group and
     /// every node of the tree each pass, and those allocations, through CEF's PartitionAlloc, stalled the main
-    /// thread in `madvise` for 3.0-3.6 s in field NIGHTLY hang reports (hang-watch f06f1d232a).
+    /// thread in `madvise` for 3.0-3.6 s in field NIGHTLY hang reports (hang-watch f06f1d232a), and in `memmove` for 2.5-2.7 s (b802606168).
     public static func filter(_ sections: [SidebarSection], members: Set<String>) -> [SidebarSection] {
         guard lists(sections, outside: members) else { return sections }
         var parents: [GroupID: GroupID?] = [:]
@@ -64,15 +64,17 @@ nonisolated extension SidebarSection {
         return result
     }
 
-    /// Whether `sections` list a workspace that is not in `members`: one walk, no allocation.
+    /// Whether `sections` list a workspace that is not in `members`: one walk, no allocation. It reads the rows in
+    /// place by index: binding each node and workspace (`for workspace in`) copied the structs, retaining every
+    /// field, and cost twice the walk (11,000 rows: 2.7 ms against 1.2 ms, hang-watch b802606168).
     static func lists(_ sections: [SidebarSection], outside members: Set<String>) -> Bool {
-        for section in sections {
-            for node in section.nodes {
-                switch node {
+        for s in sections.indices {
+            for n in sections[s].nodes.indices {
+                switch sections[s].nodes[n] {
                 case let .workspace(workspace):
                     if !members.contains(workspace.id.rawValue) { return true }
                 case let .group(group):
-                    for workspace in group.workspaces where !members.contains(workspace.id.rawValue) { return true }
+                    for w in group.workspaces.indices where !members.contains(group.workspaces[w].id.rawValue) { return true }
                 case .item:
                     break
                 }
