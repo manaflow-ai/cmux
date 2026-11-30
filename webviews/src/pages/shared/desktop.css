@@ -48,6 +48,10 @@
   --transient-surface-gap: var(--ds-space-2);
   --transient-action-fill: var(--ds-color-accent);
   --transient-action-ink: var(--ds-color-on-accent);
+  /* The image lightbox's dim (ImageViewer.tsx), and its solid dim under Reduce Transparency. Hand-written
+     here, outside the generated design-scale block, which the build rewrites from design-scale.json. */
+  --lightbox-scrim: color-mix(in srgb, black 45%, transparent); /* the lightbox's dim: the chat stays visible behind a viewed image */
+  --lightbox-scrim-solid: color-mix(in srgb, black 70%, transparent); /* the same dim with Reduce Transparency on */
   /* The one inset between a page's content and the pane edge: headers, scrollers and first-level
      rows start here. A row with a hover pill pads its list by less so its text still lands on it.
      The pane is the page's only container: no page wraps its content in another rounded box. */
@@ -193,7 +197,6 @@ body {
   --ds-color-divider: var(--cmux-chrome-divider, var(--cmux-sidebar-line, var(--ds-color-separator))); /* a page's chrome line against the window chrome (WebTheme: the separator x the divider strength, the window's sidebar line and split lines); an older app's sidebar line, else the separator */
   --ds-color-focus: var(--cmux-focus-ring-color, currentColor); /* the keyboard focus ring (desktop.css: the host's ring at 48%) */
   --ds-color-accent: var(--cmux-accent, var(--cmux-app-accent, CanvasText)); /* the theme accent: the text colour unless the theme names a hue */
-  --ds-color-accent-text: var(--cmux-app-accent-text, var(--ds-color-accent)); /* links and accented labels: the theme's 4.5:1 accent text (appTheme accentText); --ds-color-accent is the 3:1 mark */
   --ds-color-on-accent: var(--cmux-on-accent, var(--cmux-app-on-accent, Canvas)); /* text and glyphs on the accent */
   --ds-color-attention: var(--cmux-app-warning, light-dark(#a15c00, #f0c674)); /* warnings and needs-you marks */
   --ds-color-danger: var(--cmux-app-danger, light-dark(#c0392b, #ff6b6b)); /* errors and destructive actions */

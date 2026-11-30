@@ -718,6 +718,9 @@ export function ComposerPickers({
         : undefined;
     if (!target) return;
     clearHarnessSetup();
+    // An Install with no model picked (the picker's Install row): the harness is ready and its
+    // models list; nothing starts.
+    if (!pick.model) return;
     combo({
       harness: target,
       model: pick.model,
