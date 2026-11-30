@@ -100,7 +100,7 @@ struct AppMainThreadStallBudgetTests {
             defer { watchdog.stop() }
 
             // The probe: a blind watchdog fails the test, never passes it.
-            onRunLoop { forcedMainThreadHangForE2E(.milliseconds(Int(Self.probeMs))) }
+            Self.onRunLoop { forcedMainThreadHangForE2E(.milliseconds(Int(Self.probeMs))) }
             let probe = stalls.take()
             try #require((probe.max() ?? 0) >= Self.probeMs * 0.9, "the watchdog missed a \(Int(Self.probeMs)) ms block: \(probe)")
 
@@ -109,7 +109,7 @@ struct AppMainThreadStallBudgetTests {
                 let factor = Self.contention()
                 _ = stalls.take()
                 try body()
-                onRunLoop(settle: 0.5) {}
+                Self.onRunLoop(settle: 0.5) {}
                 let seen = stalls.take()
                 let budget = Self.budgetMs * factor
                 results.append((name, seen, budget, factor))
@@ -118,20 +118,20 @@ struct AppMainThreadStallBudgetTests {
 
             let full = Self.tree()
             try flow("tree") {
-                onRunLoop { store.apply(snapshot: full) }
+                Self.onRunLoop { store.apply(snapshot: full) }
                 try #require(store.workspaces.count >= Self.workspaces, "the store holds \(store.workspaces.count) workspaces")
             }
             flow("resync") {
                 for k in 0..<5 {
                     let renamed = Self.tree(renamed: k * 211)
-                    onRunLoop { store.apply(snapshot: renamed) }
+                    Self.onRunLoop { store.apply(snapshot: renamed) }
                 }
             }
             let ids = store.workspaces.map(\.id)
             flow("switch") {
                 for k in 0..<Self.switches {
                     let id = ids[(k * 37) % ids.count]
-                    onRunLoop(settle: 0.05) { controller.showWorkspace(requested: id) }
+                    Self.onRunLoop(settle: 0.05) { controller.showWorkspace(requested: id) }
                 }
             }
 
