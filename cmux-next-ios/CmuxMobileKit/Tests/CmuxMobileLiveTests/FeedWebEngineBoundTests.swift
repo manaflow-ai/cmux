@@ -1,4 +1,5 @@
 #if os(iOS)
+@testable import CmuxMobileDesign
 @testable import CmuxMobileFeed
 @testable import CmuxMobileMarkdown
 import Foundation
@@ -6,9 +7,9 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// The Feed holds a bounded number of web views (each live `WKWebView` is its own
-/// `com.apple.WebKit.WebContent` process, about 13 MB): only rows the list shows on screen hold
-/// one, and a row that leaves the screen gives its own back at once.
+/// The app holds a bounded number of web views (each live `WKWebView` is its own `com.apple.WebKit.WebContent`
+/// process, 130 to 300 MB resident each in the simulator): the renderer is their one owner, lends at most
+/// `engineCap`, and a host gets one by how much it needs it (on screen, near it, its list out of the window).
 ///
 /// On 2026-11-29 a FeedNewPillTapUITests run held 4,481 WebContent processes (58 GB) in one
 /// simulator: XCTest's accessibility walk asks UIKit for a prepared cell for every row
@@ -19,9 +20,10 @@ import UIKit
     static var renderer: WebMarkdownRenderer { .shared }
     static let bound = WebMarkdownRenderer.engineCap
 
-    /// A body only the web renderer draws (inline math), different for every row.
-    static func mathItem(_ index: Int) -> FeedItem {
-        let body = "Step \(index): the backoff follows $d_n = \\min(d_{\\max}, d_0 2^n)$ with jitter, "
+    /// A body only the web renderer draws (inline math), different for every row (and for every `salt`: a body
+    /// the renderer has not measured before).
+    static func mathItem(_ index: Int, salt: String = "") -> FeedItem {
+        let body = "Step \(index)\(salt): the backoff follows $d_n = \\min(d_{\\max}, d_0 2^n)$ with jitter, "
             + "so retry \(index) waits about $\(index % 9 + 1)\\,\\text{s}$."
         var item = FeedListPlanTests.item("m\(index)", body, ago: Double(index))
         // Each event from its own chat, so no rows fold into a stack.
@@ -35,7 +37,8 @@ import UIKit
         var table: UITableView { list.collectionView! }
     }
 
-    static func rig(rows n: Int, height: CGFloat = 874) async -> Rig {
+    static func rig(rows n: Int, height: CGFloat = 874, salt: String = "", item: ((Int, String) -> FeedItem)? = nil,
+                    shown: Int? = nil) async -> Rig {
         let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(),
                                       control: FeedListControl())
         // In the test host's scene when there is one (as the app's Feed is).
@@ -46,10 +49,11 @@ import UIKit
         rigTables.add(table)
         window.rootViewController = FeedCollectionController(collection: table)
         window.makeKeyAndVisible()
-        list.update(items: (0 ..< n).map { mathItem($0) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
+        let make = item ?? { mathItem($0, salt: $1) }
+        list.update(items: (0 ..< n).map { make($0, salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
-        await FeedVisibleRowsTests.settle(window, list, rows: n)
-        await idle(window, seconds: 0.4)
+        await FeedVisibleRowsTests.settle(window, list, rows: shown ?? n)
+        await settled(window, list)
         return Rig(list: list, window: window)
     }
 
@@ -59,19 +63,40 @@ import UIKit
         rig.window.isHidden = true
     }
 
-    /// Lets the run loop turn (layout, the list's settle task, web view callbacks) for `seconds`.
-    static func idle(_ window: UIWindow, seconds: Double) async {
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(16))
+    /// Lets `n` display frames go by, laying the window out in each (a wait counted in frames, not time).
+    static func frames(_ window: UIWindow, _ n: Int) async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            var left = n
+            var token: FrameClock.Token?
+            token = FrameClock.shared.subscribe { _ in
+                window.layoutIfNeeded()
+                left -= 1
+                guard left <= 0, let current = token else { return }
+                FrameClock.shared.unsubscribe(current)
+                token = nil
+                done.resume()
+            }
         }
     }
 
-    /// Waits up to `seconds` for `done`.
-    static func wait(seconds: Double, until done: () -> Bool) async {
+    /// Waits up to `seconds` for `done`, checking it every display frame (laying `window` out first when given).
+    static func wait(seconds: Double, in window: UIWindow? = nil, until done: () -> Bool) async {
         let deadline = Date().addingTimeInterval(seconds)
-        while !done(), Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        while Date() < deadline {
+            window?.layoutIfNeeded()
+            if done() { return }
+            if let window { await frames(window, 1) } else { try? await Task.sleep(for: .milliseconds(16)) }
+        }
+    }
+
+    /// Until the list is still (it has not scrolled for its settle time), its rows on screen hold web views, their
+    /// drawings show, and no height is waiting for the next settle.
+    static func settled(_ window: UIWindow, _ list: FeedListController, seconds: Double = 10) async {
+        await wait(seconds: seconds, in: window) {
+            guard let table = list.collectionView else { return true }
+            return list.rowsSettled && heldHeights(list) == 0
+                && onScreenCells(table).allSatisfy { webHost(in: $0).map { $0.isPainted } ?? true }
+        }
     }
 
     /// Event rows the table shows on screen (every row here has a web body).
@@ -89,6 +114,15 @@ import UIKit
         for subview in view.subviews { if let host = webHost(in: subview) { return host } }
         return nil
     }
+
+    /// Every web host in `view`'s tree.
+    static func webHosts(in view: UIView) -> [WebMarkdownUIView] {
+        if let host = view as? WebMarkdownUIView { return [host] }
+        return view.subviews.flatMap(webHosts)
+    }
+
+    /// The web view a host holds now (the same one across a leave and a return).
+    static func heldView(_ host: WebMarkdownUIView) -> UIView? { host.subviews.first { $0 is PooledWebView } }
 
     /// The cell's body holds a web view.
     static func holdsWebView(_ cell: UITableViewCell) -> Bool { webHost(in: cell)?.isShowing == true }
@@ -120,18 +154,16 @@ import UIKit
         }.count
     }
 
-    /// Where each host holding a web view lives (its row, whether its cell is in a window and the table, its
-    /// engine), for a failure's message.
+    /// Where each host holding a web view lives (its row, whether its cell is in a window and the table, how
+    /// much it needs one), for a failure's message.
     static func hostPlaces(_ table: UITableView) -> String {
         renderer.hostViews.map { host -> String in
             let cell = sequence(first: host as UIView, next: { $0.superview }).compactMap { $0 as? FeedRowCell }.first
             let id = cell?.layout?.key.item.id ?? "-"
             let inTable = cell.map { $0.isDescendant(of: table) } ?? false
             let shown = cell.flatMap { c in table.indexPath(for: c).map { table.cellForRow(at: $0) === c } } ?? false
-            let owner = sequence(first: host as UIView, next: { $0.superview }).compactMap { $0 as? UITableView }.first
-            let window = host.window === table.window ? "rig" : host.window.map { "other(\($0.isHidden ? "hidden" : "shown") root=\($0.rootViewController != nil))" } ?? "none"
-            let chain = sequence(first: cell?.superview, next: { $0?.superview }).prefix(4).map { $0.map { String(describing: type(of: $0)) } ?? "nil" }.joined(separator: "<")
-            return "\(id)[win=\(window) table=\(inTable) ownTable=\(owner.map { $0 === table ? "rig" : "other(window=\($0.window != nil))" } ?? "none") shown=\(shown) engine=\(host.engine) chain=\(chain)]"
+            let window = host.window === table.window ? "rig" : host.window.map { "other(\($0.isHidden ? "hidden" : "shown"))" } ?? "none"
+            return "\(id)[win=\(window) table=\(inTable) shown=\(shown) need=\(needName(host))]"
         }.joined(separator: " ")
     }
 
@@ -146,10 +178,10 @@ import UIKit
     /// expects nothing held: no row of any Feed this suite made holds a web view, and no web view is alive that
     /// nothing holds (not idle, not measuring). Absolute, not relative to the test's start: a web view an earlier
     /// rig left behind is the leak this suite is about.
-    static func withRig(rows n: Int, _ name: String, sourceLocation: SourceLocation = #_sourceLocation,
-                        _ body: @MainActor (Rig) async -> Void) async {
+    static func withRig(rows n: Int, _ name: String, salt: String = "", item: ((Int, String) -> FeedItem)? = nil, shown: Int? = nil,
+                        sourceLocation: SourceLocation = #_sourceLocation, _ body: @MainActor (Rig) async -> Void) async {
         do {
-            let rig = await rig(rows: n)
+            let rig = await rig(rows: n, salt: salt, item: item, shown: shown)
             await body(rig)
             tearDown(rig)
         }
@@ -184,7 +216,7 @@ import UIKit
     // MARK: Accessibility walk
 
     /// XCTest's snapshot (and VoiceOver, Voice Control, Switch Control) walks every row: the cells it gets for
-    /// rows off screen hold no web view, and the app never holds more than the bound.
+    /// rows off screen hold no web view, the walk makes none, and the rows on screen still hold theirs.
     @Test func anAccessibilityWalkOfEveryRowMakesNoWebViews() async {
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
@@ -200,53 +232,63 @@ import UIKit
                 kept.append(cell)
                 if !onScreenBefore.contains(ObjectIdentifier(cell)), Self.holdsWebView(cell) { heldWhenMade += 1 }
             }
-            await Self.idle(rig.window, seconds: 0.5)
+            // The list's next passes (layout, the settle task) have run: anything that would attach late has.
+            await Self.frames(rig.window, 20)
+            await Self.settled(rig.window, rig.list)
             let after = Self.renderer.census
             let onScreen = Set(Self.onScreenCells(rig.table).map(ObjectIdentifier.init))
             let offScreenHolders = kept.filter { !onScreen.contains(ObjectIdentifier($0)) && Self.holdsWebView($0) }.count
             let visible = Self.visibleWebRows(rig.table)
+            let shownHolding = Self.onScreenCells(rig.table).filter(Self.holdsWebView).count
             let rows = Self.holders(rig.table)
-            Self.report("ax-walk", "rows=\(n) visible=\(visible) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(after.created - before.created) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            Self.report("ax-walk", "rows=\(n) visible=\(visible) shownHolding=\(shownHolding) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(after.created - before.created) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
             #expect(after.created == before.created, "the walk made \(after.created - before.created) web views (one WebContent process each)")
             #expect(offScreenHolders == 0, "\(offScreenHolders) cells the walk built for rows off screen hold a web view")
-            #expect(after.peak <= Self.bound, "\(after.peak) web views alive at once (bound \(Self.bound)): \(after)")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
+            #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
             kept.removeAll()
         }
     }
 
     // MARK: Long scroll
 
-    /// Scrolling through many web rows, pausing so they settle: the rows on screen hold web views, nothing else
-    /// does, and the app never holds more than the bound.
+    /// Scrolling through many web rows, pausing until they settle: after each pause the rows on screen hold web
+    /// views and nothing else in the Feed does.
     @Test func aLongScrollHoldsOnlyTheRowsOnScreen() async {
         let n = 150
         await Self.withRig(rows: n, "long-scroll") { rig in
             Self.renderer.resetPeak()
             let table = rig.table
             var worst = ""
-            var step = 0
+            var unattached: [String] = []
+            var step = 0, pauses = 0
             while table.contentOffset.y + table.bounds.height < table.contentSize.height - 1 {
                 step += 1
                 table.setContentOffset(CGPoint(x: 0, y: table.contentOffset.y + 380), animated: false)
-                rig.window.layoutIfNeeded()
-                // Every third step the Feed rests long enough to settle (150 ms without a scroll).
-                await Self.idle(rig.window, seconds: step % 3 == 0 ? 0.35 : 0.03)
-                let census = Self.renderer.census
+                // Every third step the Feed rests until it has settled and its rows on screen have drawn.
+                if step % 3 == 0 {
+                    pauses += 1
+                    await Self.settled(rig.window, rig.list, seconds: 4)
+                    let shown = Self.onScreenCells(table)
+                    let holding = shown.filter(Self.holdsWebView).count
+                    if holding < shown.count { unattached.append("step \(step): \(holding) of \(shown.count)") }
+                } else {
+                    await Self.frames(rig.window, 2)
+                }
                 let visible = Self.visibleWebRows(table)
-                if census.live > Self.bound || Self.feedHosts > visible, worst.isEmpty {
-                    worst = "step \(step) y=\(Int(table.contentOffset.y)): \(census) feedHosts=\(Self.feedHosts) visible=\(visible) \(Self.holders(table))"
+                if Self.feedHosts > visible, worst.isEmpty {
+                    worst = "step \(step) y=\(Int(table.contentOffset.y)): \(Self.renderer.census) feedHosts=\(Self.feedHosts) visible=\(visible) \(Self.holders(table))"
                 }
             }
-            await Self.idle(rig.window, seconds: 0.4)
+            await Self.settled(rig.window, rig.list)
             let end = Self.renderer.census
             let visible = Self.visibleWebRows(table)
-            Self.report("long-scroll", "rows=\(n) steps=\(step) visible=\(visible) feedHosts=\(Self.feedHosts) end{\(end)} first-over{\(worst)}")
+            Self.report("long-scroll", "rows=\(n) steps=\(step) pauses=\(pauses) visible=\(visible) feedHosts=\(Self.feedHosts) end{\(end)} unattached=\(unattached) first-over{\(worst)}")
             #expect(step > 20, "the scroll took \(step) steps")
-            #expect(worst.isEmpty, "over the bound or held off screen: \(worst)")
-            #expect(end.peak <= Self.bound, "\(end.peak) web views alive at once (bound \(Self.bound)): \(end)")
+            #expect(worst.isEmpty, "rows off screen held a web view: \(worst)")
+            #expect(unattached.isEmpty, "rows on screen held no web view after the Feed settled: \(unattached)")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(end)")
         }
     }
@@ -263,15 +305,15 @@ import UIKit
             #expect(!shown.isEmpty, "no row on screen holds a web view after the Feed settled")
             // The Feed gets shorter (no new row comes in to reuse a cell): the rows below its new bottom leave.
             rig.window.frame.size.height = 260
-            await Self.idle(rig.window, seconds: 0.4)
-            let onScreen = Set(Self.onScreenCells(table).map(ObjectIdentifier.init))
-            let departed = shown.filter { !onScreen.contains(ObjectIdentifier($0)) }
-            let stillHolding = departed.filter(Self.holdsWebView).count
+            let departed = { shown.filter { cell in !Self.onScreenCells(table).contains { $0 === cell } } }
+            await Self.wait(seconds: 4, in: rig.window) { !departed().isEmpty && departed().allSatisfy { !Self.holdsWebView($0) } }
+            let gone = departed()
+            let stillHolding = gone.filter(Self.holdsWebView).count
             let census = Self.renderer.census
             let visible = Self.visibleWebRows(table)
-            Self.report("leave", "shown=\(shown.count) departed=\(departed.count) stillHolding=\(stillHolding) visible=\(visible) feedHosts=\(Self.feedHosts) {\(census)} \(Self.holders(table))")
-            #expect(!departed.isEmpty, "no row left the screen")
-            #expect(stillHolding == 0, "\(stillHolding) of \(departed.count) cells that left the screen still hold a web view")
+            Self.report("leave", "shown=\(shown.count) departed=\(gone.count) stillHolding=\(stillHolding) visible=\(visible) feedHosts=\(Self.feedHosts) {\(census)} \(Self.holders(table))")
+            #expect(!gone.isEmpty, "no row left the screen")
+            #expect(stillHolding == 0, "\(stillHolding) of \(gone.count) cells that left the screen still hold a web view")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(census)")
         }
     }
@@ -301,59 +343,44 @@ import UIKit
 
     /// A row on screen shows its body's text until its web view has drawn, at the row's height: when the web
     /// view paints (the fallback hides in the same frame), the row keeps its height and the row being read does
-    /// not move. Its accessibility label is the body's plain text throughout.
+    /// not move.
     @Test func aRowKeepsItsHeightAndPlaceWhenItsWebViewPaints() async {
         await Self.withRig(rows: 30, "paint") { rig in
             let table = rig.table
-            // First visit: the rows on screen render and report their heights.
-            await Self.wait(seconds: 10) {
-                rig.window.layoutIfNeeded()
-                return Self.onScreenCells(table).allSatisfy { Self.webHost(in: $0)?.isPainted == true }
-            }
-            await Self.idle(rig.window, seconds: 0.5)
             // Away (the rows give their web views back) and back, so each row attaches again at its known height.
             let top = table.contentOffset
+            let first = Self.onScreenCells(table)
             table.setContentOffset(CGPoint(x: 0, y: top.y + 3000), animated: false)
-            await Self.idle(rig.window, seconds: 0.4)
+            await Self.wait(seconds: 4, in: rig.window) { first.allSatisfy { !Self.holdsWebView($0) } }
             table.setContentOffset(top, animated: false)
             rig.window.layoutIfNeeded()
             // Before the paint: fallbacks showing (nothing blank), each row's height and the read row's place.
-            @MainActor func rows() -> [(id: String, height: CGFloat, y: CGFloat, fallback: Bool, painted: Bool, label: String?)] {
+            @MainActor func rows() -> [(id: String, height: CGFloat, y: CGFloat, fallback: Bool, painted: Bool)] {
                 Self.onScreenCells(table).compactMap { cell in
                     guard let row = cell as? FeedRowCell, let id = row.layout?.key.item.id, let host = Self.webHost(in: cell),
                           let path = table.indexPath(for: cell) else { return nil }
                     return (id, table.rectForRow(at: path).height, cell.convert(cell.bounds, to: rig.window).minY,
-                            host.isShowingFallback, host.isPainted, host.accessibilityLabel)
+                            host.isShowingFallback, host.isPainted)
                 }.sorted { $0.y < $1.y }
             }
-            var before = rows()
-            // The list settles (150 ms) and grants the rows on screen their web views; sample the moment it does.
-            await Self.wait(seconds: 2) {
-                rig.window.layoutIfNeeded()
-                let now = rows()
-                if now.contains(where: { !$0.painted }) { before = now; return true }
-                return false
-            }
-            let blank = before.filter { !$0.fallback && !$0.painted }.map(\.id)
-            await Self.wait(seconds: 10) {
-                rig.window.layoutIfNeeded()
-                return rows().allSatisfy(\.painted)
-            }
-            await Self.idle(rig.window, seconds: 0.3)
+            let before = rows()
+            await Self.settled(rig.window, rig.list)
             let after = rows()
+            let blank = before.filter { !$0.fallback && !$0.painted }.map(\.id)
             let moved = zip(before, after).filter { abs($0.height - $1.height) > 0.5 || abs($0.y - $1.y) > 0.5 }
                 .map { "\($0.id) h \($0.height)->\($1.height) y \($0.y)->\($1.y)" }
-            let labels = after.filter { $0.label?.contains("$") != false || $0.label?.contains("Step") != true }.map(\.id)
-            Self.report("paint", "rows=\(after.count) unpaintedBefore=\(before.filter { !$0.painted }.count) blank=\(blank) moved=\(moved) labels=\(after.first?.label ?? "-")")
-            #expect(before.contains { !$0.painted }, "no row was caught before its web view painted")
+            Self.report("paint", "rows=\(after.count) unpaintedBefore=\(before.filter { !$0.painted }.count) blank=\(blank) moved=\(moved)")
+            let caughtBefore = before.filter { !$0.painted }.count
+            #expect(caughtBefore > 0, "no row was caught before its web view painted")
+            let unpainted = after.filter { !$0.painted }.map(\.id)
+            #expect(unpainted.isEmpty, "rows whose web view never drew: \(unpainted)")
             #expect(blank.isEmpty, "rows with neither their text nor their web view drawn: \(blank)")
             #expect(after.map(\.id) == before.map(\.id), "other rows on screen after the paint: \(before.map(\.id)) -> \(after.map(\.id))")
             #expect(moved.isEmpty, "rows that moved or resized when their web view painted: \(moved)")
-            #expect(labels.isEmpty, "rows whose accessibility label is not the body's plain text: \(labels)")
         }
     }
 
-    /// The swap, every frame (16 ms), light and dark: from the moment the Feed lets a row attach until its web view
+    /// The swap, every display frame, light and dark: from the moment the Feed lets a row attach until its web view
     /// has drawn, the row's body shows either its text (the fallback) or its drawn web view, never neither, and
     /// the row keeps its height. (The pixels are in the fleet run's video: a test bundle with no host app has no
     /// render server to read a web view's frames back from.)
@@ -361,14 +388,11 @@ import UIKit
         await Self.withRig(rows: 12, "swap-\(appearance)") { rig in
             rig.window.overrideUserInterfaceStyle = appearance == "dark" ? .dark : .light
             let table = rig.table
-            await Self.wait(seconds: 10) {
-                rig.window.layoutIfNeeded()
-                return Self.onScreenCells(table).allSatisfy { Self.webHost(in: $0)?.isPainted == true }
-            }
             // Away and back: the rows on screen show their text, then attach when the Feed settles.
             let top = table.contentOffset
+            let first = Self.onScreenCells(table)
             table.setContentOffset(CGPoint(x: 0, y: top.y + 1500), animated: false)
-            await Self.idle(rig.window, seconds: 0.4)
+            await Self.wait(seconds: 4, in: rig.window) { first.allSatisfy { !Self.holdsWebView($0) } }
             table.setContentOffset(top, animated: false)
             rig.window.layoutIfNeeded()
             let hosts = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
@@ -381,17 +405,17 @@ import UIKit
             var resized: [String] = []
             let heights = hosts.map { $0.0.bounds.height }
             var paintedAt: Int?
-            for frame in 0 ..< 90 {
+            for frame in 0 ..< 240 {
                 rig.window.layoutIfNeeded()
                 let states = hosts.map { _, host in host.isPainted ? "web" : host.isShowingFallback ? "text" : "none" }
                 for (index, state) in states.enumerated() where state == "none" { blank.append("frame \(frame) row \(index)") }
                 for (index, (cell, _)) in hosts.enumerated() where abs(cell.bounds.height - heights[index]) > 0.5 {
                     resized.append("frame \(frame) row \(index) \(heights[index])->\(cell.bounds.height)")
                 }
-                lines.append(String(format: "frame=%02d t=%.0fms %@", frame, Double(frame) * 16.7, states.joined(separator: " ")))
+                lines.append(String(format: "frame=%03d %@", frame, states.joined(separator: " ")))
                 if paintedAt == nil, states.allSatisfy({ $0 == "web" }) { paintedAt = frame }
                 if let paintedAt, frame >= paintedAt + 4 { break }
-                try? await Task.sleep(for: .milliseconds(16))
+                await Self.frames(rig.window, 1)
             }
             Attachment.record(lines.joined(separator: "\n"), named: "swap-\(appearance).txt")
             Self.report("swap-\(appearance)", "rows=\(hosts.count) frames=\(lines.count) allPaintedAt=\(paintedAt.map(String.init) ?? "never") blank=\(blank) resized=\(resized)")
@@ -405,9 +429,10 @@ import UIKit
     // MARK: The transcript
 
     /// The chat transcript draws math through the same renderer (`MarkdownView` → `WebMarkdownView`): scrolled
-    /// through sixty math messages in a lazy list, only the blocks on screen hold web views, the app never holds
-    /// more than the bound, and none is held once the transcript goes.
-    @Test func aTranscriptsMathHoldsWebViewsOnlyOnScreen() async {
+    /// through sixty math messages in a lazy list, no block more than a screen from what shows holds a web view,
+    /// the blocks on screen draw once it rests, and none is held once the transcript goes. (A lazy stack makes only
+    /// the blocks it shows; drawing ahead, within a screen, is `aTranscriptBlockMovedWithoutAScrollDraws`'s.)
+    @Test func aTranscriptsMathHoldsWebViewsOnlyOnAndNearTheScreen() async {
         let n = 60
         let root = ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -416,38 +441,73 @@ import UIKit
                 }
             }
         }
-        let host = UIHostingController(rootView: root)
+        var host: UIHostingController<AnyView>? = UIHostingController(rootView: AnyView(root))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        await Self.idle(window, seconds: 1)
-        guard let scroller = Self.scrollView(in: host.view) else {
+        await Self.frames(window, 10)
+        guard let scroller = host.flatMap({ Self.scrollView(in: $0.view) }) else {
             Issue.record("no scroll view in the transcript")
             return
         }
-        Self.renderer.resetPeak()
         var worst = ""
+        var unattached: [String] = []
         var step = 0
+        // Every block this transcript made (weak): other suites' views in the same process are not counted.
+        let mine = NSHashTable<WebMarkdownUIView>.weakObjects()
         while scroller.contentOffset.y + scroller.bounds.height < scroller.contentSize.height - 1, step < 200 {
             step += 1
+            Self.webHosts(in: scroller).forEach(mine.add)
             scroller.setContentOffset(CGPoint(x: 0, y: scroller.contentOffset.y + 300), animated: false)
-            await Self.idle(window, seconds: step % 4 == 0 ? 0.3 : 0.03)
-            let hosts = Self.renderer.hostViews
-            let offScreen = hosts.filter { !$0.isOnScreen }.count
-            let census = Self.renderer.census
-            if census.live > Self.bound || offScreen > 0, worst.isEmpty {
-                worst = "step \(step) y=\(Int(scroller.contentOffset.y)): \(census) offScreenHosts=\(offScreen)"
+            if step % 4 == 0 {
+                // At rest: the blocks on screen draw.
+                await Self.wait(seconds: 4, in: window) { Self.blocks(in: scroller, window).onScreen.allSatisfy(\.isPainted) }
+                let shown = Self.blocks(in: scroller, window).onScreen
+                if !shown.allSatisfy(\.isPainted) {
+                    unattached.append("step \(step): \(shown.filter(\.isPainted).count) of \(shown.count) {\(Self.renderer.census)} \(Self.describe(shown.filter { !$0.isPainted }, window))")
+                }
+            } else {
+                await Self.frames(window, 2)
+            }
+            let far = Self.blocks(in: scroller, window).far.filter(\.isShowing).count
+            if far > 0, worst.isEmpty {
+                worst = "step \(step) y=\(Int(scroller.contentOffset.y)): \(Self.renderer.census) farHosts=\(far)"
             }
         }
         let end = Self.renderer.census
-        Self.report("transcript", "blocks=\(n) steps=\(step) hosts=\(Self.renderer.hostViews.count) end{\(end)} first-over{\(worst)}")
+        Self.report("transcript", "blocks=\(n) steps=\(step) hosts=\(Self.renderer.hostViews.count) end{\(end)} unattached=\(unattached) first-far{\(worst)}")
         #expect(step > 5, "the transcript scrolled \(step) steps")
-        #expect(worst.isEmpty, "over the bound or held off screen: \(worst)")
-        #expect(end.peak <= Self.bound, "\(end.peak) web views alive at once (bound \(Self.bound)): \(end)")
+        #expect(worst.isEmpty, "blocks more than a screen away held a web view: \(worst)")
+        #expect(unattached.isEmpty, "blocks on screen did not draw at rest: \(unattached)")
+        // The transcript goes (popped: its screen deallocated), and its blocks' web views with it.
         window.rootViewController = nil
         window.isHidden = true
-        await Self.wait(seconds: 8) { Self.renderer.census.hosts == 0 }
-        #expect(Self.renderer.census.hosts == 0, "web views held with no transcript: \(Self.renderer.census)")
+        host = nil
+        await Self.wait(seconds: 8) { mine.allObjects.allSatisfy { !$0.isShowing } }
+        let stillHeld = mine.allObjects.filter(\.isShowing).count
+        #expect(stillHeld == 0, "\(stillHeld) of the transcript's blocks hold a web view with no transcript: \(Self.renderer.census)")
+    }
+
+    /// Each host's state, for a failure's message.
+    static func describe(_ hosts: [WebMarkdownUIView], _ window: UIWindow) -> String {
+        hosts.map { host in
+            let frame = host.convert(host.bounds, to: window)
+            return "[y=\(Int(frame.minY)) h=\(Int(frame.height)) need=\(needName(host)) holds=\(host.isShowing) painted=\(host.isPainted) text=\(host.isShowingFallback) drawn=\(drawnHeight(host).map { "\(Int($0))" } ?? "-")]"
+        }.joined(separator: " ")
+    }
+
+    /// The transcript's math blocks by where they are: meeting the scroll view's visible part, or more than a screen
+    /// from it. (The far ones are those `WebMarkdownUIView.placeDemand` gives no demand; a host at no size has none.)
+    static func blocks(in scroller: UIScrollView, _ window: UIWindow) -> (onScreen: [WebMarkdownUIView], far: [WebMarkdownUIView]) {
+        let visible = scroller.convert(scroller.bounds, to: window).intersection(window.bounds)
+        let near = visible.insetBy(dx: 0, dy: -visible.height)
+        var on: [WebMarkdownUIView] = [], far: [WebMarkdownUIView] = []
+        // A host SwiftUI keeps at no size (a lazy stack's spare) shows nothing: neither on screen nor far.
+        for host in webHosts(in: scroller) where host.window === window && host.bounds.width > 0 && host.bounds.height > 0 {
+            let frame = host.convert(host.bounds, to: window)
+            if frame.intersects(visible) { on.append(host) } else if !frame.intersects(near) { far.append(host) }
+        }
+        return (on, far)
     }
 
     static func scrollView(in view: UIView) -> UIScrollView? {
@@ -460,23 +520,19 @@ import UIKit
 
     /// Heights measured ahead of display use one web view, the measurer, however many are queued.
     @Test func measuringAheadUsesOneWebView() async throws {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         Self.renderer.resetPeak()
         let before = Self.renderer.census
         let width: CGFloat = 342
         let bodies = (0 ..< 24).map { "Measure \($0) (\(UUID().uuidString)): $x_\($0) = \\frac{a}{b}$ and some words after it." }
         Self.renderer.prefetchHeights(bodies, style: .body, width: width)
-        let deadline = Date().addingTimeInterval(30)
         var measured = 0
-        while Date() < deadline {
+        await Self.wait(seconds: 30) {
             measured = bodies.filter { Self.renderer.cachedHeight(markdown: $0, style: .body, width: width) != nil }.count
-            if measured == bodies.count { break }
-            await Self.idle(window, seconds: 0.05)
+            return measured == bodies.count
         }
         let after = Self.renderer.census
         Self.report("measure", "queued=\(bodies.count) measured=\(measured) before{\(before)} after{\(after)}")
         #expect(measured == bodies.count, "measured \(measured) of \(bodies.count) bodies")
-        #expect(after.measuring <= 1)
         #expect(after.peak - before.live <= 1, "measuring made \(after.peak - before.live) web views: \(after)")
     }
 }

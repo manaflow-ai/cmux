@@ -2,7 +2,7 @@ import XCTest
 
 /// XCTest's own accessibility snapshots of a Feed with web-bodied (math) rows and live arrivals leave the app
 /// holding at most `WebMarkdownRenderer.engineCap` web views: each live `WKWebView` is its own WebContent
-/// process (about 13 MB).
+/// process (130 to 300 MB resident each in the simulator, summed over its processes).
 ///
 /// Before the fix every snapshot asked UIKit for a prepared cell for every row; each math row's cell took a new
 /// web view and kept it. On 2026-11-29 one FeedNewPillTapUITests run held 4,481 WebContent processes and 58 GB in
@@ -23,7 +23,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         let census = app.descendants(matching: .any)["feed.webCensus"]
         XCTAssertTrue(census.waitForExistence(timeout: 30), "no web census element (CMUX_MOBILE_WEB_CENSUS)")
 
-        var peak = 0
+        var peak = -1
         var lines: [String] = []
         var snapshotSeconds: [Double] = []
         for round in 0 ..< 6 {
@@ -35,9 +35,8 @@ final class FeedWebEngineCensusUITests: XCTestCase {
             _ = app.debugDescription
             let seconds = Date().timeIntervalSince(start)
             snapshotSeconds.append(seconds)
-            // Two census ticks (0.5 s each) after the snapshot.
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "census tick")], timeout: 1.2)
-            let value = census.value as? String ?? ""
+            // The first census reading taken after the snapshot.
+            let value = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0)
             let roundPeak = Self.number("peak", in: value) ?? -1
             peak = max(peak, roundPeak)
             let line = String(format: "WEBCENSUS round=%d snapshot_s=%.2f %@", round, seconds, value)
@@ -57,7 +56,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         shot.name = "feed-after-snapshots"
         shot.lifetime = .keepAlways
         add(shot)
-        XCTAssertGreaterThanOrEqual(peak, 0, "the census never read a peak")
+        XCTAssertFalse(lines.dropLast().contains { !$0.contains("peak=") }, "a round read no census:\n\(lines.joined(separator: "\n"))")
         XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
     }
 
@@ -74,17 +73,20 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         _ = feedChipsAfterSetup(app, timeout: 120)
         let census = app.descendants(matching: .any)["feed.webCensus"]
         XCTAssertTrue(census.waitForExistence(timeout: 60), "no web census element (CMUX_MOBILE_WEB_CENSUS)")
-        var peak = 0
+        var peak = -1
+        var roundsHolding = 0
         var lines: [String] = []
         for round in 0 ..< 8 {
             for _ in 0 ..< 5 { app.swipeUp(velocity: .fast) }
-            // Let the Feed settle (its rows on screen take their web views), then a full snapshot.
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 1.5)
+            // The Feed settles: a reading with no row waiting for a web view. Then a full snapshot, and the
+            // reading after it.
+            _ = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0) { $0.contains(" waiting=0 ") }
             let start = Date()
             _ = app.debugDescription
             let seconds = Date().timeIntervalSince(start)
-            let value = census.value as? String ?? ""
+            let value = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0)
             peak = max(peak, Self.number("peak", in: value) ?? -1)
+            if (Self.number("hosts", in: value) ?? 0) > 0 { roundsHolding += 1 }
             let line = String(format: "WEBCENSUS stress5000 round=%d snapshot_s=%.2f %@", round, seconds, value)
             print(line)
             lines.append(line)
@@ -97,8 +99,22 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         shot.name = "feed-5000-after-flicks"
         shot.lifetime = .keepAlways
         add(shot)
-        XCTAssertGreaterThanOrEqual(peak, 0, "the census never read a peak")
+        XCTAssertFalse(lines.contains { !$0.contains("peak=") }, "a round read no census:\n\(lines.joined(separator: "\n"))")
+        // About one event in six has a math body: a run in which no row ever held a web view could not tell a
+        // bounded Feed from one whose rows never attach.
+        XCTAssertGreaterThan(roundsHolding, 0, "no round had a row holding a web view:\n\(lines.joined(separator: "\n"))")
         XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
+    }
+
+    /// The census's first reading numbered after `tick` that `accepts`, waiting for it as it comes (a reading every
+    /// half second), at most 20 s; the last reading if none did.
+    static func reading(_ census: XCUIElement, after tick: Int, accepts: @escaping (String) -> Bool = { _ in true }) -> String {
+        let fresh = NSPredicate { object, _ in
+            guard let value = (object as? XCUIElement)?.value as? String else { return false }
+            return (number("tick", in: value) ?? 0) > tick && accepts(value)
+        }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fresh, object: census)], timeout: 20)
+        return census.value as? String ?? ""
     }
 
     static func number(_ key: String, in text: String) -> Int? {

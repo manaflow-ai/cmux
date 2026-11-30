@@ -5,19 +5,20 @@ import Synchronization
 import UIKit
 import WebKit
 
-/// The Feed's markdown renderer (PLAN, SPEC 8.2): full GFM + TeX in a
-/// non-scrolling `WKWebView`. Each live `WKWebView` is its own
-/// `com.apple.WebKit.WebContent` process (about 13 MB), so the renderer is the
-/// one owner of every web view and holds at most `engineCap` of them:
-/// - a web view is shown only through a `WebMarkdownUIView` host, which takes
-///   one (`lease`) only while its owner lets it (on screen) and gives it back
-///   (`giveBack`) when it leaves; at the cap, one held by a host off screen
-///   is taken back first;
-/// - a few given-back web views stay ready (`maxIdle`), the template loaded
-///   (scripts parsed once per view): new content is a JS call, never a page load;
-/// - heights measured in JS (sync on render, then `ResizeObserver`) and cached
-///   by (content, style, width, text size); `prefetchHeights` measures ahead
-///   off screen with one web view, the measurer.
+/// The Feed's markdown renderer (PLAN, SPEC 8.2): full GFM + TeX in a non-scrolling `WKWebView`. Each live
+/// `WKWebView` is its own `com.apple.WebKit.WebContent` process (130 to 300 MB resident each in the simulator,
+/// summed over its processes), so the renderer is the one owner of every web view and holds at most `engineCap`:
+/// - a web view is shown only through a `WebMarkdownUIView` host. Each host says how much it needs one
+///   (`Demand`): its body is on screen (`visible`), within about a screen of it (`near`), or its list is out of
+///   the window (`kept`: a tab switch, a pushed chat), or it needs none. Hosts that need one ask (`want`), and
+///   the renderer grants, in order of demand, then most recently asked;
+/// - under the cap a host keeps its web view, and what it drew, while it is `kept`: back on screen it shows at
+///   once, with no text stand-in and no new render. At the cap the host with the least demand, least recently
+///   used, gives its web view up for a host with more;
+/// - a web view that comes free goes at once to the host waiting with the most demand, or else to a measurement,
+///   or else waits ready (`maxIdle`), its template loaded: new content is a JS call, never a page load;
+/// - heights measured in JS (sync on render, then `ResizeObserver`) and cached by (content, style, width, text
+///   size); `prefetchHeights` measures ahead off screen with one web view, the measurer.
 @MainActor
 public final class WebMarkdownRenderer {
     public static let shared = WebMarkdownRenderer()
@@ -29,6 +30,22 @@ public final class WebMarkdownRenderer {
         case compact
     }
 
+    /// How much a host needs a web view, most first. The renderer grants in this order and takes back in the
+    /// reverse one.
+    public enum Demand: Int, Comparable, Sendable {
+        /// Needs none: off its list's screen, parked for reuse, made by an accessibility walk or a sizing pass.
+        case none = 0
+        /// Its list is out of the window (another tab, a pushed screen): keeps what it holds until a host with more
+        /// demand needs it.
+        case kept = 1
+        /// Within about a screen of its list's visible part: drawn before it scrolls in.
+        case near = 2
+        /// On screen.
+        case visible = 3
+
+        public static func < (a: Demand, b: Demand) -> Bool { a.rawValue < b.rawValue }
+    }
+
     /// One configuration family for every view. A shared pool does not share a WebContent process
     /// (each live `WKWebView` gets its own since iOS 15): the cap below is what bounds them.
     let processPool = WKProcessPool()
@@ -37,61 +54,74 @@ public final class WebMarkdownRenderer {
     /// Given-back web views kept ready; the rest are released, and their processes exit.
     private let maxIdle = 6
     private var measurer: PooledWebView?
-    /// The most web views the app may hold at once. Each live `WKWebView` is its own
-    /// `com.apple.WebKit.WebContent` process (about 13 MB), whatever the process pool says.
+    /// The most web views the app may hold at once.
     public static let engineCap = 16
     /// Hosts holding a web view now (weak: a host that goes takes its web view with it).
     private let holders = NSHashTable<WebMarkdownUIView>.weakObjects()
-    /// The hosts holding a web view now (tests).
-    var hostViews: [WebMarkdownUIView] { holders.allObjects }
-
-    /// What the renderer's web views are doing now (tests and the DEBUG census read it).
-    public struct Census: Sendable, Equatable, CustomStringConvertible {
-        /// Web views alive (made and not yet deallocated): one WebContent process each.
-        public var live: Int
-        /// The most alive at once since the last `resetPeak()`.
-        public var peak: Int
-        /// Ready in the pool, held by nothing else.
-        public var idle: Int
-        /// The off-screen measurer (0 or 1).
-        public var measuring: Int
-        /// Made and deallocated since launch.
-        public var created: Int
-        public var destroyed: Int
-        /// Hosts holding one now (`WebMarkdownUIView`); `held` above it is web views no host holds that are
-        /// not yet deallocated (a JavaScript call in flight keeps one a moment).
-        public var hosts: Int
-        /// Held by a host (a Feed row, a transcript block): alive, not idle, not the measurer.
-        public var held: Int { live - idle - measuring }
-
-        public var description: String {
-            "live=\(live) peak=\(peak) held=\(held) hosts=\(hosts) idle=\(idle) measuring=\(measuring) created=\(created) destroyed=\(destroyed)"
-        }
-    }
-
-    private var peak = 0
-
-    public var census: Census {
-        let live = Self.live
-        peak = max(peak, live)
-        return Census(live: live, peak: peak, idle: idle.count, measuring: measurer == nil ? 0 : 1,
-                      created: PooledWebView.made.load(ordering: .relaxed),
-                      destroyed: PooledWebView.made.load(ordering: .relaxed) - live,
-                      hosts: holders.allObjects.count)
-    }
-
-    /// Starts the peak again from the web views alive now.
-    public func resetPeak() {
-        peak = Self.live
-    }
+    /// Hosts that asked for one and hold none (weak).
+    private let waiters = NSHashTable<WebMarkdownUIView>.weakObjects()
+    /// Each host's last ask, for "least recently used" (a counter, not a clock).
+    private var clock = 0
 
     private static var live: Int { PooledWebView.alive.load(ordering: .relaxed) }
 
-    /// Every web view is made here, under the cap, so the peak sees each one.
+    private init() {
+        // Memory is short: web views no host shows go (`trim`), and their processes exit.
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trim() }
+        }
+    }
+
+    /// When the kept hosts are checked next, and the wait after that (it doubles while they stay kept, up to
+    /// `keptCheckMax`; a host newly kept starts it again).
+    private var keptCheck: DispatchWorkItem?
+    private var keptCheckDelay: TimeInterval = 0.5
+    private static let keptCheckMax: TimeInterval = 8
+
+    /// A host holding a web view is kept (its list left the window): soon, and then less and less often while any
+    /// host is kept, each kept host whose screen closed for good (`screenClosed`: its controller went) needs none.
+    func checkKept() {
+        keptCheckDelay = 0.5
+        scheduleKeptCheck()
+    }
+
+    private func scheduleKeptCheck() {
+        keptCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.sweepKept() }
+        }
+        keptCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + keptCheckDelay, execute: work)
+    }
+
+    private func sweepKept() {
+        keptCheck = nil
+        let kept = holders.allObjects.filter { $0.demand == .kept }
+        for host in kept where host.screenClosed { host.demand = .none }
+        guard holders.allObjects.contains(where: { $0.demand == .kept }) else { return }
+        keptCheckDelay = min(keptCheckDelay * 2, Self.keptCheckMax)
+        scheduleKeptCheck()
+    }
+
+    /// Lets go of every web view no host shows: the ready ones, and those lists out of the window keep. Those
+    /// bodies show their text until they are on screen again.
+    func trim() {
+        idle.removeAll()
+        for host in holders.allObjects where host.demand <= .kept {
+            guard let view = host.surrender() else { continue }
+            holders.remove(host)
+            view.removeFromSuperview()
+        }
+    }
+
+    /// Every web view is made here, under the cap.
     private func make() -> PooledWebView? {
         guard Self.live < Self.engineCap else { return nil }
         let view = PooledWebView(renderer: self)
+        #if DEBUG
         peak = max(peak, Self.live)
+        #endif
         return view
     }
 
@@ -136,35 +166,102 @@ public final class WebMarkdownRenderer {
 
     // MARK: Lending web views
 
-    /// A web view for `host` to show, or nil when the app holds `engineCap` and none comes free (the host
-    /// keeps its native fallback). At the cap a web view held by a host that is not on screen is taken back.
-    func lease(for host: WebMarkdownUIView) -> PooledWebView? {
-        if idle.isEmpty, Self.live >= Self.engineCap { reclaim(sparing: host) }
-        guard let view = idle.popLast() ?? make() else { return nil }
-        holders.add(host)
+    /// `host` needs a web view now (its demand above `none`): one if one is ready or can be made under the cap,
+    /// else one taken from the holder with the least demand below `host`'s, least recently used. Nil: every web
+    /// view is held by a host with as much demand; `host` waits, and gets the next one that comes free.
+    func want(_ host: WebMarkdownUIView) -> PooledWebView? {
+        clock &+= 1
+        host.lastAsked = clock
+        if let view = idle.popLast() ?? make() ?? evict(below: host.demand, sparing: host) {
+            waiters.remove(host)
+            holders.add(host)
+            return view
+        }
+        waiters.add(host)
+        return nil
+    }
+
+    /// `host` needs none now (its demand is `none`, or it went): it stops waiting.
+    func unwant(_ host: WebMarkdownUIView) {
+        waiters.remove(host)
+    }
+
+    /// `host` has used its web view (shown or kept it) now: least recently used is counted from here.
+    func touch(_ host: WebMarkdownUIView) {
+        clock &+= 1
+        host.lastAsked = clock
+    }
+
+    /// `host` no longer shows `view`: it goes to the host waiting with the most demand, a measurement, or the
+    /// ready pool, in that order; past the pool it is released (its process exits).
+    func giveBack(_ view: PooledWebView, from host: WebMarkdownUIView) {
+        holders.remove(host)
+        hand(view)
+    }
+
+    /// Takes a web view from the holder with the least demand below `demand`, least recently used, for a host
+    /// with more. Nil when every holder needs one as much.
+    private func evict(below demand: Demand, sparing host: WebMarkdownUIView) -> PooledWebView? {
+        guard let victim = holders.allObjects.filter({ $0 !== host && $0.demand < demand })
+            .min(by: { ($0.demand, $0.lastAsked) < ($1.demand, $1.lastAsked) }), let view = victim.surrender() else { return nil }
+        holders.remove(victim)
+        stillWants(victim)
+        view.reset()
+        view.removeFromSuperview()
         return view
     }
 
-    /// `host` no longer shows `view`: it is ready for the next host, or released (its process exits).
-    func giveBack(_ view: PooledWebView, from host: WebMarkdownUIView) {
-        holders.remove(host)
-        recycle(view)
+    /// A host that gave its web view up to one with more demand, and still needs one, waits for the next that
+    /// comes free.
+    private func stillWants(_ host: WebMarkdownUIView) {
+        if host.demand >= .near, host.mayTake { waiters.add(host) }
     }
 
-    private func recycle(_ view: PooledWebView) {
+    /// `host`'s demand fell (its row left the screen, its list left the window) while it holds a web view: a host
+    /// waiting with more demand takes it now, rather than when something next frees one.
+    func offer(from host: WebMarkdownUIView) {
+        guard let next = bestWaiter(above: host.demand), let view = host.surrender() else { return }
+        holders.remove(host)
+        stillWants(host)
         view.reset()
         view.removeFromSuperview()
-        if idle.count < maxIdle { idle.append(view) }
-        // A measurement may be waiting for a web view.
-        pumpMeasure()
+        waiters.remove(next)
+        holders.add(next)
+        next.receive(view)
     }
 
-    /// At the cap: hosts that are not on screen give theirs back until one is free.
-    private func reclaim(sparing host: WebMarkdownUIView?) {
-        for holder in holders.allObjects where holder !== host && !holder.isOnScreen {
-            holder.engine = .none
-            if !idle.isEmpty { return }
+    /// Hosts waiting for a web view take ready ones, and new ones while the cap allows, most demand first.
+    func serveWaiters() {
+        while let next = bestWaiter(above: .kept), let view = idle.popLast() ?? make() {
+            waiters.remove(next)
+            holders.add(next)
+            next.receive(view)
         }
+    }
+
+    /// The waiting host with the most demand above `demand` that may take one now, most recently asked first.
+    private func bestWaiter(above demand: Demand) -> WebMarkdownUIView? {
+        waiters.allObjects.filter { $0.demand > demand && $0.mayTake }
+            .max { ($0.demand, $0.lastAsked) < ($1.demand, $1.lastAsked) }
+    }
+
+    /// A free web view's next place.
+    private func hand(_ view: PooledWebView) {
+        view.reset()
+        view.removeFromSuperview()
+        // The host waiting with the most demand, most recently asked, first: a row on screen never stays on its
+        // text while a web view is free.
+        if let next = bestWaiter(above: .kept) {
+            waiters.remove(next)
+            holders.add(next)
+            next.receive(view)
+            return
+        }
+        if measurer == nil, !measureQueue.isEmpty {
+            measurer = view
+            return pumpMeasure()
+        }
+        if idle.count < maxIdle { idle.append(view) }
     }
 
     // MARK: Heights
@@ -184,7 +281,7 @@ public final class WebMarkdownRenderer {
         }
     }
 
-    /// Measures heights off screen ahead of display.
+    /// Measures heights off screen ahead of display, with one web view; never one a host waits for.
     public func prefetchHeights(_ markdowns: [String], style: Style, width: CGFloat) {
         guard width > 0 else { return }
         for markdown in markdowns where cachedHeight(markdown: markdown, style: style, width: width) == nil {
@@ -196,16 +293,16 @@ public final class WebMarkdownRenderer {
     private func pumpMeasure() {
         guard !measuring else { return }
         guard !measureQueue.isEmpty else {
-            // Done: the measurer is an ordinary ready web view again.
+            // Done: the measurer is an ordinary free web view again.
             if let measurer {
                 self.measurer = nil
-                recycle(measurer)
+                hand(measurer)
             }
             return
         }
-        // At the cap the queue waits for a web view to come back.
+        // Only a web view no host needs: one that is ready, or one the cap still allows.
         if measurer == nil {
-            if idle.isEmpty, Self.live >= Self.engineCap { reclaim(sparing: nil) }
+            guard bestWaiter(above: .kept) == nil else { return }
             measurer = idle.popLast() ?? make()
         }
         guard let measurer else { return }
@@ -227,14 +324,56 @@ public final class WebMarkdownRenderer {
         }
     }
 
-    // MARK: Native stand-in
+    // MARK: Census (DEBUG)
 
-    /// What a web body says as plain text (VoiceOver, and the fallback before its web view paints):
-    /// the markdown with its math delimiters dropped.
-    public nonisolated static func plainText(_ markdown: String) -> String {
-        markdown.replacingOccurrences(of: "$$", with: "").replacingOccurrences(of: "$", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    #if DEBUG
+    /// What the renderer's web views are doing now (tests and the census probe read it).
+    struct Census: Sendable, Equatable, CustomStringConvertible {
+        /// Web views alive (made and not yet deallocated): one WebContent process each.
+        var live: Int
+        /// The most alive at once since the last `resetPeak()`.
+        var peak: Int
+        /// Ready in the pool, held by nothing else.
+        var idle: Int
+        /// The off-screen measurer (0 or 1).
+        var measuring: Int
+        /// Made and deallocated since launch.
+        var created: Int
+        var destroyed: Int
+        /// Hosts holding one now; hosts waiting for one.
+        var hosts: Int
+        var waiting: Int
+        /// Held by a host (a Feed row, a transcript block): alive, not idle, not the measurer.
+        var held: Int { live - idle - measuring }
+
+        var description: String {
+            "live=\(live) peak=\(peak) held=\(held) hosts=\(hosts) waiting=\(waiting) idle=\(idle) measuring=\(measuring) created=\(created) destroyed=\(destroyed)"
+        }
     }
+
+    private var peak = 0
+
+    var census: Census {
+        let live = Self.live
+        peak = max(peak, live)
+        let made = PooledWebView.made.load(ordering: .relaxed)
+        return Census(live: live, peak: peak, idle: idle.count, measuring: measurer == nil ? 0 : 1, created: made,
+                      destroyed: made - live, hosts: holders.allObjects.count,
+                      waiting: waitingHosts.count)
+    }
+
+    /// Starts the peak again from the web views alive now.
+    func resetPeak() {
+        peak = Self.live
+    }
+
+    /// The hosts holding a web view now, and those waiting for one.
+    var hostViews: [WebMarkdownUIView] { holders.allObjects }
+    var waitingHosts: [WebMarkdownUIView] { waiters.allObjects.filter { $0.demand > .kept && $0.mayTake } }
+
+    /// The census probe's line (the Feed's `feed.webCensus` element).
+    public static func censusLine() -> String { shared.census.description }
+    #endif
 }
 
 /// WebKit owns range selection in rendered math. Append the same surrounding message actions
@@ -252,15 +391,18 @@ private final class MarkdownWebView: WKWebView {
 /// One reusable web view. Holds the template, routes height messages to the current owner.
 @MainActor
 final class PooledWebView: UIView, WKNavigationDelegate {
-    /// Web views alive and made since launch (`WebMarkdownRenderer.census`).
+    /// Web views alive: the renderer's cap counts these.
     nonisolated static let alive = Atomic<Int>(0)
+    #if DEBUG
+    /// Made since launch (`WebMarkdownRenderer.census`).
     nonisolated static let made = Atomic<Int>(0)
+    #endif
 
     fileprivate let webView: MarkdownWebView
     private var isReady = false
     private var pending: (() -> Void)?
     var onHeight: ((CGFloat) -> Void)?
-    /// The body last asked for has drawn (two frames after its render): the view shows from then on.
+    /// The body last asked for has drawn: WebKit has put the frame that draws it on screen.
     var onPainted: (() -> Void)?
     /// The web process ended and the page reloads: what it showed is gone.
     var onLostContent: (() -> Void)?
@@ -286,6 +428,15 @@ final class PooledWebView: UIView, WKNavigationDelegate {
     private var renderToken = 0
     /// The last render has drawn.
     private(set) var isPainted = false
+    /// Its drawing shows (its host decides: only once it is painted and fits the body's height).
+    var reveals = false {
+        didSet { webView.alpha = reveals && isPainted ? 1 : 0 }
+    }
+    /// VoiceOver reads the web view's own tree (links, MathML) once its host shows it; until then the host
+    /// speaks for it.
+    var exposesAccessibility = false {
+        didSet { accessibilityElementsHidden = !exposesAccessibility }
+    }
 
     init(renderer: WebMarkdownRenderer) {
         let configuration = WKWebViewConfiguration()
@@ -304,7 +455,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isUserInteractionEnabled = false
         webView.navigationDelegate = self
-        // The host speaks the body as plain text: an accessibility query never walks the web process's tree.
+        webView.alpha = 0
         accessibilityElementsHidden = true
         clipsToBounds = true
         isUserInteractionEnabled = false
@@ -313,11 +464,18 @@ final class PooledWebView: UIView, WKNavigationDelegate {
             webView.loadFileURL(directory.appendingPathComponent("template.html"), allowingReadAccessTo: directory)
         }
         Self.alive.add(1, ordering: .relaxed)
+        #if DEBUG
         Self.made.add(1, ordering: .relaxed)
+        #endif
     }
 
     deinit {
         Self.alive.subtract(1, ordering: .relaxed)
+        // Under the cap again (a host that went took this one with it, or the ready pool was full): a host waiting
+        // for one gets one now, not when another comes free.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { WebMarkdownRenderer.shared.serveWaiters() }
+        }
     }
 
     @available(*, unavailable)
@@ -363,8 +521,8 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         renderToken &+= 1
         let token = renderToken
         isPainted = false
-        // A recycled view still shows its previous body until the new one paints: hide it until then
-        // (the host's fallback shows meanwhile).
+        // A recycled view still shows its previous body until the new one paints: hidden until then (the host's
+        // fallback shows meanwhile).
         webView.alpha = 0
         let work = { [weak self] in
             guard let self else { return }
@@ -372,28 +530,64 @@ final class PooledWebView: UIView, WKNavigationDelegate {
             let script = "cmuxMobileRender(\(json)[0], \(style == .compact), \(self.allowsTextSelection), \(token))"
             self.webView.evaluateJavaScript(script) { result, _ in
                 let height = (result as? Double).map { CGFloat($0) } ?? (result as? Int).map { CGFloat($0) }
-                MainActor.assumeIsolated {
-                    completion?(height)
-                    // A page that draws no frame (its process throttled) still shows: a bounded wait, not
-                    // a synchronization; `painted` normally comes first.
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .milliseconds(400))
-                        self?.painted(token)
-                    }
-                }
+                MainActor.assumeIsolated { completion?(height) }
             }
         }
         if isReady { work() } else { pending = work }
     }
 
-    /// The page drew render `token` (`painted`, posted two animation frames after it): show it, in the same
-    /// transaction as the host hides its fallback, so no frame is blank.
+    /// The page drew render `token` (`painted`, posted two animation frames after it, once the math font has
+    /// loaded): WebKit's next presentation update puts that frame on screen, and only then does the view show.
+    /// A page that draws no frame (its process throttled, out of a window) keeps its host's text until it does.
     private func painted(_ token: Int) {
         guard token == renderToken, !isPainted else { return }
-        isPainted = true
-        webView.alpha = 1
-        onPainted?()
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        configuration.snapshotWidth = 1
+        configuration.afterScreenUpdates = true
+        #if DEBUG
+        let asked = CACurrentMediaTime()
+        defer { Self.paintCost.ask(CACurrentMediaTime() - asked) }
+        #endif
+        webView.takeSnapshot(with: configuration) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                #if DEBUG
+                let answered = CACurrentMediaTime()
+                defer { Self.paintCost.answer(CACurrentMediaTime() - answered) }
+                #endif
+                guard let self, token == self.renderToken, !self.isPainted else { return }
+                self.isPainted = true
+                self.webView.alpha = self.reveals ? 1 : 0
+                self.onPainted?()
+            }
+        }
     }
+
+    #if DEBUG
+    /// The paint signal's main-thread cost (tests): each `takeSnapshot` call (`asks`) and its answer (`answers`,
+    /// one per drawing that shows), in seconds.
+    struct PaintCost: Sendable {
+        var asks = 0
+        var askSeconds: Double = 0
+        var askMax: Double = 0
+        var answers = 0
+        var answerSeconds: Double = 0
+        var answerMax: Double = 0
+
+        mutating func ask(_ seconds: Double) {
+            asks += 1
+            askSeconds += seconds
+            askMax = max(askMax, seconds)
+        }
+
+        mutating func answer(_ seconds: Double) {
+            answers += 1
+            answerSeconds += seconds
+            answerMax = max(answerMax, seconds)
+        }
+    }
+    static var paintCost = PaintCost()
+    #endif
 
     func reset() {
         onHeight = nil
@@ -403,6 +597,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         allowsTextSelection = false
         webView.selectionMenuRows = nil
         renderedKey = nil
+        isPainted = false
+        reveals = false
+        exposesAccessibility = false
         contentHeight = 0
         // No clearing render: the next `render` hides the view until its own
         // content paints, and a JavaScript call per recycled cell cost the
@@ -435,13 +632,18 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         decisionHandler(.cancel)
         // An in-page anchor stays put.
         if url.fragment != nil, url.path == webView.url?.path, url.scheme == webView.url?.scheme { return }
+        if !Self.open(url) { onTap?() }
+    }
+
+    /// Opens a link from a web body (its drawing, or its host's accessibility action): a cmux link in the app, a
+    /// web, mail or phone link outside it. False: neither (a file link; the body's own tap opens its event).
+    @discardableResult
+    static func open(_ url: URL) -> Bool {
         // A cmux link (`cmux://tab/…`) opens what it names in the app.
-        if CmuxLinkOpener.shared.open(url) { return }
-        if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel", "sms", "facetime"].contains(scheme) {
-            UIApplication.shared.open(url)
-        } else {
-            onTap?()
-        }
+        if CmuxLinkOpener.shared.open(url) { return true }
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto", "tel", "sms", "facetime"].contains(scheme) else { return false }
+        UIApplication.shared.open(url)
+        return true
     }
 }
 
@@ -461,29 +663,44 @@ private final class MessageProxy: NSObject, WKScriptMessageHandler {
 }
 
 /// The one place a web body shows (Feed rows, transcript math). It holds at most one of the renderer's web
-/// views, and only while its owner lets it (`engine`): the Feed list for its rows, the host's own place on
-/// screen for SwiftUI. Until its web view has drawn the current body, or while it holds none, a native
-/// fallback (the body's plain text) stands in at the same height, so neither the attach nor the swap
-/// moves anything or blanks a frame. VoiceOver and XCTest read the body's plain text from the host, never
-/// the web process's tree.
+/// views, as much as its owner says it needs one (`demand`: the Feed list for its rows, the host's own place for
+/// SwiftUI). Until its web view has drawn the current body, at a height that fits it, or while it holds none, a
+/// native fallback (the body's text) stands in at the same height, so neither the attach nor the swap moves
+/// anything, blanks a frame, or cuts the body off. Until it shows its drawing, VoiceOver reads the body from the
+/// host: its text, math in words, links as actions; then the web view's own tree.
 @MainActor
 public final class WebMarkdownUIView: UIView {
-    /// What the host may do with a web view; its owner decides.
-    public enum Engine: Sendable, Equatable {
-        /// Holds none, and gives back one it holds: off screen, parked for reuse, made by an accessibility walk,
-        /// for sizing or for a prefetch.
-        case none
-        /// Keeps one it holds and takes none (the list is moving).
-        case keep
-        /// May take one now (on screen, the list settled).
-        case attach
+    /// How much this host needs a web view (`WebMarkdownRenderer.Demand`). Above `kept` it asks for one; `kept`
+    /// keeps one it holds; `none` gives it back.
+    public var demand: WebMarkdownRenderer.Demand = .none {
+        didSet {
+            guard demand != oldValue else { return }
+            sync()
+            // Less demand than a host waiting: what it holds goes there.
+            if demand < oldValue, web != nil { WebMarkdownRenderer.shared.offer(from: self) }
+            // Kept for a screen that may come back: the renderer checks that it still can (`screenClosed`).
+            if demand == .kept, web != nil { WebMarkdownRenderer.shared.checkKept() }
+            // Off the screen: a height it held for the reader's scroll goes in (its row changes size out of sight).
+            if demand < .visible, heldHeight != nil { giveHeldHeight() }
+        }
     }
+    /// Its screen is gone for good: out of every window, and the top of its view tree is no view controller's view
+    /// (the controller that showed it went; a cell its list parked). A list out of the window for another tab or a
+    /// pushed screen is still its controller's view: it may come back.
+    var screenClosed: Bool {
+        guard window == nil else { return false }
+        var top: UIView = self
+        while let up = top.superview { top = up }
+        return !(top.next is UIViewController)
+    }
+    /// It may take a web view now. False while its list moves (the Feed), so nothing attaches mid-scroll; it
+    /// keeps one it holds either way.
+    public var mayTake = true {
+        didSet { if mayTake != oldValue { sync() } }
+    }
+    /// When it last asked for or used a web view (the renderer's least recently used).
+    var lastAsked = 0
 
-    /// What the host may do with a web view (it takes or gives back one at once). Let attach while it holds
-    /// none (the renderer was at its cap), it tries again each time it is told.
-    public var engine: Engine = .none {
-        didSet { if engine != oldValue || (engine == .attach && web == nil) { sync() } }
-    }
     public var onHeight: ((CGFloat) -> Void)?
     /// A tap on the body (nil: the web view takes no touches unless it allows text selection).
     public var onTap: (() -> Void)? {
@@ -496,6 +713,11 @@ public final class WebMarkdownUIView: UIView {
     private var web: PooledWebView?
     private var markdown: String?
     private var contentHeight: CGFloat = 0
+    /// The height the web view drew the current body at (nil: not yet reported).
+    private var drawnHeight: CGFloat?
+    /// A drawn height not yet given to the body's owner: its scroll view moved when it came (SwiftUI hosts,
+    /// `WebMarkdownPlaces`). It goes in once the scroll view rests; until then the drawing shows only if it fits.
+    fileprivate var heldHeight: CGFloat?
     private let fallback = UILabel()
     /// The text the fallback was last given (its own `attributedText` reads back a copy).
     private var fallbackSource: NSAttributedString?
@@ -516,14 +738,17 @@ public final class WebMarkdownUIView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Shows `markdown` at `contentHeight` (its measured or cached height, else an estimate): its web view
-    /// renders it when the host holds one, the fallback (`fallback`, else the plain text) shows it meanwhile.
+    /// renders it when the host holds one, the fallback (`fallback`, else the body's text) shows it meanwhile.
     public func show(_ markdown: String, contentHeight: CGFloat, fallback text: NSAttributedString? = nil) {
         self.contentHeight = contentHeight
         if self.markdown != markdown || (text != nil && fallbackSource !== text) {
             fallbackSource = text
             fallbackRevision &+= 1
             fallback.attributedText = text ?? Self.fallbackText(markdown, style: style)
-            accessibilityLabel = text?.string ?? WebMarkdownRenderer.plainText(markdown)
+            if self.markdown != markdown {
+                speak(markdown)
+                heldHeight = nil
+            }
         }
         self.markdown = markdown
         layoutParts()
@@ -540,29 +765,105 @@ public final class WebMarkdownUIView: UIView {
     /// Shows nothing and holds no web view.
     public func clear() {
         markdown = nil
+        heldHeight = nil
         fallbackSource = nil
         accessibilityLabel = nil
+        accessibilityHint = nil
+        accessibilityCustomActions = nil
+        WebMarkdownRenderer.shared.unwant(self)
         release()
         fallback.isHidden = true
     }
 
     /// Holds a web view.
-    public var isShowing: Bool { web != nil }
-    /// The native fallback shows (it does until a web view has drawn the body: never a blank frame).
-    public var isShowingFallback: Bool { !fallback.isHidden }
-    /// Its web view has drawn the current body (the fallback is hidden).
-    public var isPainted: Bool { web?.isPainted == true && fallback.isHidden }
+    var isShowing: Bool { web != nil }
+    /// The native fallback shows (it does until a web view has drawn the body at a height that fits it).
+    var isShowingFallback: Bool { !fallback.isHidden }
+    /// Its web view's drawing of the current body shows (the fallback is hidden).
+    var isPainted: Bool { web?.isPainted == true && fallback.isHidden }
+    #if DEBUG
+    /// The height its web view drew the current body at (tests: a drawing taller than its row stays hidden).
+    var drawnBodyHeight: CGFloat? { drawnHeight }
+    #endif
 
-    /// Takes, keeps or gives back a web view as `engine` says, and renders the body into the one it holds.
+    /// Takes, keeps or gives back a web view as `demand` says, and renders the body into the one it holds.
     private func sync() {
-        guard let markdown else { return release() }
-        switch engine {
-        case .none: release()
-        case .keep: break
-        case .attach: if web == nil { take() }
+        let renderer = WebMarkdownRenderer.shared
+        guard markdown != nil, demand > .none else {
+            renderer.unwant(self)
+            return release()
         }
-        guard let web else {
-            fallback.isHidden = false
+        if web == nil {
+            // Only a host that may take one asks: one kept (its list out of the window) or moving waits.
+            if demand >= .near, mayTake, let view = renderer.want(self) { attach(view) }
+            if demand < .near || !mayTake { renderer.unwant(self) }
+        } else if demand >= .near {
+            renderer.touch(self)
+        }
+        render()
+    }
+
+    /// The renderer hands this waiting host a web view that came free.
+    func receive(_ view: PooledWebView) {
+        attach(view)
+        render()
+    }
+
+    /// The renderer takes this host's web view for a host with more demand: its text shows again.
+    func surrender() -> PooledWebView? {
+        guard let web else { return nil }
+        self.web = nil
+        drawnHeight = nil
+        fallback.isHidden = markdown == nil
+        updateAccessibility()
+        return web
+    }
+
+    private func attach(_ view: PooledWebView) {
+        web = view
+        drawnHeight = nil
+        insertSubview(view, belowSubview: fallback)
+        view.selectionMenuRows = selectionMenuRows
+        view.onHeight = { [weak self] height in
+            guard let self, self.markdown != nil else { return }
+            self.drawnHeight = height
+            self.updateReveal()
+            // On screen while its scroll view moves, the height waits (the row would change size under the reader's
+            // finger). Off screen (drawn ahead, near it) it goes in now: the row comes in at its height, drawn.
+            if self.followsGeometry, self.demand == .visible, WebMarkdownPlaces.shared.isMoving(self.scroller) {
+                self.heldHeight = height
+                WebMarkdownPlaces.shared.hold(self)
+            } else {
+                self.give(height)
+            }
+        }
+        wireTap(view)
+        view.onPainted = { [weak self] in self?.updateReveal() }
+        view.onLostContent = { [weak self] in
+            self?.drawnHeight = nil
+            self?.updateReveal()
+            self?.sync()
+        }
+    }
+
+    /// Gives the body's owner its drawn height (and the renderer's cache).
+    private func give(_ height: CGFloat) {
+        heldHeight = nil
+        guard let markdown else { return }
+        WebMarkdownRenderer.shared.store(height: height, markdown: markdown, style: style, width: bounds.width)
+        onHeight?(height)
+    }
+
+    /// Its scroll view rests: the height held while it moved goes in.
+    fileprivate func giveHeldHeight() {
+        if let heldHeight { give(heldHeight) }
+    }
+
+    /// Renders the body into the web view it holds, when that view does not already show it.
+    private func render() {
+        guard let markdown, let web else {
+            fallback.isHidden = markdown == nil
+            updateAccessibility()
             return
         }
         web.contentHeight = contentHeight
@@ -570,31 +871,28 @@ public final class WebMarkdownUIView: UIView {
         let selectionChanged = web.allowsTextSelection != allowsTextSelection
         if selectionChanged { web.allowsTextSelection = allowsTextSelection }
         if selectionChanged || web.renderedKey != PooledWebView.key(markdown: markdown, style: style) {
-            fallback.isHidden = false
+            drawnHeight = nil
             // The page lays out at the column's width before it renders, not at the view's last one.
             web.layoutIfNeeded()
             web.render(markdown: markdown, style: style)
-        } else if !web.isPainted {
-            fallback.isHidden = false
         }
+        updateReveal()
     }
 
-    private func take() {
-        guard let view = WebMarkdownRenderer.shared.lease(for: self) else { return }
-        web = view
-        insertSubview(view, belowSubview: fallback)
-        view.selectionMenuRows = selectionMenuRows
-        view.onHeight = { [weak self] height in
-            guard let self, let markdown = self.markdown else { return }
-            WebMarkdownRenderer.shared.store(height: height, markdown: markdown, style: self.style, width: self.bounds.width)
-            self.onHeight?(height)
+    /// The drawing shows once it is painted and fits the height the body has. Taller (the row still waits for its
+    /// measured height while its list moves), the text stands in until the row has it: a drawing cut off at the
+    /// row's end, or over the next row, is never shown.
+    private func updateReveal() {
+        guard let web else {
+            fallback.isHidden = markdown == nil
+            updateAccessibility()
+            return
         }
-        wireTap(view)
-        view.onPainted = { [weak self] in self?.fallback.isHidden = true }
-        view.onLostContent = { [weak self] in
-            self?.fallback.isHidden = false
-            self?.sync()
-        }
+        let fits = drawnHeight.map { $0 <= max(contentHeight, bounds.height) + 0.5 } ?? true
+        let reveal = web.isPainted && fits
+        web.reveals = reveal
+        fallback.isHidden = reveal || markdown == nil
+        updateAccessibility()
     }
 
     private func wireTap(_ view: PooledWebView) {
@@ -605,14 +903,41 @@ public final class WebMarkdownUIView: UIView {
     private func release() {
         guard let web else { return }
         self.web = nil
+        drawnHeight = nil
         fallback.isHidden = markdown == nil
+        updateAccessibility()
         WebMarkdownRenderer.shared.giveBack(web, from: self)
+    }
+
+    // MARK: Accessibility
+
+    /// What VoiceOver reads before the drawing shows: the body's text with its math in words (the TeX source as
+    /// the hint), and each link as an action.
+    private func speak(_ markdown: String) {
+        let spoken = WebMarkdownSpeech.spoken(markdown)
+        accessibilityLabel = spoken.label
+        accessibilityHint = spoken.math.isEmpty ? nil : spoken.math.joined(separator: "; ")
+        accessibilityCustomActions = spoken.links.compactMap { link in
+            guard let url = URL(string: link.url) else { return nil }
+            return UIAccessibilityCustomAction(name: link.text.isEmpty ? link.url : link.text) { _ in
+                PooledWebView.open(url)
+            }
+        }
+    }
+
+    /// The drawing shows: VoiceOver reads the web view's tree. Else the host speaks.
+    private func updateAccessibility() {
+        let drawn = web?.isPainted == true && fallback.isHidden
+        if isAccessibilityElement == drawn { isAccessibilityElement = !drawn }
+        web?.exposesAccessibility = drawn
     }
 
     public override func layoutSubviews() {
         super.layoutSubviews()
         layoutParts()
-        if followsGeometry { scheduleGeometry() }
+        if web != nil { updateReveal() }
+        // Its size changed: its place may have.
+        if followsGeometry { WebMarkdownPlaces.shared.setNeedsPlace() }
     }
 
     /// The fallback's text height at a width (measured once per text and width, not per layout pass).
@@ -632,83 +957,361 @@ public final class WebMarkdownUIView: UIView {
         fallback.frame = CGRect(x: 0, y: 0, width: width, height: min(fallbackFit?.height ?? 0, max(contentHeight, bounds.height)))
     }
 
-    /// The fallback for a body with no Feed layout of its own (SwiftUI): the plain text in the style's font.
+    /// The fallback for a body with no Feed layout of its own (SwiftUI): the body's text in the style's font.
     static func fallbackText(_ markdown: String, style: WebMarkdownRenderer.Style) -> NSAttributedString {
         let font = UIFont.preferredFont(forTextStyle: style == .compact ? .subheadline : .body)
-        return NSAttributedString(string: WebMarkdownRenderer.plainText(markdown), attributes: [.font: font, .foregroundColor: UIColor.label])
+        return NSAttributedString(string: WebMarkdownSpeech.standIn(markdown), attributes: [.font: font, .foregroundColor: UIColor.label])
     }
 
-    // MARK: On screen
+    // MARK: Its own place (SwiftUI)
 
-    /// Some of the host shows: in a window, not hidden, its frame meeting the window and the scroll view it
-    /// moves in. A cell an accessibility walk made for a row off screen sits outside both.
-    public var isOnScreen: Bool {
-        guard let window, bounds.width > 0, bounds.height > 0 else { return false }
-        var view: UIView? = self
-        while let current = view {
-            if current.isHidden { return false }
-            view = current.superview
-        }
-        guard convert(bounds, to: window).intersects(window.bounds) else { return false }
-        if let scroller { return convert(bounds, to: scroller).intersects(scroller.bounds) }
-        return true
-    }
-
-    /// SwiftUI's host (transcript math) decides for itself: a web view while some of it is on screen, none
-    /// once it is not. It follows the scroll view it moves in.
+    /// SwiftUI's host (transcript math) decides for itself, from where it is after each layout pass
+    /// (`WebMarkdownPlaces`): on screen, within a screen of it, its screen out of the window, or none.
     var followsGeometry = false {
-        didSet { followScrollView() }
+        didSet {
+            guard followsGeometry != oldValue else { return }
+            if followsGeometry, window != nil { WebMarkdownPlaces.shared.follow(self) } else { WebMarkdownPlaces.shared.stop(self) }
+        }
     }
-    private weak var scroller: UIScrollView?
-    private var scrollObservation: NSKeyValueObservation?
+    /// The scroll view it moves in, found when it came into its window.
+    weak var scroller: UIScrollView?
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        // Out of every window (a cell the table let go, a screen that closed): none, whoever owns the host. The
-        // owner grants one again when it shows.
-        if window == nil { engine = .none }
         guard followsGeometry else { return }
-        followScrollView()
-        // Into a window: decide once SwiftUI has placed it (a new view sits at the origin, on screen, until its
-        // first layout pass moves it).
-        if window != nil { scheduleGeometry() }
-    }
-
-    private var geometryScheduled = false
-
-    /// Decides after the current layout pass, once per run-loop turn.
-    private func scheduleGeometry() {
-        guard !geometryScheduled else { return }
-        geometryScheduled = true
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.geometryScheduled = false
-                self.evaluateGeometry()
-            }
-        }
-    }
-
-    private func followScrollView() {
-        var found: UIScrollView?
-        if followsGeometry, window != nil {
+        if window != nil {
             var view = superview
-            while let current = view, found == nil {
-                found = current as? UIScrollView
+            scroller = nil
+            while let current = view, scroller == nil {
+                scroller = current as? UIScrollView
                 view = current.superview
             }
-        }
-        guard found !== scroller || (found == nil && scrollObservation != nil) else { return }
-        scroller = found
-        scrollObservation = found?.observe(\.contentOffset, options: []) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.scheduleGeometry() }
+            WebMarkdownPlaces.shared.follow(self)
+        } else {
+            WebMarkdownPlaces.shared.stop(self)
+            // Its whole screen left the window (another tab, a screen pushed over it): it keeps what it holds
+            // until a host with more demand needs it. Alone out of the window (its list let it go): none.
+            let screenLeft = scroller.map { $0.window == nil } ?? true
+            demand = screenLeft && web != nil && demand >= .near ? .kept : .none
         }
     }
 
-    private func evaluateGeometry() {
-        guard followsGeometry else { return }
-        engine = isOnScreen ? .attach : .none
+    /// Where it is now, as a demand: on screen (in its window, not hidden, meeting its scroll view's visible part
+    /// and the window), within one screen of that, or none.
+    func placeDemand() -> WebMarkdownRenderer.Demand {
+        guard let window, bounds.width > 0, bounds.height > 0 else { return .none }
+        var view: UIView? = self
+        while let current = view {
+            if current.isHidden { return .none }
+            view = current.superview
+        }
+        let frame = convert(bounds, to: window)
+        if let scroller, scroller.window === window {
+            let visible = scroller.convert(scroller.bounds, to: window).intersection(window.bounds)
+            guard !visible.isNull else { return .none }
+            if frame.intersects(visible) { return .visible }
+            return frame.intersects(visible.insetBy(dx: 0, dy: -visible.height)) ? .near : .none
+        }
+        if frame.intersects(window.bounds) { return .visible }
+        return frame.intersects(window.bounds.insetBy(dx: 0, dy: -window.bounds.height)) ? .near : .none
     }
+}
+
+/// Every SwiftUI web body in a window, placed after the run-loop turn's layout (before Core Animation commits it):
+/// a body a scroll, a keyboard, a Show more or an inset moved on or off screen asks for or gives back its web view
+/// in that same frame. A turn in which no host's place can have changed costs O(1) in the hosts: it compares each
+/// of their few scroll views with where it was (offset, size, content size, place in its window) and stops there;
+/// only a turn in which one moved, or a host came, went or changed size, places every host (a rect conversion
+/// each). The observer goes as soon as no host follows.
+///
+/// A drawn height that comes for a body on screen while its scroll view moves waits until it rests (`rest` without
+/// the reader's motion), or until the body leaves the screen, and every waiting height goes in together, in one
+/// pass: no row on screen changes size under the reader's finger. A body drawn ahead, off screen, takes its height
+/// at once, so it scrolls in at its height, drawn.
+@MainActor
+final class WebMarkdownPlaces {
+    static let shared = WebMarkdownPlaces()
+    /// How long a scroll view is still before the heights drawn while it moved go in (the Feed's settle time).
+    static let rest: CFTimeInterval = 0.15
+
+    private let hosts = NSHashTable<WebMarkdownUIView>.weakObjects()
+    private var observer: CFRunLoopObserver?
+    /// A host came, went or changed size: the next pass places every host.
+    private var needsPlace = false
+    /// The windows and scroll views the hosts are in, rebuilt when a host comes or goes.
+    private var regionsStale = true
+    private var windows: [WeakWindow] = []
+    private var tracks: [Track] = []
+    /// Hosts in no scroll view (few), each with where it was in its window.
+    private var loose: [Loose] = []
+    /// Hosts whose drawn height waits for their scroll view to rest.
+    private let held = NSHashTable<WebMarkdownUIView>.weakObjects()
+    private var flushScheduled = false
+
+    private struct WeakWindow { weak var window: UIWindow? }
+
+    private struct Loose {
+        weak var host: WebMarkdownUIView?
+        var frame: CGRect?
+    }
+
+    /// Where a scroll view was at the last pass, and when the reader last moved it.
+    private struct Track {
+        weak var scroller: UIScrollView?
+        var place: Place?
+        var lastMoved: CFTimeInterval = 0
+    }
+
+    private struct Place: Equatable {
+        var offset: CGPoint
+        var size: CGSize
+        var content: CGSize
+        var frame: CGRect
+        var inset: UIEdgeInsets
+        /// From the visible bottom to the content's end.
+        var belowBottom: CGFloat { content.height - offset.y - size.height }
+    }
+
+    func follow(_ host: WebMarkdownUIView) {
+        // Placed in the next pass, once its first layout has put it where it goes (a new view sits at the
+        // origin until then).
+        hosts.add(host)
+        regionsStale = true
+        needsPlace = true
+        start()
+        // A height it drew before it left (its screen went away while it moved) still waits.
+        if host.heldHeight != nil { hold(host) }
+    }
+
+    func stop(_ host: WebMarkdownUIView) {
+        hosts.remove(host)
+        held.remove(host)
+        regionsStale = true
+        if hosts.allObjects.isEmpty { end() }
+    }
+
+    func setNeedsPlace() { needsPlace = true }
+
+    /// The reader moves `scroller` (dragging, flinging, or its offset moved within `rest`, other than to keep a
+    /// following reader at the bottom as the content grew).
+    func isMoving(_ scroller: UIScrollView?) -> Bool {
+        guard let scroller else { return false }
+        if scroller.isTracking || scroller.isDecelerating { return true }
+        guard let track = tracks.first(where: { $0.scroller === scroller }) else { return false }
+        return CACurrentMediaTime() - track.lastMoved < Self.rest
+    }
+
+    /// `host`'s drawn height waits for its scroll view to rest.
+    func hold(_ host: WebMarkdownUIView) {
+        held.add(host)
+        scheduleFlush()
+    }
+
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rest) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.flushScheduled = false
+                self.flush()
+            }
+        }
+    }
+
+    /// Every held height whose scroll view rests goes in, in this one turn (SwiftUI lays them out together).
+    private func flush() {
+        let waiting = held.allObjects
+        var moving = false
+        // This turn's motion first: an offset changed since the last pass counts.
+        track(at: CACurrentMediaTime())
+        for host in waiting {
+            guard host.heldHeight != nil else {
+                held.remove(host)
+                continue
+            }
+            if host.demand == .visible, isMoving(host.scroller) {
+                moving = true
+                continue
+            }
+            held.remove(host)
+            host.giveHeldHeight()
+        }
+        #if DEBUG
+        if waiting.contains(where: { !held.contains($0) }) { cost.flushes += 1 }
+        #endif
+        if moving { scheduleFlush() }
+    }
+
+    private func start() {
+        guard observer == nil else { return }
+        // Before Core Animation's commit (order 2,000,000): what changes is drawn in this frame.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_000) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.turn() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        self.observer = observer
+    }
+
+    private func end() {
+        if let observer { CFRunLoopObserverInvalidate(observer) }
+        observer = nil
+        windows = []
+        tracks = []
+        loose = []
+    }
+
+    private func rebuildRegions() -> Bool {
+        regionsStale = false
+        let all = hosts.allObjects
+        guard !all.isEmpty else {
+            end()
+            return false
+        }
+        var seenWindows = Set<ObjectIdentifier>(), seenScrollers = Set<ObjectIdentifier>()
+        var newWindows: [WeakWindow] = [], newTracks: [Track] = [], newLoose: [Loose] = []
+        for host in all {
+            if let window = host.window, seenWindows.insert(ObjectIdentifier(window)).inserted { newWindows.append(WeakWindow(window: window)) }
+            if let scroller = host.scroller {
+                if seenScrollers.insert(ObjectIdentifier(scroller)).inserted {
+                    newTracks.append(tracks.first { $0.scroller === scroller } ?? Track(scroller: scroller))
+                }
+            } else {
+                newLoose.append(loose.first { $0.host === host } ?? Loose(host: host))
+            }
+        }
+        windows = newWindows
+        tracks = newTracks
+        loose = newLoose
+        return true
+    }
+
+    /// Reads where each scroll view is: true when one changed since the last pass (and notes the reader's motion).
+    @discardableResult
+    private func track(at now: CFTimeInterval) -> Bool {
+        var changed = false
+        for index in tracks.indices {
+            guard let scroller = tracks[index].scroller else {
+                regionsStale = true
+                changed = true
+                continue
+            }
+            let place = Place(offset: scroller.contentOffset, size: scroller.bounds.size, content: scroller.contentSize,
+                              frame: scroller.superview.map { $0.convert(scroller.frame, to: nil) } ?? .null,
+                              inset: scroller.adjustedContentInset)
+            guard let old = tracks[index].place else {
+                tracks[index].place = place
+                changed = true
+                continue
+            }
+            guard old != place else { continue }
+            changed = true
+            // A following reader kept at the bottom as the content grew (or rows above changed and the place was
+            // kept) is not the reader's motion.
+            let kept = old.content.height != place.content.height && abs(old.belowBottom - place.belowBottom) < 1
+            if old.offset != place.offset, !kept { tracks[index].lastMoved = now }
+            tracks[index].place = place
+        }
+        for index in loose.indices {
+            guard let host = loose[index].host else {
+                regionsStale = true
+                changed = true
+                continue
+            }
+            let frame = host.convert(host.bounds, to: nil)
+            if loose[index].frame != frame {
+                loose[index].frame = frame
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// Once per run-loop turn: nothing when no host's place can have changed, else every host placed.
+    private func turn() {
+        #if DEBUG
+        var began = CACurrentMediaTime()
+        var placed = false
+        defer {
+            let seconds = CACurrentMediaTime() - began
+            cost.turns += 1
+            if placed {
+                cost.passes += 1
+                cost.passSeconds += seconds
+                cost.passMax = max(cost.passMax, seconds)
+            } else {
+                cost.idleSeconds += seconds
+                cost.idleMax = max(cost.idleMax, seconds)
+            }
+        }
+        #endif
+        guard hosts.anyObject != nil else { return end() }
+        if regionsStale, !rebuildRegions() { return }
+        // This turn's layout first (Core Animation would do it in its commit, after this): each host where it is.
+        // A window with nothing to lay out returns at once.
+        #if DEBUG
+        let laying = CACurrentMediaTime()
+        #endif
+        for entry in windows { entry.window?.layoutIfNeeded() }
+        #if DEBUG
+        // The turn's layout is Core Animation's commit's work, done earlier: not the observer's own.
+        let laid = CACurrentMediaTime()
+        cost.layoutSeconds += laid - laying
+        began += laid - laying
+        #endif
+        let moved = track(at: CACurrentMediaTime())
+        guard moved || needsPlace || regionsStale else { return }
+        if regionsStale, !rebuildRegions() { return }
+        needsPlace = false
+        #if DEBUG
+        placed = true
+        #endif
+        let all = hosts.allObjects
+        let demands = all.map { ($0, $0.placeDemand()) }
+        #if DEBUG
+        let applying = CACurrentMediaTime()
+        cost.placeSeconds += applying - began
+        cost.placeMax = max(cost.placeMax, applying - began)
+        defer {
+            let seconds = CACurrentMediaTime() - applying
+            cost.applySeconds += seconds
+            cost.applyMax = max(cost.applyMax, seconds)
+        }
+        #endif
+        // Losses first: what a host leaving the screen gives back goes to one coming on in the same pass.
+        for (host, demand) in demands where demand < host.demand { host.demand = demand }
+        for (host, demand) in demands where demand > host.demand { host.demand = demand }
+        #if DEBUG
+        cost.hostsPlaced += all.count
+        #endif
+    }
+
+    #if DEBUG
+    /// The observer's main-thread cost (tests): every turn, the turns that placed every host (`passes`), and the
+    /// ones that stopped at the scroll views (`idle`), in seconds, less the turn's layout (`layoutSeconds`, the
+    /// commit's own work, done before it); the held heights' flushes.
+    struct Cost: Sendable {
+        var layoutSeconds: Double = 0
+        var turns = 0
+        var passes = 0
+        var passSeconds: Double = 0
+        var passMax: Double = 0
+        var idleSeconds: Double = 0
+        var idleMax: Double = 0
+        var hostsPlaced = 0
+        /// Of a pass: finding each host's demand (`place`), and the renderer's work for the demands that changed
+        /// (`apply`: lending, rendering, giving back).
+        var placeSeconds: Double = 0
+        var placeMax: Double = 0
+        var applySeconds: Double = 0
+        var applyMax: Double = 0
+        var flushes = 0
+    }
+    var cost = Cost()
+    var isObserving: Bool { observer != nil }
+    var followed: Int { hosts.allObjects.count }
+    var heldCount: Int { held.allObjects.filter { $0.heldHeight != nil }.count }
+    #endif
 }
 
 /// SwiftUI host. `collapsedHeight` caps the visible height; `isExpanded`
@@ -784,12 +1387,10 @@ public struct WebMarkdownView: View {
             }
         }
         .onAppear { if let cached = WebMarkdownRenderer.shared.cachedHeight(markdown: markdown, style: style, width: width) { onContentHeight?(cached) } }
-        .accessibilityElement()
-        .accessibilityLabel(Text(WebMarkdownRenderer.plainText(markdown)))
     }
 }
 
-/// A `WebMarkdownUIView` that follows its own place on screen: a web view while it shows, none after.
+/// A `WebMarkdownUIView` that follows its own place on screen (`WebMarkdownPlaces`).
 struct WebMarkdownRepresentable: UIViewRepresentable {
     let markdown: String
     let style: WebMarkdownRenderer.Style
@@ -816,6 +1417,7 @@ struct WebMarkdownRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: WebMarkdownUIView, coordinator: ()) {
+        view.followsGeometry = false
         view.clear()
     }
 }
