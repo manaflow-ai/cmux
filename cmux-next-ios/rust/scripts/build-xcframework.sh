@@ -46,6 +46,25 @@ done
 bash "$rust_dir/scripts/restore-ios-patch-lock.sh"
 cargo fetch --locked
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+# No builder path in the library: panic and log locations name the crates
+# registry and this checkout by fixed prefixes, so the same source gives the same
+# bytes on every build host and the app's update does not change with the
+# runner's home or work folder. Encoded flags keep a path with spaces whole.
+repo_root="$(cd "$cmux_mobile_dir/.." && pwd)"
+rustflags=()
+[[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" ]] || IFS=$'\x1f' read -ra rustflags <<<"$CARGO_ENCODED_RUSTFLAGS"
+[[ -n "${CARGO_ENCODED_RUSTFLAGS:-}" || -z "${RUSTFLAGS:-}" ]] || read -ra rustflags <<<"$RUSTFLAGS"
+rustflags+=("--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$repo_root=/cmux")
+CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; printf '%s' "${rustflags[*]}")"
+export CARGO_ENCODED_RUSTFLAGS
+unset RUSTFLAGS
+# The same for the C that crates compile through cc (ring's __FILE__ strings).
+# cc splits CFLAGS on whitespace, so a path with a space (a fleet worker's
+# "Application Support" work folder) is left unmapped rather than breaking clang.
+for map in "$cargo_home=/cargo" "$repo_root=/cmux"; do
+  [[ "$map" =~ [[:space:]] ]] || CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$map"
+done
+export CFLAGS
 nix_src="$(ls -d "$cargo_home"/registry/src/*/nix-0.26.4 2>/dev/null | head -1)"
 [[ -d "$nix_src" ]] || { echo "error: nix-0.26.4 source not found under $cargo_home/registry/src" >&2; exit 1; }
 # The patched copy lives in the target dir at a fixed path, and an identical copy is kept as it is:
@@ -106,8 +125,22 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 ios_patch=(--config "patch.crates-io.nix.path=\"$patched\"")
 
+# Each build gets the SDK of its own target from the selected Xcode. An SDKROOT
+# from the runner's environment wins over rustc's own xcrun lookup, so a Mac whose
+# runner exports the Command Line Tools macOS SDK linked iOS cdylibs (boringtun)
+# against MacOSX27.2.sdk/usr/lib/libiconv.2.tbd and failed: "building for 'iOS',
+# but linking in dylib ... built for 'macOS'" (run 46144645271).
+sdk_for() {
+  case "$1" in
+    *-apple-ios-sim) env -u SDKROOT xcrun --sdk iphonesimulator --show-sdk-path ;;
+    *-apple-ios) env -u SDKROOT xcrun --sdk iphoneos --show-sdk-path ;;
+    *) env -u SDKROOT xcrun --sdk macosx --show-sdk-path ;;
+  esac
+}
 for target in "${targets[@]}"; do
-  cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
+  sdk="$(sdk_for "$target")"
+  [[ -d "$sdk" ]] || { echo "error: xcrun named no SDK for $target under DEVELOPER_DIR=$DEVELOPER_DIR (got '$sdk')" >&2; exit 1; }
+  SDKROOT="$sdk" cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
   exported="$(nm -g "$target_dir/$target/release/$lib" 2>/dev/null | grep -c ' T _uniffi_cmux_mobile_link_ffi_' || true)"
   echo "$target: $exported exported uniffi symbols"
   [[ "$exported" -gt 0 ]] || { echo "error: $lib for $target exports no uniffi symbols" >&2; exit 1; }
@@ -117,10 +150,10 @@ restore_lock
 trap - EXIT HUP INT TERM
 
 # Bindings come from the host library (uniffi library mode).
-cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
+SDKROOT="$(sdk_for host)" cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
 gen="$(mktemp -d)"
 trap 'rm -rf "$gen"' EXIT
-cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
+SDKROOT="$(sdk_for host)" cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
   generate --library "$target_dir/release/libcmux_mobile_link_ffi.dylib" --language swift --out-dir "$gen"
 
 sources="$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI"

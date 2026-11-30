@@ -420,6 +420,7 @@ fn a_whole_pack_runs_in_pieces_and_is_the_one_pass_pack() {
 /// process's peak memory (VmHWM).
 #[test]
 #[ignore]
+#[cfg(unix)]
 fn duress_whole_pack_of_a_real_chat() {
     // A copy of a real chat (`ACPMUX_DURESS_SESSION`), or one grown here to
     // `ACPMUX_DURESS_SYNTH_MB` with `ACPMUX_DURESS_SEGMENT_MB` log segments (CI has no real chat).

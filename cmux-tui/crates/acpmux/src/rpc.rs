@@ -482,6 +482,11 @@ pub mod method {
     /// Client-side only: the reader puts this on the notification stream
     /// when the daemon closes the socket, so stream consumers notice.
     pub const MUX_DISCONNECTED: &str = "_acpmux/disconnected";
+    /// `{sessionId, lastSeq, peer?}`: the chat's journal on its machine now ends at `lastSeq`,
+    /// below records this daemon relayed before (a Cloud machine back from a hard stop lost what
+    /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
+    /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
+    pub const MUX_REWOUND: &str = "_acpmux/rewound";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -1241,6 +1246,10 @@ pub mod method {
     /// One session circuit to a listed machine, opened and closed: `{daemonId}` -> `{ok}` or the
     /// refusal (`reason`). What New Workspace asks first: the far machine asks its person once.
     pub const MUX_MACHINE_ROUTE_PROBE: &str = "_acpmux/machine_route_probe";
+    /// Round trips through the hub carrier's echo service to one of the person's other machines
+    /// (`server/machine_routes.rs`): `{machine, count?}` -> `{machine, daemonId, openMs,
+    /// roundTripsMs, p50Ms, p95Ms, p99Ms, paths}`. Local socket only.
+    pub const MUX_MACHINE_ECHO: &str = "_acpmux/machine_echo";
     /// Signing in enrolls this machine (`server/machine_enroll.rs`): `{accessToken, hub?, userId?,
     /// buildTag?}` -> `{outcome, relay?}`. Local socket only.
     pub const MUX_MACHINE_ENROLL: &str = "_acpmux/machine_enroll";
