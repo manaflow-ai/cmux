@@ -61,4 +61,14 @@ declare module "bun:test" {
   export const test: TestFunction;
 }
 
-declare const Bun: { TOML: { parse(input: string): unknown } };
+/**
+ * The Bun globals the tests use. Every Bun API a test calls is declared here: a test that calls one this leaves out
+ * fails `bun run typecheck` for every web PR (cmux#65993 merged `Bun.spawnSync` without it).
+ */
+declare const Bun: {
+  TOML: { parse(input: string): unknown };
+  spawnSync(
+    cmd: string[],
+    options?: { cwd?: string; env?: Record<string, string | undefined>; stdin?: unknown; stdout?: unknown; stderr?: unknown },
+  ): { exitCode: number | null; success: boolean; stdout: { toString(): string }; stderr: { toString(): string } };
+};

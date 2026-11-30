@@ -286,6 +286,21 @@ class EvaluateTests(unittest.TestCase):
             del os
 
 
+class GuestPinTests(unittest.TestCase):
+    def test_guest_pin_names_the_picked_mac(self):
+        pin = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+
+    def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
+        self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")
+        self.assertEqual(pick_mod.guest_pin_for("evil", '["glaeda-trusted-next-signing","x"]'), "")
+
+    def test_guest_never_carries_the_signer_label(self):
+        pin = pick_mod.guest_pin_for("cmux15", '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda"]')
+        self.assertNotIn(pick_mod.SIGNER_LABEL, pin)
+
+
 class HedgeTests(unittest.TestCase):
     """The hedge compile names the other signer only when it is wholly free; it never takes a Mac from a tail job."""
 

@@ -129,6 +129,7 @@
       "id": "backdrop-art-entries",
       "generator": "scripts/cmux-next/art/generate_backdrop_art.py",
       "outputs": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Entries.swift"
       ],
       "inputs": [

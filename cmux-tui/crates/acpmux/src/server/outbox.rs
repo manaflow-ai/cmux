@@ -609,7 +609,11 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
 async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value, RpcError> {
     let wait = params.get("waitMs").and_then(Value::as_u64).unwrap_or(0).min(MAX_STATUS_WAIT_MS);
     // `firstAttempt`: also end once an attempt failed and the delivery waits for its retry (a
-    // peer that is down): the sender learns nothing more by waiting (`acpmux send`'s quick wait).
+    // peer that is down), while its attempt is a hub probe (`hub_waiting`), or while no attempt
+    // can start because every attempt slot is taken
+    // (attempts held by a slow hub for up to its 30 s deadline): the sender learns nothing more
+    // by waiting (`acpmux send`'s quick wait). Before, a send behind eight held hub posts waited
+    // out all 500 ms of it: `send --no-wait` p99 520 ms in the hubslow duress leg (2026-11-29).
     let first = params.get("firstAttempt").and_then(Value::as_bool) == Some(true);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     loop {
@@ -619,7 +623,9 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
                 .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
         })?;
         let retrying = first
-            && (delivery.state == State::Queued && delivery.attempts > 0 || hub_waiting(&delivery));
+            && (delivery.state == State::Queued
+                && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
+                || hub_waiting(&delivery));
         if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
             return Ok(delivery.status());
         }

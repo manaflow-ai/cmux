@@ -526,6 +526,9 @@ impl Runner for DirectRunner<'_> {
     fn stage(&mut self, name: &str) {
         self.inner.stage(name);
     }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.inner.step_begins(step, at_ms);
+    }
     /// No app answers on this route.
     fn app(&mut self, _: &str, _: Value, _: Duration) -> Option<Result<Value, Value>> {
         None

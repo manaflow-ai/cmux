@@ -99,6 +99,10 @@ on:
       - "docs/ci/health-report.md"
       - "docs/privacy.md"
       - "docs/network-requirements.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/benches/coverage-map.md"
+      - "README.md"
+      - "README.ja.md"
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
@@ -266,6 +270,7 @@ jobs:
             scripts/ci/same_tree_reuse.json
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
           )
           git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next "${ci_helpers[@]}" | awk '$1 == "blob" { print $2 }' |
@@ -401,6 +406,7 @@ jobs:
             scripts/ci/same_tree_reuse.json
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
+            scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
           )
           for helper in "${ci_helpers[@]}"; do
@@ -1202,6 +1208,7 @@ jobs:
               scripts/ci/same_tree_reuse.json
               scripts/ci/ci_pool_tokens.py
               scripts/ci/gh_http.py
+              scripts/ci/deadline_http.py
               scripts/ci/gh_budget_wait.sh
             )
             {
@@ -1666,6 +1673,7 @@ jobs:
             /scripts/cmux-next/
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
             /scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
 

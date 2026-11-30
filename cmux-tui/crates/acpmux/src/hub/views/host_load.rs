@@ -56,7 +56,7 @@ impl Hub {
             turns += turn;
             processes += running;
             if turn + running > 0 {
-                top.push((running, turn, s.id.clone(), s.meta().name));
+                top.push((running, turn, s.id.clone(), s.read_meta(|m| m.name.clone())));
             }
         }
         top.sort_by_key(|t| std::cmp::Reverse((t.0, t.1)));

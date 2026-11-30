@@ -1255,12 +1255,31 @@ fn cmux_acp_starts_without_the_cmux_credentials() {
         .env("CMUX_JOIN", "cmj_secret")
         .env("CMUX_CLOUD_ACCESS_TOKEN", "bearer_secret")
         .env("KEEP_ME", "kept");
-    let command = joined::acp_command(shell, &["host", "ls"]);
+    let command = joined::acp_command(shell, &["host", "ls"], None);
     let seen = joined::run_acp(command, &["host", "ls"], None, Duration::from_secs(60)).unwrap();
     assert_eq!(seen["join"], "unset", "{seen}");
     assert_eq!(seen["token"], "unset", "{seen}");
     assert_eq!(seen["keep"], "kept", "{seen}");
     assert_eq!(seen["argv"], "acp host ls", "{seen}");
+}
+
+/// Chat-move readback 46240282204: `cmux chat move` under a HOME that is not the app's (a CI
+/// step's) derived another acpmux home, and `session place` there failed with `Permission
+/// denied`. The socket a chat verb names (the app's own) reaches `cmux acp`; none keeps this
+/// process's own.
+#[test]
+fn cmux_acp_reaches_the_socket_the_chat_verb_names() {
+    let read = |socket: Option<&std::path::Path>| {
+        let mut shell = cmux_process::Command::new("/bin/sh");
+        shell
+            .args(["-c", r#"printf '{"socket":"%s"}' "${ACPMUX_SOCKET-unset}""#])
+            .env("ACPMUX_SOCKET", "/tmp/own.sock");
+        let command = joined::acp_command(shell, &["session", "place"], socket);
+        joined::run_acp(command, &["session", "place"], None, Duration::from_secs(60)).unwrap()
+    };
+    let app = std::path::Path::new("/tmp/acpmux-501/app.sock");
+    assert_eq!(read(Some(app))["socket"], "/tmp/acpmux-501/app.sock");
+    assert_eq!(read(None)["socket"], "/tmp/own.sock");
 }
 
 /// The SHIP review's follow-up: a `cmux acp` that never answers is ended at the limit and the
@@ -1893,4 +1912,36 @@ fn a_joined_machine_refuses_effort_and_mode() {
     };
     let error = joined::start_words(&start(&["--effort", "low", "go"]), &machine, "n").unwrap_err();
     assert!(error.0.contains("--effort and --mode"), "{}", error.0);
+}
+
+/// What `lane start` passes `cloud start-chat` (product_cloud_lanes.py), by `cmux chat`'s names:
+/// a VM made or reused by name, no focus taken, the account and making room.
+#[test]
+fn a_lane_start_is_one_cmux_chat() {
+    assert_eq!(at("vm:new:lane-x", true).unwrap(), Route::Cloud(Machine::Named("lane-x".into())));
+    assert_eq!(code(at("vm:new: ", true)), "chat_target.unknown_vm");
+    let lane = start(&[
+        "--on",
+        "vm:new:lane-x",
+        "--no-focus",
+        "--make-room",
+        "--account",
+        "team:t1",
+        "-p",
+        "go",
+    ]);
+    assert_eq!(
+        cloud_words(&lane, &Machine::Named("lane-x".into())).unwrap(),
+        words(&[
+            "--prompt",
+            "go",
+            "--name",
+            "lane-x",
+            "--account",
+            "team:t1",
+            "--no-focus",
+            "--make-room"
+        ])
+    );
+    assert!(parse(&words(&["--account", " ", "go"]), None).is_err());
 }

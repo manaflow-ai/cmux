@@ -415,12 +415,30 @@ def add_changed(top: Path, env: dict) -> None:
         run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
 
 
+def lean() -> bool:
+    """Whether plan spawns only the git it needs (cmux#66409's follow-up: a repeat `app try` of an unchanged tree at
+    the app's commit ran 17 git processes in its plan, 11 of them repeats or answers known already, at 0.1-0.3 s a
+    spawn on a loaded lane VM). CMUX_HOT_VERIFY_LEAN_PLAN=0 is the one-call-per-question plan (the before arm)."""
+    return os.environ.get("CMUX_HOT_VERIFY_LEAN_PLAN", "1") != "0"
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
     copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
-    head = git(top, "rev-parse", "HEAD")
-    index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    head_tree = git(top, "rev-parse", "HEAD^{tree}")
+    return snapshot_on_head(top)[0]
+
+
+def snapshot_on_head(top: Path) -> tuple[str, str]:
+    """snapshot's commit and TOP's HEAD, which it read (resolve_source asks whether the two differ)."""
+    if lean():
+        # One rev-parse for the three: it prints each answer on its own line, in the order asked.
+        head, head_tree, index = git(top, "rev-parse", "HEAD", "HEAD^{tree}", "--path-format=absolute",
+                                     "--git-path", "index").splitlines()
+        index = Path(index)
+    else:
+        head = git(top, "rev-parse", "HEAD")
+        index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+        head_tree = git(top, "rev-parse", "HEAD^{tree}")
     with kept_index(index, head) as (copy, fresh):
         env = {"GIT_INDEX_FILE": str(copy)}
         added = copy.with_name("added")
@@ -442,10 +460,10 @@ def snapshot(top: Path) -> str:
         if not fresh or new:
             added.write_text(new)
     if tree == head_tree:
-        return head
+        return head, head
     who = {"GIT_AUTHOR_NAME": "hot-verify", "GIT_AUTHOR_EMAIL": "hot-verify@localhost",
            "GIT_COMMITTER_NAME": "hot-verify", "GIT_COMMITTER_EMAIL": "hot-verify@localhost"}
-    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who)
+    return git(top, "commit-tree", tree, "-p", head, "-m", "hot-verify: the working tree", env=who), head
 
 
 def same_store(a: Path, b: Path) -> bool:
@@ -475,10 +493,11 @@ def resolve_source(repo: Path, spec: str) -> dict:
                 "tree": None, "notes": notes}
     if kind == "dir":
         top = Path(git(Path(value or "."), "rev-parse", "--show-toplevel"))
-        head = snapshot(top)
-        if head != git(top, "rev-parse", "HEAD"):
+        head, top_head = snapshot_on_head(top)
+        if head != (top_head if lean() else git(top, "rev-parse", "HEAD")):
             notes.append(f"the working tree has changes: looked at as commit {head[:12]} on HEAD")
-        if not same_store(top, repo):
+        # The checkout planned is the clone itself (`app try dir:.`): one store, without asking git twice.
+        if not (lean() and top.resolve() == repo.resolve()) and not same_store(top, repo):
             ref = "refs/hot-verify/worktree"
             git(top, "update-ref", ref, head)
             git(repo, "fetch", "-q", "--no-tags", str(top), f"+{ref}:{ref}")
@@ -605,6 +624,17 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
             # head..head was empty and every landed PR planned as "nothing in the app changes" (cmux#44971's
             # Rust, 2026-11-17). Its change is its own first-parent diff.
             base = parent
+    if head == base and lean():
+        # The head is the app's own commit (a repeat `app try` of a clean checkout at the nightly's commit, as
+        # team-dev-build-swap's probe runs it): nothing in the app changes, as hot-apply's _plan says after its two
+        # cat-files and is-ancestor, with no merge base, lag, gap or diff to ask git about.
+        out = {"source": src["marker_source"], "head": head, "marker_sha": head, "base": base, "fork": head,
+               "layers": [], "needs_build": False, "build": {},
+               "notes": src["notes"] + ["the app already contains SHA"]}
+        if src.get("pr"):
+            out["pr"] = src["pr"]
+        out["fleet_app"] = can_build_swift_app(out)
+        return out
     fork = git(repo, "merge-base", base, head, check=False)
     if not SHA.fullmatch(fork):
         raise Usage(f"{head[:12]} shares no history with {base[:12]}")
@@ -906,20 +936,23 @@ class Side:
         data = {**self.state(), **fields}
         (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
 
-    def stop(self) -> list[str]:
+    def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
-        the errors, if any."""
+        the errors, if any. KEEP_DEV_SERVER_OF (a run reusing its copy for the same checkout): the dev server a
+        last run started for that checkout and that still answers stays up, so the next apply points the copy at
+        it again instead of starting a cold one (apply_web)."""
         errors = []
         if not self.exists():
             return errors
         state = self.state()
+        keep_server = kept_dev_server(state, keep_dev_server_of) is not None
         # A dev server still starting behind a run (start_dev_server_behind) would point the copy at it after the
         # `server off` below: its starting script, in its own process group, goes first.
         starter = state.get("dev_server_starter_pid")
-        if isinstance(starter, int) and starting_dev_server(starter):
+        if isinstance(starter, int) and starting_dev_server(starter) and not keep_server:
             with contextlib.suppress(OSError):
                 os.killpg(starter, 15)
-        if state.get("dev_server"):
+        if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
                 subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
@@ -944,9 +977,31 @@ class Side:
         if tree and repo:
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
-            self.remember(dev_server=False, dev_server_starter_pid=None, recorder_pid=None, recorder_name=None,
-                          worktree=None)
+            self.remember(recorder_pid=None, recorder_name=None, worktree=None,
+                          **({} if keep_server else {"dev_server": False, "dev_server_starter_pid": None,
+                                                     "dev_server_tree": None, "dev_server_port": None}))
         return errors
+
+
+def dev_server_answers(port: int) -> bool:
+    """Whether a webviews dev server answers the agent pane on 127.0.0.1:PORT."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/agent-pane/index.html", timeout=2) as answer:
+            return answer.status == 200
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def kept_dev_server(state: dict, tree: Path | None) -> int | None:
+    """The port of the dev server a last run started for checkout TREE (side state `dev_server_tree`, `dev_server_port`)
+    when it still answers, else None. It serves the checkout's files as they are, so a repeat try of the same
+    checkout, edited or not, needs no new server (goal team-dev-build-is-swap, probe run 46229652160: the first
+    run after a Nightly update has no published bundles for its head, its web went in by a dev server, and the
+    repeat try started that server again: apply 9.3 s of 19.3 s)."""
+    port = state.get("dev_server_port")
+    if tree is None or not isinstance(port, int) or state.get("dev_server_tree") != str(tree):
+        return None
+    return port if dev_server_answers(port) else None
 
 
 def starting_dev_server(pid: int) -> bool:
@@ -1959,13 +2014,20 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch)
         side.remember(worktree=str(tree), repo=str(repo))
-    port = free_port()
+    # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
+    # so web-overlay.sh finds it already running and only points the copy at it again.
+    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree)
+    reused = port is not None
+    if port is None:
+        port = free_port()
     side.remember(dev_server=True)
     done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
-    return {"how": "dev server", "port": port}
+    if not settle and src_tree is not None:
+        side.remember(dev_server_tree=str(tree), dev_server_port=port)
+    return {"how": "dev server", "port": port, **({"reused": "the last run's dev server of this checkout"} if reused else {})}
 
 
 def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
@@ -3078,7 +3140,7 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop()
+                side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True

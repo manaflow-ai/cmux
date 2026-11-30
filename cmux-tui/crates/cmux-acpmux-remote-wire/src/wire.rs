@@ -82,11 +82,24 @@ pub struct Failure {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
-    Record { data: String },
-    Permission { data: String },
-    Changed { data: String },
-    Presence { data: String },
-    Closed { reason: String },
+    Record {
+        data: String,
+    },
+    Permission {
+        data: String,
+    },
+    Changed {
+        data: String,
+    },
+    Presence {
+        data: String,
+    },
+    Closed {
+        reason: String,
+    },
+    /// A kind a newer daemon pushes that this wire doesn't know: skipped, never a parse failure.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What the app does, in order.
@@ -279,6 +292,7 @@ impl Wire {
                     fx.push(Effect::ClosePage { code: 1012, reason });
                 }
             }
+            Event::Unknown => {}
         }
         fx
     }

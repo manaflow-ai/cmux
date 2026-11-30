@@ -75,7 +75,7 @@ def publish_tree(served: Served, *, cmux=b"cmux-adhoc", cloud=b"cloud-adhoc", ho
         binaries[f"cmux-tui-holder-{TARGET}"] = sha(holder)
         served.put(f"{OWNER}/cmux-tui-holder-{TARGET}", holder)
     served.put(f"{OWNER}/manifest.json", {"binaries": binaries})
-    return {"cmux": cmux, "cmux-cloud": cloud}
+    return {"cmux": cmux, "cmux-cloud-plugin": cloud}
 
 
 class TeamSignScript(unittest.TestCase):
@@ -116,7 +116,7 @@ class TeamSignScript(unittest.TestCase):
         bodies = publish_tree(self.served, holder=b"holder-adhoc")
         self.assertEqual(self.run_main("fetch", KEY, str(self.out))[0], 0)
         self.assertEqual((self.out / "cmux").read_bytes(), bodies["cmux"])
-        self.assertEqual((self.out / "cmux-cloud").read_bytes(), bodies["cmux-cloud"])
+        self.assertEqual((self.out / "cmux-cloud-plugin").read_bytes(), bodies["cmux-cloud-plugin"])
         self.assertEqual((self.out / "cmux-holder").read_bytes(), b"holder-adhoc")
         record = json.loads((self.out / "unsigned.json").read_text())
         self.assertEqual(record["commit"], OWNER)

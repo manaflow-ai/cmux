@@ -708,6 +708,31 @@ const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 /// scroll up waited on a daemon round trip every few screens (Leo, 2026-11-10: "the infinite
 /// scrolling does kind of work, but it's too slow. It needs to do more. It needs to do a lot").
 const OPEN_PAGE_BYTES = 128 * 1024;
+/// The page a chat's open paints first: about a screenful, newest kept. The open page refolded in full on
+/// every open, 400 records and 73 KiB for a 300-turn chat, and that refold was most of attach_to_latest
+/// on the small chat (2.00x calibration, goal chat-attach-p95); the god chat's 112 KiB of tool output
+/// cost the same on a slower runner. A fixed page makes the open cost the same at any chat size. What
+/// the open page held past it comes back in the older page read once the first one painted
+/// (`backfillOpen`), and the reader's scroll up reads on from there as before. A reconnect's forward
+/// page still asks OPEN_PAGE_BYTES: it must bring every record the pane missed.
+export const FIRST_PAGE_BYTES = 16 * 1024;
+export const FIRST_PAGE_RECORDS = 64;
+/// Whether an open's page may have stopped at the first page's bounds rather than where the old open
+/// page (OPEN_PAGE_BYTES) would: it holds FIRST_PAGE_RECORDS, or a quarter of FIRST_PAGE_BYTES (the
+/// daemon stops before the record that would cross the cap, so a cut page holds most of it unless the
+/// next record is large). A smaller page is the page the old open read too: nothing to backfill, and
+/// the reader's scroll up reads on as before.
+export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
+  if (page.length >= FIRST_PAGE_RECORDS) return true;
+  let bytes = 0;
+  for (const event of page) {
+    bytes += JSON.stringify(event).length;
+    if (bytes >= FIRST_PAGE_BYTES / 4) return true;
+  }
+  return false;
+}
+/// How long after the first page painted its backfill waits for an idle main thread, at most.
+const BACKFILL_IDLE_MS = 600;
 const OLDER_PAGE_BYTES = 1024 * 1024;
 /// An older ask the reader is not scrolling up for (`loadOlder`'s `rising` false: an open filling
 /// the view, a chat at rest within OLDER_AHEAD_VIEWPORTS of its loaded top) reads the page it read
@@ -914,6 +939,19 @@ export function settledAppend(
   return page.filter((event) => event.seq > drawnThrough).sort((a, b) => a.seq - b.seq);
 }
 
+/// A first page that has older records past it, from its first record that opens a turn on: the
+/// partial turn before it is read with the older page (`backfillOpen`), so the first paint draws
+/// whole turns only. A page with no turn start past its first record, or one that holds what
+/// configures the chat (`COMMANDS_KIND`), is kept whole.
+export function firstTurnOnward(page: EventRecord[], hasMore: boolean): EventRecord[] {
+  if (!hasMore || page.length < 2) return page;
+  const sorted = [...page].sort((a, b) => a.seq - b.seq);
+  const at = sorted.findIndex((event) => startsTurn(event));
+  if (at <= 0) return page;
+  if (sorted.slice(0, at).some((event) => event.kind === COMMANDS_KIND)) return page;
+  return sorted.slice(at);
+}
+
 /// The opener of the turn an attach page starts inside, as the reply names it (acpmux reads it
 /// with the page, `server/requests/turn_opener.rs`): `undefined` when the reply does not say (an
 /// older acpmux) or the rows start before the page (a kept tail drawn first), so the pane reads it
@@ -927,6 +965,9 @@ function servedTurnOpener(
   if (!result || !("turnOpener" in result)) return undefined;
   const first = page[0];
   if (!first || rows[0]?.seq !== first.seq) return undefined;
+  // A page that starts on a turn's opener (`firstTurnOnward`) has no turn it starts inside: the
+  // opener named was of the partial turn the trim left to the older page.
+  if (startsTurn(first)) return null;
   const opener = result.turnOpener as EventRecord | null | undefined;
   if (!opener || typeof opener !== "object" || typeof opener.seq !== "number") return null;
   if (opener.seq >= first.seq || !startsTurn(opener)) return null;
@@ -4957,6 +4998,10 @@ export class AcpmuxDirectClient {
     void this.refreshBrowserWorkspaces();
     this.recheckSenders(this.sessions);
     this.learnChatThread();
+    // A started task's chat the open could not see yet: an open drawn from its attach (#55175)
+    // replays the offer's decision before this list names that chat, so its row takes the chat's
+    // status, and a running chat its hidden attach for the latest tool call, from this list.
+    for (const child of new Set(this.offerChildIds())) this.childChanged(child);
     // Something in this page asked for every chat: a list read anew reads its later pages again.
     if (allSessionsWanted()) this.readAllSessions();
     const shown = this.selectedSessionId;
@@ -5110,6 +5155,7 @@ export class AcpmuxDirectClient {
     const unavailable = chatUnavailable({
       ...(this.missingPeer !== undefined ? { peer: this.missingPeer } : {}),
       peers: this.peerStatus,
+      links: this.peerLinks,
       waitedMs: Date.now() - this.missingSince,
       seenListed: this.missingReason === "leftListWhileShown",
       ambiguousName: this.missingAmbiguous,
@@ -5406,7 +5452,7 @@ export class AcpmuxDirectClient {
     this.syncView();
     // A return by hand to the chat on screen: "New since you looked" over rows already in front of
     // the reader does not draw (conversation/unreadState.ts `noteUnreadSide`).
-    if (readerHere()) this.markSeen(sessionId);
+    if (readerHere()) this.markSeen(sessionId, true);
   };
 
   private cameOnline = (): void => {
@@ -5614,7 +5660,7 @@ export class AcpmuxDirectClient {
 
   /// Selecting a chat or returning to it computes the cutover from the persisted cursor and the
   /// rows written after it. A chat with no cursor has never been focused and draws no line.
-  private markSeen(sessionId: string): void {
+  private markSeen(sessionId: string, inPlace = false): void {
     const kept = this.cursor?.sessionId === sessionId ? this.cursor.seq : undefined;
     const sent = this.sentSeen?.sessionId === sessionId ? this.sentSeen.seq : undefined;
     const cursor = typeof kept === "number" && sent !== undefined ? Math.max(kept, sent) : kept;
@@ -5622,8 +5668,15 @@ export class AcpmuxDirectClient {
     const turns = typeof cursor === "number" ? this.rows.turnsAfter(cursor) : 0;
     if (typeof cursor === "number" && turns > 0) {
       const drawn = this.since;
+      // A chat picked or shown again opens at the line (`lands`, App.tsx; #51709); a return by hand
+      // to a chat left on screen never moves the view (`inPlace`).
       if (!(drawn?.sessionId === sessionId && drawn.seq === cursor && drawn.turns === turns))
-        this.since = { sessionId, seq: cursor, turns };
+        this.since = {
+          sessionId,
+          seq: cursor,
+          turns,
+          ...(inPlace ? { inPlace: true as const } : { lands: true as const }),
+        };
     } else if (this.since?.sessionId !== sessionId || typeof cursor === "number" || cursor === null) {
       this.since = undefined;
     }
@@ -6924,7 +6977,9 @@ export class AcpmuxDirectClient {
           visible,
           attending,
           local: guess ? guess.local : this.localOrigin,
-          maxBytes: OPEN_PAGE_BYTES,
+          ...(forward && afterSeq !== undefined && afterSeq > 0
+            ? { maxBytes: OPEN_PAGE_BYTES }
+            : { maxBytes: FIRST_PAGE_BYTES, limit: FIRST_PAGE_RECORDS }),
           afterSeq: forward ? afterSeq : undefined,
         }),
       );
@@ -7310,7 +7365,11 @@ export class AcpmuxDirectClient {
       if (!sent.reads) this.startAttachReads(sessionId);
       return [];
     }
-    const page = records(result?.events);
+    // The open's first page (`FIRST_PAGE_BYTES`) is cut by bytes, so it usually starts inside a
+    // turn: drawn, that turn's tail lays out unfolded under the newest turns, more to draw than the
+    // whole turns the old 128 KiB page started with. The records before its first whole turn are
+    // left to the backfill (`firstTurnOnward`), which reads them with the rest of the older page.
+    const page = forward ? records(result?.events) : firstTurnOnward(records(result?.events), result?.hasMore === true);
     const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
     // A forward page continues the rows held only when the machine read it as one, of the same
     // session, with its log still past them. A session recreated meanwhile (another `createdAt` than
@@ -7610,7 +7669,31 @@ export class AcpmuxDirectClient {
       if (!current()) return [];
     }
     this.emit("attached");
+    // A reconnect's laid forward page adds to rows already held: no first page to backfill under.
+    if (!forward?.laid && firstPageCut(page)) this.backfillOpen(sessionId, generation);
     return page;
+  }
+
+  /// Reads the older page under an open's first page (FIRST_PAGE_BYTES) once it painted, on an idle main
+  /// thread, so the history the open page used to hold is held again a moment later, read in the
+  /// background instead of before the first frame. One read, the at-rest page (OLDER_REST_PAGE_BYTES,
+  /// more than the old open page); `loadOlder` keeps the reader's place as it does for a scroll up.
+  private backfillOpen(sessionId: string, generation: number): void {
+    if (!this.seqHistoryLeft()) return;
+    const run = () => {
+      if (this.closed || this.selectedSessionId !== sessionId || generation !== this.selectionGeneration) return;
+      if (!this.seqHistoryLeft()) return;
+      this.loadOlder(undefined, false, false).catch(ignore);
+    };
+    const idle = (globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number })
+      .requestIdleCallback;
+    // After the frame the first page paints in (the pane renders the attach's snapshot in a task of its own,
+    // so the first frame can come before its rows: a second frame is after them), then when the main thread
+    // is idle. With one frame, the god chat's backfill page folded before its newest row painted (A/B
+    // 46151212950: god attach_to_latest p95 109.5 -> 120.2 ms).
+    const later = () => (idle ? idle(run, { timeout: BACKFILL_IDLE_MS }) : setTimeout(run, 0));
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(later));
+    else setTimeout(later, 0);
   }
 
   /// A chat opened with nothing of it drawn yet (no kept tail, no Mac's copy) takes its listed row as
@@ -8252,6 +8335,12 @@ export class AcpmuxDirectClient {
     const outputs = [...this.streamedOutputs].filter(([key]) => keys.has(key));
     // The opener's own rows stay: a page that starts inside its turn draws them first.
     const openerSeq = opener?.seq;
+    // The prompts that leave stay on the rail as indexed ones (`shownEarlierPrompts`), as a window's top keeps
+    // them (`shedWindowTop`): count-only, each tick lost its label and its key (`pending:N`), and the turn-end
+    // commit remounted every one of them (56-104 rail entries at 6,000 rows, composer-typing bench --probe).
+    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
+      if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
+    this.shedPromptsVersion += 1;
     this.dropHeldRun(
       0,
       cut,
@@ -8630,6 +8719,7 @@ export class AcpmuxDirectClient {
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
+        ...(sentByPerson(row) ? {} : { others: true as const }),
       });
     }
     return prompts;
@@ -17551,28 +17641,27 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return NO_EARLIER_PROMPTS;
     const index = this.promptIndex;
-    if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration) {
-      void this.readPromptIndex(sessionId, this.firstSeq);
-      return NO_EARLIER_PROMPTS;
-    }
+    const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     // A read that failed (a reconnect cut it, a peer's read deadline) is asked again by the next
     // snapshot past its back-off, PROMPT_INDEX_TRIES reads in all; the rail's hover asks past that.
-    if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt) {
+    if (!current) void this.readPromptIndex(sessionId, this.firstSeq);
+    else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
       void this.readPromptIndex(sessionId, this.firstSeq, index.tries);
-      return NO_EARLIER_PROMPTS;
-    }
-    if (!index.heads) return NO_EARLIER_PROMPTS;
+    // Until the index names them, the prompts a shed let go of (`shedOlderHeld`, `shedWindowTop`) are the
+    // earlier ones the pane knows; the rest stay count-only (`promptCountAwaited`).
+    const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
+    if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.size === 0) return NO_EARLIER_PROMPTS;
     // The turn opener drawn above the held page is held: only prompts before it are earlier.
     const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
-    if (kept && kept.heads === index.heads && kept.before === before && kept.shed === this.shedPromptsVersion)
+    if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
     // Prompts a window let go of from its top (`shedWindowTop`) that the index, read at the open, does not name.
     const list =
       this.shedPrompts.size > 0
-        ? PromptHeads.merged(index.heads, this.shedPrompts.values(), -Infinity, before)
-        : PromptHeads.before(index.heads, before);
-    this.earlierShown = { heads: index.heads, before, list, shed: this.shedPromptsVersion };
+        ? PromptHeads.merged(heads, this.shedPrompts.values(), -Infinity, before)
+        : PromptHeads.before(heads, before);
+    this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
 

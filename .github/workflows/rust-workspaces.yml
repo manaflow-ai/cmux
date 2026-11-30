@@ -933,9 +933,20 @@ jobs:
           key: ${{ matrix.root }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', format('{0}/Cargo.lock', matrix.root), format('{0}/rust-toolchain.toml', matrix.root), '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
 
+      # cargo test runs a workspace's test binaries one at a time; nextest runs them side by side
+      # (rust-workspaces.py test_commands). A failed install warns and the tests run through cargo test.
+      - name: Install the pinned cargo-nextest
+        run: |
+          if dir="$(bash scripts/ci/install-nextest.sh)"; then
+            echo "$dir" >> "$GITHUB_PATH"
+          else
+            echo "::warning::the pinned cargo-nextest did not install; the tests run through cargo test"
+          fi
+
       - name: cargo clippy --all-targets and cargo test
         env:
           ROOT: ${{ matrix.root }}
+          RUST_WORKSPACES_PARALLEL_TESTS: ${{ vars.CI_RUST_WORKSPACES_PARALLEL_TESTS }}
         run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT"
 
   # One stable check name for the whole matrix (a skipped matrix is green). A plan or matrix that judged nothing

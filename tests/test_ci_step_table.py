@@ -44,6 +44,23 @@ import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 
+class WebTestsLandGateTest(unittest.TestCase):
+    """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
+    web/ runs them (land_gate); one that touches none of their inputs does not."""
+
+    def test_web_change_routes_all_four_shards_at_land(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["web/app/page.tsx"], ["linux"])
+        for n in "1234":
+            self.assertTrue(t.steps[f"web-tests-{n}"].land_gate, n)
+            self.assertIn(f"web-tests-{n}", routed)
+
+    def test_unrelated_change_routes_none(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["cmux-tui/crates/x/src/lib.rs"], ["linux"])
+        self.assertFalse([n for n in routed if n.startswith("web-tests-")])
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
@@ -231,7 +248,8 @@ class SwiftTestCompileGateTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn("swift-test-compile", ci_steps.nightly_gate_steps(t, [path], ["linux"]))
 
-    def run_step(self, verdicts: dict[str, str], plan: str = "Packages/macOS/CmuxNext CmuxNextAppTests\n"):
+    def run_step(self, verdicts: dict[str, str], plan: str = "Packages/macOS/CmuxNext CmuxNextAppTests\n",
+                 event: dict | None = None, seconds: int = 0):
         """Run the step's script in a two-commit repository whose plan and fleet reader are fakes; VERDICTS maps
         'head' and 'base' to the reader's word."""
         with tempfile.TemporaryDirectory() as d:
@@ -239,6 +257,9 @@ class SwiftTestCompileGateTest(unittest.TestCase):
             env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                    "GIT_COMMITTER_EMAIL": "t@t", "CI_TOOLS": str(root / "tools"), "GITHUB_EVENT_PATH": ""}
             (root / "tools").mkdir()
+            if event is not None:
+                (root / "tools" / "event.json").write_text(json.dumps(event))
+                env["GITHUB_EVENT_PATH"] = str(root / "tools" / "event.json")
             git = lambda *a: subprocess.run(["git", *a], cwd=root, env=env, check=True, capture_output=True)  # noqa: E731
             git("init", "-q")
             (root / "scripts" / "ci").mkdir(parents=True)
@@ -250,15 +271,23 @@ class SwiftTestCompileGateTest(unittest.TestCase):
             (root / "a.swift").write_text("x\n")
             git("add", "-A")
             git("commit", "-qm", "head")
-            words[git("rev-parse", "HEAD").stdout.decode().strip()] = verdicts.get("head", "none")
+            head = git("rev-parse", "HEAD").stdout.decode().strip()
+            words[head] = verdicts.get("head", "none")
+            if event is not None:
+                words[event["pull_request"]["head"]["sha"]] = verdicts.get("head", "none")
             (root / "scripts/ci/fleet_compile_result.py").write_text(textwrap.dedent(f"""
                 import sys
                 a = sys.argv
                 assert a[a.index("--phase") + 1] == "test-compile" and a[a.index("--packages") + 1] == "CmuxNext"
+                open({str(root / "tools" / "reads")!r}, "a").write(" ".join(a[1:]) + "\\n")
                 print({words!r}[a[a.index("--sha") + 1]])
             """))
             run = ci_steps.load().steps["swift-test-compile"].run
-            return subprocess.run(["bash", "-c", run], cwd=root, env=env, capture_output=True, text=True)
+            got = subprocess.run(["bash", "-c", f"SECONDS={seconds}\n{run}"], cwd=root, env=env, capture_output=True,
+                                 text=True)
+            reads = root / "tools" / "reads"
+            got.reads = reads.read_text().splitlines() if reads.exists() else []
+            return got
 
     def test_red_only_for_a_test_compile_red_the_base_does_not_have(self) -> None:
         cases = [({"head": "pass"}, 0), ({"head": "fail", "base": "pass"}, 1), ({"head": "fail", "base": "fail"}, 0),
@@ -268,6 +297,27 @@ class SwiftTestCompileGateTest(unittest.TestCase):
                 got = self.run_step(verdicts)
                 self.assertEqual(got.returncode, rc, got.stdout + got.stderr)
         self.assertEqual(self.run_step({"head": "fail", "base": "pass"}, plan="").returncode, 0)
+
+    PR_EVENT = {"pull_request": {"number": 7, "head": {"sha": "f" * 40, "repo": {"full_name": "o/r"}}},
+                "repository": {"full_name": "o/r"}}
+
+    def test_a_pull_request_with_no_merge_commit_reads_no_base(self) -> None:
+        # #48385's job 141189370856: no merge commit, so HEAD^1 was the head's own parent; its read held the job
+        # until the step's 1800 s made it red, 31 min in.
+        got = self.run_step({"head": "fail", "base": "pass"}, event=self.PR_EVENT)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("no base verdict is read", got.stdout)
+        self.assertEqual(len(got.reads), 1, got.reads)
+
+    def test_the_base_read_gets_only_the_time_the_step_has_left(self) -> None:
+        got = self.run_step({"head": "fail", "base": "pass"}, seconds=1000)
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        base_read = got.reads[-1].split()
+        self.assertEqual(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1], "740")
+        late = self.run_step({"head": "fail", "base": "pass"}, seconds=1700)
+        self.assertEqual(late.returncode, 0, late.stdout + late.stderr)
+        self.assertIn("too little to read the base", late.stdout)
+        self.assertEqual(len(late.reads), 1, late.reads)
 
 
 class NightlyGateTest(unittest.TestCase):
@@ -341,8 +391,9 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["web-typecheck"]))
+        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
+        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -392,6 +443,25 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertEqual(sorted(n for n in ci_steps.route(t, paths, pr_scope=True).get("linux", [])
                                         if n in names), want)
 
+    def test_a_workflow_change_runs_the_checks_job_structure_tests_on_the_pull_request(self) -> None:
+        # Retro r9360bd7c: #61222 changed runner labels in .github/runners.json and 25 workflows, merged green with the
+        # cmux-next.yml checks job skipped, and "Checks job structure" went red on the base tier (run 46069210764).
+        t = ci_steps.load()
+        for paths in ([".github/runners.json", ".github/workflows/cmux-next.yml"],
+                      [".github/workflows/nightly.yml"],
+                      ["tests/test_cmux_next_checks_workflow.py"],
+                      ["scripts/ci/cmux-next-slow-checks.txt"]):
+            with self.subTest(paths=paths):
+                self.assertIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True)["linux"])
+                self.assertIn("next-checks-structure", ci_steps.nightly_gate_steps(t, paths))
+        for paths in (["docs/x.md"], ["Packages/macOS/CmuxNext/Sources/A.swift"], ["webviews/src/a.tsx"]):
+            with self.subTest(paths=paths):
+                self.assertNotIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True).get("linux", []))
+        run = t.steps["next-checks-structure"].run
+        self.assertIn("new_red_only.sh", run)
+        self.assertIn("checks-structure", run)
+        self.assertIn("cmux-next-slow-checks.txt", run)
+
     def test_the_table_maps_the_nightly_causes(self) -> None:
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
@@ -431,7 +501,7 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual(jobs, ["linux"])
         # page.tsx routes web-typecheck, a `land_gate` step; a plain web step (web-lint, web tests) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
-        self.assertEqual(only, ["web-typecheck", "rust-notices", "phone-speed-icount"])
+        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "rust-notices", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
@@ -531,10 +601,12 @@ class NightlyGateTest(unittest.TestCase):
                 # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "persisted-formats", "next-state-roots",
-                                 "next-spawn-owner-ratchet", "next-crash-safety", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "phone-speed-icount"]
+                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -1273,6 +1345,19 @@ class JobBlockKeyTest(unittest.TestCase):
         self.assertNotEqual(h(self.WF.replace('A: "1"', 'A: "2"'), "linux"), base, "its env moves it")
         self.assertNotEqual(h(self.WF.replace("--job linux", "--job linux -v"), "linux"), base, "its run moves it")
         self.assertNotEqual(h(self.WF.replace("runs-on: big", "runs-on: small"), "linux"), base)
+        # The workflow's top-level env reaches every job's steps: it moves the hash (a pull request keys by the
+        # block since the top-level CI_STEP_KEY_JOB_BLOCK, so an edit there must still miss), its comments do not.
+        with_env = self.WF.replace("jobs:\n", 'env:\n  # why\n  G: "1"\njobs:\n')
+        self.assertNotEqual(h(with_env, "linux"), base)
+        self.assertNotEqual(h(with_env.replace('G: "1"', 'G: "2"'), "linux"), h(with_env, "linux"))
+        self.assertEqual(h(with_env.replace("# why", "# why not"), "linux"), h(with_env, "linux"))
+
+    def test_pr_pipeline_keys_by_job_block_like_the_batches(self) -> None:
+        """A pull request's steps key by their job block, as the post-merge batches do: keyed by the whole file, any
+        job's edit (about one an hour) re-ran every step a pull request's next head had already passed."""
+        wf = (ci_steps.ROOT / ci_steps.WORKFLOW_PATH).read_text()
+        top = wf.split("\njobs:\n", 1)[0]
+        self.assertIn("CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}", top)
 
     def test_the_variable_gates_it_and_off_keeps_todays_key(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -3143,6 +3228,17 @@ class IosMacosLegTest(unittest.TestCase):
         import ios_macos_leg
 
         self.assertEqual(ios_macos_leg.state({k: v for k, v in self.ENV.items() if k != "GH_TOKEN"}), "unknown")
+
+    def test_a_refusal_names_why(self) -> None:
+        # A bare "HTTP 403" told a spent token bucket, a secondary limit and an allow-list refusal apart by nothing.
+        import deadline_http
+        import ios_macos_leg
+
+        headers = deadline_http.Headers({"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"})
+        got = ios_macos_leg.refusal(b'{"message": "API rate limit exceeded for installation ID 9"}', headers)
+        self.assertEqual(got, "message='API rate limit exceeded for installation ID 9'; X-RateLimit-Remaining=0; "
+                              "X-RateLimit-Resource=core")
+        self.assertEqual(ios_macos_leg.refusal(b"<html>", deadline_http.Headers()), "message='<html>'")
 
     def test_it_turns_the_pages_until_it_finds_the_leg(self) -> None:
         import ios_macos_leg

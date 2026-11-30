@@ -746,7 +746,7 @@ impl Hub {
         // learned its conversation (no agent session id), so every prompt to it would answer
         // "no agent session". It ends, and the chat's next prompt starts its agent as the cut
         // start would have (a fork from its chat's conversation: `fork_start.rs`; cmux#50096).
-        if session.meta().agent_session_id.is_none() {
+        if session.read_meta(|m| m.agent_session_id.clone()).is_none() {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
                 dir.clone(),
@@ -764,7 +764,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        if session.meta().remote_origin
+        if session.read_meta(|m| m.remote_origin)
             && !self
                 .read_whole_log(session, move |hub, s| hub.remote_host_env_current(s, &of))
                 .await?
@@ -807,7 +807,7 @@ impl Hub {
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
         let attached = ChildAgent::attach_hosted(
-            &session.meta().harness,
+            &session.read_meta(|m| m.harness.clone()),
             record,
             resume_after,
             Vec::new(),

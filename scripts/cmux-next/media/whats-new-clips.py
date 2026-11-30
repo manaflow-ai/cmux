@@ -673,6 +673,29 @@ def pr_media_files(get=None) -> set[str] | None:
             if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)}
 
 
+def pr_media_git_files(remote: str = f"https://github.com/{REPO}.git") -> set[str] | None:
+    """Every whats-new/ path on pr-media, read with git (a tree-only fetch of REMOTE's pr-media into a scratch
+    bare repository, then ls-tree), or None when that fails. Git over HTTPS does not spend the REST quota that
+    `gh api` does: the runners' installation token ran out on 2026-11-29 (cmux run 46235816397, "API rate
+    limit exceeded for installation"), pr_media_files read no tree, and the plan fell back to a raw HEAD per
+    clip, which rate-limits too. So the plan reads this first and pr_media_files only when it fails. The
+    scratch repository leaves the checkout's objects, refs and shallow file alone."""
+    ref = "refs/cmux-whats-new/pr-media"
+    try:
+        with tempfile.TemporaryDirectory(prefix="whats-new-pr-media-") as scratch:
+            run(["git", "init", "-q", "--bare", scratch], text=True)
+            run(["git", "-C", scratch, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", remote,
+                 f"+refs/heads/{BRANCH}:{ref}"], text=True, timeout=120)
+            out = run(["git", "-C", scratch, "ls-tree", "-r", "--name-only", ref, "--", "whats-new/"],
+                      text=True).stdout
+    except Exception as error:  # ClipError (git failed), a timeout, no git: the REST tree read is next
+        print(f"::warning title=What's New clip::no pr-media tree read with git ({type(error).__name__}); "
+              "asking the REST API", file=sys.stderr)
+        return None
+    files = {line for line in out.splitlines() if line.startswith("whats-new/")}
+    return files or None
+
+
 def listed(files: set[str] | None, fallback):
     """An `exists` or `marker` reader for plan: a URL under URL_PREFIX that FILES does not list is not there
     (False, or None for a marker), one it lists (or any URL, when FILES is None) is asked through FALLBACK."""
@@ -1284,7 +1307,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(record_iphone(a.id, simctl, a.udid, a.bundle_id, a.app, a.out)))
             return 0
         if a.command == "plan":
-            files = pr_media_files()
+            files = pr_media_git_files()
+            if files is None:
+                files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
                         marker=listed(files, failure_marker), tips=nightly_tips)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")

@@ -2240,6 +2240,14 @@ export const isAgentPrompt = (row: AcpmuxRow) =>
       !row.incoming.message.fromPerson &&
       row.incoming.message.notice?.severity !== "fire"));
 
+/// A turn's prompt that is acpmux's own or a tooling-labeled one (incomingMessage.ts `tooling`: the
+/// surge digest, the turn cap, an inbox digest): a call, so a fold over it alone closes as a call's
+/// does and the turn joins the bare "Worked for" around it. Leo, 2026-11-29: "this becomes literally
+/// empty worked for 0s because of the "held during a message surge" … if it's our own tooling we need
+/// to make it count as/look liek a tool call … so then instead of worked for 0s with this it just
+/// goes into the lower 17".
+const isToolingPrompt = (row: AcpmuxRow) => row.incoming?.kind === "message" && row.incoming.message.tooling === true;
+
 /// A row that starts a turn and folds into that turn's "Worked for" as its first entry: another
 /// agent's message (``isAgentPrompt``), or a row the harness wrote (backgroundRuns.ts
 /// `harnessWork`: a task notification, marked or legacy, a peer's message, an inbox relay, a
@@ -2607,7 +2615,8 @@ function shapeTurn(
       expanded.has(id) ||
       // A fold over another agent's message alone stays open (`promptOnly`); one over a row the
       // harness wrote closes as a call's would.
-      ((isStopped(summary) || (promptOnly && isAgentPrompt(user))) && !expanded.has(closedTurnFoldKey(id))) ||
+      ((isStopped(summary) || (promptOnly && isAgentPrompt(user) && !isToolingPrompt(user))) &&
+        !expanded.has(closedTurnFoldKey(id))) ||
       (inOrder &&
         [...before, ...after].some(
           (row) =>
@@ -3735,6 +3744,17 @@ function shapedLiveTurn(user: AcpmuxRow, turn: AcpmuxRow[], args: LiveTurnArgs):
   return shaped;
 }
 
+/// A chat shaped ahead whose last turn runs (pane/useTurnActions.ts `shapeAhead`): its live turn shaped once
+/// in that idle slot, kept nowhere, so the first live pass of the switch to it runs warm code (settled-page
+/// bench, chat_switch stream: ~0.8 ms cold on the switch).
+export function warmLiveTurn(rows: readonly AcpmuxRow[]): void {
+  // ends: `at` falls by one each pass and stops at the last prompt or below 0
+  let at = rows.length - 1;
+  while (at >= 0 && rows[at]!.kind !== "user") at -= 1;
+  if (at < 0) return;
+  liveTurn(rows[at]!, rows.slice(at + 1), 0);
+}
+
 export const liveTurnShapes = {
   /// The running turn as the newest pass shaped it, or undefined before one.
   last: (): LiveTurnShape | undefined => liveShape,
@@ -3803,15 +3823,26 @@ export function withoutReadWork(rows: AcpmuxRow[]): AcpmuxRow[] {
       out.push(row);
     } else if (row.kind === "activity") {
       const items = row.items ?? [];
-      const shown = items.filter(
-        (item, at) => at >= read || (item.tool !== undefined && (isRunning(item.tool) || awaitsPermission(item.tool))),
-      );
+      const shown = items.filter((_, at) => !heldAsRead(row, at));
       if (shown.length === items.length) out.push(row);
       // Its own version: the memoized row and its measured height follow what it draws.
       else if (shown.length) out.push({ ...row, items: shown, version: row.version * 2 + 1 });
     } else if (!isReply(row)) out.push(row);
   }
   return out;
+}
+
+/// Whether `withoutReadWork` leaves item `at` of the running turn's activity `row` out: the open read
+/// found it there (`readAtOpen`), so the turn's fold holds it and the transcript draws nothing of it
+/// while the turn runs, however it grows (a thought still streaming when the chat was opened). A call
+/// still running or waiting for its permission stays, as the fold keeps it. liveThought.ts
+/// `thoughtOnly` reads the same rule, so such a thought's chunks never draw the pane for a "Working
+/// for" they cannot give work to open.
+export function heldAsRead(row: AcpmuxRow, at: number): boolean {
+  const read = row.readAtOpen;
+  if (read === undefined || at >= read) return false;
+  const tool = row.items?.[at]?.tool;
+  return !(tool !== undefined && (isRunning(tool) || awaitsPermission(tool)));
 }
 
 function shapeLiveTurn(
@@ -5457,7 +5488,10 @@ function turnFoldOpensOpen(rows: readonly AcpmuxRow[], id: string): boolean {
   );
   if (summary === undefined) return false;
   return (
-    isStopped(summary) || (isAgentPrompt(rows[start]!) && repliesOnly(turn.filter((row) => row.kind !== "turnSummary")))
+    isStopped(summary) ||
+    (isAgentPrompt(rows[start]!) &&
+      !isToolingPrompt(rows[start]!) &&
+      repliesOnly(turn.filter((row) => row.kind !== "turnSummary")))
   );
 }
 

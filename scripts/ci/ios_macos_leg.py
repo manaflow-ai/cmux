@@ -54,6 +54,21 @@ def verdict(job: dict | None) -> str:
     return "success" if conclusion == "success" else "unknown"
 
 
+REFUSAL_HEADERS = ("X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Used", "X-RateLimit-Reset",
+                   "X-RateLimit-Resource", "Retry-After", "X-GitHub-SSO", "X-GitHub-Request-Id")
+
+
+def refusal(body: bytes, headers) -> str:
+    """Why GitHub refused: its message and the headers that tell a spent rate-limit bucket, a secondary limit, an SSO
+    or IP allow-list refusal apart (a 403 alone says none of that)."""
+    try:
+        message = str(json.loads(body).get("message") or "")
+    except (ValueError, AttributeError):
+        message = body[:200].decode("utf-8", "replace")
+    seen = [f"{name}={headers.get(name)}" for name in REFUSAL_HEADERS if headers and headers.get(name) is not None]
+    return "; ".join([f"message={message!r}", *seen])
+
+
 def read_jobs(env: dict, read) -> list[dict]:
     run, attempt, repo = env.get("GITHUB_RUN_ID"), env.get("GITHUB_RUN_ATTEMPT") or "1", env.get("GITHUB_REPOSITORY")
     if not run or not repo:
@@ -82,9 +97,9 @@ def state(env: dict, read=None) -> str:
                 "Authorization": f"Bearer {token}",
                 "X-GitHub-Api-Version": "2022-11-28",
             })
-            status, body, _ = deadline_http.request(req, deadline=deadline)
+            status, body, headers = deadline_http.request(req, deadline=deadline)
             if status != 200:
-                raise RuntimeError(f"GET {path}: HTTP {status}")
+                raise RuntimeError(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
             return json.loads(body)
     try:
         return verdict(leg_job(read_jobs(env, read)))

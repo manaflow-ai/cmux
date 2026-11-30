@@ -331,7 +331,8 @@ impl Hub {
                 let _ = tokio::time::timeout(CANCEL_SEND, async {
                     let child = session.child.lock().await.clone();
                     if ours(&session)
-                        && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
+                        && let (Some(child), Some(sid)) =
+                            (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
                         let _ =
                             child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;

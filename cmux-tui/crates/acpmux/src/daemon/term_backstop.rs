@@ -127,6 +127,11 @@ pub(super) fn attach(hub: &Arc<crate::hub::Hub>) {
     *HUB.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(hub));
 }
 
+/// The hub the hard exit ends the children of, for the stall exit (`runtime_stall.rs`).
+pub(super) fn attached_hub() -> Weak<crate::hub::Hub> {
+    HUB.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
+
 /// Debug builds only: with `ACPMUX_TEST_STOP_UNREAD` set, the stop loop that just read a
 /// SIGTERM parks for good, as a stop whose runtime never runs its reader does
 /// (`tests/term_backstop.rs`). Release builds have no seam.

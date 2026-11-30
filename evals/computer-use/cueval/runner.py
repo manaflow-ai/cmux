@@ -22,7 +22,7 @@ from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
 from .mcp import McpClient
-from .tasks import ROOT, TaskEnv, Transcript, load_tasks, task_set_digest
+from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
 PROMPT_PATH = os.path.join(ROOT, "prompts", "system.md")
 
@@ -366,6 +366,10 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
             order = list(arm_ids)
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
+        # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
+        with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
+            json.dump(prewarm(tasks, os.path.join(out_dir, "work")), f)
     for trial, task, arm_id in schedule:
         arm = arms[arm_id]
         env = TaskEnv(task, os.path.join(out_dir, "work"), trial, seed, fake=fake)

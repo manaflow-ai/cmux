@@ -31,7 +31,7 @@ pub(super) async fn agent_blocks(
     if web() {
         return acp_prompt_blocks(session, blocks);
     }
-    let family = session.meta().family;
+    let family = session.read_meta(|m| m.family.clone());
     let copied = crate::model_copies::add(&session.id, family.as_deref(), blocks).await;
     // Tests only: a Stop or a remote device comes while the copies are made.
     #[cfg(test)]
@@ -100,7 +100,7 @@ pub(super) fn acp_prompt_blocks(
     session: &Session,
     blocks: &[Value],
 ) -> Result<Vec<Value>, RpcError> {
-    let is_claude = session.meta().family.as_deref() == Some("claude");
+    let is_claude = session.read_meta(|m| m.family.clone()).as_deref() == Some("claude");
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         if block.get("type").and_then(Value::as_str) != Some("document") || is_claude {
@@ -115,7 +115,7 @@ pub(super) fn acp_prompt_blocks(
             )
             .collect();
         let safe_name = if safe_name.is_empty() { "document.pdf" } else { &safe_name };
-        let root = pdf_attachments_root(&session.meta().cwd);
+        let root = pdf_attachments_root(&session.read_meta(|m| m.cwd.clone()));
         // The chat's own folder, so deleting the chat deletes its PDFs (`remove_pdf_attachments`).
         let dir = pdf_attachments_dir(&root, &session.id).ok_or_else(|| {
             RpcError::internal("cannot create PDF attachment directory: bad session id")
@@ -1689,7 +1689,7 @@ impl Hub {
                 target = None;
             }
             if let Some(to) = target {
-                let from = session.meta().harness;
+                let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
                 if let Some(old) = session.child.lock().await.as_ref() {
@@ -1792,7 +1792,7 @@ impl Hub {
                         }
                         // Its start read the chat ready: the turn runs on.
                         self.set_status(session, NotWaiting::Running);
-                        if let Some(sid2) = session.meta().agent_session_id {
+                        if let Some(sid2) = session.read_meta(|m| m.agent_session_id.clone()) {
                             // A Stop since this turn began: not written. That is one while its
                             // copies were made (as the first), and one while the chat had no
                             // agent between the two, which found none to cancel (`cancel.rs`).
@@ -1881,7 +1881,7 @@ impl Hub {
         if let Some((to, why)) = unstartable
             && let Err(e) = &result
         {
-            let from = session.meta().harness;
+            let from = session.read_meta(|m| m.harness.clone());
             self.append(
                 session,
                 "mux",

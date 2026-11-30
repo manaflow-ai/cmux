@@ -110,6 +110,7 @@ import {
   AGENT_TOOLS_PROFILE,
   agentToolsDaemonEnv,
   agentToolsFiles,
+  agentToolsCmuxCheckCommand,
   agentToolsLinkCommand,
   browserChromiumPath,
   imageToolsSmokeCommand,
@@ -1094,7 +1095,7 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
   const files = agentToolsFiles(lock);
   for (const phase of browserRoleBakePhases(lock)) await L.step(vm, phase.name, phase.command);
   for (const file of files) await writeGuestFile(vm, file.path, file.text, file.mode);
-  ctx.result.agentTools = (await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`)).trim().split("\n").at(-2);
+  await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`);
   await L.step(vm, "image-tools-smoke", imageToolsSmokeCommand());
   await L.step(vm, "agent-tools-desktop", rdSetupCommand());
 }
@@ -1268,7 +1269,20 @@ export function acpmuxHarnessChecksDoneCommand(limitSeconds = 180): string {
  * scan (10 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and a 10 s scan, 110 s), the final scans and slack.
  */
 export function acpmuxProbesQuietStepMs(limitSeconds = 120): number {
-  return (limitSeconds + 300) * 1000;
+  return (limitSeconds + 300 + 30 + ACPMUX_KEPT_PROBES_SETTLE_S) * 1000;
+}
+
+/**
+ * A daemon start defers the probes of the model lists it kept on disk until the lists are first read or 60 s pass
+ * (acpmux hub/model_probe.rs wait_kept_list_probe). A layer bake restarts acpmux over the lists of the layer below, so
+ * without a read those probes start after this wait has seen nothing and write /tmp after clean. One read
+ * (`acpmux daemon models`, bounded) starts them now; the settle lets them spawn before the wait looks.
+ */
+export const ACPMUX_KEPT_PROBES_SETTLE_S = 3;
+
+function acpmuxKeptProbesStartCommand(): string {
+  const user = 'XDG_RUNTIME_DIR="/run/user/$(id -u "$CMUX_TUI_USER")" setpriv --reuid="$CMUX_TUI_USER" --regid="$CMUX_TUI_USER" --init-groups env HOME="$CMUX_TUI_HOME" USER="$CMUX_TUI_USER" LOGNAME="$CMUX_TUI_USER"';
+  return `{ ${user} timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models >/dev/null 2>&1 || echo "acpmux daemon models did not answer; kept lists' probes start on their own bound" >&2; sleep ${ACPMUX_KEPT_PROBES_SETTLE_S}; }`;
 }
 
 export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string): string {
@@ -1280,7 +1294,9 @@ export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string
     "done",
   ].join("\n");
   return [
-    ...(unattended === undefined ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi'] : []),
+    ...(unattended === undefined
+      ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi', acpmuxKeptProbesStartCommand()]
+      : []),
     `dir=${dir}`,
     `probes() {\n${probes}\n}`,
     `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && [ -n "$(probes)" ]; do sleep 1; i=$(($(date +%s) - t0)); done`,
@@ -1442,7 +1458,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
   const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
-  return [...head, ...(options.agentTools ? ["installAgentTools"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
 
 /** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
@@ -1466,6 +1482,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),
+    checkAgentToolsCmux: () => checkAgentToolsCmux(ctx),
     installGraduated: () => installGraduated(ctx),
     prefillDepCaches: () => prefillDepCaches(ctx),
     installDevTree: () => installDevTree(ctx),
@@ -1485,6 +1502,11 @@ async function baseSteps(ctx: Ctx): Promise<void> {
  * The agents layer reruns what reads agent pins (roles manifest, agent-tools links); the app layer reruns
  * what reads cmux-tui, and the finalize, as a full bake runs them.
  */
+/** The tool dir's cmux (agents layer's link to the app layer's cmux-tui) runs; records its version. */
+async function checkAgentToolsCmux(ctx: Ctx): Promise<void> {
+  ctx.result.agentTools = (await ctx.L.step(ctx.vm, "agent-tools-cmux", agentToolsCmuxCheckCommand())).trim().split("\n").at(-2);
+}
+
 async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   const { vm, L, lock } = ctx;
   const programs = bakedPrograms(lock).filter((p) => isAppProgram(p.name) === (layer === "app"));
@@ -1502,6 +1524,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
     return;
   }
   await wireCmuxTui(ctx);
+  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);
   await installChiefHost(ctx);
   await installHostConfig(ctx);
   await startDaemon(ctx);

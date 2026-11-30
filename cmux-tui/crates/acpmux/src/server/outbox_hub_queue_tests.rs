@@ -228,6 +228,37 @@ async fn outbox_replay_bounds_stalled_attempts_and_drains() {
     assert_eq!(stub.held.lock().unwrap().len(), COUNT);
 }
 
+/// The hubslow duress leg: eight posts the hub holds take every attempt slot, so a new send's
+/// first attempt cannot start. `acpmux send --no-wait`'s quick wait answers `queued` at once
+/// rather than waiting out its 500 ms (send p99 520 ms before, 2026-11-29).
+#[tokio::test(start_paused = true)]
+async fn quick_wait_ends_when_no_attempt_slot_is_free() {
+    let (hub, stub) =
+        setup(StubHub { script: Mutex::new(vec![Answer::Stall; 8].into()), ..StubHub::default() });
+    let held = relay_backlog(&hub, 8);
+    resume(&hub, held);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stub.posts.lock().unwrap().len(), 8);
+    assert_eq!(hub.outbox_attempts.available_permits(), 0);
+
+    let now = crate::store::now_ms();
+    let mut fresh = super::retry_delay_tests::delivery(now, false);
+    fresh.id = "fresh".into();
+    fresh.request = request(&fresh.target, "prompt-fresh")["request"].clone();
+    let fresh = hub.outbox.add(fresh).unwrap();
+    resume(&hub, vec![fresh]);
+    let asked = tokio::time::Instant::now();
+    let status =
+        outbox_status(&hub, "fresh", &json!({"waitMs": 500, "firstAttempt": true})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::ZERO, "the quick wait ran: {status}");
+    assert_eq!(status["status"], json!("queued"), "{status}");
+
+    // Without `firstAttempt` the wait is the caller's (`send --status --wait`).
+    let asked = tokio::time::Instant::now();
+    let _ = outbox_status(&hub, "fresh", &json!({"waitMs": 500})).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::from_millis(500));
+}
+
 /// A stalled book makes every active attempt call block_in_place. With a small blocking
 /// pool, unbounded replay exhausts even the replacement worker that should drive timers.
 #[test]

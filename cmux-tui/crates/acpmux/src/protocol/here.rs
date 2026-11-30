@@ -16,6 +16,8 @@ pub enum HereDeviceKind {
     Vm,
     Phone,
     Web,
+    /// Also any kind a newer client sends that this daemon doesn't know.
+    #[serde(other)]
     Other,
 }
 
@@ -204,4 +206,17 @@ pub struct HereSyncPeer {
     pub acknowledged: bool,
     /// Local edit sequences not covered by the peer's last acknowledgement; not a chunk count.
     pub unacknowledged_edits: u64,
+}
+
+#[cfg(test)]
+mod tolerant_tests {
+    use super::HereDeviceKind;
+
+    #[test]
+    fn a_newer_clients_device_kind_reads_as_other() {
+        let kind: HereDeviceKind = serde_json::from_str(r#""watch""#).unwrap();
+        assert_eq!(kind, HereDeviceKind::Other);
+        let kind: HereDeviceKind = serde_json::from_str(r#""phone""#).unwrap();
+        assert_eq!(kind, HereDeviceKind::Phone);
+    }
 }

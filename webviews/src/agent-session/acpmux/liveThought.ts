@@ -18,6 +18,7 @@ import { rowsWithLiveOutput, sameButRows } from "./liveToolOutput";
 import { rowsWithStreamingRow } from "./streamingRow";
 import { drewEmptyFold, drewRunningTurn, hiddenUnderFold } from "./drawnRows";
 import { lineCalledNow } from "./liveCallLine";
+import { heldAsRead } from "./conversation/turns";
 
 /// A row's thought now (`to`), and the thought item the pane's rows drew (`from`): a drawn row whose
 /// last item is still `from` draws `to`. `ahead`: the chunks since `from`, which the row's version
@@ -145,9 +146,11 @@ export function thoughtOnly(
   // currently drawing it, so its chunks can stay on the row without redrawing the pane.
   const drawnNow = drawnThought(now.id);
   // Under a closed "Working for" that had nothing to open, a thought that is no longer quiet gives it
-  // work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header shows its chevron.
+  // work to open (turns.ts `liveFoldHidesWork`): the pane draws, so the header shows its chevron. Not
+  // one the open read found (turns.ts `heldAsRead`): the running turn leaves it out until it ends, so
+  // it gives the fold nothing, and each of its chunks drew the whole pane (about one a chunk).
   if (drawnNow === undefined && hiddenUnderFold(next.rows, index)) {
-    if (drewEmptyFold() && !isQuietThought(after)) return undefined;
+    if (drewEmptyFold() && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
   if (!sameThought(drawnNow, before)) return undefined;

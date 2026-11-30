@@ -33,7 +33,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw } from "../paneSnapshotLane";
+import { drawPaneSnapshot, keepDrawnMembers, type PendingPaneDraw } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -937,7 +937,12 @@ export function paneSnapshotEffect({
   /// is a transition a key can go before, unless it answers what the person just did or opens
   /// another chat (paneSnapshotLane.ts), or the live line ran ahead of a pass that drew the pane's
   /// older rows (`urgent`, liveCallLine.ts `flush`).
+  /// The client's snapshot the pane's last redraw stood for: while the one before the newest is it,
+  /// no bypass store (the streaming row, the live summary, ...) drew past the pane, so a newest that
+  /// holds the same data as the drawn one has nothing to redraw (paneSnapshotLane.ts `keepDrawnMembers`).
+  let drawnReceived: AcpmuxSnapshot | undefined;
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
+    drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
     liveSummary.clear();
     toolOutputEpoch.current = liveToolOutput.redraw();
@@ -1475,7 +1480,16 @@ export function paneSnapshotEffect({
             return;
           }
           if (hiddenChange) acpmuxPerf.render("pane:row-hidden");
-          redrawPane(next, false);
+          // Nothing the pane draws changed: no redraw, and the members that hold the same data keep
+          // the drawn objects, so a redraw rebuilds only what changed.
+          // While a bypass store drew past the pane, it redraws even so: the redraw clears that store.
+          const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+          if (steady === drawn && received === drawnReceived) {
+            drawnReceived = next;
+            acpmuxPerf.render("pane:same-snapshot");
+            return;
+          }
+          redrawPane(steady === drawn ? next : steady, false);
         },
         () => {
           // The daemon went away. Ask Swift again: a restarted daemon has a new port and token.

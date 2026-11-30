@@ -919,6 +919,21 @@ fn launch_checks_what_would_really_start_not_the_agents_words() {
 }
 
 #[test]
+fn launch_answers_with_the_apps_windows_so_no_list_turn_follows() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    // Already open (the task's setup started it): its window comes back to act on.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.apple.Safari"}));
+    assert!(!out.is_error, "{:?}", out.body);
+    let windows = out.body["windows"].as_array().expect("windows");
+    assert_eq!(windows.len(), 1, "only Safari's: {windows:?}");
+    assert_eq!(windows[0]["window_id"], "1");
+    assert_eq!(windows[0]["app_name"], "Safari");
+    // A cold start whose window has not mapped yet answers an empty list.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app_id": "com.example.New"}));
+    assert_eq!(out.body["windows"], json!([]));
+}
+
+#[test]
 fn never_apps_are_painted_out_and_marked_in_listings() {
     let d = Arc::new(FakeDesktop::standard());
     let config = PolicyConfig { denied_apps: vec![], ..PolicyConfig::default() };

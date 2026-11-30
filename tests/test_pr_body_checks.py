@@ -138,7 +138,10 @@ class BodyChecksTests(unittest.TestCase):
         wanted = {"scripts/ci/pr_capture_check.py", "scripts/cmux-next/media/path_map.py",
                   "scripts/ci/pr_design_spec_check.py", ".github/design-surfaces.json",
                   "scripts/ci/pr_perf_section_check.py", "scripts/ci/pr_cloud_backend_check.py",
-                  ".github/cloud-backend-paths.json", "ci/steps.toml", "scripts/ci/ci_steps.py", ".gitmodules"}
+                  ".github/cloud-backend-paths.json", "ci/steps.toml", "scripts/ci/ci_steps.py", ".gitmodules",
+                  # The token pool the checks read GitHub through, and gh_http's own import.
+                  "scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
+                  "scripts/ci/gh_budget_wait.sh"}
         self.assertEqual(set(checkout["sparse-checkout"].split()), wanted)
 
     def test_it_runs_on_drafts_and_the_labels_it_reads(self):

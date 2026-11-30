@@ -1708,6 +1708,7 @@ fn inline_class(body: &str) -> (Option<crate::prompt_class::PromptClass>, &str) 
 }
 
 #[cfg(test)]
+#[path = "mesh_relay_tests.rs"]
 mod tests;
 
 #[cfg(test)]

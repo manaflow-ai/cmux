@@ -50,6 +50,18 @@ pub enum CareCmd {
     },
     /// Install the timer that runs `tick` every five minutes (idempotent).
     InstallTimer,
+    /// A paused agent machine's auto-clean (RFD 0144): build output and week-old caches. Prints
+    /// the plan; removes it only with --apply.
+    PausedClean {
+        /// The checkout to clean (its tracked and untracked files are never touched).
+        root: PathBuf,
+        /// A cache folder whose direct entries unused for a week may go (repeatable).
+        #[arg(long = "cache")]
+        caches: Vec<PathBuf>,
+        /// Remove what the plan names. Off by default: without it nothing is removed.
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
@@ -57,6 +69,9 @@ pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
         CareCmd::Status => status(json_out),
         CareCmd::Clean { dry_run, families } => pass(!dry_run, families, json_out),
         CareCmd::Why { path } => why(path, json_out),
+        CareCmd::PausedClean { root, caches, apply } => {
+            crate::cli::care_paused::run(root, caches, apply, json_out)
+        }
         CareCmd::Tick { force } => match care_machine::tick(force).map_err(|e| anyhow!(e))? {
             Tick::Off => {
                 emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {

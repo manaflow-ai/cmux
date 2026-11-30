@@ -772,3 +772,36 @@ async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
     assert_eq!(logged[0]["ended"], true);
     hub.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Another error keeps the agent: only a refused connection points at a dead process.
+    assert!(
+        !hub.end_refused_before_manual_retry(&session, "retry-turn", "HTTP 503", generation).await
+    );
+    assert!(session.child.lock().await.is_some());
+    // A refused one ends it whatever the attempt, so the resend starts a fresh agent.
+    assert!(hub.end_refused_before_manual_retry(&session, "retry-turn", refused, generation).await);
+    assert!(session.child.lock().await.is_none(), "manual refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["manual"], true);
+    assert_eq!(logged[0]["ended"], true);
+    assert!(logged[0].get("attempt").is_none(), "{logged:?}");
+    hub.shutdown_all().await;
+}

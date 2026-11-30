@@ -10,6 +10,11 @@
 //! their deadline. Expiry still counts from the FYI deadline ([`Item::expiry_due`]), so a chat
 //! that never wakes again keeps no program notices past its grace. Leo, 2026-11-28: "us not
 //! getting fucking swamped by our own fucking wake-ups, our own tool calls".
+//!
+//! A tool's info notice sent on this machine (`acpmux send --notice --severity info --class fyi`,
+//! the co-owner note `tools/lane` sends when it is not on a lane VM) is a program's message too
+//! ([`tool_info_notice`]): it named its sender as a tool, with no session, so it rides along the
+//! same. A warn or fire notice keeps its deadline.
 
 use super::*;
 
@@ -29,7 +34,7 @@ impl Item {
             && !self.waited
             && self.within.is_none()
             && self.verdict.is_none()
-            && program_notice(&self.sender)
+            && (program_notice(&self.sender) || tool_info_notice(self.tool_notice.as_ref()))
     }
 }
 
@@ -48,4 +53,10 @@ pub(super) fn program_notice(sender: &Value) -> bool {
     };
     relay.by == BROKER_RELAY
         && sender.get("label").and_then(Value::as_str).is_some_and(|label| label != relay.name())
+}
+
+/// Whether a tool's notice ([`Item::tool_notice`], `prompt_provenance::notice`) is an info one:
+/// a tool's line that asks nothing, so as an FYI it rides along ([`Item::rides_along`]).
+pub(super) fn tool_info_notice(notice: Option<&Value>) -> bool {
+    notice.and_then(|n| n.get("severity")).and_then(Value::as_str) == Some("info")
 }

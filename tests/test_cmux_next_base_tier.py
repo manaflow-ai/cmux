@@ -333,6 +333,29 @@ class CancelSuperseded(unittest.TestCase):
         kick(api, clock)
         self.assertEqual(api.cancelled, [])
 
+    def test_a_run_whose_checks_or_generated_verdict_is_running_is_left_alone(self):
+        # 2026-11-29: the ~16-minute checks job was cancelled by every 15-minute kick on a busy branch.
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        checks = [job(tier.VERDICT_JOBS[0], "in_progress"),
+                  job("cmux-next generated files", "completed", "success"),
+                  job("cmux-next generated files (Mac fallback)", "completed", "skipped")]
+        generated = [job("cmux-next generated files", "in_progress")] + QUEUED_MAC
+        api.open_run(11, OLD, T0, "in_progress", checks)
+        api.open_run(12, MID, T0 + 60, "in_progress", generated)
+        kick(api, clock)
+        self.assertEqual(api.cancelled, [])
+
+    def test_a_finished_or_queued_verdict_job_holds_nothing_back(self):
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "in_progress", [job(tier.VERDICT_JOBS[0], "completed", "failure"),
+                                                   job("cmux-next generated files", "queued")])
+        kick(api, clock)
+        self.assertEqual(api.cancelled, [11])
+
+    def test_verdict_jobs_are_the_base_tier_linux_jobs_of_cmux_next(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        self.assertEqual({jobs["checks"]["name"], jobs["generated-files-linux"]["name"]}, set(tier.VERDICT_JOBS))
+
     def test_skipped_or_cancelled_mac_jobs_never_started(self):
         api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
         api.open_run(11, OLD, T0, "in_progress", [job("cmux app scheme compile (Debug)", "completed", "skipped"),

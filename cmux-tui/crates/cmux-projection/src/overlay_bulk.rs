@@ -60,11 +60,27 @@ impl Overlay {
     /// is [`BulkOptions::fill`] full, the Mac goes away, or `stop` is set. Run it on its own
     /// thread after the mount ([`bulk::lower_priority`] first).
     pub fn bulk_copy(&self, options: &BulkOptions, stop: &AtomicBool) -> BulkReport {
-        let mut report = BulkReport::default();
         if !self.fetch.cache() {
-            return report;
+            return BulkReport::default();
         }
-        let limit = self.cache_max / 100 * options.fill.min(100);
+        let limit = self.bulk_limit(options);
+        self.sync.bulk.start(limit, Instant::now());
+        let report = self.bulk_copy_to(limit, options, stop);
+        self.sync.bulk.end(crate::sync_status::CopyEnd {
+            complete: report.complete,
+            away: report.away,
+            full: report.full,
+        });
+        report
+    }
+
+    /// The bytes of cache a copy with `options` may fill.
+    pub(super) fn bulk_limit(&self, options: &BulkOptions) -> u64 {
+        self.cache_max / 100 * options.fill.min(100)
+    }
+
+    fn bulk_copy_to(&self, limit: u64, options: &BulkOptions, stop: &AtomicBool) -> BulkReport {
+        let mut report = BulkReport::default();
         let (mut batch, mut batch_bytes) = (Vec::new(), 0u64);
         let mut seen = self.remote_reads.load(Ordering::Relaxed);
         let mut projected = self.cache_bytes();
@@ -131,6 +147,7 @@ impl Overlay {
         let live = self.replay_batch(std::mem::take(batch), &mut sent);
         report.files += sent.fetched;
         report.bytes += sent.bytes;
+        self.sync.bulk.moved(sent.bytes, Instant::now());
         report.requests += sent.batches;
         report.away |= sent.away;
         live
@@ -175,6 +192,7 @@ impl Overlay {
                     *projected += len;
                     report.bytes += len;
                     report.requests += 1;
+                    self.sync.bulk.moved(len, Instant::now());
                     fetched = true;
                 }
                 Err(FetchError::Away) => {
