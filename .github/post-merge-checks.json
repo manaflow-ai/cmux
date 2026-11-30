@@ -336,6 +336,10 @@
       "kind": "check",
       "why": "catches breaks that only the merged base shows: two pull requests each green alone whose union breaks the web bundles"
     },
+    "cloud-machine-rollout-step.yml": {
+      "kind": "publish",
+      "why": "the Cloud machine channel's staged-rollout ring gate (RFD 0224 phase 3): re-signs and publishes the next share on a schedule; a push of its own file only registers it"
+    },
     "cmux-config-ring.yml": {
       "kind": "publish",
       "why": "signs and publishes the config rings from the base (RFD 0224)"
@@ -343,6 +347,22 @@
     "cmux-rd-release.yml": {
       "kind": "publish",
       "why": "tags and publishes a cmux-rd release from the base"
+    },
+    "chat-size-ladder.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers it for dispatch (#60144) and starts no job; its merge runs come from the post-merge batch suite chat-size-ladder"
+    },
+    "cmux-next-agent-conn-chaos.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers it for dispatch (#60144); its route job needs a pull_request and its chaos job skips a push"
+    },
+    "cmux-next-ios-gestures-tip.yml": {
+      "kind": "check",
+      "why": "the gesture matrix on the feat-cmux-next tip once per 30 minutes by design (#65817, RFD 0023 tier B: \"everything else runs once post-merge, batched\"); a red names the window's tip"
+    },
+    "cmux-patch-bundle.yml": {
+      "kind": "publish",
+      "why": "signs and publishes the patch bundles to files.cmux.com from the base (RFD 0224 phase 5, #65326)"
     },
     "device-hub-logs.yml": {
       "kind": "publish",

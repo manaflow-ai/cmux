@@ -9,6 +9,11 @@ import Testing
 /// older daemon (whose Mac lane refuses a field it does not know) never gets it.
 @MainActor
 @Suite struct WorkspaceSyncKnownTests {
+    /// Each test's own Mac: `WorkspaceSync.heldKnown` is one map for the whole process, keyed
+    /// by Mac, so a shared id lets a test running alongside (Swift Testing runs them in
+    /// parallel) hand this one a held revision, and its first list sends `known` it never got.
+    let macID = "mac-known-\(UUID().uuidString)"
+
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
