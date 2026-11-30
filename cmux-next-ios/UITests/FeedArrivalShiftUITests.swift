@@ -149,7 +149,8 @@ final class FeedArrivalShiftUITests: XCTestCase {
         case .restAfterFling:
             // Slow flings, each left to come to rest: the probe adds a row when the deceleration slows
             // under half a point a frame, so the pill's count rises while the list looks at rest.
-            for _ in 0..<5 {
+            // Diag only (feed15-r14-restfling-diag): 20 flings, not 5, so one fleet step reads four times the drags.
+            for _ in 0..<20 {
                 app.swipeUp(velocity: .slow)
                 Thread.sleep(forTimeInterval: 3)
             }
