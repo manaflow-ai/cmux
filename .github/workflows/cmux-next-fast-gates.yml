@@ -582,6 +582,8 @@ jobs:
     if: ${{ (!cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     outputs:
       ratchet: ${{ steps.prepare.outputs.ratchet }}
+      # A pull request that does not merge cleanly into the base: post reports no verdict, not failure.
+      unmergeable: ${{ steps.prepare.outputs.unmergeable }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Dispatches took 2.5 to 7.1 min on 11-08 and 11-09; cmux#38640's web lint alone took 302 s and its webviews
     # checks ran past 10 min twice, each a stopped run with no verdict. The gates get --budget-seconds 1260 (21 min)
@@ -1364,8 +1366,11 @@ jobs:
 
       # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
       # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
+      # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
+      # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
+      # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
       - name: Restore the cargo build from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1812,6 +1817,8 @@ jobs:
           # The build fleet's Debug compile of the app at the head (compile-swift): skipped when the change touches no
           # macOS package Swift; on a dispatch, a red compile and no verdict both fail it (cmux#69330).
           SWIFT_APP: ${{ needs.compile-swift.result }}
+          UNMERGEABLE: ${{ needs.fast-gates.outputs.unmergeable }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
           RECEIPT_AUDIT: ${{ needs.resolve.outputs.receipt_audit }}
@@ -1887,6 +1894,27 @@ jobs:
             echo "::error title=CI receipt audit::the gates failed on a head whose local test receipt $RECEIPT_RUN (by $RECEIPT_PRODUCER) passed them"
             description="base $BASE; receipt audit: gates red, receipt run ${RECEIPT_RUN##*/} by $RECEIPT_PRODUCER"
             description=${description:0:140}
+          fi
+          # A pull request already merged or closed, or one that conflicts with the base, gave the gates no merge to
+          # judge: never failure (2026-11-30: #39606, #40725/26/30/38, #69451 posted false reds that opened base-red
+          # rows). Commit statuses have no neutral, so merged or closed posts nothing and a conflict posts pending
+          # naming it (scripts/ci/cmux_next_fast_gates.py no_verdict). Read at post time: a PR can merge mid-run.
+          if [[ "$state" != success ]]; then
+            pr_state=""
+            if [[ "${PR:-}" =~ ^[0-9]+$ ]]; then
+              pr_state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'if .merged then "merged" else .state end' 2>/dev/null || true)"
+            fi
+            if [[ "$pr_state" == merged || "$pr_state" == closed ]]; then
+              echo "::notice title=No verdict::#$PR is already $pr_state; no status posted (was $state)"
+              echo "- no verdict: #$PR is already $pr_state, no status posted" >> "$GITHUB_STEP_SUMMARY"
+              echo "state=none" >> "${GITHUB_OUTPUT:-/dev/null}"
+              exit 0
+            fi
+            if [[ "${UNMERGEABLE:-}" == true ]]; then
+              state=pending
+              description="base $BASE; not mergeable (conflicts with the base), no verdict"
+              echo "::notice title=No verdict::#${PR:-?} does not merge cleanly into $BASE; the gates ran on no merge"
+            fi
           fi
           # A rate-limit refusal is status-posting infrastructure, not a gate verdict, but a missing status is no
           # verdict either: nothing dispatched a fresh gate for it (cmux#46179 waited 5.3 h on one). So the post
