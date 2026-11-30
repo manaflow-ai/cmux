@@ -67,6 +67,7 @@
     "control:ws-close#4000",
     "control:ws-close#4001",
     "control:ws-close#4002",
+    "control:ws-close#4005",
     "event:ack",
     "event:bye",
     "event:endpoints",
@@ -358,6 +359,9 @@
     ],
     "localhost-hosts-v1": [
       "param:localhost#host"
+    ],
+    "localhost-machine-v1": [
+      "param:localhost#machine"
     ],
     "mac-display-v1": [
       "control:surface.tab/d~"
