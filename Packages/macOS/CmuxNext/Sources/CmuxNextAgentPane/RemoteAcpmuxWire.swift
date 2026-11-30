@@ -543,28 +543,28 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         }
     }
 
-    /// Fork from here (direct.ts `fork`): the page's `acp.session.fork` through one finished turn,
-    /// served where the initialize answer listed it.
+    /// Fork from here and Fork Conversation (direct.ts `fork`): the page's `acp.session.fork` through
+    /// one finished turn or of the chat as it is now, served where the initialize answer listed it.
     public static let forkMethod = "acp.session.fork"
 
-    /// The turn an `acp.session.fork` frame forks through: a whole positive `throughSeq`; nil for a
-    /// live fork, a fork onto another harness or model, a subagent's or a before-prompt fork, which
-    /// that machine's daemon does not take from here.
-    static func forkThroughSeq(_ params: [String: Any]) -> Int? {
-        guard params["live"] as? Bool != true, params["harness"] == nil, params["model"] == nil,
-              params["subagentId"] == nil, params["beforePromptId"] == nil,
-              let number = params["throughSeq"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              // A whole positive number only: NSNumber would coerce 6.5 to a turn.
-              let seq = Int(exactly: number.doubleValue), seq > 0 else { return nil }
-        return seq
+    /// The boundary of an `acp.session.fork` frame: a whole positive `throughSeq`, or `live: true`
+    /// (`throughSeq` nil, the chat as it is now), never both; nil for any other shape and for a fork
+    /// onto another harness or model, a subagent's or a before-prompt fork, which that machine's
+    /// daemon does not take from here.
+    static func forkBoundary(_ params: [String: Any]) -> (throughSeq: Int?, prompt: String?)? {
+        guard params["harness"] == nil, params["model"] == nil, params["subagentId"] == nil,
+              params["beforePromptId"] == nil, params["prompt"] == nil else { return nil }
+        // The side chat's boundary rule; a fork takes no prompt.
+        return sideChatRequest(params)
     }
 
-    /// Forks the chat on that machine through `throughSeq`, then notes the fork as this chat's
+    /// Forks the chat on that machine through `throughSeq` (nil: as it is now), then notes the fork as this chat's
     /// child, so the host opens it in its own tab once the page asks (`chat.openTab`); only then it answers.
     private func fork(_ id: String?, _ params: [String: Any]) {
         guard !isReadOnly else { return refuseReadOnly(id, Self.forkMethod) }
-        guard names(params["sessionId"]), let throughSeq = Self.forkThroughSeq(params),
+        guard names(params["sessionId"]), let boundary = Self.forkBoundary(params),
               state.withLock({ $0.client != nil }) else { return refuse(id, Self.forkMethod) }
+        let throughSeq = boundary.throughSeq
         // acpmux's id of the chat, as the page and the host name it (`tabSessionId`).
         let parent = state.withLock { $0.resolved ?? $0.session } ?? ""
         let linksHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }

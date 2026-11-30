@@ -4,12 +4,12 @@ import Testing
 @testable import CmuxNextAgentPane
 
 /// Fork from here on a Cloud chat ("fork and side chats should just work in cloud chats as well"):
-/// the page's `acp.session.fork` through a finished turn goes to this chat's daemon
-/// (`agent-session-fork-v1`), the fork is noted as this chat's child so the host opens it in its own
+/// the page's `acp.session.fork` through a finished turn, or of a working chat as it is now, goes to
+/// this chat's daemon (`agent-session-fork-v1`, `agent-session-fork-live-v1`), the fork is noted as this chat's child so the host opens it in its own
 /// tab, the handshake lists the operation only where the daemon serves it, and an observer never forks.
 @Suite(.timeLimit(.minutes(1))) struct RemoteAcpmuxForkTests {
     nonisolated final class FakeClient: AgentSessionRemoteClient {
-        let calls = Mutex<[Int]>([])
+        let calls = Mutex<[String]>([])
         let isReadOnly: Bool
         let served: Bool
 
@@ -35,8 +35,8 @@ import Testing
 
         func servesFork() async -> Bool { served }
 
-        func fork(throughSeq: Int) async throws -> Data {
-            let count = calls.withLock { $0.append(throughSeq); return $0.count }
+        func fork(throughSeq: Int?) async throws -> Data {
+            let count = calls.withLock { $0.append(throughSeq.map(String.init) ?? "live"); return $0.count }
             return try JSONSerialization.data(withJSONObject: ["sessionId": "acp_fork_\(count)"])
         }
     }
@@ -91,10 +91,16 @@ import Testing
         // The page's own extras (its request id and cancel token) ride along and change nothing.
         wire.send(#"{"jsonrpc":"2.0","id":2,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":4,"requestId":"r1","cancelToken":"c1"}}"#) { _ in }
         try await Self.waitUntil { frames.reply(2) != nil }
+        // Fork Conversation of a working chat: the chat as it is now.
+        wire.send(#"{"jsonrpc":"2.0","id":3,"method":"acp.session.fork","params":{"sessionId":"sub","live":true}}"#) { _ in }
+        try await Self.waitUntil { frames.reply(3) != nil }
         #expect((frames.reply(2)?["result"] as? [String: Any])?["sessionId"] as? String == "acp_fork_1")
-        #expect(client.calls.withLock { $0 } == [4])
-        let parent = await MainActor.run { RemoteAgentSessionLinks.shared.parent(of: "acp_fork_1", host: host) }
-        #expect(parent == "acp_1")
+        #expect((frames.reply(3)?["result"] as? [String: Any])?["sessionId"] as? String == "acp_fork_2")
+        #expect(client.calls.withLock { $0 } == ["4", "live"])
+        let parents = await MainActor.run {
+            ["acp_fork_1", "acp_fork_2"].map { RemoteAgentSessionLinks.shared.parent(of: $0, host: host) }
+        }
+        #expect(parents == ["acp_1", "acp_1"])
     }
 
     @Test func anotherChatOrAnUnservedForkMakesNothing() async throws {
@@ -105,16 +111,17 @@ import Testing
             #"{"jsonrpc":"2.0","id":3,"method":"acp.session.fork","params":{"sessionId":"sub"}}"#,
             #"{"jsonrpc":"2.0","id":4,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":0}}"#,
             #"{"jsonrpc":"2.0","id":5,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":6.5}}"#,
-            #"{"jsonrpc":"2.0","id":6,"method":"acp.session.fork","params":{"sessionId":"sub","live":true}}"#,
+            #"{"jsonrpc":"2.0","id":6,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":4,"live":true}}"#,
             #"{"jsonrpc":"2.0","id":7,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":true}}"#,
             #"{"jsonrpc":"2.0","id":8,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":4,"harness":"codex"}}"#,
             #"{"jsonrpc":"2.0","id":9,"method":"acp.session.fork","params":{"sessionId":"sub","throughSeq":4,"subagentId":"a1"}}"#,
             #"{"jsonrpc":"2.0","id":10,"method":"acp.session.fork","params":{"sessionId":"sub","beforePromptId":"p1"}}"#,
+            #"{"jsonrpc":"2.0","id":11,"method":"acp.session.fork","params":{"sessionId":"sub","live":true,"prompt":"hi"}}"#,
         ] {
             wire.send(frame) { _ in }
         }
-        try await Self.waitUntil { (2...10).allSatisfy { frames.reply($0) != nil } }
-        for id in 2...10 { #expect(Self.error(frames, id)?["code"] as? String == RemoteAcpmuxWire.unsupported, "\(id)") }
+        try await Self.waitUntil { (2...11).allSatisfy { frames.reply($0) != nil } }
+        for id in 2...11 { #expect(Self.error(frames, id)?["code"] as? String == RemoteAcpmuxWire.unsupported, "\(id)") }
         #expect(client.calls.withLock { $0 }.isEmpty)
     }
 

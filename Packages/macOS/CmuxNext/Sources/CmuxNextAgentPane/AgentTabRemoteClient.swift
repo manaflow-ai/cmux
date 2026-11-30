@@ -114,7 +114,12 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
         return await client.servesFork()
     }
 
-    public func fork(throughSeq: Int) async throws -> Data {
+    public func servesLiveFork() async -> Bool {
+        guard mode != .observe else { return false }
+        return await client.servesLiveFork()
+    }
+
+    public func fork(throughSeq: Int?) async throws -> Data {
         try await mapped { try await client.fork(throughSeq: throughSeq).data }
     }
 
