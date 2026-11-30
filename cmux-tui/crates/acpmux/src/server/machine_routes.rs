@@ -159,6 +159,6 @@ pub(crate) fn echo_reply(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "machine_routes_tests.rs"]
 mod tests;
