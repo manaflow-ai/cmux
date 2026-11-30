@@ -173,6 +173,10 @@ extension UpdateController {
         set { driver.downloadsInBackground = newValue }
     }
 
+    /// Replacing this app needs an administrator's password (``UpdateInstallAuthorization``): only a person who
+    /// is at the Mac may start a download, since Sparkle asks for it on the main thread.
+    public var installNeedsPassword: Bool { driver.installNeedsPassword() }
+
     /// Downloads the update that waits for the user; it then stages like a background download.
     /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
     /// pulled build's replacement) an update whose install needs an administrator's password keeps

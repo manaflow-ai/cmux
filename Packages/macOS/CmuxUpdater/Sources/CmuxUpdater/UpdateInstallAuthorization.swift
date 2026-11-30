@@ -11,6 +11,9 @@ import Foundation
 /// nothing, a logout's quit Apple event included (cmux25, 2026-11-28: a NIGHTLY copy's main thread waited from
 /// 10:07:17 to 11:01:54; loginwindow stopped the logout with "Unresponsive Application", so the macOS update it
 /// was to install was not installed).
+///
+/// Known limit: an update a person started still asks at its extraction, which can come minutes after the
+/// click. If nobody is at the Mac by then, the dialog still holds the main thread until someone answers it.
 enum UpdateInstallAuthorization {
     /// True when replacing `bundle` needs a password. Sparkle's own check when its framework exports it (the same
     /// answer its installer launcher gets), else the same rule from the file system.
@@ -32,6 +35,9 @@ enum UpdateInstallAuthorization {
         guard stat(path, &info) == 0 else { return true }
         return info.st_uid != user
     }
+
+    /// True when ``needsPassword(bundle:)`` asks Sparkle itself (the loaded Sparkle exports its check).
+    static var usesSparkleCheck: Bool { sparkleCheck != nil }
 
     private typealias SparkleCheck = @convention(c) (NSString) -> ObjCBool
 
