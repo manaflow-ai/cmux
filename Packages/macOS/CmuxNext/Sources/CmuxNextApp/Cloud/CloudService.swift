@@ -182,7 +182,7 @@ final class CloudService {
         let buildSpace = configuration.buildSpace
         let deviceSpace: DeviceHubBuildSpace = buildSpace.space.map { .dev($0.headerValue) } ?? .nightly
         agentCredentials = CloudAgentCredentials(machineIdentity: buildSpace.refusal == nil ? DeviceMachine.current(in: deviceSpace).id : nil)
-        auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture, consentSession: SessionConsentClient.consentSession(configuration))
+        auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture)
         let basePaths = CloudPaths.standard(bundleID: configuration.bundleID)
         paths = configuration.runtimeSelection?.storageNamespace.map { CloudPaths(root: basePaths.root.appendingPathComponent($0, isDirectory: true)) } ?? basePaths
         installIDs = CloudInstallIDs(machine: basePaths, backend: paths, work: work)
