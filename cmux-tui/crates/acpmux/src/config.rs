@@ -430,21 +430,6 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// The overflow uid a user namespace shows for an owner it does not map
-/// (`/proc/sys/kernel/overflowuid`), the same number as the `nobody` account.
-#[cfg(unix)]
-const OVERFLOW_UID: u32 = 65534;
-
-/// Whether an ancestor's owner may own a state path ancestor: this user, root, or
-/// (in an agent sandbox's user namespace, where host root and other unmapped owners
-/// read as the overflow uid, `/home` among them) an overflow-uid owner whose entry
-/// nobody but that owner may write. The overflow owner is refused when group or
-/// other may write, sticky or not, since this user can't tell who that owner is.
-#[cfg(unix)]
-pub(crate) fn ancestor_owner_trusted(uid: u32, owner: u32, mode: u32) -> bool {
-    owner == uid || owner == 0 || (owner == OVERFLOW_UID && mode & 0o022 == 0)
-}
-
 /// Every namespace owner above an acpmux state directory must be this user
 /// or root, and no other account may replace a child. A root/current-user
 /// sticky temporary directory is safe because another account cannot rename
@@ -458,7 +443,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            ancestor_owner_trusted(uid, metadata.uid(), metadata.mode()),
+            metadata.uid() == uid || metadata.uid() == 0,
             "{} is a state path ancestor owned by another user",
             path.display()
         );
