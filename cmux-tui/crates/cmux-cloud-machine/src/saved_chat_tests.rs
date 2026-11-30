@@ -53,6 +53,7 @@ fn a_saved_chat_is_read_head_first_then_its_newest_records() {
 /// and the history is no longer whole; the reads stop at [`MAX_PAGES`] or a page that does not
 /// move on.
 #[test]
+#[allow(clippy::reversed_empty_ranges, reason = "1..=0 is the empty page on purpose")]
 fn a_saved_chat_skips_what_is_not_a_record_and_stops_its_reads() {
     assert_eq!(done(&Reads { missing: true, ..Reads::default() }), Value::Null);
     let empty = Reads {
