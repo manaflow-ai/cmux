@@ -386,9 +386,10 @@ async fn steps(
 /// One that does not would drop the field, and the changes with it.
 async fn lists_hub_carry(src: &Client) -> bool {
     let Ok(status) = src.request(method::MUX_STATUS, json!({})).await else { return false };
-    status.pointer("/capabilities").and_then(Value::as_array).is_some_and(|ids| {
-        ids.iter().any(|id| id == crate::capabilities::TRANSFER_HUB_CARRY)
-    })
+    status
+        .pointer("/capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id == crate::capabilities::TRANSFER_HUB_CARRY))
 }
 
 /// Why a hub move of `folder` with `--carry-changes` (`carry`) is refused before the freeze: a
@@ -659,7 +660,9 @@ impl Moving<'_> {
                     // over ssh: `submodule.<name>.ignore` can hide work the carry must refuse.
                     let read = tokio::task::spawn_blocking({
                         let top = c.top.clone();
-                        move || carry::snapshot(&|script, input| run_here(script, input), &top, true)
+                        move || {
+                            carry::snapshot(&|script, input| run_here(script, input), &top, true)
+                        }
                     })
                     .await??;
                     carry::check_base(&read, &commit)?;

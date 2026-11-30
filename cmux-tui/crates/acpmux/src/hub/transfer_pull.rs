@@ -260,10 +260,9 @@ fn plain_relative(path: &str) -> bool {
 /// Whether `body`'s folder is one changes may be applied in: a fresh worktree of a repo (never a
 /// folder that is already there), with the commit it was pushed at named.
 fn carries_into(body: &Value) -> bool {
-    let worktree = body
-        .get("folder")
-        .and_then(Value::as_object)
-        .is_some_and(|f| f.contains_key("repo") && !f.contains_key("cwd") && !f.contains_key("home"));
+    let worktree = body.get("folder").and_then(Value::as_object).is_some_and(|f| {
+        f.contains_key("repo") && !f.contains_key("cwd") && !f.contains_key("home")
+    });
     worktree && body.get("commit").and_then(Value::as_str).is_some_and(|c| !c.is_empty())
 }
 

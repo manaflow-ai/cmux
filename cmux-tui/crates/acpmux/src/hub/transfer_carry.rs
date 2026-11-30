@@ -62,7 +62,9 @@ pub(super) fn write(
     }
     let data = base64::engine::general_purpose::STANDARD
         .decode(field(carry, "data").as_str().unwrap_or(""))
-        .map_err(|e| RpcError::invalid_params(format!("transfer_hub: `carry` is not base64: {e}")))?;
+        .map_err(|e| {
+            RpcError::invalid_params(format!("transfer_hub: `carry` is not base64: {e}"))
+        })?;
     if data.is_empty() || data.len() as u64 > MAX_CARRY {
         return Err(refusal(format!(
             "the changes are {} bytes, past the {} MiB a move through the team hub carries",

@@ -31,8 +31,11 @@ async fn changes_go_by_reference_and_are_pulled_in_pages_checked_against_their_h
     let dir = tempfile::tempdir().unwrap();
     let data: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
     let reference = write(dir.path(), "t-1", &carry_value(&data, BASE), BASE).unwrap();
-    assert_eq!(reference, json!({"transferId": "t-1", "bytes": data.len(),
-                                 "sha256": crate::sha256::sha256_hex(&data), "base": BASE}));
+    assert_eq!(
+        reference,
+        json!({"transferId": "t-1", "bytes": data.len(),
+                                 "sha256": crate::sha256::sha256_hex(&data), "base": BASE})
+    );
     let mut pages = Pages(dir.path().to_owned(), 999, 0);
     let (base, pulled) = pull(&mut pages, &reference, "t-1", BASE).await.unwrap();
     assert_eq!((base.as_str(), pulled), (BASE, data.clone()));
@@ -75,8 +78,10 @@ fn the_source_refuses_changes_read_against_another_commit_or_that_do_not_match()
 fn an_old_targets_refusal_names_the_uncommitted_changes() {
     let refused = too_old(OLD_VERSION_REFUSAL, "hetzner-2").unwrap();
     let data = refused.data.unwrap();
-    assert_eq!((data["refused"].clone(), data["reason"].clone()),
-               (json!(true), json!("transfer.target_too_old")));
+    assert_eq!(
+        (data["refused"].clone(), data["reason"].clone()),
+        (json!(true), json!("transfer.target_too_old"))
+    );
     assert!(refused.message.contains("too old to take uncommitted changes"), "{}", refused.message);
     assert!(refused.message.contains("`acpmux machine update hetzner-2`"));
     assert!(refused.message.contains("--leave-dirty"));

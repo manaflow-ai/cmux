@@ -1293,14 +1293,16 @@ fn a_carry_through_the_team_hub_is_the_same_archive_framed_on_the_target() {
     let src = tempfile::tempdir().unwrap();
     let dst = tempfile::tempdir().unwrap();
     repo(src.path());
-    sh(src.path(), "printf 'two\\n' >> kept.txt && git add kept.txt && printf 'new\\n' > added.txt");
+    sh(
+        src.path(),
+        "printf 'two\\n' >> kept.txt && git add kept.txt && printf 'new\\n' > added.txt",
+    );
     let carry = snapshot(&here, src.path(), true).unwrap();
     let there = dst.path().to_string_lossy().into_owned();
     // The value the CLI hands its daemon, as the target reads it back.
     let value = hub_value(&carry).unwrap();
-    let data = base64::engine::general_purpose::STANDARD
-        .decode(value["data"].as_str().unwrap())
-        .unwrap();
+    let data =
+        base64::engine::general_purpose::STANDARD.decode(value["data"].as_str().unwrap()).unwrap();
     assert_eq!(value["base"], carry.base.as_str());
     assert_eq!(value["bytes"], data.len());
     assert_eq!(value["sha256"], crate::sha256::sha256_hex(&data));
