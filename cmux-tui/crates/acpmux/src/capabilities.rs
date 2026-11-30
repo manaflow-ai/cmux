@@ -787,6 +787,6 @@ pub fn render(json: bool) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "capabilities_tests.rs"]
 mod tests;
