@@ -128,8 +128,8 @@ fn owned_socket(path: &Path) -> bool {
     })
 }
 /// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a link put
-/// in its place, owned by this process's token user, the same owner rule `connect_same_user`
-/// applies when the circuit connects (`hub_carrier`). A socket file is itself a reparse point
+/// in its place, owned by this process's token user, the same owner rule `cmux::local_socket`'s
+/// same-user connect applies when the circuit connects (`hub_carrier`). A socket file is itself a reparse point
 /// (`IO_REPARSE_TAG_AF_UNIX`), so the refusal is by tag: std's `is_symlink` is a symlink or
 /// junction tag, which is never followed here.
 #[cfg(windows)]
@@ -236,6 +236,10 @@ impl SessionGate for ConfiguredSessionGate {
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
+                    // Every admitted circuit is a way into this machine's terminals (New
+                    // Workspace, Screen Sharing's Open Terminal and Run Command): its record
+                    // names the machine that asked, here, under the `audit` target.
+                    tracing::info!(target: "audit", host = %host, "session circuit admitted");
                     let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
