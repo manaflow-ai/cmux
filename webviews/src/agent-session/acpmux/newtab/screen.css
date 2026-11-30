@@ -1742,14 +1742,24 @@ html:root .nt-screen .nt-composer .nt-above .acpmux-location-button > svg.acpmux
   stroke-width: 1.2525;
 }
 html:root .nt-screen .nt-composer .nt-above .acpmux-location-label { translate: 0 -0.17px; }
-html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > svg:first-child,
-html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button :is(svg, .acpmux-icon) {
+html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > svg:first-child {
   --uc-glyph: 16.3px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   stroke-width: 1.25;
 }
-html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline-start: 0; }
+/* + is an action glyph, not a chip's: the mic's and Send's size and 1.5 line beside it (the composer's trailing
+   glyph tokens). It drew the shield's 16.3 px at 1.25, bigger and lighter-lined than the mic (cmux#68791;
+   test/composer-action-glyph-parity.test.ts). */
+html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button :is(svg, .acpmux-icon) {
+  width: var(--acpmux-composer-trail-glyph);
+  height: var(--acpmux-composer-trail-glyph);
+  stroke-width: var(--acpmux-composer-trail-stroke);
+}
+/* The shield sits flush in its chip, as the folder's glyph does: the chip's gap alone spaces it from its label (an
+   older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
+   cmux#68791). */
+html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
 /* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
@@ -1772,7 +1782,7 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] {
 }
 html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [stroke-width] { stroke-width: 2; }
 
-/* +: a 28 px round control in the chips' ink, the 6 % wash and the text ink on hover and while its menu is open. */
+/* +: a 28 px round control in the mic's ink, the 6 % wash and the text ink on hover and while its menu is open. */
 :root .nt-screen .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button {
   width: var(--acpmux-composer-control);
   height: var(--acpmux-composer-control);
@@ -1780,7 +1790,9 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-send > svg[data-icon] [str
   background: transparent;
   transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out), color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
-html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button { color: var(--uc-chip-ink); }
+/* At rest + is in the mic's ink (the composer's action ink), not the chips': the two differ in a light theme and
+   over art (cmux#68791). */
+html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button { color: var(--acpmux-composer-action-ink); }
 html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpmux-picker-button:is(:hover, [aria-expanded="true"], [data-popup-open]) {
   background: var(--uc-hover);
   color: var(--uc-ink);

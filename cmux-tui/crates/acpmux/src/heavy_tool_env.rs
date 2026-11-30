@@ -27,6 +27,8 @@
 //! `bg_env`), so it gets the same values; its own scope is the session's total less the same
 //! reserve (`session_budget::task_memory_max`). A value the person's login shell, the daemon's
 //! env or the profile sets wins, and a scope with no memory ceiling sets none.
+// Only Linux reads a session scope's budget; the rest is its arithmetic.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use crate::session_budget::{Budget, tasks_room, tool_room};
 

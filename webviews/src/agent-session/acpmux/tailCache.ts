@@ -206,14 +206,30 @@ export function forgetTail(sessionId: string): void {
 /// Asks the host for this chat's tail and keeps the answer, so a cold page can draw a chat another tab
 /// read. Resolves undefined when there is none or no host (page outside the app).
 ///
-/// A cache never holds up an open: the read races HOST_TAIL_READ_MS, and an unanswering host just
-/// means attaching without a tail, like `chat.scrollAnchor.get`. A late answer is still kept for the
-/// next ask.
-export function readHostTail(sessionId: string): Promise<KeptTail | undefined> {
+/// A cache is never allowed to hold up an open, so the read is raced against HOST_TAIL_READ_MS:
+/// a host that does not answer costs the chat nothing and the attach goes on without a tail, as
+/// `chat.scrollAnchor.get` does for the reading place. A late answer is still kept, for the next
+/// chat that asks.
+///
+/// `late`: that same read's tail when it answers only after HOST_TAIL_READ_MS (a paused Cloud machine's chat, read
+/// from cmux Cloud's own copy over the network, cmux#66354). No second read is made.
+export function readHostTail(sessionId: string, late?: (tail: KeptTail) => void): Promise<KeptTail | undefined> {
   const read = startHostRead(sessionId);
+  let waitedOut = false;
+  if (late)
+    void read
+      .then((tail) => {
+        if (waitedOut && tail) late(tail);
+      })
+      .catch(() => undefined);
   return Promise.race([
     read,
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), HOST_TAIL_READ_MS)),
+    new Promise<undefined>((resolve) =>
+      setTimeout(() => {
+        waitedOut = true;
+        resolve(undefined);
+      }, HOST_TAIL_READ_MS),
+    ),
   ]);
 }
 
