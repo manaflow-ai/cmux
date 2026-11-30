@@ -47,7 +47,9 @@ import Testing
         live.networkPathChanged(.lost)
         await rig.settle { if case .waiting = live.sessions["m1"]?.link.phase { true } else { false } }
         #expect(store.isOffline)
-        #expect(ConnectionBannerState.offline.offersRetry)
+        // Whether Offline offers Retry is not checked here: #46665's undo (#68450) wants it back,
+        // but #50367 (also on cmux#66923's undo list, not yet taken back) took it out again. This
+        // test is about the network's return redialing by itself.
         let dials = dialer.dialCount("m1")
         dialer.setUnreachable("m1", false)
         live.networkPathChanged(.changed("wifi"))
