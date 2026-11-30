@@ -152,7 +152,7 @@ fn a_restore_point_carries_what_the_pair_records_still_owe() {
         dir: "mux".into(),
         kind: kind.into(),
         msg,
-        host_seq: None,
+        ..Default::default()
     };
     let held = |id: &str| {
         rec(
