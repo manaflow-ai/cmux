@@ -158,6 +158,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
             ),
+            (
+                "Remove what the plan names, ended worktrees too",
+                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
+            ),
         ],
     ),
     (
