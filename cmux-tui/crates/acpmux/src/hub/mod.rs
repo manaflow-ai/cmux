@@ -1294,7 +1294,7 @@ pub struct Hub {
     pub(crate) review_index: review_queue::Index,
     /// The approvals audit trail (`audit_log.rs`).
     pub(crate) audit: audit_log::AuditLog,
-    /// Opt-in accepted human asks, bounded in memory (`ask_ledger.rs`).
+    /// Opt-in human asks, bounded (`ask_ledger.rs`).
     pub(crate) ask_ledger: ask_ledger::AskLedger,
     pub shutdown: Notify,
     /// The owner of the hub's own tasks (`cmux_scope`). Every task that lives off the hub (the
