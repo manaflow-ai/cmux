@@ -626,7 +626,6 @@ extension LiveCoordinator {
                 // Tries run on a connected link only (review M2 at 2c70176b: while a missed probe held
                 // the link as standby, all six went by in 30 s with nothing opened, then said cmux wasn't
                 // answering, though nothing had asked it). The link's return binds the list again.
-                guard owner.link.phase.isConnected else { return finished() }
                 owner.workspacesRebindTries = tries + 1
                 log.info("workspaces: binding again after their channel was lost (try \(tries + 1, privacy: .public))")
                 // The try runs beside this loop, so the list's deadline can end it (`armWorkspacesDeadline`):
