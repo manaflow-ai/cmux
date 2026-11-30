@@ -1,6 +1,5 @@
 #if os(iOS)
 @testable import CmuxMobileAgentChat
-import CmuxMobileDesign
 import Foundation
 import Testing
 import UIKit
@@ -78,18 +77,12 @@ import UIKit
         #expect(parent == "Probe")
         var agent = try #require(store.subagent("s"))
         agent.action = "Read b.swift"
-        let lasted = QuietStatusGate(delay: .zero)
-        lasted.update(down: true)
-        let offline = SubagentFooter(agent, offline: true, quiet: lasted)
+        let offline = SubagentFooter(agent, offline: true)
         #expect(offline.text == "Mac offline")
         #expect(offline.glyph == .disconnected)
-        #expect(SubagentFooter(agent, offline: false, quiet: lasted).glyph == .running)
-        // An outage under the quiet bound says nothing yet: the footer keeps its running state.
-        let blip = SubagentFooter(agent, offline: true, quiet: QuietStatusGate())
-        #expect(blip.text == "Read b.swift")
-        #expect(blip.glyph == .running)
+        #expect(SubagentFooter(agent, offline: false).glyph == .running)
         agent.state = .completed
-        #expect(SubagentFooter(agent, offline: true, quiet: lasted).text == "Done", "a finished subagent's footer stays its state offline")
+        #expect(SubagentFooter(agent, offline: true).text == "Done", "a finished subagent's footer stays its state offline")
     }
 
     /// Streamed text growing inside the subagent's answer reaches its row: the same row, its new

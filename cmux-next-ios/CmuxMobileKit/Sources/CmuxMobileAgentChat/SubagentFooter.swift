@@ -1,9 +1,7 @@
-import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
-/// and its Mac has been unreachable for the chat's quiet bound (``QuietStatusGate``), that the Mac is
-/// offline (nothing more can come, so no spinner). A blip under the bound shows the running state.
+/// and its Mac can't be reached, that the Mac is offline (nothing more can come, so no spinner).
 struct SubagentFooter: Equatable, Sendable {
     var state: AgentSubagent.State
     /// Its latest tool call's title (shown while it runs).
@@ -20,11 +18,9 @@ struct SubagentFooter: Equatable, Sendable {
         return state == .running ? (action ?? "Working") : state.label
     }
 
-    /// `quiet` is the chat's gate (``AgentChatStore/quietStatus``), which counts an offline Mac as
-    /// down: the footer says offline only once that has lasted ``QuietStatusGate/threshold``.
-    init(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) {
+    init(_ agent: AgentSubagent, offline: Bool) {
         state = agent.state
         action = agent.action
-        self.offline = offline && quiet.isShown
+        self.offline = offline
     }
 }
