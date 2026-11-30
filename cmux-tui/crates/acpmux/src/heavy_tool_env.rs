@@ -103,8 +103,11 @@ pub(crate) fn retarget_for_tasks(env: &mut std::collections::BTreeMap<String, St
     #[cfg(target_os = "linux")]
     {
         let host = crate::session_budget::this_host();
-        let get = crate::session_scope::knob_reader(env, crate::session_scope::daemon_limits());
-        let budget = Budget::read(&get, &host);
+        // The reader borrows `env`; done with it before `retarget` writes there.
+        let budget = {
+            let get = crate::session_scope::knob_reader(env, crate::session_scope::daemon_limits());
+            Budget::read(&get, &host)
+        };
         let harness = for_budget(&budget, host.cores);
         let tasks = for_tasks(&budget, host.cores);
         retarget(env, &harness, &tasks);
