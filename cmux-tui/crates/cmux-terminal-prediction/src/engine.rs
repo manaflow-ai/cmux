@@ -272,6 +272,10 @@ pub struct TerminalPredictionEngine {
     /// Prediction inside a full-screen application, when the configuration
     /// asks for it (`predict_in_full_screen_apps`).
     full_screen: FullScreenEcho,
+    /// The link is redialing with the keys typed meanwhile held by the
+    /// session, to go out on the connection that replaces it: their glyphs
+    /// stay drawn for `link_hold` instead of aging out of a stalled echo.
+    is_link_held: bool,
 }
 
 impl Default for TerminalPredictionEngine {
@@ -311,6 +315,7 @@ impl TerminalPredictionEngine {
             prompt_candidate: None,
             newest_key_is_unmodelled: false,
             full_screen: FullScreenEcho::new(),
+            is_link_held: false,
         }
     }
 
@@ -804,6 +809,43 @@ impl TerminalPredictionEngine {
         self.entries.retain(|entry| !entry.is_held_confirmation());
         let released = self.layout_held_since.take().is_some();
         expired || self.entries.len() != before || released
+    }
+
+    /// The link dropped (`held`: the session keeps the keys typed from now
+    /// on and sends them on the connection that replaces it) or came back.
+    /// While held, what is drawn stays for `link_hold` rather than aging out
+    /// at the stalled echo, so typing through a redial shows at once. Coming
+    /// back, the held keys go out now: their echo is measured, and ages out,
+    /// from this instant, and the stall is never taken for the round trip.
+    /// Answers whether the overlay must be drawn again.
+    pub fn set_link_held(&mut self, held: bool, now: Duration) -> bool {
+        if self.is_link_held == held {
+            return false;
+        }
+        self.is_link_held = held;
+        if held {
+            // Output stops mid-stream: a sequence may be cut in half, and the
+            // replay that ends the outage is read with a fresh scanner. What
+            // is drawn stays: its keys are held or resent, never lost unseen
+            // (a key the session drops comes back as `missed_output`).
+            self.has_observed_alternate_screen_switch = false;
+            self.scanner = self.scanner.restarted();
+            self.row.forget();
+            self.prompt_candidate = None;
+        } else {
+            for entry in &mut self.entries {
+                if entry.standing == Standing::Speculative {
+                    entry.typed_at = entry.typed_at.max(now);
+                }
+            }
+            self.full_screen.link_resumed(now);
+        }
+        self.tick(now)
+    }
+
+    /// Whether the link is held (`set_link_held`).
+    pub fn is_link_held(&self) -> bool {
+        self.is_link_held
     }
 
     /// Advances time with no other event, withdrawing what aged out.
@@ -1321,6 +1363,9 @@ impl TerminalPredictionEngine {
     /// How long a keystroke may go unechoed before what was drawn for it is
     /// taken down: the configured floor, or three round trips on a slower link.
     fn speculative_lifetime(&self) -> Duration {
+        if self.is_link_held {
+            return self.configuration.link_hold;
+        }
         match self.smoothed_echo_latency {
             None => self.configuration.speculative_lifetime,
             Some(latency) => self.configuration.speculative_lifetime.max(latency * 3),
