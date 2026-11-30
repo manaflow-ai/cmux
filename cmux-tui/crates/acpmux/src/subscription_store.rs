@@ -447,6 +447,7 @@ impl<'a> Store<'a> {
         self.delete_locked(id)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn delete_if<T: DeserializeOwned>(
         &self,
         id: &str,
