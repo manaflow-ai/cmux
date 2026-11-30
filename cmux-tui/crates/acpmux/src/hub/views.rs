@@ -797,12 +797,23 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> RowInputs {
+        self.row_inputs_from(session, session.row_meta(), with_tools, change_row)
+    }
+
+    /// [`Hub::row_inputs`] from a given copy of the meta (`row_meta_tests` gathers from the whole
+    /// one too, to prove a row reads none of what [`Session::row_meta`] leaves out).
+    pub(crate) fn row_inputs_from(
+        &self,
+        session: &Session,
+        m: SessionMeta,
+        with_tools: bool,
+        change_row: Option<u64>,
+    ) -> RowInputs {
         use crate::protocol::session::{
             QueuedImage, QueuedPromptSummary, SessionSummary, TurnSummary,
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
-        let m = session.meta();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
