@@ -165,10 +165,11 @@ nonisolated enum SidebarLayoutWire {
         }
     }
 
-    static func layout(_ l: SidebarLayout) -> SidebarJSON {
+    /// `l` with only `rows` (a window of its rows: a splice sends the rows it reads, not the list).
+    static func layout(_ l: SidebarLayout, rows: some Collection<SidebarRow>) -> SidebarJSON {
         func optional(_ v: CGFloat?) -> SidebarJSON { v.map { .number(Double($0)) } ?? .null }
         return .object([
-            "rows": .array(l.rows.map { row($0) }), "totalHeight": .number(Double(l.totalHeight)), "gapY": optional(l.gapY),
+            "rows": .array(rows.map { row($0) }), "totalHeight": .number(Double(l.totalHeight)), "gapY": optional(l.gapY),
             "gapHeight": .number(Double(l.gapHeight)), "gapShift": .number(Double(l.gapShift)),
             "rowSpacing": .number(Double(l.rowSpacing)), "pinnedChatsY": optional(l.pinnedChatsY),
             "earlierChatsY": optional(l.earlierChatsY),
@@ -224,37 +225,25 @@ nonisolated enum SidebarLayoutWire {
 
     // MARK: - Decoding
 
-    /// A reply's layout as rows: each workspace row keeps the content `old` drew for it when Rust left its tree
-    /// fields as they were, else takes `content(id)` (nil: a plain row) with Rust's tree fields.
-    static func readLayout(_ value: SidebarJSON, old: SidebarLayout,
-                       content: (WorkspaceID) -> WorkspaceRowContent?) -> SidebarLayout? {
+    /// A reply layout's rows: a workspace row takes `content(id)` (nil: a plain row), and every row with content
+    /// takes Rust's tree fields (depth, chevron, roll-up) over it.
+    static func readRows(_ value: SidebarJSON, content: (WorkspaceID) -> WorkspaceRowContent?) -> [SidebarRow]? {
         guard case let .object(l) = value, case let .array(rawRows) = l["rows"] ?? .null else { return nil }
         var rows: [SidebarRow] = []
         rows.reserveCapacity(rawRows.count)
         for raw in rawRows {
             guard var row = readRow(raw) else { return nil }
             if case let .object(fields) = raw, case let .object(c) = fields["content"] ?? .null {
-                let depth = c["treeDepth"]?.int ?? 0
-                let fold = c["treeFold"]?.string.flatMap(readTreeFold)
-                let rollUp = c["rollUp"].flatMap(readRollUp)
-                var drawn: WorkspaceRowContent
-                if case let .workspace(id) = row.key {
-                    drawn = old.row(for: row.key)?.content ?? content(id) ?? WorkspaceRowContent()
-                } else {
-                    drawn = WorkspaceRowContent()
-                }
-                (drawn.treeDepth, drawn.treeFold, drawn.rollUp) = (depth, fold, rollUp)
+                var drawn = WorkspaceRowContent()
+                if case let .workspace(id) = row.key, let shown = content(id) { drawn = shown }
+                drawn.treeDepth = c["treeDepth"]?.int ?? 0
+                drawn.treeFold = c["treeFold"]?.string.flatMap(readTreeFold)
+                drawn.rollUp = c["rollUp"].flatMap(readRollUp)
                 row.content = drawn
             }
             rows.append(row)
         }
-        var layout = SidebarLayout(rows: rows, totalHeight: CGFloat(l["totalHeight"]?.double ?? 0),
-                                   gapY: l["gapY"]?.double.map { CGFloat($0) }, gapHeight: CGFloat(l["gapHeight"]?.double ?? 0),
-                                   gapShift: CGFloat(l["gapShift"]?.double ?? 0))
-        layout.rowSpacing = CGFloat(l["rowSpacing"]?.double ?? 0)
-        layout.pinnedChatsY = l["pinnedChatsY"]?.double.map { CGFloat($0) }
-        layout.earlierChatsY = l["earlierChatsY"]?.double.map { CGFloat($0) }
-        return layout
+        return rows
     }
 
     static func readRow(_ value: SidebarJSON) -> SidebarRow? {
