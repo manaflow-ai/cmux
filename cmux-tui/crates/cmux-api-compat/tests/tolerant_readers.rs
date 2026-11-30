@@ -35,11 +35,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "MenuKind, DialogKind, PermissionKind, SurfaceKind, PointerKind, InputEvent: each becomes `#[serde(other)] Unknown`",
     ),
     (
-        "cmux-tui/crates/cmux-remote-protocol/src/rpc.rs",
-        5,
-        "WorkspaceResponse, FileKind, StructuredDiffLineKind, ProcessIoKind, ProcessEvent: each becomes `#[serde(other)] Unknown`",
-    ),
-    (
         "cmux-tui/crates/cmux-pane-protocol/src/git/mod.rs",
         4,
         "GitFileStatus, GitStatus, GitDiffFile, GitDiff: drop deny_unknown_fields",
@@ -51,8 +46,8 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
     ),
     (
         "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
-        3,
-        "ScopeKind, ActionFieldKind: become `#[serde(other)] Unknown`; TransportHandshake: drop deny_unknown_fields",
+        1,
+        "intended strict: TransportHandshake is the auth frame (a bearer token and ticket; nothing else is read before auth)",
     ),
     (
         "cmux-tui/crates/acpmux/src/protocol/composer_status.rs",
