@@ -1851,7 +1851,8 @@ def wants_newest(state, cur, tip, tree_ready=lambda sha: True):
                 or goal_harness_fixed(state, cur, tip) or goal_product_fixed(state, cur, tip))
 
 
-def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_route=False):
+def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_route=False,
+                         controller_done=frozenset()):
     """End the Mac parts still to do of the tip measurement in flight as 'superseded' when a part that never produced a
     reading (unread_missing) runs at newest, the newest measurable commit with a published cmux-tui tree (plan): the
     measurement finishes with the parts that ran, as after no_host_for_tip, and the next tip, which has the part,
@@ -1969,8 +1970,14 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     # lose, so it gives way at once (tip b76703549055, 2026-11-24: 23 h in, 20 of them yielded to the fleet, its only
     # Mac part launch-dock yielded, while web-ui-orchestrator, merged after it, kept NOW's
     # competitive.orchestrator.p99_frame_ms_16_children unknown).
-    mac_done = any(name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
-                   for name, rec in cur.get("parts", {}).items())
+    # A Mac part the controller finished for this measurement counts too (controller_done, controller_mac_done): a
+    # batch's results all come when its last part ends, so the state has none while the batch runs. Tip e21b12629599,
+    # 2026-11-29: its batch's infinite-tabs ended 17:54Z on cmux20-bench and chat-anim was running at the 18:16Z tick,
+    # which saw no Mac part done, gave way at once for web-ui-ladder-500, and dropped chat-anim, tabs and
+    # memory-agents when they came (NOW's chat_typing_key_to_work_p95_ms kept its 11-28 08:05Z reading).
+    mac_done = bool(controller_done) or any(
+        name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
+        for name, rec in cur.get("parts", {}).items())
     if mac_done and hours_between(parse_iso(cur["started_at"]), t) < SUPERSEDE_AFTER_HOURS:
         return None
     have = [p for p in missing if p in supported_parts(newest)]
@@ -2436,7 +2443,8 @@ def wait_for_tree(cur, t, tree_ready):
 
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
-           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False):
+           controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False,
+           controller_done=frozenset()):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2460,12 +2468,14 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     idle_hosts: the measure hosts the controller called idle (controller_idle_hosts), or None; a new tip pins only to
     one of them (tip_pin_host). A bisect step keeps its host: its rows are judged only there.
     side_route: the plan side-asks goal Linux parts at a newer tip (side_linux_pick): an unread one of them keeps the
-    Mac pass in flight (supersede_for_unread)."""
+    Mac pass in flight (supersede_for_unread).
+    controller_done: the Mac parts the controller finished for the measurement in flight whose results the state has
+    not stored yet (controller_mac_done); supersede_for_unread counts them as headway."""
     drop_dead_measurement(state, t, measurable)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
     superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
-                                                                side_route=side_route)
+                                                                side_route=side_route, controller_done=controller_done)
     cur = state.get("current")
     if not cur and bisect and not (candidate and tip_due(state, t)):
         regressed = {part_for_row(name) for name in bisect["rows"]}
@@ -2620,6 +2630,38 @@ def controller_idle_hosts(url=None, timeout=10):
     except (OSError, ValueError, urllib.error.URLError) as error:
         print(f"perf-cron: the controller's idle hosts were not read ({error!r}); a tip pins as before")
         return None
+
+
+def controller_done_parts(raw, cur):
+    """The Mac parts (build aside) the results feed has done for the measurement cur since it started (pure): its
+    sha, state done, and ended no earlier than cur's started_at (an older measurement of the same SHA is not
+    headway). Empty for anything unreadable."""
+    listed = raw.get("results") if isinstance(raw, dict) else None
+    started = parse_started((cur or {}).get("started_at"))
+    if not isinstance(listed, list) or not cur or not started:
+        return set()
+    out = set()
+    for v in listed:
+        value = controller_result(json.dumps(v)) if isinstance(v, dict) else None
+        if not value or value["sha"] != cur.get("sha") or value["state"] != "done":
+            continue
+        if value["part"] == "build" or is_linux_part(value["part"]):
+            continue
+        ended = controller_ended_at(value)
+        if ended and ended >= started:
+            out.add(value["part"])
+    return out
+
+
+def controller_mac_done(cur, url=None, timeout=10):
+    """controller_done_parts from the controller's results feed (CONTROLLER_RESULTS_URL), or an empty set when it
+    was not read: then supersede_for_unread judges from the state alone, as before."""
+    try:
+        return controller_done_parts(http_json(url or os.environ.get("PERF_CRON_RESULTS_URL") or CONTROLLER_RESULTS_URL,
+                                               timeout=timeout), cur)
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        print(f"perf-cron: the controller's results were not read ({error!r}); headway is the state's")
+        return set()
 
 
 def http_json(url, timeout=30):
@@ -3826,10 +3868,25 @@ def _history_time(entry):
         return None
 
 
+def row_measured_at(state, name, sha, t):
+    """When row NAME was measured at commit SHA: its part's store time (state['part_rows'], written as the part
+    finished) when that store is of SHA and not later than T, else T, the time the measurement is judged.
+    A measurement is judged when its last part ends, which can be 15 h after a part ran: dated at the judging, a row
+    read fresh while its value was half a day old. 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262 and the
+    tip was judged at 18:17Z, so NOW's competitive.orchestrator kept that pre-fix 10 ms for 48 h from 18:17Z while
+    every newer probe read 5.3-6.2 ms."""
+    stored = (state.get("part_rows") or {}).get(name) if isinstance(state.get("part_rows"), dict) else None
+    if isinstance(stored, dict) and stored.get("sha") == sha:
+        at = _history_time(stored)
+        if at and at <= t:
+            return iso(at)
+    return iso(t)
+
+
 def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
     """Append each accepted row's good p95 (and the commit, sha) to state['row_history'] (kept HISTORY_DAYS, at most
-    HISTORY_MAX values a row). A row with no history yet starts from its value in prev_good (a state from before the
-    history existed)."""
+    HISTORY_MAX values a row), dated when the row was measured (row_measured_at), not when it was judged. A row with
+    no history yet starts from its value in prev_good (a state from before the history existed)."""
     hist = state.setdefault("row_history", {})
     since = t - datetime.timedelta(days=HISTORY_DAYS)
     for name, r in rows.items():
@@ -3839,7 +3896,7 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": iso(t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4165,7 +4222,7 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
         name = r["name"]
         window, aged_ref = baseline_window(state, r, t, regression)
         samples = [e["p95"] for e in window]
-        value = {"sha": cur["sha"], "p95": r["p95"], "at": iso(t), "run_url": run_url}
+        value = {"sha": cur["sha"], "p95": r["p95"], "at": row_measured_at(state, name, cur["sha"], t), "run_url": run_url}
         prior = pending.get(name) if isinstance(pending.get(name), dict) else {}
         streak = [v for v in prior.get("values") or [] if isinstance(v, dict)][-(REF_RUNS - 1):] + [value]
         entry = {"name": name, "p95": r["p95"], "unit": r.get("unit"), "base": r.get("base"),
@@ -4742,9 +4799,15 @@ def plan(o):
     controller_route = bool(getattr(o, "controller", False)) and not no_mac
     # Read only when this tick may start a tip that could pin a host (tip_pin_host).
     idle_hosts = controller_idle_hosts() if controller_route and candidate and not state.get("current") else None
+    # Read only when a newer tip could take the Mac parts (supersede_for_unread): a running batch's done parts.
+    controller_done = controller_mac_done(gone_by) if newest and controller_route else set()
+    if controller_done:
+        print(f"perf-cron: the controller has done {', '.join(sorted(controller_done))} of {gone_by['sha'][:12]}, "
+              f"not stored yet: the measurement is making headway")
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
                controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
-               side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT))
+               side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT),
+               controller_done=controller_done)
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
@@ -4755,7 +4818,10 @@ def plan(o):
     if d.get("linux_parts") and state.get("current"):
         cur = state["current"]
         starved = linux_starved(state, d["linux_parts"], t)
-        runners, linux_request, waiting = linux_picks(cur, d["linux_parts"], t, bool(getattr(o, "linux_controller", False)),
+        # A part that waits for a run of its own is not routed again (linux_route would count an unanswered request).
+        detached = [p for p in linux_detached_parts(cur) if p in d["linux_parts"]]
+        runners, linux_request, waiting = linux_picks(cur, [p for p in d["linux_parts"] if p not in detached], t,
+                                                      bool(getattr(o, "linux_controller", False)),
                                                       commit_has(d["sha"], LINUX_SCRIPT), starved)
         for part in sorted(starved & set(runners)):
             print(f"perf-cron: Linux part {part}: no rows stored for {LINUX_STARVED_HOURS} h; on the runner, not asked of "
@@ -4764,9 +4830,21 @@ def plan(o):
             print(f"perf-cron: Linux part {part}: its request to the build controller waits for an answer")
         if linux_request:
             print(f"perf-cron: Linux part {linux_request}: asked of the build controller")
+        for part in detached:
+            print(f"perf-cron: Linux part {part}: its own run's result is awaited")
+        runners, detach = linux_detach(cur, runners, t)
+        for part in detach:
+            print(f"perf-cron: Linux part {part}: its job may take {linux_job_minutes(part)} minutes (over "
+                  f"{LINUX_DETACH_OVER_MINUTES}); the report starts it in a run of its own, not on this tick's linux job")
         if runners != d["linux_parts"]:
             d["reason"] += (f"; Linux: {', '.join(runners) or 'none'} on the runners, {linux_request or 'none'} asked of "
                             f"the controller, {len(waiting)} waiting for its answer")
+            if detach or detached:
+                d["reason"] += f", {', '.join([*detach, *detached])} in a run of its own"
+        for requested in detach:
+            cur.setdefault("configs", {})[requested] = part_config(requested)
+        # Like a request in its answer window: nothing else runs the part, and the wait is a yield.
+        waiting = [*waiting, *detach, *detached]
     side_request = ""
     if not linux_request and not runners and not waiting:
         side_request = side_linux_pick(state, tip, t, bool(getattr(o, "linux_controller", False)),
@@ -5750,6 +5828,12 @@ def report(o, t=None):
     cur = state.get("current")
     fleet_done = False
     before_names = sorted(r["name"] for r in state.get("regressions") or [])
+    detached_lost = {}
+    if linux_detached_parts(cur):
+        found, detached_lost, kept = linux_detached_results(o.repo, cur, getattr(o, "linux_runner", ""), t,
+                                                            tempfile.mkdtemp(prefix="perf-cron-linux-detached-"))
+        o.result = [*o.result, *found]
+        changed = changed or kept
     for spec in o.result:
         part, _, part_dir = spec.partition("=")
         part_dir = linux_result_dir(part_dir, part, o.result)
@@ -5763,7 +5847,9 @@ def report(o, t=None):
             with open(path) as f:
                 result = json.load(f)
         except (OSError, ValueError):
-            result = missing_result(part_dir, part, getattr(o, "linux_job", ""), getattr(o, "linux_download", ""))
+            # A detached part's own run left none (linux_detached_results), else this tick's job did.
+            result = detached_lost.get(part) or missing_result(part_dir, part, getattr(o, "linux_job", ""),
+                                                               getattr(o, "linux_download", ""))
         if result is None and not is_linux_part(part):
             # The fleet check said no: no attempt, but the wait does not count against ABANDON_HOURS, the issue
             # says when the bench host is gone from the controller, and a host it found offline is not pinned.
@@ -6017,6 +6103,142 @@ LINUX_STARVED_HOURS = 24
 def linux_answer_minutes(part):
     """How long a Linux part's request may go unanswered before it counts as such (pure)."""
     return linux_job_minutes(part) + LINUX_ANSWER_SLACK_MINUTES
+
+
+# A Linux part whose job cap (linux_job_minutes) is over this runs in a run of its own, outside the tick
+# (linux_detaches). The tick's report job needs its linux job, and the workflow's ticks share one concurrency group
+# (the plan reads the state and the report writes it in one run), so a part on the tick's linux job kept the tick
+# open and the next one pending: no Mac part was asked for and no controller result was stored until it ended, and
+# GitHub keeps one pending run a group, so a newer result run replaces an older one. 2026-11-29 (cmux#24569): ticks
+# were open 101, 145, 94 and 131 minutes on infinite-items (run 46295522453: every other Linux part was done 13
+# minutes in, the tick stayed open 18:29Z to 20:41Z; the memory-agents result run 46298268079 of 18:59Z waited 102
+# minutes behind it, and the pending run 46297049374 was cancelled) and 59 minutes on web-ui-god; every other tick
+# took 0 to 7 minutes. The plan keeps such a part in cur['linux_detached'], the report job starts this workflow for
+# it with linux_matrix (start_linux_detached; that run holds no tick and plans nothing) and a later tick's report
+# reads its result artifact by name (linux_detached_results), so no result depends on a dispatch that can be replaced.
+LINUX_DETACH_OVER_MINUTES = 90
+LINUX_DETACHED_ARTIFACT = "perf-cron-linux-detached"
+
+
+def linux_detaches(part):
+    """Whether a Linux part the runner takes runs in its own run instead of the tick's linux job (pure)."""
+    return linux_job_minutes(part) > LINUX_DETACH_OVER_MINUTES
+
+
+def linux_detached_artifact(sha, part):
+    """The artifact a detached Linux part's run uploads (pure; the workflow's linux job builds the same name): it
+    carries no run id, so a later tick finds it."""
+    return f"{LINUX_DETACHED_ARTIFACT}-{sha}-{part}"
+
+
+def linux_detached_parts(cur):
+    """The Linux parts of the measurement that wait for a run of their own (pure)."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) else None
+    return sorted(p for p, e in held.items() if isinstance(e, dict)) if isinstance(held, dict) else []
+
+
+def linux_detach(cur, runners, t):
+    """Split the plan's runner parts (pure but for CUR): (the tick's linux matrix, the parts that go to a run of their
+    own). The latter are kept in cur['linux_detached'] with when they were picked; the report job starts their runs."""
+    out = [p for p in runners if linux_detaches(p)]
+    for part in out:
+        cur.setdefault("linux_detached", {})[part] = {"asked_at": iso(t)}
+    return [p for p in runners if p not in out], out
+
+
+def start_linux_detached(repo, sha, part, runner):
+    """Start this workflow for one Linux part at SHA on RUNNER, outside the tick (the report job: actions: write)."""
+    gh_request(f"/repos/{repo}/actions/workflows/{os.path.basename(STATE_WORKFLOW)}/dispatches", "POST",
+               {"ref": STATE_BRANCH, "inputs": {"linux_matrix": linux_matrix([part]), "linux_sha": sha,
+                                                "linux_runner": runner}})
+
+
+def fetch_linux_detached(repo, sha, part, since, out_dir):
+    """Download the result a detached Linux part's run uploaded after SINCE into OUT_DIR; True when there is one. Only
+    an artifact of this workflow on the measured branch counts (untrusted_state_artifact), newest first."""
+    env_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
+    repo_id = int(env_id) if env_id.isdigit() and os.environ.get("GITHUB_REPOSITORY") == repo \
+        else gh_request(f"/repos/{repo}").get("id")
+    runs = {}
+
+    def run_of(run_id):
+        if run_id not in runs:
+            try:
+                runs[run_id] = gh_request(f"/repos/{repo}/actions/runs/{int(run_id)}")
+            except (TypeError, ValueError, urllib.error.HTTPError):
+                runs[run_id] = None
+        return runs[run_id]
+    name = linux_detached_artifact(sha, part)
+    found = gh_request(f"/repos/{repo}/actions/artifacts?name={name}&per_page=20").get("artifacts", [])
+    for a in sorted(found, key=lambda a: a.get("created_at") or "", reverse=True):
+        made = parse_started(a.get("created_at"))
+        if a.get("expired") or a.get("name") != name or not made or (since and made < since):
+            continue
+        why = untrusted_state_artifact(a, repo_id, run_of)
+        if why:
+            print(f"perf-cron: Linux part {part}: artifact {a.get('id')} skipped: {why}")
+            continue
+        os.makedirs(out_dir, exist_ok=True)
+        zipfile.ZipFile(io.BytesIO(download_redirected(a["archive_download_url"]))).extractall(out_dir)
+        print(f"perf-cron: Linux part {part}: the result of its own run {(a.get('workflow_run') or {}).get('id')} "
+              f"(artifact {a.get('id')}, {a.get('created_at')})")
+        return True
+    return False
+
+
+def linux_detached_results(repo, cur, runner, t, out_root, start=None, fetch=None):
+    """The report's side of the detached Linux parts (keeps cur['linux_detached']): starts the run of each part the
+    plan picked (run_at), reads the result of each started one, and gives up on one with no result
+    linux_answer_minutes after its start. Returns (specs, lost, changed): SPECS are report --result values of the
+    results read, LOST maps a part given up on to the failure to record (it names "runner left no result", so it runs
+    once more first, as a runner of the tick that left none), CHANGED says the state has to be saved. A refused call
+    (GitHub's rate limit, no token) leaves the part as it is for the next tick; a part that was never started within
+    its window goes back to the plan unrecorded."""
+    held = cur.get("linux_detached") if isinstance(cur, dict) and isinstance(cur.get("linux_detached"), dict) else {}
+    specs, lost, changed = [], {}, False
+    start, fetch = start or start_linux_detached, fetch or fetch_linux_detached
+    for part in sorted(held):
+        e = held[part]
+        if not isinstance(e, dict) or part not in PART_BY_NAME or part not in (cur.get("parts_todo") or []):
+            held.pop(part)  # stored by another route meanwhile, or not a part any more
+            changed = True
+            continue
+        asked, ran = parse_started(e.get("asked_at")), parse_started(e.get("run_at"))
+        try:
+            if not ran and runner and repo:
+                start(repo, cur["sha"], part, runner)
+                e["run_at"] = iso(t)
+                changed = True
+                print(f"perf-cron: Linux part {part}: started in a run of its own (cap {linux_job_minutes(part)} "
+                      "minutes; this tick does not wait for it)")
+                continue
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                if fetch(repo, cur["sha"], part, ran, part_dir):
+                    specs.append(f"{part}={part_dir}")
+                    held.pop(part)
+                    changed = True
+                    continue
+        except (RateLimited, urllib.error.URLError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            print(f"perf-cron: Linux part {part}: its own run was not {'read' if ran else 'started'} this tick "
+                  f"({type(error).__name__}: {error}); the next tick tries again")
+        since = ran or asked
+        if not since or (t - since).total_seconds() >= linux_answer_minutes(part) * 60:
+            held.pop(part)
+            changed = True
+            if ran:
+                part_dir = os.path.join(out_root, part)
+                specs.append(f"{part}={part_dir}")
+                lost[part] = {"state": "failed", "no_result": True, "tail": [
+                    f"perf cron: the {part} runner left no result (its own run, started {iso(ran)}, uploaded none "
+                    f"within {linux_answer_minutes(part)} minutes: a setup step failed, it hit its "
+                    f"{linux_job_minutes(part)}-minute timeout, it lost its runner or it never got one)"]}
+            else:
+                print(f"perf-cron: Linux part {part}: no run of its own was started in {linux_answer_minutes(part)} "
+                      "minutes; the plan picks it again")
+    if isinstance(cur, dict) and not held:
+        cur.pop("linux_detached", None)
+    return specs, lost, changed
 
 
 def linux_route(cur, part, t, controller, has_script):
@@ -6537,6 +6759,8 @@ def main(argv=None):
                    help="the linux matrix job's result (needs.linux.result): why a Linux part left no result.json")
     s.add_argument("--linux-download", default="",
                    help="the outcome of the report's download of the Linux parts' artifacts (not success: one attempt)")
+    s.add_argument("--linux-runner", default="",
+                   help="the plan's linux_runner: the label a Linux part's own run takes (start_linux_detached)")
     s.add_argument("--finish", action="store_true", help="finish a measurement whose parts all ran")
     s.add_argument("--issues", action="store_true", help="open, update or close the regression issue")
     s.add_argument("--output")

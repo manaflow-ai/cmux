@@ -397,11 +397,13 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         let restarted = use_gateway(hub, agent, text(params, "sessionId")).await?;
         return Ok(json!({"gateway": true, "restarted": restarted}));
     }
-    if m != method::MUX_AGENT_LOGIN_CANCEL {
+    // A sign-out may run on a team machine too: it only takes a login off, which every member
+    // (all the same user there) could do already.
+    if m != method::MUX_AGENT_LOGIN_CANCEL && m != method::MUX_AGENT_LOGIN_LOGOUT {
         machine(hub).refuse_shared().map_err(error)?;
     }
     match m {
-        method::MUX_AGENT_LOGIN_STATUS | method::MUX_AGENT_LOGIN_LOGOUT => {
+        method::MUX_AGENT_LOGIN_STATUS => {
             let agent = agent_of(params)?;
             if agent != Agent::Claude || params.get("sessionId").is_some() {
                 return Err(error(LoginError::new(
@@ -410,13 +412,33 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 )));
             }
             let (cli, _) = cli(hub, agent, params).await?;
-            if m == method::MUX_AGENT_LOGIN_STATUS {
-                return login::claude_status(&machine(hub), &cli).await.map_err(error);
+            login::claude_status(&machine(hub), &cli).await.map_err(error)
+        }
+        // This machine's own login of one provider off, read back (`machine_sign_out.rs`):
+        // Settings' Claude sign-out and the break glass `cmux vm logout`.
+        method::MUX_AGENT_LOGIN_LOGOUT => {
+            let agent = agent_of(params)?;
+            if !login::machine_sign_out::PROVIDERS.contains(&agent)
+                || params.get("sessionId").is_some()
+            {
+                return Err(error(LoginError::new(
+                    reason::UNSUPPORTED,
+                    "expected this machine's Claude, Codex or Gemini login",
+                )));
             }
-            login::claude_logout(&machine(hub), &cli).await.map_err(error)?;
-            hub.login_changed("claude", &cli.store(agent), None).await?;
-            restart_claude_account(hub, &cli.store(agent)).await?;
-            Ok(json!({"signedIn": false}))
+            // A missing CLI does not stop a sign-out: its files are where it would keep them.
+            let cli = match cli(hub, agent, params).await {
+                Ok((cli, _)) => cli,
+                Err(_) => Cli { program: agent.program().to_owned(), ..Cli::default() },
+            };
+            let done = login::machine_sign_out::sign_out(&cli, agent).await.map_err(error)?;
+            let store = cli.store(agent);
+            // Each chat on this login reads its sign-in again: its card says signed out.
+            hub.login_changed(agent.name(), &store, None).await?;
+            if agent == Agent::Claude {
+                restart_claude_account(hub, &store).await?;
+            }
+            serde_json::to_value(done).map_err(|e| RpcError::internal(e.to_string()))
         }
         method::MUX_AGENT_LOGIN_START | method::MUX_AGENT_LOGIN_RECOVER_START => {
             let agent = agent_of(params)?;
