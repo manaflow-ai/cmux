@@ -119,6 +119,38 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
 phase.next = 0  # the next fixture machine to flip, across phases
 
 
+def seed(app, machines: int, deadline: float, batch: int = 50) -> dict:
+    """Seeds `machines` fixture machines, `batch` per call, until `deadline`. A seeding app is the slow thing measured:
+    a call its 2 s control queue never started (`timeout` with `not_run`, or `busy`) or a reply slower than the socket's
+    wait is asked again, and the count comes from the app (each call answers the machines it holds), so a retry seeds
+    nothing twice. The first runs (2026-11-30, cmux25 and cmux29) stopped at the first such call with no number."""
+    def ask(params: dict) -> dict | None:
+        try:
+            reply = app.call("debug.cloud_machine_fixture", {"churn": params},
+                             timeout=max(5.0, min(300.0, deadline - time.monotonic())))
+        except (TimeoutError, OSError) as error:
+            print(f"machine-churn: seeding: {error!r}; asking again", flush=True)
+            return None
+        error = reply.get("error")
+        if error and (error.get("code") in ("timeout", "busy") or (error.get("data") or {}).get("not_run")):
+            return None
+        return reply
+
+    seeded: dict = {"machines": 0}
+    while time.monotonic() < deadline:
+        held = seeded.get("machines") or 0
+        if held >= machines:
+            break
+        reply = ask({"machines": min(batch, machines - held)})
+        while reply is None and time.monotonic() < deadline:
+            time.sleep(1)
+            reply = ask({})  # how many it holds now: a call that timed out may still have seeded
+        if reply is None or reply.get("error"):
+            return reply or seeded
+        seeded = reply
+    return seeded
+
+
 def run(opts) -> dict:
     from bench_launch import BenchApp, LaunchError, gui_session
     sfb = __import__("scale-fixture-bench")  # its socket client (the module name has a dash)
@@ -139,9 +171,7 @@ def run(opts) -> dict:
         return report
     try:
         app = sfb.App(bench.socket)
-        seeded = {}
-        for _ in range(0, opts.machines, 50):
-            seeded = app.call("debug.cloud_machine_fixture", {"churn": {"machines": min(50, opts.machines - (seeded.get("machines") or 0))}})
+        seeded = seed(app, opts.machines, deadline=time.monotonic() + opts.seed_timeout)
         report["seed"] = seeded
         if (seeded.get("machines") or 0) < opts.machines:
             report["fixture_short"] = f"{seeded.get('machines')} of {opts.machines} machines seeded: {seeded}"
@@ -166,6 +196,7 @@ def main(argv=None) -> int:
     ap.add_argument("--flips-per-second", type=float, default=5)
     ap.add_argument("--seconds", type=float, default=20)
     ap.add_argument("--settle", type=float, default=5)
+    ap.add_argument("--seed-timeout", type=float, default=900, help="seconds the seeding may take in all")
     ap.add_argument("--sample", action="store_true", default=True)
     opts, _ = ap.parse_known_args(argv)
     os.makedirs(opts.out, exist_ok=True)
