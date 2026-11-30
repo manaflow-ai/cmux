@@ -123,6 +123,12 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// Each machine's root drive bandwidth cap in MB/s (Firecracker `rate_limiter`); 0 is off.
+    pub disk_mbps: u32,
+    /// Each machine's root drive operations-per-second cap; 0 is off.
+    pub disk_iops: u32,
+    /// MiB the root filesystem keeps free once every sparse disk is full; 0 is off (S6).
+    pub disk_reserve_mib: u64,
     /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
     /// is paused to disk and kept. None (the default) is off.
     pub lease_grace: Option<Duration>,
@@ -149,6 +155,9 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_mbps: 0,
+            disk_iops: 0,
+            disk_reserve_mib: 0,
             lease_grace: None,
         }
     }
@@ -209,6 +218,7 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 mod paths;
 
+mod disk_reserve;
 mod drain;
 
 /// How long a machine restored from disk has for its guest agent to answer.
@@ -309,6 +319,8 @@ pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
 mod abuse;
+mod boot;
+mod disk_limit;
 pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
 
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
@@ -803,6 +815,7 @@ impl Host {
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "disk_reserve_mib": self.cfg.disk_reserve_mib,
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
             "raw_guest_io": self.cfg.raw_guest_io,
@@ -987,7 +1000,7 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&image_dir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -1016,18 +1029,7 @@ impl Host {
         let t = Instant::now();
         let api = self.api_sock(&dir);
         let booted = async {
-            fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": kernel, "boot_args": boot_args.trim(),
-            }))).await?;
-            fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
-                "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
-            }))).await?;
-            fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
-            fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
-            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": self.vsock_uds()}))).await?;
-            fc::call(&api, "PUT", "/mmds/config", Some(&mmds_config())).await?;
-            fc::call(&api, "PUT", "/mmds", Some(&mmds_data(&id))).await?;
-            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"}))).await?;
+            self.boot_calls(&api, &kernel, boot_args.trim(), vcpus, mem_mib, &id).await?;
             vsock::wait_ready(&self.vsock_path(&dir), self.cfg.boot_timeout).await
         }
         .await;
@@ -1413,7 +1415,7 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&sdir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
