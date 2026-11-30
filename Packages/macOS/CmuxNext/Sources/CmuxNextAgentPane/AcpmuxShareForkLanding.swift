@@ -12,7 +12,7 @@ public import Foundation
             guard let environment else { return ActionWorkFailure(refusal: .unavailable, reason: refused("acpmux")) }
             switch await land(link, environment: environment) {
             case .success(let id):
-                do { try open(id); return nil } catch { return ActionWorkFailure(refusal: .unavailable, reason: (error as? ActionFailure)?.message ?? "\(error)") }
+                do { try open(id); return nil } catch { return ActionWorkFailure(refusal: .unavailable, reason: "\(error)") } // an ActionFailure prints its message
             case .failure(let why): return ActionWorkFailure(refusal: .unavailable, reason: refused(why.reason))
             }
         }
