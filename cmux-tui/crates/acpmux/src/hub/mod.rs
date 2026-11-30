@@ -329,6 +329,7 @@ pub(crate) mod pool_pressure;
 mod move_interrupts;
 pub(crate) mod plan_first;
 pub(crate) mod prefetch;
+mod prefetch_arrival;
 pub mod presence;
 /// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
@@ -2739,6 +2740,7 @@ impl Hub {
             cancels: AtomicU64::new(0),
             claim_runs: StdMutex::new(Default::default()),
             prefetch: StdMutex::new(None),
+            working_set_sent: AtomicBool::new(false),
             start_retry_wake: Notify::new(),
             start_retry_waits: AtomicBool::new(false),
             start_retry_cancels: AtomicU64::new(start_retry::NO_RETRY),

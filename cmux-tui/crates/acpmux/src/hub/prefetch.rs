@@ -28,7 +28,9 @@
 //!
 //! With the session manifest on (`session_manifest.rs`, RFD 0181 B7 step 19), the files in the
 //! session's folder a turn attached are kept in its manifest as its working set
-//! (`session_manifest::keep_prefetched`), carried by a move and a same-folder fork.
+//! (`session_manifest::keep_prefetched`), carried by a move and a same-folder fork; the chat's
+//! first turn on a daemon (after a move, a fork or a restart) attaches that set again, read
+//! here, instead of the agent reading the files again (step 20, `prefetch_arrival.rs`).
 //!
 //! Off: `agents.harnessMagic.prefetch.enabled: false` in the settings file, or
 //! `ACPMUX_HM_PREFETCH=0` in the daemon's environment.
@@ -433,7 +435,18 @@ pub fn plan_within(
     total_cap: usize,
     file_cap: usize,
 ) -> Option<Plan> {
-    let refs = extract(text);
+    plan_refs(extract(text), cwd, home, first, total_cap, file_cap)
+}
+
+/// [`plan_within`] for `refs` already extracted (a prompt's, and a carried working set's).
+pub fn plan_refs(
+    refs: Vec<Ref>,
+    cwd: &Path,
+    home: Option<&Path>,
+    first: bool,
+    total_cap: usize,
+    file_cap: usize,
+) -> Option<Plan> {
     if refs.is_empty() {
         return None;
     }
@@ -508,6 +521,8 @@ pub struct PrefetchTurn {
     reread: u64,
     read: HashSet<String>,
     edited: HashSet<String>,
+    /// The canonical paths it attached from the carried working set (`prefetch_arrival.rs`).
+    arrival: Vec<String>,
 }
 
 fn read_verb(command: &str) -> bool {
@@ -554,6 +569,16 @@ impl PrefetchTurn {
             tokens: plan.tokens,
             ..Default::default()
         }
+    }
+
+    /// This turn's prefetch with `arrival`, the files it attached from the carried working set.
+    pub fn arrived(self, arrival: Vec<String>) -> Self {
+        PrefetchTurn { arrival, ..self }
+    }
+
+    /// How many carried files the turn did not read again: the re-reads the arrival saved.
+    pub fn arrival_saved(&self) -> usize {
+        self.arrival.iter().filter(|f| !self.read.contains(*f)).count()
     }
 
     fn matches(&self, path: &str) -> Option<usize> {
@@ -669,8 +694,10 @@ impl super::Hub {
         blocks: &mut Vec<Value>,
     ) {
         *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // The working set its manifest carries, on its first turn here (`prefetch_arrival.rs`).
+        let carried = self.arrival_set(session);
         // Most prompts name no file: no settings read, no thread.
-        if extract(text).is_empty() {
+        if carried.is_empty() && extract(text).is_empty() {
             return;
         }
         let (cwd, first) = {
@@ -682,15 +709,23 @@ impl super::Hub {
             if !enabled() {
                 return None;
             }
-            let plan = plan(&text, &cwd, dirs::home_dir().as_deref(), first)?;
-            Some((plan, std::fs::canonicalize(&cwd).ok()))
+            let mut refs = extract(&text);
+            refs.extend(super::prefetch_arrival::refs(&carried));
+            let (total, file) = (TOTAL_TOKENS * CHARS_PER_TOKEN, FILE_TOKENS * CHARS_PER_TOKEN);
+            let plan = plan_refs(refs, &cwd, dirs::home_dir().as_deref(), first, total, file)?;
+            let folder = std::fs::canonicalize(&cwd).ok();
+            let arrived = super::prefetch_arrival::attached(&plan, folder.as_deref(), &carried);
+            Some((plan, folder, arrived))
         });
-        let Ok(Ok(Some((plan, folder)))) = tokio::time::timeout(BUDGET, job).await else { return };
+        let Ok(Ok(Some((plan, folder, arrived)))) = tokio::time::timeout(BUDGET, job).await else {
+            return;
+        };
         if let Some(folder) = folder {
             self.keep_working_set(session, &folder, &plan);
         }
+        crate::session_manifest::note_arrival_attached(arrived.len());
         *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(PrefetchTurn::new(turn_id, &plan));
+            Some(PrefetchTurn::new(turn_id, &plan).arrived(arrived));
         blocks.push(plan.block);
     }
 
@@ -727,9 +762,13 @@ impl super::Hub {
     ) -> Map<String, Value> {
         let mut slot = session.prefetch.lock().unwrap_or_else(|e| e.into_inner());
         match slot.as_ref() {
-            Some(p) if p.turn_id == turn_id => {
-                slot.take().map(|p| p.counters()).unwrap_or_default()
-            }
+            Some(p) if p.turn_id == turn_id => slot
+                .take()
+                .map(|p| {
+                    crate::session_manifest::note_arrival_saved(p.arrival_saved());
+                    p.counters()
+                })
+                .unwrap_or_default(),
             _ => Map::new(),
         }
     }

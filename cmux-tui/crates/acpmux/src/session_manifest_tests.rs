@@ -603,3 +603,25 @@ fn prefetched_files_are_kept_relative_and_shown_as_a_count() {
     keep_prefetched(true, &mut chat.manifest, &cwd, folder, &many);
     assert_eq!(chat.manifest.as_ref().unwrap().prefetched.len(), MAX_PREFETCHED);
 }
+
+/// The set a first turn attaches (step 20): a moved chat's (its manifest rebound to its folder
+/// there) and a same-folder fork's; none for a fork into another folder, or off.
+#[test]
+fn a_move_and_a_same_folder_fork_attach_the_carried_set_and_another_folder_does_not() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let folder = Path::new("/repo");
+    keep_prefetched(true, &mut chat.manifest, folder, folder, &[folder.join("notes.md")]);
+    let want = vec!["notes.md".to_owned()];
+    let there = moved(&chat, "/b/repo");
+    assert_eq!(arrival_set(true, there.manifest.as_ref(), Path::new("/b/repo")), want);
+    let fork = forked(&chat, "/repo");
+    assert_eq!(arrival_set(true, fork.manifest.as_ref(), folder), want);
+    let away = forked(&chat, "/other");
+    assert!(arrival_set(true, away.manifest.as_ref(), Path::new("/other")).is_empty());
+    assert!(arrival_set(false, fork.manifest.as_ref(), folder).is_empty(), "off: none");
+    let shown = arrival_shown_with(true).unwrap();
+    assert!(shown["attached"].is_u64() && shown["rereadsSaved"].is_u64(), "{shown}");
+    assert_eq!(arrival_shown_with(false), None, "off: nothing shown");
+}

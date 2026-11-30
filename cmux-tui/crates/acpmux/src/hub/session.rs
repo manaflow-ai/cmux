@@ -563,6 +563,9 @@ pub struct Session {
     pub(super) claim_runs: StdMutex<super::claim_check::ClaimRuns>,
     /// The running turn's prefetched files and the reads of them since (`prefetch.rs`).
     pub(super) prefetch: StdMutex<Option<super::prefetch::PrefetchTurn>>,
+    /// Its manifest's working set was looked at for this daemon's first turn of it
+    /// (`prefetch_arrival.rs`): set once, so the set is attached at most once per daemon.
+    pub(super) working_set_sent: AtomicBool,
     /// Its command calls while its harness's sandbox refuses them, newest last and bounded
     /// (`harness_sandbox.rs`): one that completes ends the failure. Empty otherwise.
     pub(super) harness_sandbox_calls: StdMutex<std::collections::VecDeque<String>>,
