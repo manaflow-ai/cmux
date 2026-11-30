@@ -264,6 +264,7 @@ impl Hub {
     /// The reply to `_acpmux/watch {afterSeq: after}` of a list that holds this daemon's own rows
     /// only (`own_only`, a peer's link) or the peers' too, with tools when `tools`. None: `after`
     /// is not a cursor this log can follow (reset).
+    #[cfg(test)]
     pub(crate) fn list_follow(
         &self,
         after: u64,
@@ -271,6 +272,19 @@ impl Hub {
         tools: bool,
         budget: usize,
     ) -> Option<Follow> {
+        self.list_follow_in(after, super::page_replies::Reach::own_only(own_only), tools, budget)
+    }
+
+    /// [`Self::list_follow`] of a list that holds the rows `reach` does: a list with no hub
+    /// machine's rows (`Reach::NO_HUB`) follows none of their changes either.
+    pub(crate) fn list_follow_in(
+        &self,
+        after: u64,
+        reach: super::page_replies::Reach,
+        tools: bool,
+        budget: usize,
+    ) -> Option<Follow> {
+        let own_only = reach.is_own();
         self.tell_reached();
         let since = self.events.list_since(after)?;
         let mut sessions: Vec<String> = Vec::new();
@@ -297,8 +311,12 @@ impl Hub {
                     let held = held.or_else(|| {
                         let mine =
                             |r: &RemoteSession| r.peer == *peer && r.receipt.mux_session_id == *mux;
-                        self.mesh_book_rows(mine).into_iter().next()
+                        reach.hub.then(|| self.mesh_book_rows(mine).into_iter().next()).flatten()
                     });
+                    // A list that holds no hub row hears neither its change nor its removal.
+                    if held.is_none() && !reach.hub {
+                        continue;
+                    }
                     // The row's own text, not parsed (`peer_row.rs`).
                     held.map(|r| super::peers::listed_remote_text(&r, &states, tools))
                 }
