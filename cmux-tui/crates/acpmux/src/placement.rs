@@ -769,18 +769,20 @@ fn provider<'a>(name: &str, m: &'a Value) -> Option<&'a str> {
 /// own name's place in the list, else its provider's (`provider`). `None`: no list, a list
 /// that cannot be read (not a list of distinct providers or machine names, which lane-place
 /// refuses; placement then weighs no tier, as before the list), or a host in no tier.
-fn tier(registry: Option<&Value>, name: &str) -> Option<(usize, String)> {
+/// The registry's `lane_place.placement_preference` when it can be read (`tier`).
+fn tier_order(registry: Option<&Value>) -> Option<Vec<&str>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
     let order = registry.pointer("/lane_place/placement_preference")?.as_array()?;
     let order: Vec<&str> = order.iter().map(Value::as_str).collect::<Option<_>>()?;
     let distinct = order.iter().enumerate().all(|(i, p)| order.iter().take(i).all(|q| q != p));
     let known = order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p));
-    if !distinct || !known {
-        return None;
-    }
-    let want = canonical(name);
-    let (key, m) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want))?;
+    (distinct && known).then_some(order)
+}
+
+/// `tier` of registry machine `key` (`m`) in `order` (`tier_order`).
+fn tier_in(order: Option<&[&str]>, key: &str, m: &Value) -> Option<(usize, String)> {
+    let order = order?;
     let place = |want: &str| order.iter().enumerate().find(|(_, o)| **o == want);
     let (at, of) = place(key).or_else(|| place(provider(key, m)?))?;
     Some((at, (*of).to_owned()))
@@ -997,13 +999,14 @@ pub fn place_demoting(
     registry: Option<&Value>,
     work: Work,
 ) -> Value {
-    let hosts = lane_hosts(registry);
-    let lanes_of = |name: &str| -> Option<Lanes> {
-        let Some(hosts) = &hosts else { return Some(Lanes::default()) };
-        registry_lanes(hosts, name).filter(Value::is_object).map(|l| Lanes::from_registry(&l))
-    };
-    let mut weighed: Vec<Weighed> =
-        candidates.iter().map(|c| weigh(c, lanes_of(&c.name), work)).collect();
+    // The cell in one pass (`router_score::Cell`): each candidate's lanes, tier and rent, and its
+    // equivalence class, read from the registry by name once, not once per host.
+    let cell = router_score::Cell::build(candidates, registry);
+    let mut weighed: Vec<Weighed> = cell
+        .members
+        .iter()
+        .map(|m| weigh(&candidates[m.at], m.lanes.clone(), work))
+        .collect();
     for w in weighed.iter_mut() {
         let name = canonical(&w.name);
         w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
@@ -1038,9 +1041,9 @@ pub fn place_demoting(
     // A host that takes the work and shows room for a lane gets its placement_preference
     // tier, as lane-place gives one only to a host with headroom: a full, busy or unread host
     // gets none, so the next tier or the most room decides.
-    for w in weighed.iter_mut() {
+    for (w, m) in weighed.iter_mut().zip(&cell.members) {
         if w.refused.is_none() && w.room.is_some_and(|r| r >= 1.0) {
-            w.tier = tier(registry, &w.name);
+            w.tier = m.tier.clone();
             if let Some((at, of)) = &w.tier {
                 w.why.push_str(&format!(
                     ", tier {} ({of}, lane_place.placement_preference)",
@@ -1094,7 +1097,32 @@ pub fn place_demoting(
             .then(a.lanes.rank.total_cmp(&b.lanes.rank))
             .then(a.live.unwrap_or(u64::MAX).cmp(&b.live.unwrap_or(u64::MAX)))
     });
-    let pick = order.first();
+    // The router's score (RFD 0220 B7, `router_score.rs`): power-of-d over the equivalence
+    // classes, pack or spread by the work's class tag, then locality, then cost. It decides among
+    // the hosts that fit; with none, the ladder above (unread, then least far past its limits)
+    // stands, so the router never turns a fit into an over-cap pick or a fit away.
+    // `ACPMUX_ROUTER_SCORE=0`: the order above alone, as before B7.
+    let routed = (std::env::var("ACPMUX_ROUTER_SCORE").as_deref() != Ok("0")).then(|| {
+        let r = router_score::route(
+            &cell,
+            candidates,
+            demoted,
+            work,
+            router_score::last(work).as_deref(),
+            router_score::seed(),
+        );
+        if let Some(at) = r.pick {
+            router_score::remember(work, &candidates[at].name);
+        }
+        r
+    });
+    let routed_pick = routed
+        .as_ref()
+        .and_then(|r| r.pick)
+        .filter(|_| !overloaded)
+        .and_then(|at| weighed.iter().find(|w| w.name == candidates[at].name));
+    let pick = routed_pick.or_else(|| order.first().copied());
+    let pick = pick.as_ref();
     let why = match pick {
         Some(w) if overloaded => format!(
             "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn{})",
@@ -1126,7 +1154,9 @@ pub fn place_demoting(
         "localOver": local_over,
         "work": work.as_str(),
         "tier": pick.and_then(|w| w.tier.as_ref()).map(|(at, of)| json!({"index": at.saturating_add(1), "of": of})),
-        "hosts": weighed.iter().map(|w| json!({
+        // The router's decision (`router_score.rs`): its pick, d, classes, hosts weighed.
+        "router": routed.as_ref().map(|r| r.to_json(candidates)),
+        "hosts": weighed.iter().zip(&cell.members).map(|(w, m)| json!({
             "name": w.name,
             "local": w.local,
             "ok": w.refused.is_none(),
@@ -1144,7 +1174,7 @@ pub fn place_demoting(
             // Refused only for room, load or swap: it may still take work (`overloaded`).
             "load": w.load,
             // Its placement cost in dollars (RFD 0182 B7, `placement_cost.rs`); not yet ordered by.
-            "cost": cost::host_cost(registry, &w.name, w.local, work),
+            "cost": cost::host_cost_of(w.local, work, &w.name, m.rent),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
         })).collect::<Vec<_>>(),
@@ -1154,6 +1184,13 @@ pub fn place_demoting(
 #[path = "placement_cost.rs"]
 mod cost;
 
+#[path = "placement/router_score.rs"]
+pub(crate) mod router_score;
+
 #[cfg(test)]
 #[path = "placement_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "placement/pick_cost_tests.rs"]
+mod pick_cost_tests;
