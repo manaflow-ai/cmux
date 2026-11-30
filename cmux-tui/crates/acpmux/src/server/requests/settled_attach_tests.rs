@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `_acpmux/attach` with `settled: true` over a store on disk (cmuxterm-hq#9655 stage 1): the
 //! first open answers as before and writes the view; the next answers the view, then the records
 //! logged since, as one contiguous page; a restart's queue comes from the view.
