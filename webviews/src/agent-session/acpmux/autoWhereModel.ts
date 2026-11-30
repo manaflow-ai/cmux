@@ -87,15 +87,40 @@ export function landingOf(decision: AutoDecision | undefined): AutoLanding {
   return { went: "here", code: decision.reason.code, ...why };
 }
 
+/// The Cloud machine the starting chat runs on, as `_acpmux/place_chat` takes it (acpmux
+/// fork_place.rs `parent_of`): its id and its record's `capabilities.fork`. The daemon decides
+/// whether the new chat goes to a fork of it (RFD 0168, behind `cloud.autoCloud`); the page only
+/// passes what it knows.
+export type AutoParent = { machine: string; fork: boolean };
+
+/// The parent for a start from a chat on Cloud machine `machineID`, with fork read from the
+/// account's list (`cloudMachine.list` `fork`); none when the chat does not run on a Cloud machine.
+/// A machine the list does not hold yet is sent unforkable: the daemon keeps the warm path and says why.
+export function autoParent(
+  machineID: string | undefined,
+  machines: readonly { id: string; fork?: true }[],
+): AutoParent | undefined {
+  if (!machineID) return undefined;
+  return { machine: machineID, fork: machines.some((m) => m.id === machineID && m.fork === true) };
+}
+
+/// What Auto's ask adds with AutoCloud on, from a chat on a Cloud machine: the `parent` and this
+/// start's `key` (a retry with the same key gets the same copy, never a second one).
+export type AutoForkAsk = { parent: AutoParent; key: string };
+
 /// Asks the daemon where this chat runs. `request` is the connection's request (DirectClient);
-/// none, or a failure, is the landing `no_daemon`: the chat runs here. Never rejects.
+/// none, or a failure, is the landing `no_daemon`: the chat runs here. Never rejects. `fork`, only
+/// with AutoCloud on and a parent, sends `parent` and `key` (RFD 0168 piece 2b): the reply's `fork`
+/// field is read by its own step.
 export async function decideAuto(
   request: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | undefined,
   targets: AutoTarget[],
+  fork?: AutoForkAsk,
 ): Promise<AutoLanding> {
   if (!request) return landingOf(undefined);
   try {
-    return landingOf(parseAutoDecision(await request(PLACE_CHAT_METHOD, { where: "auto", targets })));
+    const params = { where: "auto", targets, ...(fork ? { parent: fork.parent, key: fork.key } : {}) };
+    return landingOf(parseAutoDecision(await request(PLACE_CHAT_METHOD, params)));
   } catch {
     return landingOf(undefined);
   }

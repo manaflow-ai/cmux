@@ -489,6 +489,9 @@ pub(super) fn with_fork(mut reply: Value, params: &Value, enabled: bool) -> Valu
             );
         }
         obj.insert("fork".into(), crate::fork_place::to_json(&place));
+        if let Some(placement) = obj.get("placement").cloned() {
+            obj.insert("fallback".into(), crate::fork_fallback::fallback(&placement));
+        }
     }
     reply
 }
