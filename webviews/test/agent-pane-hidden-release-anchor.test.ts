@@ -78,6 +78,8 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
   /// and frame callbacks wait for the page to show. Installed before the page's scripts.
   const installHide = (page: Page) =>
     page.addInitScript(() => {
+      // Release at once (VirtualTranscript.tsx ROWS_RELEASE_AFTER_MS waits 15 s): these check the release itself.
+      (window as unknown as { __cmuxRowsReleaseAfterMs: number }).__cmuxRowsReleaseAfterMs = 0;
       let hidden = false;
       const raf = window.requestAnimationFrame.bind(window);
       const caf = window.cancelAnimationFrame.bind(window);
@@ -232,6 +234,29 @@ await requireBrowserLane("agent-pane-hidden-release-anchor.test.ts", async () =>
         expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(1);
         await page.close();
       });
+
+    // Shown again before ROWS_RELEASE_AFTER_MS (a switch and straight back): the rows never left, so the
+    // show mounts nothing. Releasing at once remounted them in every show's flushSync (~45 ms, settled-page
+    // bench PROFILE=1 workspace_switch idle; snappy-bench chat_switch_paint showWork 20-28 ms p95).
+    test("hidden briefly: the rows stay mounted, and the first frame back has all of them", async () => {
+      const page = await open();
+      const before = await read(page);
+      expect(before.count).toBeGreaterThan(0);
+      await page.evaluate(() => {
+        (window as unknown as { __cmuxRowsReleaseAfterMs: number }).__cmuxRowsReleaseAfterMs = 60_000;
+      });
+      await setHidden(page, true);
+      await nextTask(page);
+      const hidden = await read(page);
+      expect({ count: hidden.count, released: hidden.released }).toEqual({ count: before.count, released: false });
+      const shown = await firstFrameAfter(page, () => setHidden(page, false));
+      expect({ count: shown.count, released: shown.released, top: shown.top }).toEqual({
+        count: before.count,
+        released: false,
+        top: before.top,
+      });
+      await page.close();
+    });
 
     // A chat tab the pane stopped showing waits drawn off screen (AgentPageDrawnParking.swift): the host's
     // script makes the page read hidden, but the engine keeps drawing it, and the switch back shows the

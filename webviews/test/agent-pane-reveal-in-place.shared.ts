@@ -267,6 +267,8 @@ export const revealInPlace = async (engine: "chromium" | "webkit", viteConfig: s
   /// callbacks wait (the host draws no frames for a hidden page) until `show` runs them.
   const installHiding = (page: Page) =>
     page.addInitScript(() => {
+      // Release at once (VirtualTranscript.tsx ROWS_RELEASE_AFTER_MS waits 15 s): these check the release itself.
+      (window as unknown as { __cmuxRowsReleaseAfterMs: number }).__cmuxRowsReleaseAfterMs = 0;
       const w = window as unknown as {
         __hidden: boolean;
         __queued: FrameRequestCallback[];

@@ -698,6 +698,19 @@ function useTranscriptReferences(source: readonly AcpmuxRow[]): TranscriptRefere
 /// 75, 750 and 7,500 rows). Now callbacks are stable functions calling the pane's newest one
 /// (presence still counts), same-row lists keep identity, and `sourceRows` (read only for bare `#N`)
 /// reach the transcript as scopes. Streamed reply text reaches its row via streamingRow.ts.
+
+/// How long a hidden chat keeps its transcript rows mounted before it lets go of them (HIDDEN RELEASE
+/// below). Switching back inside this window shows the mounted rows with no remount; a chat left longer
+/// releases as before, so hidden chats still cost no rows. Tests that read the release set
+/// `window.__cmuxRowsReleaseAfterMs`.
+export const ROWS_RELEASE_AFTER_MS = 15_000;
+
+function rowsReleaseAfterMs(doc: Document): number {
+  const override = (doc.defaultView as (Window & { __cmuxRowsReleaseAfterMs?: unknown }) | null)
+    ?.__cmuxRowsReleaseAfterMs;
+  return typeof override === "number" && Number.isFinite(override) && override >= 0 ? override : ROWS_RELEASE_AFTER_MS;
+}
+
 export function VirtualTranscript(props: VirtualTranscriptProps) {
   // Newest props for the stable callbacks below, written during render so callbacks run in the
   // transcript's layout effects use this render's function.
@@ -2276,7 +2289,12 @@ function TranscriptView({
   // Only a page the engine stopped drawing releases: one the host keeps drawn out of sight
   // (AgentPageDrawnParking.swift) reads "hidden" too, and releasing there showed an empty transcript
   // under the composer on switch back (https://github.com/manaflow-ai/cmux/issues/66573).
-  // Release waits one task: the hide work (chat copy, chatSnapshot/live.ts) reads the rows first.
+  // Release waits ROWS_RELEASE_AFTER_MS hidden (it waited one task, so the hide work, chat copy and
+  // chatSnapshot/live.ts, reads the rows first): a chat shown again sooner, the usual workspace or chat
+  // switch and back, still has its rows and mounts nothing. Releasing at once made every show remount
+  // them inside its `visibilitychange` flushSync: ~45 ms of render and layout effects per show
+  // (settled-page bench PROFILE=1 workspace_switch idle; snappy-bench chat_switch_paint showWork p95
+  // 20-28 ms on every duress leg; Leo, 2026-11-25: local chat "un-snappy too").
   // A focused row or selected transcript text keeps rows mounted to avoid losing them.
   const [rowsReleased, setRowsReleased] = useState(false);
   const rowsReleasedRef = useRef(false);
@@ -2317,7 +2335,7 @@ function TranscriptView({
         if (selection && !selection.isCollapsed && selection.anchorNode && scroller.contains(selection.anchorNode))
           return;
         set(true);
-      }, 0);
+      }, rowsReleaseAfterMs(doc));
     };
     doc.addEventListener("visibilitychange", changed);
     return () => {
