@@ -87,7 +87,7 @@ pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         (None, None) => {
             // Why no answer came (no network, a timeout), when it is known.
             let detail = match error {
-                AutoCloudError::Transport { message } if !message.trim().is_empty() => {
+                AutoCloudError::Transport { message, .. } if !message.trim().is_empty() => {
                     format!(" ({})", message.trim())
                 }
                 _ => String::new(),
