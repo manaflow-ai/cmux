@@ -12,24 +12,34 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
+import type { MachinePlaceLook } from "./machinePlace";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { LocalShareRow, type LocalShareLook } from "./LocalShareSlider";
 
 type Props =
-  | { stage: "info"; look: SessionInfoCloudLook; state: "off" | "on" | "waiting"; toggleLook?: HybridLook }
+  | {
+      stage: "info";
+      look: SessionInfoCloudLook;
+      state: "off" | "on" | "waiting";
+      toggleLook?: HybridLook;
+      /// AutoCloud on: the machine row picks the place, in this look.
+      machinePlace?: MachinePlaceLook;
+      pin?: HybridView["pin"];
+    }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook }
   // AutoCloud (`cloud.autoCloud`, Leo 2026-11-29): this Mac's share where Remote Control was.
   | { stage: "auto"; slider: LocalShareLook; share?: number; locked?: boolean };
+
 const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   off: { lit: false, pin: "auto", at: "local", used: 1, total: 3 },
   on: { lit: true, pin: "auto", at: "local", used: 2, total: 3 },
   waiting: { lit: false, waiting: true, pin: "auto", at: "local", used: 3, total: 3 },
 };
 
-function Info({ look, state, toggleLook }: Extract<Props, { stage: "info" }>) {
-  const [view, setView] = useState(VIEWS[state]);
+function Info({ look, state, toggleLook, machinePlace, pin }: Extract<Props, { stage: "info" }>) {
+  const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -48,7 +58,9 @@ function Info({ look, state, toggleLook }: Extract<Props, { stage: "info" }>) {
             view,
             setLit: () => setView(clicked),
             setPin: (pin) => setView((now) => ({ ...now, pin })),
+            ...(machinePlace ? { modes: ["local", "cloud", "auto"] as const } : {}),
           }}
+          machinePlaceLook={machinePlace}
           cloudLook={look}
           cloudToggleLook={toggleLook}
         />
@@ -163,6 +175,25 @@ export default componentEntry<Props>({
     "share-split": {
       note: "Alternative: the track in two parts, this Mac's and Cloud's, each with its number. Says both sides; no thumb to grab.",
       props: { stage: "auto", slider: "split", share: 30 },
+    },
+    // Leo, 2026-11-29: "the toggle for moving chats from local to autocloud/forced cloud should be near
+    // the top in session info. we can either add some stuff to the local top bit and say you can toggle
+    // between autocloud and cloud as well there". AutoCloud on: the machine row is the place control.
+    "machine-menu": {
+      note: "Chosen: the machine row keeps its name; its end word is the place (Local, AutoCloud, Cloud) and opens a menu with a hint under each. One row, reads as before at a glance.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local" },
+    },
+    "machine-menu-auto": {
+      note: "The chosen look with AutoCloud picked.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "auto" },
+    },
+    "machine-segmented": {
+      note: "Alternative: the three side by side at the row's end. Every choice visible, one click; tight beside a long machine name at 320 px.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "segmented", pin: "auto" },
+    },
+    "machine-stacked": {
+      note: "Alternative: the row as before, the three as a full-width segmented line under it. Roomy, costs a row.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "stacked", pin: "cloud" },
     },
     "info-where": {
       note: "Chosen: Keep Running as a switch where Remote Control was, with the plan's slots, and Runs On under it for the two pins (Only in Cloud, Only on This Mac).",

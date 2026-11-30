@@ -150,8 +150,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   signin:
@@ -203,7 +203,7 @@ jobs:
             ${{ runner.temp }}/session/session.enc
             ${{ runner.temp }}/session/key.enc
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
 
   signin-prod:
@@ -250,7 +250,7 @@ jobs:
             ${{ runner.temp }}/session/session.enc
             ${{ runner.temp }}/session/key.enc
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
   resolve:
     # The published DEV release is a moving tag. Resolve its zip once here (an asset id and its sha256,
     # no secret) and copy those bytes into this run as an artifact, so both proof jobs install the same
@@ -298,7 +298,7 @@ jobs:
           name: cloud-chat-proof-published-app
           path: ${{ runner.temp }}/published/app.zip
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   flow:
     # github-connect and cloud-first-chat use the journey environment. One flow file (scripts/cmux-next/flows/<flow>.json) through
@@ -469,7 +469,7 @@ jobs:
             ${{ runner.temp }}/share-${{ github.run_id }}-${{ github.run_attempt }}/summary.md
             ${{ runner.temp }}/share-${{ github.run_id }}-${{ github.run_attempt }}/share-two-accounts.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the video and the step log
         if: always() && inputs.flow != 'share-two-accounts'
@@ -484,7 +484,7 @@ jobs:
             ${{ runner.temp }}/flow/journey-*/journey.json
             ${{ runner.temp }}/flow/journey-*/summary.md
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   github-config:
     # flow: github-pr-app only. Staging's GitHub set-up, read before any Mac is taken: the App's public page and the staging
@@ -578,11 +578,11 @@ jobs:
     # Staging half. cmux-next-vm-image-dev is limited to feat-cmux-next by GitHub's branch policy and holds the
     # staging agent account. Always runs after resolve (skipped for build=tagged), so its result is a gate: `!cancelled()`.
     # flow: github-pr-app runs in cmux-next-cloud-journey instead (also feat-cmux-next only): the GitHub test user's secrets
-    # are sealed there, beside the same staging account as CMUX_STAGING_STACK_*. agent: codex does too: CODEX_AUTH_JSON
-    # lives only in cmux-next-cloud-journey, so in cmux-next-vm-image-dev the staging codex chat had no login to import
-    # and every codex proof went red on staging (runs 46133860048, 46040021553).
+    # are sealed there, beside the same staging account as CMUX_STAGING_STACK_*. agent: codex stays here with claude: its
+    # reply is the model stub's, so it needs no CODEX_AUTH_JSON, and cloud-journey's staging pair (CMUX_STAGING_STACK_*)
+    # went stale (EMAIL_PASSWORD_MISMATCH, runs 46278387862, 46320900345) while this environment's copy signed in.
     environment:
-      name: ${{ (inputs.flow == 'github-pr-app' || inputs.agent == 'codex') && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
+      name: ${{ inputs.flow == 'github-pr-app' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
     needs: [resolve, pick-proof-runner, github-config]
     # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
@@ -789,10 +789,10 @@ jobs:
 
       - name: Materialize the staging agent profile
         env:
-          # flow github-pr-app and agent codex (both run in cmux-next-cloud-journey): that environment's staging pair
+          # flow github-pr-app (runs in cmux-next-cloud-journey): that environment's staging pair
           # (its CMUX_DOGFOOD_STACK_* is production's).
-          STACK_EMAIL: ${{ (inputs.flow == 'github-pr-app' || inputs.agent == 'codex') && secrets.CMUX_STAGING_STACK_EMAIL || secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          STACK_PASSWORD: ${{ (inputs.flow == 'github-pr-app' || inputs.agent == 'codex') && secrets.CMUX_STAGING_STACK_PASSWORD || secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          STACK_EMAIL: ${{ inputs.flow == 'github-pr-app' && secrets.CMUX_STAGING_STACK_EMAIL || secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          STACK_PASSWORD: ${{ inputs.flow == 'github-pr-app' && secrets.CMUX_STAGING_STACK_PASSWORD || secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "${STACK_EMAIL:-}" ] || [ -z "${STACK_PASSWORD:-}" ]; then
@@ -821,9 +821,8 @@ jobs:
         if: env.CMUX_PROOF_BUILD == 'published'
         env:
           ASSET_SHA256: ${{ needs.resolve.outputs.asset_sha256 }}
-          # agent codex runs in cmux-next-cloud-journey, whose staging account is CMUX_STAGING_STACK_*.
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ inputs.agent == 'codex' && secrets.CMUX_STAGING_STACK_EMAIL || secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ inputs.agent == 'codex' && secrets.CMUX_STAGING_STACK_PASSWORD || secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
@@ -883,7 +882,7 @@ jobs:
           name: cloud-chat-proof-app
           path: ${{ runner.temp }}/cloud-chat-proof-app.zip
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Staging Cloud chat and reply
         id: staging_chat
@@ -892,16 +891,13 @@ jobs:
         env:
           PROOF_PROMPT: ${{ inputs.prompt }}
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
-          # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
-          CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
+          # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
+          # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof. Only
+          # --empty-folder, whose this_folder turn the stub does not script yet, still takes the real logins.
+          PROOF_MODEL_STUB: ${{ !inputs.empty_folder && '--model-stub' || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.empty_folder && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          CODEX_AUTH_JSON: ${{ inputs.empty_folder && inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
@@ -909,7 +905,7 @@ jobs:
           python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
             --prompt "$PROOF_PROMPT" --agent "$PROOF_AGENT" $PROOF_FROM_FOLDER --cloud-backend staging \
             --expected-api-origin https://cloud-api-staging.cmux.dev --credentials-file "$credentials" \
-            --grant-claude-login --cache-claude-login --login pass \
+            --grant-claude-login --cache-claude-login --login pass $PROOF_MODEL_STUB \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
 
       - name: Staging paused price capture
@@ -980,7 +976,7 @@ jobs:
             ${{ runner.temp }}/cloud-chat-proof/github-main-path/*.md
             ${{ runner.temp }}/cloud-chat-proof/github-main-path/frames/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the paused price images
         if: always() && inputs.paused_capture
@@ -989,7 +985,7 @@ jobs:
           name: cloud-paused-price-staging
           path: ${{ runner.temp }}/cloud-chat-proof/paused-price/*.png
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Staging Cloud workspace matrix
         if: inputs.cleanup_machine == '' && inputs.matrix
@@ -1000,12 +996,6 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-staging"
@@ -1025,7 +1015,7 @@ jobs:
           name: cloud-workspace-matrix-staging
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-staging/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Machine status and kill
         if: inputs.cleanup_machine != ''
@@ -1074,7 +1064,7 @@ jobs:
           name: cloud-chat-proof-evidence-staging
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
       - name: Remove the auth profile
@@ -1217,16 +1207,13 @@ jobs:
         env:
           PROOF_PROMPT: ${{ inputs.prompt }}
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
-          # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
-          CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
+          # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
+          # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof. Only
+          # --empty-folder, whose this_folder turn the stub does not script yet, still takes the real logins.
+          PROOF_MODEL_STUB: ${{ !inputs.empty_folder && '--model-stub' || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.empty_folder && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          CODEX_AUTH_JSON: ${{ inputs.empty_folder && inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
@@ -1234,7 +1221,7 @@ jobs:
           python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
             --prompt "$PROOF_PROMPT" --agent "$PROOF_AGENT" $PROOF_FROM_FOLDER --cloud-backend prod \
             --expected-api-origin https://cloud-api.cmux.dev --credentials-file "$credentials" \
-            --grant-claude-login --cache-claude-login --login pass \
+            --grant-claude-login --cache-claude-login --login pass $PROOF_MODEL_STUB \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/prod-evidence.json"
 
       # A proof cut off by a cancel or its step timeout can leave its machine up. The proof kills the run's
@@ -1264,12 +1251,6 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-prod"
@@ -1289,7 +1270,7 @@ jobs:
           name: cloud-workspace-matrix-prod
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-prod/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Summarize the evidence
         id: evidence
@@ -1327,7 +1308,7 @@ jobs:
           name: cloud-chat-proof-evidence-prod
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
       - name: Remove the auth profile
