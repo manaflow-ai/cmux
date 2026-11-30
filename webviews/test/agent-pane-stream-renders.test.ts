@@ -108,6 +108,7 @@ await requireBrowserLane("agent-pane-stream-renders.test.ts", async () => {
         workMs: run.work_ms,
       };
       console.log(`STREAM-RENDERS ${JSON.stringify(report)}`);
+      console.log(`PROBE-KEYS ${kind} ${JSON.stringify(Object.fromEntries(Object.entries(renders).filter(([n]) => !n.startsWith("content:") && !n.startsWith("row:"))))} ${JSON.stringify(Object.keys(run))}`);
       expect(run.deltas).toBeGreaterThan(100);
       expect(report.pane, `pane root renders during a ${kind} stream`).toBeLessThanOrEqual(STRUCTURAL);
       if (kind === "status") {

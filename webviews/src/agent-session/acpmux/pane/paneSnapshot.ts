@@ -33,7 +33,15 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, keepDrawnMembers, type PendingPaneDraw } from "../paneSnapshotLane";
+import {
+  asDrawnMembers,
+  drawPaneSnapshot,
+  keepDrawnMembers,
+  keptMembers,
+  NO_KEPT_MEMBERS,
+  type KeptMembers,
+  type PendingPaneDraw,
+} from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -941,8 +949,13 @@ export function paneSnapshotEffect({
   /// no bypass store (the streaming row, the live summary, ...) drew past the pane, so a newest that
   /// holds the same data as the drawn one has nothing to redraw (paneSnapshotLane.ts `keepDrawnMembers`).
   let drawnReceived: AcpmuxSnapshot | undefined;
+  /// The client's newest snapshot as it sent it (`receivedSnapshot` holds it with the kept members
+  /// as the pane drew them), and the members the last redraw kept drawn as older objects.
+  let receivedSent: AcpmuxSnapshot | undefined;
+  let kept: KeptMembers = NO_KEPT_MEMBERS;
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
     drawnReceived = receivedSnapshot.current;
+    kept = receivedSent ? keptMembers(receivedSent, next) : NO_KEPT_MEMBERS;
     streamingRow.clear();
     liveSummary.clear();
     toolOutputEpoch.current = liveToolOutput.redraw();
@@ -1421,23 +1434,28 @@ export function paneSnapshotEffect({
           // the composer and Session Info keep the snapshot they drew.
           const drawn = drawnSnapshot.current;
           const received = receivedSnapshot.current;
-          receivedSnapshot.current = next;
+          // The members a redraw kept as the drawn objects read as those objects again, so the
+          // identity checks below see what did not change as the same (paneSnapshotLane.ts
+          // `asDrawnMembers`).
+          const shown = asDrawnMembers(next, kept);
+          receivedSent = next;
+          receivedSnapshot.current = shown;
           // The replay bench's per-kind table: records whose one changed row is hidden under the
           // running turn's closed fold, and those that still redraw the pane (drawnRows.ts).
-          const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
+          const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, shown);
           if (hiddenChange) acpmuxPerf.render("record:row-hidden");
-          const at = drawn ? streamedOnly(drawn, next) : -1;
+          const at = drawn ? streamedOnly(drawn, shown) : -1;
           if (drawn && at >= 0) {
-            streamingRow.set(next.rows[at]!, drawn.rows[at]!);
-            liveCallLine.follow(received, next);
+            streamingRow.set(shown.rows[at]!, drawn.rows[at]!);
+            liveCallLine.follow(received, shown);
             return;
           }
           // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
           // anyone sees changed; the pane, the transcript and the composer keep what they drew.
-          const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
+          const hidden = drawn ? hiddenReplyOnly(drawn, shown) : -1;
           if (drawn && hidden >= 0) {
-            hiddenReply.set(next, hidden);
-            liveCallLine.follow(received, next);
+            hiddenReply.set(shown, hidden);
+            liveCallLine.follow(received, shown);
             return;
           }
           // Only a running command's output grew: the row that draws it reads it
@@ -1445,28 +1463,28 @@ export function paneSnapshotEffect({
           // Not while the pane's own draw is pending (paneSnapshotLane.ts `PendingPaneDraw`).
           const call =
             drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? toolOutputOnly(received, next)
+              ? toolOutputOnly(received, shown)
               : undefined;
           if (call) {
             liveToolOutput.set(call.id, call.output, call.before);
-            liveCallLine.follow(received, next);
+            liveCallLine.follow(received, shown);
             return;
           }
           // Only a thought grew: the row that draws it reads it (liveThought.ts).
           const thought =
             drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? thoughtOnly(received, next)
+              ? thoughtOnly(received, shown)
               : undefined;
           if (thought) {
             liveThought.set(thought.id, thought.before, thought.after);
-            liveCallLine.follow(received, next);
+            liveCallLine.follow(received, shown);
             return;
           }
           // Only a quiet call under the running turn's closed fold started or ended: the live line
           // reads it (liveCallLine.ts); the pane, the transcript and the composer keep what they drew.
           const line =
             drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? callOnly(received, next)
+              ? callOnly(received, shown)
               : undefined;
           if (line) {
             setLiveLine(line.line);
@@ -1474,22 +1492,24 @@ export function paneSnapshotEffect({
           }
           // Only the usage numbers moved (the context count, usage, time breakdown): the parts that
           // draw them read them (liveSummary.ts); the pane, transcript and header keep what they drew.
-          if (drawn && !pendingPaneDraw.pending && usageOnly(drawn, next)) {
-            liveSummary.set(drawn.summary!, next.summary!);
-            liveCallLine.follow(received, next);
+          if (drawn && !pendingPaneDraw.pending && usageOnly(drawn, shown)) {
+            liveSummary.set(drawn.summary!, shown.summary!);
+            liveCallLine.follow(received, shown);
             return;
           }
           if (hiddenChange) acpmuxPerf.render("pane:row-hidden");
           // Nothing the pane draws changed: no redraw, and the members that hold the same data keep
           // the drawn objects, so a redraw rebuilds only what changed.
           // While a bypass store drew past the pane, it redraws even so: the redraw clears that store.
-          const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+          const steady = drawn ? keepDrawnMembers(drawn, shown) : shown;
           if (steady === drawn && received === drawnReceived) {
-            drawnReceived = next;
+            drawnReceived = shown;
+            // The pane stands for the client's copy with the objects it drew.
+            kept = keptMembers(next, drawn!);
             acpmuxPerf.render("pane:same-snapshot");
             return;
           }
-          redrawPane(steady === drawn ? next : steady, false);
+          redrawPane(steady === drawn ? shown : steady, false);
         },
         () => {
           // The daemon went away. Ask Swift again: a restarted daemon has a new port and token.
