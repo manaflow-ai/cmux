@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46488359507",
+  "recorded_at": "2026-11-30T19:08:52Z",
+  "reason": "cmux-tui 69e643a95ef7 changes the image's cmux-tui (pinned 391ba7f514b2)",
+  "dry_run": false,
+  "cmux_tui": "69e643a95ef7c4ac2b3ddb245d1b26c698f0d23b",
+  "fixes": [
+    {
+      "sha": "69e643a95ef7c4ac2b3ddb245d1b26c698f0d23b",
+      "mergedAt": "2026-11-30T18:10:16Z",
+      "subject": "cmux-tui (ios): move inline tests into sibling _tests.rs files (no code change) (#69304)"
+    },
+    {
+      "sha": "416b0612bc96e8f11db4a09ff81b2b90a8188a73",
+      "mergedAt": "2026-11-30T18:05:51Z",
+      "subject": "cmux-tui: re-bless the api registry for the 538th acpmux method (#70060)"
+    },
+    {
+      "sha": "ced310509075bae210a09d452e3afb234f56ebac",
+      "mergedAt": "2026-11-30T18:05:20Z",
+      "subject": "cmux-next: describe the five undescribed Cloud actions, fit newCloudMachine in 600 (#68973)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T19:08:52Z",
+    "snapshot_id": "sh-0e89f4dff45440e9b80a4ebfbd5cc38a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46488359507): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e377e36320874898c69d9190895a8ed9d4131a7b",
+    "image": "cloud-native-auto-69e643a9-46488359507-1",
+    "revision": "ci-46488359507-1",
+    "at": "2026-11-30T19:08:52Z"
+  },
+  "rolled_back": false
+}
