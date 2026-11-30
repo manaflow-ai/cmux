@@ -18,6 +18,9 @@ extension FeedWebEngineBoundTests {
 
     static func needName(_ host: WebMarkdownUIView) -> String { "\(host.demand)" }
 
+    /// Every ready web view the renderer keeps is let go (and any a host with no demand still holds).
+    static func dropReadyWebViews() { renderer.trim() }
+
     /// Hosts waiting for a web view.
     static var waitingCount: Int { renderer.census.waiting }
 

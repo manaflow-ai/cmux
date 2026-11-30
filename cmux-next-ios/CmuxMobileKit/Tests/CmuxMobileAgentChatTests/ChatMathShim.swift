@@ -16,5 +16,21 @@
             + "answers=\(cost.answers) answerMs total=\(ms(cost.answerSeconds)) max=\(ms(cost.answerMax))"
     }
     static func need(_ host: WebMarkdownUIView) -> String { "\(host.demand)" }
+
+    /// How long a list stays still before it reads as at rest (s): the placement observer's (13ec63fa: no observer;
+    /// its shim gives the settle time the transcript checks use).
+    static var rest: Double { WebMarkdownPlaces.rest }
+
+    /// The placement observer: how many web bodies it follows, and whether it is installed (13ec63fa: none).
+    static func observer() -> (followed: Int, observing: Bool) {
+        (WebMarkdownPlaces.shared.followed, WebMarkdownPlaces.shared.isObserving)
+    }
+
+    /// The placement observer's settle work so far: hosts that waited for their list to rest, the changes made at
+    /// rest, and the passes that left some for the next frame.
+    static func settleSummary() -> String {
+        let cost = WebMarkdownPlaces.shared.cost
+        return "settle waitedForRest=\(cost.waitedForRest) changes=\(cost.settleChanges) cuts=\(cost.settleCuts)"
+    }
 }
 #endif

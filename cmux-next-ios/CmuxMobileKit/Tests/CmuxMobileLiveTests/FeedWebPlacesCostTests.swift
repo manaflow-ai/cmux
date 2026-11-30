@@ -105,9 +105,12 @@ extension FeedWebEngineBoundTests {
         // At rest no turn placed a host: each stopped at the scroll view.
         #expect(rest.turns > 0, "the observer ran no turn at rest")
         #expect(rest.hostsPlaced == 0, "\(rest.passes) turns at rest placed \(rest.hostsPlaced) hosts")
-        // Scrolling: each turn that moved placed every host (a rect conversion each), within a tenth of the frame.
+        // Scrolling: each turn that moved placed every host (a rect conversion each): about a tenth of a millisecond
+        // for 30 to 50 hosts, and never half a frame (a single turn's maximum takes the host's load too: 4 ms with two
+        // simulators testing at once on one Mac).
         #expect(scrolling.passes > 0, "no turn placed a host while the transcript scrolled")
-        #expect(scrolling.placeMax < 0.0017, "a scrolling turn's placement took \(us(scrolling.placeMax)) µs")
+        #expect(placeMean < 0.0005, "a scrolling turn's placement took \(us(placeMean)) µs on average")
+        #expect(scrolling.placeMax < 1.0 / 120, "a scrolling turn's placement took \(us(scrolling.placeMax)) µs")
 
         // The transcript goes: its hosts stop following, and the observer goes with the last.
         window.rootViewController = nil

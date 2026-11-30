@@ -3,6 +3,7 @@ import CmuxMobileDesign
 @testable import CmuxMobileMarkdown
 import Darwin
 import SwiftUI
+import Synchronization
 import Testing
 import UIKit
 @testable import CmuxMobileAgentChat
@@ -30,17 +31,43 @@ import UIKit
         ]
     }
 
+    /// A turn whose answer is sixteen short paragraphs of inline math (a derivation): a dense transcript, more math
+    /// bodies on screen than the renderer's cap, so bodies on screen wait for a web view.
+    static func denseTurn(_ n: Int, salt: String) -> [AgentSessionEvent] {
+        let at = SmoothChatTests.at
+        var answer = "Steps **\(n)**\(salt)\n\n"
+        for k in 0 ..< 16 { answer += "$x_{\(n),\(k)} = \(k + 1)\\,y$\n\n" }
+        return [
+            .userMessage(text: "prompt \(n)", promptId: "p\(n)", turnId: "t\(n)", attachments: [], at: at),
+            .turnStarted(turnId: "t\(n)", at: at),
+            .update(.agentMessageChunk(text: answer, messageId: "m\(n)")),
+            .turnResult(turnId: "t\(n)", status: .completed, errorText: nil, at: at),
+        ]
+    }
+
+    /// listperf's chat-200 turn (`MockStressContent`): a prompt, and an answer with a code block, a table and a
+    /// list. No math.
+    static func plainTurn(_ n: Int, salt: String) -> [AgentSessionEvent] {
+        let at = SmoothChatTests.at
+        return [
+            .userMessage(text: MockStressContent.prompt(n), promptId: "p\(n)", turnId: "t\(n)", attachments: [], at: at),
+            .turnStarted(turnId: "t\(n)", at: at),
+            .update(.agentMessageChunk(text: MockStressContent.answer(n), messageId: "m\(n)")),
+            .turnResult(turnId: "t\(n)", status: .completed, errorText: nil, at: at),
+        ]
+    }
+
     @MainActor struct Rig {
         let controller: ChatTranscriptController
         let scroll: UICollectionView
         let window: UIWindow
     }
 
-    /// A transcript of `turns` math turns, read from two screens above its newest turn, at rest.
-    static func rig(turns: Int, salt: String) async throws -> Rig {
+    /// A transcript of `turns` math turns (`turn`), read from two screens above its newest turn, at rest.
+    static func rig(turns: Int, salt: String, turn: @MainActor (Int, String) -> [AgentSessionEvent] = mathTurn, dense: Bool = false) async throws -> Rig {
         let store = AgentChatStore(source: SmoothChatTests.Silent())
         store.nextFrame = nil
-        store.apply(.batch((0 ..< turns).flatMap { mathTurn($0, salt: salt) }))
+        store.apply(.batch((0 ..< turns).flatMap { turn($0, salt) }))
         let controller = ChatTranscriptController(
             placement: .owned, surface: AgentChatSurface(), store: store,
             empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
@@ -58,7 +85,7 @@ import UIKit
         // Two screens up from the newest turn (a reader going back through the chat), no longer following it.
         controller.scrollTranscript(toContentY: scroll.contentSize.height - 2 * scroll.bounds.height, animated: false)
         let rig = Rig(controller: controller, scroll: scroll, window: window)
-        await rest(rig, seconds: 10)
+        if dense { await settle(rig, seconds: 10) } else { await rest(rig, seconds: 10) }
         return rig
     }
 
@@ -100,6 +127,23 @@ import UIKit
             steady = heights == last ? steady + 1 : 0
             last = heights
             return steady >= 10 && mathOnScreen(rig).allSatisfy(\.isPainted)
+        }
+    }
+
+    /// Until the rows on screen have kept their heights, and the bodies holding a web view stayed the same and
+    /// showed their drawings, for ten frames (a dense transcript: more bodies on screen than web views).
+    static func settle(_ rig: Rig, seconds: Double) async {
+        var lastHeights: [Int: CGFloat] = [:]
+        var lastHolders: Set<ObjectIdentifier> = []
+        var steady = 0
+        await wait(seconds: seconds, in: rig.window) {
+            let heights = rowHeights(rig.scroll)
+            let shown = webHosts(in: rig.scroll).filter(\.isShowing)
+            let holders = Set(shown.map(ObjectIdentifier.init))
+            steady = heights == lastHeights && holders == lastHolders && shown.allSatisfy(\.isPainted) ? steady + 1 : 0
+            lastHeights = heights
+            lastHolders = holders
+            return steady >= 10
         }
     }
 
@@ -181,6 +225,12 @@ import UIKit
         var reveals: Int?
         /// The paint signal's main-thread time in this frame (ms; nil: not counted).
         var paintMs: Double?
+        /// Math bodies that took a web view in this frame (lent, handed over or made), and that gave theirs up.
+        var took = 0
+        var gave = 0
+        /// Web views alive after this frame, and math bodies on screen holding none (waiting for one).
+        var live = 0
+        var waitingOnScreen = 0
     }
 
     static func mainThreadCPUSeconds() -> Double {
@@ -211,6 +261,10 @@ import UIKit
             var lastBodies = bodyHeights(rig)
             var lastShown = Set(mathOnScreen(rig).map(ObjectIdentifier.init))
             var lastPaint = ChatMathShim.paint()
+            // Every body seen (weak): one that left the view tree still counts when it gives its web view up.
+            let seen = NSHashTable<WebMarkdownUIView>.weakObjects()
+            webHosts(in: scroll).forEach(seen.add)
+            var lastHolding = Set(seen.allObjects.filter(\.isShowing).map(ObjectIdentifier.init))
             var lastStep: CGFloat = 0
             var token: FrameClock.Token?
             token = FrameClock.shared.subscribe { frame in
@@ -219,6 +273,8 @@ import UIKit
                 let heights = rows.mapValues(\.height)
                 let bodies = bodyHeights(rig)
                 let paint = ChatMathShim.paint()
+                webHosts(in: scroll).forEach(seen.add)
+                let holding = Set(seen.allObjects.filter(\.isShowing).map(ObjectIdentifier.init))
                 if let lastTimestamp {
                     let resized = heights.filter { row, height in lastHeights[row].map { abs($0 - height) > 0.5 } ?? false }.count
                     // On screen: a row's top less the offset; the scroll moved it by the step, nothing else may.
@@ -234,8 +290,11 @@ import UIKit
                                           moving: lastStep != 0, resized: resized, bodiesResized: bodiesResized, jumped: jumped, text: shown.count - drawn, drawn: drawn,
                                           entered: entered.count, enteredAsText: entered.filter { !$0.isPainted }.count,
                                           reveals: paint.flatMap { now in lastPaint.map { now.answers - $0.answers } },
-                                          paintMs: paint.flatMap { now in lastPaint.map { (now.seconds - $0.seconds) * 1000 } }))
+                                          paintMs: paint.flatMap { now in lastPaint.map { (now.seconds - $0.seconds) * 1000 } },
+                                          took: holding.subtracting(lastHolding).count, gave: lastHolding.subtracting(holding).count,
+                                          live: WebMarkdownRenderer.shared.census.live, waitingOnScreen: shown.filter { !$0.isShowing }.count))
                 }
+                lastHolding = holding
                 lastTimestamp = frame.timestamp
                 lastHeights = heights
                 lastFrames = rows
@@ -258,6 +317,22 @@ import UIKit
             }
         }
         return recorded
+    }
+
+    static func tsv(_ frames: [Frame]) -> String {
+        var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\tbodies_resized\tjumped\tentered\tentered_as_text\ttext\tdrawn\treveals\tpaint_ms\ttook\tgave\tlive\twaiting_on_screen\n"
+        for f in frames {
+            tsv += "\(f.index)\t\(String(format: "%.2f", f.intervalMs))\t\(String(format: "%.2f", f.nominalMs))\t\(String(format: "%.2f", f.cpuMs))\t"
+                + "\(f.moving)\t\(f.resized)\t\(f.bodiesResized)\t\(f.jumped)\t\(f.entered)\t\(f.enteredAsText)\t\(f.text)\t\(f.drawn)\t\(f.reveals.map(String.init) ?? "-")\t\(f.paintMs.map { String(format: "%.3f", $0) } ?? "-")\t"
+                + "\(f.took)\t\(f.gave)\t\(f.live)\t\(f.waitingOnScreen)\n"
+        }
+        return tsv
+    }
+
+    static func percentile(_ values: [Double], _ p: Double) -> Double {
+        let sorted = values.sorted()
+        guard !sorted.isEmpty else { return 0 }
+        return sorted[min(sorted.count - 1, max(0, Int((p * Double(sorted.count)).rounded(.up)) - 1))]
     }
 
     // MARK: The check
@@ -287,6 +362,134 @@ import UIKit
         Attachment.record("CHATMATH-TEARDOWN held=\(held.count) \(needs)", named: "chatmath-teardown.txt")
         #expect(closed == nil, "the closed transcript's controller is still alive")
         #expect(held.isEmpty, "\(held.count) of the transcript's math bodies hold a web view with no transcript: \(needs)")
+    }
+
+    /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's
+    /// speed (40 pt a frame, 2,400 pt/s) and rests: no math body takes a web view in a frame the transcript moves in
+    /// (one coming on screen keeps its text; a hand-off re-parents a web view and renders, most of a frame), and no
+    /// frame it moves in takes more than a 60 Hz frame of main-thread time. Once it rests, the bodies on screen
+    /// take the web views the bodies that left gave back, a few a frame, and no frame that does takes more than a
+    /// 60 Hz frame either; at rest every web view is on screen (a body there waits only when more show than the cap).
+    @Test func denseMathTakesNoWebViewAndNoFrameOverBudgetWhileTheTranscriptMoves() async throws {
+        let salt = " (\(UUID().uuidString.prefix(8)))"
+        let rig = try await Self.rig(turns: 40, salt: salt, turn: Self.denseTurn, dense: true)
+        defer {
+            rig.window.rootViewController = nil
+            rig.window.isHidden = true
+        }
+        let budgetMs = 1000.0 / 60, step: CGFloat = 40
+        let burst = 24, pauses = 8, restLimit = 2.0
+        var phase = 0, inPhase = 0
+        var restStarted: Date?
+        var steady = 0
+        var lastHeights: [Int: CGFloat] = [:]
+        var lastHolders: Set<ObjectIdentifier> = []
+        var rests: [(frames: Int, live: Int, waiting: Int, drawnOnScreen: Int, drawnHolders: Bool)] = []
+        let total = (burst + 240) * pauses + burst
+        var stopped = false
+        let frames = await Self.drive(rig, frames: total) {
+            if stopped { return 0 }
+            inPhase += 1
+            if phase % 2 == 0 {
+                if inPhase <= burst { return -step }
+                if phase >= pauses * 2 {
+                    stopped = true
+                    return 0
+                }
+                phase += 1
+                inPhase = 1
+                restStarted = Date()
+                steady = 0
+                lastHeights = [:]
+                lastHolders = []
+                return 0
+            }
+            // Resting: until the rows and the bodies holding web views stay the same, drawn, or the limit.
+            let heights = Self.rowHeights(rig.scroll)
+            let shown = Self.webHosts(in: rig.scroll).filter(\.isShowing)
+            let holders = Set(shown.map(ObjectIdentifier.init))
+            steady = heights == lastHeights && holders == lastHolders && shown.allSatisfy(\.isPainted) ? steady + 1 : 0
+            lastHeights = heights
+            lastHolders = holders
+            let timedOut = Date().timeIntervalSince(restStarted ?? Date()) > restLimit
+            guard steady >= 10 || timedOut else { return 0 }
+            let census = WebMarkdownRenderer.shared.census
+            let onScreen = Self.mathOnScreen(rig)
+            let waiting = onScreen.filter { !$0.isShowing }.count
+            rests.append((inPhase, census.live, waiting, onScreen.filter(\.isShowing).count, shown.allSatisfy(\.isPainted)))
+            phase += 1
+            inPhase = 1
+            return -step
+        }
+        await Self.settle(rig, seconds: 10)
+        Attachment.record(Self.tsv(frames), named: "chatmath-dense-frames.tsv")
+
+        let cap = WebMarkdownRenderer.engineCap
+        let moving = frames.filter(\.moving)
+        let still = frames.filter { !$0.moving }
+        // The case the bound is for: every web view the renderer may have is alive and bodies on screen wait.
+        let pressed = moving.filter { $0.live >= cap && $0.waitingOnScreen > 0 }
+        let takingMoving = moving.filter { $0.took > 0 }
+        let overBudgetMoving = moving.filter { $0.cpuMs > budgetMs }
+        let overBudgetStill = still.filter { $0.cpuMs > budgetMs }
+        // The frames that fill the waiting bodies once the transcript rests (`settle`, a few a frame).
+        let overBudgetSettle = still.filter { $0.took > 0 && $0.cpuMs > budgetMs }
+        let movingCPU = moving.map(\.cpuMs), stillCPU = still.map(\.cpuMs)
+        func describe(_ f: Frame) -> String {
+            "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms interval=\(String(format: "%.1f", f.intervalMs))ms took=\(f.took) gave=\(f.gave) live=\(f.live) waiting=\(f.waitingOnScreen) entered=\(f.entered)"
+        }
+        let line = "CHATMATH-DENSE frames=\(frames.count) moving=\(moving.count) pressed=\(pressed.count) rests=\(rests.count) "
+            + "restLive=\(rests.map(\.live)) restDrawnOnScreen=\(rests.map(\.drawnOnScreen)) restWaiting=\(rests.map(\.waiting)) restFrames=\(rests.map(\.frames)) "
+            + "tookMoving=\(moving.map(\.took).reduce(0, +)) gaveMoving=\(moving.map(\.gave).reduce(0, +)) "
+            + "tookStill=\(still.map(\.took).reduce(0, +)) gaveStill=\(still.map(\.gave).reduce(0, +)) "
+            + "movingCPU p50=\(String(format: "%.2f", Self.percentile(movingCPU, 0.5))) p99=\(String(format: "%.2f", Self.percentile(movingCPU, 0.99))) max=\(String(format: "%.2f", movingCPU.max() ?? 0)) "
+            + "stillCPU p50=\(String(format: "%.2f", Self.percentile(stillCPU, 0.5))) p99=\(String(format: "%.2f", Self.percentile(stillCPU, 0.99))) max=\(String(format: "%.2f", stillCPU.max() ?? 0)) "
+            + "overBudgetMoving=\(overBudgetMoving.count) overBudgetStill=\(overBudgetStill.count) overBudgetSettle=\(overBudgetSettle.count) "
+            + "settleTakesMax=\(still.map(\.took).max() ?? 0) settleCPUMax=\(String(format: "%.2f", still.filter { $0.took > 0 }.map(\.cpuMs).max() ?? 0)) \(ChatMathShim.settleSummary()) "
+            + "takingMoving=\(takingMoving.prefix(4).map(describe)) overMoving=\(overBudgetMoving.prefix(4).map(describe)) overStill=\(overBudgetStill.prefix(4).map(describe))"
+        print(line)
+        Attachment.record(line, named: "chatmath-dense.txt")
+        #expect(moving.count >= burst * (pauses + 1) - 2, "the transcript moved in \(moving.count) frames, not \(burst * (pauses + 1))")
+        #expect(rests.count == pauses, "\(rests.count) rests, not \(pauses)")
+        #expect(pressed.count >= burst, "only \(pressed.count) moving frames had all \(cap) web views alive and bodies on screen waiting")
+        // At rest every web view is on screen: a body there waits only when more math bodies show than the cap.
+        let rested = rests.filter { $0.waiting > 0 && $0.drawnOnScreen < cap }
+        #expect(rested.isEmpty, "at rest, bodies on screen waited while fewer than \(cap) on screen held a web view: \(rested)")
+        #expect(takingMoving.isEmpty, "\(takingMoving.count) moving frames gave a math body a web view: \(takingMoving.prefix(4).map(describe).joined(separator: "; "))")
+        #expect(overBudgetSettle.isEmpty, "\(overBudgetSettle.count) frames that gave waiting bodies web views at rest took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetSettle.prefix(4).map(describe).joined(separator: "; "))")
+        #expect(overBudgetMoving.isEmpty, "\(overBudgetMoving.count) moving frames took more than \(String(format: "%.1f", budgetMs)) ms of main-thread time: \(overBudgetMoving.prefix(4).map(describe).joined(separator: "; "))")
+    }
+
+    /// A transcript with no math (listperf's chat-200) never reaches the web renderer: opening it and scrolling it
+    /// makes no web body, no web view, and installs no placement observer (`WebMarkdownPlaces`: it starts with
+    /// the first web body that follows its place, and goes with the last).
+    @Test func aMathFreeTranscriptMakesNoWebViewAndNoPlacementObserver() async throws {
+        let before = ChatMathShim.observer()
+        let madeBefore = PooledWebView.made.load(ordering: .relaxed)
+        let rig = try await Self.rig(turns: 200, salt: "", turn: Self.plainTurn)
+        defer {
+            rig.window.rootViewController = nil
+            rig.window.isHidden = true
+        }
+        let openedObserver = ChatMathShim.observer()
+        let opened = (hosts: Self.webHosts(in: rig.scroll).count, made: PooledWebView.made.load(ordering: .relaxed) - madeBefore)
+        // Up through the transcript, a few screens, as listperf's pass does.
+        _ = await Self.drive(rig, frames: 120) { -40 }
+        await Self.rest(rig, seconds: 5)
+        let hosts = Self.webHosts(in: rig.scroll).count
+        let made = PooledWebView.made.load(ordering: .relaxed) - madeBefore
+        let after = ChatMathShim.observer()
+        let line = "CHATMATH-PLAIN turns=200 content=\(Int(rig.scroll.contentSize.height)) before{followed=\(before.followed) observing=\(before.observing)} "
+            + "opened{hosts=\(opened.hosts) followed=\(openedObserver.followed) observing=\(openedObserver.observing) made=\(opened.made)} "
+            + "scrolled{hosts=\(hosts) followed=\(after.followed) observing=\(after.observing) made=\(made)} \(WebMarkdownRenderer.shared.census)"
+        print(line)
+        Attachment.record(line, named: "chatmath-plain.txt")
+        #expect(opened.hosts == 0 && hosts == 0, "the math-free transcript made \(max(opened.hosts, hosts)) web bodies")
+        #expect(opened.made == 0 && made == 0, "opening and scrolling the math-free transcript made \(made) web views")
+        #expect(after.followed == before.followed, "the placement observer follows \(after.followed - before.followed) more hosts")
+        if !before.observing {
+            #expect(!openedObserver.observing && !after.observing, "the placement observer was installed for a transcript with no math")
+        }
     }
 
     private func run(_ rig: Rig, mine: NSHashTable<WebMarkdownUIView>) async throws {
@@ -333,39 +536,34 @@ import UIKit
         await Self.rest(rig, seconds: 10)
 
         let moving = frames.filter(\.moving)
-        let resizedMoving = moving.filter { $0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0 }
+        // A frame that comes after the main thread stalled for longer than the settle time (`WebMarkdownPlaces.rest`)
+        // follows a rest by the rule: the transcript stood still that long, and the heights held for it may go in.
+        // Such stalls (a loaded host) are counted and reported, not judged as moving frames.
+        let stalls = moving.filter { $0.intervalMs > ChatMathShim.rest * 1000 }
+        let resizedMoving = moving.filter { $0.intervalMs <= ChatMathShim.rest * 1000 && ($0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0) }
         let undrawnRests = rests.enumerated().filter { !$0.element.drawn }
         // Bodies that scrolled onto the screen while the transcript moved, and those of them that came in as their
         // TeX source (reported, not checked: the transcript makes a row's cell, and so its body, only as it comes on
         // screen, so no body is drawn ahead; it shows its text until it draws).
         let enteredMoving = moving.map(\.entered).reduce(0, +)
         let enteredAsTextMoving = moving.map(\.enteredAsText).reduce(0, +)
-        func percentile(_ values: [Double], _ p: Double) -> Double {
-            let sorted = values.sorted()
-            guard !sorted.isEmpty else { return 0 }
-            return sorted[min(sorted.count - 1, max(0, Int((p * Double(sorted.count)).rounded(.up)) - 1))]
-        }
         let cpu = moving.map(\.cpuMs)
         let movingReveals = moving.compactMap(\.reveals).reduce(0, +)
         let allReveals = frames.compactMap(\.reveals).reduce(0, +)
         let paint = frames.compactMap(\.paintMs)
         let paintMoving = moving.compactMap(\.paintMs)
-        var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\tbodies_resized\tjumped\tentered\tentered_as_text\ttext\tdrawn\treveals\tpaint_ms\n"
-        for f in frames {
-            tsv += "\(f.index)\t\(String(format: "%.2f", f.intervalMs))\t\(String(format: "%.2f", f.nominalMs))\t\(String(format: "%.2f", f.cpuMs))\t"
-                + "\(f.moving)\t\(f.resized)\t\(f.bodiesResized)\t\(f.jumped)\t\(f.entered)\t\(f.enteredAsText)\t\(f.text)\t\(f.drawn)\t\(f.reveals.map(String.init) ?? "-")\t\(f.paintMs.map { String(format: "%.3f", $0) } ?? "-")\n"
-        }
-        Attachment.record(tsv, named: "chatmath-frames.tsv")
+        Attachment.record(Self.tsv(frames), named: "chatmath-frames.tsv")
         func describe(_ f: Frame) -> String {
             "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms resized=\(f.resized) bodiesResized=\(f.bodiesResized) jumped=\(f.jumped) text=\(f.text) drawn=\(f.drawn)"
         }
         let line = "CHATMATH frames=\(frames.count) moving=\(moving.count) rests=\(rests.count) undrawnRests=\(undrawnRests.count) "
+            + "stalls=\(stalls.count) stallChanges=\(stalls.filter { $0.resized > 0 || $0.bodiesResized > 0 || $0.jumped > 0 }.map(\.index)) "
             + "resizedMoving=\(resizedMoving.count) rowsResizedMoving=\(resizedMoving.map(\.resized).reduce(0, +)) "
             + "bodiesResizedMoving=\(resizedMoving.map(\.bodiesResized).reduce(0, +)) jumpedMoving=\(resizedMoving.map(\.jumped).reduce(0, +)) "
             + "rowsResizedAll=\(frames.map(\.resized).reduce(0, +)) jumpedAll=\(frames.map(\.jumped).reduce(0, +)) "
             + "bodiesResizedAll=\(frames.map(\.bodiesResized).reduce(0, +)) "
             + "textFramesMoving=\(moving.filter { $0.text > 0 }.count) enteredMoving=\(enteredMoving) enteredAsTextMoving=\(enteredAsTextMoving) "
-            + "movingCPU p50=\(String(format: "%.2f", percentile(cpu, 0.5))) p99=\(String(format: "%.2f", percentile(cpu, 0.99))) max=\(String(format: "%.2f", cpu.max() ?? 0)) "
+            + "movingCPU p50=\(String(format: "%.2f", Self.percentile(cpu, 0.5))) p99=\(String(format: "%.2f", Self.percentile(cpu, 0.99))) max=\(String(format: "%.2f", cpu.max() ?? 0)) "
             + "reveals=\(allReveals) movingReveals=\(movingReveals) "
             + "paintMs total=\(String(format: "%.3f", paint.reduce(0, +))) maxFrame=\(String(format: "%.3f", paint.max() ?? 0)) movingMaxFrame=\(String(format: "%.3f", paintMoving.max() ?? 0)) "
             + "\(ChatMathShim.paintSummary()) cuts=\(cuts.count) \(cuts.prefix(3))"
