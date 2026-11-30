@@ -377,6 +377,7 @@ on:
       - skills/cmux-extension-author/**
       - scripts/blacksmith-testbox-source-mtimes.py
       - scripts/lib/bun-options.sh
+      - .cargo/config.toml
   push:
     branches: [main, feat-cmux-next]
     paths:
@@ -762,6 +763,7 @@ on:
       - skills/cmux-extension-author/**
       - scripts/blacksmith-testbox-source-mtimes.py
       - scripts/lib/bun-options.sh
+      - .cargo/config.toml
   # Why: note-366
   workflow_dispatch:
     inputs:
