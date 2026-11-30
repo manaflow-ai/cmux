@@ -79,9 +79,48 @@ import Testing
 @MainActor
 @Suite struct RemoteTmuxRawQueryQueueTimeoutTests {
 
-    private func attachedConnection() -> (connection: RemoteTmuxControlConnection, pipe: Pipe) {
+    /// A ``RemoteTmuxTimeoutClock`` that only moves when the test advances it.
+    @MainActor
+    private final class ManualTimeoutClock {
+        private(set) var now: Duration = .zero
+        private var sleepers: [UUID: (deadline: Duration, continuation: CheckedContinuation<Void, Never>)] = [:]
+
+        /// The deadlines timeouts are currently waiting for, earliest first.
+        var waitingDeadlines: [Duration] { sleepers.values.map(\.deadline).sorted() }
+
+        var clock: RemoteTmuxTimeoutClock {
+            RemoteTmuxTimeoutClock(now: { self.now }, sleepUntil: { await self.sleep(until: $0) })
+        }
+
+        func advance(to time: Duration) {
+            now = time
+            for (id, sleeper) in sleepers where sleeper.deadline <= time {
+                sleepers.removeValue(forKey: id)
+                sleeper.continuation.resume()
+            }
+        }
+
+        private func sleep(until deadline: Duration) async {
+            guard deadline > now else { return }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { sleepers[id] = (deadline, $0) }
+            } onCancel: {
+                Task { @MainActor in self.wake(id) }
+            }
+        }
+
+        private func wake(_ id: UUID) {
+            sleepers.removeValue(forKey: id)?.continuation.resume()
+        }
+    }
+
+    private func attachedConnection(
+        clock: ManualTimeoutClock
+    ) -> (connection: RemoteTmuxControlConnection, pipe: Pipe) {
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "user@host"), sessionName: "work")
+        connection.rawQueryTimeoutClock = clock.clock
         let pipe = Pipe()
         let writer = RemoteTmuxControlPipeWriter(
             handle: pipe.fileHandleForWriting,
@@ -105,8 +144,8 @@ import Testing
         connection.handleMessageForTesting(.commandResult(commandNumber: 0, lines: lines, isError: isError))
     }
 
-    /// Waits, up to a generous deadline, for `condition` to hold. The query registers itself
-    /// when its task first runs on the main actor.
+    /// Yields until `condition` holds. The bound only stops a broken build from hanging the
+    /// suite; nothing here waits on real time to pass.
     private func eventually(_ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
@@ -121,21 +160,26 @@ import Testing
         return false
     }
 
-    @Test func aQueuedQueryOutlastsItsTimeoutWhileTmuxKeepsAnsweringWhatIsAheadOfIt() async throws {
-        let (connection, _) = attachedConnection()
-        #expect(connection.sendTracked("display-message -p earlier") { _ in })
+    @Test func aQueuedQueryOutlastsItsTimeoutWhileTmuxKeepsAnsweringWhatIsAheadOfIt() async {
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
+        #expect(connection.sendTracked("display-message -p first") { _ in })
+        #expect(connection.sendTracked("display-message -p second") { _ in })
         let query = Task { @MainActor in
-            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 0.1, reconnectOnTimeout: true)
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 10, reconnectOnTimeout: true)
         }
-        #expect(await eventually { connection.rawQueryTimeoutTasks.count == 1 })
-        // Stands in for tmux answering a command ahead of the query on every check, without
-        // racing a real reply loop against the timer.
-        connection.lastCommandReplyAt = .now + .seconds(60)
-        try await Task.sleep(for: .seconds(1))
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(10)] })
+
+        clock.advance(to: .seconds(9))
+        reply(connection, lines: ["first"])
+        // Past the query's original deadline, but tmux answered one second before it.
+        clock.advance(to: .seconds(15))
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(19)] },
+                "the query did not move its deadline to ten seconds after tmux's last answer")
         #expect(connection.rawQueryCompletions.count == 1, "the query gave up while tmux was still answering")
         #expect(connection.connectionState == .connected)
 
-        reply(connection, lines: ["earlier"])
+        reply(connection, lines: ["second"])
         reply(connection, lines: ["cmux-view-1", "work"])
         let outcome = await query.value
         #expect(outcome.lines == ["cmux-view-1", "work"])
@@ -144,52 +188,62 @@ import Testing
     }
 
     @Test func everyAnswerFromTmuxIsRecordedAsProgressIncludingTheAttachs() {
+        let clock = ManualTimeoutClock()
         let connection = RemoteTmuxControlConnection(
             host: RemoteTmuxHost(destination: "user@host"), sessionName: "work")
+        connection.rawQueryTimeoutClock = clock.clock
         let pipe = Pipe()
         connection.installStdinWriterForTesting(RemoteTmuxControlPipeWriter(
             handle: pipe.fileHandleForWriting, label: "remote-tmux-raw-query-progress-test",
             maxPendingBytes: 1 << 16, onFailure: {}))
         connection.handleMessageForTesting(.enter)
         #expect(connection.lastCommandReplyAt == nil)
-        let beforeAttach = ContinuousClock.now
-        reply(connection, lines: [])
-        #expect((connection.lastCommandReplyAt ?? beforeAttach - .seconds(1)) >= beforeAttach,
-                "the attach reply was not recorded")
 
-        connection.lastCommandReplyAt = nil
-        #expect(connection.sendTracked("display-message -p later") { _ in })
-        let beforeReply = ContinuousClock.now
-        reply(connection, lines: ["later"])
-        #expect((connection.lastCommandReplyAt ?? beforeReply - .seconds(1)) >= beforeReply)
+        clock.advance(to: .seconds(3))
+        reply(connection, lines: [])
+        #expect(connection.lastCommandReplyAt == .seconds(3), "the attach reply was not recorded")
+
+        clock.advance(to: .seconds(7))
+        reply(connection, lines: [])
+        #expect(connection.lastCommandReplyAt == .seconds(7))
     }
 
     @Test func aQueryBehindACommandTmuxNeverAnswersStillTimesOutAndReconnects() async {
-        let (connection, _) = attachedConnection()
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
         #expect(connection.sendTracked("display-message -p stuck") { _ in })
         let query = Task { @MainActor in
-            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 0.2, reconnectOnTimeout: true)
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 15, reconnectOnTimeout: true)
         }
-        #expect(await eventually { connection.rawQueryCompletions.count == 1 })
-        let settled = await eventually { connection.rawQueryCompletions.isEmpty && connection.rawQueryTimeoutTasks.isEmpty }
-        #expect(settled, "the query waited past its timeout behind a command that was never answered")
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(15)] })
+
+        clock.advance(to: .seconds(15))
+        let settled = await eventually { connection.rawQueryCompletions.isEmpty }
+        #expect(settled, "the query outlived its timeout behind a command that was never answered")
         if !settled { connection.failPendingActivityQueries() }
         #expect(isUnanswered(await query.value))
         #expect(connection.connectionState == .reconnecting)
+        #expect(connection.rawQueryTimeoutTasks.isEmpty)
     }
 
     @Test func aRetryQueuedBehindATimedOutQueryStillReconnects() async {
-        let (connection, _) = attachedConnection()
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
         // The first attempt gives up without reconnecting but keeps its place in tmux's queue.
-        let first = await connection.queryOutcomeWithTimeout("list-windows", timeout: 0.1, reconnectOnTimeout: false)
-        #expect(isUnanswered(first))
+        let first = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-windows", timeout: 15, reconnectOnTimeout: false)
+        }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(15)] })
+        clock.advance(to: .seconds(15))
+        #expect(isUnanswered(await first.value))
         #expect(connection.connectionState == .connected)
 
         let retry = Task { @MainActor in
-            await connection.queryOutcomeWithTimeout("list-windows", timeout: 0.2, reconnectOnTimeout: true)
+            await connection.queryOutcomeWithTimeout("list-windows", timeout: 30, reconnectOnTimeout: true)
         }
-        #expect(await eventually { connection.rawQueryCompletions.count == 1 })
-        let settled = await eventually { connection.rawQueryCompletions.isEmpty && connection.rawQueryTimeoutTasks.isEmpty }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(45)] })
+        clock.advance(to: .seconds(45))
+        let settled = await eventually { connection.rawQueryCompletions.isEmpty }
         #expect(settled, "the retry never timed out behind the first attempt's unanswered slot")
         if !settled { connection.failPendingActivityQueries() }
         #expect(isUnanswered(await retry.value))
@@ -197,43 +251,46 @@ import Testing
     }
 
     @Test func theDeadlineCountsFromTheLaterOfTheSendAndTmuxsLastAnswer() {
-        let sent = ContinuousClock.now
         let timeout = Duration.seconds(15)
-        #expect(RemoteTmuxControlConnection.rawQueryDeadline(sentAt: sent, lastReplyAt: nil, timeout: timeout)
-            == sent + timeout)
         #expect(RemoteTmuxControlConnection.rawQueryDeadline(
-            sentAt: sent, lastReplyAt: sent - .seconds(60), timeout: timeout) == sent + timeout)
+            sentAt: .seconds(100), lastReplyAt: nil, timeout: timeout) == .seconds(115))
         #expect(RemoteTmuxControlConnection.rawQueryDeadline(
-            sentAt: sent, lastReplyAt: sent + .seconds(40), timeout: timeout) == sent + .seconds(55))
+            sentAt: .seconds(100), lastReplyAt: .seconds(40), timeout: timeout) == .seconds(115))
+        #expect(RemoteTmuxControlConnection.rawQueryDeadline(
+            sentAt: .seconds(100), lastReplyAt: .seconds(140), timeout: timeout) == .seconds(155))
     }
 
     @Test func aQueryAtTheFrontStillTimesOutAndReconnects() async {
-        let (connection, _) = attachedConnection()
-        let outcome = await connection.queryOutcomeWithTimeout(
-            "list-sessions", timeout: 0.05, reconnectOnTimeout: true)
-        var isUnanswered = false
-        if case .unanswered = outcome { isUnanswered = true }
-        #expect(isUnanswered, "got \(outcome)")
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
+        let query = Task { @MainActor in
+            await connection.queryOutcomeWithTimeout("list-sessions", timeout: 15, reconnectOnTimeout: true)
+        }
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(15)] })
+        clock.advance(to: .seconds(15))
+        #expect(isUnanswered(await query.value))
         #expect(connection.connectionState == .reconnecting)
         #expect(connection.rawQueryCompletions.isEmpty)
         #expect(connection.rawQueryTimeoutTasks.isEmpty)
     }
 
     @Test func aStreamResetSettlesAQueuedQueryAndStopsItsTimeout() async {
-        let (connection, _) = attachedConnection()
+        let clock = ManualTimeoutClock()
+        let (connection, _) = attachedConnection(clock: clock)
         #expect(connection.sendTracked("display-message -p earlier") { _ in })
         let query = Task { @MainActor in
             await connection.queryOutcomeWithTimeout("list-sessions", timeout: 30, reconnectOnTimeout: true)
         }
-        #expect(await eventually { connection.rawQueryTimeoutTasks.count == 1 })
+        #expect(await eventually { clock.waitingDeadlines == [.seconds(30)] })
         connection.failPendingActivityQueries()
         #expect(isUnanswered(await query.value))
         #expect(connection.rawQueryCompletions.isEmpty)
         #expect(connection.rawQueryTimeoutTasks.isEmpty)
+        #expect(await eventually { clock.waitingDeadlines.isEmpty }, "the reset left the query's timeout waiting")
     }
 
     @Test func aQuerySkippedByAnEarlierFailureInItsLineIsSettled() {
-        let (connection, _) = attachedConnection()
+        let (connection, _) = attachedConnection(clock: ManualTimeoutClock())
         var recorded: [RemoteTmuxRawQueryOutcome] = []
         let token = UUID()
         connection.rawQueryCompletions[token] = { recorded.append($0) }

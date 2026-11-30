@@ -426,21 +426,18 @@ extension RemoteTmuxControlConnection {
                 rawQueryCompletions.removeValue(forKey: token)?(.unanswered)
                 return
             }
-            let sentAt = ContinuousClock.now
+            let clock = rawQueryTimeoutClock
+            let sentAt = clock.now()
             let window = Duration.seconds(max(0, timeout))
             rawQueryTimeoutTasks[token] = Task { @MainActor [weak self] in
                 var deadline = sentAt + window
                 while true {
-                    let remaining = ContinuousClock.now.duration(to: deadline)
-                    if remaining > .zero {
-                        await RemoteTmuxRetryDelay.wait(
-                            milliseconds: RemoteTmuxControlConnection.waitMilliseconds(remaining))
-                    }
+                    await clock.sleepUntil(deadline)
                     guard !Task.isCancelled, let connection = self,
                           connection.rawQueryCompletions[token] != nil else { return }
-                    let latest = RemoteTmuxControlConnection.rawQueryDeadline(
-                        sentAt: sentAt, lastReplyAt: connection.lastCommandReplyAt, timeout: window)
-                    if latest > deadline {
+                    let latest = max(deadline, RemoteTmuxControlConnection.rawQueryDeadline(
+                        sentAt: sentAt, lastReplyAt: connection.lastCommandReplyAt, timeout: window))
+                    if clock.now() < latest {
                         deadline = latest
                         continue
                     }
@@ -465,17 +462,11 @@ extension RemoteTmuxControlConnection {
     /// answer keeps the query alive while that queue drains, and still gives up on time when
     /// tmux stops answering, wherever the query sits in the queue.
     static func rawQueryDeadline(
-        sentAt: ContinuousClock.Instant,
-        lastReplyAt: ContinuousClock.Instant?,
+        sentAt: Duration,
+        lastReplyAt: Duration?,
         timeout: Duration
-    ) -> ContinuousClock.Instant {
+    ) -> Duration {
         max(sentAt, lastReplyAt ?? sentAt) + timeout
-    }
-
-    /// `duration` in whole milliseconds, rounded up so a wait never ends before its deadline.
-    private static func waitMilliseconds(_ duration: Duration) -> Int {
-        let (seconds, attoseconds) = duration.components
-        return Int(seconds) * 1_000 + Int((attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000)
     }
 
     /// ``queryOutcomeWithTimeout(_:timeout:reconnectOnTimeout:)`` for callers that

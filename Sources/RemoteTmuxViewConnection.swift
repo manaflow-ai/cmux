@@ -100,6 +100,31 @@ enum RemoteTmuxRetryDelay {
     }
 }
 
+/// The time source raw-query timeouts read and wait on, as offsets from a fixed start.
+///
+/// Tests substitute a clock they advance by hand, so a timeout's behavior can be checked
+/// without waiting it out.
+struct RemoteTmuxTimeoutClock {
+    let now: @MainActor () -> Duration
+    /// Returns once ``now`` has reached `deadline`, or early if the task is cancelled.
+    let sleepUntil: @MainActor (_ deadline: Duration) async -> Void
+
+    static func live() -> RemoteTmuxTimeoutClock {
+        let start = ContinuousClock.now
+        return RemoteTmuxTimeoutClock(
+            now: { start.duration(to: .now) },
+            sleepUntil: { deadline in
+                let remaining = deadline - start.duration(to: .now)
+                guard remaining > .zero else { return }
+                // Round up so the wait never ends before the deadline.
+                let (seconds, attoseconds) = remaining.components
+                let milliseconds = Int(seconds) * 1_000
+                    + Int((attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000)
+                await RemoteTmuxRetryDelay.wait(milliseconds: milliseconds)
+            })
+    }
+}
+
 /// Live coordinator for the multiplexer (`remoteTmux.multiplexer.beta.enabled`).
 ///
 /// Owns the hidden aggregate view session for one host and drives ONE
