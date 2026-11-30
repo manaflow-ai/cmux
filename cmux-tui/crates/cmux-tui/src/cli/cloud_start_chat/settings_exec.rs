@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Deadline, GUEST_PRELUDE, Machine, Outcome, Request, Runner, at, command_too_long, exec, failed, link_wait,
-    name_refused, name_script, out_of_time, send_over_link, sections, shell_quote,
+    Deadline, GUEST_PRELUDE, Machine, Outcome, Request, Runner, at, command_too_long, exec, failed,
+    name_refused, name_script, out_of_time, sections, shell_quote,
 };
 
 /// How many times [`exec_settings`] runs its exec when the exec itself fails (not when the script refuses).
@@ -73,48 +73,20 @@ pub(super) fn settings_script(request: &Request, session: &str) -> Option<String
     Some(format!("{GUEST_PRELUDE}{}{set}", named.unwrap_or_default()))
 }
 
-/// `request`'s effort and mode as the link sets them ([`link_wait::Setting`]), in [`settings_script`]'s order: mode
-/// first. Empty when neither is asked.
-pub(super) fn link_settings(request: &Request) -> Vec<link_wait::Setting> {
-    [("mode", &request.mode), ("effort", &request.effort)]
-        .into_iter()
-        .filter_map(|(key, value)| {
-            value.as_ref().map(|value| link_wait::Setting { key, value: value.clone() })
-        })
-        .collect()
-}
-
-/// What [`apply_settings`] did: how the effort and mode went (`link` or `exec`; None when none was asked), and the
-/// chat's name the exec gave it (`--name`).
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Applied {
-    pub(super) route: Option<&'static str>,
-    pub(super) chat_name: Option<String>,
-}
-
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its chip would), before
-/// the first prompt: over the machine's link when the chat's tab `tab` is known and no `--name` asks for the exec
-/// (one round trip in the app's held link), else, or when the link does not take them, in one exec
-/// ([`settings_script`], which also names the chat). A refusal there fails the start with the chat's answer so far,
-/// so nothing runs at an effort or in a mode that was not asked for.
+/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
+/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
+/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
 pub(super) fn apply_settings(
     runner: &mut dyn Runner,
     request: &Request,
     machine_id: &str,
     session: &str,
-    tab: Option<u64>,
     answer: &Value,
     deadline: Deadline,
-) -> Result<Applied, Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(Applied::default()) };
+) -> Result<Option<String>, Outcome> {
+    let Some(script) = settings_script(request, session) else { return Ok(None) };
     if deadline.passed(runner) {
         return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
-    }
-    // Any link failure leaves a setting maybe untaken: the exec below sets them all (setting one twice is the same).
-    if let Some(tab) = tab.filter(|_| request.chat_name.is_none())
-        && send_over_link(runner, machine_id, tab, &link_settings(request), None, deadline).is_ok()
-    {
-        return Ok(Applied { route: Some("link"), chat_name: None });
     }
     let refused = |words: String| {
         failed(
@@ -132,8 +104,7 @@ pub(super) fn apply_settings(
     let reported = sections(&ran);
     let chat_name = reported.get("chat_name").map(|name| name.trim().to_owned());
     if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        let route = (request.effort.is_some() || request.mode.is_some()).then_some("exec");
-        return Ok(Applied { route, chat_name });
+        return Ok(chat_name);
     }
     if let Some(chat) = request.chat_name.as_ref().filter(|_| chat_name.is_none()) {
         return Err(name_refused(

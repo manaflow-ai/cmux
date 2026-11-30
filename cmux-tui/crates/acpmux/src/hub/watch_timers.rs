@@ -155,7 +155,6 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,

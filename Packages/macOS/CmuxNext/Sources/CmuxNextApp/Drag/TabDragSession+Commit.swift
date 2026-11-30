@@ -18,7 +18,7 @@ extension TabDragSession {
         let emptied = emptiedSourceWorkspace(drag)
         // The tabs leave their workspace for another one: the emptied
         // workspace closes once they landed, and is never repaired meanwhile.
-        emptied.map { WorkspaceMerge.claimClosing($0, services: services) }
+        emptied.map { claimClosing($0) }
         // A landed move settles once the store holds its result (its echo),
         // so ending the presentation shows the daemon's placement, never a
         // stale one.
@@ -47,7 +47,7 @@ extension TabDragSession {
                 }
             }
             if ok, let daemon { daemon.whenApplied(transaction, end) } else { end() }
-            if let emptied, let self { WorkspaceMerge.finishClosing(emptied, moved: ok, services: self.services) }
+            if let emptied { self?.finishClosing(emptied, moved: ok) }
         }
         switch drag.source.item {
         case .tab(let id):

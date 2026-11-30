@@ -74,33 +74,5 @@ class NoFfmpegMovieTest(unittest.TestCase):
         self.assertEqual(calls[0][0], "/usr/bin/ffmpeg")
 
 
-class TabReadTest(unittest.TestCase):
-    """A Screen Sharing open that names no tab still replays, into the tab the app picks."""
-
-    def test_named_tab_is_passed(self) -> None:
-        self.assertEqual(replay.tab_from('{"tab": "t-1"}'), "t-1")
-        argv = replay.replay_argv("cmux", "t-1", Path("/m.mp4"), "120")
-        self.assertEqual(argv[1:5], ["app", "mac-screen-replay", "--tab", "t-1"])
-
-    def test_no_tab_replays_without_one(self) -> None:
-        for out in ("", "{}", '{"ok": true}', "not json", "[]"):
-            self.assertIsNone(replay.tab_from(out))
-        argv = replay.replay_argv("cmux", None, Path("/m.mp4"), "120")
-        self.assertNotIn("--tab", argv)
-        self.assertEqual(argv[-5:], ["--path", "/m.mp4", "--frames", "120", "--json"])
-
-    def test_tail_keeps_both_streams(self) -> None:
-        proc = subprocess.CompletedProcess([], 0, '{"ok":true}\n', "warn\nrefused: no window\n")
-        self.assertEqual(replay.tail(proc), 'stderr=warn refused: no window stdout={"ok":true}')
-        self.assertEqual(replay.tail(subprocess.CompletedProcess([], 0, "", "")), "no output")
-
-
-    def test_retry_only_a_replay_that_missed_glass(self) -> None:
-        self.assertIsNone(replay.retry_tab({"ok": True, "tab": "t", "decode_present_ms": {"p50": 9}}))
-        self.assertEqual(replay.retry_tab({"ok": False, "tab": "t", "frames_presented": 0}), "t")
-        self.assertEqual(replay.retry_tab({"ok": True, "store_tab": "s", "decode_present_ms": None}), "s")
-        self.assertIsNone(replay.retry_tab({"ok": False, "error": "no app"}))
-
-
 if __name__ == "__main__":
     unittest.main()

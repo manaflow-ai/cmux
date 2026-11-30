@@ -79,42 +79,13 @@ jobs:
       helper_key: ${{ steps.helper.outputs.helper_key }}
       helper_needed: ${{ steps.helper.outputs.helper_needed }}
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
       - name: Check the commit is a full sha
         env:
           COMMIT: ${{ inputs.commit }}
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-hex sha, not '$COMMIT'"; exit 1; }
 
-      - name: Checkout this workflow's tools (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          path: tools
-          sparse: scripts/ci
       - name: Checkout this workflow's tools
-        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -151,17 +122,7 @@ jobs:
             echo "::error::$COMMIT is not on feat-cmux-next (or is older than 60 days); only a merged commit's tree is Team-signed"; exit 1
           fi
 
-      - name: Checkout the commit (its tree key script) (host git mirror)
-        id: mirror-2
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ inputs.commit }}
-          path: source
       - name: Checkout the commit (its tree key script)
-        if: steps.mirror-2.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -199,13 +160,6 @@ jobs:
   # The commit's code builds here, with no environment and no secret: cargo (build.rs, proc macros) runs
   # the commit's code, so the helper is made where no signing identity is in reach, and sign-helper takes
   # the result as data.
-      - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE/source"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   build-helper:
     name: build the Screen Sharing helper
     needs: plan
@@ -514,35 +468,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Checkout this workflow's tools (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          sparse: scripts/ci
       - name: Checkout this workflow's tools
-        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false

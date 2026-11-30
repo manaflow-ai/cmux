@@ -27,7 +27,6 @@ fn the_lane_options_parse_into_one_request() {
     assert_eq!(request.name.as_deref(), Some("lane-vm-1"));
     assert_eq!(request.size.as_deref(), Some("medium"));
     assert_eq!(request.memory_mb, Some(8192), "medium is 4 vCPU / 8 GiB, the lane VM size");
-    assert_eq!(request.cpu, Some(4), "the create sends the vCPUs too, not only the memory");
     assert!(request.persistent);
     assert_eq!(request.bootstrap_kind, BootstrapKind::Lane);
     assert_eq!(request.bootstrap_path.as_deref(), Some("/tmp/lane-vm-bootstrap"));
@@ -49,8 +48,7 @@ fn persistent_as_text_and_xlarge_memory() {
 #[test]
 fn an_unknown_size_is_refused_with_the_choices() {
     let refused = new_machine(&args(json!({"size": "huge"})), HOME).unwrap_err();
-    assert_eq!(refused, Said::with("sizeMustBeOneOf", [size_words()]));
-    assert!(size_words().starts_with("large, medium, small, xlarge, or any VCPUxGIB"));
+    assert_eq!(refused, Said::with("sizeMustBeOneOf", ["large, medium, small, xlarge"]));
 }
 
 #[test]
@@ -337,39 +335,5 @@ fn new_machine_preserves_an_explicit_provider_and_refuses_invalid_values() {
             new_machine(&args(json!({"provider": provider})), HOME).unwrap_err().key,
             "providerInvalid"
         );
-    }
-}
-
-#[test]
-fn any_shape_is_a_size_made_as_asked() {
-    // Leo, 2026-11-29: "a user woudl literally want an arbitarry vm at any size from 1 to 64".
-    for (size, cpu, gib) in [
-        ("6x12", 6, 12),
-        ("3x6", 3, 6),
-        ("32x64", 32, 64),
-        ("24X48", 24, 48),
-        (" 64x256 ", 64, 256),
-    ] {
-        let request = new_machine(&args(json!({"size": size})), HOME).unwrap();
-        assert_eq!((request.cpu, request.memory_mb), (Some(cpu), Some(gib * 1024)), "{size}");
-        assert_eq!(request.size_note, None, "{size} is made as asked");
-    }
-}
-
-#[test]
-fn a_shape_below_the_floor_is_raised_and_says_so() {
-    let request = new_machine(&args(json!({"size": "1x2"})), HOME).unwrap();
-    assert_eq!((request.cpu, request.memory_mb), (Some(2), Some(4096)));
-    let note = request.size_note.unwrap();
-    assert!(note.starts_with("made 2 vCPU, 4 GiB"), "{note}");
-    assert!(note.contains("asked 1x2"), "{note}");
-    assert_eq!(new_machine(&args(json!({"size": "1x8"})), HOME).unwrap().memory_mb, Some(8192));
-}
-
-#[test]
-fn a_shape_that_is_no_size_is_refused() {
-    for size in ["0x4", "65x64", "8x0", "8x257", "8x", "x8", "8x1.5", "-2x4", "8x8x8"] {
-        let refused = new_machine(&args(json!({"size": size})), HOME).unwrap_err();
-        assert_eq!(refused.key, "sizeMustBeOneOf", "{size}");
     }
 }

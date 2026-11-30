@@ -549,8 +549,8 @@ impl Runner for DirectRunner<'_> {
         &mut self,
         _socket: &str,
         _surface: u64,
-        _settings: &[link_wait::Setting],
-        _prompt: Option<(&str, &str)>,
+        _prompt_id: &str,
+        _text: &str,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         Err(link_wait::SendFailure::NotSent("no app link on the direct route".into()))

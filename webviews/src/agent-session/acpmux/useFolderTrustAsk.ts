@@ -114,42 +114,16 @@ function knownTrust(): Map<string, FolderTrust> {
   if (known) return known;
   known = new Map();
   try {
-    known = keptTrustFrom(window.localStorage.getItem(KNOWN_KEY));
+    const saved = JSON.parse(window.localStorage.getItem(KNOWN_KEY) ?? "[]") as unknown;
+    if (Array.isArray(saved))
+      for (const value of saved) {
+        const trust = readTrust(value);
+        if (trust) known.set(trust.cwd, trust);
+      }
   } catch {
     // No storage (a private page, a test): this page's reads still count.
   }
   return known;
-}
-
-/// The kept answers as written (``keptTrustText``), each under the folder spelling the chat asked
-/// with (`key`): acpmux answers for the folder's resolved path (trust.rs `normalize_cwd`: /var is
-/// /private/var, no trailing slash), and a chat whose folder is spelled otherwise was looked up under
-/// its own spelling. Kept under the answer's `cwd` alone, its relaunch found nothing, drew no question
-/// until the read came about a second later, and the chat jumped 91 px after the swap from the copy,
-/// which drew it (relaunch-shift round 3; Leo, 2026-11-11: "this is so wack idk wtf happened after
-/// restarting the loading is so wack"). A list an older page wrote has no `key`: the `cwd` is it.
-export function keptTrustFrom(text: string | null | undefined): Map<string, FolderTrust> {
-  const kept = new Map<string, FolderTrust>();
-  const saved = JSON.parse(text ?? "[]") as unknown;
-  if (!Array.isArray(saved)) return kept;
-  for (const value of saved) {
-    const trust = readTrust(value);
-    if (!trust) continue;
-    const key = (value as { key?: unknown }).key;
-    kept.set(typeof key === "string" && key ? key : trust.cwd, trust);
-  }
-  return kept;
-}
-
-/// The kept answers to write, each with the spelling it is looked up under (``keptTrustFrom``). The
-/// list's shape is the one an older page reads: it takes each answer by its `cwd` and ignores `key`.
-export function keptTrustText(kept: Map<string, FolderTrust>): string {
-  return JSON.stringify([...kept].map(([key, trust]) => (key === trust.cwd ? trust : { ...trust, key })));
-}
-
-/// A relaunch for tests: the next read of the kept answers comes from storage, as a new page's does.
-export function relaunchKeptTrust(): void {
-  known = undefined;
 }
 
 function rememberTrust(cwd: string, trust: FolderTrust | undefined) {
@@ -158,7 +132,7 @@ function rememberTrust(cwd: string, trust: FolderTrust | undefined) {
   if (trust) map.set(cwd, trust);
   while (map.size > KNOWN_LIMIT) map.delete(map.keys().next().value!);
   try {
-    window.localStorage.setItem(KNOWN_KEY, keptTrustText(map));
+    window.localStorage.setItem(KNOWN_KEY, JSON.stringify([...map.values()]));
   } catch {
     // Kept for this page only.
   }
@@ -188,7 +162,7 @@ function forgetUnder(folder: string) {
   for (const [cwd, trust] of map)
     if (inside(cwd) || trust.via === folder || trust.repo?.root === folder) map.delete(cwd);
   try {
-    window.localStorage.setItem(KNOWN_KEY, keptTrustText(map));
+    window.localStorage.setItem(KNOWN_KEY, JSON.stringify([...map.values()]));
   } catch {
     // Kept for this page only.
   }

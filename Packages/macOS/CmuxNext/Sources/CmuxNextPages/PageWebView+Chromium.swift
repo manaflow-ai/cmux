@@ -398,8 +398,8 @@ extension PageWebView {
             filesDragged(urls)
         case .dragEnded(let dropped):
             chromiumDragEnded(dropped: dropped)
-        case .userInput(let uptime, let press):
-            chromiumUserInput(at: uptime, press: press)
+        case .userInput(let uptime):
+            chromiumUserInput(at: uptime)
         case .contextMenu(let request):
             showChromiumMenu(request)
         case .pasted:
