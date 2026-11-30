@@ -19,6 +19,7 @@ import {
 } from "react";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useOverlayPosition, usePopupHost, usePortalContainer } from "./UiProvider";
+import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
 import { useEscapingPopup, type AnchorBox } from "./popupHost";
 import { useNativePopup, type NativePopupDescription, type NativePopupEvent } from "./nativePopup";
 import { popupAction } from "./popupDescriptors";
@@ -71,6 +72,8 @@ interface MenuRowActions {
 }
 interface MenuContextValue {
   isOpen: boolean;
+  /** Its page is hidden under another: the popup is not drawn (surfaceHidden.ts). */
+  surfaceHidden: boolean;
   nativeAvailable: boolean;
   /** The menu button, where Escape hands the keyboard back. */
   trigger: RefObject<HTMLButtonElement | null>;
@@ -124,6 +127,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     onOpenChange?.(next);
   };
   const nativeAvailable = native !== undefined && nativePopup.available;
+  // A page hidden under another keeps its state but not its portal: the menu shows closed there and
+  // closes once the page shows (surfaceHidden.ts).
+  const surfaceHidden = useClosesWhenSurfaceHidden(isOpen, () => setMenuOpen(false));
   // The rows' actions close through this render's setMenuOpen, read when a row is picked.
   const closeMenu = useRef(() => {});
   useLayoutEffect(() => {
@@ -155,6 +161,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
   }));
   const context: MenuContextValue = {
     isOpen,
+    surfaceHidden,
     nativeAvailable,
     trigger,
     opener,
@@ -242,7 +249,8 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       <MenuRowContext value={rowActions}>
         <BaseMenu.Root
           modal={false}
-          open={isOpen}
+          // Closed while its page is hidden, so it never draws again as a closing menu (surfaceHidden.ts).
+          open={isOpen && !surfaceHidden}
           onOpenChange={setMenuOpen}
           onOpenChangeComplete={onOpenChangeComplete}
         >
@@ -492,6 +500,7 @@ export function MenuPopup({
     },
   );
   if (menu?.nativeAvailable) return null;
+  if (menu?.surfaceHidden) return null;
   return (
     <BaseMenu.Portal container={container}>
       <BaseMenu.Positioner
