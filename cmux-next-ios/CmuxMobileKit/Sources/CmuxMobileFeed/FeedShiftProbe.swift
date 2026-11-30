@@ -31,10 +31,15 @@ import UIKit
 /// whose pan began after the table moved the offset and the content height together by 146-154 pt with
 /// no scroll callback, the read row still; counted from the offset at the last callback, the pan's
 /// first move read 146-154 pt against the finger's 13.3 and the row's 13.3 pt move with the finger read
-/// as a shift. The pan's translation counts only while the pan runs: until it begins UIKit keeps the
-/// last gesture's in it (-159 at rest there), and a new drag's travel starts from zero (green-43: 3
-/// frames of 290 pt in Drag, the previous drag's 300 pt less the slop). A correction set while the
-/// finger rests, or undone as the pan begins, moves the row on screen past the finger: a shift.
+/// as a shift. The pan's translation counts only once the pan has changed (`.changed`): until it begins
+/// UIKit keeps the last gesture's in it (-159 at rest there), and a new drag's travel starts from zero
+/// (green-43: 3 frames of 290 pt in Drag, the previous drag's 300 pt less the slop). While it is
+/// `.began` the translation holds the finger's travel past the slop but UIKit has not moved the offset by
+/// it: it zeroes it, or moves the offset by all of it at the first `.changed` (71f0642d, every drag start:
+/// "+11.3 then -11.3", or "+7.3, then 20.7 for 13.3", the row still on screen in the `.began` frame). So a
+/// `.began` frame is a still finger, and the first `.changed` one's travel is its translation from zero.
+/// A correction set while the finger rests, or undone as the pan begins, moves the row on screen past the
+/// finger: a shift.
 /// The deceleration, and the frames a finger lifts in or catches a deceleration in, are judged by the
 /// scroll's callbacks as below: UIKit's deceleration shows only as the offset, with no finger to read.
 /// A decelerating callback is the scroll's only when UIKit's deceleration step set the offset
@@ -612,10 +617,12 @@ struct FeedShiftFinger {
     /// The list decelerated at the last tick: a finger down now caught it, part of the frame is the deceleration's.
     private(set) var lastDecelerating = false
 
-    /// The pan's translation at a tick, counted only while the pan runs: before it begins UIKit keeps the last
-    /// gesture's translation in it (12158532 read -159 at rest), and with no finger down there is none.
+    /// The pan's translation at a tick, counted only once the pan has changed: before it begins UIKit keeps the
+    /// last gesture's translation in it (12158532 read -159 at rest); while it is `.began` UIKit has not moved
+    /// the offset by it (it zeroes it, or applies all of it at the first `.changed`: 71f0642d); and with no
+    /// finger down there is none.
     static func translation(tracking: Bool, panState: UIGestureRecognizer.State, translation: CGFloat) -> CGFloat? {
-        tracking && (panState == .began || panState == .changed) ? translation : nil
+        tracking && panState == .changed ? translation : nil
     }
 
     /// A tick: the finger's travel since the last tick, as the content follows it on screen, when the frame
