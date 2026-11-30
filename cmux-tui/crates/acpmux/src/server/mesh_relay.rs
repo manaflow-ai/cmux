@@ -313,6 +313,44 @@ fn heartbeat_wait(options: &RelayOptions, ttl_seconds: u64) -> Duration {
     if third.is_zero() { options.heartbeat_every } else { third.min(options.heartbeat_every) }
 }
 
+/// How long one address book read may take: under the hub client's own 30 s call wait, and
+/// never cut short by the heartbeat pause ([`BookRead`]).
+// timeout: past this the read counts as failed (`set_mesh_hub_failure`); the list stays as read.
+const BOOK_READ_BUDGET: Duration = Duration::from_secs(20);
+
+/// The address book read in flight: one at a time, so a slow hub gets one read per answer
+/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay: its
+/// scope owns the read (check-spawn-owner), and dropping it cancels and aborts a read still running.
+struct BookRead {
+    scope: cmux_scope::Scope,
+    task: Option<tokio::task::JoinHandle<Option<()>>>,
+}
+
+impl Default for BookRead {
+    fn default() -> Self {
+        Self { scope: cmux_scope::Scope::new("mesh-relay-book-read"), task: None }
+    }
+}
+
+impl BookRead {
+    /// Start `read` unless the last one is still running; true when it started.
+    fn start(&mut self, read: impl std::future::Future<Output = ()> + Send + 'static) -> bool {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return false;
+        }
+        self.task = Some(self.scope.spawn_until_cancelled("mesh-relay-book-read", read));
+        true
+    }
+}
+
+impl Drop for BookRead {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
 /// Read the hub's address book into the hub's rows of this person's machines, within `budget`.
 /// Kept as it was when the read fails; nothing is listed before this machine knows its person.
 async fn read_book(
@@ -447,6 +485,7 @@ async fn heartbeats(
     let mut last_health: Option<serde_json::Value> = None;
     let mut last_covered = 0u64;
     let mut budget = BeatBudget::default();
+    let mut book_read = BookRead::default();
     loop {
         if hub_ended(&hub) {
             break;
@@ -482,7 +521,11 @@ async fn heartbeats(
         };
         let listing = Heartbeat { host: host.clone(), sessions, leaving: false, health };
         let mut taken = false;
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let wait = tokio::select! {
+            () = crate::pause_quiet::entered() => continue,
             r = client.heartbeat(&listing) => match r {
                 Ok(reply) => {
                     beat.taken(covered);
@@ -552,24 +595,28 @@ async fn heartbeats(
         };
         // This person's other machines and their sessions, after a heartbeat the hub took
         // (`hub/mesh_book.rs`): at most one address book read per heartbeat.
-        let own_daemon = daemon.borrow().clone();
-        let book = async {
-            if taken {
-                let budget = wait.min(Duration::from_secs(5));
-                read_book(&hub, client.as_ref(), own_daemon.as_deref(), budget).await;
-            }
-            std::future::pending::<()>().await
-        };
+        // Its own task with its own budget, at most one at a time ([`BookRead`]): a read inside
+        // the pause got `wait.min(5 s)` and was dropped when the pause ended, which a move's own
+        // requested beat ends at once, so a hub answering the book in more than that never
+        // refreshed the list and every move missed its target (offload-roundtrip-echo,
+        // 2026-11-29 16:52Z: "the hub did not answer the machine list in time").
+        if taken {
+            let (hub, client) = (hub.clone(), client.clone());
+            let own_daemon = daemon.borrow().clone();
+            book_read.start(async move {
+                read_book(&hub, client.as_ref(), own_daemon.as_deref(), BOOK_READ_BUDGET).await;
+            });
+        }
         // A request ends the pause at the floor without waiting on the receipts: they go with a
         // later heartbeat, as ones past their budget do.
         tokio::select! {
             () = async { tokio::join!(tokio::time::sleep(wait), read_receipts); } => {}
             () = nudged => {}
-            // The book read never holds back a heartbeat: dropped once the pause ends.
-            () = book => {}
             () = ended(&mut stop, &hub) => break,
         }
     }
+    // A read still running must not fill the book this clears.
+    drop(book_read);
     if let Some(hub) = hub.upgrade() {
         #[cfg(feature = "hub-carrier")]
         hub.set_mesh_book_machines(Default::default());
@@ -690,11 +737,16 @@ async fn inbox(
                 () = ended(&mut stop, &hub) => break,
             }
         }
+        // No long-poll across a pause: its answer woke the VM (`pause_quiet.rs`).
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let started = Instant::now();
         // Only as many as it can deliver now: a leased message waits for its ack.
         let room = other_room + read_room;
         let polled = tokio::select! {
             r = client.inbox(options.inbox_wait, room) => r,
+            () = crate::pause_quiet::entered() => continue,
             () = ended(&mut stop, &hub) => break,
         };
         let wait = match polled {
@@ -1157,6 +1209,7 @@ async fn run_control(
             "protocolVersion": 1,
             "clientCapabilities": {},
             "clientInfo": {"name": "acpmux-mesh-control", "version": crate::hub::VERSION},
+            "_meta": crate::abi_hello::meta(),
         }),
     )
     .await;

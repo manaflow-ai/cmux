@@ -1,8 +1,8 @@
 {
   "cmuxSetup": 1,
   "id": "manaflow-ai/studio-app-profile",
-  "name": "Thread workspace, keys and motion",
-  "description": "The thread workspace look with every feature look's settings, the app's keyboard flows (Command-K palette, Command-J terminal, Command-D diff, Shift-Command-M/E/A composer chords) and its instant panels.",
+  "name": "Onyx",
+  "description": "Black page, compact rows.",
   "version": "1.0.0",
   "license": "MIT",
   "screenshots": [
@@ -94,6 +94,9 @@
     "ui.animations.sidebar": false,
     // A working thread shows a pulsing dot (ThreadStatusIndicators.tsx, animate-status-pulse 2s), not an arc.
     "appearance.statusIndicator.style": "dot",
+    // Its pulse holds, falls to half in 6 steps, holds and rises in 6 steps every 2 s
+    // (index.css status-pulse: 0-40% 1, 50-90% 0.5, steps(6)).
+    "appearance.statusIndicator.pulse": "stepped",
     // The running tool label shines without pause: one 72 px band (4.5rem) every 2.2 s
     // (index.css live-activity-focus, 2.2s steps(30) infinite), in its 30 even jumps.
     "agentPane.display.thinking.shimmer": "continuous",
