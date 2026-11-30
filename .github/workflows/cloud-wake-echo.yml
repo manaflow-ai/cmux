@@ -108,4 +108,4 @@ jobs:
             ${{ runner.temp }}/${{ env.WAKE_ECHO_SUBDIR }}/summary.md
             ${{ runner.temp }}/${{ env.WAKE_ECHO_SUBDIR }}/guest-updater.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
