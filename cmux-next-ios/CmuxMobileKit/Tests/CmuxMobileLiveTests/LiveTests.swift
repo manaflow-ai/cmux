@@ -73,6 +73,39 @@ import Testing
         #expect(machine.handle(.retryDue(generation: 3)) == [])
     }
 
+    /// Fast foreground retry: the backoff's 10/15/30 s tail is capped at 5 s while the
+    /// app is in the foreground, not in the background; every wait is within +-20% of
+    /// its step, and the same seed gives the same waits.
+    @Test func fastForegroundRetryCapsAndJitters() {
+        func waits(seed: UInt64, background: Bool) -> [Duration] {
+            var machine = LinkMachine(transport: .webRTC)
+            machine.useFastForegroundRetry(seed: seed)
+            _ = machine.handle(.target(mac))
+            if background { _ = machine.handle(.background) }
+            var out: [Duration] = []
+            var effects = machine.handle(.dialFailed(generation: 1, reason: "x"))
+            for _ in 0..<30 {
+                guard case .dial(let gen, _, _)? = effects.first else { break }
+                let failed = machine.handle(.dialFailed(generation: gen, reason: "x"))
+                guard case .scheduleRetry(let next, let after)? = failed.first else { break }
+                out.append(after)
+                effects = machine.handle(.retryDue(generation: next))
+            }
+            return out
+        }
+        let steps = [1, 2, 2, 3, 3] + Array(repeating: 5, count: 13) + [10, 15, 30]
+        let foreground = waits(seed: 7, background: false)
+        #expect(foreground.count == 30)
+        for (index, wait) in foreground.enumerated() {
+            let step = Double(min(steps[min(index, steps.count - 1)], LinkMachine.fastForegroundCap))
+            #expect(wait >= .milliseconds(Int64(step * 800)) && wait <= .milliseconds(Int64(step * 1200)), "\(index): \(wait)")
+        }
+        #expect(foreground == waits(seed: 7, background: false))
+        #expect(foreground != waits(seed: 8, background: false))
+        let background = waits(seed: 7, background: true)
+        #expect(background.last! >= .seconds(24), "the background keeps the 30 s tail: \(background)")
+    }
+
     @Test func transportSwitchRedialsAndIgnoresLateResult() {
         var machine = LinkMachine(transport: .webRTC)
         _ = machine.handle(.target(mac))
@@ -859,7 +892,7 @@ private struct LinkOf: MacLinkDialer {
         let link = setupDaemon(log)
         let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
         _ = await prepared.replies.value
-        #expect(log.count == 7, "six setup requests and the sidebar layout (#51114)")
+        #expect(log.count == 8, "six setup requests, the sidebar layout (#51114) and the sidebar document (#68879)")
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
@@ -867,7 +900,7 @@ private struct LinkOf: MacLinkDialer {
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
-        #expect(log.count == 7, "binding sent another request")
+        #expect(log.count == 8, "binding sent another request")
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its

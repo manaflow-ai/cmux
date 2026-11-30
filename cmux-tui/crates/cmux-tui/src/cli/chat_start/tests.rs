@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use super::{
     Parsed, Reads, Route, Start, TAKES_VALUE, USAGE, cloud_words, global_words, here_preflight,
-    here_wait, here_words, in_environment, names_cloud, new_args, parse, parse_with, peer_words,
-    pick_target, read_setting, route, route_or_joined, route_start, setting_stream, start_words,
+    here_wait, here_words, in_environment, list_spellings, names_cloud, new_args, parse,
+    parse_with, peer_words, pick_target, read_setting, route, route_or_joined, route_start,
+    setting_stream, start_words, verb_not_prompt,
 };
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -1677,6 +1678,32 @@ fn a_failing_cmux_acp_keeps_its_pretty_answer() {
     assert_eq!(error["details"]["answer"]["timedOut"], true, "{error}");
 }
 
+/// A refusal acpmux says may be asked again stays retryable (chat-move readback pass 5, run
+/// 46331554035: `auto.unreachable` with `retryable: true` read back as `retryable: false`); one
+/// that says nothing is not.
+#[test]
+fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
+    let run = |script: &str| {
+        let mut shell = cmux_process::Command::new("/bin/sh");
+        shell.args(["-c", script]);
+        joined::run_acp(shell, &["session", "place"], None, Duration::from_secs(60)).unwrap_err()
+    };
+    let again = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.unreachable","retryable":true},"retryable":true}}' >&2; exit 1"#,
+    );
+    assert_eq!(
+        (again["code"].as_str(), &again["retryable"]),
+        (Some("acpmux.failed"), &json!(true)),
+        "{again}"
+    );
+    let final_ = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.off","retryable":false}}}' >&2; exit 1"#,
+    );
+    assert_eq!(final_["retryable"], json!(false), "{final_}");
+    let plain = run("echo boom >&2; exit 1");
+    assert_eq!(plain["retryable"], json!(false), "{plain}");
+}
+
 /// Door A timing run (huge-blue/doora-timing, 2026-11-16): `cmux device add` printed
 /// `cmux chat --on doora-vm-1 --prompt '…'`, and on a Mac with no cmux session running that
 /// line failed in 0 s with "cannot connect to cmux session": the catalog read had no app to
@@ -1923,4 +1950,54 @@ fn a_lane_start_is_one_cmux_chat() {
         ])
     );
     assert!(parse(&words(&["--account", " ", "go"]), None).is_err());
+}
+
+/// `cmux chat ls` (and `acpmux chat ls`, forwarded) started a chat whose prompt was "ls"
+/// (ask-cbd4994acf): a lone CLI verb is refused with its command; a sentence or `new WORD` starts.
+#[test]
+fn a_lone_cli_verb_is_no_prompt() {
+    for verb in ["ls", "show", "stop", "info", "last", "status", "history"] {
+        let error = verb_not_prompt(&words(&[verb])).expect(verb);
+        assert!(error.0.contains("no chat was started"), "{verb}: {}", error.0);
+    }
+    assert!(verb_not_prompt(&words(&["ls"])).unwrap().0.contains("cmux chats ls"));
+    assert!(verb_not_prompt(&words(&["fix the tests"])).is_none());
+    assert!(verb_not_prompt(&words(&["ls", "the", "files"])).is_none());
+    assert!(verb_not_prompt(&words(&["hello"])).is_none());
+    assert!(verb_not_prompt(&[]).is_none());
+}
+
+/// `cmux chat ls --json` runs `cmux chats ls --json`; `chat lsx`, `chats ls` and a prompt stay.
+#[test]
+fn acpmux_list_spellings_run_in_cmux() {
+    let mut args = words(&["chat", "ls", "--json"]);
+    assert!(list_spellings(&mut args));
+    assert_eq!(args, words(&["chats", "ls", "--json"]));
+    let mut args = words(&["--json", "chat", "ls"]);
+    assert!(list_spellings(&mut args));
+    assert_eq!(args, words(&["--json", "chats", "ls"]));
+    for (typed, runs) in [
+        (&["agents", "ls"][..], &["agent", "ls"][..]),
+        (&["agents", "list", "lane"], &["agent", "ls", "lane"]),
+        (&["sessions", "ls"], &["agent", "ls"]),
+        (&["sessions"], &["agent", "ls"]),
+        (&["--json", "sessions", "--all"], &["--json", "agent", "ls", "--all"]),
+    ] {
+        let mut args = words(typed);
+        assert!(list_spellings(&mut args), "{typed:?}");
+        assert_eq!(args, words(runs));
+    }
+    for kept in [
+        &["chat", "lsx"][..],
+        &["chats", "ls"],
+        &["chat", "ls the files"],
+        &["chat"],
+        &["session", "ls"],
+        &["agents", "snapshot"],
+        &["sessions", "lane"],
+    ] {
+        let mut args = words(kept);
+        assert!(!list_spellings(&mut args), "{kept:?}");
+        assert_eq!(args, words(kept));
+    }
 }
