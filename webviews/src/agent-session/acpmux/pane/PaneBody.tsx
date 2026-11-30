@@ -173,6 +173,8 @@ type CloudStartShown =
 /// What AcpmuxPane's render hands its pane body: each value as the render worked it out.
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
+    /// One stable caller per place for an inline callback (paneHeld.ts), so a token draws no chrome.
+    held: Held;
     knowsWhatItIs: boolean;
     /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
     headerToolsWait: boolean;
@@ -512,6 +514,7 @@ const PARKED_DOCK_STYLE = {
 } as const satisfies React.CSSProperties;
 
 export function drawPaneBody({
+  held,
   knowsWhatItIs,
   headerToolsWait,
   shortcuts,
@@ -1621,11 +1624,15 @@ export function drawPaneBody({
                       mounted: with no card it draws the last one's exit, then nothing (cardMotion.ts). */}
                 <ComputerUsePreviewCard
                   preview={previewShown ? computerUsePreview : null}
-                  onClose={() => ignoreFailure(callNative("chat.computerUsePreview", { action: "close" }))}
-                  onMove={(_session, move) =>
-                    ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move }))
-                  }
-                  onShow={() => ignoreFailure(callNative("chat.computerUsePreview", { action: "show" }))}
+                  onClose={held("computerUse.close", () =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "close" })),
+                  )}
+                  onMove={held("computerUse.move", (_session: string, move: Record<string, unknown>) =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
+                  )}
+                  onShow={held("computerUse.show", () =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "show" })),
+                  )}
                 />
                 {environmentCardNode}
                 {underHeader.watching &&
@@ -1875,7 +1882,7 @@ export function drawPaneBody({
         <CloudEnvironmentEditor />
         <DeleteChatDialog
           open={deleteConfirmOpen}
-          onOpenChange={(next) => {
+          onOpenChange={held("delete.openChange", (next: boolean) => {
             setDeleteConfirmOpen(next);
             if (!next) {
               setDeleteConfirmSession(undefined);
@@ -1884,16 +1891,16 @@ export function drawPaneBody({
                 directClient.current?.purgeInFlight === true,
               );
             }
-          }}
-          onDismiss={() => {
+          })}
+          onDismiss={held("delete.dismiss", () => {
             setDeleteConfirmOpen(false);
             setDeleteConfirmSession(undefined);
             deleteInFlight.current = afterDeleteDismiss(
               deleteInFlight.current,
               directClient.current?.purgeInFlight === true,
             );
-          }}
-          onConfirm={() => ignoreFailure(deleteChat())}
+          })}
+          onConfirm={held("delete.confirm", () => ignoreFailure(deleteChat()))}
           title={t("permission.verb.delete")}
           body={t("chatMenu.deleteConfirmBody")}
           closeLabel={t("chatMenu.close")}
