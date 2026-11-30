@@ -636,6 +636,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// each is held out at most once, until its native rows are laid out.
     private var heldOnce: Set<String> = []
     private var loaded = false
+    /// `experiments.chatKeepsPlaceAcrossReconnect` (off until a real-phone run): a reader scrolled
+    /// up stays on the row they were reading when a reconnect replaces the chat's store, instead
+    /// of the new store's transcript opening on its newest turn.
+    static var keepsPlaceAcrossReconnect = UserDefaults.standard.bool(forKey: "experiments.chatKeepsPlaceAcrossReconnect")
+    /// The reading place `show(store:)` carries to the new store's rows, until its row is laid out.
+    private(set) var carriedPlace: ChatReadingAnchor?
+    /// Reloads with rows that did not hold the carried row (older history read in meanwhile).
+    private var carriedMisses = 0
+    /// The carried row never came (the reader was further back than the new store reads): the
+    /// transcript goes back to its newest turn (`ChatKeyboardDock` repositions it).
+    var carriedPlaceLost: (() -> Void)?
     /// Applies (tests and the rig's log).
     private(set) var applies = 0
     /// The main actor's time in `reload`, in all (the scroll-up bench, `chat_scroll_fill_ui`: a
@@ -717,9 +728,22 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reload()
     }
 
-    /// The tab's session was replaced: show the new store's turns.
-    func show(store: AgentChatStore) {
-        guard store !== self.store else { return }
+    /// Where the reader is: the row at the top of the visible part and how far past its top.
+    /// Nil before the first layout.
+    func readingPlace() -> ChatReadingAnchor? {
+        guard loaded else { return nil }
+        let y = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        guard let row = layout.firstRow(below: y) else { return nil }
+        return ChatReadingAnchor(row: row.id, offset: Double(y - row.top))
+    }
+
+    /// The tab's session was replaced: show the new store's turns. Returns whether the list
+    /// keeps the reader's place (`keepsPlaceAcrossReconnect`, a reader scrolled up): the dock
+    /// then leaves the offset alone instead of putting the newest turn on screen.
+    @discardableResult
+    func show(store: AgentChatStore) -> Bool {
+        guard store !== self.store else { return carriedPlace != nil }
+        let place = Self.keepsPlaceAcrossReconnect && !surface.following ? readingPlace() : nil
         self.store.hidden(by: self)
         store.shown(by: self)
         self.store = store
@@ -738,9 +762,34 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         fadeIn = []
         heldOnce = []
         loaded = false
+        carriedPlace = place
+        carriedMisses = 0
         observe()
         reload()
+        return place != nil
     }
+
+    /// Puts the carried reading place back once its row is laid out. A row still missing after
+    /// a few reloads with rows (older pages read in meanwhile) gives the place up.
+    private func restoreCarriedPlace(hasRows: Bool) {
+        guard let place = carriedPlace else { return }
+        if let top = layout.top(of: place.row) {
+            carriedPlace = nil
+            collectionView.contentOffset.y = top + CGFloat(place.offset) - collectionView.adjustedContentInset.top
+            return
+        }
+        guard hasRows, !store.isLoadingEarlier else { return }
+        carriedMisses += 1
+        if source.pagesHistory, store.hasEarlierHistory, carriedMisses <= Self.carriedPages {
+            store.loadEarlier()
+            return
+        }
+        carriedPlace = nil
+        carriedPlaceLost?()
+    }
+
+    /// How many older pages a carried place reads back for its row before it gives up.
+    static let carriedPages = 6
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         let shownID = dataSource.itemIdentifier(for: indexPath)
@@ -1223,6 +1272,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if let anchor, let top = layout.top(of: anchor.id), abs(top - anchor.top) > 0.5 {
             collectionView.contentOffset.y += top - anchor.top
         }
+        restoreCarriedPlace(hasRows: !ids.isEmpty)
         loaded = true
         // Launch to the chat's latest output on screen (LaunchMarks `chat_latest_output_frame`): the
         // first frame that presents transcript rows while the list follows its end, so the newest
