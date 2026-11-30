@@ -204,13 +204,12 @@ fn ws(
     ephemeral: bool,
     owner: Option<bool>,
 ) -> OpenWorkspace {
-    OpenWorkspace {
-        id: id.into(),
-        unowned_ephemeral,
-        held_cloud,
-        ephemeral,
-        owner_incognito: owner,
-    }
+    let mut w = OpenWorkspace { id: id.into(), ..Default::default() };
+    w.unowned_ephemeral = unowned_ephemeral;
+    w.held_cloud = held_cloud;
+    w.ephemeral = ephemeral;
+    w.owner_incognito = owner;
+    w
 }
 
 #[test]
@@ -290,7 +289,10 @@ fn open_window_without_view_change_opens_behind() {
 }
 
 fn cw(id: &str, opened: bool, opens_machine: bool) -> CloudWorkspace {
-    CloudWorkspace { id: id.into(), opened, opens_machine }
+    let mut w = CloudWorkspace { id: id.into(), ..Default::default() };
+    w.opened = opened;
+    w.opens_machine = opens_machine;
+    w
 }
 
 #[test]
