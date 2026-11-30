@@ -390,6 +390,7 @@ impl Hub {
         });
     }
 
+    #[cfg(test)]
     pub(super) async fn probe_one(
         self: &Arc<Self>,
         name: &str,
@@ -507,7 +508,12 @@ impl Hub {
             // the harness reports them (`reported_options`). Only for the profile it probed.
             let choices = remembered.is_some().then(|| {
                 let field = |key: &str| res.get(key).filter(|v| !v.is_null()).cloned();
-                let choices = (field("modes"), field("configOptions"));
+                let mut modes = field("modes");
+                if let Some(m) = modes.as_mut() {
+                    let family = crate::config::derive_family(name, profile);
+                    super::start_mode::augment_standin_modes(&family, m);
+                }
+                let choices = (modes, field("configOptions"));
                 let mut kept = self.probed_choices.lock().unwrap_or_else(PoisonError::into_inner);
                 kept.insert(name.to_owned(), choices.clone()) != Some(choices)
             });
@@ -629,6 +635,7 @@ impl Hub {
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
     /// - by binary & auth-file metadata: immediately detects harness upgrades and on-disk
     ///   sign-ins/account switches without waiting for `LIVE_MAX_AGE` or a daemon restart.
+    ///
     /// Never blocks the `_acpmux/models` reply.
     pub(crate) async fn revalidate_acp_models(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;

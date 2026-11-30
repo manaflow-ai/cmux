@@ -274,19 +274,25 @@ name = "Chat index and transcripts (Rust)"
 paths = ["cmux-tui/crates/cmux-chat-index"]
 situations = ["persisted-format"]
 benches = ["chat-size", "transcript-shifts"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index", "cargo test --manifest-path cmux-tui/Cargo.toml --release -p cmux-chat-index --test scale_stress -- --exact at_scale_budgets"]
 
 [[area]]
 name = "Agent chat transcript (web)"
 paths = ["webviews/src/agent-session"]
 benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
+# A count, not a time (RFD 0225 gap 5): the same verdict on any runner.
+budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn rows new and reuses every turn before the live one"
+checks = ["cd webviews && bun test test/transcript-rows-at-scale.test.ts"]
 
 [[area]]
 name = "Sidebar chat list (web)"
 paths = ["webviews/src/sidebar"]
 benches = ["webviews/bench/sidebar-chats-*.bench.ts", "webviews/bench/all-chats-list.bench.ts", "webviews/bench/session-*.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/sidebar"]
+# Counts, not times (RFD 0225 gap 5): the chat lists this sidebar shows, one changed chat draws one row.
+budget = "Sidebar chats at 1,000 rows and All chats: one changed chat draws only its row; a clock minute only the rows whose age moved"
+checks = ["cd webviews && bun test test/sidebar-chats-row-renders.test.tsx", "cd webviews && bun test test/all-chats-row-renders.test.tsx"]
 
 [[area]]
 name = "Sidebar chats page (web)"
@@ -558,7 +564,7 @@ name = "Tab strip and tab names"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextTabs",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabTitleResolver.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatTabTitle.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentChatTabTitle.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabTitles.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+TabStripMenu.swift",
 ]
@@ -649,7 +655,7 @@ budget = "key press to the presented frame at most 100 ms p95 (60 ms p50); conne
 # Per-stage p50 budgets (ms, 60 Hz LAN pair; cmuxterm-hq docs/design/screen-share-under-100ms.md "Budget per stage").
 # The nightly gate reads these (scripts/measure/budget_gate/probes/screen_share.py), so the budget a PR's area lookup
 # shows and the one an over-budget nightly run fails on are the same row.
-stage_budget_ms = { Input = 3, Screen = 12, Capture = 8, Encode = 8, Send = 8, Network = 2, Reassembly = 1, Decode = 5, Present = 10, Total = 57 }
+stage_budget_ms = { Input = 3, Screen = 22, Capture = 1, Encode = 8, Send = 6, Network = 1, Reassembly = 1, Decode = 5, Present = 10, Total = 57 }
 
 [[area]]
 name = "Remote connect and reconnect"
