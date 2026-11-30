@@ -14,7 +14,7 @@ nonisolated extension InternalPageID {
 /// window. Stats is a preview feature until styled: `stats.show` needs `labs.previewFeatures`.
 enum StatsPageTab {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services
+        let services = context.services; services.pages.register(WebPageTab(.diagnostics, symbol: "stethoscope", title: DiagnosticsStrings.pageTitle) { [cli = services.bundledCLI] _ in DiagnosticsPageView.make { await cli.resolve() } }) // `cmux doctor` live (DiagnosticsPageView)
         // at launch, so a restored tab finds it; one request line per call to this app's acpmux,
         // and no acpmux answers unavailable.
         services.pages.register(WebPageTab(.stats, symbol: "chart.bar.xaxis", title: StatsPageProvider.title) { [weak services] in
