@@ -489,6 +489,14 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     ),
     (
         "session undelete",
+        &[("Bring back a chat deleted with --purge", "acpmux session undelete my-chat")],
+    ),
+    (
+        "session deleted",
+        &[("The deleted chats that may still come back", "acpmux session deleted")],
+    ),
+    (
+        "session undelete",
         &[(
             "Bring back a chat deleted with --purge, with its whole log",
             "acpmux session undelete review-27310",
