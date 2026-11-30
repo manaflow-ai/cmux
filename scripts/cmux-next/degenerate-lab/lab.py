@@ -295,6 +295,15 @@ def prebuild(args, part: str, out_root: Path) -> dict | None:
     return {"part": part, "scale": 0, "load": "build", "exit": code, "failure": failure_lines(code, text)}
 
 
+def daemon_command(args) -> list[str]:
+    """The daemon part's benches, one at a time. Cargo's harness runs a binary's tests side by side,
+    so the god restart gate (2 s) was timed beside chat_size_sweep writing 4 GB and two churn
+    benches: nightly-next run 46312553805 read 4290 ms there (socket ready 507 ms against 7 ms on
+    the same home's first start), while the sweep's own restart, the same path, read 220 ms. Each
+    bench measures its own run, not its neighbours'."""
+    return [*cargo_test(args, "daemon"), "--", "--ignored", "--nocapture", "--test-threads=1"]
+
+
 def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     why = missing(TUI / "crates/acpmux/tests/god_daemon.rs", "the daemon god bench")
     if why:
