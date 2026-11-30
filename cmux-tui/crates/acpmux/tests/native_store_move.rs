@@ -383,7 +383,7 @@ fn a_subagent_transcript_that_cannot_land_is_named_unacked() {
 }
 
 /// A working Claude chat brings its subagent transcripts: a guarded move takes all of them. On
-/// 2026-11-30 every GCP-to-owned drain move of such a chat was refused ("26 agent store files")
+/// 2026-11-30 every drain move of such a chat was refused ("26 agent store files")
 /// while the cap was 8.
 #[test]
 fn guarded_move_takes_a_claude_chat_with_many_subagents() {

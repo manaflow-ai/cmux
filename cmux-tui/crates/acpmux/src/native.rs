@@ -493,7 +493,7 @@ fn replace_with(src: &Path, target: &Path) -> Result<()> {
 /// The most agent store files a guarded move restores, and their total size. Every file is still
 /// checked to be this chat's own ([`guarded_target`]); the count only bounds a bundle's size in
 /// files. A Claude chat brings its subagent transcripts and their meta files, so a working chat
-/// has dozens (gcp-agent-lane-21's chats carried 11 to 26 on 2026-11-30, all refused at 8).
+/// has dozens (drained chats carried 11 to 26 on 2026-11-30, all refused at 8).
 pub const MAX_GUARDED_FILES: usize = 4096;
 pub const MAX_GUARDED_BYTES: u64 = 1 << 30;
 
