@@ -327,11 +327,16 @@ public final class CloudSetup {
                 && (name == nil || $0.title == name)
                 && [.running, .provisioning, .starting, .unknown].contains($0.shownStatus)
         }.map(\.id).sorted()
-        var ready: [String] = []
-        for id in candidates {
-            if await reader(id) { ready.append(id) }
-            guard !Task.isCancelled, scope == accountScope?() else { return [] }
+        // Every candidate at once: one read is a round trip to that machine's daemon, and read one after another a
+        // person with several machines waited seconds per machine before a start that no login serves showed Set up
+        // Cloud (cmux#69377).
+        let ready = await withTaskGroup(of: String?.self) { group in
+            for id in candidates { group.addTask { @MainActor in await reader(id) ? id : nil } }
+            var ready: [String] = []
+            for await id in group { if let id { ready.append(id) } }
+            return ready.sorted()
         }
+        guard !Task.isCancelled, scope == accountScope?() else { return [] }
         return ready
     }
     /// Retains environment provenance when the platform's ordinary machine list omits it.
@@ -663,14 +668,11 @@ public final class CloudSetup {
     /// Which families a Cloud chat can run now, for the composer's model picker with Cloud picked (`cloud.setupState`):
     /// true when a start would go on (``refusal(harness:model:)`` is nil), false when it would show Set up Cloud. Nil when
     /// nothing can be read, so the picker holds nothing back.
+    /// The same readiness as ``served(machine:environment:)`` (one check for the picker, the start and the CLI, cmux#69377):
+    /// a Claude login on one of the person's machines or the team's gateway counts here as it does there.
     public func serving() async -> [String: Bool]? {
-        guard let read else { return nil }
-        let snapshot = routed(await read()) // one read for both families
-        var families: [String: Bool] = [:]
-        for family in Self.families {
-            if case .setup = snapshot.choice(family: family, model: nil, account: nil) { families[family] = await gatewayServes(family) } else { families[family] = true }
-        }
-        return families
+        guard read != nil else { return nil }
+        return await served().families.filter { Self.families.contains($0.key) }
     }
 
     /// The connections changed: every wait checks again.
