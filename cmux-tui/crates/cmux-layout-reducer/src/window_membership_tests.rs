@@ -115,7 +115,10 @@ fn claim_matches_the_swift_branches_for_every_fact() {
             if f.listed {
                 (ClaimRoute::Listed, quiet)
             } else if shows && !f.spaces_on && f.other_room {
-                (if f.open_owner { ClaimRoute::OwnerSelects } else { ClaimRoute::OpenInRoom }, quiet)
+                (
+                    if f.open_owner { ClaimRoute::OwnerSelects } else { ClaimRoute::OpenInRoom },
+                    quiet,
+                )
             } else {
                 (ClaimRoute::Move, quiet)
             }
@@ -179,7 +182,12 @@ fn move_matches_the_swift_branches_for_every_fact() {
                 (MoveRoute::Refuse, MoveSpace::Keep)
             } else if !f.spaces_on && !f.incognito_space && f.has_state {
                 (MoveRoute::Move, MoveSpace::Pin)
-            } else if select && !f.keeping_space && !f.incognito_space && f.has_state && room.is_some() {
+            } else if select
+                && !f.keeping_space
+                && !f.incognito_space
+                && f.has_state
+                && room.is_some()
+            {
                 (MoveRoute::Move, MoveSpace::EnterRoom)
             } else {
                 (MoveRoute::Move, MoveSpace::Keep)
@@ -189,8 +197,20 @@ fn move_matches_the_swift_branches_for_every_fact() {
     }
 }
 
-fn ws(id: &str, unowned_ephemeral: bool, held_cloud: bool, ephemeral: bool, owner: Option<bool>) -> OpenWorkspace {
-    OpenWorkspace { id: id.into(), unowned_ephemeral, held_cloud, ephemeral, owner_incognito: owner }
+fn ws(
+    id: &str,
+    unowned_ephemeral: bool,
+    held_cloud: bool,
+    ephemeral: bool,
+    owner: Option<bool>,
+) -> OpenWorkspace {
+    OpenWorkspace {
+        id: id.into(),
+        unowned_ephemeral,
+        held_cloud,
+        ephemeral,
+        owner_incognito: owner,
+    }
 }
 
 #[test]
@@ -229,7 +249,10 @@ fn open_window_sends_held_misfits_to_their_kind() {
 #[test]
 fn open_window_refuses_a_mix_of_window_kinds() {
     let mixed = open_window(&OpenFacts {
-        workspaces: vec![ws("a", false, false, false, Some(true)), ws("b", false, false, false, Some(false))],
+        workspaces: vec![
+            ws("a", false, false, false, Some(true)),
+            ws("b", false, false, false, Some(false)),
+        ],
         view_change_allowed: true,
         ..Default::default()
     });
@@ -242,7 +265,10 @@ fn open_window_refuses_a_mix_of_window_kinds() {
     });
     assert!(into_incognito.refuse);
     let same = open_window(&OpenFacts {
-        workspaces: vec![ws("a", false, false, false, Some(true)), ws("c", false, false, false, None)],
+        workspaces: vec![
+            ws("a", false, false, false, Some(true)),
+            ws("c", false, false, false, None),
+        ],
         incognito: true,
         view_change_allowed: true,
         ..Default::default()
@@ -285,10 +311,17 @@ fn unopened_cloud_matches_the_swift_filter() {
 
 #[test]
 fn dead_matches_is_dead_for_every_case() {
-    let seen = [SeenMachine::Unseen, SeenMachine::Daemon, SeenMachine::Forgotten, SeenMachine::Cloud];
+    let seen =
+        [SeenMachine::Unseen, SeenMachine::Daemon, SeenMachine::Forgotten, SeenMachine::Cloud];
     for machine in seen {
         for b in bools(5) {
-            let m = MemberFacts { id: "w".into(), alive: b[0], seen: machine, loaded: b[1], machine_left: b[2] };
+            let m = MemberFacts {
+                alive: b[0],
+                seen: machine,
+                loaded: b[1],
+                machine_left: b[2],
+                ..Default::default()
+            };
             let (local, settled) = (b[3], b[4]);
             let swift = if b[0] {
                 false
@@ -305,20 +338,37 @@ fn dead_matches_is_dead_for_every_case() {
     }
     let facts = DeadFacts {
         members: vec![
-            MemberFacts { id: "x".into(), seen: SeenMachine::Daemon, loaded: true, ..Default::default() },
+            MemberFacts {
+                id: "x".into(),
+                seen: SeenMachine::Daemon,
+                loaded: true,
+                ..Default::default()
+            },
             MemberFacts { id: "y".into(), alive: true, ..Default::default() },
-            MemberFacts { id: "z".into(), seen: SeenMachine::Cloud, machine_left: false, ..Default::default() },
+            MemberFacts {
+                id: "z".into(),
+                seen: SeenMachine::Cloud,
+                machine_left: false,
+                ..Default::default()
+            },
         ],
         local_loaded: true,
-        cloud_settled: true,
+        ..Default::default()
     };
+    // Cloud not settled: an unseen one stays; the daemon's loaded one is gone either way.
     assert_eq!(dead(&facts), ["x"]);
+    let settled = DeadFacts { cloud_settled: true, ..facts };
+    assert_eq!(dead(&settled), ["x"]);
 }
 
 #[test]
 fn the_json_channel_answers_each_op() {
     let ops = [
-        ("window_membership_show", r#"{"viewChangeAllowed":true,"origin":"thisWindow"}"#, r#"{"route":"claim"}"#),
+        (
+            "window_membership_show",
+            r#"{"viewChangeAllowed":true,"origin":"thisWindow"}"#,
+            r#"{"route":"claim"}"#,
+        ),
         (
             "window_membership_show_after_claim",
             r#"{"origin":"anywhere","otherOwnerLive":true,"ownerWasOpen":true}"#,
@@ -329,7 +379,11 @@ fn the_json_channel_answers_each_op() {
             r#"{"requested":true,"viewChangeAllowed":true,"listed":true}"#,
             r#"{"quiet":false,"route":"listed","shows":true}"#,
         ),
-        ("window_membership_reveal", r#"{"hasActive":true}"#, r#"{"route":"claimActive","shows":false}"#),
+        (
+            "window_membership_reveal",
+            r#"{"hasActive":true}"#,
+            r#"{"route":"claimActive","shows":false}"#,
+        ),
         ("window_membership_file_held", r#"{"ephemeral":true}"#, r#"{"route":"incognitoWindow"}"#),
         (
             "window_membership_move",
@@ -354,7 +408,8 @@ fn the_json_channel_answers_each_op() {
     ];
     for (op, request, reply) in ops {
         assert!(handles(op), "{op}");
-        let answer = respond(op, request.as_bytes()).unwrap_or_else(|| panic!("{op} gave no answer"));
+        let answer =
+            respond(op, request.as_bytes()).unwrap_or_else(|| panic!("{op} gave no answer"));
         let want: Value = serde_json::from_str(reply).unwrap();
         assert_eq!(answer, want, "{op}");
     }

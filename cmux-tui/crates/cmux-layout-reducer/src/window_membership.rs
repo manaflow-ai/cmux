@@ -186,7 +186,8 @@ pub fn claim(facts: &ClaimFacts) -> ClaimPlan {
         return plan(ClaimRoute::Listed, quiet);
     }
     if shows && !facts.spaces_on && facts.other_room {
-        let route = if facts.open_owner { ClaimRoute::OwnerSelects } else { ClaimRoute::OpenInRoom };
+        let route =
+            if facts.open_owner { ClaimRoute::OwnerSelects } else { ClaimRoute::OpenInRoom };
         return plan(route, quiet);
     }
     plan(ClaimRoute::Move, quiet)
