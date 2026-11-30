@@ -55,7 +55,6 @@ struct ChromiumNewTabFrameTests {
 
     @Test func aParkedChromiumSpareGivesTheAppsNewTabFrameAPictureWithItsClearAreas() async throws {
         let (view, hosting) = try await chromiumNewTabPage()
-        let page = try #require(hosting.made.last)
         let png = try Self.clearPNG(Self.size)
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
         let frames = AgentPaneNewTabFrame.shared
@@ -95,10 +94,21 @@ struct ChromiumNewTabFrameTests {
         view.layoutSubtreeIfNeeded()
         #expect(!view.pageContent.frame.intersects(view.bounds), "the page lies outside the pane until it paints: \(view.pageContent.frame)")
         #expect(!view.debugPageOnScreen)
+        var inPlace = false
+        view.whenPageInPlace { inPlace = true }
         view.model.markPainted()
         view.layoutSubtreeIfNeeded()
-        #expect(view.pageContent.frame == place, "the page is back in place in the turn it painted")
-        #expect(!view.holdsPageAway)
+        // The paint report can be the saved copy's: Chromium has drawn nothing in the page's window yet. The page
+        // stays away, shown to Chromium so it draws there, and the picture over it stays (relaunch-shift frames
+        // bc10457b at 4a987b7e: blank for 300 to 450 ms after the picture cleared on that report).
+        #expect(view.holdsPageAway, "the page waits away for its frame in its own window")
+        #expect(!view.pageContent.frame.intersects(view.bounds))
+        #expect(!view.pageInPlace && !inPlace, "a picture over the page stays until that frame")
+        for _ in 0..<300 where !inPlace { try await Task.sleep(for: .milliseconds(10)) }
+        view.layoutSubtreeIfNeeded()
+        #expect(inPlace, "the page's frame came: the picture may clear")
+        #expect(view.pageContent.frame == place, "the page is back in place with its frame drawn")
+        #expect(!view.holdsPageAway && view.pageInPlace)
     }
 }
 #endif
