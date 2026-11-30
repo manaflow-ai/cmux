@@ -44,10 +44,12 @@ os.environ["PR_STATUS_SETTLE_SECONDS"] = "0"  # no wait before the status commen
 
 
 # feat-cmux-next's ci.yml skips the PR tier for pull requests into it. #51240 (2026-11-22) widened that
-# skip to stacked `feat-cmux-next-*` bases with startsWith; either form is the skip.
+# skip to stacked `feat-cmux-next-*` bases with startsWith; #65396 (2026-11-28) grouped it with stacked `lane/`
+# bases as `!(startsWith(...feat-cmux-next) || startsWith(...lane/))`. Any of these forms is the skip.
 FEAT_CMUX_NEXT_SKIPS = (
     "github.event.pull_request.base.ref != 'feat-cmux-next'",
     "!startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+    "!(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') ||",
 )
 
 
@@ -592,7 +594,8 @@ class HostedQueueRescueCalls(StepHarness):
 
     def test_reads_use_the_read_token_and_the_rerun_the_workflow_token(self) -> None:
         self.assertEqual(self.STEP["env"]["READ_TOKEN"],
-                         "${{ steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}")
+                         # The spread mint's token first: it is whichever App has more left.
+                         "${{ steps.glaeda-token.outputs.token || steps.cmux-bot-token.outputs.token }}")
         with tempfile.TemporaryDirectory() as tmp:
             tokens = Path(tmp) / "tokens"
             self.run_step(self.STEP["run"], {**self.ENV, "READ_TOKEN": "app", "FAKE_GH_TOKEN_LOG": str(tokens)},
@@ -752,7 +755,8 @@ class RiskTierCalls(unittest.TestCase):
         for name in ("Grade the pull request", "Set the risk label"):
             with self.subTest(step=name):
                 _, step = workflow_step("risk-tier.yml", "evidence", name)
-                self.assertEqual(step["env"]["READ_TOKEN"], "${{ steps.glaeda-token.outputs.token }}")
+                self.assertEqual(step["env"]["READ_TOKEN"],
+                                 "${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}")
                 self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
         _, mint = workflow_step("risk-tier.yml", "evidence", "Mint the glaeda-route token")
         self.assertTrue(mint["continue-on-error"])
