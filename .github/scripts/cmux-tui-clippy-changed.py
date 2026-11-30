@@ -627,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         packages = [arg for name in selected for arg in ("-p", name)]
         # Under a seeded `--workspace` resolve every base red stays out, not only the selected ones (base_red_outside).
-        excluded = [*skipped, *base_red_outside(selected, changed, base_reds, dependents)]
+        excluded = sorted({*skipped, *base_red_outside(selected, changed, base_reds, dependents)})
         if args.panic_ratchet:
             if (scope_args := ratchet_scope(packages, excluded)) != packages:
                 return panic_ratchet(repo, scope_args, True, ", ".join(selected), args.panic_ratchet, compare, libs,
