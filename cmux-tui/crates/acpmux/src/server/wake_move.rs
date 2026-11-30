@@ -94,7 +94,8 @@ async fn run(hub: &Arc<Hub>, plan: MovePlan) {
     }
     let started = std::time::Instant::now();
     let outcome = super::place_set::move_for_wake(hub, &session, &to, LIMIT).await;
-    let landed = landed(session.meta().moved_to.is_some(), session.moving().is_some());
+    let landed =
+        landed(session.read_meta(|m| m.moved_to.clone()).is_some(), session.moving().is_some());
     if let Some(o) = line.as_object_mut() {
         o.insert("move".into(), json!(to));
         o.insert("landed".into(), json!(format!("{landed:?}").to_lowercase()));

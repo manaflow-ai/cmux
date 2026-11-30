@@ -118,6 +118,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     }
 
     deinit {
+        // A transport freed without stop (a pane replaced on reconnect or mode switch) cuts the carrier.
+        Self.logger.notice("rd transport freed: carrier cancelled (session \(self.startKey, privacy: .public))")
         timer.cancel()
         carrier.cancel()
     }
@@ -139,9 +141,10 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         }
     }
 
-    /// Asks the host to end the session; the host answers ended and closes.
-    public func stop() {
+    /// Asks the host to end the session; the host answers ended and closes. `reason` names the caller in the log.
+    public func stop(reason: String = "unnamed") {
         queue.async { [self] in
+            Self.logger.notice("rd transport stop: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
             guard !engine.handshake.isEnded else { return }
             // Revoke upstream media first: nothing goes out after the user's stop.
             for stream in engine.upstream?.endSession() ?? [] {
@@ -322,10 +325,9 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         while let message = try? engine.core.popMessage() {
             switch message {
             case let .control(json):
-                if let text = engine.clipboard?.receive(control: json) {
-                    _ = state.withLock { $0.clipboardTexts?.yield(text) }
-                }
+                if let text = engine.clipboard?.receive(control: json) { _ = state.withLock { $0.clipboardTexts?.yield(text) } }
                 guard let control = try? RemoteRdControl.parse(json) else { continue }
+                if let line = Self.noteHost(control), !engine.handshake.isEnded { engine.endReason = line }
                 if case let .service(service, body) = control, service == hello.service, !engine.handshake.isEnded {
                     applySurfaceStreams(body)
                     _ = state.withLock { $0.services?.yield(body) }
@@ -421,6 +423,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     /// Only the close that ends a live session records its reason: a later one, or one after the
     /// host ended the session, says nothing new.
     private func closed(reason: String) {
+        Self.logger.notice("rd transport closed: \(reason, privacy: .public) (session \(self.startKey, privacy: .public), ended \(self.engine.handshake.isEnded))")
         if !engine.handshake.isEnded { engine.endReason = reason }
         engine.handshake.connectionClosed()
         publishStatus()
