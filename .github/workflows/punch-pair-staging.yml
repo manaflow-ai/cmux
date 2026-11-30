@@ -59,7 +59,11 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 ghostty-next
-          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
+          # One Zig, ghostty-next's, as CMUX_ZIG and first on PATH: the Zig cache and package steps
+          # below run `zig` / CMUX_ZIG, and the acpmux build reads it as ZIG. Not mlugg/setup-zig:
+          # on a reused self-hosted Mac it failed run 46501567605 with EISDIR copying into a stale
+          # _temp/zig-aarch64-macos-0.17.0. Local install only, so the runner's system zig stays.
+          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ./scripts/install-zig-ci.sh
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -71,21 +75,6 @@ jobs:
         run: |
           bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Resolve Ghostty Zig version
-        id: ghostty-zig-version
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-        run: |
-          version="$(bash ./scripts/ghostty-zig-version.sh)"
-          [[ -n "$version" ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Install zig
-        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        with:
-          version: ${{ steps.ghostty-zig-version.outputs.version }}
-          use-cache: false
 
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
@@ -106,8 +95,8 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          # ghostty-vt-sys reads ZIG first (as cloud-chat-proof.yml's acpmux build does).
-          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          # ghostty-vt-sys reads ZIG first; CMUX_ZIG is ghostty-next's Zig (Fetch ghostty-next and its Zig).
+          if [[ -z "${ZIG:-}" && -n "${CMUX_ZIG:-}" ]]; then export ZIG="$CMUX_ZIG"; fi
           cargo build -p acpmux --bin acpmux --features hub-carrier --locked
           binary="${CARGO_TARGET_DIR:-$PWD/target}/debug/acpmux"
           case "$binary" in /*) ;; *) binary="$PWD/$binary" ;; esac
