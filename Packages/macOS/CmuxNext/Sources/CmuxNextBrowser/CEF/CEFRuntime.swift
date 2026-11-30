@@ -95,7 +95,7 @@ final class CEFRuntime {
             self?.tabsByBrowser.values.filter { !$0.isClosed && $0.isContentHidden && CEFPageRendererGC.isCmuxPage($0.state.url) } ?? []
         },
         notify: { await CEFHiddenPageTrim.notice($0) })
-    /// The focused agent chat's own renderer (`CEFOwnChatRenderer`).
+    /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
     })

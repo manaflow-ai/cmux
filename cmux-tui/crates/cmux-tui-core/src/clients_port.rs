@@ -5,7 +5,7 @@
 //! hosts outside `server` reach it only through [`ClientsPort`], which `server` implements.
 //! `server` code reads the concrete table with `Mux::control_clients()`, so its calls stay
 //! statically dispatched; the port's calls are one virtual call each (the timing test in
-//! `clients_port_tests.rs` reads both sides).
+//! `server/client_registry/port_tests.rs` reads both sides).
 
 use std::collections::{HashMap, HashSet};
 
@@ -92,6 +92,18 @@ pub(crate) trait ClientsPort: Send + Sync {
     fn daemon_handoff_in_progress(&self) -> bool;
     fn daemon_handoff_committed(&self) -> bool;
     fn daemon_handoff_held_by(&self, client: u64) -> bool;
+
+    // Tests outside `server` (RFD 0174 step 5b): each is the registry's test helper of the same name.
+    #[cfg(test)]
+    fn set_input_lane_for_test(&self, on: bool);
+    #[cfg(test)]
+    fn attach_test_stream(&self, surface: SurfaceId) -> u64;
+    #[cfg(test)]
+    fn note_test_frontend(&self);
+    #[cfg(test)]
+    fn connect_test_frontend(&self) -> u64;
+    #[cfg(test)]
+    fn detach_test_client(&self, client: u64);
 }
 
 impl crate::mux::Mux {
@@ -100,7 +112,3 @@ impl crate::mux::Mux {
         self.clients.client_count()
     }
 }
-
-#[cfg(test)]
-#[path = "clients_port_tests.rs"]
-mod tests;
