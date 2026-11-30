@@ -63,8 +63,11 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     if rest.get(1).map(String::as_str) != Some("doctor") {
         return Err(usage());
     }
-    let options =
-        Options::parse(rest.get(2..).unwrap_or_default(), &["seconds", "top", "log-file"], &["log"])?;
+    let options = Options::parse(
+        rest.get(2..).unwrap_or_default(),
+        &["seconds", "top", "log-file"],
+        &["log"],
+    )?;
     let seconds = match options.value("seconds") {
         None => DEFAULT_SECONDS,
         Some(text) => text
@@ -75,9 +78,11 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     };
     let top = match options.value("top") {
         None => DEFAULT_TOP,
-        Some(text) => {
-            text.parse::<usize>().ok().filter(|top| (1..=MAX_TOP).contains(top)).ok_or_else(usage)?
-        }
+        Some(text) => text
+            .parse::<usize>()
+            .ok()
+            .filter(|top| (1..=MAX_TOP).contains(top))
+            .ok_or_else(usage)?,
     };
     let log = match (options.value("log-file"), options.flag("log")) {
         (Some(path), _) if path.is_empty() => return Err(usage()),
@@ -188,11 +193,14 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
     let mut call = |method: &str, params: Value| -> Result<Result<Value, Value>, Value> {
         super::wait::request(global, stream, method, &params, Some(CALL_TIMEOUT))
     };
-    let mut measured = Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
+    let mut measured =
+        Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
 
     measured.handover = match call("agent.chat.memory", json!({})) {
         Ok(answer) => answer,
-        Err(transport) => return super::super::wire::print_local_error(&transport, global.output, 3),
+        Err(transport) => {
+            return super::super::wire::print_local_error(&transport, global.output, 3);
+        }
     };
     let pids = measured.handover.as_ref().map(pids).unwrap_or_default();
 
@@ -286,7 +294,9 @@ fn probe_value(result: Option<&Result<Value, Value>>, probes_error: Option<&Valu
     match result {
         Some(Ok(value)) => value.clone(),
         Some(Err(error)) => json!({ "unavailable": true, "error": error }),
-        None => json!({ "unavailable": true, "error": probes_error.cloned().unwrap_or(Value::Null) }),
+        None => {
+            json!({ "unavailable": true, "error": probes_error.cloned().unwrap_or(Value::Null) })
+        }
     }
 }
 
@@ -357,7 +367,8 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
         let (Some(a), Some(b)) = (before[key].as_u64(), after[key].as_u64()) else { continue };
         // A counter that went down was reset meanwhile (`debug.layout_counters {"reset": true}`).
         let count = b.checked_sub(a).unwrap_or(b);
-        let per_frame = if frames > 0 { json!(round2(count as f64 / frames as f64)) } else { Value::Null };
+        let per_frame =
+            if frames > 0 { json!(round2(count as f64 / frames as f64)) } else { Value::Null };
         counters.insert(key.into(), json!({ "count": count, "per_frame": per_frame }));
     }
     let mut callers: Vec<(String, u64)> = after["sources"]
@@ -396,8 +407,10 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
 /// The pane counts appended over the window: the after list past the longest suffix of `before` it
 /// starts with (the app keeps the last 64, so the oldest may have rolled off).
 fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
-    let before: Vec<i64> = before.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
-    let after: Vec<i64> = after.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    let before: Vec<i64> =
+        before.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    let after: Vec<i64> =
+        after.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
     for start in 0..=before.len() {
         let tail = &before[start..];
         if after.starts_with(tail) {
@@ -439,12 +452,15 @@ pub(super) fn processes(measured: &Measured) -> Value {
         } else {
             "chat_page"
         };
-        let (Some(before), Some(after)) = (measured.before.get(&pid), measured.after.get(&pid)) else {
+        let (Some(before), Some(after)) = (measured.before.get(&pid), measured.after.get(&pid))
+        else {
             rows.push(json!({ "pid": pid, "role": role, "gone": true }));
             continue;
         };
         let cpu_pct = if measured.wall_ns > 0 {
-            round2(after.cpu_ns.saturating_sub(before.cpu_ns) as f64 * 100.0 / measured.wall_ns as f64)
+            round2(
+                after.cpu_ns.saturating_sub(before.cpu_ns) as f64 * 100.0 / measured.wall_ns as f64,
+            )
         } else {
             0.0
         };
@@ -495,7 +511,8 @@ pub(super) fn human(report: &Value) -> String {
     let _ = writeln!(out, "{} ({}s)", messages.title, num(&report["seconds"]));
     let frames = &report["frames"];
     if frames["unavailable"] == true {
-        let _ = writeln!(out, "  {}: {} {}", messages.frames, messages.unavailable, frames["error"]);
+        let _ =
+            writeln!(out, "  {}: {} {}", messages.frames, messages.unavailable, frames["error"]);
     } else {
         let _ = writeln!(
             out,
@@ -565,7 +582,8 @@ pub(super) fn human(report: &Value) -> String {
             }
         }
     } else {
-        let _ = writeln!(out, "  {}: {} {}", messages.layout, messages.unavailable, layout["error"]);
+        let _ =
+            writeln!(out, "  {}: {} {}", messages.layout, messages.unavailable, layout["error"]);
     }
     let processes = &report["processes"];
     if processes["unavailable"] != true {
@@ -579,12 +597,18 @@ pub(super) fn human(report: &Value) -> String {
         );
         for row in processes["rows"].as_array().into_iter().flatten() {
             if row["gone"] == true {
-                let _ = writeln!(out, "    {:>7} {:<9} {}", num(&row["pid"]), row["role"].as_str().unwrap_or(""), messages.gone);
+                let _ = writeln!(
+                    out,
+                    "    {:>7} {:<9} {}",
+                    num(&row["pid"]),
+                    row["role"].as_str().unwrap_or(""),
+                    messages.gone
+                );
                 continue;
             }
-            let chats = row["chats"].as_array().map(|tabs| {
-                tabs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-            });
+            let chats = row["chats"]
+                .as_array()
+                .map(|tabs| tabs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
             let _ = writeln!(
                 out,
                 "    {:>7} {:<9} {:>6}% {:>10}  {}{}",
@@ -603,7 +627,11 @@ pub(super) fn human(report: &Value) -> String {
     if let Some(path) = report["log"]["path"].as_str() {
         match report["log"]["error"].as_str() {
             Some(error) => {
-                let _ = writeln!(out, "  {}", messages.log_failed.replace("{path}", path).replace("{error}", error));
+                let _ = writeln!(
+                    out,
+                    "  {}",
+                    messages.log_failed.replace("{path}", path).replace("{error}", error)
+                );
             }
             None => {
                 let _ = writeln!(out, "  {}", messages.logged.replace("{path}", path));

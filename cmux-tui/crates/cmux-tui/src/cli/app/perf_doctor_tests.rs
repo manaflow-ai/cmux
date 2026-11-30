@@ -25,8 +25,15 @@ fn parse_takes_seconds_top_and_log_file() {
 
 #[test]
 fn parse_refuses_out_of_range_and_other_verbs() {
-    for bad in ["perf", "perf run", "perf doctor --seconds 0", "perf doctor --seconds 121",
-                "perf doctor --top 0", "perf doctor --top 51", "perf doctor --wat"] {
+    for bad in [
+        "perf",
+        "perf run",
+        "perf doctor --seconds 0",
+        "perf doctor --seconds 121",
+        "perf doctor --top 0",
+        "perf doctor --top 51",
+        "perf doctor --wat",
+    ] {
         assert!(parse(&args(bad)).is_err(), "{bad}");
     }
 }
@@ -90,7 +97,9 @@ fn processes_give_cpu_over_the_window_and_share_a_page_process() {
         })),
         ..Measured::default()
     };
-    for (pid, cpu0, cpu1, mem) in [(1, 0, 1_000_000_000, 500), (2, 0, 100_000_000, 100), (3, 0, 0, 50)] {
+    for (pid, cpu0, cpu1, mem) in
+        [(1, 0, 1_000_000_000, 500), (2, 0, 100_000_000, 100), (3, 0, 0, 50)]
+    {
         measured.before.insert(pid, Sample { cpu_ns: cpu0, memory_bytes: mem });
         measured.after.insert(pid, Sample { cpu_ns: cpu1, memory_bytes: mem + 10 });
     }
@@ -108,7 +117,8 @@ fn processes_give_cpu_over_the_window_and_share_a_page_process() {
 
 #[test]
 fn a_process_that_ended_meanwhile_is_gone_not_zero() {
-    let mut measured = Measured { wall_ns: 1, handover: Ok(json!({"app_pid": 1})), ..Measured::default() };
+    let mut measured =
+        Measured { wall_ns: 1, handover: Ok(json!({"app_pid": 1})), ..Measured::default() };
     measured.before.insert(1, Sample { cpu_ns: 0, memory_bytes: 1 });
     assert_eq!(processes(&measured)["rows"][0], json!({"pid": 1, "role": "app", "gone": true}));
 }
@@ -133,7 +143,8 @@ fn probes_off_mark_every_probe_unavailable_and_still_report_processes() {
 
 #[test]
 fn stall_deltas_keep_maxima_and_settings_as_they_are() {
-    let before = json!({"count": 2, "long_frames": 5, "max_ms": 80, "threshold_ms": 250, "installed": true});
+    let before =
+        json!({"count": 2, "long_frames": 5, "max_ms": 80, "threshold_ms": 250, "installed": true});
     let after = json!({"count": 3, "long_frames": 9, "max_ms": 120, "threshold_ms": 250, "installed": true});
     assert_eq!(
         deltas(&before, &after, &["installed", "threshold_ms"]),
