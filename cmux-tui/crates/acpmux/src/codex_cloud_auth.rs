@@ -228,6 +228,43 @@ pub async fn host_resolves(host: String) -> bool {
     }
 }
 
+/// [`host_resolves`], asked again every [`RESOLVE_STEP`] while the machine is young
+/// (`cloud_model_plane::route_wait_for`): a machine made a moment ago may not resolve its team
+/// origin yet, and a Claude team start that read that first "no" refused with
+/// `claude.team.host_unresolved` and deleted the machine (production replies probe,
+/// 2026-11-30 04:39Z, build 4634992967901). An older machine asks once, as before.
+pub async fn host_resolves_soon(host: String) -> bool {
+    let wait = crate::cloud_model_plane::route_wait_for(crate::cloud_model_plane::machine_uptime());
+    resolves_within(host, wait, host_resolves).await
+}
+
+/// The pause between two lookups of [`host_resolves_soon`].
+pub(crate) const RESOLVE_STEP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether `resolves` says yes for `host` within `wait`: asked once, then again every
+/// [`RESOLVE_STEP`] until `wait` is spent.
+pub(crate) async fn resolves_within<F, Fut>(
+    host: String,
+    wait: std::time::Duration,
+    resolves: F,
+) -> bool
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let began = tokio::time::Instant::now();
+    loop {
+        if resolves(host.clone()).await {
+            return true;
+        }
+        let spent = began.elapsed();
+        if spent >= wait {
+            return false;
+        }
+        tokio::time::sleep(RESOLVE_STEP.min(wait - spent)).await;
+    }
+}
+
 /// Own mode for one codex launch (module docs): the provider override right after the subcommand, and
 /// the model-plane OpenAI pair out of the profile env and the inherited env (`routes::UNSET_KEY`).
 /// A value the person set (any other base URL or key) stays.

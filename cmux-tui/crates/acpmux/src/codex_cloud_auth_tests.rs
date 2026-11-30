@@ -273,3 +273,47 @@ fn the_named_coderouter_passes_the_egress_gate_and_nothing_else_does() {
     assert!(cmux_egress::check("coderouter-named-test.org", "test").is_ok());
     assert!(cmux_egress::check("unrelated-coderouter-test.org", "test").is_err());
 }
+
+/// A team origin that starts resolving a few seconds after a young machine's first lookup is
+/// waited for, not refused (production replies probe 2026-11-30 04:39Z:
+/// `claude.team.host_unresolved` on a machine made a moment before).
+#[tokio::test(start_paused = true)]
+async fn a_young_machines_team_origin_is_waited_for() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let late = |asked: std::sync::Arc<AtomicU32>| {
+        move |_host: String| {
+            let asked = asked.clone();
+            async move { asked.fetch_add(1, Ordering::SeqCst) >= 3 }
+        }
+    };
+    assert!(
+        resolves_within("edge.example".into(), Duration::from_secs(20), late(asked.clone())).await
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 4);
+
+    let never = std::sync::Arc::new(AtomicU32::new(0));
+    let began = tokio::time::Instant::now();
+    assert!(
+        !resolves_within("edge.example".into(), Duration::from_secs(20), late_never(never.clone()))
+            .await
+    );
+    assert_eq!(began.elapsed(), Duration::from_secs(20));
+    assert_eq!(never.load(Ordering::SeqCst), 11);
+
+    let once = std::sync::Arc::new(AtomicU32::new(0));
+    assert!(
+        !resolves_within("edge.example".into(), Duration::ZERO, late_never(once.clone())).await
+    );
+    assert_eq!(once.load(Ordering::SeqCst), 1, "an older machine asks once");
+}
+
+fn late_never(
+    asked: std::sync::Arc<std::sync::atomic::AtomicU32>,
+) -> impl Fn(String) -> std::future::Ready<bool> {
+    move |_host| {
+        asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::future::ready(false)
+    }
+}
