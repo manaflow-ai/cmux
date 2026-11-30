@@ -320,6 +320,6 @@ impl Peer {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "peer_ssh_channel_tests.rs"]
 mod tests;
