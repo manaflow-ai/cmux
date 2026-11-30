@@ -5,12 +5,11 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::onboarding_gates;
-use super::{read, value};
+use super::{onboarding_gates, read, value};
 use crate::ERR_INVALID;
 
 /// One `window_onboarding_gates_*` op.
-pub(super) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
+pub(super) fn respond(operation: &[u8], request: &[u8]) -> Result<Value, i32> {
     let answer = match operation {
         // The session question's text on one line, at most `limit` characters.
         b"window_onboarding_gates_clean" => {
@@ -283,5 +282,5 @@ pub(super) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         }
         _ => return Err(ERR_INVALID),
     };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+    Ok(answer)
 }

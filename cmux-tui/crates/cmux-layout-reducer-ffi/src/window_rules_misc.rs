@@ -52,8 +52,8 @@ use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
 
-#[path = "window_rules_onboarding_gates.rs"]
-mod gates;
+#[path = "window_rules_misc/onboarding_ops.rs"]
+mod onboarding_ops;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
@@ -1233,9 +1233,9 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             let facts: Facts = read(request)?;
             json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
         }
-        // The onboarding gates' ops (window_rules_onboarding_gates.rs).
+        // The onboarding gates' ops (window_rules_misc/onboarding_ops.rs).
         operation if operation.starts_with(b"window_onboarding_gates_") => {
-            return gates::respond(operation, request);
+            onboarding_ops::respond(operation, request)?
         }
         _ => return Err(ERR_INVALID),
     };
