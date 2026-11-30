@@ -472,11 +472,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             commit(next, keys: keys, relayout: mounted)
             return
         }
-        // Changed rows above the screen and up to one screen below it are laid out off the main thread
-        // before the change shows: a row above moves everything under it, so its height is known when the
-        // list moves for it (``gainsAbove``) and no estimate is put right later, under the reader. Rows
-        // further below when they come in. A first load shows at once: the table asks the heights of the
-        // rows it shows, and those are laid out then.
+        // Changed rows from one screen above the screen to one screen below it are laid out off the main
+        // thread before the change shows: a row partly above moves everything under it, so its height is
+        // known when the list moves for it (``gainsAbove``). Rows further away are laid out when they come
+        // near (prefetch, or the table asking): a rename re-keys every event of a tab or a workspace, and the
+        // change showed only once hundreds of rows above the reader were laid out. Meanwhile the table's
+        // estimate for them is their last layout's height (``tableView(_:estimatedHeightForRowAt:)``). A
+        // first load shows at once: the table asks the heights of the rows it shows, and those are laid out then.
         if !shownOrder.isEmpty {
             let near = nearIDs(next)
             let missing = keys.filter { !unchanged.contains($0.0) && near.contains($0.0) && layouts.cached($0.1) == nil }.map(\.1)
@@ -491,12 +493,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return Set((collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.compactMap { dataSource.itemIdentifier(for: $0) })
     }
 
-    /// The rows above the screen, on it and one screen below it, read at their places in `next` and in
-    /// the shown order (a row inserted above shifts the places; the shown order still names the rows on screen).
+    /// The rows on the screen and one screen above and below it, read at their places in `next` and in the
+    /// shown order (a row inserted above shifts the places; the shown order still names the rows on screen).
     private func nearIDs(_ next: [FeedItem]) -> Set<String> {
         let rows = (collectionView?.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = rows.min(), let last = rows.max() else { return [] }
-        let low = 0, high = last + (last - first + 1)
+        let span = last - first + 1
+        let low = max(0, first - span), high = last + span
         var near = Set<String>()
         if low < next.count { for item in next[low ..< min(next.count, high + 1)] { near.insert(item.id) } }
         if low < shownOrder.count { near.formUnion(shownOrder[low ..< min(shownOrder.count, high + 1)]) }
@@ -575,8 +578,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             shownKeys = Dictionary(keys, uniquingKeysWith: { first, _ in first })
         }
         // Each changed row's height, from the layout of the key it is shown with. A row with no layout
-        // yet keeps no height: the table holds its estimate and asks when the row comes in. A relayout
-        // forgets every height but the rows on screen (laid out again in applyPending).
+        // yet (one far from the screen) keeps no height: the table asks it when the row comes in, and until
+        // then its estimate is its last layout's height. A relayout forgets every height but the rows on
+        // screen (laid out again in applyPending).
         if mounted != nil { shownHeights.removeAll(keepingCapacity: true) }
         var heightChanged = mounted != nil
         for (id, key) in keys where !unchanged.contains(id) {
@@ -1151,12 +1155,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// The table's figure for a row it has not laid out, or no longer remembers (a batch update, a
     /// rebuilt section): the row's own height when the list knows it, so a jump up over rows not
-    /// shown since meets no 140 pt guess that UIKit corrects by moving the offset. A lookup, never a layout.
+    /// shown since meets no 140 pt guess that UIKit corrects by moving the offset. A row whose new
+    /// layout waits until it comes near gives its last layout's height. A lookup, never a layout.
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
         guard indexPath.section != 0 else { return headerHeight > 0 ? headerHeight : Self.estimatedRowHeight }
         estimateQueries += 1
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return Self.estimatedRowHeight }
-        return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? Self.estimatedRowHeight
+        return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? layouts.latest(id)?.height
+            ?? Self.estimatedRowHeight
     }
 
     // MARK: Prefetch
@@ -1411,12 +1417,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Lines faster than the table (a burst of keys, a held Return) start an update while the last one is
     /// in flight: reading a row's cell then ends that one, and UIKit puts back the offset it began with. A
     /// move made before that was undone (a committed frame showed the field under the keyboard until the
-    /// next turn moved the list again), so the move comes after it.
+    /// next turn moved the list again), so the move comes after it. The table has the row's old height until
+    /// the update: the list's end it may move to is the one the row's growth makes (a pasted draft on the
+    /// last row grows past the room below its field, and a move capped at the old end left it under the keyboard).
     private func revealGrownReply(_ id: String) -> CGFloat {
-        guard let list = collectionView else { return 0 }
+        guard let list = collectionView, let indexPath = dataSource?.indexPath(for: id) else { return 0 }
         _ = cell(id)
+        let grown = (items[id].flatMap { layouts.cached(key(for: $0)) }?.height ?? 0) - list.rectForRow(at: indexPath).height
         let before = list.contentOffset.y
-        revealReply(id, "new line")
+        revealReply(id, "new line", grown: max(0, grown))
         return list.contentOffset.y - before
     }
 
@@ -1466,10 +1475,24 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// The safe area changed (the host lays the list out above the keyboard, or gives the keyboard as
-    /// safe area, or takes it back): the bottom inset is measured again.
+    /// safe area, or takes it back): the bottom inset is measured again at the end of the run-loop turn,
+    /// before it is drawn. The host takes the keyboard's area back as the keyboard goes down, just before
+    /// the keyboard's frame comes to the list: measured at once, the inset went first to the keyboard's
+    /// height above the bars, then to the New Task room (0 -> 252 -> 68).
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
-        applyBottomInset()
+        guard !insetScheduled else { return }
+        insetScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.insetScheduled = false
+                self.applyBottomInset()
+            }
+        }
     }
+
+    /// A safe-area change's inset is measured at the end of this turn.
+    private var insetScheduled = false
 
     /// The docked keyboard's top in the list's coordinates; nil when no keyboard covers the window's
     /// bottom (hidden, or floating on an iPad).
@@ -1495,8 +1518,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// keyboard: not at all when it already does. With no docked keyboard, once the keyboard's frame has
     /// said so (a hardware keyboard, a floating one), a field that has the keyboard shows above the list's
     /// bars and its New Task room; before that frame nothing moves. Runs in the caller's animation. `why`:
-    /// what asked for the move, in the DEBUG trace.
-    private func revealReply(_ id: String, _ why: StaticString) {
+    /// what asked for the move, in the DEBUG trace. `grown`: what the row grows in the update about to begin
+    /// (the list's end moves down by it).
+    private func revealReply(_ id: String, _ why: StaticString, grown: CGFloat = 0) {
         guard let list = collectionView, let indexPath = dataSource?.indexPath(for: id),
               let item = items[id], let composer = layouts.cached(key(for: item))?.composer else { return }
         let top = keyboardTop(list)
@@ -1507,7 +1531,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             field: field, offset: list.contentOffset.y, visibleTop: list.contentOffset.y + inset.top, keyboardTop: top,
             docked: replyKeyboardDocked, focused: cell(id)?.replyFocused == true, listBottom: list.bounds.maxY,
             systemInset: inset.bottom - list.contentInset.bottom, ownInset: list.contentInset.bottom,
-            minOffset: -inset.top, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
+            minOffset: -inset.top, maxOffset: list.contentSize.height + grown + inset.bottom - list.bounds.height
         ) else { return }
         trace("reply \(id) (\(why)) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
         list.contentOffset.y = y
