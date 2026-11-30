@@ -597,8 +597,8 @@ pub(crate) use log_load::test_hold;
 pub(crate) use log_load::{NOTE_BEFORE_CATCH_UP_LOCK, NOTE_BEFORE_REPLAY_SCAN, NOTE_IN_CATCH_UP};
 pub use media_read::FEATURE as MEDIA_READ_FEATURE;
 pub use model_options::{
-    current_effort, current_model, current_option, effort_option_id, resolve_config_id,
-    spawn_effort, web_url, web_url_for_session,
+    current_effort, current_model, current_option, resolve_config_id, spawn_effort, web_url,
+    web_url_for_session,
 };
 pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
 pub use peer_row::PeerRow;
