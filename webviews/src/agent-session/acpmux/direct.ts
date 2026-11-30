@@ -12071,6 +12071,19 @@ export class AcpmuxDirectClient {
     return readsHandoff || asksTurn;
   }
 
+  /// Draw the bubble before the Send's uploads? The shown idle chat, a prompt not drawn yet.
+  private drawsBeforeUploads(
+    promptId: string,
+    sessionId: string,
+    steer: boolean,
+    emptyContinuation?: () => boolean,
+  ): boolean {
+    if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
+    if (this.shownSessionId !== sessionId || this.selectedSessionId !== sessionId) return false;
+    if (this.rows.has(`local-${promptId}`)) return false;
+    return steer || !(this.workingNow() || this.queue.length > 0);
+  }
+
   /// Fails an ahead row with `error`; host keeps it unsent (unsentPrompts.ts).
   private failAheadRow(sessionId: string, record: UnsentPromptRecord, error: string): void {
     const failedAt = Date.now();
@@ -12233,6 +12246,11 @@ export class AcpmuxDirectClient {
         else this.handoffTurnsSent.set(sessionId, claim.before);
       }
     };
+    // A send that uploads its files first (a remote chat's big image or recording): its bubble draws
+    // now, not after the upload (Leo, 2026-11-18: drag-and-drop attachments never block). The send
+    // draws over it under the same row id; a failed upload takes it back (`dropAheadDrawing`).
+    if (uploads.length && this.drawsBeforeUploads(ownPromptId, sessionId, steer, emptyContinuation))
+      this.drawSentAhead(sessionId, ownPromptId, input, attachments, steer);
     const boundTicket = uploads.length ? await ticket : undefined;
     // Selection moved: prompt goes back to its sender.
     if (boundTicket && (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId)) {
