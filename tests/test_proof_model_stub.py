@@ -17,6 +17,12 @@ sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
 sys.path.insert(0, str(ROOT / "tests/fixtures/model-stub"))
 import claude_login_cache  # noqa: E402
 import proof_model_stub  # noqa: E402
+import importlib.util  # noqa: E402
+import base64  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("cloud_chat_matrix", ROOT / "scripts/cmux-next/cloud-chat-matrix.py")
+matrix = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(matrix)
 
 WORKFLOW = ROOT / ".github/workflows/cloud-chat-proof.yml"
 
@@ -54,7 +60,50 @@ class WorkflowCallsNoRealModel(unittest.TestCase):
         self.assertIn("\nprojected=true /home/cmux/work is a live projection", reply)
 
 
+def matrix_steps() -> list[str]:
+    """The staging and prod "Cloud workspace matrix" steps' text (env and run)."""
+    steps = re.split(r"\n      - name: ", WORKFLOW.read_text(encoding="utf-8"))
+    return [s for s in steps if re.match(r"(Staging|Prod) Cloud workspace matrix", s)]
+
+
+class MatrixCallsNoRealModel(unittest.TestCase):
+    # Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on
+    # what kinds of tools and folders they expect at this point".
+    def test_both_matrix_steps_run_the_stub_with_no_real_login(self):
+        steps = matrix_steps()
+        self.assertEqual(len(steps), 2, "expected the staging and prod matrix steps")
+        for step in steps:
+            self.assertIn("--model-stub", step)
+            self.assertNotIn("secrets.CLAUDE_CODE_OAUTH_TOKEN", step)
+            self.assertNotIn("secrets.CODEX_AUTH_JSON", step)
+            self.assertNotIn("CMUX_JOURNEY_CLAUDE_OAUTH_POOL", step)
+
+    def test_cell_turns(self):
+        claude = matrix.stub_cell_script("claude", ask_word=True, projection=False, form="MATRIX_OK word=<the word>")
+        self.assertEqual(claude["steps"][0]["tool"]["name"], "Grep")  # a file tool: the prompt forbids a shell
+        self.assertEqual(claude["steps"][0]["tool"]["input"]["path"], matrix.WORD_FILE)
+        self.assertEqual(claude["steps"][-1]["text"], "MATRIX_OK word={{result.0~(w[0-9a-f]{10})}}")
+        codex = matrix.stub_cell_script("codex", ask_word=True, projection=False, form="MATRIX_OK word=<the word>")
+        self.assertEqual(codex["steps"][0], {"shell": f"cat {matrix.WORD_FILE}"})
+        empty = matrix.stub_cell_script("claude", ask_word=False, projection=False, form="MATRIX_OK")
+        self.assertEqual(empty["steps"], [{"text": "MATRIX_OK"}])
+        proj = matrix.stub_cell_script("claude", ask_word=True, projection=True, form="PROJECTION_OK")
+        self.assertEqual(len(proj["steps"]), 3)
+        for word in ("projection-edit.txt", "rm projection-delete.txt", "projection-rename-new.txt",
+                     "projection-created.txt", "caseonly.txt"):
+            self.assertIn(word, proj["steps"][1]["shell"])
+        self.assertEqual(proj["steps"][-1]["text"], "PROJECTION_OK word={{result.0~(w[0-9a-f]{10})}}")
+
+    def test_stub_route_fails_the_cell(self):
+        cell = {"start_exit": 0, "model_stub": {"ok": False, "verdict": "no model request"}}
+        self.assertIn("model stub route (no model request)", matrix.verdict(cell, "canary"))
+
+
 class StubShape(unittest.TestCase):
+    def test_codex_login_names_the_codex_client(self):
+        token = json.loads(proof_model_stub.codex_login())["tokens"]["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)))
+        self.assertEqual(claims["aud"], "app_EMoamEEZ73f0CkXaXp7hrann")
     def test_made_up_claude_login_passes_the_cache_check(self):
         self.assertTrue(claude_login_cache.valid(proof_model_stub.claude_login()))
 
