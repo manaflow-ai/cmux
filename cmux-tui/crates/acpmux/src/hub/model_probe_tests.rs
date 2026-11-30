@@ -537,10 +537,12 @@ async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
     cfg.store.mode = StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
+    let now = hub.model_lists.stamp();
     assert!(hub.remember_models_from(
         "antigravity",
         reported.get("configOptions"),
         reported.get("models"),
+        now,
     ));
     let catalog = hub.models_catalog().await;
     let row = catalog["harnesses"]
