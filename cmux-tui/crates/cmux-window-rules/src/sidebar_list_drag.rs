@@ -129,6 +129,7 @@ pub fn lift_count(stacked: bool, shown: usize, dragged: usize) -> usize {
 
 /// One morph step: the shape the card goes to and the grab offsets scaled to it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct MorphStep {
     pub frame: Rect,
