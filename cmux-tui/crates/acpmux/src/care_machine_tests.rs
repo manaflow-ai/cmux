@@ -88,5 +88,5 @@ fn a_tick_that_overruns_its_deadline_is_ended() {
 fn the_systemd_tick_has_a_run_limit_past_the_deadline() {
     let unit = systemd_service(Path::new("/bin/acpmux"));
     assert!(unit.contains(&format!("TimeoutStartSec={}s", TICK_DEADLINE_SECS + 60)), "{unit}");
-    assert!(TICK_DEADLINE_SECS > TICK_SECS);
+    const { assert!(TICK_DEADLINE_SECS > TICK_SECS) };
 }
