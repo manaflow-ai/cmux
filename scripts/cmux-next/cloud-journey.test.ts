@@ -374,6 +374,13 @@ describe("cloud journey", () => {
     expect(md).not.toContain("install_secret");
   });
 
+  test("preclaim public output keeps a failed step's reason code and nothing after it", () => {
+    const failed = preclaimPublicStep({ step: "preclaim burst", status: "fail", ms: 2, detail: "login.all_spent: no usable slot of 2: slot 0 spent (HTTP 429) user_secret" });
+    expect(failed.detail).toBe("fail: login.all_spent");
+    expect(preclaimPublicStep({ step: "x", status: "fail", ms: 1, detail: "user_secret.leak: oops" }).detail).toBe("fail");
+    expect(preclaimPublicStep({ step: "x", status: "pass", ms: 1, detail: "login.all_spent: no" }).detail).toBe("pass");
+  });
+
   test("the preclaim install, cleanup and own-login check run as one exec", () => {
     const dir = mkdtempSync(join(tmpdir(), "preclaim-"));
     const run = (install: string, after = "") => {
@@ -4612,6 +4619,22 @@ describe("first turn split", () => {
     expect(journey.describeFirstTurnSplit(split!)).toBe(
       "from turn start: agent's first line +400 ms, Claude Code init +400 ms, model request out +2500 ms, first token +7990 ms, first text +8000 ms; API wait 5490 ms; 1 retried call(s) (last 429); prompt 15610 written + 0 read from cache; longest quiet 1500 ms from +1000 ms, after claude.system.api_retry until request out; MCP at init cmux:connected, github:pending",
     );
+  });
+
+  test("names each MCP server's list through the gateway, slowest first, including one before the turn", () => {
+    const listed = (seq: number, at: number, msg: object) => ({ seq, at, dir: "out", kind: "mcp_listed", msg });
+    const lines = [
+      listed(0, 950, { server: "cmux", method: "initialize", ms: 3, from: "live", ok: true }),
+      ...log.slice(0, 2),
+      listed(21, 1100, { server: "cmux-hosted", method: "tools/list", ms: 4210, from: "live", ok: true }),
+      listed(22, 1120, { server: "cmux", method: "tools/list", ms: 40, from: "kept", ok: true }),
+      listed(23, 1130, { server: "acpmux", method: "tools/list", ms: 12, from: "live", ok: false }),
+      ...log.slice(2),
+      listed(24, 9250, { server: "late", method: "tools/list", ms: 99999, from: "live", ok: true }),
+    ];
+    const split = journey.parseFirstTurnSplit(run(lines.map((l) => JSON.stringify(l)).join("\n") + "\n"));
+    expect(split?.mcp_lists?.map((l) => l.server)).toEqual(["cmux", "cmux-hosted", "cmux", "acpmux"]);
+    expect(journey.describeFirstTurnSplit(split!)).toEndWith("; MCP lists cmux-hosted 4210 ms, cmux 40 ms (kept), acpmux 12 ms (failed)");
   });
 
   test("a log with no turn says so", () => {

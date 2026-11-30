@@ -2,9 +2,9 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::ClientsPort;
+use super::ClientRegistry;
 use crate::SurfaceId;
-use crate::server::ClientRegistry;
+use crate::clients_port::ClientsPort;
 
 const CALLS: u32 = 1_000_000;
 /// A busy daemon: the app's windows, a phone and a few CLI or agent connections on each of 8 terminals.
