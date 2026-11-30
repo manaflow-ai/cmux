@@ -660,6 +660,14 @@ impl Host {
                 host.write_out_long_paused(now_ms()).await;
             }
         });
+        if host.cfg.snapshot_ttl.is_none() && host.cfg.disk_budget_bytes == 0 {
+            // Detector: with neither bound set, nothing ever deletes a snapshot. ovh-1 2026-11-30: 25 GB of
+            // snapshots under /var/lib/cmux-vmd on a 245 GB disk shared with runners and lanes hit 0 bytes free.
+            eprintln!(
+                "cmux-vmd: snapshot gc off: no --snapshot-ttl-secs or --disk-budget-gib, so snapshots under {} are never deleted",
+                host.cfg.root.join("snapshots").display()
+            );
+        }
         if host.cfg.snapshot_ttl.is_some() || host.cfg.disk_budget_bytes > 0 {
             let weak = Arc::downgrade(&host);
             host.scope.spawn_until_cancelled("snapshot-gc", async move {
