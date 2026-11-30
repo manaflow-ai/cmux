@@ -543,11 +543,15 @@ def check_wiring():
     # The owned-lane checkout repair (tests/test_ci_owned_route_checkout_repair.py) may sit between them: it is
     # local git only and spends no Actions quota.
     before = [s.get("id") or str(s.get("uses", "")).split("@")[0] for s in steps[:index]
-              if s.get("name") != "Repair a reused self-hosted checkout"]
+              if s.get("name") != "Repair a reused self-hosted checkout"
+              # The host-mirror serve (.github/actions/mirror-checkout) is local git only too.
+              and s.get("id") != "mirror-action" and s.get("uses") != "./.github/actions/mirror-checkout"]
     _check(before == ["actions/checkout"], "the daemon tests re-check immediately after checkout")
     current = steps[index]
     _check(str(current.get("if")) == "github.event_name == 'push'", "only push runs re-check")
     for later in steps[index + 1:]:
+        if later.get("name") == "Drop the mirror-borrowing git store":
+            continue  # always(): it only drops a borrowed .git
         _check("steps.current.outputs.stale != 'true'" in str(later.get("if", "")),
                f"daemon-test step {later.get('name') or later.get('id') or later.get('uses')} is skipped when superseded")
     _check(daemon["permissions"].get("pull-requests") == "read" and daemon["permissions"].get("actions") == "read",
