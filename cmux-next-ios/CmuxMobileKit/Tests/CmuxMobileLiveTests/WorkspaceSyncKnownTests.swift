@@ -9,9 +9,11 @@ import Testing
 /// older daemon (whose Mac lane refuses a field it does not know) never gets it.
 @MainActor
 @Suite struct WorkspaceSyncKnownTests {
-    /// Each test's own Mac: `WorkspaceSync.heldKnown` is one map for the whole process, keyed
-    /// by Mac, so a shared id lets a test running alongside (Swift Testing runs them in
-    /// parallel) hand this one a held revision, and its first list sends `known` it never got.
+    /// test: `bind`/`prepare` read two process-wide words, `WorkspaceSync.heldKnown[macID]` and
+    /// `setupSendsKnown`, that every test bound to a Mac in this process writes, and Swift Testing
+    /// runs suites at once: with one shared "mac" the first `known` sent was whichever test held
+    /// that Mac last (cmux#68439's ios fast verdict, run 46319844443: `knownSent.first` not `{}`,
+    /// `unchangedReplies` off). A Mac of this test's own holds nothing until this test lists it.
     let macID = "mac-known-\(UUID().uuidString)"
 
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
@@ -67,7 +69,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
+        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
         await sync.bind(prepared, macID: macID)
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 1_000)
@@ -85,7 +87,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
+        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
         await sync.bind(prepared, macID: macID)
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.lastError == nil)
@@ -145,7 +147,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: false), macID: macID)
+        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: false), macID: macID)
         let lists = channel.wholeReplies
         _ = try await sync.listNow()
         _ = try await sync.listNow()
