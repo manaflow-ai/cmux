@@ -516,6 +516,7 @@ fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
         }),
         env: vec!["OPENAI_API_KEY".into()],
         ports: vec![3000],
+        prefetched: vec!["src/a.rs".into()],
     };
     let shown = tools_shown_with(true, Some(&m)).unwrap();
     assert_eq!(
