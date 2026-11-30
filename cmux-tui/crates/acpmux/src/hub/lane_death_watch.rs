@@ -7,7 +7,9 @@
 //! [`TICK`] after a pass that left a notice unsent. With no peers it never wakes: a pass every
 //! [`TICK`] woke the idle daemon (daemon_idle, 2026-11-29). One pass reads this daemon's peer rows
 //! (`remote_sessions`, kept live by every peer's list stream, and marked `unreachable` when a
-//! peer's link drops) and this daemon's live sessions. A dead row whose starter tag names a
+//! peer's link drops) and this daemon's live sessions. A machine whose rows read `unreachable`
+//! is down only when no other route hears it either (`Hub::answers_elsewhere`: the mesh hub's
+//! heartbeat; `Watch::pass`: another row of it that reads alive). A dead row whose starter tag names a
 //! session here (its id, its name, or `HOST/NAME` with this machine's name) puts one hub-set
 //! prompt in that session's chat, steered into a running turn: `{kind: "lane_death", from,
 //! fromName, to, host, why, since, route}`, with the step the product's recovery decision
@@ -125,7 +127,7 @@ impl Hub {
             now_ms,
             GRACE_MS,
             |p| local.contains_key(p),
-            |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
+            |host| self.answers_elsewhere(host, now_ms),
         );
         if let Some((down, held)) = watch.outage_began() {
             tracing::warn!(
@@ -137,6 +139,7 @@ impl Hub {
                  fewer are"
             );
         }
+        let notices = self.without_link_only_deaths(notices).await;
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
@@ -162,6 +165,61 @@ impl Hub {
         }
         let retry = left.then(|| now_ms + TICK.as_millis() as u64);
         due.into_iter().chain(retry).min()
+    }
+
+    /// `notices` without the deaths of lanes whose machine answers a second route.
+    ///
+    /// An `unreachable` row is this daemon's link gone stale. Before its lane is told dead, each
+    /// machine is read over a fresh ssh login (`Peer::second_route_answers`). One that answers is
+    /// up: the verdict is "peer link down, machine up", the peer is asked to reconnect now, and no
+    /// death is told (the next pass reads again, and the row reads alive when the link is back).
+    /// One that does not answer stays as it was: unknown, told with the notice's own hedged line.
+    async fn without_link_only_deaths(self: &Arc<Self>, notices: Vec<Notice>) -> Vec<Notice> {
+        let mut hosts: Vec<String> =
+            notices.iter().filter(|n| n.dead.host_down).map(|n| n.host.clone()).collect();
+        hosts.sort();
+        hosts.dedup();
+        if hosts.is_empty() {
+            return notices;
+        }
+        let mut probes = tokio::task::JoinSet::new();
+        for host in hosts {
+            let Some(peer) = self.peer_by_name(&host) else { continue };
+            probes.spawn(async move {
+                let up = peer.second_route_answers().await == Some(true);
+                if up {
+                    peer.want();
+                }
+                (host, up)
+            });
+        }
+        let mut up = std::collections::HashSet::new();
+        while let Some(Ok((host, true))) = probes.join_next().await {
+            up.insert(host);
+        }
+        notices
+            .into_iter()
+            .filter(|n| {
+                let link_only = n.dead.host_down && up.contains(&n.host);
+                if link_only {
+                    tracing::info!(lane = %n.key, host = %n.host,
+                        "lane-death-false: its machine answers a second route; this daemon's \
+                         link is down, not the machine; reconnecting, no death told");
+                }
+                !link_only
+            })
+            .collect()
+    }
+
+    /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
+    /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
+    /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
+    /// The same second signal `peer_link::offline_verdict` asks for before calling a peer offline.
+    fn answers_elsewhere(&self, host: &str, now_ms: u64) -> bool {
+        self.peer_by_name(host).is_some_and(|peer| peer.idle_parked())
+            || self
+                .mesh_book_beat(host)
+                .is_some_and(|at| now_ms.saturating_sub(at) <= crate::peer_link::BEAT_FRESH_MS)
     }
 
     /// Puts notice `n` in its starter `p`'s chat as a hub-set prompt; done once it is accepted.
