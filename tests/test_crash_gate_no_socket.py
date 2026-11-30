@@ -44,7 +44,6 @@ class NoSocketMessageTests(unittest.TestCase):
 
     def test_the_stack_is_kept_beside_the_line(self):
         self.assertIn("main thread (no-socket-frozen.txt)", message())
-        self.assertIn("socket /tmp/s.sock", message().replace(" is absent", " socket /tmp/s.sock")) if False else None
         self.assertIn("/tmp/s.sock is absent", message())
 
 
