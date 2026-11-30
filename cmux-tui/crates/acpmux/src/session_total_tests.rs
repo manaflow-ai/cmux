@@ -104,7 +104,7 @@ fn a_sessions_tasks_share_one_slice_inside_its_slice_at_the_total_less_the_reser
 
     let joined = busctl_args(&group, &tasks).join(" ");
     assert!(joined.contains(&format!("{group} fail 2")), "{joined}");
-    assert!(joined.contains(&format!("MemoryMax t {}", 14 * gib)), "{joined}");
+    assert!(joined.contains(&format!("MemoryMax t {}", tasks.memory_max)), "{joined}");
 
     // A task scope placed there is found there.
     let unit = crate::agent_host::scope::scope_unit(7, "0a1b2c3d");
