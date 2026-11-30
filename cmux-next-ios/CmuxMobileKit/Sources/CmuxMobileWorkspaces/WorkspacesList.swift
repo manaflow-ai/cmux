@@ -2150,8 +2150,13 @@ struct NewWorkspaceButton: View, Equatable {
         } label: {
             Label("New Workspace", systemImage: "square.and.pencil")
         } primaryAction: {
-            let tap = tap ?? NewWorkspaceTap(start: .terminal, directory: nil)
-            create(tap.start, tap.directory)
+            if let mac = target {
+                let current = creator.tapStart(on: mac.id)
+                create(current.start, current.directory)
+            } else {
+                let fallback = tap ?? NewWorkspaceTap(start: .terminal, directory: nil)
+                create(fallback.start, fallback.directory)
+            }
         }
         .disabled(target == nil)
         .alert("Open Folder", isPresented: $openingFolder) {
