@@ -42,7 +42,7 @@ fn timed_as(mux: &Arc<Mux>, client: u64, request: &Value) -> (f64, String) {
 /// `remote: true` (incognito_remote.rs), so it is answered as a remote device.
 fn phone(mux: &Arc<Mux>) -> u64 {
     let (writer, _) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer);
     run_as(
         mux,
         client,

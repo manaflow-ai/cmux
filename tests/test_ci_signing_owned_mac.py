@@ -675,7 +675,10 @@ class SigningOwnedMacTests(unittest.TestCase):
                        for _ in range(rng.randint(0, 3))]
             host, pin, _ = picker.pick(runners, holders)
             labels = json.loads(pin)
-            self.assertIn(host, ("cmux15", "ultra1"))
+            # Any host whose runner carries the signer label (the census decides, not a host list), or the fallback.
+            signer_hosts = {signing_runner.member(r["name"]) for r in runners
+                            if signing_runner.SIGNER_LABEL in {label["name"] for label in r["labels"]}}
+            self.assertIn(host, signer_hosts | {picker.FALLBACK_HOST})
             self.assertEqual(labels[0], signing_runner.SIGNER_LABEL)
             self.assertLessEqual(len(labels), 2)
             if len(labels) == 2:

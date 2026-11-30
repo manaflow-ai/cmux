@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 public import Foundation
 import Network
 
@@ -252,6 +253,19 @@ extension AcpmuxEnvironment {
         watchNotifications(Self.connectionsChanged, onEnd: onEnd, onReady: onReady, onChange)
     }
 
+    /// `watchConnections` calling `onChange` only when the notification's `ConnectionsState`
+    /// differs from the last one this watch heard. A note that repeats the state asks nothing of
+    /// a caller that reads the state again on each one (the Cloud key sync); one such loop made
+    /// about 540 app requests a minute against a connection that failed the same way each time.
+    public nonisolated func watchConnectionChanges(onEnd: @escaping @Sendable () -> Void = {},
+                                                    onReady: (@Sendable () -> Void)? = nil,
+                                                    _ onChange: @escaping @Sendable () -> Void) -> Task<Void, Never> {
+        let changes = ConnectionsChangeFilter()
+        return watchConnections(onEnd: onEnd, onReady: onReady) { line in
+            if changes.isNew(line) { onChange() }
+        }
+    }
+
     nonisolated static let harnessesChanged = "_acpmux/harnesses_changed"
     nonisolated static let connectionsChanged = "_acpmux/connections.changed"
 
@@ -319,5 +333,26 @@ extension AcpmuxEnvironment {
     nonisolated static func isNotification(_ line: Data, _ method: String) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
         return object["method"] as? String == method
+    }
+}
+
+/// Whether each `_acpmux/connections.changed` line names a state other than the last one seen.
+/// One per watch connection: a new watch's first note is always new.
+public nonisolated final class ConnectionsChangeFilter: Sendable {
+    private let last = Mutex<Data?>(nil)
+
+    public init() {}
+
+    /// True for the first line and for each line whose `params` differ from the previous line's.
+    /// A line without readable params counts as new.
+    public func isNew(_ line: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let params = object["params"],
+              let state = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]) else { return true }
+        return last.withLock { last in
+            guard state != last else { return false }
+            last = state
+            return true
+        }
     }
 }
