@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46460348551",
+  "recorded_at": "2026-11-30T16:41:11Z",
+  "reason": "cmux-tui 00a7429dbbcf changes the image's cmux-tui (pinned 96ceafde4e3c)",
+  "dry_run": false,
+  "cmux_tui": "00a7429dbbcf77c38a353603cf009ecccfccdce2",
+  "fixes": [
+    {
+      "sha": "00a7429dbbcf77c38a353603cf009ecccfccdce2",
+      "mergedAt": "2026-11-30T16:06:31Z",
+      "subject": "acpmux: shrink the process table at SHRINK_AT, before its Vec doubles (#69291)"
+    },
+    {
+      "sha": "e7f76682d4fc93912eea3e2b090198daf8801fe6",
+      "mergedAt": "2026-11-30T16:05:09Z",
+      "subject": "perf(chat-markdown): allocate each line's scalars once at their final size (#69672)"
+    },
+    {
+      "sha": "1f1b70f529c77499b2b03dd5ec0fd72ca8ec6532",
+      "mergedAt": "2026-11-30T16:03:15Z",
+      "subject": "cmux-vmd: boot creates from a base snapshot (--boot-from-base) (#69398)"
+    },
+    {
+      "sha": "9554e72a89292e6adbd02942c52cdc2cdc4c0716",
+      "mergedAt": "2026-11-30T16:02:59Z",
+      "subject": "acpmux: a link that went silent is a new outage; a young outage redials within 1 s (#69670)"
+    },
+    {
+      "sha": "2c43e99bc2566ab3c1c33f02faf7b960cf119255",
+      "mergedAt": "2026-11-30T16:02:53Z",
+      "subject": "cmux-vmd: jailed disk resume, credproxy v4 guests, guest ports through host INPUT DROP (#69212)"
+    },
+    {
+      "sha": "750b699dbd8aaf3e8c2d1ae9bc2e2516c3d2b734",
+      "mergedAt": "2026-11-30T16:02:13Z",
+      "subject": "acpmux: a bulk move outlives a daemon restart (#69769)"
+    },
+    {
+      "sha": "f7f2a58f140adc12eb129c5c743958a12d34d2ff",
+      "mergedAt": "2026-11-30T16:02:00Z",
+      "subject": "acpmux: a command waits across a managed-unit restart; a self-update swap holds for chat starts (#69568)"
+    },
+    {
+      "sha": "bd68f7af446e9fb492c058896fdaa61d9d19e2dc",
+      "mergedAt": "2026-11-30T16:01:41Z",
+      "subject": "acpmux: a guarded move takes a Claude chat's subagent transcripts past 8 files (#69623)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T16:41:11Z",
+    "snapshot_id": "sh-899f0db749dd4d7bb3b17875169852cc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46460348551): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9f16620e57e42a1d1aaafee5fbffad4243b1bedb",
+    "image": "cloud-native-auto-00a7429d-46460348551-1",
+    "revision": "ci-46460348551-1",
+    "at": "2026-11-30T16:41:11Z"
+  },
+  "rolled_back": false
+}
