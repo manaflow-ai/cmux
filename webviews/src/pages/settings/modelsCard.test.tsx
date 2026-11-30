@@ -2018,3 +2018,12 @@ test("Cancel and esc close the Antigravity connect", async () => {
   await click(cancel);
   expect(panel()).toBeNull();
 });
+
+test("Antigravity with no agy on this Mac offers Install and Connect, which installs then signs in", async () => {
+  const rendered = await render(mockModels.macOnly, "/settings/models?focus=models.add.antigravity");
+  const connect = action(panel()!, "localSignIn")!;
+  expect(connect.textContent).toContain("Install and Connect");
+  await click(connect);
+  await settle();
+  expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
+});

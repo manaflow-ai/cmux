@@ -6,7 +6,7 @@ import { keyedIconProps } from "../../../ui/DialogButton";
 import { focusRoute } from "../../../ui/focusRoute";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useStore } from "../context";
+import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
@@ -475,6 +475,16 @@ function LocalSignInForm({
   onCancel(): void;
 }) {
   const store = useStore();
+  // agy isn't on this Mac yet: Connect installs it first (Leo, 2026-11-30: "cmux needs to be able to install
+  // agy for you in its either model picker or settings Model or both"). The host runs Google's installer,
+  // then agy's sign-in, in one terminal tab.
+  const harnesses = useSettingsState().harnesses;
+  const installsFirst =
+    isGoogleSignIn(signIn) &&
+    !!harnesses &&
+    !harnesses.loading &&
+    !harnesses.problem &&
+    !harnesses.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const [failure, setFailure] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const starting = useRef(false);
@@ -523,6 +533,7 @@ function LocalSignInForm({
         busy={busy}
         failed={!!(failure || error)}
         connectAction="localSignIn"
+        label={installsFirst && !(failure || error) ? t("settingsWindow.models.antigravity.installConnect") : undefined}
         loading={waiting}
       />
     </form>
