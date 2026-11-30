@@ -44,7 +44,8 @@ struct AddressedKeyEventTests {
         let command = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: true))
         command.type = .flagsChanged
         command.flags = .maskCommand
-        let flags = try #require(try #require(NSEvent(cgEvent: command)).keyEvent(addressedTo: window))
+        let modifier = try #require(NSEvent(cgEvent: command))
+        let flags = try #require(modifier.keyEvent(addressedTo: window))
         #expect(flags.type == .flagsChanged && flags.keyCode == 55 && flags.windowNumber == window.windowNumber)
         #expect(flags.modifierFlags.contains(.command))
         let move = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0,
