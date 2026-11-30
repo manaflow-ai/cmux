@@ -5400,11 +5400,6 @@ button.cv-video-frames__frame:focus-visible {
   margin-inline-start: calc(0.3em - var(--cv-tool-gap));
   white-space: nowrap;
 }
-/* A tag reads as one, "Failed", while its text stays the row's word ("failed") for Find and copy. */
-.cv-command > .cv-command__failed::first-letter,
-.cv-tool > .cv-tool__failed:not(.cv-tool__icon)::first-letter {
-  text-transform: uppercase;
-}
 /* "Background command completed" muted, then what the command did in the transcript's ink, as
    Claude Code desktop notes a background command's end (CommandRow.tsx, BackgroundTaskNote.tsx). */
 :is(.cv-command__title, .cv-bgtask__title) {
@@ -5781,6 +5776,11 @@ button.cv-video-frames__frame:focus-visible {
   padding-inline: var(--ds-space-1);
   border-radius: 6px;
   white-space: nowrap;
+  /* One line, never two: its box is the one line model.ts places (`lineRow()`), so a line with actions
+     (DisclosureRow.tsx `fit`, a `.cv-fit-row` that wraps, cardFit.css) never puts its words on a second
+     line under a long sender, out of the box and over the next row (Leo, 2026-11-29: "ok so failed
+     tasks make overlays we need to help this"). The sender gives way instead, cut by its ellipsis. */
+  flex-wrap: nowrap;
   user-select: none;
 }
 /* No plate under the line on hover, as a sent message's and a tool's line have none (cmux#28113
@@ -5864,6 +5864,15 @@ button.cv-video-frames__frame:focus-visible {
   max-width: 100%;
   height: var(--cv-message-line);
   gap: var(--cv-row-icon-gap);
+}
+/* Beside the line's toggle, the sender shrinks at 1. The toggle's basis is 0 and its floor is 8em
+   (DisclosureRow.css), so once that floor holds it, the sender is all that is left to shrink. Flex
+   gives the shrinking items only their factors' sum of the overflow when that sum is under 1, so at
+   0.0001 the sender kept its whole name and ran the title off the line's end (Leo, 2026-11-29: "ok
+   so failed tasks make overlays we need to help this"). The toggle has no basis to shrink, so this
+   cuts the name only when the line is full. */
+.cv-received > .cv-disclosure__line > .cv-received__sender {
+  flex-shrink: 1;
 }
 .cv-received__mark {
   display: inline-flex;

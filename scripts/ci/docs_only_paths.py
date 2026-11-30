@@ -253,6 +253,11 @@ CALL_GRANT_NOTES = {
 }
 
 
+# The gh-call log every workflow loads (#67351, tests/test_ci_api_call_log_bootstrap.py):
+# --sync writes it as the workflow-level env, so a sync keeps it.
+API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job\'s own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+
+
 def render_fallback(root: Path) -> str:
     """FALLBACK's text, written by --sync from WORKFLOWS (their triggers and permissions)."""
     configs = {job_id(n) + ".yml": pull_request_config(root, n) for n in WORKFLOWS}
@@ -289,7 +294,7 @@ concurrency:
   group: docs-only-fallback-${{{{ github.event.pull_request.number }}}}${{{{ !contains(fromJSON('{json.dumps(list(PUSH_ACTIONS), separators=(",", ":"))}'), github.event.action) && format('-{{0}}-{{1}}', github.event.action, github.run_id) || '' }}}}${{{{ {label_guard()[2:-1]} && format('-label-{{0}}', github.run_id) || '' }}}}
   cancel-in-progress: true
 
-jobs:
+{API_CALL_LOG_ENV}jobs:
   gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
