@@ -129,7 +129,7 @@ for (let height = 96; height <= 336; height += 16)
     const document = dom.window.document;
     viewport = height;
     const clipped: string[] = [];
-    for (const count of [20]) {
+    for (const count of [4, 5, 6, 8, 12, 20, 40, 70]) {
       const host = document.createElement("div");
       document.body.append(host);
       const root = createRoot(host);
@@ -160,7 +160,7 @@ for (let height = 96; height <= 336; height += 16)
             scroller.dispatchEvent(new dom.window.Event("scroll"));
             // The rail places its band in the frame after a scroll event, and its list in the frame after
             // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
-            for (let frames = 0; frames < 2; frames++)
+            for (let frames = 0; frames < 4; frames++)
               await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
           });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
@@ -172,7 +172,7 @@ for (let height = 96; height <= 336; height += 16)
           const railHeight = Number.parseFloat(rail.style.height);
           const railTop = Number.parseFloat(rail.style.top);
           const fade = Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-fade")) || LIST_FADE;
-          console.log("DBG", at, end, list.scrollTop, [...list.querySelectorAll<HTMLElement>("[data-tick][aria-current=\"true\"]")].map((t) => t.dataset.tick).join(",")); const lit = [...list.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')].map((tick) =>
+          const lit = [...list.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')].map((tick) =>
             Number(tick.dataset.tick),
           );
           // Prompts whose rows could not all be on screen together are not a band the rail can owe.
