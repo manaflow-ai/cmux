@@ -4577,6 +4577,7 @@ impl acpmux::mesh::MeshHub for RingPort {
             Ok(acpmux::mesh::HeartbeatReply {
                 daemon_id: self.mesh.names[self.me].to_owned(),
                 ttl_seconds: 90,
+                max_sessions: None,
             })
         })
     }
