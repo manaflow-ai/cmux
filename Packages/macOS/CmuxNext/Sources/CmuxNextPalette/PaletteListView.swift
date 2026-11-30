@@ -262,6 +262,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     func reloadRows() {
         table.reloadData()
         heldHeights = rowHeights
+        heldKeys = rowKeys
         syncTableSelection()
     }
 
