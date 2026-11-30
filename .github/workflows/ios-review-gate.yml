@@ -180,6 +180,9 @@ on:
       # the App's own hour, not the shared job token's (tests/test_ci_reusable_route_key_passed.py).
       GLAEDA_ROUTE_APP_KEY:
         required: false
+      # The cmux-bot App key: the token mints prefer cmux-bot and fall back to the routing App key above.
+      CMUX_BOT_APP_KEY:
+        required: false
       # Declared so a called run's references resolve; the INTERNAL builder passes none
       # of these, so a called run saves no R2 cache, as before: the step continues on error.
       CI_CACHE_R2_ACCESS_KEY_ID:

@@ -130,6 +130,9 @@ on:
       # the jobs keep their run-start placement.
       GLAEDA_ROUTE_APP_KEY:
         required: false
+      # The cmux-bot App key: the token mints prefer cmux-bot and fall back to the routing App key above.
+      CMUX_BOT_APP_KEY:
+        required: false
       # No CMUX_CEF_R2_* key: compile admission runs on owned Macs and reads
       # the Chromium engine without one (its "Decide whether admission embeds
       # the Chromium engine" step; tests/test_ci_fork_runner_routing.py).
