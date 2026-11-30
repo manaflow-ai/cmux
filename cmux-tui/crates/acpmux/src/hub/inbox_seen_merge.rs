@@ -48,15 +48,15 @@ struct Chat {
 
 static CHATS_SEEN: LazyLock<Mutex<HashMap<String, Chat>>> = LazyLock::new(Default::default);
 
-static NOTICE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"glaeda land: https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+) merged").unwrap()
+static NOTICE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"glaeda land: https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+) merged").ok()
 });
-static URL_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)").unwrap());
-static HASH_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:([\w.-]+/[\w.-]+))?#(\d{2,})\b").unwrap());
-static NUMBER_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""(?:number|pr)"\s*:\s*"?(\d{2,})"#).unwrap());
+static URL_REF: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)").ok());
+static HASH_REF: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?:([\w.-]+/[\w.-]+))?#(\d{2,})\b").ok());
+static NUMBER_REF: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r#""(?:number|pr)"\s*:\s*"?(\d{2,})"#).ok());
 
 /// Lines that say "merged" without saying it happened.
 const NOT_YET: &[&str] = &[
@@ -83,7 +83,7 @@ pub(super) fn merge_notice(item: &Item) -> Option<(String, u64)> {
     if sender != Some("glaeda-land") && item.from != "glaeda-land" {
         return None;
     }
-    let c = NOTICE.captures(&item.text)?;
+    let c = NOTICE.as_ref()?.captures(&item.text)?;
     Some((c[1].to_ascii_lowercase(), c[2].parse().ok()?))
 }
 
@@ -91,23 +91,28 @@ pub(super) fn merge_notice(item: &Item) -> Option<(String, u64)> {
 /// "once merged", ...) names them as `owner/repo#N`, `#N`, a PR URL or `"number": N`.
 pub(super) fn merged_refs(text: &str) -> Vec<(Option<String>, u64)> {
     let mut out = Vec::new();
+    let (Some(url), Some(hash), Some(number)) =
+        (URL_REF.as_ref(), HASH_REF.as_ref(), NUMBER_REF.as_ref())
+    else {
+        return out;
+    };
     let text = &text[..floor_char(text, MAX_TEXT)];
     for line in text.lines() {
         let lower = line.to_ascii_lowercase();
         if !lower.contains("merged") || NOT_YET.iter().any(|n| lower.contains(n)) {
             continue;
         }
-        for c in URL_REF.captures_iter(&lower) {
+        for c in url.captures_iter(&lower) {
             if let Ok(n) = c[2].parse() {
                 out.push((Some(c[1].to_owned()), n));
             }
         }
-        for c in HASH_REF.captures_iter(&lower) {
+        for c in hash.captures_iter(&lower) {
             if let Ok(n) = c[2].parse() {
                 out.push((c.get(1).map(|r| r.as_str().to_owned()), n));
             }
         }
-        for c in NUMBER_REF.captures_iter(&lower) {
+        for c in number.captures_iter(&lower) {
             if let Ok(n) = c[1].parse() {
                 out.push((None, n));
             }
@@ -208,14 +213,16 @@ fn saw(session: &str, repo: &str, number: u64, since: u64) -> bool {
 pub(super) fn fold_seen(session: &str, inbox: &mut Inbox) -> Vec<(String, String, &'static str)> {
     let mut folded = Vec::new();
     for at in 0..inbox.items.len() {
-        let item = &inbox.items[at];
+        let Some(item) = inbox.items.get(at) else { break };
         if item.noticed || item.verdict == Some(page_rule::Verdict::Fold) {
             continue;
         }
         let Some((repo, number)) = merge_notice(item) else { continue };
         let since = item.at.saturating_sub(SEEN_WINDOW_MS);
-        let told = inbox.items[..at]
+        let told = inbox
+            .items
             .iter()
+            .take(at)
             .any(|i| i.noticed && merge_notice(i).is_some_and(|p| p == (repo.clone(), number)));
         let why = if told {
             "told"
@@ -224,7 +231,7 @@ pub(super) fn fold_seen(session: &str, inbox: &mut Inbox) -> Vec<(String, String
         } else {
             continue;
         };
-        let item = &mut inbox.items[at];
+        let Some(item) = inbox.items.get_mut(at) else { break };
         item.verdict = Some(page_rule::Verdict::Fold);
         folded.push((item.prompt_id.clone(), format!("{repo}#{number}"), why));
     }

@@ -16,9 +16,7 @@ fn notice(id: &str, at: u64, pr: &str) -> Item {
 }
 
 fn inbox(items: Vec<Item>) -> Inbox {
-    let mut inbox = Inbox::default();
-    inbox.items = items;
-    inbox
+    Inbox { items, ..Default::default() }
 }
 
 fn verdicts(inbox: &Inbox) -> Vec<Option<page_rule::Verdict>> {
