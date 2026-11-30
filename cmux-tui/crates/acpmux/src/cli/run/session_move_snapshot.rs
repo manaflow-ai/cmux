@@ -310,7 +310,8 @@ async fn one(
     };
     dst.request(
         method::INITIALIZE,
-        json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"}}),
+        json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-move"},
+               "_meta": crate::abi_hello::meta()}),
     )
     .await?;
     let from = json!({"sessionId": qualified, "snapshot": true,
