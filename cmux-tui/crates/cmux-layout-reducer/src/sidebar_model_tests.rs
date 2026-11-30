@@ -93,7 +93,7 @@ fn machine_marks_need_two_computers_and_hide_this_mac_by_default() {
     assert_eq!(list_machines(&listed, true, true).marked, vec_ids(&["here", "c", "r"]));
     assert!(list_machines(&listed, true, false).status_labels.is_empty(), "headers show status");
     assert_eq!(list_machines(&listed, false, false).status_labels, vec_ids(&["c"]));
-    let mut held = listed.clone();
+    let mut held = listed;
     held[1].holds_status_label = true;
     assert!(list_machines(&held, false, false).status_labels.is_empty());
     // A machine listed twice is one mark.

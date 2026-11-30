@@ -24,13 +24,20 @@ pub fn run_at(
     home: &Path,
     never_delete: NeverDelete,
     apply_on: bool,
+    ended_worktrees: bool,
 ) -> Applied {
-    let options = Options { cache_roots: caches, ..Options::default() };
+    let options = Options { cache_roots: caches, ended_worktrees, ..Options::default() };
     let apply_options = ApplyOptions { enabled: apply_on, home: home.to_path_buf(), never_delete };
     apply(root, &options, &apply_options)
 }
 
-pub fn run(root: PathBuf, caches: Vec<PathBuf>, apply_on: bool, json_out: bool) -> Result<()> {
+pub fn run(
+    root: PathBuf,
+    caches: Vec<PathBuf>,
+    apply_on: bool,
+    ended_worktrees: bool,
+    json_out: bool,
+) -> Result<()> {
     let home = dirs::home_dir().ok_or_else(|| anyhow!("no home folder"))?;
     let cwd = std::env::current_dir()?;
     let absolute = |p: PathBuf| if p.is_absolute() { p } else { cwd.join(p) };
@@ -47,7 +54,7 @@ pub fn run(root: PathBuf, caches: Vec<PathBuf>, apply_on: bool, json_out: bool) 
             problems.join("; ")
         ));
     }
-    let applied = run_at(&root, caches, &home, never_delete, apply_on);
+    let applied = run_at(&root, caches, &home, never_delete, apply_on, ended_worktrees);
     if json_out {
         print_json(&serde_json::json!(applied));
     } else {
