@@ -13,6 +13,15 @@ final class AgentPaneGround: NSView {
     /// A picture of the chat stands in under the pane (``AgentPaneView/standOverPicture()``) until
     /// ``AgentPaneView/pictureBelowWent()``: the ground stays out over it, past the page's paint too.
     var standsOverPicture = false
+    /// What runs as the page shows over that picture (``AgentPaneView/whenPageShowsOverPicture(_:)``).
+    var pageShowsOverPicture: [@MainActor () -> Void] = []
+
+    /// The page shows over the picture below: what waited on that runs, once.
+    func pageShowsNow() {
+        let waiters = pageShowsOverPicture
+        pageShowsOverPicture = []
+        for waiter in waiters { waiter() }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -67,8 +76,20 @@ extension AgentPaneView {
     /// state (a New Tab page has none).
     public func pictureBelowWent() {
         ground.standsOverPicture = false
+        ground.pageShowsOverPicture = []
         ground.isHidden = false
         if model.newTab == nil { showsLoadingState = true }
+    }
+
+    /// Runs `body` as the page shows over the picture that stands in below (``standOverPicture()``): as its loading
+    /// state leaves, before the page's frame, or now when it shows already. The picture goes up over the page then,
+    /// until the window shows the page in place (``clearPictureWhenShown(limit:_:)``): a WebKit page that shows before
+    /// its first frame there draws its empty document, white over the whole pane, above a picture below it (5 frames
+    /// of a relaunch, 2026-11-30, cmux#68720's frames). Never once the picture went.
+    public func whenPageShowsOverPicture(_ body: @escaping @MainActor () -> Void) {
+        guard ground.standsOverPicture else { return }
+        if loadingView.superview == nil, pageContent.alphaValue > 0 { return body() }
+        ground.pageShowsOverPicture.append(body)
     }
 }
 

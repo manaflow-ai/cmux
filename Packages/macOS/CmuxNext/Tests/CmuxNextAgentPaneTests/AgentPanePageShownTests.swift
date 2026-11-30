@@ -105,6 +105,41 @@ struct AgentPanePageShownTests {
         #expect(cleared, "the picture stayed after the WebKit page showed")
     }
 
+    /// A WebKit page over a picture of its chat (a relaunch) tells the picture to come up over it as it shows, before
+    /// it does: it showed before its first frame there, white over the whole pane above the picture below it (5 frames
+    /// of a relaunch, 2026-11-30, cmux#68720's frames). Once it shows, at once; once the picture went, never.
+    @Test(.timeLimit(.minutes(1)))
+    func aWebKitPageOverAPictureRaisesItAsItShows() async throws {
+        _ = NSApplication.shared
+        let file = try #require(AgentPageTestRoot.page)
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "relaunched-chat"),
+                                              source: .bundled(file), pageHost: true, testRoot: true, chromium: nil))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView = view
+        window.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        defer { view.page?.close(); window.close() }
+        try #require(view.page != nil && !view.debugShowsChromium, "the page shows in WebKit")
+        view.standOverPicture()
+        var alphaAtRaise: CGFloat?
+        view.whenPageShowsOverPicture { [weak view] in alphaAtRaise = view?.pageContent.alphaValue }
+        #expect(alphaAtRaise == nil, "the picture came up before the page showed")
+        view.model.markPainted()
+        try await waitUntil(.seconds(10)) { view.loadingView.superview == nil }
+        #expect(alphaAtRaise == 0, "the picture did not come up over the page before it showed")
+        #expect(view.pageContent.alphaValue == 1)
+        var raisedNow = false
+        view.whenPageShowsOverPicture { raisedNow = true }
+        #expect(raisedNow, "a page that already shows did not raise the picture at once")
+        view.pictureBelowWent()
+        var raisedAfter = false
+        view.whenPageShowsOverPicture { raisedAfter = true }
+        #expect(!raisedAfter, "a picture that went came up again")
+    }
+
     /// A page that never shows in place gives the picture up at the bound all the same.
     @Test(.timeLimit(.minutes(1)))
     func thePictureGoesAtTheBoundAllTheSame() async throws {
