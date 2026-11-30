@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "On, cmux may create machines billed to the person's own GCP project: only the person turns that on."
+}
