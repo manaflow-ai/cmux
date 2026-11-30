@@ -811,8 +811,11 @@ impl Daemon {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
-                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}"), "--"])
-                    .arg(pinned_bin());
+                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")]);
+                if let Ok(w) = std::env::var("ACPMUX_DURESS_EXP_CPUWEIGHT") {
+                    c.args(["-p", &format!("CPUWeight={w}")]);
+                }
+                c.arg("--").arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);
                 for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
                     if let Ok(v) = std::env::var(key) {
