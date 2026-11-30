@@ -321,5 +321,44 @@ class SetupFaultRows(unittest.TestCase):
         self.assertIn("agents setup", by[("terminal-return", "agents")]["budget_fail"][0])
 
 
+class ResizeAwayReturn(unittest.TestCase):
+    """resize-away-return: opt in by name, kept out of `all` (its scheduled runs cost the same); twice a round."""
+
+    def test_known_by_name_and_not_in_all(self):
+        self.assertIn("resize-away-return", tsf.judge.OPT_IN_SCENARIOS)
+        self.assertNotIn("resize-away-return", tsf.judge.ALL_SCENARIOS)
+
+    def test_a_round_drives_grow_then_shrink_while_away(self):
+        calls = []
+        workspaces = [["ws0"]]
+
+        class C:
+            def action(self, action_id, /, focus=True, target=None, **args):
+                calls.append((action_id, args.get("workspace") or target))
+                if action_id == "workspace new":
+                    workspaces[0] = ["ws0", "away"]
+                return {}
+
+        flips = []
+        h = types.SimpleNamespace(c=C(), workspace_id="ws0", args=types.SimpleNamespace(settle=0, record=0),
+                                  rec=types.SimpleNamespace(flip=flips.append))
+        h.select = lambda name: None
+        h.wait_selected = lambda name: None
+        h.wait_workspace = lambda w, what: None
+        h.workspace_ids = lambda: workspaces[0]
+        h.flip3 = lambda label: flips.extend([f"{label}:leave", f"{label}:mark"])
+        out = tsf.Harness.resize_away_round(h, "idle", 1)
+        self.assertEqual([n for n, _ in out], ["resize-away-return"] * 2)
+        self.assertEqual([i["label"] for _, i in out],
+                         ["resize-away-return/idle round 1 grow", "resize-away-return/idle round 1 shrink"])
+        self.assertTrue(all(i["kind"] == "settled" and i["error"] is None for _, i in out))
+        self.assertEqual(calls, [("workspace new", None), ("goToWorkspace", "away"), ("zoomWindow", None),
+                                 ("goToWorkspace", "ws0"), ("goToWorkspace", "away"), ("zoomWindow", None),
+                                 ("goToWorkspace", "ws0"), ("closeWorkspace", "workspace:away")])
+        # The zoom happens before the leave flip: the resize is not in the judged window.
+        self.assertEqual(flips[:3], ["resize-away-return/idle round 1 grow:leave", "resize-away-return/idle round 1 grow:mark",
+                                     "resize-away-return/idle round 1 grow:end"])
+
+
 if __name__ == "__main__":
     unittest.main()
