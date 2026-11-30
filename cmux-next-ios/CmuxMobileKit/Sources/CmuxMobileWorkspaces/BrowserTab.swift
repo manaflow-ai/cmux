@@ -17,7 +17,7 @@ import CmuxTabsKit
 @Observable
 public final class BrowserTabModel: BrowserTabState {
     public private(set) var url: URL?
-    public private(set) var title: String = ""
+    public internal(set) var title: String = ""
     /// The web view's own history; a problem card is a step of its own (Back clears it).
     private var historyBack = false
     public var canGoBack: Bool { (pageHistory.isEmpty ? historyBack : historyIndex > 0) || problem != nil }
@@ -38,6 +38,11 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var snapshot: UIImage?
     /// A snapshot was taken (`WorkspaceTabsSource` keeps it as the tab's last-known picture).
     @ObservationIgnored var onSnapshot: (@MainActor (UIImage) -> Void)?
+    /// Takes the picture of the page on screen: WebKit's own by default. Tests hand in one that
+    /// answers on cue, so a card's picture is checked without a WebKit content process.
+    @ObservationIgnored var snapshotter: @MainActor (WKWebView, @escaping @MainActor (UIImage?) -> Void) -> Void = { view, done in
+        view.takeSnapshot(with: nil) { image, _ in MainActor.assumeIsolated { done(image) } }
+    }
     /// Why the phone's page shows no page (a tab opened on the iPhone from the Mac):
     /// an address only the Mac can open, or a host this iPhone could not reach.
     public private(set) var problem: Problem?
@@ -497,12 +502,10 @@ public final class BrowserTabModel: BrowserTabState {
     /// Refreshes the grid card's snapshot of what is on screen.
     public func takeSnapshot() {
         guard webView.window != nil else { return }
-        webView.takeSnapshot(with: nil) { [weak self] image, _ in
-            MainActor.assumeIsolated {
-                guard let image, let self else { return }
-                self.snapshot = image
-                self.onSnapshot?(image)
-            }
+        snapshotter(webView) { [weak self] image in
+            guard let image, let self else { return }
+            self.snapshot = image
+            self.onSnapshot?(image)
         }
     }
 }

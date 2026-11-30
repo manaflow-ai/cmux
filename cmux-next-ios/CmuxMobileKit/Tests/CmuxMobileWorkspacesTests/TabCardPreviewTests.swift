@@ -13,37 +13,48 @@ import WebKit
     /// A browser page left by a swipe or a tap keeps its picture on its card. The picture was
     /// taken only when the grid opened on the page itself, so a page left for another tab showed the
     /// blank globe in the grid (an off-screen web view takes no snapshot), or an older visit's page.
-    @Test func aBrowserLeftForAnotherTabKeepsItsPictureOnItsCard() async throws {
+    @Test func aBrowserLeftForAnotherTabKeepsItsPictureOnItsCard() throws {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", sessions: AgentSessionDirectory(), clock: GridTestClock())
+        let snapshots = TabCardLeaveCaptureTests.snapshots(TabCardSnapshotTests.directory())
+        source.snapshots = snapshots
+        source.rasterizer.snapshots = snapshots
         source.paneFilter = PaneFilterSetting(defaults: nil)
         source.paneFilter.showsBrowsers = true
         source.opened()
         let docs = try #require(source.workspace?.tabs.first { $0.id == "t-docs" })
+        let macID = try #require(source.workspace?.macID)
+        let key = try #require(snapshots.key(macID: macID, tabID: "t-docs"))
         let page = source.localBrowser(docs)
-        // On screen, as the tab's page is in the app.
+        // test: the page's picture is answered on cue, not by WebKit: what is checked is that leaving
+        // the page asks for its picture and keeps it, not how fast a loaded host's WebKit content
+        // process draws (it took past 40 s on a busy runner, run 46319844443).
+        var asked: [@MainActor (UIImage?) -> Void] = []
+        page.snapshotter = { _, done in asked.append(done) }
+        // On screen, as the tab's page is in the app (an off-screen page takes no picture).
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         page.webView.frame = window.bounds
         window.addSubview(page.webView)
         window.isHidden = false
         defer { window.isHidden = true }
-        page.webView.loadHTMLString("<!doctype html><title>docs</title><body style='background:#e33'>docs", baseURL: nil)
-        // test: WebKit's load has no completion to await here; bounded by the clock, not a count of
-        // sleeps: a loaded simulator host took past 20 s to start WebKit's content process.
-        let loadDeadline = ContinuousClock.now + .seconds(60)
-        while page.title != "docs", ContinuousClock.now < loadDeadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(page.title == "docs", "WebKit loaded the page")
+        page.title = "docs"
         source.activate("t-docs")
         #expect(page.snapshot == nil)
+        #expect(asked.isEmpty, "a page shown is not pictured")
 
-        let left = ContinuousClock.now
         source.activate("t-claude")
-        let shotDeadline = left + .seconds(30)
-        while page.snapshot == nil, ContinuousClock.now < shotDeadline { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(page.snapshot != nil, "the card of a page left for another tab shows that page")
-        let ms = (ContinuousClock.now - left).components
-        let line = "PREVIEW_TIME_TO_CORRECT browser-left-for-another-tab \(ms.seconds * 1000 + ms.attoseconds / 1_000_000_000_000_000) ms\n"
-        Attachment.record(line, named: "preview-time-to-correct.txt")
+        #expect(asked.count == 1, "leaving the page asks for its picture while it is still on screen")
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 80)).image { context in
+            UIColor.systemRed.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 40, width: 40, height: 40))
+        }
+        let encodes = snapshots.encodes
+        asked.first?(picture)
+        #expect(page.snapshot === picture, "the card of a page left for another tab shows that page")
+        #expect(snapshots.encodes == encodes + 1, "the picture is kept as the tab's last-known one")
+        #expect(!snapshots.put(picture, for: key), "the kept picture is the page's")
     }
 }
 #endif
