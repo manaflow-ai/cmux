@@ -221,7 +221,9 @@ pub fn session_answer(end: &DialogEnd) -> bool {
 pub enum SshAnswer {
     Cancel,
     /// Connect; `always` adds the host to the always-allowed hosts.
-    Connect { always: bool },
+    Connect {
+        always: bool,
+    },
 }
 
 pub fn ssh_answer(end: &DialogEnd) -> SshAnswer {
@@ -611,7 +613,10 @@ pub fn choice_writes(new: &Choices, old: &Choices) -> Vec<Write> {
     let mut writes = Vec::new();
     let mut put = |path: &[&str], value| writes.push(Write { path: owned(path), value });
     if new.work_style != old.work_style {
-        put(&NEW_TAB_TEMPLATE_PATH, (new.work_style == WorkStyle::Terminal).then(|| string("terminal")).flatten());
+        put(
+            &NEW_TAB_TEMPLATE_PATH,
+            (new.work_style == WorkStyle::Terminal).then(|| string("terminal")).flatten(),
+        );
     }
     if new.density != old.density {
         put(&DENSITY_PATH, string(&new.density));
@@ -626,7 +631,10 @@ pub fn choice_writes(new: &Choices, old: &Choices) -> Vec<Write> {
         put(&MATERIAL_PATH, new.material.and_then(|material| serde_json::to_value(material).ok()));
     }
     if new.chats_run_in != old.chats_run_in {
-        put(&NEW_CHATS_IN_PATH, (new.chats_run_in == ChatsRunIn::Cloud).then(|| string("cloud")).flatten());
+        put(
+            &NEW_CHATS_IN_PATH,
+            (new.chats_run_in == ChatsRunIn::Cloud).then(|| string("cloud")).flatten(),
+        );
     }
     writes
 }
@@ -660,12 +668,13 @@ pub fn walk_check(writes: &[Write], shelf: bool) -> WalkCheck {
     if !writes.iter().all(|write| allowed.contains(&write.path)) {
         return WalkCheck { allowed: false, picked_work_style: None };
     }
-    let picked_work_style = writes.iter().rev().find(|write| write.path == owned(&NEW_TAB_TEMPLATE_PATH)).map(
-        |write| match write.value.as_ref().and_then(Value::as_str) {
-            Some("terminal") => WorkStyle::Terminal,
-            _ => WorkStyle::Gui,
-        },
-    );
+    let picked_work_style =
+        writes.iter().rev().find(|write| write.path == owned(&NEW_TAB_TEMPLATE_PATH)).map(
+            |write| match write.value.as_ref().and_then(Value::as_str) {
+                Some("terminal") => WorkStyle::Terminal,
+                _ => WorkStyle::Gui,
+            },
+        );
     WalkCheck { allowed: true, picked_work_style }
 }
 
@@ -675,7 +684,9 @@ pub fn walk_check(writes: &[Write], shelf: bool) -> WalkCheck {
 pub enum Work {
     /// Read the file's values at every path a pick may write.
     Capture,
-    Write { writes: Vec<Write> },
+    Write {
+        writes: Vec<Write>,
+    },
     /// Skip: put back what the capture read.
     Restore,
 }
@@ -684,7 +695,8 @@ pub enum Work {
 /// (a quick reopen), so that Skip puts back its own snapshot before this one is taken.
 pub fn queue_opened(queue: &mut Vec<Work>) {
     queue.retain(|work| *work != Work::Capture);
-    let after_restore = queue.iter().rposition(|work| *work == Work::Restore).map_or(0, |at| at + 1);
+    let after_restore =
+        queue.iter().rposition(|work| *work == Work::Restore).map_or(0, |at| at + 1);
     queue.insert(after_restore, Work::Capture);
 }
 
@@ -748,7 +760,12 @@ pub struct OfferPage {
 
 impl Default for OfferPage {
     fn default() -> Self {
-        OfferPage { is_personal: false, shows_other_notice: false, asks_sign_in: true, profile: None }
+        OfferPage {
+            is_personal: false,
+            shows_other_notice: false,
+            asks_sign_in: true,
+            profile: None,
+        }
     }
 }
 
@@ -764,7 +781,9 @@ impl OfferState {
 
     /// Whether the card showed on `profile` (None: never held back).
     pub fn has_shown(&self, profile: Option<&str>) -> bool {
-        profile.is_some_and(|profile| self.shown_on.as_ref().is_some_and(|shown| shown.contains(profile)))
+        profile.is_some_and(|profile| {
+            self.shown_on.as_ref().is_some_and(|shown| shown.contains(profile))
+        })
     }
 
     /// Whether a page may show the banner: the person's own tab on a page that asks to sign in,
