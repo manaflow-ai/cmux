@@ -18,13 +18,13 @@ import { copyTextResult } from "../conversation/clipboard";
 import { ShareDialogBody } from "./ShareDialog";
 import { onShareChanged } from "./shareChanges";
 import {
-  inviteStep,
   shareClient,
   shareView,
   type GeneralAccess,
   type ShareCall,
   type ShareRole,
   type ShareView,
+  inviteStep,
 } from "./shareState";
 import { shareFailureText, shareRefusalText, shareToasts } from "./shareNotices";
 import "./share.css";

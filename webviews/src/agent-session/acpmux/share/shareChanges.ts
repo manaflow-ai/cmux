@@ -9,7 +9,7 @@ const listeners = new Map<string, Set<Listener>>();
 /** The host's push: each listener on `session` hears it. Anything but a session string does nothing. */
 export function shareChanged(session: unknown): void {
   if (typeof session !== "string" || session.length === 0) return;
-  for (const listener of [...(listeners.get(session) ?? [])]) listener();
+  for (const listener of listeners.get(session) ?? []) listener();
 }
 
 /** Calls `listener` on each change of `session`'s shares; answers what stops it. */
