@@ -50,6 +50,8 @@ use cmux_session_pack as pack;
 /// The one file of a history export's manifest: a session-pack bundle.
 pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 
+#[path = "transfer_history_jit.rs"]
+mod jit;
 #[path = "pack_as_it_grows.rs"]
 mod pack_as_it_grows;
 #[path = "pack_trust.rs"]

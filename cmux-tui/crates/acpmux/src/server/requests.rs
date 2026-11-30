@@ -3796,6 +3796,14 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
+            // A moved chat whose history waits on the source fetches it the first time a read
+            // reaches it (`hub/transfer_history_jit.rs`); no note, no cost.
+            if m == method::MUX_EVENTS
+                && let Ok(key) = session_key(&params)
+                && let Ok(s) = hub.resolve(key)
+            {
+                hub.history_jit_before_read(&s, &params).await;
+            }
             // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
             crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
         }
