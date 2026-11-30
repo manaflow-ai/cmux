@@ -40,9 +40,9 @@ let pageScript = """
   });
   window.__fromEnd = () => { const s = document.querySelector(".acpmux-scroll"); return s ? s.scrollHeight - s.clientHeight - s.scrollTop : -1; };
   window.__watch = () => {
-    const w = { tops: [], on: true };
+    const w = { tops: [], maxes: [], on: true };
     window.__watched = w;
-    const tick = () => { const s = document.querySelector(".acpmux-scroll"); if (s) w.tops.push(Math.round(s.scrollTop * 10) / 10); if (w.on) requestAnimationFrame(tick); };
+    const tick = () => { const s = document.querySelector(".acpmux-scroll"); if (s) { w.tops.push(Math.round(s.scrollTop * 10) / 10); w.maxes.push(Math.round((s.scrollHeight - s.clientHeight) * 10) / 10); } if (w.on) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
   };
 })();
@@ -149,7 +149,13 @@ let pageScript = """
             window.sendEvent(e)
             await pause(40)
         }
-        for _ in 0..<120 where !reached { await pause(50); reached = await fromEnd() <= 0.5 }
+        for _ in 0..<40 where !reached { await pause(50); reached = await fromEnd() <= 0.5 }
+        // A synthetic AppKit click that missed (the window not key on a headless session): press it from the page.
+        if !reached {
+            FileHandle.standardError.write("jolt-wkwebview: the AppKit click did not move the view; element.click()\n".data(using: .utf8)!)
+            _ = await js("document.querySelector(\(jump))?.click()")
+            for _ in 0..<120 where !reached { await pause(50); reached = await fromEnd() <= 0.5 }
+        }
     } else {
         var pastEnd = 0
         for _ in 0..<60 where pastEnd < 2 {
@@ -162,10 +168,15 @@ let pageScript = """
     await settle()
     let gap = await fromEnd()
     let tops = (await js("window.__watched.on = false; return window.__watched.tops") as? [Double]) ?? []
+    let maxes = (await js("return window.__watched.maxes") as? [Double]) ?? []
+    // A fall where the scroll range also shrank is the room under the rows cut (the jolt); a fall with the
+    // range unchanged is the reader's own motion (a momentum tail settling).
+    var cutFall = 0.0
+    for i in tops.indices.dropFirst() where i < maxes.count && maxes[i] < maxes[i - 1] { cutFall = max(cutFall, tops[i - 1] - tops[i]) }
     var maxFall = 0.0
     for i in tops.indices.dropFirst() { maxFall = max(maxFall, tops[i - 1] - tops[i]) }
     let result: [String: Any] = ["by": by, "reached": reached, "upBeforeSend": up, "beforeReturn": beforeReturn,
-                                 "maxFall": maxFall, "finalGap": gap, "frames": tops.count, "tops": tops]
+                                 "maxFall": maxFall, "cutFall": cutFall, "finalGap": gap, "maxes": maxes, "frames": tops.count, "tops": tops]
     let json = try! JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
     say("JOLT_WKWEBVIEW " + String(decoding: json, as: UTF8.self))
     exit(0)
