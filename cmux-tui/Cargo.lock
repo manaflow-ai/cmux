@@ -3631,6 +3631,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tier-caps"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-transcript-view"
 version = "0.1.0"
 dependencies = [
