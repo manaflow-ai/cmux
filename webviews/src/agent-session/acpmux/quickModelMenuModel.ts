@@ -331,6 +331,27 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled,
+/// unavailable, and signed-out sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity
+/// is available in the same tab.
+export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
+  if (!tab || tab.routes.length <= 1) return [];
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some(
+      (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
+    );
+  return tab.routes.filter(
+    (route) =>
+      route.id !== ownerId &&
+      !route.notInstalled &&
+      !route.setUp &&
+      !route.unavailable &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini"),
+  );
+}
+
 /// How the menus mark what a started chat ran, beside a held pick of another harness's model
 /// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
 export type UsedLook = "glyph" | "dot" | "caption";
