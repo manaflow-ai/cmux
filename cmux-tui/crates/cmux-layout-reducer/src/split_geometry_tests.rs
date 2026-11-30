@@ -53,7 +53,6 @@ fn layout_places_panes_and_divider() {
 #[test]
 fn ratio_for_pointer_clamps_and_snaps() {
     let mut r = PointerRatio {
-        // struct-literal-ok: SplitAxis has no default; every drag input is named
         pointer: 250.,
         grab_offset: 0.,
         container: Rect::new(0., 0., 1001., 600.),
@@ -63,6 +62,7 @@ fn ratio_for_pointer_clamps_and_snaps() {
         minimum_b: None,
         snaps: vec![],
         snap_distance: 0.,
+        ..Default::default()
     };
     assert_eq!(ratio_for_pointer(&r), 0.25);
     r.pointer = 10.;

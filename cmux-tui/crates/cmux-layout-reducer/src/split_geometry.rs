@@ -241,6 +241,22 @@ pub struct PointerRatio {
     pub snap_distance: f64,
 }
 
+impl Default for PointerRatio {
+    fn default() -> Self {
+        Self {
+            pointer: 0.,
+            grab_offset: 0.,
+            container: Rect::default(),
+            axis: SplitAxis::Horizontal,
+            style: SplitStyle::default(),
+            minimum_a: None,
+            minimum_b: None,
+            snaps: Vec::new(),
+            snap_distance: 0.,
+        }
+    }
+}
+
 /// The ratio that puts a divider under the pointer; a divider within `snap_distance` of a snap
 /// ratio lands on it if both sides keep their minimums there.
 pub fn ratio_for_pointer(r: &PointerRatio) -> f64 {
