@@ -27,10 +27,10 @@ import { whenPageShown } from "../../shared/paintGate";
 import { glassControlsOn } from "../glassControls";
 import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../ui/keyStyle";
 
-/// The doctor's banner lives in its card's module, a chunk read with its section (cardModules.tsx),
-/// so the page's startup script carries no card (lazyCards.test.ts): the banner reads it when drawn.
+/// The doctor's banner lives in ./DoctorNotice, its own chunk read when drawn, so the page's startup
+/// script carries no card (lazyCards.test.ts).
 const DoctorNoticeSlot = lazy(() =>
-  import("./CustomizeDoctorCard").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
+  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
 );
 
 /**
