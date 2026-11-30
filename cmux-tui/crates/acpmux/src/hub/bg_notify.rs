@@ -76,7 +76,7 @@ impl Hub {
                 || r.subagent.is_some()
                 || r.exit_code != Some(0)
                 || r.command != record.command
-                || !r.ended_at.is_some_and(|at| at < end)
+                || r.ended_at.is_none_or(|at| at >= end)
             {
                 return false;
             }
@@ -1145,7 +1145,7 @@ mod tests {
         assert_eq!(alone, Some(window), "nothing can join it");
         // The chat ended its turn to wait for this end: it hears of it about as soon as a
         // terminal agent's own background command would wake it, never 5 minutes on (#65869).
-        assert!(OWN_END_HOLD_MS <= 30_000);
+        const { assert!(OWN_END_HOLD_MS <= 30_000) };
     }
 
     /// A chat not on the list holds its own exit-0 end: an inbox item due within the burst window
@@ -1227,11 +1227,12 @@ mod tests {
         let mut next = ended("p2", &session, 0);
         next.ended_at = Some(now);
         hub.bg_end_to_chat(&session, &dir, &next, None).await;
-        let inbox = session.inbox();
-        let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
-        assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
-        assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
-        drop(inbox);
+        {
+            let inbox = session.inbox();
+            let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
+            assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
+            assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
+        }
         // An earlier end of the same command that was handed off (dropped, never shown) is no
         // loop either.
         std::fs::write(
