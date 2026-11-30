@@ -119,6 +119,7 @@ import type { ComposerPlusExtension, CaptureMode } from "../composerPlusRegistry
 import type { UploadProgressReport, UploadResult } from "../cloudUploads";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 import { commandPlace } from "../commandPlace";
+import type { Held } from "./paneHeld";
 
 /// A failed worktree start and where (App.tsx `worktreeError`).
 type WorktreeError = {
