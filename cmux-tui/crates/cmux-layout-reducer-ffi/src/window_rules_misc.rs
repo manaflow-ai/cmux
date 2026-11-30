@@ -198,7 +198,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 18] = [
+const DOMAINS: &[&[u8]] = &[
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
