@@ -610,6 +610,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
     is never built (the next lease mirrors again)."""
     copied = removed = kept = 0
     wanted: set[str] = set()
+    gitlinks: set[str] = set()
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISDIR(source.lstat().st_mode):
             source.unlink()  # a link or a file where the root's source belongs is never followed
@@ -622,8 +623,15 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             info = origin.lstat()
         except FileNotFoundError:
             continue  # listed but deleted (a .git file that moved under the walk, a removed tracked file)
+        if stat.S_ISDIR(info.st_mode):
+            # A submodule gitlink: the job checks out no submodule, but its empty directory stays, as in
+            # the checkout. Without it `git status` in the root reads ` D ghostty-next` and
+            # pin-cmux-tui.sh refuse_dirty_source fails the daemon tests' same-tree fetch.
+            real_directory(source, name, made, listings)
+            gitlinks.add(name)
+            continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
-            continue  # a submodule gitlink: the job checks out no submodule
+            continue
         wanted.add(name)
         # Before reading or writing TARGET: every directory above it in SOURCE is a real one.
         real_directory(source, os.path.dirname(name), made, listings)
@@ -648,7 +656,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             shutil.rmtree(target)
         copy_into(origin, target, stat.S_IMODE(info.st_mode))
         copied += 1
-    parents = {str(Path(name).parent) for name in wanted}
+    parents = {str(Path(name).parent) for name in wanted} | gitlinks
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
     for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
@@ -819,6 +827,13 @@ SEED_WORKSPACE = Path("/Users/runner/_work/cmux/cmux")
 # this path too (its blacksmith-root2 pool). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0" turns it off.
 SECOND_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-2/cmux")
 SECOND_SEED_SETTING = "CMUX_FAST_TIER_SECOND_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
+# The third seed root, tried only while other fast-tier jobs hold the first two. A mini takes it only where
+# provisioning marked /Users/runner/_work/cmux-3 (SEED_MARKER; hq build-fleet/mini-fleet.json seedRoots), so the
+# light minis keep two. ultra2 refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
+# here is held" while 20 of its 30 job cores sat idle (ci-dash jobs.csv). Leo, 2026-11-29: "they need to be able
+# to take a lot more jobs than they do". Its seed: blacksmith-root3. vars.CI_FAST_TIER_THIRD_SEED_ROOT "0" turns it off.
+THIRD_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-3/cmux")
+THIRD_SEED_SETTING = "CMUX_FAST_TIER_THIRD_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
 SEED_LOCK = ".cmux-seed-root.lock"
 # Provisioning writes this in the seed root's parent. The nightly-next builder's runner works in
 # /Users/runner/_work/cmux/cmux too, so the directory alone does not make the path ours.
@@ -1034,6 +1049,8 @@ def seed_roots(environ: Mapping[str, str] = os.environ) -> list[tuple[Path, obje
     roots: list[tuple[Path, object]] = [(SEED_WORKSPACE, seed_fits)]
     if environ.get(SECOND_SEED_SETTING) != "0":
         roots.append((SECOND_SEED_WORKSPACE, second_seed_fits))
+    if environ.get(THIRD_SEED_SETTING) != "0":
+        roots.append((THIRD_SEED_WORKSPACE, second_seed_fits))  # a kept build beside the others, as the second's
     return roots
 
 

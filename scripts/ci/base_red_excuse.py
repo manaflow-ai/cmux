@@ -6688,9 +6688,10 @@ GUARD_WORKFLOWS = {
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
-                         "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
-                         "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
-                         "dev-landing-compile", "release-compile-revert", "compile-status",
+                         "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
+                         "release-compile-fast", "release-compile", "swift-exports-cache", "cmux-scheme-compile",
+                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
                          "web-bundles-fail-fast", "generated-files-fail-fast"), _FAIL_FAST),
@@ -6848,7 +6849,9 @@ PACKAGE_JOBS = {
                   "schemas/tab-layout-rules/vectors.json", "cmux-next-ios/backend/src/placement.ts",
                   # cmux-mobile-link reaches cmux-hop-relay (#54363); cmux-mobile-link-ffi reaches cmux-vault-e2e
                   # (#56920)
-                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/")
+                  "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
+                  # Packages/Shared/CmuxDeviceHub's glyph generator plugin builds from the web's kind table
+                  "webviews/src/ui/deviceGlyphKinds.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')

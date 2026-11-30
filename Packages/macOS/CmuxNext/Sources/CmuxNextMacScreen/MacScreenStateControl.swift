@@ -30,7 +30,9 @@ import CmuxNextSettings
 ///   max} over the last 60 round trips and 120 frames; null before the first sample.
 /// - `window_pid`, `window_id` (the pane's window, for a screen capture of it to time the presented
 ///   frame: screen-share-vs.py `--app-viewer`), `window_on_primary_display`; `hub_session` and
-///   `session_scope` (the hub's session id and the scope it streams), `transport` (the stream's carrier).
+///   `session_scope` (the hub's session id and the scope it streams), `hub_approval` (`permission` when a
+///   stored permission approved the last request with no one on the host acting, `requested` when the host
+///   was asked; null before an answer or from an older hub), `transport` (the stream's carrier).
 /// And `hub` (``hubStateRow``): this Mac's device hub, whether it runs, is registered and shares.
 /// No credential, no device address, no pixel of the screen. Nothing here connects, disconnects or
 /// sends input: those stay the person's clicks in the pane (and `debug.mac_screen` in DEV builds).
@@ -115,6 +117,10 @@ extension MacScreenPages {
         var row: [String: JSONValue] = [
             "configured": .bool(hubConfigured), "running": .bool(hub != nil),
             "startup_error": hubStartupError.map(JSONValue.string) ?? .null,
+            // With no hub, the device list draws Sign In only when neither of these holds; either one draws
+            // "Loading your devices…" with no button (MacScreenHomeSnapshot.setupDevices). connection-reconnect
+            // runs 46314021916 and 46315089775 read a restored device list with no hub and only Close Tab.
+            "restoring": .bool(hubRestoring), "connecting": .bool(hubConnecting),
         ]
         guard let hub else { return .object(row) }
         let me = hub.identity.id
@@ -186,6 +192,7 @@ extension MacScreenPages {
         row.merge(windowFields(pane.view.window)) { $1 }
         row["hub_session"] = pane.model.hub?.phase.sessionID.map(JSONValue.string) ?? .null
         row["session_scope"] = pane.model.hub?.phase.streamingScope.map { .string($0.rawValue) } ?? .null
+        row["hub_approval"] = pane.model.hub?.hubApproval.map(JSONValue.string) ?? .null
         guard let session = pane.session else { return .object(row) }
         // A session that never connected sits in its initial `.ended`: no stream, not one that ended.
         let started = session.timings.startedAt != nil || session.phase != .ended

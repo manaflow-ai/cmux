@@ -167,19 +167,19 @@ pub(super) fn input_surface(
     writer: &MessageWriter,
     id: SurfaceId,
 ) -> anyhow::Result<(Arc<crate::Surface>, InputReply)> {
-    if mux.control_clients.input_lane.on() {
+    if mux.input_lane.on() {
         // R-DAEMON-STATE stage S1: the session's published routes give the terminal `id` routes to now (a respawn,
         // close or move included) and the client registry's published facts say whether the client types into it.
         // Neither takes a lock, so nothing is kept and nothing has to be invalidated.
         let surface = get_surface(mux, id)?;
-        if mux.control_clients.types_into(client, id) {
+        if mux.control_clients().types_into(client, id) {
             writer.input_lane.mark_person_input();
             return Ok((surface, InputReply::Accepted));
         }
         return Ok((surface, InputReply::Written));
     }
     if let Some((surface, can_type)) =
-        mux.control_clients.attached_input_surface(client, id, &mux.route_generations)
+        mux.control_clients().attached_input_surface(client, id, &mux.route_generations)
     {
         if can_type {
             writer.input_lane.mark_person_input();
@@ -188,7 +188,7 @@ pub(super) fn input_surface(
     }
     let generation = mux.route_generations.of(id);
     let surface = get_surface(mux, id)?;
-    if mux.control_clients.remember_attached_input(client, id, &surface, generation) {
+    if mux.control_clients().remember_attached_input(client, id, &surface, generation) {
         writer.input_lane.mark_person_input();
     }
     Ok((surface, InputReply::Written))
@@ -372,7 +372,7 @@ fn send_unkeyed(
         })?;
     }
     mux.note_terminal_input(&surface, client);
-    mux.control_clients.last_inputs.note(surface.id, client);
+    mux.control_clients().last_inputs.note(surface.id, client);
     Ok(json!({}))
 }
 
@@ -602,7 +602,7 @@ pub(super) fn send_key(
     mux.wait_for_creating_input_flush(&surface);
     surface.write_bytes_replying(&encoded, reply)?;
     mux.note_terminal_input(&surface, client);
-    mux.control_clients.last_inputs.note(surface.id, client);
+    mux.control_clients().last_inputs.note(surface.id, client);
     Ok(json!({}))
 }
 
