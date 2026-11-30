@@ -487,6 +487,9 @@ async fn forward(
     }
     let held =
         config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
+    // A held request keeps its placeholders, so a retry after a hub 401 puts in the credential
+    // as it is then (a rotated or re-read machine key; `hold.rs`, `Fresh`).
+    let placeholders = held.is_some().then(|| req.headers().clone());
     let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
         Ok(used) => used,
         Err(answer) => return Ok(*answer),
@@ -542,9 +545,19 @@ async fn forward(
             return Ok(status(StatusCode::BAD_REQUEST, "request body failed\n"));
         };
         let (head, answer) = oneshot::channel();
+        let fresh: Option<crate::hold::Fresh> = placeholders.map(|placeholders| {
+            let (config, host) = (config.clone(), host.clone());
+            Box::new(move || {
+                let mut headers = placeholders.clone();
+                fill(&mut headers, &(config.policy)(), &host, port)
+                    .ok()
+                    .filter(|_| !unfilled(&headers))
+                    .map(|_| headers)
+            }) as crate::hold::Fresh
+        });
         scope.spawn_until_cancelled(
             "vault-egress hold",
-            crate::hold::run(upstream, parts, body, timings, head, host),
+            crate::hold::run(upstream, parts, body, timings, head, host, fresh),
         );
         return Ok(answer
             .await
