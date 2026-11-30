@@ -382,6 +382,21 @@ pub(super) struct Ask<'a> {
     pub options: &'a [String],
     pub dry_run: bool,
     pub timings: bool,
+    /// `--yes`: `--all --to here` runs without asking.
+    pub yes: bool,
+}
+
+/// The sessions of every chat the app shows on a Cloud machine, in a stable order.
+pub(super) fn cloud_sessions(facts: &Facts) -> Vec<String> {
+    let mut sessions: Vec<String> = facts
+        .chats
+        .iter()
+        .flatten()
+        .filter(|(_, chat)| chat.cloud_machine.is_some())
+        .map(|(session, _)| session.clone())
+        .collect();
+    sessions.sort();
+    sessions
 }
 
 /// Runs the app's move when any session's route is one; `None` when every route is acpmux's.
@@ -398,11 +413,40 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
                 ),
             ));
         }
-        return None;
+        // `cmux move --all --to here`: every chat the app shows on a Cloud machine comes back.
+        if ask.target != "local" || ask.from.is_some() {
+            return None;
+        }
     }
     let facts = facts(global, ask.target, ask.from);
+    let sessions = if ask.all_idle {
+        let on_cloud = cloud_sessions(&facts);
+        if on_cloud.is_empty() {
+            // Nothing on Cloud: acpmux's own --all-idle brings back what its peers run.
+            return None;
+        }
+        if !ask.dry_run {
+            let question = format!(
+                "Bring {} Cloud chat{} back to this computer? Their machines keep running (and \
+                 costing) until paused: `cmux vm stop --all`",
+                on_cloud.len(),
+                if on_cloud.len() == 1 { "" } else { "s" }
+            );
+            if let Err(code) = super::breakglass::ask_once(
+                global.output,
+                &question,
+                ask.yes,
+                "cmux move --all --to here --yes",
+            ) {
+                return Some(code);
+            }
+        }
+        on_cloud
+    } else {
+        ask.sessions.to_vec()
+    };
     let mut routes = Vec::new();
-    for session in ask.sessions {
+    for session in &sessions {
         match route(ask.target, ask.from, session, &facts) {
             Ok(route) => routes.push(route),
             Err(refusal) => return Some(fail(global, &refusal)),
