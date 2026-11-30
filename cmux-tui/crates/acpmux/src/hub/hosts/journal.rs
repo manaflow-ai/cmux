@@ -76,11 +76,16 @@ impl Hub {
         self.catch_up(session);
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
-        if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
+        let (checkpoint, read) = self.fold_checkpoint_reading(session, incarnation, settled);
+        if let Some(checkpoint) = checkpoint {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
-        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
-        if settled > crate::hub::processes::FOLD_WINDOW {
+        // A fold of a long stretch freed what it read; its pages go back once, not kept for
+        // reuse. A turn-end save resumes the last checkpoint and reads a minute of records: it
+        // trimmed every arena under each arena's lock all the same, as the chat's sends ran. A
+        // 100M chat's send p95 read 1.38x the 1M chat's (median of three ladders) while a 1G
+        // chat's, whose bigger checkpoint spaces its saves past the sends, read 1.0x.
+        if read > crate::hub::processes::FOLD_WINDOW {
             crate::heap_return::return_freed();
         }
     }
@@ -429,6 +434,7 @@ impl Hub {
         };
         let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
+        work.read_from = from;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
             && !self.logs_host_seq(session, seq, work.last_host_seq)
@@ -458,9 +464,21 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> Option<Checkpoint> {
+        self.fold_checkpoint_reading(session, incarnation, settled).0
+    }
+
+    /// [`Self::fold_checkpoint`] and how many records the fold read: past the checkpoint it
+    /// resumed, only those since.
+    pub(super) fn fold_checkpoint_reading(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        settled: u64,
+    ) -> (Option<Checkpoint>, u64) {
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        self.keep_processes(session, &mut work, checkpoint)
+        let read = settled.saturating_add(1).saturating_sub(work.read_from);
+        (self.keep_processes(session, &mut work, checkpoint), read)
     }
 
     /// The checkpoint of an incarnation not started yet through `settled`.
