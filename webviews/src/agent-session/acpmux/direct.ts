@@ -3594,9 +3594,17 @@ export class AcpmuxDirectClient {
   private async drawTailWhileConnecting(sessionId: string, generation: number): Promise<void> {
     if (connectFailedAfterEarlyTail === sessionId) return;
     this.earlyTailWindow = generation;
-    const held = keptTail(sessionId) ?? (await readHostTail(sessionId).catch(() => undefined));
+    // The host's copy can answer past `HOST_TAIL_READ_MS` (a paused Cloud machine's chat, read from cmux Cloud's
+    // own copy over the network, cmux#66354): it still draws, while this open has drawn nothing of the chat.
+    const late = (tail: KeptTail) => this.drawEarlyTail(sessionId, generation, tail);
+    const held = keptTail(sessionId) ?? (await readHostTail(sessionId, late).catch(() => undefined));
+    if (held) this.drawEarlyTail(sessionId, generation, held);
+  }
+
+  /// ``drawTailWhileConnecting``'s draw of `held`, while the open it was read for still draws nothing.
+  private drawEarlyTail(sessionId: string, generation: number, held: KeptTail): void {
     if (
-      !held ||
+      connectFailedAfterEarlyTail === sessionId ||
       this.closed ||
       this.earlyTailWindow !== generation ||
       generation !== this.selectionGeneration ||

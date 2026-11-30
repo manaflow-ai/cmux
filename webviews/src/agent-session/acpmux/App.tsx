@@ -9822,8 +9822,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [newChatPrewarm, cloudReservation],
   );
-  // Wake on intent (cloudWakeHint.ts): focusing or showing this Cloud chat's page hints its machine
-  // before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, default on).
+  // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
+  // machine before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, on; `cloud.openWithoutWake`, on, skips it).
   const [cloudWakeHint] = useState(
     () => new CloudWakeHint({ call: (method, params) => callNative<unknown>(method, params) }),
   );
