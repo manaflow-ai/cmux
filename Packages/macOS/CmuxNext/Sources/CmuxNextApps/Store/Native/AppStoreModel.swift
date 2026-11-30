@@ -177,7 +177,7 @@ final class AppStoreModel {
             var changelog: [AppStoreMarkdownBlock] = []
             do throws(AppsClientError) {
                 let reply = try await ops.read(AppStoreWire.catalogGet, args: ["source": .string(AppStoreCommunityWire.source), "ref": .string(ref)])
-                result = AppStoreCommunityDetail(json: reply).map { .loaded($0) } ?? .failed(AppStoreStrings.notFound)
+                result = AppStoreRules.read("app_store_community_detail", reply, as: AppStoreCommunityDetail.self).map { .loaded($0) } ?? .failed(AppStoreStrings.notFound)
                 if let detail = result.value {
                     (readme, changelog) = await Task.detached(priority: .userInitiated) {
                         (AppStoreMarkdownBlock.parse(detail.readme), AppStoreMarkdownBlock.parse(detail.changelog ?? ""))
@@ -390,7 +390,7 @@ final class AppStoreModel {
         Task { [weak self, ops] in
             let reply: AppJSON?
             do throws(AppsClientError) { reply = try await ops.read(AppStoreWire.catalogGet, args: ["app": .string(app)]) } catch { reply = nil }
-            guard let self, let news = reply.flatMap(AppStoreDetail.init(json:))?.whatsNew else { return }
+            guard let self, let news = reply.flatMap({ AppStoreRules.read("app_store_detail", $0, as: AppStoreDetail.self) })?.whatsNew else { return }
             updateNotes[app] = news
             changed()
         }
@@ -419,7 +419,7 @@ final class AppStoreModel {
             var missing = false
             do throws(AppsClientError) {
                 let reply = try await ops.read(AppStoreWire.catalogGet, args: ["app": .string(app)])
-                result = AppStoreDetail(json: reply).map { .loaded($0) } ?? .failed(AppStoreStrings.notFound)
+                result = AppStoreRules.read("app_store_detail", reply, as: AppStoreDetail.self).map { .loaded($0) } ?? .failed(AppStoreStrings.notFound)
             } catch {
                 if case .refused(let refusal) = error, let code = refusal.code, code.hasSuffix("unknown") || code.hasSuffix("not_found") {
                     missing = true
