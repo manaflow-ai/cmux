@@ -36,7 +36,7 @@ pub enum MixedNode {
 }
 
 /// A personal group in the daemon's group order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MixedGroup {
     pub id: String,
@@ -45,9 +45,10 @@ pub struct MixedGroup {
 }
 
 /// How a group's `top_index` changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TopChange {
+    #[default]
     Unchanged,
     Set,
     Clear,
@@ -57,7 +58,7 @@ pub enum TopChange {
 /// (`top` says whether it changes; `top_index` the new value when set), and an
 /// insertion index for `workspace_group.move` into the group order (counted
 /// with the group itself; none: no move).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupPlacement {
     pub top: TopChange,
@@ -68,10 +69,6 @@ pub struct GroupPlacement {
 }
 
 impl GroupPlacement {
-    fn none() -> Self {
-        GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: None }
-    }
-
     fn top(top: Option<i64>, move_to: Option<i64>) -> Self {
         match top {
             Some(value) => GroupPlacement { top: TopChange::Set, top_index: Some(value), move_to },
@@ -115,7 +112,7 @@ pub fn group_placement(
     mixed: bool,
 ) -> GroupPlacement {
     let Some(old) = groups.iter().position(|candidate| candidate.id == group) else {
-        return GroupPlacement::none();
+        return GroupPlacement::default();
     };
     let old = old as i64;
     let position =
@@ -129,7 +126,7 @@ pub fn group_placement(
     if let Some(MixedNode::Group { id: next }) = follower {
         if let Some(target) = position(next) {
             if !mixed {
-                return GroupPlacement { move_to: move_to(target), ..GroupPlacement::none() };
+                return GroupPlacement { move_to: move_to(target), ..Default::default() };
             }
             return GroupPlacement::top(place(&groups[target as usize]), move_to(target));
         }
@@ -138,11 +135,11 @@ pub fn group_placement(
         return match previous {
             Some(MixedNode::Group { id: before }) => match position(before) {
                 Some(target) => {
-                    GroupPlacement { move_to: move_to(target + 1), ..GroupPlacement::none() }
+                    GroupPlacement { move_to: move_to(target + 1), ..Default::default() }
                 }
-                None => GroupPlacement::none(),
+                None => GroupPlacement::default(),
             },
-            _ => GroupPlacement::none(),
+            _ => GroupPlacement::default(),
         };
     }
     let top = match follower {
@@ -252,7 +249,7 @@ pub fn respond_mixed_order(request: &MixedOrderRequest) -> serde_json::Value {
 }
 
 /// A personal group: its id and whether it is pinned (saved).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LifeGroup {
     pub id: String,
     #[serde(default)]
@@ -262,7 +259,7 @@ pub struct LifeGroup {
 /// One personal row: its session-qualified workspace (`member`), its group,
 /// and whether it is live (its session's tree holds the workspace, or this app
 /// cannot tell, so no group goes on a guess).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct LifeRow {
     pub member: String,
     #[serde(default)]

@@ -4,7 +4,19 @@
 use super::*;
 
 fn g(id: &str, top: Option<i64>) -> MixedGroup {
-    MixedGroup { id: id.into(), top_index: top }
+    let mut group = MixedGroup::default();
+    (group.id, group.top_index) = (id.into(), top);
+    group
+}
+fn gp(top: TopChange, top_index: Option<i64>, move_to: Option<i64>) -> GroupPlacement {
+    let mut placed = GroupPlacement::default();
+    (placed.top, placed.top_index, placed.move_to) = (top, top_index, move_to);
+    placed
+}
+fn md(index: Option<i64>, regroup: Vec<String>) -> MixedDrop {
+    let mut drop = MixedDrop::default();
+    (drop.index, drop.regroup) = (index, regroup);
+    drop
 }
 fn ws(row: i64) -> MixedNode {
     MixedNode::Workspace { row: Some(row) }
@@ -23,7 +35,7 @@ fn rows(items: &[&str]) -> Vec<String> {
 fn an_unknown_group_sends_nothing() {
     assert_eq!(
         group_placement("x", None, None, &[g("a", None)], 3, None, true),
-        GroupPlacement::none()
+        GroupPlacement::default()
     );
 }
 
@@ -32,46 +44,37 @@ fn before_a_group_it_takes_its_place_and_moves_before_it() {
     let groups = [g("a", Some(1)), g("b", Some(2)), g("c", None)];
     // c before a: takes a's place 1, moves to insertion 0.
     let placed = group_placement("c", None, Some(&grp("a")), &groups, 5, None, true);
-    assert_eq!(
-        placed,
-        GroupPlacement { top: TopChange::Set, top_index: Some(1), move_to: Some(0) }
-    );
+    assert_eq!(placed, gp(TopChange::Set, Some(1), Some(0)));
     // a before b: insertion 1 lands where a already is: no move.
     let placed = group_placement("a", None, Some(&grp("b")), &groups, 5, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(2), move_to: None });
+    assert_eq!(placed, gp(TopChange::Set, Some(2), None));
 }
 
 #[test]
 fn before_a_group_past_the_rows_it_clears_its_place() {
     let groups = [g("a", Some(9)), g("b", None)];
     let placed = group_placement("b", None, Some(&grp("a")), &groups, 3, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Clear, top_index: None, move_to: Some(0) });
+    assert_eq!(placed, gp(TopChange::Clear, None, Some(0)));
 }
 
 #[test]
 fn without_the_mixed_order_only_the_group_order_moves() {
     let groups = [g("a", Some(1)), g("b", None), g("c", None)];
     let before = group_placement("c", None, Some(&grp("a")), &groups, 5, None, false);
-    assert_eq!(
-        before,
-        GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(0) }
-    );
+    assert_eq!(before, gp(TopChange::Unchanged, None, Some(0)));
     let after = group_placement("a", Some(&grp("c")), None, &groups, 5, None, false);
-    assert_eq!(
-        after,
-        GroupPlacement { top: TopChange::Unchanged, top_index: None, move_to: Some(3) }
-    );
+    assert_eq!(after, gp(TopChange::Unchanged, None, Some(3)));
     let loose = group_placement("a", Some(&ws(2)), Some(&ws(3)), &groups, 5, None, false);
-    assert_eq!(loose, GroupPlacement::none());
+    assert_eq!(loose, GroupPlacement::default());
 }
 
 #[test]
 fn before_a_loose_row_it_takes_the_row_never_at_or_before_home() {
     let groups = [g("a", None)];
     let placed = group_placement("a", None, Some(&ws(3)), &groups, 5, Some(0), true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(3), move_to: None });
+    assert_eq!(placed, gp(TopChange::Set, Some(3), None));
     let placed = group_placement("a", None, Some(&ws(0)), &groups, 5, Some(0), true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Set, top_index: Some(1), move_to: None });
+    assert_eq!(placed, gp(TopChange::Set, Some(1), None));
 }
 
 #[test]
@@ -86,7 +89,7 @@ fn a_row_without_an_index_or_the_end_clears_the_place() {
         None,
         true,
     );
-    assert_eq!(placed, GroupPlacement { top: TopChange::Clear, top_index: None, move_to: None });
+    assert_eq!(placed, gp(TopChange::Clear, None, None));
 }
 
 #[test]
@@ -94,16 +97,13 @@ fn it_follows_the_other_groups_at_the_same_place() {
     // a moves to row 2 where b and c already are: after c (insertion 3).
     let groups = [g("a", None), g("b", Some(2)), g("c", Some(2))];
     let placed = group_placement("a", None, Some(&ws(2)), &groups, 5, None, true);
-    assert_eq!(
-        placed,
-        GroupPlacement { top: TopChange::Set, top_index: Some(2), move_to: Some(3) }
-    );
+    assert_eq!(placed, gp(TopChange::Set, Some(2), Some(3)));
     // c already follows a, b at the end: no move when the last one is before it.
     let groups = [g("a", None), g("b", None), g("c", Some(1))];
     let placed = group_placement("a", None, None, &groups, 5, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Clear, top_index: None, move_to: Some(2) });
+    assert_eq!(placed, gp(TopChange::Clear, None, Some(2)));
     let placed = group_placement("b", None, None, &groups, 5, None, true);
-    assert_eq!(placed, GroupPlacement { top: TopChange::Clear, top_index: None, move_to: None });
+    assert_eq!(placed, gp(TopChange::Clear, None, None));
 }
 
 #[test]
@@ -122,20 +122,24 @@ fn a_drop_before_a_group_takes_its_row_and_after_groups_regroups_them() {
     let all = rows(&["s/a", "s/b", "s/c"]);
     let nodes = [ws(0), grp("x"), grp("y"), ws(1)];
     let before = mixed_drop(&nodes, 1, &groups, &all, &set(&["s/a"]));
-    assert_eq!(before, MixedDrop { index: Some(1), regroup: vec![] });
+    assert_eq!(before, md(Some(1), vec![]));
     let after = mixed_drop(&nodes, 3, &groups, &all, &set(&[]));
-    assert_eq!(after, MixedDrop { index: None, regroup: vec!["x".into(), "y".into()] });
+    assert_eq!(after, md(None, vec!["x".into(), "y".into()]));
     let between = mixed_drop(&nodes, 2, &groups, &all, &set(&[]));
-    assert_eq!(between, MixedDrop { index: Some(3), regroup: vec!["x".into()] });
+    assert_eq!(between, md(Some(3), vec!["x".into()]));
     let clamped = mixed_drop(&nodes, 99, &groups, &all, &set(&[]));
     assert_eq!(clamped, MixedDrop::default());
 }
 
 fn lg(id: &str, pinned: bool) -> LifeGroup {
-    LifeGroup { id: id.into(), pinned }
+    let mut group = LifeGroup::default();
+    (group.id, group.pinned) = (id.into(), pinned);
+    group
 }
 fn lr(member: &str, group: Option<&str>, live: bool) -> LifeRow {
-    LifeRow { member: member.into(), group: group.map(Into::into), live }
+    let mut row = LifeRow::default();
+    (row.member, row.group, row.live) = (member.into(), group.map(Into::into), live);
+    row
 }
 
 #[test]
