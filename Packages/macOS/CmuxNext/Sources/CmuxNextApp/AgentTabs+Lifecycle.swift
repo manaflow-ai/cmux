@@ -90,15 +90,15 @@ extension AgentTabStore {
             self?.tabCreated(provisional, as: AgentTabCreated(key: tab.id, surface: tab.surface), machine: machine)
         }
         let transaction = ClientTransactionID.generate()
-        store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
-                     transaction: transaction)
+        BenchSpans.measure("newTab.intend") { store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) }
+                                                           ?? .createTab(pane: pane, provisional: snapshot), transaction: transaction) }
         if let session { sessions[scoped] = session }
-        newTabPages[scoped] = newTab
+        BenchSpans.measure("newTab.pages") { newTabPages[scoped] = newTab }
         if session == nil { seeds[scoped] = seed }
         if linked { linkedSessions.insert(scoped) }
         if let adopt { adoptions["\(adopt.harness):\(adopt.agentSessionId)"] = scoped.relaunchKeyCandidates[0] } // the tab and its machine
-        track(key, in: store, machine: daemon.machineID); openedInPane[scoped] = pane // its workspace's folders before a pane lists it
-        if let spare, let newTab { adoptSpare(spare, key: scoped, page: newTab.page) }
+        BenchSpans.measure("newTab.track") { track(key, in: store, machine: daemon.machineID) }; openedInPane[scoped] = pane // its workspace's folders before a pane lists it
+        if let spare, let newTab { BenchSpans.measure("newTab.adoptSpare") { adoptSpare(spare, key: scoped, page: newTab.page) } }
         let pending = AgentTabPending(key: key, surface: snapshot.surface)
         if remote { remoteCreations[scoped] = pending }
         pending.result = Task { [weak self, pending] () throws -> AgentTabCreated in
@@ -154,8 +154,8 @@ extension AgentTabStore {
         let daemon = pane.daemon
         let pending: AgentTabPending
         do {
-            pending = try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
-                               spare: spare, linked: linked, host: host, split: split, around: around)
+            pending = try BenchSpans.measure("newTab.store") { try open(in: pane.pane.handle, of: daemon, session: session, seed: seed, newTab: newTab,
+                                                                         spare: spare, linked: linked, host: host, split: split, around: around) }
         } catch {
             pane.services.registry.refuse((error as? AgentTabRefusal)?.message ?? RefusalStrings.agentTabCreateFailed)
             return false
@@ -165,7 +165,7 @@ extension AgentTabStore {
         let content = split == nil || !focuses ? nil : pane.workspace, intent = content?.beginFocusIntent()
         content?.focus.expect(.tab(pending.key), generation: intent)
         // The selection follows the provisional tab to the created one (`moveSelection`).
-        if select { pane.selectWhenReported(surface: pending.surface) }
+        if select { BenchSpans.measure("newTab.select") { pane.selectWhenReported(surface: pending.surface) } }
         if hidden {
             pane.pendingDock.opened(pending.key)
             pane.apply(pane.snapshot())
