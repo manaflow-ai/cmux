@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "build": "4644924286601",
+  "notes": "notes/4644924286601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69770,
+      "title": "ci: Team-signed tree's sign jobs sign on hosted macos-26, not an unclaimed owned mini",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69740,
+      "title": "next web: tighten comments in 10 files (part 13)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69818,
+      "title": "ci steps: the moved cmux-vm-clients and cmux-cloud-cli steps take the paths #68206 added to their workflows",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69566,
+      "title": "docs: lifecycle flow page for app update and relaunch (p6)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69758,
+      "title": "ci: the landing dispatch reads the Swift test-target compile, and no verdict blocks it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69840,
+      "title": "ci: media tour builds with the Xcode that has gui runners, not the pin alone",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69844,
+      "title": "cloud-chat-proof: give the cmux-tui client install step 60 min for a cold build",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65783,
+      "title": "iOS: the phone lists, answers and sends back diff comment threads",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65783/hv-e63dc359e4d1-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
