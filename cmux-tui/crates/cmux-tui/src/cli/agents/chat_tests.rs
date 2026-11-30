@@ -384,6 +384,15 @@ fn a_send_still_in_the_queue_says_what_it_waits_for() {
     assert_eq!(waiting_in_chat(&busy, true).unwrap()["waits_for"], "turn_end");
     let idle = json!({"queued": 1});
     assert_eq!(waiting_in_chat(&idle, true).unwrap()["waits_for"], "queue");
+
+    // https://github.com/manaflow-ai/cmux/issues/67900: an idle chat the rate limit parked said
+    // its messages waited "behind earlier prompts", with none running.
+    let parked = json!({"queued": 3, "rateLimitParked": 1_795_961_068_380u64, "turn": null});
+    let waiting = waiting_in_chat(&parked, true).unwrap();
+    assert_eq!(waiting["waits_for"], "rate_limit");
+    assert!(waiting["reason"].as_str().unwrap().contains("parked"), "{waiting:?}");
+    let held = json!({"queued": 1, "rateLimitedUntil": 1_795_961_640_344u64, "turn": null});
+    assert_eq!(waiting_in_chat(&held, true).unwrap()["waits_for"], "rate_limit");
 }
 
 /// A chat brought back from a Cloud machine runs with no workspace in its env (the move clears

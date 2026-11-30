@@ -439,8 +439,8 @@ fn format_mark(c: char) -> bool {
 
 /// Where a prompt acpmux accepted for a chat waits, when its queue still holds it
 /// (`_acpmux/queue_get` found it), from the chat's `_acpmux/info`: `{state: "queued",
-/// waits_for, reason, queued}`, with the agent still starting, a turn running, or a failed turn's
-/// hold that waits for a resume. None when it is not in the queue: it went in.
+/// waits_for, reason, queued}`, with the agent still starting, a turn running, a failed turn's
+/// hold that waits for a resume, or the account's rate limit holding the chat. None when it is not in the queue: it went in.
 pub(super) fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String, Value>> {
     if !in_queue {
         return None;
@@ -457,6 +457,18 @@ pub(super) fn waiting_in_chat(info: &Value, in_queue: bool) -> Option<Map<String
             "agent_start",
             "the chat's agent is still starting: the message waits in its queue and goes in \
              once the agent is ready",
+        )
+    } else if info.get("rateLimitParked").is_some_and(|at| !at.is_null()) {
+        (
+            "rate_limit",
+            "the chat is parked on its account's rate limit: the message waits in its queue and \
+             goes in when the park lifts itself or the chat is retried (`acpmux retry`)",
+        )
+    } else if info.get("rateLimitedUntil").is_some_and(|at| !at.is_null()) {
+        (
+            "rate_limit",
+            "the chat is held on its account's rate limit: the message waits in its queue and \
+             goes in at the limit's reset",
         )
     } else if info.get("turn").is_some_and(|turn| !turn.is_null()) {
         (
