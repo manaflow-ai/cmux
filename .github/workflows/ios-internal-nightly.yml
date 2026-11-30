@@ -245,7 +245,7 @@ jobs:
             printf '%s\n' "$needed" | git --git-dir="$mirror" cat-file --batch-check='%(objectname) %(objecttype)' |
               awk '$2 == "blob" { print $1 }' |
               git --git-dir="$mirror" pack-objects --stdout -q --window=0 |
-              git index-pack -q --stdin
+              git index-pack --stdin > /dev/null
             missing=$(printf '%s\n' "$needed" | GIT_NO_LAZY_FETCH=1 git cat-file --batch-check | grep -c ' missing$' || true)
             [ "$missing" = 0 ] || { echo "$missing checked-out blobs are not in the job's own objects"; exit 1; }
             echo "Took $(git --git-dir="$mirror" cat-file --batch-check <<< "$needed" | grep -vc ' missing$' || true) of $(wc -l <<< "$needed" | tr -d ' ') blobs from the mirror"
