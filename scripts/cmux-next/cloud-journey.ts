@@ -4691,6 +4691,17 @@ export function journeyReadFileCommand(cwd: string, nonce: string): string {
 }
 
 /**
+ * journeyReadFileCommand in the chat's own folder, read in the same guest shell: `acp session info` names the cwd
+ * (a bare path or `cwd<TAB>path`), and the file is written there. `prelude` sets $c to the guest's cmux-tui (GUEST).
+ */
+export function journeyChatFileCommand(prelude: string, session: string, nonce: string): string {
+  return `${prelude}i=$("$c" acp session info ${shq(session)} --fields cwd 2>&1); ` +
+    `d=$(printf '%s\\n' "$i" | sed -n 's/^\\(cwd\t\\)\\{0,1\\}\\(\\/[^[:space:]]*\\)$/\\2/p' | head -n1); ` +
+    `if [ -z "$d" ]; then printf 'no cwd: %s\\n' "$i" | tail -c 200; exit 3; fi; ` +
+    `f="$d/.journey-"${shq(nonce)}".txt"; printf '%s-tool\\n' ${shq(nonce)} > "$f" && echo "@@file $f"`;
+}
+
+/**
  * The journey's own test-login installer, next to this script. The app copies no login to a Cloud machine (its agents
  * reach models through the Cloud service's model route), so these programs are the journey's, not the app's.
  */
@@ -8601,12 +8612,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             J.skip("stub file in the chat's folder", "Codex has no file-read tool; its stub turn is text only (journeyTextTurnScript)");
           } else if (modelStub || gatewayStub) {
             sendText = await J.step("stub file in the chat's folder", async () => {
-              const info = await exec(`${GUEST}"$c" acp session info ${shq(session)} --fields cwd 2>&1`, 45_000);
-              const cwd = /^(?:cwd\t)?(\/\S*)$/m.exec(info.stdout)?.[1] ?? "";
-              if (!cwd) throw new Error(`no cwd for ${session}: ${info.stdout.trim().slice(-200)}`);
-              const w = await exec(journeyReadFileCommand(cwd, nonce), 45_000);
+              // One exec, not two: the cwd read and the write ran as two guest round trips inside the first-text
+              // clock (2626 ms, run 46347240102); journeyChatFileCommand does both in one guest shell.
+              const w = await exec(journeyChatFileCommand(GUEST, session, nonce), 45_000);
               const file = /@@file (\S+)/.exec(w.stdout)?.[1];
-              if (!file) throw new Error(`exit ${w.code} ${w.stdout.slice(-200)} ${w.stderr.slice(-200)}`);
+              if (!file) throw new Error(`no file in ${session}'s folder: exit ${w.code} ${w.stdout.trim().slice(-200)} ${w.stderr.slice(-200)}`);
               return { value: journeyReadPrompt(prompt, file), detail: `${file} (a Read asks nobody under policy ask)` };
             });
           }
