@@ -290,6 +290,17 @@ describe("cmux-dns-scope", () => {
     expect(resolverBakeCommand()).toContain("systemctl enable --now cmux-dns-scope.path");
   });
 
+  test("a resume's burst of path triggers never trips the start limit (app-chat probes 2026-11-26..30)", () => {
+    const service = dnsScopeUnits()["/etc/systemd/system/cmux-dns-scope.service"];
+    // A unit setting: it must sit in [Unit], before [Service], or systemd ignores it.
+    const limit = service.indexOf("\nStartLimitIntervalSec=0\n");
+    expect(limit).toBeGreaterThan(service.indexOf("[Unit]"));
+    expect(limit).toBeLessThan(service.indexOf("[Service]"));
+    expect(service).not.toContain("StartLimitBurst");
+    // The path unit keeps systemd's own trigger limit; nothing lowers it.
+    expect(dnsScopeUnits()["/etc/systemd/system/cmux-dns-scope.path"]).not.toMatch(/TriggerLimit/);
+  });
+
   test("the image roll's edge-rule clone (runs 45779971043, 45774103440): public resolvers behind the edge one", async () => {
     const g = scopeGuest();
     const r = await scope(g);
