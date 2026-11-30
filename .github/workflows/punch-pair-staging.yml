@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build -p acpmux --bin acpmux --locked
+          cargo build -p acpmux --bin acpmux --features hub-carrier --locked
           binary="${CARGO_TARGET_DIR:-$PWD/target}/debug/acpmux"
           case "$binary" in /*) ;; *) binary="$PWD/$binary" ;; esac
           test -x "$binary"
