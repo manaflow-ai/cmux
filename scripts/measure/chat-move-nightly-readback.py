@@ -162,6 +162,11 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 first = attempts[0]
                 print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
                 return sid
+        if "no harnesses configured" in text and "--harness" not in words:
+            # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
+            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
+            words += ["--harness", "chief"]
+            print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
         first_text = first_text or text
         last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
