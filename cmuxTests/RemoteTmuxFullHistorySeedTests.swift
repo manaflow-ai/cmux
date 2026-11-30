@@ -33,12 +33,16 @@ import Testing
         // One tmux command queue: pane output stays paused across every capture.
         #expect(queue.components(separatedBy: "\n").filter { !$0.isEmpty }.count == 1)
         let pause = try #require(queue.range(of: "refresh-client -A \"%7:pause\""))
-        let oldest = try #require(queue.range(of: "capture-pane -p -e -S - -E -346 -t %7"))
-        let newest = try #require(queue.range(of: "capture-pane -p -e -S -345 -E -1 -t %7"))
+        // 655 rows fit a chunk at 200 columns. The oldest chunk plans 19 rows and starts a
+        // whole chunk above its end, for rows that scroll into history before tmux runs it.
+        let oldest = try #require(queue.range(of: "capture-pane -p -e -S -1636 -E -982 -t %7"))
+        let middle = try #require(queue.range(of: "capture-pane -p -e -S -981 -E -327 -t %7"))
+        let newest = try #require(queue.range(of: "capture-pane -p -e -S -326 -E -1 -t %7"))
         let screen = try #require(queue.range(of: "capture-pane -p -e -t %7"))
         let resume = try #require(queue.range(of: "refresh-client -A \"%7:continue\""))
         #expect(pause.lowerBound < oldest.lowerBound)
-        #expect(oldest.lowerBound < newest.lowerBound)
+        #expect(oldest.lowerBound < middle.lowerBound)
+        #expect(middle.lowerBound < newest.lowerBound)
         #expect(newest.lowerBound < screen.lowerBound)
         #expect(screen.lowerBound < resume.lowerBound)
 
@@ -65,8 +69,8 @@ import Testing
 
         let outcome = await reseed.value
         // The outcome counts the rows painted, here the two the stub sent per chunk.
-        #expect(outcome == .loaded(historyRows: 4, truncated: false))
-        #expect(historyChunk == 2)
+        #expect(outcome == .loaded(historyRows: 6, truncated: false))
+        #expect(historyChunk == 3)
         let seed = try #require(seeds.last)
         #expect(seed.kind == .fullHistory)
         let painted = String(decoding: seed.snapshot, as: UTF8.self)
@@ -76,7 +80,7 @@ import Testing
         let rows = try #require(painted.components(separatedBy: "\u{1b}[H\u{1b}[2J").last)
         #expect(rows == [
             "history-1-a", "history-1-b", "history-2-a", "history-2-b",
-            "screen-top", "screen-prompt",
+            "history-3-a", "history-3-b", "screen-top", "screen-prompt",
         ].joined(separator: "\r\n"))
     }
 
@@ -100,11 +104,26 @@ import Testing
 
         let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
         let sent = try await answerQueriesUntilTheSeedQueue(fixture, shape: "120 80 0", sampleRow: "sample")
-        #expect(sent.queue.contains("capture-pane -p -e -S - -E -1 -t %7"))
+        #expect(sent.queue.contains("capture-pane -p -e -S -1638 -E -1 -t %7"))
 
         fixture.connection.beginReconnecting()
 
         #expect(await reseed.value == .failed)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func historyThatOutgrewTheOldestChunkMarksTheLoadTruncated() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+
+        let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
+        let sent = try await answerQueriesUntilTheSeedQueue(fixture, shape: "120 80 0", sampleRow: "sample")
+        // 1,638 rows fit a chunk at 80 columns; the plan holds 120 of them.
+        #expect(sent.queue.contains("capture-pane -p -e -S -1638 -E -1 -t %7"))
+        // More than 1,500 rows scrolled into history before tmux ran the queue, so the
+        // chunk came back full and older rows may sit above it.
+        replyToSeedQueue(fixture, history: [(1...1_638).map { "row-\($0)" }])
+
+        #expect(await reseed.value == .loaded(historyRows: 1_638, truncated: true))
     }
 
     @Test(.timeLimit(.minutes(1))) func historyOverTheByteBudgetKeepsTheNewestRows() async throws {
