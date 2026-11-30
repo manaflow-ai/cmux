@@ -29,32 +29,41 @@ class WeighLRU:
         return key in self._data
 
     def get(self, key, default=None):
+        """The value, refreshing recency; DEFAULT if absent."""
         if key not in self._data:
             return default
         self._data.move_to_end(key)
         return self._data[key][0]
 
     def peek(self, key, default=None):
+        """The value without touching recency; DEFAULT if absent."""
         if key not in self._data:
             return default
         return self.get(key)
 
     def pin(self, key):
+        """Pin KEY (KeyError if absent). Pins nest: pinned twice, it stays pinned until unpinned twice. No recency
+        change."""
         if key not in self._data:
             raise KeyError(key)
         self._pinned.add(key)
 
     def unpin(self, key):
+        """Drop one pin; no-op for an unpinned key. No recency change."""
         self._pinned.discard(key)
 
     def resize(self, capacity):
-        """Set a new capacity, evicting least recently used entries to fit."""
+        """Set a new capacity, evicting least recently used unpinned entries to fit; raise ValueError and change
+        nothing if the pinned entries alone exceed it."""
         self.capacity = capacity
         while self.used > capacity and self._data:
             k, (v, s) = self._data.popitem(last=False)
             self.used -= s
 
     def put(self, key, value, size):
+        """Store KEY (SIZE bytes) as the most recent entry and return True; a held KEY is replaced and its old size
+        stops counting, its pins stay. Evicts least recently used unpinned entries other than KEY to make room.
+        If it cannot fit even then: return False and change nothing (no eviction; an older KEY stays as it was)."""
         if size < 0:
             raise ValueError("size must be >= 0")
         old = self._data.pop(key, None)
@@ -76,6 +85,7 @@ class WeighLRU:
         return True
 
     def delete(self, key):
+        """Drop KEY and all its pins; return whether it was held. Never calls on_evict."""
         entry = self._data.pop(key, None)
         if entry is None:
             return False
