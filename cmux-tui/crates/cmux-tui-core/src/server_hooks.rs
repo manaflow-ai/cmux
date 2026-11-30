@@ -2,8 +2,9 @@
 //! fn pointers (RFD 0174 slice 5, step 4). Code outside `server` names [`server_hooks`], never
 //! `crate::server`; `server` fills the table (`server::hooks`).
 //!
-//! Step 5 moves `server` into its own crate; that crate then sets [`HOOKS`] at start, and
-//! [`server_hooks`]'s default below, the one place outside `server` that names it, goes.
+//! The daemon binary sets the table at start through [`install`] (step 5b). Step 5c moves
+//! `server` into its own crate; then [`default_hooks`], the one place outside `server` that
+//! names it, goes.
 //!
 //! None of these is on a per-key or per-frame path: building the connection table once per mux,
 //! chat-share bookkeeping when an agent chat starts or ends, a computer-use ask, the chat
@@ -20,7 +21,7 @@ use std::collections::HashMap;
 #[cfg(unix)]
 use std::collections::HashSet;
 use std::path::Path;
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 #[cfg(unix)]
@@ -31,6 +32,7 @@ use serde_json::Value;
 #[cfg(unix)]
 use crate::chat_mark_error::ChatMarkError;
 use crate::clients_port::ClientsPort;
+use crate::clipboard_read_signal::HostSignal;
 use crate::computer_use_host::PendingAsk;
 use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
@@ -96,11 +98,43 @@ pub(crate) struct ServerHooks {
     pub(crate) feed_github_push_live: fn(&Arc<Mux>) -> bool,
     /// Stops the feed client's threads (`Mux::shutdown_feed_client`).
     pub(crate) shutdown_feed_client: fn(&Mux),
+    /// Hands a terminal host's clipboard read, or its cancel, to the daemon's broker, which
+    /// decides who may answer (`server::clipboard_read::ClipboardReads::handle`). Once per read.
+    pub(crate) clipboard_read: fn(&Mux, HostSignal),
+
+    // Tests outside `server` (step 5b): the daemon facts they compare against.
+    /// The capabilities every daemon advertises (`server::static_capabilities`).
+    #[cfg(test)]
+    pub(crate) static_capabilities: fn() -> Vec<&'static str>,
+    /// Each endpoint harness and its capability
+    /// (`server::agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES`).
+    #[cfg(all(test, unix))]
+    pub(crate) endpoint_harness_capabilities: &'static [(&'static str, &'static str)],
+    /// Binds `session`'s socket at `path` and serves `mux` on it, restoring; the returned guard
+    /// stops it when dropped (`server::bind_session_socket`, `serve_restoring`, `attach`).
+    #[cfg(test)]
+    pub(crate) serve_session_socket_for_test:
+        fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>,
 }
 
 static HOOKS: OnceLock<ServerHooks> = OnceLock::new();
 
-/// The connection layer's table.
+/// Sets the connection layer's table. The daemon binary calls it first thing
+/// (`cmux_tui_core::server::hooks::install_hooks`, from `cmux-tui`'s `main`), before it builds a mux;
+/// the first table set stays, so a second call changes nothing and returns false.
+pub(crate) fn install(hooks: ServerHooks) -> bool {
+    HOOKS.set(hooks).is_ok()
+}
+
+/// The connection layer's table: the installed one, else [`default_hooks`].
 pub(crate) fn server_hooks() -> &'static ServerHooks {
-    HOOKS.get_or_init(crate::server::hooks)
+    HOOKS.get_or_init(default_hooks)
+}
+
+/// The table for a mux built with nothing installed: this crate's tests and the integration
+/// tests under `tests/`, which build muxes without the daemon's `main`. The one place outside
+/// `server` that names it; step 5c, `server` in its own crate, replaces it with that crate's
+/// install in those tests.
+fn default_hooks() -> ServerHooks {
+    crate::server::hooks()
 }
