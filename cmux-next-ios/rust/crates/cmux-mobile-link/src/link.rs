@@ -2383,6 +2383,15 @@ impl Link {
         self.round_trip(false).await.map(Option::unwrap_or_default)
     }
 
+    /// Round-trip one ping unless the link is parked, as the keepalive does:
+    /// `Ok(None)` when parked, before the send or before a resend. For a
+    /// measurement nobody waits on (the RTT shown at connect): it may run
+    /// after the app parked the link, and its ping would end the Mac's park
+    /// while the phone sleeps.
+    pub async fn ping_unless_parked(&self) -> Result<Option<Duration>, LinkError> {
+        self.round_trip(true).await
+    }
+
     /// Round-trip one ping; a `keepalive` ping is not sent while parked
     /// (`Ok(None)`).
     async fn round_trip(&self, keepalive: bool) -> Result<Option<Duration>, LinkError> {
@@ -5322,6 +5331,37 @@ mod tests {
             assert!(got.len() <= 4, "unexpected frames from the Mac: {got:?}");
         }
         assert!(!mac.is_closed());
+    }
+
+    /// The connect-time RTT measurement can run after the app parked the
+    /// link (a late task): it sends nothing then, so no ping reaches the Mac
+    /// behind the park's open to end its park. Unparked, it is a round trip.
+    #[tokio::test(start_paused = true)]
+    async fn a_measurement_after_a_park_sends_the_mac_nothing() {
+        let (a, b) = tokio::io::duplex(1024 * 1024);
+        let phone = Link::new(a, Role::Phone, LinkConfig { keepalive: None, ..LinkConfig::default() }, None);
+        let (read, write) = tokio::io::split(b);
+        let mut from_phone = FramedRead::new(read, FrameCodec);
+        let mut to_phone = FramedWrite::new(write, FrameCodec);
+
+        phone.inner.set_parked(Duration::from_secs(600), false);
+        assert!(matches!(phone.ping_unless_parked().await, Ok(None)));
+        let quiet = tokio::time::timeout(Duration::from_secs(2), from_phone.next()).await;
+        assert!(quiet.is_err(), "a parked phone's measurement reached the Mac: {quiet:?}");
+
+        phone.inner.unpark();
+        let measured = tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.ping_unless_parked().await }
+        });
+        let ping = tokio::time::timeout(Duration::from_secs(5), from_phone.next())
+            .await
+            .expect("an unparked measurement pings")
+            .expect("frame")
+            .unwrap();
+        assert_eq!(ping.kind, FrameType::Ping);
+        to_phone.send(Frame::new(0, FrameType::Pong, ping.payload)).await.unwrap();
+        assert!(matches!(measured.await.unwrap(), Ok(Some(_))), "an unparked measurement is a round trip");
     }
 
     /// The input lane's hello ping, sent before the park and arriving after
