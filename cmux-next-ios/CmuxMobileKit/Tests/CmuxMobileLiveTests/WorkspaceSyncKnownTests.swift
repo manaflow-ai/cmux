@@ -177,6 +177,9 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     private var bytes = 0
     private var lastWholeBytes = 0
     private var sentKnown: [[String: Any]] = []
+    private var holdsList = false
+    private var heldList: Data?
+    private var onListHeld: (@Sendable () -> Void)?
 
     var treeRevision: String { lock.withLock { "boot.\(revision)" } }
     var wholeReplies: Int { lock.withLock { whole } }
@@ -194,6 +197,32 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     }
 
     func bumpRevision() { lock.withLock { revision += 1 } }
+
+    /// Holds the next `list-workspaces` reply until `releaseList()`: a list in flight. `held` runs
+    /// once the request is in and its reply held.
+    func holdNextList(held: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            holdsList = true
+            onListHeld = held
+        }
+    }
+
+    /// Sends the held list reply, in order after what was sent before it.
+    func releaseList() {
+        lock.withLock {
+            guard !closed, let reply = heldList else { return }
+            heldList = nil
+            deliver(reply)
+        }
+    }
+
+    /// An event line (a title, a tree delta), in order with the replies.
+    func emit(_ line: String) {
+        lock.withLock {
+            guard !closed else { return }
+            deliver(Data((line + "\n").utf8))
+        }
+    }
 
     func send(_ data: Data) async throws {
         for line in data.split(separator: 0x0A) {
@@ -264,18 +293,31 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
 
     private func push(id: String, body: String, counted: Bool = false) {
         let data = Data(("{\"id\":\"\(id)\"," + String(body.dropFirst()) + "\n").utf8)
-        lock.withLock {
-            guard !closed else { return }
+        let held: (@Sendable () -> Void)? = lock.withLock {
+            guard !closed else { return nil }
             if counted {
                 bytes += data.count
                 if !body.contains(#""unchanged":true"#) { lastWholeBytes = data.count }
+                if holdsList {
+                    holdsList = false
+                    heldList = data
+                    defer { onListHeld = nil }
+                    return onListHeld
+                }
             }
-            if let waiter {
-                self.waiter = nil
-                waiter.resume(returning: data)
-            } else {
-                inbox.append(data)
-            }
+            deliver(data)
+            return nil
+        }
+        held?()
+    }
+
+    /// Hands `data` to the waiting read, else queues it. The lock is held.
+    private func deliver(_ data: Data) {
+        if let waiter {
+            self.waiter = nil
+            waiter.resume(returning: data)
+        } else {
+            inbox.append(data)
         }
     }
 }

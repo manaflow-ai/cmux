@@ -1080,7 +1080,7 @@ extension WorkspaceSyncReplayTests {
                 let start = try #require(await sync.catchUpStart())
                 let applied = await sync.applyCatchUp(Data(ReplayDaemonChannel.snapshot(title: "caught-up").utf8),
                                                       unchanged: replacement == "catch-up unchanged",
-                                                      coveredThrough: start.coveredThrough)
+                                                      coveredThrough: start.coveredThrough, line: start.line)
                 #expect(applied)
             }
             #expect(Self.storeTab(store)?.agentStatus == .working, "the \(replacement) left the store without the frame's agent change")
