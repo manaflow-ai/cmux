@@ -41,29 +41,44 @@ pub fn spawn_effort(m: &SessionMeta) -> Option<String> {
     current_effort(m).or_else(|| m.effort_request.clone())
 }
 
+/// The option ids that carry thinking effort, portable name first. Antigravity (`agy acp`)
+/// calls its option `thinking_level`.
+pub const EFFORT_OPTION_IDS: [&str; 6] =
+    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level", "thinking_level"];
+
+/// The ACP category a harness puts its thinking-effort option in, whatever its id.
+pub const THOUGHT_LEVEL_CATEGORY: &str = "thought_level";
+
+/// The id of the option that carries thinking effort in `options` (a `configOptions`
+/// list): one of [`EFFORT_OPTION_IDS`], else the first option in the `thought_level`
+/// category. Leo, 2026-11-30: "and then i cant pick any reasoning levels" (Antigravity's
+/// `thinking_level` matched neither before).
+pub fn effort_option_id(options: &[Value]) -> Option<String> {
+    let id_of = |o: &Value| o.get("id").and_then(Value::as_str).map(str::to_owned);
+    EFFORT_OPTION_IDS
+        .iter()
+        .find_map(|cand| options.iter().filter_map(id_of).find(|id| id == cand))
+        .or_else(|| {
+            options
+                .iter()
+                .find(|o| o.get("category").and_then(Value::as_str) == Some(THOUGHT_LEVEL_CATEGORY))
+                .and_then(id_of)
+        })
+}
+
 /// The option id a harness uses for thinking effort, given the name a
 /// client asked for. `effort` is the portable name; Codex calls it
-/// `reasoning_effort`.
+/// `reasoning_effort`, Antigravity `thinking_level`.
 pub fn resolve_config_id(m: &SessionMeta, id: &str) -> String {
-    let ids: Vec<String> = m
-        .config_options
-        .as_deref()
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|o| o.get("id").and_then(Value::as_str).map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    if ids.iter().any(|x| x == id) {
+    let options: &[Value] =
+        m.config_options.as_deref().and_then(Value::as_array).map_or(&[], Vec::as_slice);
+    if options.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
         return id.to_owned();
     }
-    if matches!(id, "effort" | "thinking" | "reasoning" | "reasoning_effort") {
-        for cand in ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"] {
-            if ids.iter().any(|x| x == cand) {
-                return cand.to_owned();
-            }
-        }
+    if matches!(id, "effort" | "thinking" | "reasoning" | "reasoning_effort")
+        && let Some(found) = effort_option_id(options)
+    {
+        return found;
     }
     id.to_owned()
 }

@@ -53,6 +53,25 @@ pub fn variant_efforts(
         .collect()
 }
 
+/// The reasoning levels the agent's own effort option lists for the model it runs now:
+/// `(model option value, levels)`. Antigravity offers a `thinking_level` option (category
+/// `thought_level`) for the selected family even when its variant ids carry no level suffix
+/// (`gemini-pro-agent` is 3.1 Pro on high), which [`variant_efforts`] cannot see.
+pub fn option_efforts(config_options: &[Value]) -> Option<(String, Vec<String>)> {
+    let model = config_options
+        .iter()
+        .find(|o| o.get("id").and_then(Value::as_str) == Some("model"))?
+        .get("currentValue")
+        .and_then(Value::as_str)?
+        .to_owned();
+    let effort_id = crate::hub::effort_option_id(config_options)?;
+    let option = config_options
+        .iter()
+        .find(|o| o.get("id").and_then(Value::as_str) == Some(effort_id.as_str()))?;
+    let levels: Vec<String> = choices(option).into_iter().map(|(value, _)| value).collect();
+    (!levels.is_empty()).then_some((model, levels))
+}
+
 /// Preserve exact ids. DSH also permits the friendly provider/model spelling
 /// or a bare model name, but only if that name identifies one advertised route.
 pub fn resolve(option: &Value, requested: &str) -> Result<String, String> {

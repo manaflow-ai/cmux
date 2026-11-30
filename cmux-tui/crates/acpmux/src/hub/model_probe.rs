@@ -109,7 +109,13 @@ impl Hub {
         // answer without them keeps the ones known.
         let lists_ids = models.and_then(|m| m.get("availableModels")).is_some_and(Value::is_array);
         let efforts_changed = lists_ids && {
-            let efforts = crate::model_catalog::variant_efforts(&list, models);
+            let mut efforts = crate::model_catalog::variant_efforts(&list, models);
+            if let Some((model, levels)) = config_options
+                .and_then(Value::as_array)
+                .and_then(|opts| crate::model_catalog::option_efforts(opts))
+            {
+                efforts.entry(model).or_insert(levels);
+            }
             let mut known = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner);
             let old = if efforts.is_empty() {
                 known.remove(agent)
