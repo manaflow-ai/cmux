@@ -1,7 +1,8 @@
 public import Foundation
 
 /// Refusals and menu titles of the workspace verbs (Resources/WorkspaceVerbs.xcstrings).
-public nonisolated enum WorkspaceVerbStrings {
+public nonisolated struct WorkspaceVerbStrings {
+    public nonisolated init() {}
     /// The local machine in a machine list.
     public static var thisMac: String { text("workspaceVerbs.thisMac", "This Mac") }
     public static var noDirectory: String { text("workspaceVerbs.refusal.noDirectory", "the workspace has no terminal with a known directory") }
