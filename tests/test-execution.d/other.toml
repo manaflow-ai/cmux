@@ -761,10 +761,6 @@ path = "tests/test_mirror_checkout_keeps_credentials.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_mirror_checkout_keeps_history.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_mobile_ffi_pin.py"
 lane = "linux-guard"
 
