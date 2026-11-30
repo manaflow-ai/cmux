@@ -22,6 +22,7 @@ import io
 import json
 import re
 import os
+import subprocess
 import itertools
 import sys
 import tempfile
@@ -704,6 +705,34 @@ class SharedWait(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_xcode_verification_dispatch_cannot_enter_another_nightly_mode(self) -> None:
+        jobs = DOC["jobs"]
+        preflight = jobs["runner-preflight"]
+        step = preflight["steps"][0]
+        context = {
+            "github.event_name": "workflow_dispatch",
+            "github.repository": "manaflow-ai/cmux",
+            "github.ref": "refs/heads/nightly-next",
+            "inputs.verify_xcode_27_2": True,
+        }
+        self.assertTrue(evaluate(parse_nightly_expression(preflight["if"]), context))
+        for alternate in ("promote-nightly-next", "probe-nightly-tag-permission", "published-build",
+                          "restore-historical-notes"):
+            self.assertFalse(evaluate(parse_nightly_expression(jobs[alternate]["if"]), context), alternate)
+
+        default = {"verify_xcode_27_2": True, "build_only": True, "probe_mode": "off",
+                   "cache_backend": "default", "notary_test_import_part": "none", "fast": False}
+        env = {**os.environ, "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_REF": "refs/heads/nightly-next",
+               "GITHUB_RUN_ATTEMPT": "1"}
+        for inputs, allowed in ((default, True), ({**default, "build_only": False}, False),
+                                ({**default, "seed_only": True}, False),
+                                ({**default, "nightly_next_post_publish": "true"}, False),
+                                ({**default, "nightly_next_loop_retry": "1"}, False)):
+            with self.subTest(inputs=inputs):
+                result = subprocess.run(["bash", "-c", step["run"]], capture_output=True, text=True,
+                                        env={**env, "PROBE_INPUTS": json.dumps(inputs)})
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
     def test_xcode_verification_only_schedules_the_current_marked_route(self) -> None:
         job = DOC["jobs"]["build-nightly-app"]
         picker = DOC["jobs"]["pick-nightly-build-runner"]

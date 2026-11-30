@@ -492,7 +492,7 @@ def main(env: Mapping[str, str] = os.environ,
         try:
             if read_runners is not None:
                 return read_runners(route_token, repo)
-            return pool.GitHub(route_token, repo).runners(use_state=not has_waited)
+            return pool.GitHub(route_token, repo).runners(use_state=not (has_waited or xcode_probe))
         except Exception as error:  # noqa: BLE001 - never fail the job; the next pool takes it
             print(f"::warning title=nightly build runner::could not list owned runners ({str(error)[:200]})")
             return None
