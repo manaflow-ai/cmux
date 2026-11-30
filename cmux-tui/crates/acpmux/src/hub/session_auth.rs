@@ -163,22 +163,33 @@ fn credential_file_changed(
     home: Option<&Path>,
     after: u64,
 ) -> Option<u64> {
-    let file = match family {
-        "claude" => ".credentials.json",
-        "codex" => "auth.json",
-        _ => return None,
-    };
-    let home = home.map(PathBuf::from).or_else(|| account_home(family, env))?;
-    let modified = std::fs::metadata(home.join(file))
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    let modified = u64::try_from(modified).ok()?;
-    // A future timestamp is not evidence of a login since this turn.
-    (modified > after && modified <= now_ms()).then_some(modified)
+    // Every harness that signs in to files (Claude, Codex, and the store-only agents: Gemini,
+    // Antigravity, Grok, Cursor, OpenCode): its own login in a terminal, which the sign-in
+    // card offers, clears an old failure as cmux's login does (`login_changed`).
+    let agent = crate::agent_login::Agent::parse(login_family(family))?;
+    let files = crate::agent_login::credential_files(agent);
+    // A store-only agent signs in where `agent_login` puts it, never in a route's account home.
+    let home = if signs_in_by_store(family).is_some() {
+        account_home(family, env)
+    } else {
+        home.map(PathBuf::from).or_else(|| account_home(family, env))
+    }?;
+    let now = now_ms();
+    files
+        .iter()
+        .filter_map(|file| {
+            let modified = std::fs::metadata(home.join(file))
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis();
+            u64::try_from(modified).ok()
+        })
+        // A future timestamp is not evidence of a login since this turn.
+        .filter(|&modified| modified > after && modified <= now)
+        .max()
 }
 
 fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf> {
