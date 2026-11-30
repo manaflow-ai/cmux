@@ -214,6 +214,70 @@ extension FeedWebEngineBoundTests {
         #expect(aheadDrawn, "the block below the screen had not drawn ahead: \(below.map { Self.describe([$0], window) } ?? "-")")
     }
 
+    // MARK: A height belongs to its render
+
+    /// A web view's page posts its height after each render, and once before any (its own first layout, empty: 0).
+    /// A host takes only the height of its view's current render: not that empty first layout (which left a Feed row
+    /// with no body when the view went to another host before its own height came), and not an earlier body's.
+    @Test func aHostTakesOnlyItsOwnRendersHeight() async {
+        let (window, hosts) = Self.standaloneHosts(1, rowHeight: 120, tag: String(UUID().uuidString.prefix(8)))
+        defer { Self.tearDown(window, hosts) }
+        let host = hosts[0]
+        var heights: [CGFloat] = []
+        host.onHeight = { heights.append($0) }
+        Self.setNeed(host, .visible)
+        await Self.wait(seconds: 10, in: window) { host.isPainted && !heights.isEmpty }
+        guard let view = Self.heldView(host) as? PooledWebView else {
+            Issue.record("the host holds no web view")
+            return
+        }
+        let drawn = heights
+        // What the page posts before its first render (its empty layout), and for a render before this one.
+        view.handle(["type": "height", "height": 0.0])
+        view.handle(["type": "height", "height": 0.0, "token": NSNumber(value: -1)])
+        Self.report("height-token", "drawn=\(drawn) after=\(heights)")
+        #expect(!drawn.isEmpty && drawn.allSatisfy { $0 > 0 }, "the body's own height did not come: \(drawn)")
+        #expect(heights == drawn, "the host took a height that is not its render's: \(heights)")
+    }
+
+    /// The same through SwiftUI, with no ready web view: each body on screen takes a new one, whose page posts its
+    /// own empty layout before the body's render. Every body draws, at a height that is its own (none falls to 0 pt,
+    /// gives its view back for want of a size, and stays empty).
+    @Test func aBodyGivenANewWebViewDrawsAtItsOwnHeight() async {
+        // Every ready web view let go: the bodies' views are made now, their pages still loading.
+        Self.dropReadyWebViews()
+        let tag = UUID().uuidString.prefix(8)
+        let content = UIHostingController(rootView: ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(0 ..< 4, id: \.self) { index in
+                    MarkdownView(markdown: "Fresh \(index) (\(tag)): $z_{\(index)} = \\sqrt{\(index + 2)}$ and a few words after it.", margin: 16)
+                }
+            }
+        })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = content
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController = nil
+            window.isHidden = true
+        }
+        await Self.frames(window, 10)
+        guard let scroller = Self.scrollView(in: content.view) else {
+            Issue.record("no scroll view in the transcript")
+            return
+        }
+        await Self.wait(seconds: 10, in: window) {
+            let blocks = Self.webHosts(in: scroller)
+            return blocks.count == 4 && blocks.allSatisfy(\.isPainted)
+        }
+        let blocks = Self.webHosts(in: scroller)
+        let described = Self.describe(blocks, window)
+        Self.report("fresh-view", "\(described) {\(Self.renderer.census)}")
+        #expect(blocks.count == 4, "\(blocks.count) bodies, not 4")
+        #expect(blocks.allSatisfy { $0.bounds.height > 20 }, "a body fell to no height: \(described)")
+        #expect(blocks.allSatisfy { $0.isPainted }, "a body never drew: \(described)")
+    }
+
     // MARK: M5: what VoiceOver reads
 
     /// A math body is read as text before its web view draws (a row made off screen, as an accessibility walk makes

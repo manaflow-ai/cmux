@@ -60,8 +60,13 @@ public final class WebMarkdownRenderer {
     private let holders = NSHashTable<WebMarkdownUIView>.weakObjects()
     /// Hosts that asked for one and hold none (weak).
     private let waiters = NSHashTable<WebMarkdownUIView>.weakObjects()
+    /// Hosts that need one and may not take it yet, their list moving (weak): the pool keeps as many free web views
+    /// as they are (past `maxIdle`, under the cap), so they take one once it rests instead of new ones being made.
+    private let waitingForRest = NSHashTable<WebMarkdownUIView>.weakObjects()
     /// Each host's last ask, for "least recently used" (a counter, not a clock).
     private var clock = 0
+    /// Web views put into a host so far (a lend, a hand-off or a new one): `WebMarkdownPlaces` counts a pass's.
+    fileprivate(set) var attaches = 0
 
     private static var live: Int { PooledWebView.alive.load(ordering: .relaxed) }
 
@@ -172,6 +177,7 @@ public final class WebMarkdownRenderer {
     func want(_ host: WebMarkdownUIView) -> PooledWebView? {
         clock &+= 1
         host.lastAsked = clock
+        waitingForRest.remove(host)
         if let view = idle.popLast() ?? make() ?? evict(below: host.demand, sparing: host) {
             waiters.remove(host)
             holders.add(host)
@@ -184,6 +190,28 @@ public final class WebMarkdownRenderer {
     /// `host` needs none now (its demand is `none`, or it went): it stops waiting.
     func unwant(_ host: WebMarkdownUIView) {
         waiters.remove(host)
+        if waitingForRest.contains(host) {
+            waitingForRest.remove(host)
+            trimIdle()
+        }
+    }
+
+    /// `host` needs one once its list rests (it may not take one now): a web view given back meanwhile waits in the
+    /// pool for it.
+    func wantAtRest(_ host: WebMarkdownUIView) {
+        waiters.remove(host)
+        waitingForRest.add(host)
+    }
+
+    /// How many free web views the pool keeps: `maxIdle`, or one for each host waiting for its list to rest.
+    private var idleLimit: Int {
+        max(maxIdle, waitingForRest.allObjects.filter { !$0.isShowing && $0.demand >= .near }.count)
+    }
+
+    /// Free web views past the pool's limit go (their processes exit).
+    private func trimIdle() {
+        let limit = idleLimit
+        if idle.count > limit { idle.removeFirst(idle.count - limit) }
     }
 
     /// `host` has used its web view (shown or kept it) now: least recently used is counted from here.
@@ -214,7 +242,8 @@ public final class WebMarkdownRenderer {
     /// A host that gave its web view up to one with more demand, and still needs one, waits for the next that
     /// comes free.
     private func stillWants(_ host: WebMarkdownUIView) {
-        if host.demand >= .near, host.mayTake { waiters.add(host) }
+        guard host.demand >= .near else { return }
+        if host.mayTake { waiters.add(host) } else { waitingForRest.add(host) }
     }
 
     /// `host`'s demand fell (its row left the screen, its list left the window) while it holds a web view: a host
@@ -261,7 +290,7 @@ public final class WebMarkdownRenderer {
             measurer = view
             return pumpMeasure()
         }
-        if idle.count < maxIdle { idle.append(view) }
+        if idle.count < idleLimit { idle.append(view) }
     }
 
     // MARK: Heights
@@ -369,7 +398,11 @@ public final class WebMarkdownRenderer {
 
     /// The hosts holding a web view now, and those waiting for one.
     var hostViews: [WebMarkdownUIView] { holders.allObjects }
-    var waitingHosts: [WebMarkdownUIView] { waiters.allObjects.filter { $0.demand > .kept && $0.mayTake } }
+    /// Those that may take one now, and those whose list must rest first.
+    var waitingHosts: [WebMarkdownUIView] {
+        waiters.allObjects.filter { $0.demand > .kept && $0.mayTake }
+            + waitingForRest.allObjects.filter { !$0.isShowing && $0.demand >= .near && !$0.mayTake }
+    }
 
     /// The census probe's line (the Feed's `feed.webCensus` element).
     public static func censusLine() -> String { shared.census.description }
@@ -505,7 +538,9 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         case "tap":
             onTap?()
         case "height":
-            if let value = message["height"] as? Double {
+            // The height of this view's current render only: not the page's first layout (posted before any
+            // render, empty: 0), and not an earlier body's (posted as the view went to another host).
+            if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken {
                 onHeight?(CGFloat(value))
             }
         case "painted":
@@ -693,8 +728,8 @@ public final class WebMarkdownUIView: UIView {
         while let up = top.superview { top = up }
         return !(top.next is UIViewController)
     }
-    /// It may take a web view now. False while its list moves (the Feed), so nothing attaches mid-scroll; it
-    /// keeps one it holds either way.
+    /// It may take a web view now. False while its list moves (the Feed's rows; SwiftUI hosts, `WebMarkdownPlaces`),
+    /// so nothing attaches mid-scroll; it keeps one it holds either way.
     public var mayTake = true {
         didSet { if mayTake != oldValue { sync() } }
     }
@@ -794,9 +829,15 @@ public final class WebMarkdownUIView: UIView {
             return release()
         }
         if web == nil {
-            // Only a host that may take one asks: one kept (its list out of the window) or moving waits.
-            if demand >= .near, mayTake, let view = renderer.want(self) { attach(view) }
-            if demand < .near || !mayTake { renderer.unwant(self) }
+            // Only a host that may take one asks: one kept (its list out of the window) waits, one whose list moves
+            // waits for it to rest.
+            if demand < .near {
+                renderer.unwant(self)
+            } else if !mayTake {
+                renderer.wantAtRest(self)
+            } else if let view = renderer.want(self) {
+                attach(view)
+            }
         } else if demand >= .near {
             renderer.touch(self)
         }
@@ -820,6 +861,7 @@ public final class WebMarkdownUIView: UIView {
     }
 
     private func attach(_ view: PooledWebView) {
+        WebMarkdownRenderer.shared.attaches &+= 1
         web = view
         drawnHeight = nil
         insertSubview(view, belowSubview: fallback)
@@ -1018,8 +1060,10 @@ public final class WebMarkdownUIView: UIView {
 }
 
 /// Every SwiftUI web body in a window, placed after the run-loop turn's layout (before Core Animation commits it):
-/// a body a scroll, a keyboard, a Show more or an inset moved on or off screen asks for or gives back its web view
-/// in that same frame. A turn in which no host's place can have changed costs O(1) in the hosts: it compares each
+/// a body a keyboard, a Show more or an inset moved on or off screen asks for or gives back its web view in that
+/// same frame. One the reader's scroll moved waits until the list rests (`rest`): no web view goes into a host
+/// while the reader moves the list, and the hand-offs it rests with take a few frames, each within
+/// `settleBudget`. A turn in which no host's place can have changed costs O(1) in the hosts: it compares each
 /// of their few scroll views with where it was (offset, size, content size, place in its window) and stops there;
 /// only a turn in which one moved, or a host came, went or changed size, places every host (a rect conversion
 /// each). The observer goes as soon as no host follows.
@@ -1266,6 +1310,7 @@ final class WebMarkdownPlaces {
         #if DEBUG
         placed = true
         #endif
+        let placing = CACurrentMediaTime()
         let all = hosts.allObjects
         let demands = all.map { ($0, $0.placeDemand()) }
         #if DEBUG
@@ -1278,12 +1323,132 @@ final class WebMarkdownPlaces {
             cost.applyMax = max(cost.applyMax, seconds)
         }
         #endif
-        // Losses first: what a host leaving the screen gives back goes to one coming on in the same pass.
-        for (host, demand) in demands where demand < host.demand { host.demand = demand }
-        for (host, demand) in demands where demand > host.demand { host.demand = demand }
+        var moving: [ObjectIdentifier: Bool] = [:]
+        var still: [(host: WebMarkdownUIView, demand: WebMarkdownRenderer.Demand)] = []
+        var waitsForRest = false
+        for (host, demand) in demands {
+            let moves = host.scroller.map { scroller in
+                if let known = moving[ObjectIdentifier(scroller)] { return known }
+                let moves = isMoving(scroller)
+                moving[ObjectIdentifier(scroller)] = moves
+                return moves
+            } ?? false
+            guard moves else {
+                still.append((host, demand))
+                continue
+            }
+            // While the reader moves its list, no web view goes into a host (a re-parent and a render cost most of
+            // a frame): a body coming on screen keeps its text until the list rests, then takes one, a few a frame
+            // (`settle`), as in the Feed. One more than a screen away gives its web view back now, to the pool,
+            // where it waits for them.
+            host.mayTake = false
+            if demand != host.demand { host.demand = demand }
+            if demand >= .near, !host.isShowing {
+                waitsForRest = true
+                #if DEBUG
+                cost.waitedForRest += 1
+                #endif
+            }
+        }
+        if settle(still, since: placing) { wakeNextFrame() }
+        if waitsForRest { wakeAtRest() }
         #if DEBUG
         cost.hostsPlaced += all.count
         #endif
+    }
+
+    /// How many hosts get a web view in one frame, and the main-thread time a pass may spend on its changes; past
+    /// either, what is left waits for the next frame. A web view going into a host costs its frame more than the
+    /// pass sees (the re-parent, the render, and Core Animation's commit of the web view's layers after it: 7
+    /// hand-offs and their releases in one pass made an 18 ms frame), so a list that rests with many bodies
+    /// waiting fills them two a frame, none of its frames over budget.
+    static let settleTakes = 2
+    static let settleBudget: CFTimeInterval = 0.004
+    /// This frame's takes: when its first came, and how many (a frame can run several passes).
+    private var frameTakes: (start: CFTimeInterval, count: Int) = (0, 0)
+
+    /// Applies the demands of hosts whose list is still, up to `settleTakes` hosts taking a web view a frame and
+    /// within `settleBudget` of `began` (at least one change a pass), in this order: each web view a host leaving
+    /// gives back to the pool, taken at once by a host coming on (on screen first, top down); the hosts still
+    /// waiting; then the rest. A host that finds none (every web view held by a body with as much demand) waits for
+    /// the next pass, not for a web view coming free: only a pass lends to these hosts, so only `settleTakes` a
+    /// frame. True when some wait for the next frame.
+    private func settle(_ still: [(host: WebMarkdownUIView, demand: WebMarkdownRenderer.Demand)], since began: CFTimeInterval) -> Bool {
+        typealias Change = (host: WebMarkdownUIView, demand: WebMarkdownRenderer.Demand)
+        var losses: [Change] = [], gains: [(change: Change, top: CGFloat)] = [], others: [Change] = []
+        for change in still {
+            let host = change.host
+            if host.isShowing, change.demand < host.demand {
+                losses.append(change)
+            } else if !host.isShowing, change.demand >= .near, change.demand != host.demand || !host.mayTake {
+                gains.append((change, host.convert(host.bounds, to: nil).minY))
+            } else if change.demand != host.demand || !host.mayTake {
+                others.append(change)
+            }
+        }
+        guard !(losses.isEmpty && gains.isEmpty && others.isEmpty) else { return false }
+        if began - frameTakes.start >= 1.0 / 60 { frameTakes = (began, 0) }
+        guard frameTakes.count < Self.settleTakes else { return true }
+        gains.sort { ($0.change.demand, -$0.top) > ($1.change.demand, -$1.top) }
+        var order: [Change] = []
+        for index in 0..<max(losses.count, gains.count) {
+            if index < losses.count { order.append(losses[index]) }
+            if index < gains.count { order.append(gains[index].change) }
+        }
+        order += others
+        let renderer = WebMarkdownRenderer.shared
+        for (index, change) in order.enumerated() {
+            let attaches = renderer.attaches
+            // A host that may not take one is told what it needs first, then that it may take one.
+            change.host.demand = change.demand
+            change.host.mayTake = true
+            frameTakes.count += renderer.attaches &- attaches
+            if !change.host.isShowing, change.demand >= .near { change.host.mayTake = false }
+            #if DEBUG
+            cost.settleChanges += 1
+            #endif
+            if index + 1 < order.count, frameTakes.count >= Self.settleTakes || CACurrentMediaTime() - began > Self.settleBudget {
+                #if DEBUG
+                cost.settleCuts += 1
+                #endif
+                return true
+            }
+        }
+        return false
+    }
+
+    private var frameWakeScheduled = false
+    private var restWakeScheduled = false
+
+    /// What `settle` left goes in the next frame's pass.
+    private func wakeNextFrame() {
+        guard !frameWakeScheduled else { return }
+        frameWakeScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.frameWakeScheduled = false
+                self.needsPlace = true
+            }
+        }
+    }
+
+    /// A pass once the moving lists can have come to rest (the soonest of them), for what waited for it.
+    private func wakeAtRest() {
+        guard !restWakeScheduled else { return }
+        restWakeScheduled = true
+        let now = CACurrentMediaTime()
+        let rests = tracks.compactMap { track -> CFTimeInterval? in
+            guard let scroller = track.scroller, isMoving(scroller) else { return nil }
+            return scroller.isTracking || scroller.isDecelerating ? now + Self.rest : track.lastMoved + Self.rest
+        }.min() ?? now + Self.rest
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(rests - now, 1.0 / 60) + 0.001) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.restWakeScheduled = false
+                self.needsPlace = true
+            }
+        }
     }
 
     #if DEBUG
@@ -1306,6 +1471,11 @@ final class WebMarkdownPlaces {
         var applySeconds: Double = 0
         var applyMax: Double = 0
         var flushes = 0
+        /// Hosts whose web view waited for their list to rest (summed over passes), the changes `settle` made, and
+        /// the passes it left work for the next frame.
+        var waitedForRest = 0
+        var settleChanges = 0
+        var settleCuts = 0
     }
     var cost = Cost()
     var isObserving: Bool { observer != nil }
