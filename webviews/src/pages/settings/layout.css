@@ -125,12 +125,6 @@
     background-color var(--motion-hover);
 }
 
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): More read its muted ink on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .sidebar-more {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
-
 .sidebar-more:hover,
 .sidebar-more[aria-expanded="true"] {
   color: var(--text);
