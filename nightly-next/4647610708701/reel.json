@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "build": "4647610708701",
+  "notes": "notes/4647610708701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69309,
+      "title": "acpmux: carry the prefetch working set in the session manifest (RFD 0181 B7 step 19)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69309/hv-5fa52df4c180-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69627,
+      "title": "rust: tighten comments in 17 most-commented files outside acpmux (no code change)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69988,
+      "title": "ci: the landing dispatch reads the app's Swift compile; no verdict fails cmux-next/fast-gates",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69985,
+      "title": "zero-to-going: the Claude login path runs on the model stub with a made-up login, proven by SHA-256",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69785,
+      "title": "Rollback drill: stamp pull_ordered_at on receipt.json before the pull starts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69734,
+      "title": "gallery-health: size render workers to this job's share of the host",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69966,
+      "title": "ios verify: wait for the soonest token reset instead of failing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69977,
+      "title": "daemon tests: the LayoutSizeCommands fixture daemon serves viewport-column-resize-v1",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69952,
+      "title": "punch-pair staging: init ghostty-next and Zig before building acpmux with hub-carrier",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69941,
+      "title": "chats-felt probe: zero frames read is no reading (exit 5), not a pass",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69465,
+      "title": "Window membership: move show/claim/move/open rules to Rust (step A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69465/hv-01e697e54261-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69965,
+      "title": "Session Recap row and recap screenshots on a fleet Mac (cmux#69706)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69418,
+      "title": "acpmux wire lockstep: list replySlot, abiMin, machine; regen wire manifests",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69418/hv-bd0a75986916-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69881,
+      "title": "ci guards: runner-label tests follow #68244/#69145; fresh_stalled reads the label it is written with",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69973,
+      "title": "Mobile Worker dev deploy applies pending expand migrations to Vitess development",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69864,
+      "title": "nightly.yml: write each repeated pinned action once (489,812 -> 478,036 bytes, under the 480,000 cap)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69763,
+      "title": "measure: chats-felt-nightly reads at 120 Hz on any fleet Mac (--vdisplay=120, virtual display mirror)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69961,
+      "title": "ios verify: a gh call that got 401 (pool token expired mid-run) is tried once on the job's github.token",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69668,
+      "title": "cmux-tui: restore journey test for relaunch and crash",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69878,
+      "title": "screen-share-vs-pair: take .local worker names; refuse bad names at submit",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64369,
+      "title": "App hybrid Cloud send passes --turn-end for attached sends (flagged)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/64369/hv-7463c676d5e0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69111,
+      "title": "machine agents: a joined host's team route reads as signed in",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69111/hv-b25bf2e1e566-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69676,
+      "title": "ci: live runner set names the gate JIT pool",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69990,
+      "title": "tests: classify cmux-next-merged-before-compile.yml and drop a duplicate forum-two-owner-run entry",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69944,
+      "title": "fast gates: reuse a green cmux-tui compile for the same merged tree",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69705,
+      "title": "sim-ladder: chats rungs read whole gc cycles to their se target",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69701,
+      "title": "CmuxNextDaemon: generate the Cloud conversation and conversation-run requests from sdk-schema.json",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
