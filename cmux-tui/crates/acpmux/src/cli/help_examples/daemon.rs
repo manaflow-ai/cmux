@@ -93,29 +93,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "daemon expect-relaunch",
-        &[
-            (
-                "Before an update quits the app: wait up to 60 s for it",
-                "acpmux daemon expect-relaunch",
-            ),
-            (
-                "Wait up to two minutes, with a reason for the log",
-                "acpmux daemon expect-relaunch --within 120 --reason 'nightly update'",
-            ),
-        ],
-    ),
-    (
-        "daemon lifecycle",
-        &[
-            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
-            (
-                "List the chats a pass would take, and why the rest stay",
-                "acpmux daemon lifecycle --dry-run",
-            ),
-        ],
-    ),
-    (
         "daemon restart",
         &[("Restart the daemon; hosted sessions resume after", "acpmux daemon restart")],
     ),
@@ -243,22 +220,5 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             "Tell the tailnet front the workspace moved",
             r#"acpmux daemon placement '{"kind":"moved","workspace":"default","placement":{"ssh":"10.0.0.5:22"}}'"#,
         )],
-    ),
-    (
-        "daemon expect-relaunch",
-        &[
-            ("Wait for the app an update relaunches", "acpmux daemon expect-relaunch"),
-            (
-                "Wait up to two minutes, with a reason",
-                "acpmux daemon expect-relaunch --within 120 --reason \"a rollback\"",
-            ),
-        ],
-    ),
-    (
-        "daemon lifecycle",
-        &[
-            ("List the chats a lifecycle pass would take", "acpmux daemon lifecycle --dry-run"),
-            ("Run one pass now", "acpmux daemon lifecycle"),
-        ],
     ),
 ];
