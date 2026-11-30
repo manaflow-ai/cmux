@@ -818,7 +818,7 @@ impl Hub {
         if chat.id == side.id {
             return Err(RpcError::invalid_params("a chat is not its own side chat"));
         }
-        let parent = side.meta().parent_id.clone();
+        let parent = side.read_meta(|m| m.parent_id.clone());
         let fork = parent.as_deref() == Some(chat.id.as_str());
         if !(fork || own && parent.is_none()) {
             return Err(RpcError::invalid_params(

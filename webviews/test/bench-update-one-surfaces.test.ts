@@ -9,8 +9,10 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import { EmptyState } from "../src/agent-session/acpmux/EmptyState";
 import { UPDATE_ONE_READY } from "../bench/updateOneSurfaces";
+import { importWithDom } from "./support/importWithDom";
+
+const { EmptyState } = await importWithDom(() => import("../src/agent-session/acpmux/EmptyState"));
 
 const webviews = path.resolve(import.meta.dir, "..");
 const read = (file: string) => fs.readFileSync(path.join(webviews, file), "utf8");

@@ -15,8 +15,9 @@
 // test/preload.ts writes them before any test reads them.
 //
 //   node scripts/pages/gen-design-scale.mjs           # write all three
-//   node scripts/pages/gen-design-scale.mjs --check   # exit 1 when desktop.css's block drifted
+//   node scripts/pages/gen-design-scale.mjs --check   # exit 1 when desktop.css's block drifted (working copy or HEAD's)
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -379,7 +380,7 @@ function cssBlock(data, roles) {
   out.push(`  /* glass content: ${data.glassContent.for} */`);
   out.push(`  --ds-glass-content-tint: ${data.glassContent.tint}%;`);
   out.push(`  /* glass ink: ${data.glassInk.for} */`);
-  out.push(`  --ds-glass-ink-secondary: ${data.glassInk.secondary}%;`);
+  out.push(`  --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, ${data.glassInk.secondary}%);`);
   out.push(`  --ds-glass-ink-status: ${data.glassInk.status}%;`);
   out.push(`  --ds-glass-ink-chip-status: ${data.glassInk.chipStatus}%;`);
   out.push(`  --ds-glass-ink-keycap: ${data.glassInk.keycap}%;`);
@@ -436,7 +437,7 @@ function cssBlock(data, roles) {
     `    --ds-transient-web-tint: ${data.transientMaterial.webTintDark}%;`,
     `    --ds-glass-edge-top: ${data.glassEdge.topDark}%;`,
     `    --ds-glass-content-tint: ${data.glassContent.darkTint}%;`,
-    `    --ds-glass-ink-secondary: ${data.glassInk.darkSecondary}%;`,
+    `    --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, ${data.glassInk.darkSecondary}%);`,
     `    --ds-glass-ink-status: ${data.glassInk.darkStatus}%;`,
     `    --ds-glass-underlay: ${data.glassUnderlay.darkValue}%;`,
   ];
@@ -638,6 +639,32 @@ export function writeDesignScale({ check = false, log = console.log } = {}) {
   return drifted;
 }
 
+/** True when the committed desktop.css (HEAD's, not the working copy) differs from the schemas. bun install's
+ * postinstall runs gen-strings.mjs, which rewrites a drifted working copy, so `--check` after an install passes on
+ * a drifted commit: #66644 hand-added --ds-color-accent-text with no schema entry, every check read the rewritten
+ * file, and the nightly tick keyed the rewritten tree (4b3f9052e749, not the published c1c4ca0d2751) and refused
+ * 87 commits on 2026-11-29. With no git history (an archive) it reads the working copy. */
+export function committedDrift({ log = console.log } = {}) {
+  const { data, roles } = load();
+  let committed;
+  try {
+    committed = execFileSync("git", ["-C", repo, "show", `HEAD:${CSS_FILE}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    committed = fs.readFileSync(path.join(repo, CSS_FILE), "utf8");
+  }
+  if (css(committed, data, roles) === committed) return false;
+  log(
+    `design scale drifted from ${SOURCE} in the committed ${CSS_FILE}: run node webviews/scripts/pages/gen-design-scale.mjs and commit it`,
+  );
+  return true;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  process.exit(writeDesignScale({ check: process.argv.includes("--check") }) ? 1 : 0);
+  const check = process.argv.includes("--check");
+  // --check also reads the committed copy: an install's postinstall has already rewritten the working one.
+  const drifted = writeDesignScale({ check });
+  process.exit(drifted || (check && committedDrift()) ? 1 : 0);
 }

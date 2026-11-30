@@ -77,7 +77,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .measure
-          sparse-checkout: scripts/measure/ios-first-connect-simctl.sh
+          sparse-checkout: |
+            scripts/measure/ios-first-connect-simctl.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - name: One harness for both legs
@@ -173,5 +175,5 @@ jobs:
             artifacts/ios-sim/simctl.log
             artifacts/ios-sim/simctl-launch-cold.png
             artifacts/ios-sim/simctl-launch-warm.png
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn

@@ -326,7 +326,7 @@ jobs:
             artifacts/screen-stream-eval/probe.json
             artifacts/screen-stream-eval/gate.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: the run wrote its gate.json
         if: always() && steps.gatefile.outputs.missing == '1'
         run: |
@@ -365,6 +365,7 @@ jobs:
             /scripts/measure/screen-stream-eval/
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: a fail naming the last step reached
         if: steps.kept.outputs.artifacts == '0'
@@ -394,4 +395,4 @@ jobs:
           name: screen-stream-eval
           path: artifacts/screen-stream-eval/gate.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report

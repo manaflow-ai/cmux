@@ -35,7 +35,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-hub-logs-${{ github.run_id }}
+  # The registration push keys on its sha (tests/test_ci_workflow_concurrency.py); each dispatch reads its own window.
+  group: device-hub-logs-${{ github.event_name == 'push' && github.sha || github.run_id }}
   cancel-in-progress: false
 
 jobs:

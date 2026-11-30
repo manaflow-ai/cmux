@@ -126,12 +126,12 @@ struct Viewer {
 
 fn connect(mux: &Arc<Mux>, transport: ClientTransport, capabilities: &[&str]) -> Viewer {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(transport, writer.clone());
+    let client = mux.control_clients().register(transport, writer.clone());
     if !capabilities.is_empty() {
         // The registry's filter `set-client-info` applies; the request's other gates (a
         // WebSocket's hello, the remote entry's admission) are not what this tests.
         let capabilities = capabilities.iter().map(|capability| capability.to_string()).collect();
-        mux.control_clients
+        mux.control_clients()
             .set_info(client, Some("frames test".into()), None, Some(capabilities))
             .unwrap();
     }
@@ -305,7 +305,7 @@ fn only_a_local_unix_connection_negotiates_frames() {
     ] {
         let viewer = connect(&mux, transport, &[FRAMES]);
         assert_eq!(
-            mux.control_clients.supports_capability(viewer.client, FRAMES),
+            mux.control_clients().supports_capability(viewer.client, FRAMES),
             granted,
             "{}",
             transport.as_str()

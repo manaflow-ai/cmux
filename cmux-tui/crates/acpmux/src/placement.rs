@@ -8,7 +8,10 @@
 //! take, from its own size, so a big busy machine beats a small idle one
 //! (Leo, 2026-10-24: "not all machines are built equally"):
 //!
-//! - RAM: (free − `reserved_gb`) / `per_lane_gb`;
+//! - RAM: (free − `reserved_gb`) / `per_lane_gb`, under one lane while that headroom is short of
+//!   the work's measured peak (`peak_gb` for an agent lane, `build_peak_gb` for a build): one
+//!   lint, type check or rustc must fit next to the lanes there (2026-11-29: a held GCP lane VM
+//!   with 31 GB and no swap hung when one lane's `tsgolint` reached 5.7 GB; 8 lanes died);
 //! - CPU: (cores − 1-minute load) / `cores_per_lane`;
 //! - disk: (free − `free_gb_floor`) / `disk_per_lane_gb`;
 //! - lanes: the lane limit − live agents, counted as leo-workspace's `lane_admission.room_for`
@@ -62,6 +65,7 @@ pub mod sub_fork;
 pub mod sub_fork_run;
 pub mod sub_fork_wire;
 pub mod work_place;
+pub mod work_vm_login;
 pub mod work_wire;
 
 /// AutoCloud's hidden settings key (RFD 0144), off unless the settings file says `true`.
@@ -81,6 +85,7 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
 }
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// What the work is: an agent lane, or a lane that builds and runs suites.
@@ -160,6 +165,14 @@ impl Candidate {
     }
 }
 
+/// One agent lane's measured peak, in GB: its biggest single tool, not its average (`lanes.peak_gb`
+/// overrides it per host). 2026-11-29, a held GCP lane VM: `tsgolint` 5.7 GB RSS, OOM-killed; the
+/// harness and its MCP servers sit near `per_lane_gb` (`lane_footprint.py`).
+pub(crate) const DEFAULT_PEAK_GB: f64 = 6.0;
+/// One build's measured peak, in GB (`lanes.build_peak_gb`): a 10 GB rustc OOM-killed on a GCP
+/// lane VM (2026-11-18, `lane-build-scope`), a 10.6 GB task scope (2026-11-24, `session_budget.rs`).
+pub(crate) const DEFAULT_BUILD_PEAK_GB: f64 = 11.0;
+
 /// A lane host's sizes (`lanes` in fleet-registry.json).
 #[derive(Clone, Debug, PartialEq)]
 struct Lanes {
@@ -167,6 +180,9 @@ struct Lanes {
     build: Build,
     reserved_gb: f64,
     per_lane_gb: f64,
+    /// The most one agent lane's work takes at once (`DEFAULT_PEAK_GB`), and one build.
+    peak_gb: f64,
+    build_peak_gb: f64,
     free_gb_floor: f64,
     disk_per_lane_gb: f64,
     cores_per_lane: f64,
@@ -193,6 +209,8 @@ impl Default for Lanes {
             build: Build::Yes,
             reserved_gb: 4.0,
             per_lane_gb: 2.0,
+            peak_gb: DEFAULT_PEAK_GB,
+            build_peak_gb: DEFAULT_BUILD_PEAK_GB,
             free_gb_floor: 10.0,
             disk_per_lane_gb: 3.0,
             cores_per_lane: 1.0,
@@ -219,6 +237,8 @@ impl Lanes {
             },
             reserved_gb: num("reserved_gb", d.reserved_gb),
             per_lane_gb: num("per_lane_gb", d.per_lane_gb).max(0.1),
+            peak_gb: num("peak_gb", d.peak_gb),
+            build_peak_gb: num("build_peak_gb", d.build_peak_gb),
             free_gb_floor: num("free_gb_floor", d.free_gb_floor),
             disk_per_lane_gb: num("disk_per_lane_gb", d.disk_per_lane_gb).max(0.1),
             cores_per_lane: num("cores_per_lane", d.cores_per_lane).max(0.1),
@@ -398,6 +418,20 @@ pub(crate) fn machine<'a>(registry: Option<&'a Value>, name: &str) -> Option<&'a
     machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)).map(|(_, m)| m)
 }
 
+/// [`machine`] for many names: the registry's entries by every `canonical` name, indexed once
+/// (the first machine in the registry's order that answers to a name keeps it, as [`machine`]
+/// finds it).
+pub(crate) fn machines_by_name(registry: Option<&Value>) -> HashMap<String, &Value> {
+    let mut by = HashMap::new();
+    let machines = registry.and_then(|r| r.get("machines")).and_then(Value::as_object);
+    for (n, m) in machines.into_iter().flatten() {
+        for name in machine_names(n, m) {
+            by.entry(name).or_insert(m);
+        }
+    }
+    by
+}
+
 /// Whether a registry machine entry holds `role`.
 fn has_role(machine: &Value, role: &str) -> bool {
     machine
@@ -571,6 +605,36 @@ pub fn hub_only(name: &str) -> String {
 
 /// `verdict` with each peer `down` names (its name and `peer_down`'s why) listed in `hosts` as
 /// passed over, so `machine pick` says why a known machine took nothing. They never take work.
+/// Why a Claude start cannot go to `c`: its health says a Claude session started there from
+/// another machine has no sign-in (`signIn.claude.remote: false`,
+/// `claude_cloud_auth::remote_sign_in_missing`), so the start would fail at create. `None` for
+/// this machine (a local start signs in its own way) and for a host that says nothing, as an
+/// older build does: its refusal at create still moves an automatic start on (`start_refusals`).
+pub fn claude_signin_refusal(c: &Candidate) -> Option<String> {
+    (!c.local && c.health.pointer("/signIn/claude/remote").and_then(Value::as_bool) == Some(false))
+        .then(|| "no Claude sign-in for a session started from another machine".to_owned())
+}
+
+/// `candidates` without the hosts a start of harness family `family` cannot sign in on
+/// (`claude_signin_refusal`), each in `down` with why. Other families keep every host.
+pub fn signed_in(
+    candidates: Vec<Candidate>,
+    family: &str,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    if family != "claude" {
+        return candidates;
+    }
+    let mut kept = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        match claude_signin_refusal(&c) {
+            Some(why) => down.push((c.name, why)),
+            None => kept.push(c),
+        }
+    }
+    kept
+}
+
 pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
     if let Some(hosts) = verdict.get_mut("hosts").and_then(Value::as_array_mut) {
         hosts.extend(down.iter().map(|(name, why)| {
@@ -792,7 +856,7 @@ fn reading(h: &Value, ptr: &str) -> Option<f64> {
     h.pointer(ptr).and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0)
 }
 
-fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
+fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     let h = &c.health;
     let known = h.is_object() && h.get("unsupported").is_none();
     let live = h.get("liveSessions").and_then(Value::as_u64);
@@ -837,7 +901,14 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>) -> Weighed {
     if let Some(free) = reading(h, "/ram/freeBytes") {
         w.ram_free = Some(free);
         parts.push(format!("{:.0} GB RAM free", free / GB));
-        rooms.push(("RAM", (free / GB - lanes.reserved_gb) / lanes.per_lane_gb));
+        let spare = free / GB - lanes.reserved_gb;
+        let peak = match work {
+            Work::Agent => lanes.peak_gb,
+            Work::Build => lanes.build_peak_gb,
+        };
+        // Short of one peak, the host has under one lane of RAM whatever `per_lane_gb` counts.
+        let ram = if spare < peak { spare / peak.max(0.1) } else { spare / lanes.per_lane_gb };
+        rooms.push(("RAM", ram));
     }
     let cores = reading(h, "/pressure/cores").or_else(|| reading(h, "/cpus"));
     let load = reading(h, "/load/0");
@@ -915,8 +986,9 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
 }
 
 /// `place`, with the hosts `demoted` names (each with its line, `start_refusals::line`) ranked
-/// after the others that stand the same against their lane cap and room: the record is one term
-/// of the pick order, after reach, budget, lane cap and room and before the tier and load. So a
+/// after the others in the same set and the same lane-cap state: the record is one term of the
+/// pick order, after reach, budget, the lane cap and the set a host is weighed in (with room at
+/// all, unread, or passed over for room), and before the tier, the room number and load. So a
 /// recorded host under its cap still goes ahead of any host at its cap, and a record never takes
 /// a host out or makes "no host has room".
 pub fn place_demoting(
@@ -931,7 +1003,7 @@ pub fn place_demoting(
         registry_lanes(hosts, name).filter(Value::is_object).map(|l| Lanes::from_registry(&l))
     };
     let mut weighed: Vec<Weighed> =
-        candidates.iter().map(|c| weigh(c, lanes_of(&c.name))).collect();
+        candidates.iter().map(|c| weigh(c, lanes_of(&c.name), work)).collect();
     for w in weighed.iter_mut() {
         let name = canonical(&w.name);
         w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
@@ -1025,10 +1097,11 @@ pub fn place_demoting(
     let pick = order.first();
     let why = match pick {
         Some(w) if overloaded => format!(
-            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn)",
+            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn{})",
             w.name,
             w.why,
-            w.refused.as_deref().unwrap_or_default()
+            w.refused.as_deref().unwrap_or_default(),
+            w.demoted.as_deref().map(|d| format!("; picked although {d}")).unwrap_or_default()
         ),
         Some(w) if w.demoted.is_some() => format!(
             "{}: {} (picked although {}: no host without such a record stands as well against its lane cap and room)",
