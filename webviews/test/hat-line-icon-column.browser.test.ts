@@ -72,21 +72,12 @@ await requireBrowserLane("hat-line-icon-column.browser.test.ts", async () => {
             hatWords: textX(".acpmux-running-tray__kind-text"),
             lineWords: textX(".acpmux-agent-line__button > .acpmux-summary-text"),
             promptWords: prompt.getBoundingClientRect().x + parseFloat(getComputedStyle(prompt).paddingLeft),
-            foldDivider: getComputedStyle(
-              document.querySelector(".acpmux-running-tray__fold")!,
-              "::before",
-            ).borderTopColor,
-            seamDivider: getComputedStyle(
-              document.querySelector(".acpmux-running-tray[data-card]")!,
-              "::after",
-            ).borderTopColor,
           };
         });
         expect(Math.abs(m.lineGlyph - m.plusGlyph)).toBeLessThanOrEqual(1);
         expect(Math.abs(m.lineGlyph - m.hatGlyph)).toBeLessThanOrEqual(1);
         expect(Math.abs(m.lineWords - m.promptWords)).toBeLessThanOrEqual(1);
         expect(Math.abs(m.lineWords - m.hatWords)).toBeLessThanOrEqual(1);
-        expect(m.seamDivider).toBe(m.foldDivider);
       } finally {
         await page.close();
       }

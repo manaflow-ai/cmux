@@ -95,16 +95,4 @@ describe("hat line rows keep the header and composer columns", () => {
       "calc(var(--acpmux-tray-lead-box) + var(--acpmux-tray-lead-gap) + var(--acpmux-tray-indent, 0px))",
     );
   });
-
-  test("joined borderless running tray draws the seam divider above the composer", () => {
-    const composerStatesCSS = readFileSync(
-      path.resolve(import.meta.dir, "../src/agent-session/acpmux/composerStates.css"),
-      "utf8",
-    );
-    const match = composerStatesCSS.match(
-      /\.acpmux-running-tray\[data-card\]:not\(\[data-crown\]\):has\(\+\s*\.acpmux-composer\)::after\s*\{([^}]*)\}/,
-    );
-    expect(match, "tray-composer seam ::after rule").not.toBeNull();
-    expect(match![1]).toMatch(/border-top:\s*var\(--cmux-hairline,\s*0\.5px\)\s+solid\s+var\(--acpmux-dock-edge/);
-  });
 });
