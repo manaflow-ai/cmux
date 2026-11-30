@@ -648,7 +648,7 @@ impl Hub {
                 }
                 match crate::codex_cloud_auth::own_reason(
                     &inputs,
-                    crate::codex_cloud_auth::host_resolves,
+                    crate::cloud_model_plane::start_host_resolves,
                 )
                 .await
                 {
@@ -847,7 +847,7 @@ impl Hub {
                         &env,
                         flag.as_ref(),
                         cwd,
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
@@ -858,7 +858,7 @@ impl Hub {
                         flag.as_ref(),
                         cwd,
                         claude_join.as_ref(),
-                        crate::codex_cloud_auth::host_resolves,
+                        crate::cloud_model_plane::start_host_resolves,
                     )
                     .await
                 }
