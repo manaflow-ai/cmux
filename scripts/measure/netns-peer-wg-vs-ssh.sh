@@ -29,12 +29,20 @@ mkdir -p "$W"; chmod 755 "$W"
 daemon_pid() { pgrep -u "m2$1" -f "^/home/m2$1/.local/bin/acpmux daemon run" || true; }
 stop() { local p; p=$(daemon_pid "$1"); [ -z "$p" ] && return 0; kill $p
   for _ in $(seq 50); do [ -z "$(daemon_pid "$1")" ] && return 0; sleep 0.1; done; kill -9 $p || true; sleep 0.3; }
+# Each daemon runs in its own cgroup, so cleanup ends what it spawned by membership, not by name.
+CG=/sys/fs/cgroup/netns-peer-wg-vs-ssh-$$
+cg_enter() { mkdir -p "$CG/m2$1" && echo "${BASHPID:-$$}" > "$CG/m2$1/cgroup.procs"; }
+end_cgroup() { local d="$CG/m2$1" p; [ -d "$d" ] || return 0
+  if [ -e "$d/cgroup.kill" ]; then echo 1 > "$d/cgroup.kill"
+  else while read -r p; do kill -9 "$p"; done < "$d/cgroup.procs"; fi
+  for _ in $(seq 50); do [ -s "$d/cgroup.procs" ] || break; sleep 0.1; done
+  rmdir "$d" 2>/dev/null; rmdir "$CG" 2>/dev/null; }
 cleanup() {
   set +e
   stop a; stop b
-  # the daemons' listener holders (`__hold-listeners`) and ssh masters outlive them: end every
-  # process of the two users this script made
-  pkill -u m2a; pkill -u m2b; sleep 0.5; pkill -9 -u m2a; pkill -9 -u m2b
+  # the daemons' listener holders (`__hold-listeners`) and ssh masters outlive them: each daemon
+  # starts in a cgroup this script made, so ending that cgroup ends everything it spawned
+  for n in a b; do end_cgroup "$n"; done
   [ -f "$W/sshd.pid" ] && kill "$(cat "$W/sshd.pid")"
   ip netns del m2a 2>/dev/null; ip netns del m2b 2>/dev/null
   for u in m2a m2b; do id "$u" >/dev/null 2>&1 && userdel -r "$u" 2>/dev/null; done
@@ -89,9 +97,9 @@ install -o m2b -m 600 /home/m2a/.ssh/id_ed25519.pub /home/m2b/.ssh/authorized_ke
 echo "10.99.0.2 $(cut -d' ' -f1-2 "$W/host_ed25519.pub")" | sudo -u m2a tee /home/m2a/.ssh/known_hosts >/dev/null
 
 # --- daemons
-start() { ip netns exec "m2$1" sudo -u "m2$1" -H env ACPMUX_PEER_DIAL_AT_START=1 \
+start() { ( cg_enter "$1"; exec ip netns exec "m2$1" sudo -u "m2$1" -H env ACPMUX_PEER_DIAL_AT_START=1 \
   ACPMUX_HOME="/home/m2$1/.acpmux" HOME="/home/m2$1" PATH="/home/m2$1/.local/bin:/usr/bin:/bin" \
-  setsid "/home/m2$1/.local/bin/acpmux" daemon run --log info >> "$W/$1.log" 2>&1 < /dev/null & }
+  setsid "/home/m2$1/.local/bin/acpmux" daemon run --log info >> "$W/$1.log" 2>&1 < /dev/null ) & }
 rpc() { python3 -I -c '
 import json,socket,sys
 s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(5)
@@ -131,7 +139,9 @@ print(json.dumps(a))' "$1" "$tb" "$pt" "$PUBB" | write_conf a
 }
 
 opened='o=[x for x in p["linkStats"]["attempts"] if x["outcome"]=="opened"]'
-end_ssh_master() { pkill -u m2a -x ssh || true; pkill -u m2a -f '^ssh: /home/m2a/.acpmux/run/ssh/' || true; sleep 0.3; }
+# Ask each of m2a's ssh masters to exit through its own control socket.
+end_ssh_master() { local s; for s in /home/m2a/.acpmux/run/ssh/*; do
+  [ -S "$s" ] && sudo -u m2a ssh -S "$s" -O exit placeholder >/dev/null 2>&1; done; sleep 0.3; }
 cold() { # label [nomaster]
   local out="$W/cold_$1.txt"; : > "$out"
   for i in $(seq "$ncold"); do

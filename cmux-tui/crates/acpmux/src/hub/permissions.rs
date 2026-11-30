@@ -1321,6 +1321,8 @@ fn full_access_mode(m: &SessionMeta) -> Option<String> {
 /// deny-all, rules and Web turns ahead of it. `start`: the full-access mode new chats of its
 /// profile start in now, when the chat ran it as the ask began (`Hub::plain_session_is`), which
 /// counts as cmux's own while the chat still runs it and no narrower mode cmux set stands.
+/// `standin`: full access's stand-in the chat ran as the ask began (`Hub::is_start_standin`), on a
+/// harness with no full-access mode; it counts while the chat still runs it.
 fn full_access_allow(
     session: &Session,
     request: &Value,

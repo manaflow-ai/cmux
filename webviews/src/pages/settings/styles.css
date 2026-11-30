@@ -1136,15 +1136,22 @@ mark {
   resize: vertical;
 }
 
+/* One variable per row, Vercel-style: name, kind, value, Remove, in fixed columns so rows line up.
+   The kind picker is a `ui-btn` trigger, the height, radius and fill of the fields beside it; it drew
+   as a bare square-cornered bezel, shorter than the fields, with its caret off their baseline
+   (https://github.com/manaflow-ai/cmux/issues/66913). */
 .environment-variable {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--page-size-140) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--ds-space-2);
+  width: 100%;
+  max-width: var(--page-size-520);
 }
 
-.environment-variable > .field {
-  width: var(--page-size-160);
+.environment-variable > .ui-select,
+.environment-variable > .ui-select .ui-select-button {
+  width: 100%;
 }
 
 /* Wrap complete controls rather than shrinking their labels in narrow profile editors. */
@@ -4906,7 +4913,7 @@ button.menu-disclosure {
   width: fit-content;
 }
 .models-claude-paste[open] > summary {
-  margin-bottom: 8px;
+  margin-bottom: var(--ds-space-fixed-2);
 }
 
 /* Settings > General's Replay the Intro card (ReplayIntroCard), right under Text Size: a line and a button that
@@ -4956,7 +4963,7 @@ button.menu-disclosure {
 /* A link that named nothing on the page says what it asked for. */
 .link-missing {
   display: block;
-  margin: 0 0 12px;
+  margin: 0 0 var(--ds-space-fixed-3);
 }
 
 /* RFD 0123 Slack awake card (gallery-first): the right-hand spent / allowance value. */
