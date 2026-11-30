@@ -663,3 +663,54 @@ async fn live_row_cache_matches_uncached_and_renders_only_changed_rows() {
     hub.remove_cached_closed_summary(&one.id);
     assert!(!hub.live_row_cache.lock().unwrap().contains_key(&one.id));
 }
+
+#[tokio::test]
+#[ignore]
+async fn scratch_profile_warm_list_of_live_rows() {
+    let cfg: crate::config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    for n in 0..300 {
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": format!("live-{n}"),
+                "name": format!("live-{n}"), "harness": "claude", "family": "claude",
+                "cwd": "/w", "status": "idle", "createdAt": 1, "updatedAt": 1,
+                "lastPrompt": "x".repeat(400), "preview": "y".repeat(2000),
+            }))
+            .unwrap(),
+        );
+    }
+    let _ = list_of(&hub, false, false);
+    let sessions = hub.sessions();
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        let _ = list_of(&hub, false, false);
+    }
+    let whole = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        for s in &sessions {
+            std::hint::black_box(hub.row_inputs(s, false, None));
+        }
+    }
+    let inputs = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        for s in &sessions {
+            std::hint::black_box(hub.live_row_text(s, false));
+        }
+    }
+    let texts = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        std::hint::black_box(hub.sessions());
+    }
+    let sess = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    println!(
+        "PERF 300 live: whole list {whole:.3} ms, row_inputs {inputs:.3} ms, live_row_text {texts:.3} ms, sessions() {sess:.3} ms"
+    );
+}
