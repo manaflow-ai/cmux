@@ -12,10 +12,12 @@
 public struct BlockingDetector: Sendable {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
     let table: BlockingViolationTable
+    let bridgeTable: BridgeMainCallTable
 
-    /// A detector over `table` (tests: the checks report to it inside its task-local scope).
-    init(table: BlockingViolationTable) {
+    /// A detector over `table` and `bridgeTable` (tests: the checks report to them inside their task-local scopes).
+    init(table: BlockingViolationTable, bridgeTable: BridgeMainCallTable = BridgeMainCallTable()) {
         self.table = table
+        self.bridgeTable = bridgeTable
     }
     #else
     private init() {}
@@ -27,7 +29,7 @@ public struct BlockingDetector: Sendable {
     /// - Returns: The handle to this process's detector.
     public static func forProcess() -> BlockingDetector {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        BlockingDetector(table: .shared)
+        BlockingDetector(table: .shared, bridgeTable: BridgeMainCalls.shared)
         #else
         BlockingDetector()
         #endif
@@ -80,11 +82,31 @@ public struct BlockingDetector: Sendable {
         #endif
     }
 
+    /// The bridge ops that took over 1 ms on the main thread (``bridgeCall(_:_:)``, RFD 0226), most
+    /// main-thread time first.
+    public var bridgeCalls: [BridgeMainCall] {
+        #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
+        bridgeTable.calls
+        #else
+        []
+        #endif
+    }
+
+    /// Slow main-thread bridge calls not recorded under their op: the table already held 256 ops.
+    public var bridgeOverflow: Int {
+        #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
+        bridgeTable.overflow
+        #else
+        0
+        #endif
+    }
+
     /// Zeroes every site's count (between sweep steps); the sites stay known, so a site that blocks again
     /// is counted, not sent to the sink again.
     public func resetCounts() {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
         table.resetCounts()
+        bridgeTable.resetCounts()
         #endif
     }
 }
