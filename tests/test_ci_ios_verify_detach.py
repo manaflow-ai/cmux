@@ -93,12 +93,11 @@ class Detach(unittest.TestCase):
                 self.assertEqual(run["result"], "queued")
 
     def test_sign_in_step_waits_to_the_end_as_the_base_does(self):
-        # cmux-ci refuses --detach with --sign-in (the session needs this client), and a signed-in step takes no
-        # --queue-timeout (#65950): it is followed to its verdict.
+        # cmux-ci refuses --detach with --sign-in (the session needs this client). A placed signed step is followed
+        # to its verdict; its queue wait is bounded (signed_queue_bound), then it is cancelled and requeued.
         with mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if s["mode"] == "pair-e2e" else None):
             run, seen = dispatch([], out=(0, "ok\n"), step={**STEP, "mode": "pair-e2e"})
         self.assertNotIn("--detach", seen[0])
-        self.assertNotIn("--queue-timeout", seen[0])
         self.assertIn("--sign-in", seen[0])
         self.assertEqual(run["result"], "pass")
 

@@ -60,9 +60,11 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
         self.assertEqual(run["result"], "fail")
 
-    def test_signed_in_step_waits(self) -> None:
-        _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
-        self.assertNotIn("--queue-timeout", cmd)
+    def test_signed_in_step_waits_to_a_bound(self) -> None:
+        """Run 46309866218 held a gateway runner 150 min on an unbounded signed wait; it now gets one too."""
+        with mock.patch.dict(ios_verify.os.environ, {"JOB_END_EPOCH": ""}):
+            _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
+        self.assertEqual(cmd[cmd.index("--queue-timeout") + 1], "600")
 
 
 class StepQueueBoundTest(unittest.TestCase):
