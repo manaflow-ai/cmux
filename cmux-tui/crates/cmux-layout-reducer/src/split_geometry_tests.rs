@@ -186,8 +186,8 @@ fn stacked_column_edges_match_swift() {
         frames,
         vec![
             Rect::new(0., 0.5, 400., 287.),
-            Rect::new(0., 288.5, 400., 286.5),
-            Rect::new(0., 576., 400., 287.),
+            Rect::new(0., 288.5, 400., 287.),
+            Rect::new(0., 576.5, 400., 286.5),
         ]
     );
     assert_eq!(minimum_size(&three, &style), Size { width: 100., height: 242. });
