@@ -2128,6 +2128,7 @@ if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_termin
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
 if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
 if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
 if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
 if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
