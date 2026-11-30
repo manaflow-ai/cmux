@@ -44,6 +44,11 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         2,
         "intended strict: signed token Header and Claims",
     ),
+    (
+        "cmux-tui/crates/cmux-wire-lockstep/src/lib.rs",
+        1,
+        "intended strict: Manifest is a committed spec/wire manifest read by this repo's own checks, never a peer's message",
+    ),
 ];
 
 const ROOTS: &[&str] = &["cmux-tui/crates", "cmux-next-ios/rust/crates"];
