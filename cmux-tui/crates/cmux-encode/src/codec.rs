@@ -85,10 +85,19 @@ pub trait VideoEncoder: Send {
         None
     }
     /// Why the last [`VideoEncoder::encode`] returned a keyframe nobody asked for
-    /// (`scene_change`, `usage_switch`, `resize`); `None` when it was asked for, was not a
+    /// (`scene_change`, `usage_switch`, `resize`, `warmup`); `None` when it was asked for, was not a
     /// keyframe, or the encoder cannot say.
     fn idr_cause(&self) -> Option<&'static str> {
         None
+    }
+    /// Re-warm after an idle gap, for a measurement only (VideoToolbox's
+    /// `CMUX_RD_VT_REWARM_IDLE_MS`): called while no picture comes, it re-encodes the last
+    /// picture as a repeat frame into `out` when that picture is older than the encoder's idle
+    /// threshold, and returns true. The repeat is a real frame of the stream (the next frame
+    /// references it), so the caller sends it. false: nothing encoded (off, not idle yet, or the
+    /// encoder cannot).
+    fn rewarm_if_idle(&mut self, _out: &mut Vec<u8>) -> Res<bool> {
+        Ok(false)
     }
 }
 

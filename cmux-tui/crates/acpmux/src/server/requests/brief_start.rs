@@ -123,7 +123,9 @@ async fn finish(
     // A peer daemon's connection hears that this host is over its budget, and of no other host.
     let suggestion = match &pressure {
         Some(_) if !from_peer => {
-            let v = crate::server::place::pick(hub, crate::server::place::brief_work(&brief)).await;
+            let harness = session.meta().harness.clone();
+            let work = crate::server::place::brief_work(&brief);
+            let v = crate::server::place::pick(hub, work, Some(harness.as_str())).await;
             let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
             (!flag("overloaded") && !flag("local"))
                 .then(|| v.get("pick").and_then(Value::as_str).map(str::to_owned))

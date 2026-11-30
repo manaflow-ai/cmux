@@ -32,6 +32,7 @@ use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -76,9 +77,6 @@ fn is_git_pack(path: &str) -> bool {
         })
 }
 
-/// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
-#[cfg(test)]
-const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
 const BATCH_SCAN: usize = 4096;
@@ -516,6 +514,7 @@ impl MutationGate {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (entered, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release) = std::sync::mpsc::channel();
@@ -680,7 +679,7 @@ fn marked(manifest: &Lower, folder: u32) -> bool {
 /// `skip` names what is not to be read (a hidden path, and for a file a cached one); a skipped
 /// folder is not looked into. The faulting file's size counts against
 /// [`crate::tune::readahead_bytes`], the batch
-/// holds at most [`BATCH_FILES`] files with the faulting one, and a pick looks at most
+/// holds at most [`crate::tune::readahead_files`] files with the faulting one, and a pick looks at most
 /// [`BATCH_SCAN`] entries. Each folder is looked into once, so no file is picked twice.
 fn read_ahead(manifest: &Lower, index: u32, skip: impl Fn(u32, &Entry) -> bool) -> Vec<u32> {
     let Some(faulting) = manifest.entry(index) else { return Vec::new() };
@@ -2191,6 +2190,7 @@ impl Overlay {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn pause_next_mutation(
         &self,
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
@@ -2757,7 +2757,9 @@ mod extend;
 
 #[path = "overlay_fd.rs"]
 mod fd;
-use fd::{check, fd_chmod, fd_chown, fd_utimes};
+#[cfg(target_os = "linux")]
+use fd::check;
+use fd::{fd_chmod, fd_chown, fd_utimes};
 
 #[path = "overlay_sync_status.rs"]
 mod sync;

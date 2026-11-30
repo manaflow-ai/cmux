@@ -404,7 +404,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         session.chatsError = "acpmux channel closed"
         session.daemonError = "list-workspaces reply is not an object"
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "a connected Mac says nothing in its header")
+        #expect(store.macLinkStatus["m1"] == "Connected")
         #expect(store.macLinkDiagnostics["m1"]?.contains("acpmux channel closed") == true)
         #expect(store.macLinkDiagnostics["m1"]?.contains("list-workspaces reply is not an object") == true)
 
@@ -453,9 +453,8 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
     }
 
     /// Leo, 2026-11-27: "Hidden-error changes keep Retry tested." and "When connection text is hidden, a test
-    /// still checks that a long outage shows Retry or Reconnect." A redial says nothing (no "Reconnecting", the
-    /// header line stays empty, past the quiet bound too: #53778, #57933), so a link that stays down must still
-    /// reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
+    /// still checks that a long outage shows Retry or Reconnect." A redial's header line says only
+    /// "Reconnecting…", so a link that stays down must still reach a state with Retry: the Mac's view says "Not responding" and offers Retry, and its terminals
     /// say offline. A change that hides more text and drops that step fails here. (What Retry then does:
     /// ``bannerRetryRedialsTheFocusedMacAndKeepsErrorsInDiagnostics``.)
     @Test func aLongOutageWithNoConnectionTextStillOffersRetry() async throws {
@@ -482,7 +481,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             return
         }
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "a redial says nothing")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "a redial says only that it reconnects")
         #expect(store.macConnection["m1"] == .connecting)
         #expect(!store.macReachability(mac).offersRetry, "a blip offers no Retry")
         #expect(!session.terminalsOffline)
@@ -490,7 +489,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         // A minute later, still redialing: far past every bound (the quiet bound, the stall's twice that).
         session.outage.foregrounded(at: ContinuousClock.now - .seconds(60))
         live.phaseChanged(session)
-        #expect(store.macLinkStatus["m1"] == nil, "the connection text stays hidden")
+        #expect(store.macLinkStatus["m1"] == "Reconnecting…", "the header line stays Reconnecting…")
         #expect(store.macConnection["m1"] == .failed(LiveCoordinator.stalledLine))
         #expect(store.macFailure["m1"] == .hostUnreachable)
         let reach = store.macReachability(mac)

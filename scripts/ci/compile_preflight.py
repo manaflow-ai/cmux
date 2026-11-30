@@ -329,8 +329,21 @@ def cmd_artifact(mode: str, directory: Path, key: str) -> int:
         raise ValueError("web artifact has no outputs")
     if mode == "write":
         manifest.write_text(json.dumps(current, sort_keys=True) + "\n")
-    elif json.loads(manifest.read_text()) != current:
-        raise ValueError("web artifact source key or output digest mismatch")
+    else:
+        recorded = json.loads(manifest.read_text())
+        if recorded != current:
+            # Name the side that differs: a key mismatch is the consumer's tree (an install or restore step
+            # that rewrote a key input), a file mismatch is the transport or the producer's bytes.
+            if recorded.get("source_key") != key:
+                print(f"::error title=web artifact::source key differs: producer {recorded.get('source_key')}, "
+                      f"this checkout {key} (a step before this one changed a file the key hashes: "
+                      f"git status --porcelain; scripts/cmux-next/web-bundle-key.py . --inputs)")
+            want, have = recorded.get("files", {}), current["files"]
+            for path in sorted(set(want) | set(have)):
+                if want.get(path) != have.get(path):
+                    side = "missing here" if path not in have else "not in the producer's" if path not in want else "bytes differ"
+                    print(f"::error title=web artifact::{path}: {side}")
+            raise ValueError("web artifact source key or output digest mismatch")
     return 0
 
 
