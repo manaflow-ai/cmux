@@ -99,6 +99,27 @@ import UIKit
         }
     }
 
+    /// Until the Feed is still, no height waits for its settle, no host waits, and every row whose rect is on screen
+    /// has its cell there showing a painted web view. `settled` checks the cells on screen when it runs: a row that a
+    /// later layout pass brings on screen, or whose cell reaches its row's frame a pass later, takes its web view a
+    /// frame or more after it. A test that counts the web views something makes starts from here. False if that does
+    /// not happen in `seconds`.
+    @discardableResult
+    static func restingWithRowsShown(_ rig: Rig, seconds: Double = 8) async -> Bool {
+        var resting = false
+        await wait(seconds: seconds, in: rig.window) {
+            let table = rig.table
+            let paths = (table.indexPathsForVisibleRows ?? [])
+                .filter { $0.section == 1 && table.bounds.intersects(table.rectForRow(at: $0)) }
+            let cells = paths.compactMap { table.cellForRow(at: $0) }
+            resting = rig.list.rowsSettled && heldHeights(rig.list) == 0 && renderer.census.waiting == 0
+                && cells.count == paths.count
+                && cells.allSatisfy { cell in webHost(in: cell).map { $0.isShowing && $0.isPainted } ?? true }
+            return resting
+        }
+        return resting
+    }
+
     /// Event rows the table shows on screen (every row here has a web body).
     static func visibleWebRows(_ table: UITableView) -> Int { onScreenCells(table).count }
 
@@ -220,10 +241,11 @@ import UIKit
     @Test func anAccessibilityWalkOfEveryRowMakesNoWebViews() async {
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
-            // The rows on screen have painted and taken their own heights: no row comes on screen during the walk
-            // because a row above it changed height (that row would rightly take a web view).
-            await Self.wait(seconds: 8) { Self.onScreenCells(rig.table).allSatisfy { Self.webHost(in: $0)?.isPainted == true } }
+            // The rows on screen have painted and taken their own heights (the measured ones too, which this PR
+            // applies at rest), then the Feed rests with every row on screen holding its own: no row comes on screen
+            // during the walk because a row above it changed height (that row would rightly take a web view).
             await Self.idle(rig.window, seconds: 0.3)
+            let rested = await Self.restingWithRowsShown(rig)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
             var kept: [UITableViewCell] = []
@@ -245,7 +267,8 @@ import UIKit
             let visible = Self.visibleWebRows(rig.table)
             let shownHolding = Self.onScreenCells(rig.table).filter(Self.holdsWebView).count
             let rows = Self.holders(rig.table)
-            Self.report("ax-walk", "rows=\(n) visible=\(visible) shownHolding=\(shownHolding) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(after.created - before.created) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            Self.report("ax-walk", "rows=\(n) rested=\(rested) visible=\(visible) shownHolding=\(shownHolding) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(after.created - before.created) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            #expect(rested, "before the walk, a row on screen showed no painted web view at rest within 8 s")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
             #expect(after.created == before.created, "the walk made \(after.created - before.created) web views (one WebContent process each)")
