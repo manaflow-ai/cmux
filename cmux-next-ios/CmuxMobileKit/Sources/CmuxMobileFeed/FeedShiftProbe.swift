@@ -253,11 +253,25 @@ final class FeedShiftProbe {
         if actions.count > 6 { actions.removeFirst(actions.count - 6) }
     }
 
+    /// Diag: the last scroll callbacks and frame edges, kept with each shifted frame.
+    private var motion: [String] = []
+    private func motionLine(_ line: String) {
+        motion.append(String(format: "%.3f ", CACurrentMediaTime() - startedAt) + line)
+        if motion.count > 24 { motion.removeFirst(motion.count - 24) }
+    }
+
     /// The offset moved (`scrollViewDidScroll`).
     func scrolled(_ scrollView: UIScrollView) {
         guard measuring else { return }
         let offset = scrollView.contentOffset.y
         let height = scrollView.contentSize.height
+        do {
+            let pan = scrollView.panGestureRecognizer
+            motionLine(String(format: "scroll %+.1f to %.1f %@%@%@ pan %ld tr %.1f size %+.1f",
+                              offset - lastOffset, offset, scrollView.isTracking ? "tracking" : scrollView.isDecelerating ? "decel" : "rest",
+                              isCorrecting ? " correcting" : "", inTableLayout ? " layout" : "", pan.state.rawValue,
+                              pan.translation(in: scrollView).y, height - lastContentHeight))
+        }
         defer {
             lastOffset = offset
             lastContentHeight = height
@@ -357,6 +371,8 @@ final class FeedShiftProbe {
         } else {
             lastAbove = [:]
         }
+        motionLine(String(format: "frame explained %+.1f unexplained %+.1f %@", explained, unexplained,
+                          table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"))
         let wasExplained = explained
         let wasUnexplained = unexplained
         let offsetMove = table.contentOffset.y - frameOffset
@@ -569,6 +585,7 @@ final class FeedShiftProbe {
         let these = recent.filter { $0.at > previous }.suffix(Self.frameStackCap)
         frameStacks.append(String(format: "%.2f ", now - startedAt) + "SHIFTED " + note + (these.isEmpty ? " | (no stack since the last frame)" : ""))
         for stack in these { frameStacks.append("  " + stackLine(stack.at, stack.what, stack.addresses)) }
+        for line in motion { frameStacks.append("  motion " + line) }
         recent.removeAll()
         publishStacks()
     }
