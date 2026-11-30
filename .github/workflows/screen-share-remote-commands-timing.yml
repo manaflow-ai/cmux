@@ -35,7 +35,7 @@ on:
         required: true
         type: string
       sha:
-        description: The pull request head to build (default its current head); must be the PR's head
+        description: The pull request head to build (default its current head); must be the PR's head, or feat-cmux-next's tip for a merged PR
         required: false
         default: ""
         type: string
@@ -97,6 +97,15 @@ jobs:
           if [ -n "$head" ] && printf '%s\n' "$refs" | awk -v h="$head" '$1 == h && $2 ~ /^refs\/heads\// {f=1} END {exit !f}'; then
             pr_row="$(printf '%s\t%s' "$head" "$GH_REPO")"
           fi
+          # A merged PR (its branch deleted, its change on feat-cmux-next): time feat-cmux-next's tip, given as
+          # `sha`. Run 46527383837: #67638 merged 2 min before, so no branch tip matched its head.
+          base_tip="$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/feat-cmux-next" {print $1; exit}')"
+          if [ -n "$SHA_INPUT" ] && [ "$SHA_INPUT" = "$base_tip" ]; then
+            echo "Timing feat-cmux-next's tip $base_tip for #$PR" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "sha=$base_tip" >> "$GITHUB_OUTPUT"
+            echo "runs=$RUNS" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tries=0
           while [ -z "$pr_row" ]; do
             if pr_row=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv' 2>"$RUNNER_TEMP/pr.err"); then
@@ -115,6 +124,10 @@ jobs:
             sleep 30
           done
           read -r head repo <<<"$pr_row"
+          if [ -z "$head" ] || [ -z "$repo" ]; then
+            echo "::error::could not read #$PR's head (an empty answer, not a fork); a merged PR: dispatch with sha=<feat-cmux-next tip>"
+            exit 1
+          fi
           if [ "$repo" != "$GH_REPO" ]; then
             echo "::error::#$PR is from a fork ($repo); only this repository's branches are built beside the staging account"
             exit 1
