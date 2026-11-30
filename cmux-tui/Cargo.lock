@@ -3142,6 +3142,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tracing",
  "tower",
  "tower-http",
  "url",
