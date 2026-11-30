@@ -226,19 +226,10 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
     let credentials = RelayCredentialSource::callback(|| async {
         Ok::<_, ()>(signed_ticket(unix_wall(), 3_600))
     });
-    let _registration = register_relay_daemon_with_credentials(
-        daemon,
-        RelayDaemonConfig {
-            endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
-            slot: "clock-jump-slot".into(),
-            ticket: String::new(),
-            maximum_frame_bytes: 65_535,
-            control_timeout: Duration::from_secs(2),
-        },
-        credentials,
-    )
-    .await
-    .unwrap();
+    let _registration =
+        register_relay_daemon_with_credentials(daemon, test_daemon_config(address), credentials)
+            .await
+            .unwrap();
 
     assert!(announce_registrations_pausing(Duration::from_secs(2)).await >= 1);
     // Young heartbeats may come before it; the pausing Ping is answered, then nothing.
@@ -254,4 +245,16 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
     let after = tokio::time::timeout(Duration::from_secs(4), heard.recv()).await;
     assert!(after.is_err(), "the registration pinged after it was told its VM pauses: {after:?}");
     relay.abort();
+}
+
+/// The daemon config these tests register with.
+fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+    // struct-literal-ok: the one place these tests build it; a new field fails here alone
+    RelayDaemonConfig {
+        endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
+        slot: "clock-jump-slot".into(),
+        ticket: String::new(),
+        maximum_frame_bytes: 65_535,
+        control_timeout: Duration::from_secs(2),
+    }
 }
