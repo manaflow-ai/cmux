@@ -255,12 +255,12 @@ impl LayoutTree {
         let targets = self.outermost(split);
         let mut moved = false;
         for index in targets {
-            if let Kind::Split { ratio: old, .. } = &mut self.nodes[index].kind {
-                if old.to_bits() != ratio.to_bits() {
-                    *old = ratio;
-                    moved = true;
-                    self.mark_path_dirty(index);
-                }
+            if let Kind::Split { ratio: old, .. } = &mut self.nodes[index].kind
+                && old.to_bits() != ratio.to_bits()
+            {
+                *old = ratio;
+                moved = true;
+                self.mark_path_dirty(index);
             }
         }
         let mut changes = Changes::default();

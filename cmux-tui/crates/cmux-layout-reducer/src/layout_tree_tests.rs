@@ -180,7 +180,7 @@ fn balanced(n: usize) -> TreeNode {
         let mid = lo + (hi - lo) / 2;
         TreeNode::Split {
             split: format!("s{lo}-{hi}"),
-            axis: if depth % 2 == 0 { SplitAxis::Horizontal } else { SplitAxis::Vertical },
+            axis: if depth.is_multiple_of(2) { SplitAxis::Horizontal } else { SplitAxis::Vertical },
             ratio: (mid - lo) as f64 / (hi - lo) as f64,
             a: Box::new(build(lo, mid, depth + 1)),
             b: Box::new(build(mid, hi, depth + 1)),
