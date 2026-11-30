@@ -1,0 +1,39 @@
+{
+  "files": [
+    {
+      "path": "__init__.py",
+      "sha256": "89054761edbde459e4ed159e39f1cc447b98df60a52ced4e2b4a29ea85f6cf80",
+      "size": 449
+    },
+    {
+      "path": "_schema.py",
+      "sha256": "7b782fa18623fdd34b9b937aa43196a97f1686b68fc404e1a2c6528506b9aa4e",
+      "size": 536773
+    },
+    {
+      "path": "client.py",
+      "sha256": "5018b5d9aa9885befed7f66d8f4c5b25a039cf0e9c46530a181f918bf2f0428e",
+      "size": 133383
+    },
+    {
+      "path": "codec.py",
+      "sha256": "fa07d12540c52a3fe2bbd42aea393c58d19ea6a48c78a5a454bcf4d0a4807f49",
+      "size": 63821
+    },
+    {
+      "path": "metadata.py",
+      "sha256": "393af5a10815c445db940fca51a9644acea301722766efe0b5f273b90ef61599",
+      "size": 148836
+    },
+    {
+      "path": "models.py",
+      "sha256": "cca65c2e4cfd0ed6e888e5616ea52239de451d34af1b73bc5989c362edf08737",
+      "size": 264298
+    }
+  ],
+  "format": 1,
+  "ir_sha256": "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208",
+  "language": "python",
+  "mux_protocol": 12,
+  "schema_version": 2
+}
