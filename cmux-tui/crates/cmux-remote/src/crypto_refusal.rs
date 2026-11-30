@@ -93,11 +93,13 @@ pub(crate) fn refusal_for(error: &CryptoError) -> Option<HandshakeRefusal> {
         CryptoError::PayloadTooLarge(size) => {
             Some(HandshakeRefusal::terminal(format!("handshake message is too large: {size}")))
         }
-        // The daemon's own state failed (randomness, its key, a store): another try may not.
-        CryptoError::Random(_) | CryptoError::Link(_) | CryptoError::Noise(_) => {
+        // The daemon's own state failed (randomness, a store): another try may not.
+        CryptoError::Random(_) | CryptoError::Link(_) => {
             Some(HandshakeRefusal::retryable(format!("the daemon could not answer: {error}")))
         }
-        CryptoError::MissingRemoteStatic
+        // Noise setup refused this prelude's parameters; the same dial fails the same way.
+        CryptoError::Noise(_)
+        | CryptoError::MissingRemoteStatic
         | CryptoError::DaemonKeyMismatch { .. }
         | CryptoError::HandshakeTimeout { .. } => {
             Some(HandshakeRefusal::terminal(error.to_string()))
@@ -127,7 +129,7 @@ pub(crate) fn stale_pin_refusal(pattern: Pattern, daemon: &[u8; 32]) -> Handshak
 pub(crate) async fn refuse_handshake(
     link: Box<dyn FrameLink>,
     refusal: &HandshakeRefusal,
-    error: &dyn fmt::Display,
+    error: &str,
     drain: bool,
 ) {
     tracing::warn!(

@@ -927,7 +927,7 @@ impl RemoteDaemon {
             // refusal instead of "link closed during handshake". No drain: under a handshake
             // flood this link must not hold a task for longer than one send.
             let refusal = HandshakeRefusal::retryable(DaemonError::HandshakeBusy.to_string());
-            refuse_handshake(raw, &refusal, &DaemonError::HandshakeBusy, false).await;
+            refuse_handshake(raw, &refusal, &refusal.reason, false).await;
             return Err(DaemonError::HandshakeBusy);
         };
         let verified = tokio::time::timeout(

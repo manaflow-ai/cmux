@@ -153,10 +153,11 @@ fn no_noise_message_2_reads_as_a_refusal() {
             let daemon = StaticIdentity::generate().unwrap();
             let client = StaticIdentity::generate().unwrap();
             let params: NoiseParams = pattern.noise_name().parse().unwrap();
+            let daemon_public = daemon.public_key();
             let mut initiator =
                 snow::Builder::new(params.clone()).local_private_key(client.private_key()).unwrap();
             if pattern == Pattern::Ik {
-                initiator = initiator.remote_public_key(&daemon.public_key()).unwrap();
+                initiator = initiator.remote_public_key(&daemon_public).unwrap();
             }
             let mut initiator = initiator.build_initiator().unwrap();
             let mut responder = snow::Builder::new(params)
@@ -229,7 +230,7 @@ async fn a_busy_refusal_reaches_the_client_as_retryable() {
     let busy = HandshakeRefusal::retryable("too many concurrent remote handshakes");
     tokio::spawn({
         let busy = busy.clone();
-        async move { refusal::refuse_handshake(Box::new(far), &busy, &"busy", false).await }
+        async move { refusal::refuse_handshake(Box::new(far), &busy, "busy", false).await }
     });
     let config = client(&device, None, ClientAuthMode::Carrier);
     let refusal = refusal_of(initiate_secure_link(Box::new(near), config).await);

@@ -821,7 +821,7 @@ pub(crate) async fn verify_secure_link(
             Ok(opened) => opened,
             Err(PreNoiseFailure { error, refusal }) => {
                 if let Some(refusal) = refusal.or_else(|| refusal::refusal_for(&error)) {
-                    refusal::refuse_handshake(link, &refusal, &error, true).await;
+                    refusal::refuse_handshake(link, &refusal, &error.to_string(), true).await;
                 }
                 return Err(error);
             }
