@@ -1,3 +1,4 @@
+public import AppKit
 import CmuxNextCodeRouter
 public import CmuxNextDesign
 public import SwiftUI
@@ -34,6 +35,14 @@ public struct AccountsSectionView: View {
             }
         }
         .onAppear { model.refresh() }
+    }
+}
+
+public extension AccountsSectionView {
+    /// The section in an AppKit view, padded and `width` wide, for an AppKit caller that must not import SwiftUI
+    /// (AccountsUiScene, NO-SWIFTUI): the hosting stays in this allowlisted file.
+    @MainActor static func hostingView(model: AccountsModel, palette: AccountsPalette, width: CGFloat, padding: CGFloat) -> NSView {
+        NSHostingView(rootView: AccountsSectionView(model: model, palette: palette).padding(padding).frame(width: width))
     }
 }
 

@@ -1,6 +1,5 @@
 #if DEBUG
 public import AppKit
-import SwiftUI
 
 /// DEBUG ONLY: the UI shell's Accounts scene (Prototypes/UiLayerHost `cmux-ui-accounts --shoot DIR --scene
 /// accounts-section`, goal auto-ui-preview-under-60s). It draws ``AccountsSectionView`` over
@@ -14,10 +13,7 @@ public struct AccountsUiScene {
     public static func show() -> [AnyObject] {
         let services = MockAccountsServices()
         let model = AccountsModel(services: services)
-        let root = AccountsSectionView(model: model, palette: .app)
-            .padding(20)
-            .frame(width: 560)
-        let host = NSHostingView(rootView: root)
+        let host = AccountsSectionView.hostingView(model: model, palette: .app, width: 560, padding: 20)
         let size = host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: 560, height: max(size.height, 480))),
                               styleMask: [.titled], backing: .buffered, defer: false)
