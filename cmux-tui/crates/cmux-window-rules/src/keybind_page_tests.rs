@@ -177,8 +177,13 @@ fn the_wire_shape_the_app_sends() {
 
 #[test]
 fn sources_read_the_apps_names() {
-    for (name, source) in [("ghostty-fallback", Source::GhosttyFallback), ("default", Source::Default),
-                           ("app", Source::App), ("ghostty", Source::Ghostty), ("user", Source::User)] {
+    for (name, source) in [
+        ("ghostty-fallback", Source::GhosttyFallback),
+        ("default", Source::Default),
+        ("app", Source::App),
+        ("ghostty", Source::Ghostty),
+        ("user", Source::User),
+    ] {
         assert_eq!(serde_json::from_value::<Source>(json!(name)).unwrap(), source);
     }
 }
