@@ -241,7 +241,8 @@ jobs:
         id: mirror-1
         if: github.repository == 'manaflow-ai/cmux' && steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
-        timeout-minutes: 3
+        # Under a third of the 3-min job: a hung mirror must leave time for the fallbacks below.
+        timeout-minutes: 1
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
