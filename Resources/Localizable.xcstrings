@@ -674922,55 +674922,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text: fuzzy names and titles, literal contents. Glob and Regex match everything the way tmux find-window does."
+            "value": "Text: fuzzy names and titles, literal contents. Glob matches the way tmux find-window does. Regex uses ICU syntax rather than tmux's POSIX syntax. Unlike tmux, contents include history above the screen."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "نص: أسماء وعناوين تقريبية ومحتوى حرفي. نمط glob والتعبير النمطي يطابقان كل شيء كما يفعل tmux find-window."
+            "value": "نص: أسماء وعناوين تقريبية ومحتوى حرفي. نمط glob يطابق كما يفعل tmux find-window. التعبير النمطي يستخدم صياغة ICU بدلًا من صياغة POSIX في tmux. على خلاف tmux، يشمل المحتوى السجل الذي فوق الشاشة."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Freitext: unscharfe Namen und Titel, wörtliche Inhalte. Platzhalter und reguläre Ausdrücke vergleichen alles wie tmux find-window."
+            "value": "Freitext: unscharfe Namen und Titel, wörtliche Inhalte. Platzhalter vergleichen wie tmux find-window. Reguläre Ausdrücke verwenden ICU-Syntax statt der POSIX-Syntax von tmux. Anders als bei tmux umfassen Inhalte auch den Verlauf oberhalb des Bildschirms."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texto: nombres y títulos aproximados, contenido literal. Comodín y expresión regular buscan en todo como tmux find-window."
+            "value": "Texto: nombres y títulos aproximados, contenido literal. El comodín busca como tmux find-window. La expresión regular usa la sintaxis ICU y no la sintaxis POSIX de tmux. A diferencia de tmux, el contenido incluye el historial por encima de la pantalla."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Texte : noms et titres approximatifs, contenu littéral. Joker et expression régulière comparent tout comme tmux find-window."
+            "value": "Texte : noms et titres approximatifs, contenu littéral. Le joker compare comme tmux find-window. L’expression régulière suit la syntaxe ICU et non la syntaxe POSIX de tmux. Contrairement à tmux, le contenu inclut l’historique au-dessus de l’écran."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "テキスト：名前とタイトルはあいまい検索、内容は文字どおりに検索します。グロブと正規表現は tmux find-window と同じ方法ですべてを照合します。"
+            "value": "テキスト：名前とタイトルはあいまい検索、内容は文字どおりに検索します。グロブは tmux find-window と同じ方法で照合します。正規表現は tmux の POSIX 構文ではなく ICU 構文を使います。tmux と異なり、内容には画面より上の履歴も含まれます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "텍스트: 이름과 제목은 퍼지 검색, 내용은 문자 그대로 검색합니다. 글롭과 정규식은 tmux find-window와 같은 방식으로 모두 검색합니다."
+            "value": "텍스트: 이름과 제목은 퍼지 검색, 내용은 문자 그대로 검색합니다. 글롭은 tmux find-window와 같은 방식으로 검색합니다. 정규식은 tmux의 POSIX 문법이 아닌 ICU 문법을 사용합니다. tmux와 달리 내용에는 화면 위의 기록도 포함됩니다."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文本：名称和标题使用模糊匹配，内容使用字面匹配。通配符和正则的匹配方式与 tmux find-window 相同。"
+            "value": "文本：名称和标题使用模糊匹配，内容使用字面匹配。通配符的匹配方式与 tmux find-window 相同。正则使用 ICU 语法，而不是 tmux 的 POSIX 语法。与 tmux 不同，内容还包括屏幕上方的历史记录。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "文字：名稱與標題使用模糊比對，內容使用字面比對。萬用字元與正規表示式的比對方式與 tmux find-window 相同。"
+            "value": "文字：名稱與標題使用模糊比對，內容使用字面比對。萬用字元的比對方式與 tmux find-window 相同。正規表示式使用 ICU 語法，而非 tmux 的 POSIX 語法。與 tmux 不同，內容也包含畫面上方的歷史記錄。"
           }
         }
       }

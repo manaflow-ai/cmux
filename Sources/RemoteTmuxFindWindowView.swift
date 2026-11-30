@@ -86,7 +86,7 @@ struct RemoteTmuxFindWindowView: View {
             .fixedSize()
             .safeHelp(String(
                 localized: "remoteTmux.findWindow.syntax.help",
-                defaultValue: "Text: fuzzy names and titles, literal contents. Glob and Regex match everything the way tmux find-window does."
+                defaultValue: "Text: fuzzy names and titles, literal contents. Glob matches the way tmux find-window does. Regex uses ICU syntax rather than tmux's POSIX syntax. Unlike tmux, contents include history above the screen."
             ))
             Picker(selection: $model.options.caseMode) {
                 Text(String(localized: "remoteTmux.findWindow.case.smart", defaultValue: "Smart Case")).tag(PaneContentCaseMode.smart)
