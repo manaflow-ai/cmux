@@ -201,7 +201,12 @@ impl Rig {
         let clock = ManualClock::new(T0);
         let importer = Arc::new(StubImporter::default());
         let me = Holder::device(device);
-        let options = HolderOptions { clock: clock.clone(), network: None, new_chats: None };
+        let options = HolderOptions {
+            clock: clock.clone(),
+            network: None,
+            new_chats: None,
+            ..HolderOptions::default()
+        };
         let chosen: Arc<dyn SessionImporter> = match make {
             Some(make) => make(hub.clone(), cloud.clone(), root.path().join("imports")),
             None => importer.clone(),
