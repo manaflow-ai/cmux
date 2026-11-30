@@ -115,17 +115,28 @@ pub(crate) async fn host_health_with(
     // What `_acpmux/autocloud_enroll` saved wins over the settings key (`Enrollment::resolve`).
     let saved = hub.config.read().await.auto_cloud_enroll.clone();
     v.set("autoCloud", json!(crate::autocloud_enroll::report_now(saved.as_ref())));
-    // A Claude session started here from another machine would fail at create with no sign-in
-    // (`claude_cloud_auth::remote_sign_in_missing`): said only when so, so an older reader and a
-    // host that can run one read the same. The automatic pick leaves the host out of a Claude
-    // start (`placement::claude_signin_refusal`).
-    if crate::claude_cloud_auth::remote_sign_in_missing_here() {
-        v.set("signIn", json!({"claude": {"remote": false}}));
-    }
     // What the machine health loop found wrong and could not fix
     // (`machine_health.rs`); none on a machine without the loop.
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
+    }
+    // The harnesses whose sign-in is broken here (`placement::sign_in`): placement skips this
+    // machine for a new lane of one of them. A Claude session started here from another machine
+    // would also fail at create with no sign-in (`claude_cloud_auth::remote_sign_in_missing`):
+    // `signIn.claude.remote: false`, said only when so; the automatic pick leaves the host out of
+    // a Claude start (`placement::claude_signin_refusal`).
+    // Both readings share `signIn`: the census's `state` entries and the `claude.remote` flag above.
+    let mut sign_in = hub.sign_in_census();
+    if crate::claude_cloud_auth::remote_sign_in_missing_here()
+        && let Some(o) = sign_in.as_object_mut()
+    {
+        let claude = o.entry("claude").or_insert_with(|| json!({}));
+        if let Some(c) = claude.as_object_mut() {
+            c.insert("remote".to_owned(), json!(false));
+        }
+    }
+    if sign_in.as_object().is_some_and(|o| !o.is_empty()) {
+        v.set("signIn", sign_in);
     }
     if !origin.web_class() {
         v.set("host", json!(crate::hub::host_label()));
