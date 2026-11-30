@@ -182,6 +182,10 @@ def main() -> int:
             tab_id = None
         if not tab_id:
             raise RuntimeError(f"tab new-mac-screen gave no tab (exit {tab.returncode})")
+        # Select the tab before the replay: an automation open never selects it, and an unselected tab has no
+        # window (window_id null), so it decoded every frame and presented none (11-29 on three Macs:
+        # frames_presented 0, window_on_primary_display false). `tab <id> focus` selects it (as cmux#66954 did).
+        subprocess.run([cli, "tab", str(tab_id), "focus"], env=cli_env, capture_output=True, text=True, timeout=30)
         replay = subprocess.run([cli, "app", "mac-screen-replay", "--tab", str(tab_id), "--path", str(movie),
                                  "--frames", args.get("frames", "120"), "--json"],
                                 env=cli_env, capture_output=True, text=True, timeout=200)
