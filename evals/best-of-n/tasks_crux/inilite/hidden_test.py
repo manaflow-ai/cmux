@@ -71,3 +71,25 @@ def test_parse_errors_carry_line_number():
             assert e.lineno == line, (text, e.lineno)
         else:
             raise AssertionError(f"no ParseError for {text!r}")
+
+
+def test_default_section_fallback():
+    conf = parse("shell = zsh\nroot = /r\n[pane]\ncwd = ${root}/w\n[tab]\nshell = fish\nx = ${pane:shell}\n")
+    assert get(conf, "pane", "shell") == "zsh"
+    assert get(conf, "tab", "shell") == "fish"
+    assert get(conf, "nosuch", "SHELL") == "zsh"
+    assert conf["pane"] == {"cwd": "/r/w"}
+    assert conf["tab"]["x"] == "zsh"
+
+
+def test_header_inline_comment():
+    conf = parse("[pane]  # sizes\nw = 3\n[tab] ; x\n")
+    assert conf["pane"] == {"w": "3"} and conf["tab"] == {}
+
+
+def test_backslash_join():
+    conf = parse("[c]\ncmd = ls \\\n-la \\\n   /tmp  ; dir\nnext = 1\npath = c:\\\\\nother = 2\n")
+    assert conf["c"]["cmd"] == "ls -la /tmp"
+    assert conf["c"]["next"] == "1"
+    assert conf["c"]["path"] == "c:\\\\"
+    assert conf["c"]["other"] == "2"

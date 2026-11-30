@@ -47,6 +47,13 @@ class WeighLRU:
     def unpin(self, key):
         self._pinned.discard(key)
 
+    def resize(self, capacity):
+        """Set a new capacity, evicting least recently used entries to fit."""
+        self.capacity = capacity
+        while self.used > capacity and self._data:
+            k, (v, s) = self._data.popitem(last=False)
+            self.used -= s
+
     def put(self, key, value, size):
         if size < 0:
             raise ValueError("size must be >= 0")

@@ -17,16 +17,13 @@ def _class(pat: str, i: int):
         k += 2 if pat[k] == "\\" else 1
     if k >= len(pat):
         return None
-    raw, m = pat[start:k], []
-    q = 0
+    raw, body, q = pat[start:k], [], 0
     while q < len(raw):
-        if raw[q] == "\\" and q + 1 < len(raw):
-            m.append(raw[q + 1])
-            q += 2
-        else:
-            m.append(raw[q])
-            q += 1
-    body = "".join("\\" + c if c in "\\^[]" else c for c in m)
+        lit = raw[q] == "\\" and q + 1 < len(raw)
+        c = raw[q + 1] if lit else raw[q]
+        body.append("\\" + c if c in "\\^[]" or (lit and c == "-") else c)
+        q += 2 if lit else 1
+    body = "".join(body)
     rx = f"[^{body}/]" if neg else f"(?!/)[{body}]"
     return rx, k + 1
 

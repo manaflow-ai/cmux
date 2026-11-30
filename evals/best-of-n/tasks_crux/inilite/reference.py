@@ -52,21 +52,37 @@ def _split(line: str):
     return line[:i].strip(), line[i + 1:].strip()
 
 
+def _take_join(raw, section, key):
+    """A value ending in an unquoted backslash joins the next line: drop the backslash, return the key."""
+    v = raw[section][key]
+    if v.endswith("\\") and not v.endswith("\\\\"):
+        raw[section][key] = v[:-1]
+        return key
+    return None
+
+
 def parse(text: str) -> dict[str, dict[str, str]]:
     raw: dict[str, dict[str, str]] = {}
     section = None
     last_key = None
+    joining = None
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
-        if not stripped:
+        if not stripped and joining is None:
             last_key = None
             continue
         if stripped[0] in "#;":
             continue
+        if joining is not None:
+            raw[section][joining] += _strip_comment(stripped)
+            joining = _take_join(raw, section, joining)
+            continue
         if line[0] in " \t" and last_key is not None:
             raw[section][last_key] += "\n" + _strip_comment(stripped)
+            joining = _take_join(raw, section, last_key)
             continue
         if stripped.startswith("["):
+            stripped = _strip_comment(stripped)
             if not stripped.endswith("]") or not stripped[1:-1].strip():
                 raise ParseError(lineno, "bad section header")
             section = stripped[1:-1].strip()
@@ -82,6 +98,7 @@ def parse(text: str) -> dict[str, dict[str, str]]:
         key = kv[0].lower()
         raw[section][key] = _strip_comment(kv[1])
         last_key = key
+        joining = _take_join(raw, section, key)
     unquoted = {s: {k: _unquote(v) for k, v in keys.items()} for s, keys in raw.items()}
     return {s: {k: _interpolate(unquoted, s, k, ()) for k in keys} for s, keys in unquoted.items()}
 
@@ -102,6 +119,8 @@ def _interpolate(conf, section: str, key: str, stack: tuple) -> str:
             ref = value[i + 2:end]
             sec, _, name = ref.rpartition(":") if ":" in ref else (section, "", ref)
             name = name.strip().lower()
+            if name not in conf.get(sec, {}) and name in conf.get("", {}):
+                sec = ""
             if sec not in conf or name not in conf[sec]:
                 raise InterpolationError(f"no {sec}:{name} (in {section}:{key})")
             out.append(_interpolate(conf, sec, name, stack + ((section, key),)))
@@ -113,4 +132,7 @@ def _interpolate(conf, section: str, key: str, stack: tuple) -> str:
 
 
 def get(conf: dict, section: str, key: str, default=None):
-    return conf.get(section, {}).get(key.lower(), default)
+    key = key.lower()
+    if key in conf.get(section, {}):
+        return conf[section][key]
+    return conf.get("", {}).get(key, default)

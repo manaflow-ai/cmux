@@ -116,3 +116,59 @@ def test_random_ops_keep_invariants():
                 c.delete(k)
             assert c.used <= 100
             assert c.used == sum(sizes[k] for k in c.keys())
+
+
+def test_pins_nest():
+    c = WeighLRU(20)
+    c.put("a", 1, 10)
+    c.put("b", 2, 10)
+    c.pin("a")
+    c.pin("a")
+    c.unpin("a")
+    c.put("c", 3, 10)
+    assert c.keys() == ["a", "c"]
+    c.unpin("a")
+    c.unpin("a")  # extra unpin is a no-op
+    c.put("d", 4, 10)
+    assert c.keys() == ["c", "d"]
+
+
+def test_replace_keeps_pins_delete_drops_them():
+    c = WeighLRU(20)
+    c.put("a", 1, 10)
+    c.pin("a")
+    c.put("a", 2, 10)
+    c.put("b", 3, 10)
+    c.put("c", 4, 10)
+    assert "a" in c and c.keys() == ["a", "c"]
+    c.delete("a")
+    c.put("a", 5, 10)
+    c.put("d", 6, 10)
+    c.put("e", 7, 10)
+    assert "a" not in c
+
+
+def test_resize_evicts_unpinned_lru_and_calls_hook():
+    ev = []
+    c = WeighLRU(40, on_evict=lambda k, v: ev.append(k))
+    for k in "abcd":
+        c.put(k, k, 10)
+    c.pin("a")
+    c.resize(25)
+    assert c.capacity == 25 and c.keys() == ["a", "d"] and c.used == 20 and ev == ["b", "c"]
+
+
+def test_resize_below_pinned_changes_nothing():
+    ev = []
+    c = WeighLRU(40, on_evict=lambda k, v: ev.append(k))
+    for k in "abcd":
+        c.put(k, k, 10)
+    c.pin("b")
+    c.pin("c")
+    try:
+        c.resize(15)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("resize below the pinned total did not raise ValueError")
+    assert c.capacity == 40 and c.keys() == list("abcd") and ev == []

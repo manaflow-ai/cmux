@@ -19,4 +19,10 @@ Contract (`parse(text)` returns `{section: {key: value}}`, all values `str`; kee
 - Interpolation, after unquoting: `${key}` is the value of `key` in the same section, `${section:key}` the value in
   another section (the last `:` splits them; `${:key}` is section `""`), references resolve recursively, and `$$`
   is a literal `$`. A missing key or a reference cycle raises `InterpolationError`.
+- Section `""` holds defaults: a key missing from a section falls back to section `""`, both for `get` and for a
+  `${key}` or `${section:key}` reference. `parse`'s result still lists only the keys written in each section.
+- A header line may carry an inline comment (`[pane]  # sizes`).
+- A value (after its inline comment is dropped) that ends in a single `\` joins the next line: the `\` is removed
+  and the next line, stripped and with its inline comment dropped, is appended with no separator, whatever its
+  indentation, even if it is blank. A value ending in `\\` does not join (the backslashes stay).
 - Any other line raises `ParseError` whose `lineno` is its 1-based line number.

@@ -19,7 +19,7 @@ class WeighLRU:
         self.capacity = capacity
         self.on_evict = on_evict
         self._data = OrderedDict()  # key -> (value, size); first is least recently used
-        self._pinned = set()
+        self._pinned = {}  # key -> pin depth
         self.used = 0
 
     def __len__(self):
@@ -41,10 +41,40 @@ class WeighLRU:
     def pin(self, key):
         if key not in self._data:
             raise KeyError(key)
-        self._pinned.add(key)
+        self._pinned[key] = self._pinned.get(key, 0) + 1
 
     def unpin(self, key):
-        self._pinned.discard(key)
+        depth = self._pinned.get(key, 0)
+        if depth <= 1:
+            self._pinned.pop(key, None)
+        else:
+            self._pinned[key] = depth - 1
+
+    def resize(self, capacity):
+        """Set a new capacity, evicting least recently used unpinned entries to fit; raise ValueError and change
+        nothing if the pinned entries alone exceed it."""
+        if capacity < 0:
+            raise ValueError("capacity must be >= 0")
+        need = self.used - capacity
+        victims = []
+        for k, (_, s) in self._data.items():
+            if need <= 0:
+                break
+            if k in self._pinned:
+                continue
+            victims.append(k)
+            need -= s
+        if need > 0:
+            raise ValueError("pinned entries exceed the new capacity")
+        self.capacity = capacity
+        evicted = []
+        for k in victims:
+            v, s = self._data.pop(k)
+            self.used -= s
+            evicted.append((k, v))
+        if self.on_evict:
+            for k, v in evicted:
+                self.on_evict(k, v)
 
     def put(self, key, value, size):
         if size < 0:
@@ -83,7 +113,7 @@ class WeighLRU:
         if entry is None:
             return False
         self.used -= entry[1]
-        self._pinned.discard(key)
+        self._pinned.pop(key, None)
         return True
 
     def keys(self):
