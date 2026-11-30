@@ -531,6 +531,8 @@ fn reported_rows(claude: &Value) -> Vec<ToolRow> {
     rows
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 #[cfg(test)]
 mod alias_tests {
     use super::*;
@@ -544,6 +546,7 @@ mod alias_tests {
             enabled: true,
             can_toggle: true,
             status: None,
+            ..Default::default()
         }
     }
 
@@ -557,6 +560,7 @@ mod alias_tests {
                 rows: rows.clone().into(),
                 off: vec![format!("mcp:{name}")],
                 mutable: true,
+                ..Default::default()
             };
             assert_eq!(disallowed_args(&tools), ["--disallowedTools", &format!("mcp__{name}")]);
         }
@@ -567,8 +571,12 @@ mod alias_tests {
         let rows = vec![row("cmux-agent", "cmux")];
         assert_eq!(tool_row(&rows, "mcp:acpmux").unwrap().id, "mcp:cmux-agent");
         assert!(tool_row(&[row("acpmux", "claude")], "mcp:cmux-agent").is_none());
-        let tools =
-            ToolInventory { rows: rows.into(), off: vec!["mcp:cmux-agent".into()], mutable: true };
+        let tools = ToolInventory {
+            rows: rows.into(),
+            off: vec!["mcp:cmux-agent".into()],
+            mutable: true,
+            ..Default::default()
+        };
         assert_eq!(disallowed_args(&tools), ["--disallowedTools", "mcp__cmux-agent"]);
     }
 
@@ -582,6 +590,7 @@ mod alias_tests {
             rows: vec![row("acpmux", "cmux")].into(),
             off: vec!["mcp:acpmux".into()],
             mutable: true,
+            ..Default::default()
         };
         let mut profile = launch_profile();
         apply_off_choices(&mut profile, &old, "cmux-agent");
@@ -595,6 +604,7 @@ mod alias_tests {
             rows: vec![row("cmux-agent", "cmux")].into(),
             off: vec!["mcp:cmux-agent".into()],
             mutable: true,
+            ..Default::default()
         };
         let mut profile = launch_profile();
         apply_off_choices(&mut profile, &current, "acpmux");
@@ -609,6 +619,7 @@ mod alias_tests {
                 rows: vec![row("cmux-agent", "cmux"), row("acpmux", "claude")].into(),
                 off: vec![format!("mcp:{name}")],
                 mutable: true,
+                ..Default::default()
             };
             let mut profile = launch_profile();
             apply_off_choices(&mut profile, &old, "cmux-agent");

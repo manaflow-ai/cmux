@@ -291,6 +291,7 @@ fn denied_legacy_identity_stays_denied_in_the_generated_direct_mcp_config() {
                 command: "cmux".into(),
                 args: vec!["acpmux-mcp".into()],
                 env: vec![],
+                ..Default::default()
             }],
             ..Default::default()
         }
