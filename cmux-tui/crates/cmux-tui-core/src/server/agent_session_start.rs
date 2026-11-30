@@ -499,6 +499,10 @@ pub(crate) struct StartTimings {
     /// first pool rule it failed (`not_person`, `session_env`, ...), so a Cloud start's row says
     /// what kept it off a warm agent.
     session_new_unshaped: Option<String>,
+    /// acpmux's `startPoolWhy` for a `cold` start: which way its pool claim missed (`no_entry`,
+    /// `key_changed,machine`, `secrets_changed`, ...), so a Cloud start that paid the agent boot
+    /// says why (M3: a warmed home chat whose claim still went cold, 2026-11-29 23:03Z).
+    session_new_cold: Option<String>,
     /// The phase the start was in last ([`StartTimings::at`]): a bare `refused` names it in
     /// `data.step`, so its reader knows which call acpmux refused (the 2026-11-27T20:12Z
     /// notify-banner-click row said only "acpmux refused the request").
@@ -526,6 +530,19 @@ fn session_new_unshaped(created: &Value) -> Option<String> {
             && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b',')
     });
     Some(why.unwrap_or("unknown").to_owned())
+}
+
+/// acpmux's `startPoolWhy` for a `cold` `session/new` (`StartTimings::session_new_cold`): the
+/// comma-joined snake_case miss, or nothing when acpmux does not say (an older acpmux).
+fn session_new_cold(created: &Value) -> Option<String> {
+    let pool = created.pointer("/_meta/acpmux")?;
+    if pool.get("startPool").and_then(Value::as_str)? != "cold" {
+        return None;
+    }
+    let why = pool.get("startPoolWhy").and_then(Value::as_str)?;
+    let ok = (1..=200).contains(&why.len())
+        && why.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b == b',');
+    ok.then(|| why.to_owned())
 }
 
 /// Milliseconds since `since`, saturating.
@@ -589,6 +606,9 @@ impl StartTimings {
         }
         if let Some(why) = &self.session_new_unshaped {
             out.insert("session_new_unshaped".to_owned(), json!(why));
+        }
+        if let Some(why) = &self.session_new_cold {
+            out.insert("session_new_cold".to_owned(), json!(why));
         }
         Value::Object(out)
     }
@@ -1446,6 +1466,7 @@ fn start_and_bind(
     let created = created?;
     timings.session_new_warm = session_new_warm(&created);
     timings.session_new_unshaped = session_new_unshaped(&created);
+    timings.session_new_cold = session_new_cold(&created);
     let settle = Instant::now();
     timings.at("settle");
     let session = created
