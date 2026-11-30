@@ -894,12 +894,13 @@ export function installFileDropLifecycle(
   view: Window = window,
 ): () => void {
   let depth = 0;
-  // A drag over the page sends dragovers every few hundred ms. One whose dragleave or drop never comes
-  // (page busy, WebKit miscounting leaves) held the composer's ring up (Leo, 2026-11-29: "due to lag
-  // this composer light bar thing with attachments or whatever got super fucked it's just staying
-  // now"). So a drag quiet for two checks ends; two, so a check running right after a long task, ahead
-  // of queued dragovers, never ends a live drag.
-  let watch: ReturnType<typeof setInterval> | undefined;
+  // A drag over the page sends a dragover every few hundred ms, even with the pointer still. One
+  // whose dragleave or drop never comes (the page busy as the drag left the window, a leave count
+  // WebKit got wrong) would hold the composer's ring up until the next drag (Leo, 2026-11-29: "due
+  // to lag this composer light bar thing with attachments or whatever got super fucked it's just
+  // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
+  // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
+  let watch: number | undefined;
   let quiet = 0;
   const stopWatch = () => {
     if (watch !== undefined) view.clearInterval(watch);
