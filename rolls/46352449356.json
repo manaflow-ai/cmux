@@ -1,0 +1,247 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46352449356",
+  "recorded_at": "2026-11-30T04:47:47Z",
+  "reason": "cmux-tui 5231729c615f changes the image's cmux-tui (pinned 9ee666afd690)",
+  "dry_run": false,
+  "cmux_tui": "5231729c615faac4e3f64c7649997aecc2e5753d",
+  "fixes": [
+    {
+      "sha": "cf36c971d6754cf62cecf05f58a5e11eedf5419e",
+      "mergedAt": "2026-11-30T03:43:24Z",
+      "subject": "fix(acpmux): a daemon restart no longer ends adopted mid-turn agents as an unanswered route (#68795)"
+    },
+    {
+      "sha": "f4d3f06ceca2abc0960f6c068de6941c5fac3705",
+      "mergedAt": "2026-11-30T03:40:55Z",
+      "subject": "acpmux: a pausing machine's hub long-poll, heartbeat and pooled connections go quiet until it resumes (#67378)"
+    },
+    {
+      "sha": "d7a2a8dfcccd6f9fd089eda16b29bfc9790c0c41",
+      "mergedAt": "2026-11-30T03:37:22Z",
+      "subject": "acpmux: keep lane links across a daemon restart (#68590)"
+    },
+    {
+      "sha": "f5702159d85ab4ea8be1c6595f3d7b3c206c6bc4",
+      "mergedAt": "2026-11-30T03:32:27Z",
+      "subject": "acpmux: reconnect bench for chat pages on load, app restart and update (#68815)"
+    },
+    {
+      "sha": "6f571635bcf98e9a2a4bd73db1fedac5ee72316e",
+      "mergedAt": "2026-11-30T03:31:14Z",
+      "subject": "acpmux fork_place: cap 8 concurrent forks per parent; past it the chat keeps the warm path (RFD 0168 2b) (#68975)"
+    },
+    {
+      "sha": "eb41e6743fb95b4738df85f4b4a62f40bd190c45",
+      "mergedAt": "2026-11-30T03:27:29Z",
+      "subject": "relay (cloudflare-do): size the per-slot socket caps to the fleet, send Retry-After on 429 (#69090)"
+    },
+    {
+      "sha": "5739b0b74de794a22e0ade5c299b42373c71e11b",
+      "mergedAt": "2026-11-30T03:27:23Z",
+      "subject": "cmux-vmd: ingress front door (hostname -> VM port behind forward auth), off by default (#67823)"
+    },
+    {
+      "sha": "5922fbf0e0256ee6a7336d1f9a349f20941ba03e",
+      "mergedAt": "2026-11-29T19:22:42-08:00",
+      "subject": "acpmux: a forward kinds page passes lines its kinds never hold unparsed (#68868)"
+    },
+    {
+      "sha": "af6e6be0ac00a24c6542b721e18e5203bb3d1c9c",
+      "mergedAt": "2026-11-30T03:21:41Z",
+      "subject": "acpmux relay: the address book read gets its own task and a 20 s budget (#68342)"
+    },
+    {
+      "sha": "0836fc41b6f1f01e75dd268ce2de125814dd52c7",
+      "mergedAt": "2026-11-30T03:15:30Z",
+      "subject": "acpmux: keep a Cloud chat's sent login across a daemon restart before its first start (#68092)"
+    },
+    {
+      "sha": "799934c31f8a40ab0e4a38e06bdd49843f542671",
+      "mergedAt": "2026-11-30T03:10:08Z",
+      "subject": "RFD 0211: read-only projection, Bring Back hidden, audit export (#64563)"
+    },
+    {
+      "sha": "c6927557731a934a969faa54954343dac95cbe87",
+      "mergedAt": "2026-11-30T03:08:07Z",
+      "subject": "swift-out step A: sidebar doc drag drop rules in cmux-window-rules (#68452)"
+    },
+    {
+      "sha": "a6486bcc3035d8a18dd85080cf9cb09358ed7f25",
+      "mergedAt": "2026-11-30T03:05:57Z",
+      "subject": "acpmux: a move's old store steps aside before its marker syncs, beside the import (#68393)"
+    },
+    {
+      "sha": "404ad48bee389bd6945f273ec11f28be72fdc455",
+      "mergedAt": "2026-11-30T03:02:15Z",
+      "subject": "cmux-layout-reducer-ffi: expect cpu in the newMachine request (#68300 added it) (#69077)"
+    },
+    {
+      "sha": "e100dbbeb694f393f18abc23c824d9508638844c",
+      "mergedAt": "2026-11-30T03:01:54Z",
+      "subject": "cmux-remote: test that QUIC climbs back to full rate after a loss burst (#67796)"
+    },
+    {
+      "sha": "07dc6416fb578421c4f79ec65d83638cd1d66025",
+      "mergedAt": "2026-11-30T03:00:34Z",
+      "subject": "Cloud: lifecycle of opting in to syncing your gh login (github-login-plan, flagged off) (#68782)"
+    },
+    {
+      "sha": "2bfa366db393bcfe65faf882a78f75e7cf152e21",
+      "mergedAt": "2026-11-30T02:58:08Z",
+      "subject": "acpmux: trim after a checkpoint save only when its fold read a long stretch (#68909)"
+    },
+    {
+      "sha": "dff6d5add3b484480990224bb5cbd181917be698",
+      "mergedAt": "2026-11-30T02:57:37Z",
+      "subject": "acpmux: the hub heartbeat says a host cannot sign in a remote Claude, so an automatic pick skips it (#68028)"
+    },
+    {
+      "sha": "4c9aa96a906cee8e2be5566ebcc17703e6b4b286",
+      "mergedAt": "2026-11-30T02:57:05Z",
+      "subject": "Auto-archive marks and ledger rules call Rust (swift-out sidebar store, step B) (#61482)"
+    },
+    {
+      "sha": "385ccbdfe9827121ba2501ec91e4676147c36970",
+      "mergedAt": "2026-11-30T02:55:45Z",
+      "subject": "cmux-tui: flush the last-good memory before two route tests reread its file (#68579)"
+    },
+    {
+      "sha": "82aedcd673640ef591cdcba58fd4a0b9ac45c69c",
+      "mergedAt": "2026-11-30T02:55:24Z",
+      "subject": "acpmux: a tool's fyi notice under a supersede key waits in the inbox (#67818)"
+    },
+    {
+      "sha": "dfc94f8fe9f10d9de3e688786b8aa8b41c28e0c8",
+      "mergedAt": "2026-11-30T02:52:57Z",
+      "subject": "CmuxNextSettings: site engines, link rules and more answered by Rust ops (settings step B) (#68695)"
+    },
+    {
+      "sha": "54a7d9aa08b7cfbf2db8c2a77d155434491ced1b",
+      "mergedAt": "2026-11-30T02:44:12Z",
+      "subject": "acpmux: test the team start gate on the cmux-vm image's own managed settings (#67129)"
+    },
+    {
+      "sha": "1f3592d35c3badd601e0232776170e4cbb4ebd9b",
+      "mergedAt": "2026-11-30T02:43:13Z",
+      "subject": "Looks: plain one-phrase descriptions, the gallery's four looks, Look Descriptions variants (#68201)"
+    },
+    {
+      "sha": "6d66a758d939ad5394bf78df45569a5ce54f8b1d",
+      "mergedAt": "2026-11-30T02:41:41Z",
+      "subject": "cmux-tui: a guest's fork of a shared chat uploads a cmux.share-fork.v1 bundle (RFD 0115 step 4) (#68471)"
+    },
+    {
+      "sha": "587db802e09646e571a100fb58abb7a114e38734",
+      "mergedAt": "2026-11-29T18:40:19-08:00",
+      "subject": "acpmux: rustfmt the outbox_broker imports from #67931"
+    },
+    {
+      "sha": "81317f7d9bb841b00bcaf18dde23149cf222730e",
+      "mergedAt": "2026-11-29T18:40:18-08:00",
+      "subject": "cmux-tui spec inventory: the lane microVM requests and move progress event"
+    },
+    {
+      "sha": "2fbcbd79a4ffa8cf51871aa3dfeda865f8a6efb9",
+      "mergedAt": "2026-11-29T18:40:18-08:00",
+      "subject": "acpmux: re-bless the protocol IR and ABI surface for _meta.acpmux.roles"
+    },
+    {
+      "sha": "ed8aa4a09bdcd61c6cabccd3db906db6038b4e6e",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux MCP: machine_start, machines and watch_add text fits the 32 KiB schema budget"
+    },
+    {
+      "sha": "c997e7a56144f34acae424531c43588e9fd6aa71",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux: the MCP guest and ssh master sockets write the home through home_fs"
+    },
+    {
+      "sha": "5a28380ef224103821c085de502667e7f6b5fd18",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux help examples: drop the 34 entries #66376 and #66980 repeated"
+    },
+    {
+      "sha": "5766a6cf0861f1d813332a86e0ed757189a1a253",
+      "mergedAt": "2026-11-30T02:39:42Z",
+      "subject": "cmux-rd encode-selftest --prescale: encode a picture already at the smaller size (capture-side scale probe), CAPSCALE50 arm (#69022)"
+    },
+    {
+      "sha": "1bdb8beef49fef0d74f78f84c666f83061735718",
+      "mergedAt": "2026-11-30T02:38:43Z",
+      "subject": "Extensions: an asked-for update check with no git app installed answers that it ran (#68847)"
+    },
+    {
+      "sha": "57948bb93b9343c35258a3451c89c757060c7119",
+      "mergedAt": "2026-11-30T02:37:55Z",
+      "subject": "acpmux: count the turns every update restart kept and cut (updateTurns) (#68949)"
+    },
+    {
+      "sha": "cb0974a14316689b34ce44a92afaf0130599f224",
+      "mergedAt": "2026-11-30T02:21:50Z",
+      "subject": "Lockdown mode: one switch turns off Cloud and computer use and allowlists agents and models (RFD 0211, MDM-lockable) (#64460)"
+    },
+    {
+      "sha": "21099b3f402557740f7b83517f7c641f63928742",
+      "mergedAt": "2026-11-30T02:17:23Z",
+      "subject": "Lane report card: one highlight, each fact once (#68839)"
+    },
+    {
+      "sha": "f5f1f39bcd3eb34fa782d3623fada399170ff40b",
+      "mergedAt": "2026-11-29T18:14:35-08:00",
+      "subject": "acpmux: add explicit Full access mode for Antigravity (#69088)"
+    },
+    {
+      "sha": "062ef766b8670bb4d12da936435573dc0a5ce3dc",
+      "mergedAt": "2026-11-30T02:13:37Z",
+      "subject": "acpmux: per-prompt leg gauges; fanin host status, host workers knob, honest goal check (#68648)"
+    },
+    {
+      "sha": "dd6b7b436e671c87953be11262c05ce71f250ec0",
+      "mergedAt": "2026-11-30T02:06:57Z",
+      "subject": "Expose recorded desktop delivery in notification list (#68819)"
+    },
+    {
+      "sha": "1735b9d7759563e360a69b57047e93574ee2f90e",
+      "mergedAt": "2026-11-30T01:59:50Z",
+      "subject": "acpmux B7 step 17: a fork beside its parent's dev server carries the port (live check) (#68931)"
+    },
+    {
+      "sha": "58b9d89ebd746df6d89f4829d2a408ae102f6f24",
+      "mergedAt": "2026-11-30T01:59:43Z",
+      "subject": "acpmux gateway: time each MCP server's list; journey first-turn split names the slowest (#68823)"
+    },
+    {
+      "sha": "a29627195664d2cadbe606ee7776f1e0d05aaae5",
+      "mergedAt": "2026-11-30T01:59:13Z",
+      "subject": "cmux-vmd: refuse creates that let sparse disks outgrow the host (S6) (#68721)"
+    },
+    {
+      "sha": "ee8a88a738f083816308b705395e59c186960969",
+      "mergedAt": "2026-11-30T01:57:08Z",
+      "subject": "updater: write a failed check's step code to its look and first_ready (#68952)"
+    },
+    {
+      "sha": "f8f8610fc2ada4cfede6409cc1ace41b2830d277",
+      "mergedAt": "2026-11-30T01:57:00Z",
+      "subject": "acpmux chat-size sweep: the 1 MB baseline is the median of 3 runs (#68059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T04:47:47Z",
+    "snapshot_id": "sh-0091e90620c94f6f9e57ba6a8635d1a3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46352449356): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8d4b01d4239c9b2e71fd88aaf3ff87b96fd79952",
+    "image": "cloud-native-auto-5231729c-46352449356-1",
+    "revision": "ci-46352449356-1",
+    "at": "2026-11-30T04:47:47Z"
+  },
+  "rolled_back": false
+}
