@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 fn queued(id: &str, agent: Option<&str>, kind: Option<&str>) -> QueuedPrompt {
     let run = PromptRun {
         size: Default::default(),
+        images: Default::default(),
         blocks: vec![json!({"type": "text", "text": id})],
         display_parts: None,
         control: Control::Local,

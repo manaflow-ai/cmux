@@ -193,6 +193,7 @@ fn surgery_switched_off_compacts() {
 fn queued(prompt_id: &str, agent: Option<&str>) -> super::super::queue::QueuedPrompt {
     let run = super::super::queue::PromptRun {
         size: Default::default(),
+        images: Default::default(),
         blocks: vec![json!({"type": "text", "text": "waits"})],
         display_parts: None,
         control: Control::Local,
