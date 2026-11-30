@@ -10,7 +10,8 @@ fn bools(n: usize) -> impl Iterator<Item = Vec<bool>> {
 
 #[test]
 fn strip_visibility_hides_the_strip_but_not_vertical_tabs() {
-    let hidden = strip_chrome(&StripChromeFacts { setting_hides_strip: true, ..Default::default() });
+    let hidden =
+        strip_chrome(&StripChromeFacts { setting_hides_strip: true, ..Default::default() });
     assert!(hidden.hides_strip);
     assert!(!hidden.vertical_tabs_refused);
     let own = strip_chrome(&StripChromeFacts { hides_tab_bar: true, ..Default::default() });

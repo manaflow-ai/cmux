@@ -91,8 +91,7 @@ extension PaneController {
     /// The pinned dock this pane is in, if any.
     private var pinnedDock: DockColumn? { daemon.store.pinnedDock(holding: pane.handle) }
 
-    /// The pane's strip at `shownTabs` tabs (its daemon tabs by default): its own Show or Hide Tab Bar, else `tabs.stripVisibility` (Rust's `tabs::panes::strip`).
-    func strip(shownTabs: Int? = nil) -> WindowRules.Strip { WindowRules().strip(visibility: DesignSettings.shared.tabStripVisibility.rawValue, choice: services.paneTabBars.choice(for: paneKey), shownTabs: shownTabs ?? pane.tabs.count) }
+    func strip(shownTabs: Int? = nil) -> WindowRules.Strip { WindowRules().strip(visibility: DesignSettings.shared.tabStripVisibility.rawValue, choice: services.paneTabBars.choice(for: paneKey), shownTabs: shownTabs ?? pane.tabs.count) } // the pane's strip at `shownTabs` (default its daemon tabs): its own Show or Hide Tab Bar, else `tabs.stripVisibility` (Rust's `tabs::panes::strip`)
     var hidesTabBar: Bool { !strip().shown } // whether the pane hides its tab bar now
 
     /// Shows or hides this pane's tab bar now: a hide is always the pane's choice, a show only while `tabs.stripVisibility` hides it.
