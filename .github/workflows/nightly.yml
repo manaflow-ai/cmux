@@ -2988,30 +2988,36 @@ jobs:
         run: echo "build=${GITHUB_RUN_ID}$(printf '%02d' "${GITHUB_RUN_ATTEMPT:-1}")" >> "$GITHUB_OUTPUT"
 
       - *github-token-for-git
-      # The host's cmux mirror (hq lane-build-runners/cmux-git-mirror.sh: main, feat-cmux-next and nightly-next
-      # fetched every minute) holds the build ref: the workspace borrows its objects, full history, no network,
-      # and actions/checkout's github.com fetch (58 s in run 46142021653) is skipped. No ready mirror, a repair
-      # pending, a commit it lacks or any failure here: the workspace store is dropped and checkout runs as before.
+      # The host's cmux mirror (the Linux runners' /var/lib/cmux-git, the Macs' fleet mirror) holds the build ref: the
+      # workspace borrows its objects, full history, no network, and actions/checkout's github.com fetch (58 s in run
+      # 46142021653) is skipped. No ready mirror, a repair pending, a commit it lacks or any failure: checkout runs as before.
+      - &bring-mirror-checkout-action
+        name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Check out the build ref from the host's git mirror
         id: mirror
+        if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
-        timeout-minutes: 2
-        env:
-          SHA: ${{ needs.decide.outputs.head_sha }}
-        run: |
-          set -euo pipefail
-          m=/var/lib/cmux-git/cmux.git
-          if [ ! -e "$m/cmux-ready" ] || [ -e /var/lib/cmux-git/repair ]; then echo "no ready cmux mirror on this host"; exit 0; fi
-          if ! git --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
-          ws="$GITHUB_WORKSPACE"
-          trap 'rm -rf -- "$ws/.git"' ERR
-          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-          git init -q "$ws"
-          echo "$m/objects" > "$ws/.git/objects/info/alternates"
-          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
-          echo "served=true" >> "$GITHUB_OUTPUT"
-          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ needs.decide.outputs.head_sha }}
       - name: Checkout build ref
         id: checkout
         if: steps.mirror.outputs.served != 'true'
@@ -3165,9 +3171,14 @@ jobs:
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       # A workspace that borrowed the mirror leaves no alternate behind: the next job on this runner checks out fresh.
-      - name: Drop the mirror-borrowing git store
-        if: always() && steps.mirror.outputs.served == 'true'
-        run: rm -rf "$GITHUB_WORKSPACE/.git"
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes.md#note-39
   check-nightly-webviews:
@@ -6178,25 +6189,7 @@ jobs:
       BUILD_SHA: ${{ needs.published-build.outputs.publish_build_sha }}
     steps:
       - *github-token-for-git
-      - &bring-mirror-checkout-action
-        name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+      - *bring-mirror-checkout-action
       - name: Checkout publication tooling at the workflow commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
@@ -6842,8 +6835,34 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
-      - *x8
-      - *checkout-publication-tooling-a
+      # GitHub-hosted only: this job runs for the nightly-next track, where an owned Mac takes the warm checkout below.
+      - name: Checkout build ref
+        if: inputs.nightly_next_unsigned_run == '' && runner.environment != 'self-hosted'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          submodules: recursive
+      - *bring-mirror-checkout-action
+      # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -8157,14 +8176,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/published-in-comment-prs.sh
-      - &drop-mirror-borrowing-git-store
-        name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+      - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-12
   sign-release-notes:
@@ -8187,7 +8199,19 @@ jobs:
       CONTENT_PUBLIC_KEY: AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4=
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *bring-mirror-checkout-action
+      # A .git that borrows the mirror's full history: the span fetch below then reads the mirror too.
+      - name: Checkout the build commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+      - name: Checkout the build commit
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8231,6 +8255,7 @@ jobs:
           path: notes/
           retention-days: 7  # retention-class: publish
           overwrite: true
+      - *drop-mirror-borrowing-git-store
 
   restore-historical-notes:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.nightly_next_restore_notes != ''
