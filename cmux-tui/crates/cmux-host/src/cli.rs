@@ -97,18 +97,26 @@ fn status_verb(args: &[String]) -> u8 {
         [flag] if flag == "--json" => true,
         _ => return usage("status takes --json and --root only"),
     };
+    let pending = status::read_update_pending();
     match status::read(&paths.at(STATUS_FILE), pid_alive) {
-        Some(status) => {
+        Some(mut status) => {
+            status.update_pending = pending;
             println!("{}", if json { status.to_json() } else { status.summary() });
             code(0)
         }
         None => {
             if json {
-                println!(
-                    "{{\"error\":\"not_found\",\"message\":\"cmux host is not running on this machine\"}}"
-                );
+                let mut reply = serde_json::json!({
+                    "error": "not_found",
+                    "message": "cmux host is not running on this machine",
+                });
+                if let Some(p) = &pending {
+                    reply["update_pending"] = serde_json::json!(p);
+                }
+                println!("{reply}");
             } else {
-                eprintln!("cmux host is not running on this machine");
+                let note = pending.as_ref().map(status::pending_summary).unwrap_or_default();
+                eprintln!("cmux host is not running on this machine{note}");
             }
             code(3)
         }

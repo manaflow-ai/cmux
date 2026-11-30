@@ -169,6 +169,37 @@ class PrivateTitleTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
 class BuildTests(unittest.TestCase):
+    def test_a_build_over_the_clip_cap_keeps_the_reel_short_and_lists_the_rest(self):
+        # Run 46309573249: 68 clips made a reel the publish gate could not read within its OCR limit.
+        spec = importlib.util.spec_from_file_location("media_reel_cap", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cap = module.MAX_REEL_CLIPS
+        entries = [{"pr": n, "title": f"Change {n}", "author": "Ada", "clip": f"{RAW}{n}/a/next-core-after/tour.mp4"}
+                   for n in range(1, cap + 6)]
+        entries.insert(1, {"pr": 900, "title": "No media", "author": "Bo", "clip": module.NO_CLIP})
+        made, joined = [], []
+
+        def segment(pr, clip, work):
+            made.append(pr)
+            return work / f"clip-{pr}.mp4"
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(module, "local_clip", side_effect=lambda pr, where, work, repo: work / "in.mp4"), \
+                mock.patch.object(module, "make_segment", side_effect=segment), \
+                mock.patch.object(module, "make_card", side_effect=lambda pr, title, work: work / f"card-{pr}.mp4"), \
+                mock.patch.object(module, "concat", side_effect=lambda segments, out, work: joined.extend(segments)), \
+                mock.patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertTrue(module.build_reel(entries, Path(out), "manaflow-ai/cmux"))
+        self.assertEqual(made, list(range(1, cap + 1)))
+        self.assertEqual(len(joined), 2 * cap)
+        self.assertEqual([e["pr"] for e in entries if e.get("omitted")], list(range(cap + 1, cap + 6)))
+        self.assertIn("5 more clips are not in the reel", err.getvalue())
+        page = module.render_html("100", "manaflow-ai/cmux", entries, True)
+        self.assertIn("5 more clips are not in the reel; each is linked below.", page)
+        self.assertEqual(page.count("not in the reel: it shows the first"), 5)
+        self.assertIn(f"{RAW}{cap + 5}/a/next-core-after/tour.mp4", page)
+
     def test_two_clips_an_odd_title_and_a_pr_without_a_clip(self):
         notes = {"build": "100", "items": [{"title": ODD_TITLE, "author": "Ada", "pr": 11},
                                            {"title": "Sidebar <b>quieter</b>", "author": "Cy", "pr": 22},
