@@ -386,6 +386,23 @@ struct ChromiumPageHostBridgeTests {
         #expect(bridge.runtimeEnabled)
     }
 
+    /// The domain counts as on from the send, before any answer: the page keeps its DevTools call
+    /// order, so the first document's load can start right after the setup calls (a warm chat open
+    /// waited 279 ms for the answers before it, launch-tti job 141274368830), and a navigation asked
+    /// then runs at once, not after another `Runtime.enable`.
+    @Test func theDomainIsOnOnceTheSetupCallsAreSent() throws {
+        let page = FakeChromiumPage()
+        let bridge = ChromiumPageHostBridge(page: page)
+        _ = try bridge.startSetUp(documentScripts: ["one()"])
+        #expect(page.sentBeforeFirstAwait == nil)
+        #expect(bridge.runtimeEnabled)
+        let sent = page.calls.count
+        var ran = false
+        bridge.navigate { ran = true }
+        #expect(ran)
+        #expect(page.calls.count == sent)
+    }
+
     /// The setup leaves the Runtime domain on for the first document; its commit turns it off and adds
     /// the binding again. Measured (headless Chromium 157, cold, n=12): the chat page's modules evaluated
     /// in 116 ms with the domain on and 44 ms with it off from the commit, and the binding was there at

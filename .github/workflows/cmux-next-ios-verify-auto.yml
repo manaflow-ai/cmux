@@ -28,7 +28,8 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # a day (12% of all), most of it on heads a newer push replaced before land read a record there. Leo, 2026-11-21:
 # "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_VERIFY_AT_LAND=0 (or
 # CI_HEAVY_AT_LAND=0) requests one on every opened and synchronize head again, and no label event does.
-# A newer request's run cancels the older one's (the fleet steps keep their own per-head keys,
+# A newer head's request cancels the older head's run; a request at a head already queued or running is not
+# dispatched again, so a land retry's ready-to-land pulse leaves it to finish (the fleet steps keep their own per-head keys,
 # ios-verify-PR-HEAD12-..., so a rerun reuses them). The gate is unchanged:
 # vars.CI_IOS_VERIFY_PROOF=0 still turns the requirement off, and vars.CI_IOS_VERIFY_AUTO=0 turns this off.
 # The push on this file's own path registers it, so the first dispatch does not 404
@@ -185,6 +186,27 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # Already verifying this head: leave it to finish. land-judge pulses ready-to-land at the head it lands, and
+          # each pulse's dispatch took the verify group, cancelling the run already verifying that head (#54206 at
+          # 5d0c16b8: run 46313011606 cut after 59 min at 22:34Z 11-29 by run 46318523422 on the same head). A newer
+          # head still dispatches and cancels the older head's run; an unreadable list dispatches as before.
+          title="cmux ios verify #$PR at $SHA"
+          live=""
+          for t in "${tokens[@]}"; do
+            live=0
+            for st in in_progress queued; do
+              k="$(GH_TOKEN="$t" gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
+                -f event=workflow_dispatch -f status="$st" -f per_page=100 \
+                --jq "[.workflow_runs[] | select(.display_title == \"$title\")] | length" 2>/dev/null)" \
+                && [[ "$k" =~ ^[0-9]+$ ]] || { live=""; break; }
+              live=$((live + k))
+            done
+            [ -z "$live" ] || break
+          done
+          if [ "${live:-0}" -gt 0 ]; then
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: already queued or running; not dispatched again" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for try in 1 2 3; do
             dispatch && requested
             # Every pool spent: each returns only at its reset. A reset within IOS_VERIFY_RESET_WAIT_S is waited
@@ -233,6 +255,10 @@ jobs:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
+        # test before it, so the job falls back to the fleet and detaches instead of being cancelled at 150 min.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 150 * 60 ))" >> "$GITHUB_ENV"'
       - name: Check the pull request
         id: resolve
         env:
