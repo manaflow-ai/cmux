@@ -116,6 +116,14 @@ pub(crate) struct PoolState {
     starting: StdMutex<HashMap<String, HostRecord>>,
     /// Keys whose session alone is over the RSS cap: never started again.
     oversize: StdMutex<std::collections::HashSet<PoolKey>>,
+    /// `session/new` claims waiting on a warming entry, by its key (`pool_claim`'s
+    /// `Take::Warming`). A pooled Claude Code a person's start already waits on skips its warm
+    /// call (`start.rs` `warm_claude`), and one under way stops being waited on when a claim
+    /// arrives (`claim_arrived`): the start would otherwise pay the warm call's API round trip,
+    /// up to `WARM_BOUND`, on top of the agent boot (run 46309451110: a warm `session_new` of
+    /// 7532 ms against 1.7 to 3.7 s cold).
+    claim_waits: StdMutex<HashMap<PoolKey, usize>>,
+    claim_arrived: Notify,
     /// The harness shapes `pool-spares.json` holds, read once on first use (`spare.rs`).
     spares: StdMutex<Option<Vec<spare::Remembered>>>,
     /// Held across a write of `pool-spares.json`, so the newest list is the one written.
@@ -152,6 +160,8 @@ impl PoolState {
             rss: StdMutex::new(Arc::new(tree_rss_bytes)),
             starting: StdMutex::new(HashMap::new()),
             oversize: StdMutex::new(Default::default()),
+            claim_waits: StdMutex::new(HashMap::new()),
+            claim_arrived: Notify::new(),
             spares: StdMutex::new(None),
             spare_file: StdMutex::new(()),
             spare_restart: StdMutex::new(Vec::new()),
@@ -1107,13 +1117,28 @@ impl Hub {
                     // A live warming start is still the session the caller
                     // asked for. Wait for its process to settle; a failed or
                     // exited start notifies this watcher and the next pass
-                    // falls back to a cold start.
+                    // falls back to a cold start. While it waits, the entry's
+                    // warm call is not waited on (`claim_waits`).
+                    let _waiting = self.pool_claim_waiting(&spec.key);
                     if settled.changed().await.is_err() {
                         return None;
                     }
                 }
             }
         }
+    }
+
+    /// Count a claim waiting on `key`'s warming entry until the guard drops, and wake a warm
+    /// call under way for it (`start.rs` `warm_claude`).
+    fn pool_claim_waiting(&self, key: &PoolKey) -> ClaimWaiting<'_> {
+        *lock(&self.pool.claim_waits).entry(key.clone()).or_insert(0) += 1;
+        self.pool.claim_arrived.notify_waiters();
+        ClaimWaiting { hub: self, key: key.clone() }
+    }
+
+    /// Whether a `session/new` claim waits on `key`'s warming entry now.
+    pub(super) fn pool_claim_waits(&self, key: &PoolKey) -> bool {
+        lock(&self.pool.claim_waits).get(key).is_some_and(|n| *n > 0)
     }
 
     /// The name the claimed pooled session for `id` was started with.
@@ -1198,7 +1223,7 @@ impl Hub {
         // As in `start_hosted`: the session's old host is gone, so a host this build could not
         // speak to no longer counts, cleared before the pooled record goes live so no off push in
         // between ends the pooled agent for it (#26337).
-        session.floor.unjudged_host.store(false, Ordering::SeqCst);
+        session.floor.new_host_here();
         if let Err(e) = agent_host::promote(&pool_dir(), &agent_host::hosts_dir(), &p.record) {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
@@ -1602,3 +1627,21 @@ async fn end_pooled_host_only(record: &HostRecord) {
 #[cfg(test)]
 #[path = "reaper_claim_tests.rs"]
 mod reaper_claim_tests;
+
+/// A claim counted in `claim_waits` until it stops waiting (`Hub::pool_claim_waiting`).
+struct ClaimWaiting<'a> {
+    hub: &'a Hub,
+    key: PoolKey,
+}
+
+impl Drop for ClaimWaiting<'_> {
+    fn drop(&mut self) {
+        let mut waits = lock(&self.hub.pool.claim_waits);
+        if let Some(n) = waits.get_mut(&self.key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                waits.remove(&self.key);
+            }
+        }
+    }
+}
