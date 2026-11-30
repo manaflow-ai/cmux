@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-use std::mem::size_of;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
