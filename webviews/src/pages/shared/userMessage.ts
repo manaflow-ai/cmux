@@ -14,18 +14,26 @@ export const OWNER_SENTENCE = true;
  *  sends a localized sentence. */
 export type ErrorSentences = Readonly<Record<string, string | typeof OWNER_SENTENCE>>;
 
-/** Codes every page means the same thing by: the link to cmux is down, this cmux lacks the op, or
- *  an agent (a harness profile) already has the name. */
+/** Codes every page means the same thing by: the link to cmux is down, this cmux lacks the op, an
+ *  agent (a harness profile) already has the name, or cmux models cannot be listed or added. */
 const SHARED: Readonly<Record<string, string>> = {
   "cmux.protocol.closed": "error.disconnected",
   "cmux.protocol.unavailable": "error.disconnected",
   disconnected: "error.disconnected",
   unreachable: "error.disconnected",
   timeout: "error.disconnected",
+  // retry-prompt-ok: "update cmux" sentences: the person must update the app first
   "cmux.protocol.unknown_op": "error.unsupported",
   "cmux.agents.unavailable": "error.disconnected",
   "cmux.agents.unsupported": "error.unsupported",
   "cmux.agents.exists": "error.agentExists",
+  // cmux models (an endpoint at cmux's model router): acpmux's `harness.cmux_models_*` reasons.
+  "cmux.agents.cmux_models_signed_out": "error.cmuxModelsSignedOut",
+  "cmux.agents.cmux_models_off": "error.cmuxModelsOff",
+  "cmux.agents.cmux_models_empty": "error.cmuxModelsEmpty",
+  // retry-prompt-ok: an agent change the person made; redoing it is theirs to choose
+  "cmux.agents.cmux_models_busy": "error.cmuxModelsBusy",
+  "cmux.agents.cmux_models_down": "error.cmuxModelsDown",
 };
 
 let local: Record<string, string> | undefined;
@@ -50,5 +58,6 @@ export function userMessage(error: unknown, sentences: ErrorSentences = {}): str
   if (typeof own === "string") return own;
   const said = (error as { message?: unknown } | null)?.message;
   if (own === OWNER_SENTENCE && typeof said === "string" && said) return said;
+  // retry-prompt-ok: the generic sentence answers the person's own action (a save, a run, a change), which only they redo
   return text(SHARED[code] ?? "error.generic");
 }

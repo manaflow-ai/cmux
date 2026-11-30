@@ -20,6 +20,10 @@
 //!             "secret_file": "/etc/cmux-vmd/creds/git", "slots": [3, 4]}]}
 //! ```
 //!
+//! `slots` absent lets every slot use the rule. `model_wait` (default true) marks a rule whose calls
+//! are model turns: while one is in flight the proxy's [`WaitHook`] may pause the asking guest
+//! (cmux-vmd pauses it in memory, P2) and resumes it before the reply goes back.
+//!
 //! `slots` absent lets every slot use the rule. An upstream must be `https`, except a loopback one
 //! (tests, a sidecar on the host).
 
@@ -65,6 +69,32 @@ pub struct Rule {
     pub secret_file: PathBuf,
     #[serde(default)]
     pub slots: Option<Vec<u16>>,
+    /// Calls through this rule are model turns the guest blocks on ([`WaitHook`]).
+    #[serde(default = "yes")]
+    pub model_wait: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Told when a guest starts and ends waiting on a model call, so the host can pause the guest
+/// for the wait. `end` runs before the reply is written back, so a paused guest is running
+/// again when its reply arrives.
+#[async_trait::async_trait]
+pub trait WaitHook: Send + Sync {
+    async fn begin(&self, slot: u16);
+    async fn end(&self, slot: u16);
+}
+
+#[async_trait::async_trait]
+impl WaitHook for crate::host::Host {
+    async fn begin(&self, slot: u16) {
+        self.model_wait_begin(slot).await;
+    }
+    async fn end(&self, slot: u16) {
+        self.model_wait_end(slot).await;
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -163,12 +193,16 @@ fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
 pub struct Forward {
     pub url: reqwest::Url,
     pub headers: HeaderMap,
+    /// The asking slot, and whether the rule's calls are model waits.
+    pub slot: u16,
+    pub model_wait: bool,
 }
 
 pub struct Proxy {
     rules: HashMap<String, Rule>,
     client: reqwest::Client,
     peer_slot: fn(IpAddr) -> Option<u16>,
+    hook: std::sync::OnceLock<Arc<dyn WaitHook>>,
 }
 
 impl Proxy {
@@ -190,7 +224,14 @@ impl Proxy {
             .build()
             .context("credential proxy client")?;
         let rules = rules.rules.into_iter().map(|r| (r.name.clone(), r)).collect();
-        Ok(Arc::new(Proxy { rules, client, peer_slot }))
+        Ok(Arc::new(Proxy { rules, client, peer_slot, hook: std::sync::OnceLock::new() }))
+    }
+
+    /// The proxy with `hook` told of every model wait (cmux-vmd passes its [`crate::host::Host`]).
+    /// The first hook set wins; a later one is ignored.
+    pub fn with_hook(self: Arc<Self>, hook: Arc<dyn WaitHook>) -> Arc<Proxy> {
+        let _ = self.hook.set(hook);
+        self
     }
 
     /// Resolve a guest's request target (`/<rule>/<path>?<query>`) from `peer` into the upstream
@@ -261,7 +302,7 @@ impl Proxy {
             headers.append(k.clone(), v.clone());
         }
         headers.insert(header, value);
-        Ok(Forward { url, headers })
+        Ok(Forward { url, headers, slot, model_wait: rule.model_wait })
     }
 
     async fn handle(&self, peer: SocketAddr, req: Request<Body>) -> Response<Body> {
@@ -287,6 +328,26 @@ impl Proxy {
         let body = axum::body::to_bytes(req.into_body(), MAX_BODY)
             .await
             .map_err(|_| refuse(StatusCode::PAYLOAD_TOO_LARGE, "request body over the limit"))?;
+        // The guest has sent its whole request and now blocks on the reply: a model wait.
+        let hook = self.hook.get().filter(|_| plan.model_wait);
+        let slot = plan.slot;
+        if let Some(h) = hook {
+            h.begin(slot).await;
+        }
+        let res = self.upstream(method, plan, body).await;
+        if let Some(h) = hook {
+            h.end(slot).await;
+        }
+        res
+    }
+
+    /// Send one planned request upstream and read its whole reply.
+    async fn upstream(
+        &self,
+        method: http::Method,
+        plan: Forward,
+        body: bytes::Bytes,
+    ) -> Result<Response<Body>, Refusal> {
         let up = self
             .client
             .request(method, plan.url)
@@ -347,6 +408,7 @@ mod tests {
             prefix: "Bearer ".into(),
             secret_file,
             slots,
+            model_wait: true,
         }
     }
 
@@ -532,5 +594,78 @@ mod tests {
 
         let missing = c.get(format!("http://{paddr}/other/x")).send().await.unwrap();
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Records begin/end per slot, and whether the upstream saw the request between them.
+    struct Recorder {
+        log: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl WaitHook for Recorder {
+        async fn begin(&self, slot: u16) {
+            self.log.lock().unwrap().push(format!("begin {slot}"));
+        }
+        async fn end(&self, slot: u16) {
+            self.log.lock().unwrap().push(format!("end {slot}"));
+        }
+    }
+
+    /// A model rule's call is bracketed by begin and end around the upstream call, end before
+    /// the reply reaches the guest; a rule marked `model_wait: false` and a refused call are not.
+    #[tokio::test]
+    async fn a_model_call_is_bracketed_by_the_wait_hook() {
+        use axum::routing::post;
+        let rec = Arc::new(Recorder { log: std::sync::Mutex::new(Vec::new()) });
+        let seen = Arc::clone(&rec);
+        let upstream = Router::new().route(
+            "/api/turn",
+            post(move || {
+                let seen = Arc::clone(&seen);
+                async move {
+                    seen.log.lock().unwrap().push("upstream".into());
+                    "reply"
+                }
+            }),
+        );
+        let ul = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uaddr = ul.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(ul, upstream).await.unwrap() });
+
+        let dir = tmpdir("hook");
+        let mut model = rule("model", secret(&dir, "k"), None);
+        model.upstream = format!("http://{uaddr}/api");
+        let mut git = rule("git", secret(&dir, "k"), None);
+        git.upstream = format!("http://{uaddr}/api");
+        git.model_wait = false;
+        let proxy = Proxy::with_peer_slot(Rules { rules: vec![model, git] }, |_| Some(5))
+            .unwrap()
+            .with_hook(Arc::clone(&rec) as Arc<dyn WaitHook>);
+        let pl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let paddr = pl.local_addr().unwrap();
+        tokio::spawn(serve(pl, proxy));
+        let c = cmux_egress::client_builder("cmux_vmd::credproxy::test").build().unwrap();
+
+        let body = c.post(format!("http://{paddr}/model/turn")).send().await.unwrap();
+        assert_eq!(rec.log.lock().unwrap().clone(), ["begin 5", "upstream", "end 5"]);
+        assert_eq!(body.text().await.unwrap(), "reply");
+
+        rec.log.lock().unwrap().clear();
+        c.post(format!("http://{paddr}/git/turn")).send().await.unwrap();
+        assert_eq!(rec.log.lock().unwrap().clone(), ["upstream"]);
+
+        rec.log.lock().unwrap().clear();
+        let missing = c.post(format!("http://{paddr}/nope/turn")).send().await.unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(rec.log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn model_wait_defaults_on() {
+        let r = Rules::parse(
+            r#"{"rules":[{"name":"m","upstream":"https://x.example","header":"authorization","secret_file":"/s"}]}"#,
+        )
+        .unwrap();
+        assert!(r.rules[0].model_wait);
     }
 }
