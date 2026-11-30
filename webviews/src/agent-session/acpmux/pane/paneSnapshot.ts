@@ -34,7 +34,13 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw, drawsAtOnce, keepDrawnMembers } from "../paneSnapshotLane";
+import {
+  drawPaneSnapshot,
+  type PendingPaneDraw,
+  drawsAtOnce,
+  keepDrawnMembers,
+  KeptMembers,
+} from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -933,6 +939,7 @@ export function paneSnapshotEffect({
   /// newest is it, no bypass store drew past the pane, so a same-data newest needs no redraw
   /// (paneSnapshotLane.ts `keepDrawnMembers`).
   let drawnReceived: AcpmuxSnapshot | undefined;
+  const keptMembers = new KeptMembers();
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
     drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
@@ -960,7 +967,10 @@ export function paneSnapshotEffect({
   };
   /// A client record (`next`) after the pane published its rows: the row, line or overlay that
   /// draws what moved, else the pane (`redrawPane`).
-  const drawRecord = (next: AcpmuxSnapshot) => {
+  const drawRecord = (sent: AcpmuxSnapshot) => {
+    // Members the pane kept as its drawn objects read as those, so equal data the client republished
+    // does not knock each streamed chunk off the one-row paths (paneSnapshotLane.ts `KeptMembers`).
+    const next = keptMembers.adopt(sent);
     // Only the streaming reply's text grew: its row draws it (streamingRow.ts); pane, composer and
     // Session Info keep their snapshot.
     const drawn = drawnSnapshot.current;
@@ -1061,7 +1071,7 @@ export function paneSnapshotEffect({
     }
     // Nothing drawn changed: no redraw, and same-data members keep the drawn objects so a redraw
     // rebuilds only what changed. If a bypass store drew past the pane, redraw anyway to clear it.
-    const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+    const steady = drawn ? keepDrawnMembers(drawn, next, keptMembers) : next;
     if (steady === drawn && received === drawnReceived) {
       drawnReceived = next;
       acpmuxPerf.render("pane:same-snapshot");
@@ -1854,29 +1864,34 @@ export function paneSnapshotEffect({
         const started = client.startedSession;
         // The agent this send starts, read before another chat can be selected.
         const startHarness = client.shownSession()?.harness ?? client.startHarness;
-        const sessionId = await untilHostAnswers(() => client.ensureSession(), {
-          stop: () => movedOn() || !ownsSession(),
-          waiting: () => {
-            unhold ??= sendsHeldForHost.hold();
-          },
-        })
-          .finally(() => unhold?.())
-          .catch((error: unknown) => {
-            // A folder harness waiting for Enable or Trust says so on its own card.
-            const block = harnessBlock(error);
-            setBlockedHarness(block);
-            // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
-            // host's localized typed refusal under "Not sent".
-            if (isStartRefusal(error)) client.notice(failedSendText(error, false));
-            // Any other failed start says why too, and its cause goes to the log (#44964). Not when
-            // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
-            // it was out (`superseded`): the notice would land in that chat.
-            else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
-              const line = startFailureNotice(translate, startHarness, error);
-              if (line) client.notice(line);
-            }
-            return refused(error, Boolean(accepted));
-          });
+        // A chat already open answers now: no await stands between the click and the prompt's row,
+        // so the frame that clears the composer draws the sent message too. An await here let
+        // React's render of the click (the composer clearing, ~50 ms) run before the row was drawn.
+        const sessionId =
+          started ??
+          (await untilHostAnswers(() => client.ensureSession(), {
+            stop: () => movedOn() || !ownsSession(),
+            waiting: () => {
+              unhold ??= sendsHeldForHost.hold();
+            },
+          })
+            .finally(() => unhold?.())
+            .catch((error: unknown) => {
+              // A folder harness waiting for Enable or Trust says so on its own card.
+              const block = harnessBlock(error);
+              setBlockedHarness(block);
+              // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
+              // host's localized typed refusal under "Not sent".
+              if (isStartRefusal(error)) client.notice(failedSendText(error, false));
+              // Any other failed start says why too, and its cause goes to the log (#44964). Not when
+              // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
+              // it was out (`superseded`): the notice would land in that chat.
+              else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
+                const line = startFailureNotice(translate, startHarness, error);
+                if (line) client.notice(line);
+              }
+              return refused(error, Boolean(accepted));
+            }));
 
         // ensureSession may create/select the New Tab's first chat. Transfer the send owner only
         // after that handoff; a later navigation must not rewrite it.
