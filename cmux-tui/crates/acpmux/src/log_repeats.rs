@@ -333,6 +333,25 @@ pub fn counts() -> Option<Counts> {
     INSTALLED.get().map(|repeats| repeats.counts())
 }
 
+/// `gauges.log` in `daemon status` (and `cmux app perf doctor`'s daemon row): what the log wrote
+/// and what the limiter held back since the daemon started. Two reads a window apart give the
+/// log's lines and bytes a minute.
+pub fn status() -> serde_json::Value {
+    let written = crate::log_sink::written();
+    let counts = counts();
+    serde_json::json!({
+        "linesWritten": written.map(|w| w.0),
+        "bytesWritten": written.map(|w| w.1),
+        "linesDropped": written.map(|w| w.2),
+        "repeats": counts.map(|c| serde_json::json!({
+            "on": true,
+            "letThrough": c.let_through,
+            "heldBack": c.held,
+            "summaries": c.summaries,
+        })).unwrap_or_else(|| serde_json::json!({"on": false})),
+    })
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "log_repeats_tests.rs"]
 mod tests;
