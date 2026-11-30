@@ -666,77 +666,51 @@ pub const TAB_GROUPS_CAPABILITY: &str = "tab-groups-v1";
 pub const SAVED_TAB_GROUPS_CAPABILITY: &str = "saved-tab-groups-v1";
 /// Per-terminal `env` on `new-tab`, `split`, and `create-terminal`, and `cwd` on `split`.
 pub const TERMINAL_ENV_CAPABILITY: &str = "terminal-env-v1";
-/// `identify` carries `session_id` (the durable registry id) and
-/// `machine_name` (plans/cmux-next/data-model.md section 2).
+/// `identify`: `session_id`, `machine_name` (data-model.md §2).
 pub const SESSION_IDENTITY_CAPABILITY: &str = "session-identity-v1";
-/// Personal state of the home session: rooms (`*-profile`), follows, pins,
-/// the session registry, personal groups and order, `list-personal`, and the
-/// `personal-changed` event (plans/cmux-next/data-model.md section 3).
+/// Personal state: rooms, follows, pins, registry, `personal-changed` (data-model.md §3).
 pub const PROFILES_CAPABILITY: &str = "profiles-v1";
-/// `placement-shift-v1`: an echoing connection gets no `workspace_placement`
-/// restatement on `session.events` (state/placement_shift.rs).
+/// An echoer gets no `workspace_placement` on `session.events`.
 pub use crate::state::placement_shift::CAPABILITY as PLACEMENT_SHIFT_CAPABILITY;
-/// `session-live-cursor-v1`: a connection that sends it in `set-client-info`
-/// gets `live` in each `session.events` cursor, the position of the live
-/// terminal facts it has. A resume from such a cursor sends only the
-/// terminals whose live facts changed after it
-/// (server/session_event_stream.rs).
+/// Sent in `set-client-info`: cursors carry `live`; a resume from one
+/// sends only changed terminals (server/session_event_stream.rs).
 pub const SESSION_LIVE_CURSOR_CAPABILITY: &str = "session-live-cursor-v1";
-/// Per-terminal themes in the home session's personal state:
-/// `set-personal-terminal` and `list-personal.terminals`.
+/// Personal terminal themes (`set-personal-terminal`).
 pub const PERSONAL_TERMINALS_CAPABILITY: &str = "personal-terminals-v1";
-/// Browser profile records in personal state: `browser_profiles` in
-/// `list-personal` and the `*-browser-profile` commands (plans/cmux-next/data-model.md section 5).
+/// `browser_profiles`, `*-browser-profile` commands (data-model.md §5).
 pub const BROWSER_PROFILES_CAPABILITY: &str = "browser-profiles-v1";
 pub use bookmarks::{BOOKMARK_ICON_CAPABILITY, BOOKMARKS_CAPABILITY};
-/// Screen presentation: `set-screen-metadata`, `set-screen-pinned`,
-/// `move-screen`, `new-screen` with `screen_name`/`color`/`icon`/`pinned`/
-/// `index`/`group`/`cwd`, the `color`/`icon`/`pinned`/`group` screen fields,
-/// and `screen-changed` deltas.
+/// `set-screen-metadata`, `set-screen-pinned`, `move-screen`, `new-screen`
+/// fields, and `screen-changed` deltas.
 pub const SCREEN_METADATA_CAPABILITY: &str = "screen-metadata-v1";
-/// Screen groups: the `*-screen-group` commands, saved screen
-/// groups, and `Workspace.screen_groups`.
+/// `*-screen-group`, `Workspace.screen_groups`.
 pub const SCREEN_GROUPS_CAPABILITY: &str = "screen-groups-v1";
-/// `launch_snapshot_path` in `identify`: a read-only file with the last
-/// settled tree and frontend projections, for drawing before connecting.
+/// `identify.launch_snapshot_path`: settled tree to draw pre-connect.
 pub const LAUNCH_SNAPSHOT_CAPABILITY: &str = "launch-snapshot-v1";
-/// `flush-launch-snapshot`: the launch snapshot written at once, with no
-/// settle or byte-budget wait (a quitting frontend asks after its last save).
+/// Write the launch snapshot now, no settle wait (a quitting frontend).
 pub const LAUNCH_SNAPSHOT_FLUSH_CAPABILITY: &str = "launch-snapshot-flush-v1";
-/// `shell_args` on `new-tab`, `split`, `new-pane`, `new-pane-right`, and
-/// `create-terminal`: arguments for the terminal's shell.
+/// `shell_args` on `new-tab`, `split`, panes, `create-terminal`.
 pub const TERMINAL_SHELL_ARGS_CAPABILITY: &str = "terminal-shell-args-v1";
-/// A client that echoes this in `set-client-info` resolves Ghostty's shell
-/// integration itself (into the terminal's `env` and `shell_args`): the
-/// terminals it creates start their `SHELL` exactly as given, and the host
-/// adds no integration of its own.
+/// Echoed in `set-client-info`: the client does Ghostty shell integration
+/// (`env`, `shell_args`); the host adds none.
 pub const TERMINAL_FRONTEND_SHELL_INTEGRATION_CAPABILITY: &str =
     "terminal-frontend-shell-integration-v1";
-/// `env`, `terminal_id` and `shell_args` on `new-screen`, and `terminal_id`
-/// in its result.
+/// `new-screen` env, terminal id, shell args.
 pub const SCREEN_TERMINAL_ENV_CAPABILITY: &str = "screen-terminal-env-v1";
-/// Notifications name who posted them: `source` (`cli`, `terminal`, `agent`, `daemon`) on
-/// `notify`, the `notification` event, the tab marker and `list-notifications`; the daemon
-/// posts OSC 9, OSC 777 and OSC 99 from every terminal's output as `terminal`.
+/// Notifications carry `source` (`cli`, `terminal`, `agent`, `daemon`);
+/// OSC 9/777/99 output posts as `terminal`.
 pub const NOTIFICATION_SOURCE_CAPABILITY: &str = "notification-source-v1";
-/// The `cmux.protocol/2` state resources (plans/cmux-next/state-ownership.md steps A and B):
-/// workspace metadata, tab pins and tab groups, personal workspace groups, rooms and saved
-/// tab groups, screen metadata, order and screen groups, closed history, ephemeral
-/// workspaces, and workspace status, progress and log, with `extra.state` on session
-/// snapshots and `state_upsert`/`state_delete` changes on `session.events`.
+/// `cmux.protocol/2` state resources (state-ownership.md A, B): workspace,
+/// tab, group, screen and history state as snapshot `extra.state` and
+/// `state_upsert`/`state_delete` on `session.events`.
 pub const STATE_RESOURCES_CAPABILITY: &str = "state-resources-v1";
-/// Terminal tabs report `terminal_state` (`running`, `adopting`, `reconnecting`,
-/// `failed`, `unadoptable`, `exited`), `host_record_version` for an unadoptable
-/// host, and `end`, the typed end of a dead terminal (`exited`, `signaled`,
-/// `host_lost` with a stable `reason`, `launch_failed`). A tab is `dead` only
-/// when its terminal ended (plans/cmux-next/durable-sessions.md section 7).
+/// Tabs report `terminal_state`, `host_record_version` (unadoptable) and
+/// `end`, a dead terminal's typed end; `dead` only once ended
+/// (durable-sessions.md §7).
 pub const TERMINAL_STATE_CAPABILITY: &str = "terminal-state-v1";
-/// `window_record.list|put|delete`: one personal record per app window with
-/// a per-record revision (OWNERSHIP-PRINCIPLES single writer).
+/// Per-window revisioned records (OWNERSHIP-PRINCIPLES).
 pub const WINDOW_RECORDS_CAPABILITY: &str = "window-records-v1";
-/// `owner` on frontend browser records: the raw `new-frontend-browser-tab`
-/// and `update-frontend-browser-tab` field, `tab.update {owner}`, and the
-/// tab's `extra.owner` and raw `browser_owner`.
+/// Browser-record `owner`: create/update field, `tab.update`, `extra.owner`.
 pub const FRONTEND_BROWSER_OWNER_CAPABILITY: &str = "frontend-browser-owner-v1";
 const INITIAL_BROWSER_RESIZE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STABLE_SPLIT_IDS_PROTOCOL_VERSION: u32 = 8;
@@ -748,8 +722,7 @@ pub const TERMINAL_LIFECYCLE_PROTOCOL_VERSION: u32 = 11;
 pub const LIFECYCLE_READINESS_PROTOCOL_VERSION: u32 = 12;
 pub const PROTOCOL_VERSION: u32 = LIFECYCLE_READINESS_PROTOCOL_VERSION;
 
-/// The API revisions this build speaks: `(current, oldest it translates)`
-/// (server/api_revision_wire.rs, cmux-tui/spec/api-compat.json).
+/// `(current, oldest translated)` API revisions (api-compat.json).
 pub fn api_revision_range() -> (u32, u32) {
     api_revision_wire::identify_fields()
 }
@@ -773,8 +746,7 @@ struct Request {
     id: Option<Value>,
     #[serde(flatten)]
     cmd: Command,
-    /// A remote device's line, judged again at dispatch
-    /// (`incognito_remote::recheck`, #31210).
+    /// Remote line, rechecked at dispatch (#31210).
     #[serde(skip)]
     remote_line: Option<String>,
 }
@@ -785,16 +757,13 @@ struct CreateSurfaceWithReceiptRequest {
     origin: String,
     /// Stable correlation identity for the logical creation across retries.
     receipt: String,
-    /// One execution attempt. Omission preserves the original adapter
-    /// behavior by using `receipt` for both identities.
+    /// One execution attempt; absent: `receipt` serves both.
     #[serde(default)]
     idempotency_key: Option<String>,
-    /// Stable public identities captured by the frontend before the request
-    /// is sent. Numeric targets remain a legacy fallback.
+    /// Frontend-captured stable ids; numeric targets are legacy.
     #[serde(default)]
     selectors: Option<crate::ResourceSelectors>,
-    /// Ordered client-local selection continuations used only when the
-    /// primary creation target disappeared before the mutation committed.
+    /// Client fallbacks, in order, if the primary target vanished.
     #[serde(default)]
     selector_fallbacks: Vec<crate::ResourceSelectors>,
     #[serde(default)]
@@ -829,7 +798,7 @@ struct HostSizePolicyRequest {
     order: Option<Vec<String>>,
 }
 
-/// Optional shared-sizing identity carried by `set-client-info` and relay sub-views.
+/// Shared-sizing identity.
 #[derive(Clone, Debug, Default, Deserialize)]
 struct ClientIdentityWire {
     #[serde(default)]
@@ -912,13 +881,11 @@ enum Command {
     Identify {
         #[serde(default)]
         machine_metadata: bool,
-        /// Adds `api_revision`, `min_api_revision`, `crate_version`,
-        /// `install` and `update_command` (server/api_revision_wire.rs).
+        /// Adds revision/install fields (api_revision_wire.rs).
         #[serde(default)]
         revisions: bool,
-        /// Answered while the owner restores its session too, with
-        /// `lifecycle_ready: false` and `restore` (server/restoring.rs);
-        /// without it, held until the restore ends. A ready owner ignores it.
+        /// Answer mid-restore (`lifecycle_ready: false`), not held
+        /// (server/restoring.rs).
         #[serde(default)]
         // Read from the raw line by server/restoring.rs.
         #[allow(dead_code)]
@@ -976,11 +943,9 @@ enum Command {
         terminal_id: String,
         url: String,
     },
-    /// The Chief memory inspector's read-only API, for the owner's trusted
-    /// connection, forwarded to the brain host (`chief-inspect-v1`).
+    /// Owner's Chief memory inspector, forwarded (`chief-inspect-v1`).
     ChiefInspect(chief_inspect::Params),
-    /// Read-only inventory of this Chief's owned work (`chief-work-v1`).
-    /// Its bounded async raw handler runs before command dispatch.
+    /// Chief's owned work (`chief-work-v1`); async, pre-dispatch.
     ChiefWork {
         chief: String,
     },
@@ -991,8 +956,7 @@ enum Command {
         request_id: String,
         opened: bool,
     },
-    /// The Mac app asks before it opens a link a terminal program asked a browser for: the phone
-    /// that drives the terminal gets it (`phone_link.rs`). Unix, this Mac's own app only.
+    /// A terminal's link goes to its phone (`phone_link.rs`); own Mac app only.
     OfferLinkToPhone {
         terminal_id: String,
         url: String,
@@ -1016,55 +980,42 @@ enum Command {
         offset: Option<usize>,
         data: Option<String>,
     },
-    /// Report where this daemon spends its time: registry lock contention
-    /// with holder sites, journal writer batch metrics, and connection
-    /// admission. Owner-only diagnostics, never journaled. `include` names
-    /// optional sections (`resource_projection`); unknown names are ignored.
+    /// Time spent: lock contention, journal batches, admission. Owner-only,
+    /// unjournaled; `include` adds sections, unknown ignored.
     ServerStats {
         include: Option<Vec<String>>,
-        /// While the owner restores: refused with `server.restoring` and the
-        /// restore's progress at once, instead of held until it ends.
+        /// Mid-restore: refuse with `server.restoring` and progress now.
         #[serde(default)]
         // Read from the raw line by server/restoring.rs.
         #[allow(dead_code)]
         restore_progress: bool,
     },
-    /// The terminal hosts this daemon holds and every record root it can
-    /// read, each host classified from records, leases and session guards,
-    /// never from argv (`mux/process_census.rs`; `cmux ps`). Trusted local
-    /// connections only; read-only: it saves nothing (`cmux gc` saves the
-    /// unowned-host sightings).
+    /// Held hosts and record roots, classed by records, leases, guards, not argv
+    /// (`mux/process_census.rs`). Trusted local; read-only.
     ProcessCensus,
     /// `cmux live auto` (live_auto.rs). Trusted local connections only.
     LiveAuto(crate::live_auto::Params),
-    /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
+    /// `terminal-command-history-v1`, local
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
     DeleteTerminalCommands(command_history::DeleteParams),
-    /// Gracefully hand this daemon's durable session to a replacement.
-    /// The caller must fence the request with values from this daemon's `identify` response.
+    /// Hand the durable session to a replacement, fenced by `identify` values.
     ShutdownDaemon {
         pid: u32,
         generation: String,
         #[serde(default)]
         force: bool,
-        /// End every terminal host before the handoff instead of leaving
-        /// hosts for the next owner (`terminal-reap-v1`). For test teardown.
+        /// End all hosts before handoff (`terminal-reap-v1`); tests.
         #[serde(default)]
         end_terminals: bool,
-        /// With `end_terminals`, keep the tabs of placed terminals so the
-        /// next owner shows the same layout (`end-terminals-keep-layout-v1`).
+        /// Keep placed tabs' layout (`end-terminals-keep-layout-v1`).
         #[serde(default)]
         keep_layout: bool,
-        /// Whether a replacement daemon follows (`server restart`: true) or
-        /// the session stops (`server stop`: false). Repeated as `restart`
-        /// on the [`DAEMON_SHUTDOWN_EVENT`] so an attached TUI reconnects or
-        /// exits. Absent from older callers, which leave it unknown.
+        /// `server restart`: true; `server stop`: false. Echoed on
+        /// [`DAEMON_SHUTDOWN_EVENT`]; a TUI reconnects or exits.
         #[serde(default)]
         restart: Option<bool>,
-        /// Stop only while no other client is connected and no terminal is
-        /// live (`daemon-stop-if-idle-v1`); else refuse with `daemon_busy`.
-        /// Checked under the handoff reservation, which refuses new clients.
+        /// Stop only when idle, else `daemon_busy` (`daemon-stop-if-idle-v1`).
         #[serde(default)]
         if_idle: bool,
     },
@@ -1076,8 +1027,7 @@ enum Command {
         kind: Option<String>,
         #[serde(default)]
         capabilities: Option<Vec<String>>,
-        /// Shared-sizing identity. `user_id` is asserted by the connection
-        /// and is not verified by this daemon.
+        /// Shared-sizing identity; `user_id` unverified.
         #[serde(default)]
         user_id: Option<String>,
         #[serde(default)]
@@ -1088,50 +1038,40 @@ enum Command {
         device_name: Option<String>,
         #[serde(default)]
         device_id: Option<String>,
-        /// The API revision the client reads and writes
-        /// (server/api_revision_wire.rs). Absent: revision 12.
+        /// Client's API revision; absent: 12.
         #[serde(default)]
         api_revision: Option<u32>,
-        /// The dated API version the client pins (`YYYY-MM-DD`): the
-        /// newest revision dated on or before it serves it
-        /// (server/api_revision_wire.rs, spec/api-versioning.md).
+        /// Pinned `YYYY-MM-DD`: the newest revision dated by then (api-versioning.md).
         #[serde(default)]
         api_version: Option<String>,
         /// The client's release (`cmux --version`), for refusals and logs.
         #[serde(default)]
         version: Option<String>,
-        /// How the client was installed (`npm`, `pypi`, `app`, `other`),
-        /// so a refusal names its update command.
+        /// Install kind, for a refusal's update command.
         #[serde(default)]
         install: Option<String>,
-        /// `host-size-policy-v1`: this connection is a remote device's
-        /// spliced lane (cmux-mobile-host sets it on every phone), never one
-        /// of this host's own views. Sticky: `false` never clears it.
+        /// `host-size-policy-v1`: a remote device's lane, not a host view. Sticky.
         #[serde(default)]
         remote: Option<bool>,
     },
     ListClients,
     /// Read the machine-level model spend readout hosted by this daemon.
     MachineUsage,
-    /// Read listening TCP sockets on this host. The fixed command has no
-    /// caller-controlled arguments and returns only the socket listing.
+    /// Host's listening TCP sockets; fixed command, no caller args.
     MachineListeningTcp,
-    /// Publish the native browser process's live CDP targets. This is an
-    /// owner-only, connection-scoped lease and never enters the journal.
+    /// Native browser's CDP targets; owner-only lease, unjournaled.
     RegisterBrowserProvider {
         provider_id: String,
         endpoint: String,
         authentication: String,
         #[serde(default)]
         bearer_token: Option<String>,
-        /// `browser-provider-native-hosting-v1`: `"native"` or `"daemon"`
-        /// (the default when absent).
+        /// `"native"` or `"daemon"` (default).
         #[serde(default)]
         hosting: Option<String>,
         targets: Vec<BrowserProviderTargetRequest>,
     },
-    /// Return the current provider lease for local automation such as
-    /// Vercel agent-browser. Remote/WebSocket clients cannot read it.
+    /// Provider lease for local automation; remote clients refused.
     GetBrowserProvider,
     UnregisterBrowserProvider,
     /// Canonical non-tombstoned terminal placement/lifecycle snapshot.
@@ -1157,19 +1097,17 @@ enum Command {
         client: DetachClientTarget,
         #[serde(default)]
         by: Option<TerminalDetachActor>,
-        /// Resolves a participant id on this terminal only (participant ids are per terminal).
+        /// Participant ids are per terminal.
         #[serde(default)]
         surface: Option<SurfaceId>,
     },
-    /// Restore the caller's own view of a terminal after a view detach.
-    /// `counts:false` reattaches as a viewer.
+    /// Undo a view detach; `counts:false` = viewer.
     ReattachView {
         surface: SurfaceId,
         #[serde(default)]
         counts: Option<bool>,
     },
-    /// Set the shared sizing policy of one terminal (override) or the default
-    /// of one workspace. `policy:null` clears it.
+    /// Terminal or workspace size policy; `null` clears.
     SetSizePolicy {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1177,8 +1115,7 @@ enum Command {
         workspace: Option<WorkspaceId>,
         policy: Option<TerminalSizingPolicy>,
     },
-    /// Set or clear (`counts:null`) one participant's counts-toward-size
-    /// override. Without a selector it targets the caller's own view.
+    /// Participant counts override; no selector: own view.
     SetSizeCounts {
         surface: SurfaceId,
         #[serde(default)]
@@ -1194,8 +1131,7 @@ enum Command {
     GetSizeState {
         surface: SurfaceId,
     },
-    /// The host sizing policy (`host-size-policy-v1`) and, with `surface`,
-    /// which of its terminal's participants are this host's own views.
+    /// Host size policy; `surface` adds own-view participants.
     GetHostSizePolicy {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1204,8 +1140,7 @@ enum Command {
     SetHostSizePolicy {
         policy: HostSizePolicyRequest,
     },
-    /// Record explicit input or focus activity for the caller's own view, or
-    /// with `view` for one of its relay sub-views (input a relay forwards).
+    /// Note own-view input/focus; `view` names a relay sub-view.
     NoteSizeActivity {
         surface: SurfaceId,
         #[serde(default)]
@@ -1216,8 +1151,7 @@ enum Command {
         title: String,
     },
     ClearWindowTitle,
-    /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs.
+    /// See server/list_workspaces_{page,delta}.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
@@ -1240,8 +1174,7 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// `flush-launch-snapshot` (`launch-snapshot-flush-v1`): write the launch
-    /// snapshot now, not after changes settle (a quitting frontend's last save).
+    /// `launch-snapshot-flush-v1`: write it now, unsettled.
     FlushLaunchSnapshot,
     JournalFrontendEvent {
         event: crate::FrontendJournalEvent,
@@ -1263,8 +1196,7 @@ enum Command {
     },
     /// `send`: write input to a terminal.
     Send(cmd_terminal_io::SendParams),
-    /// `cancel-creating-input` (`creating-input-cancel-v1`): the creator of a terminal that is
-    /// still being created drops the input queued for it; the creation goes on.
+    /// `creating-input-cancel-v1`: drop a creating terminal's queued input.
     CancelCreatingInput {
         terminal_id: String,
     },
@@ -1273,8 +1205,7 @@ enum Command {
     },
     ClearHistory {
         surface: SurfaceId,
-        /// Structured key input encoded using the authoritative terminal
-        /// modes when the surface is in the alternate screen.
+        /// Alternate-screen key, encoded with terminal modes.
         #[serde(default)]
         fallback_key: Option<ProtocolKeyInput>,
     },
@@ -1283,8 +1214,7 @@ enum Command {
         start: u32,
         count: u32,
     },
-    /// One page of Cmd-F matches in the whole retained history, newest first
-    /// (`cmd_terminal_find.rs`).
+    /// Cmd-F page, newest first (cmd_terminal_find.rs).
     TerminalFind {
         surface: SurfaceId,
         query: String,
@@ -1331,11 +1261,8 @@ enum Command {
         pane: Option<PaneId>,
         #[serde(default)]
         new_workspace: bool,
-        /// Optional stable key for a newly-created workspace.
-        ///
-        /// This is rejected unless `new_workspace` is true. Detached and
-        /// provider-backed frontends use it to keep workspace identity stable
-        /// across display-name changes and reconciliation.
+        /// Stable key for a new workspace; only with `new_workspace`. Keeps
+        /// identity across renames and reconciliation.
         #[serde(default)]
         key: Option<String>,
         #[serde(default)]
@@ -1345,9 +1272,8 @@ enum Command {
         #[serde(default)]
         rows: Option<u16>,
     },
-    /// Execute one destination-creating TUI action behind a durable receipt.
-    /// Repeating the same receipt with identical fields returns the exact
-    /// created view, so a lost response can never duplicate or retarget it.
+    /// Receipt-guarded create; a repeated receipt returns the same view,
+    /// never a duplicate.
     CreateSurfaceWithReceipt(Box<CreateSurfaceWithReceiptRequest>),
     SendKey {
         surface: SurfaceId,
@@ -1389,27 +1315,23 @@ enum Command {
     VtState {
         surface: SurfaceId,
     },
-    /// Mint a one-use direct renderer credential without exposing the
-    /// daemon's durable owner capability.
+    /// One-use renderer credential; no owner capability.
     MintTerminalRenderer {
         surface: SurfaceId,
         #[serde(default = "default_renderer_capability_ttl_ms")]
         ttl_ms: u64,
     },
-    /// Mint a renderer credential from the stable public terminal identity.
-    /// Remote clients must not depend on this daemon generation's local numeric surface handle.
+    /// Renderer credential by stable terminal id, not local surface handle.
     MintTerminalRendererByTerminal {
         terminal: String,
         #[serde(default = "default_renderer_capability_ttl_ms")]
         ttl_ms: u64,
     },
-    /// Resolve a process-stable hosted terminal UUID to this daemon
-    /// generation's local surface handle without creating anything.
+    /// Terminal UUID to local surface handle; creates nothing.
     ResolveTerminal {
         terminal_id: String,
     },
-    /// Close a hosted terminal by stable identity. This is safe across daemon
-    /// generations; the incarnation guard prevents a stale close request.
+    /// Close by stable id; an incarnation guard stops stale closes.
     CloseTerminal {
         terminal_id: String,
         #[serde(default)]
@@ -1417,9 +1339,7 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Set (`idle_close_seconds`) or clear (`null`, never close) the
-    /// idle-close policy of one hosted terminal, named by exactly one of a
-    /// PTY `surface` or a stable `terminal_id`. The policy is durable and survives owner restarts.
+    /// Durable idle-close policy (`null`: never) by `surface` or `terminal_id`.
     SetTerminalIdlePolicy {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1428,9 +1348,7 @@ enum Command {
         #[serde(default)]
         idle_close_seconds: Option<u64>,
     },
-    /// Mark (`keep: true`) or unmark one hosted terminal, named by exactly
-    /// one of a PTY `surface` or a stable `terminal_id`, as kept: a kept
-    /// terminal is not reaped when it has no tab placement.
+    /// Kept terminals (by `surface` or `terminal_id`) survive having no tab.
     SetTerminalKeep {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1438,9 +1356,7 @@ enum Command {
         terminal_id: Option<String>,
         keep: bool,
     },
-    /// Pin (`pinned: true`) or unpin one terminal's last output line under
-    /// its workspace in the sidebar (`terminal-tail-pin-v1`), named by
-    /// exactly one of a PTY `surface` or a public `terminal` (`term_`) id.
+    /// Sidebar pin of a terminal's last line (`terminal-tail-pin-v1`).
     SetTerminalTailPin {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1448,10 +1364,8 @@ enum Command {
         terminal: Option<String>,
         pinned: bool,
     },
-    /// Read, set (a string) or clear (null) the resume command of one hosted
-    /// terminal, named by exactly one of a PTY `surface` or a stable
-    /// `terminal_id`. A respawn of the terminal types the command on its new
-    /// prompt without a newline. An absent `command` only reads it.
+    /// Get, set or clear (null) a terminal's resume command, typed without a
+    /// newline after respawn; absent `command` reads.
     TerminalResumeCommand {
         #[serde(default)]
         surface: Option<SurfaceId>,
@@ -1460,21 +1374,16 @@ enum Command {
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
     },
-    /// The newest command the shell of one live terminal finished (OSC 133),
-    /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
-    /// null while recording is off, for an incognito terminal, and before a
-    /// first command.
+    /// Last finished command (OSC 133); null if not recording, incognito
+    /// or none yet.
     TerminalLastCommand {
         #[serde(default)]
         surface: Option<SurfaceId>,
         #[serde(default)]
         terminal_id: Option<String>,
     },
-    /// The newest command the shell of one PTY `surface` finished, read from
-    /// its screen when asked: command line, output (the newest rows), exit
-    /// status, directory, and `text`, the Markdown a chat takes for `intent`
-    /// (`context`, the default, or `fix`). Null without shell integration,
-    /// on the alternate screen and while a command runs.
+    /// Last finished command from the screen: line, output, exit, dir, and
+    /// `text` Markdown for `intent`. Null without integration, alt screen, running.
     TerminalCommandContext {
         surface: SurfaceId,
         #[serde(default)]
@@ -1616,23 +1525,19 @@ enum Command {
     CreateWorkspace {
         #[serde(default)]
         name: Option<String>,
-        /// Optional frontend-generated stable key. When absent, the mux
-        /// generates a UUIDv4 key and returns it.
+        /// Frontend key; absent: mux mints a UUIDv4.
         #[serde(default)]
         key: Option<String>,
-        /// `workspace-first-tab-v1`: the workspace's first tab, made in the
-        /// same request (`{kind: "browser", url, engine, ...}`).
+        /// `workspace-first-tab-v1`: first tab in the same request.
         #[serde(default)]
         first_tab: Option<frontend_browser_history::FirstTabParams>,
-        /// `user`: `name` is exactly what the caller asked for (`agents chat
-        /// new --name`), pinned like a rename (#56422). Absent or `auto`: a
-        /// starting name the automatic namer may replace.
+        /// `user`: exact `name`, pinned (#56422); `auto`: namer may replace.
         #[serde(default)]
         name_source: Option<crate::resource_name::NameSource>,
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Create a terminal inside an existing workspace selected by stable key or legacy numeric id.
+    /// New terminal in a workspace by key or id.
     CreateTerminal {
         #[serde(default)]
         workspace: Option<WorkspaceId>,
@@ -1640,8 +1545,7 @@ enum Command {
         key: Option<String>,
         #[serde(default)]
         argv: Option<Vec<String>>,
-        /// `terminal-shell-args-v1`: arguments for the terminal's shell (its
-        /// `SHELL` in `env`, else the daemon's default shell).
+        /// `terminal-shell-args-v1`: shell args.
         #[serde(default)]
         shell_args: Option<Vec<String>>,
         #[serde(default)]
@@ -1654,8 +1558,7 @@ enum Command {
         cols: Option<u16>,
         #[serde(default)]
         rows: Option<u16>,
-        /// Optional frontend-reserved canonical UUID. Supplying it with a
-        /// mutation id makes a lost-response retry exactly once.
+        /// Reserved UUID; with a mutation id, retries run once.
         #[serde(default)]
         terminal_id: Option<String>,
         /// Extra environment for the new terminal's child only.
@@ -1667,8 +1570,7 @@ enum Command {
         /// `detached-terminals-v1`: a kept terminal with no tab.
         #[serde(default)]
         detached: bool,
-        /// `create-terminal-workspace-v1`: with `key` and a mutation id,
-        /// make the workspace first when no workspace has that key.
+        /// `create-terminal-workspace-v1`: make it if missing.
         #[serde(default)]
         create_workspace: bool,
         /// The name of the workspace `create_workspace` makes.
@@ -1778,8 +1680,7 @@ enum Command {
         /// Caller-chosen terminal host id (`terminal-placement-env-v1`).
         #[serde(default)]
         terminal_id: Option<String>,
-        /// `terminal-shell-args-v1`: arguments for the terminal's shell (its
-        /// `SHELL` in `env`, else the daemon's default shell).
+        /// `terminal-shell-args-v1`: shell args.
         #[serde(default)]
         shell_args: Option<Vec<String>>,
         /// `split-client-keys-v1`: caller-minted ids of the pane and its tab.
@@ -1802,9 +1703,7 @@ enum Command {
         #[serde(default)]
         transaction: Option<u64>,
     },
-    /// `split-divider-visibility-v1`: hide (`visible` false) or show the
-    /// divider of split `split`. The screen's layout lists hidden dividers
-    /// as `hidden_dividers`.
+    /// `split-divider-visibility-v1`; layouts list `hidden_dividers`.
     SetDividerVisible {
         split: SplitId,
         visible: bool,
@@ -1817,17 +1716,15 @@ enum Command {
         #[serde(default)]
         transaction: Option<u64>,
     },
-    /// `layout-sizes-batch-v1`: the divider values one resize gesture ends with (a key trade's two widths, a drag
-    /// release's widths and ratios) as one change of the resize transaction `transaction`: one commit and one undo
-    /// step with the gesture's earlier values, or nothing when a value is refused (R-DAEMON-STATE DESIGN 2.10.1).
+    /// `layout-sizes-batch-v1`: one gesture's divider values as one commit
+    /// and undo step of `transaction`; a refused value applies nothing
+    /// (R-DAEMON-STATE DESIGN 2.10.1).
     SetLayoutSizes {
         values: Vec<LayoutSizeWire>,
         transaction: u64,
     },
-    /// `dock-columns-v1`: pin or unpin the viewport column containing
-    /// `pane`. `edge`, `mode` and `role` (`dock-column-role-v1`) stay strings
-    /// so a bad value answers with `error_code:"invalid-argument"` instead of
-    /// a decode error.
+    /// `dock-columns-v1`: (un)pin `pane`'s column. String `edge`/`mode`/`role`
+    /// make bad values `invalid-argument`.
     SetColumnDock {
         pane: PaneId,
         dock: bool,
@@ -1838,8 +1735,7 @@ enum Command {
         /// `permanent-dock-v1`: mark the column permanent (never cleared once set).
         #[serde(default)]
         permanent: Option<bool>,
-        /// `pinned-dock-v1`: mark the column pinned (the Home dock; never
-        /// cleared once set). Its `allow_tabs` changes only with `column.update`.
+        /// `pinned-dock-v1`: Home dock, never cleared.
         #[serde(default)]
         pinned: Option<bool>,
         #[serde(default)]
@@ -1879,13 +1775,11 @@ enum Command {
     ProcessInfo {
         surface: SurfaceId,
     },
-    /// Dev-server ports the terminal shows that accept a loopback connect
-    /// (`terminal-ports-v1`), read when the request arrives.
+    /// Loopback-reachable dev ports (`terminal-ports-v1`).
     TerminalPorts {
         surface: SurfaceId,
     },
-    /// CPU time and memory of terminal process trees, read on request.
-    /// Omitted `surfaces` means every PTY surface.
+    /// Process-tree CPU and memory; no `surfaces`: all.
     TerminalResources {
         #[serde(default)]
         surfaces: Option<Vec<SurfaceId>>,
@@ -2020,13 +1914,11 @@ enum Command {
     ListNotifications {
         #[serde(default)]
         limit: Option<usize>,
-        /// true: the reply also carries `agent_notice_stats`, how often agent
-        /// notices were read and how fast (`mux/agent_notice_stats.rs`).
+        /// Adds `agent_notice_stats` (`mux/agent_notice_stats.rs`).
         #[serde(default)]
         stats: bool,
     },
-    /// The app's report of what it did with a notification's banner (shown, or
-    /// suppressed and why); `list-notifications` rows carry it as `delivery`.
+    /// App's banner outcome; `list-notifications` shows `delivery`.
     RecordNotificationDelivery {
         notification: u64,
         desktop: String,
@@ -2066,9 +1958,9 @@ enum Command {
     SetRowHeights(rows::SetRowHeightsParams),
     /// Move a whole viewport column one place (`column-move-v1`).
     MoveColumn(column_move::MoveColumnParams),
-    /// `floating-panes-v1`: float a pane above the tiled layout, put it back, or move it.
+    /// `floating-panes-v1`: (un)float, move.
     FloatPane(floating_panes::FloatPaneParams),
-    /// `quick-terminal-v1`: make the quick terminal of a screen, show it with the focus, or hide it.
+    /// `quick-terminal-v1`: make, show, hide.
     QuickTerminal(floating_panes::QuickTerminalParams),
     /// Drop a tab on the sidebar: a new workspace holding the tab.
     MoveTabToNewWorkspace {
@@ -2091,9 +1983,8 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Set, clear (`null`), or keep (absent) a workspace's shared color,
-    /// SF Symbol icon, and custom title, and set or keep its sidebar pin, manual unread mark
-    /// and Keep Awake.
+    /// Set, clear (`null`) or keep (absent) color, icon, title; pin, unread,
+    /// Keep Awake.
     SetWorkspaceMetadata {
         #[serde(default)]
         workspace: Option<WorkspaceId>,
@@ -2159,7 +2050,7 @@ enum Command {
     ConversationDraft(conversations::DraftParams),
     ConversationBind(conversations::BindParams),
     ConversationAgentToken(conversations::AgentTokenParams),
-    /// Cloud conversations proxy and host replica (server/cloud_conversations.rs and so on).
+    /// Cloud conversations proxy, replica.
     CloudSessionSet(cloud_conversations::SessionSetParams),
     CloudSessionClear,
     CloudSessionStatus,
@@ -2168,17 +2059,16 @@ enum Command {
     CloudHostReplicaStatus,
     /// `page-credential` (`page-credential-v1`, server/page_credential.rs).
     PageCredential(page_credential::PageCredentialParams),
-    /// `ws-listen` (`ws-listen-v1`, server/page_listener.rs): open the owner's page listener.
+    /// `ws-listen-v1`: owner page listener.
     WsListen(page_listener::WsListenParams),
     CloudInboxList(cloud_conversations::InboxListParams),
     /// `cloud-requests-list`: the person's message requests (no fields).
     CloudRequestsList(cloud_conversations::NoParams),
-    /// `cloud-selfhost-info` (`cloud-selfhost-v1`): the self-hosted chat
-    /// server's identity of the person (no fields).
+    /// `cloud-selfhost-v1`: person's self-host identity.
     CloudSelfhostInfo(cloud_conversations::NoParams),
     /// The cloud environment editor; the signed-in person only.
     CloudEnvironment(cloud_conversations::EnvironmentParams),
-    /// The person's own vault (`/v1/vault/env`, `/v1/vault/grants`) for Settings › Environment.
+    /// Own vault for Settings › Environment.
     VaultEnv(cloud_conversations::EnvironmentParams),
     CloudConversationSnapshot(cloud_conversations::SnapshotParams),
     CloudConversationHistory(cloud_conversations::HistoryParams),
@@ -2195,15 +2085,15 @@ enum Command {
     CloudConversationLive(cloud_conversations::TargetParams),
     CloudConversationTyping(cloud_conversations::TypingParams),
     CloudConversationPresence(cloud_conversations::PresenceParams),
-    /// The leased chief's MuxDO wake queue (`mux:<agent>`) and the ack of handled wakes.
+    /// Chief's MuxDO wake queue and acks.
     CloudMuxSubscribe(cloud_conversations::NoParams),
     CloudMuxUnsubscribe(cloud_conversations::NoParams),
     CloudMuxAck(cloud_conversations::MuxAckParams),
-    /// Local conversation attachments (`local-attachments-v1`, server/conversation_attachments.rs).
+    /// `local-attachments-v1`.
     ConversationAttachmentUpload(conversation_attachments::UploadParams),
     ConversationAttachmentRead(conversation_attachments::ReadParams),
     ConversationAttachmentLink(conversation_attachments::LinkParams),
-    /// Cloud conversations' attachments (`cloud-attachments-v1`, server/cloud_attachments.rs).
+    /// `cloud-attachments-v1`.
     CloudAttachmentUpload(conversation_attachments::UploadParams),
     CloudAttachmentRead(conversation_attachments::ReadParams),
     CloudAttachmentLink(conversation_attachments::LinkParams),
@@ -2363,7 +2253,7 @@ enum Command {
     },
     /// List sidebar workspace groups in order.
     ListWorkspaceGroups,
-    /// Create a sidebar workspace group. A caller-chosen `group` id makes a retry idempotent.
+    /// Caller `group` id: idempotent retry.
     CreateWorkspaceGroup {
         name: String,
         #[serde(default)]
@@ -2375,8 +2265,7 @@ enum Command {
         #[serde(default)]
         index: Option<usize>,
     },
-    /// Rename, recolor, or collapse a group. An absent field is unchanged;
-    /// `color: null` clears the color.
+    /// Absent: unchanged; `color: null` clears.
     UpdateWorkspaceGroup {
         group: String,
         #[serde(default)]
@@ -2395,8 +2284,7 @@ enum Command {
         group: String,
         index: usize,
     },
-    /// Put a workspace in a group (`group: null` ungroups it), optionally at
-    /// a final index among that section's members.
+    /// `group: null` ungroups; optional final index.
     MoveWorkspaceToGroup {
         #[serde(default)]
         workspace: Option<WorkspaceId>,
@@ -2425,8 +2313,7 @@ enum Command {
         cursor_blink: Option<bool>,
         #[serde(default)]
         palette: Option<BTreeMap<String, String>>,
-        /// Complete frontend configuration replaces absent optional values;
-        /// legacy CLI calls retain their historical sparse-overlay behavior.
+        /// Complete config resets absent values; CLI overlays.
         #[serde(default)]
         complete: bool,
     },
@@ -2434,8 +2321,7 @@ enum Command {
     CloseSurface {
         surface: SurfaceId,
     },
-    /// Close several tab placements in one durable commit. With
-    /// `end_terminals`, also end every terminal whose views all close and that is not kept.
+    /// One commit; `end_terminals` ends fully closed, unkept terminals.
     CloseTabs {
         surfaces: Vec<TabRef>,
         #[serde(default)]
@@ -2468,20 +2354,16 @@ enum Command {
         end_terminals: bool,
         #[serde(default)]
         reason: Option<crate::mux::CloseReason>,
-        /// `close-workspace-if-empty-v1`: close only a workspace with no tab
-        /// at commit time (`workspace_not_empty` otherwise).
+        /// Close only if tabless, else `workspace_not_empty`.
         #[serde(default)]
         if_empty: bool,
-        /// With `end_terminals`: answer `closed_ids`, the closed groups the
-        /// close stored. Opt-in: older raw decoders refuse an unknown result
-        /// field (Python `unexpected fields`).
+        /// `closed_ids` with `end_terminals`; opt-in: old decoders refuse new fields.
         #[serde(default)]
         report_closed_ids: bool,
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Verifies that this provider frontend holds the authority provisioned
-    /// before the mux accepted control clients.
+    /// Proves the authority provisioned before any client.
     MarkWorkspacesProviderManaged {
         authority: String,
     },
@@ -2524,12 +2406,8 @@ enum Command {
         cols: u16,
         rows: u16,
     },
-    /// Resize one negotiated view attachment. The opaque lease prevents a
-    /// delayed request from mutating a replacement view or another terminal.
-    ///
-    /// With `view` instead of `lease` it creates or updates a relay sub-view
-    /// (a leaf behind this connection, such as a phone behind a Mac mirror)
-    /// that participates in shared sizing with its own `identity`.
+    /// Resize a view; the lease blocks stale requests on a replacement.
+    /// `view`: a relay sub-view (phone behind Mac mirror), sized by `identity`.
     ResizeAttachedView {
         surface: SurfaceId,
         #[serde(default)]
@@ -2541,8 +2419,7 @@ enum Command {
         cols: u16,
         rows: u16,
     },
-    /// Stop this client from contributing a size for a surface while
-    /// retaining its attach stream for cached rendering.
+    /// Stop sizing a surface; keep its attach stream.
     ReleaseSurfaceSize {
         surface: SurfaceId,
     },
@@ -2554,8 +2431,7 @@ enum Command {
         #[serde(default)]
         view: Option<String>,
     },
-    /// Close one negotiated view attachment without affecting the terminal or
-    /// any other placement or client view.
+    /// Close one view only; terminal and others stay.
     DetachAttachedView {
         surface: SurfaceId,
         #[serde(default)]
@@ -2588,8 +2464,7 @@ enum Command {
         #[serde(default)]
         delta: Option<isize>,
     },
-    /// Report one client's focus: applied as the session focus and remembered
-    /// per client id so that client's own reconnection restores it.
+    /// Set session focus; kept per client id for its reconnect.
     ReportFocus {
         client_id: String,
         pane: PaneId,
@@ -2617,46 +2492,36 @@ enum Command {
         expected_terminal_id: Option<String>,
         #[serde(default)]
         mode: Option<String>,
-        /// Optional initial viewer size. Supplying this pair makes the attach
-        /// stream a sizing participant immediately, before its first frame is rendered.
+        /// Initial size: the stream sizes from attach, before frame one.
         #[serde(default)]
         cols: Option<u16>,
         #[serde(default)]
         rows: Option<u16>,
-        /// Bytes mode: the replay keeps at most this many rows of history
-        /// above the active area (`attach-replay-history-rows-v1`); omitted,
-        /// the whole history.
+        /// Bytes: replay row cap (`attach-replay-history-rows-v1`); none: all.
         #[serde(default)]
         replay_history_rows: Option<u32>,
-        /// Bytes mode: `output` events at most once per this many ms
-        /// (`attach-output-coalesce-v1`, declared in `set-client-info`);
-        /// omitted, one display frame; 0, one event per read. Ignored for a
-        /// connection that did not declare the capability.
+        /// Bytes: ms between `output` events (`attach-output-coalesce-v1`);
+        /// none: a frame, 0: per read; needs the cap.
         #[serde(default)]
         output_coalesce_ms: Option<u32>,
-        /// Bytes mode, with `replay_history_rows`: the replay holds that many
-        /// history rows from this row (0: the oldest kept), then the screen
-        /// (`attach-replay-history-window-v1`); omitted, the newest rows.
+        /// Window's first history row (0 oldest); none: newest
+        /// (`attach-replay-history-window-v1`).
         #[serde(default)]
         replay_history_start: Option<u64>,
-        /// Bytes mode, `agent-cli-hybrid-v1`: the hybrid stream (`agent-cli-frame`
-        /// `stream`) and its last frame this viewer applied, to resume from it
-        /// instead of a keyframe. Both or neither; ignored without the capability.
+        /// `agent-cli-hybrid-v1`: stream and last applied frame, resumes
+        /// without a keyframe. Both or none.
         #[serde(default)]
         hybrid_stream: Option<String>,
         #[serde(default)]
         hybrid_frame: Option<u64>,
-        /// Bytes mode, `terminal-resume-v1`: the last `offset` this viewer
-        /// applied and the `generation` that stamped it (both or neither). The
-        /// reply says `resume: "exact"` with only the missing bytes, or
-        /// `"gap"` with the replay as without them.
+        /// `terminal-resume-v1`: last `offset` + `generation` (both or none);
+        /// reply `"exact"` delta or `"gap"` replay.
         #[serde(default)]
         resume_offset: Option<u64>,
         #[serde(default)]
         resume_generation: Option<String>,
-        /// `terminal-resume-bounded-v1`: the most missed bytes this viewer
-        /// takes as an exact resume; more, and the reply is the replay with
-        /// `resume: "gap"`. Absent: no bound (`terminal-resume-v1`).
+        /// `terminal-resume-bounded-v1`: exact-resume byte cap, else `"gap"`;
+        /// none: no cap.
         #[serde(default)]
         resume_max_bytes: Option<u64>,
         #[serde(flatten)]
@@ -2664,7 +2529,7 @@ enum Command {
     },
     /// One READY snapshot on the caller's snapshot attach (`terminal-snapshot-v1`).
     SnapshotRequest(terminal_snapshot::SnapshotRequestParams),
-    /// The caller's snapshot attach of a surface shows it or not (`attach-visibility-v1`).
+    /// `attach-visibility-v1`.
     SetAttachVisibility(terminal_snapshot::AttachVisibilityParams),
     /// GHOSTSNP history pages above a row marker (`terminal.history`).
     TerminalHistory(terminal_history::TerminalHistoryParams),
@@ -2808,7 +2673,7 @@ fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// The pane that anchors a column drop: the given pane, or the active pane of the given screen.
+/// Drop anchor: pane, else screen's active pane.
 fn column_anchor(
     mux: &Mux,
     pane: Option<PaneId>,
@@ -2878,9 +2743,7 @@ struct Response {
 }
 
 impl Response {
-    /// The reply as a JSON value, the value `serde_json::to_value` makes,
-    /// with `data` moved in: `to_value` copies it, and `data` can be the
-    /// whole tree (`list-workspaces`).
+    /// `to_value`, but moves `data` (whole tree in `list-workspaces`).
     fn into_value(self) -> Value {
         let Self { id, ok, data, error, error_code, error_delivery } = self;
         let mut object = serde_json::Map::new();
@@ -2962,10 +2825,8 @@ impl std::error::Error for DeliveryClassifiedError {
     }
 }
 
-/// Re-check bound for a writer blocked on a full stream queue. It runs only
-/// while a stream is backpressured (active output), never while idle: the
-/// writer thread notifies after every pop, and this bound covers a stream
-/// closed by another thread while its queue stays full.
+/// Recheck for a writer on a full stream queue (only under backpressure):
+/// catches a stream closed elsewhere while its queue stays full.
 const BACKPRESSURE_RECHECK: Duration = Duration::from_millis(100);
 /// First and longest pause after an accept error that can persist.
 const ACCEPT_RETRY_INITIAL: Duration = Duration::from_millis(10);
@@ -2976,18 +2837,13 @@ const SHUTDOWN_ACK_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 const WEBSOCKET_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const WEBSOCKET_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(100);
-/// Connections served at once. Measured: a `mux-conn` thread each on the default 2 MiB
-/// stack (virtual), and each may queue up to `OUTBOUND_CONNECTION_BYTE_CAPACITY` (8 x the
-/// 32 MiB attach budget) of output, all of them together `OUTBOUND_GLOBAL_BYTE_CAPACITY`.
+/// Each: `mux-conn` thread (2 MiB virt stack), queue to
+/// `OUTBOUND_CONNECTION_BYTE_CAPACITY`; sum `OUTBOUND_GLOBAL_BYTE_CAPACITY`.
 const MAX_SERVER_CONNECTIONS: usize = 64;
 const WEBSOCKET_AUTH_MAX_BYTES: usize = 4 * 1024;
 const WEBSOCKET_INBOUND_MESSAGE_MAX_BYTES: usize = 4 * 1024 * 1024;
-// One outbound render budget chain:
-// 10,000,000 decoded image bytes -> 13,333,336 base64 bytes.
-// 16,384 maximal placement objects -> 7,962,625 JSON bytes.
-// Their 21,295,961-byte subtotal fits a 32 MiB attach message with
-// 12,258,471 bytes left for image metadata, rows, and the JSON wrapper.
-// Keep the TypeScript SDK and web decoder constants in sync.
+// Budget: 10,000,000 image B -> 13,333,336 base64; 16,384 placements
+// -> 7,962,625 JSON; fits 32 MiB with 12,258,471 spare. Sync TS SDK/web.
 const RENDER_GRAPHIC_MAX_DECODED_BYTES: usize = 10_000_000;
 const RENDER_GRAPHIC_MAX_ENCODED_BYTES: usize = RENDER_GRAPHIC_MAX_DECODED_BYTES.div_ceil(3) * 4;
 const RENDER_GRAPHIC_MAX_PLACEMENTS: usize = 16_384;
@@ -2996,8 +2852,7 @@ const RENDER_GRAPHIC_MAX_PLACEMENT_ARRAY_BYTES: usize = 2
     + RENDER_GRAPHIC_MAX_PLACEMENTS * RENDER_GRAPHIC_MAX_PLACEMENT_JSON_BYTES
     + (RENDER_GRAPHIC_MAX_PLACEMENTS - 1);
 const RENDER_ATTACH_MAX_BYTES: usize = crate::REMOTE_SESSION_MESSAGE_MAX_BYTES;
-// Share expensive image encoding across render clients without retaining an
-// unbounded second copy of terminal pixel state process-wide.
+// Shared image-encode cache, bounded process-wide.
 const RENDER_GRAPHIC_BASE64_CACHE_MAX_BYTES: usize = RENDER_GRAPHIC_MAX_ENCODED_BYTES * 2;
 const RENDER_GRAPHIC_BASE64_CACHE_MAX_ENTRIES: usize = 4_096;
 const _: () = assert!(
@@ -3005,13 +2860,11 @@ const _: () = assert!(
         < RENDER_ATTACH_MAX_BYTES
 );
 const OUTBOUND_CAPACITY: usize = 256;
-// Browser projection updates are an ordered frame/state pair. Keep one pair
-// writable without allowing a slow socket to accumulate an unbounded trail.
+// One frame/state pair writable; a slow socket can't pile up more.
 const OUTBOUND_BACKPRESSURED_STREAM_CAPACITY: usize = 2;
 const OUTBOUND_CONTROL_RESERVE: usize = 256;
 const OUTBOUND_BYTE_CAPACITY: usize = RENDER_ATTACH_MAX_BYTES;
-// The synchronous `vt-state` command returns the same bounded replay as an
-// attach, encoded as base64 inside its response envelope.
+// `vt-state` returns an attach's replay, base64 in its reply.
 const OUTBOUND_CONTROL_BYTE_RESERVE: usize = RENDER_ATTACH_MAX_BYTES;
 const OUTBOUND_GLOBAL_BYTE_CAPACITY: usize = OUTBOUND_BYTE_CAPACITY * 4;
 const OUTBOUND_GLOBAL_CONTROL_BYTE_CAPACITY: usize = OUTBOUND_CONTROL_BYTE_RESERVE * 4;
@@ -3023,15 +2876,11 @@ const CLIENT_DETACH_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 const CONNECTION_SURFACE_QUEUE_CAPACITY: usize = 256;
 const CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 const CONNECTION_SURFACE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-/// The stack of a resource stream's or a detached wait's worker thread. No
-/// count bounds them: each one's cost is this stack (virtual; the pages it
-/// touches are its RSS), its socket's share of the connection's outbound byte
-/// budget (`OUTBOUND_CONNECTION_BYTE_CAPACITY`) and a few small records.
+/// Resource-stream/detached-wait worker stack. Uncounted: each costs
+/// this (virtual) stack and `OUTBOUND_CONNECTION_BYTE_CAPACITY` share.
 const RESOURCE_WORKER_STACK_BYTES: usize = 256 * 1024;
-/// v1 `subscribe` event streams: each is a `mux-events-out` thread and an
-/// event mailbox that live until the connection closes (server/cmd_subscribe.rs).
-/// Measured: a `mux-events-out` thread each on the default 2 MiB stack (virtual) plus
-/// its mailbox, for the life of the connection; not yet given a small stack.
+/// v1 `subscribe`: per stream a `mux-events-out` thread (2 MiB virtual
+/// stack, not shrunk) and mailbox, till close (server/cmd_subscribe.rs).
 const EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY: usize = 32;
 const EVENT_SUBSCRIPTIONS_SERVER_CAPACITY: usize = 1024;
 
@@ -3204,13 +3053,12 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
 }
 
 use tree_json::{ShortIds, pane_json, tree_delta_json};
-// Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
+// For tests; the daemon uses `tree_wire`.
 #[cfg(test)]
 use tree_json::{tree_entity_json, workspaces_json};
 
-/// The live runtime of tab `id`. A parked terminal tab (`relaunch.on_show`:
-/// lazy start, `park-tabs`) starts here on its first need, and the request
-/// goes on with its new shell (`mux/terminal_respawn/lazy.rs`).
+/// Live tab `id`; a parked one (`park-tabs`) starts on first need
+/// (`mux/terminal_respawn/lazy.rs`).
 fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
     // A live tab costs only the lock-free route read it always did.
     if mux.surface(id).is_none_or(|surface| surface.is_dead()) {
