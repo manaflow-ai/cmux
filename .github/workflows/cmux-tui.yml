@@ -216,7 +216,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -1005,7 +1007,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -1537,6 +1541,7 @@ jobs:
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
       - name: Optional Iroh route and auth tests
+        timeout-minutes: 15
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1554,6 +1559,7 @@ jobs:
           done
 
       - name: crossterm parser tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1566,6 +1572,7 @@ jobs:
           cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1577,6 +1584,9 @@ jobs:
           cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
+        # Bounded: after a red `cargo test` it ran on to the 90 min job timeout (run 46346178470, test (linux)
+        # cancelled at 90 min against a 9.3 min mean). A hang ends at this step, and the job reports the red.
+        timeout-minutes: 20
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1588,6 +1598,7 @@ jobs:
           python3 scripts/smoke-tui.py
 
       - name: Detach/reattach smoke test
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -2013,7 +2024,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
