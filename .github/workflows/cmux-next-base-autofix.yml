@@ -156,6 +156,19 @@ on:
       - cmux-next-ios/rust/rust-toolchain.toml
       - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**
       - scripts/ios-ffi-bindings.sh
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/cmux_next_media_runner.py
+      - scripts/ci/init-submodule.sh
+      - scripts/ci/machine-channel-warm-target.sh
+      - scripts/ci/reset-stale-submodules.sh
+      - scripts/ci/toolchain-r2.sh
+      - scripts/cmux-next/build-optchat-inspector-web.sh
+      - scripts/cmux-next/build-web-bundles.sh
+      - scripts/cmux-next/judge-action-exports.sh
+      - scripts/cmux-next/private-bun.sh
+      - scripts/install-zig-ci.sh
+      - scripts/select-ci-xcode.sh
 
 # At most one run in flight and one waiting per branch, with no GitHub read: a newer push replaces the waiting run,
 # and the run that starts diffs from the last successful one (base-autofix-since.sh), so it covers every replaced
@@ -170,8 +183,8 @@ concurrency:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # At most one run repairs per window (Once per window, above). A held run is cancelled here, and every
@@ -243,6 +256,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             /scripts/cmux-next/base-autofix-push-preflight.sh
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -425,7 +439,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # On a miss the Mac job regenerates, and it takes the owned gui label only while one of
       # its runners is idle now (read live, as the nightly visual gate's route does), else
@@ -586,7 +600,7 @@ jobs:
           name: action-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The settings exports on a Linux runner of our own pool (Leo, 2026-11-25: "if it works on linux and is at least
   # as fast if not faster, then we ought to just go ahead"): base-autofix-settings-exports.sh at the newest tip, as
@@ -656,7 +670,7 @@ jobs:
           name: settings-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # Regenerates the action exports and the settings exports on a Mac with a
   # read-only token and hands them to autofix as the action-exports artifact
@@ -898,7 +912,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # A failed regeneration must not end in a successful run: the next run
       # diffs from the last successful one, and would drop this change.
@@ -970,7 +984,7 @@ jobs:
           name: webviews-fmt-patch
           path: ${{ runner.temp }}/webviews-fmt.patch
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The CI target graph on its own Linux job, so it never waits for the Mac exports job: the
   # graph is made from the package manifest alone (base-autofix-repair.sh dumps it in the Swift 6.2
@@ -1244,6 +1258,13 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
+
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (cmux-next-fast-gates.yml compile-rust).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: steps.areas.outputs.clippy == 'true' && steps.warm.outputs.linked != 'true'
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
 
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
@@ -1538,7 +1559,7 @@ jobs:
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum
