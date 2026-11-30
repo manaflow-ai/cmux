@@ -41,6 +41,10 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
+    # The required migration gates: CI_GATE_SKIP_FLEET=1 is their one way off the gate JIT label onto Blacksmith, and a
+    # merge-gating job must not depend on one runner provider (tests/test_ci_fork_runner_routing.py), so the
+    # switch stays until the gate label has a second provider (#68706 brought these 4 onto this branch).
+    "backend-migrations.yml": 4,
     # A pull_request_target control-plane job: its own check refuses an edit to this file without Leo's
     # leo-approved-port label, so freezing CI_TRUSTED_RUNNER to its label is a PR of its own.
     "language-boundaries.yml": 1,

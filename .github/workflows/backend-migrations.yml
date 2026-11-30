@@ -51,8 +51,8 @@ env:
 
 jobs:
   # Every job leads with cmux-gcp-gate-jit-x64, the reserved label only the required merge gates name: one-job GCP JIT
-  # VMs, deleted after the job (hq gha-runners README, "The required-gate label"). A literal: no
-  # variable moves them (goal linux-pickers-gone). Leo: "i just am like fundamentally opposed to paying for ci when i exist"
+  # VMs, deleted after the job (hq gha-runners README, "The required-gate label"). CI_GATE_SKIP_FLEET=1 puts the jobs
+  # back on Blacksmith. Leo: "i just am like fundamentally opposed to paying for ci when i exist"
   plan:
     if: ${{ (github.event_name != 'pull_request_target' || github.event.action == 'labeled' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!(github.event_name == 'pull_request_target' && github.event.action == 'edited' && !github.event.changes.base && github.event.pull_request.base.ref == 'feat-cmux-next')) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["backend:apply-migrations","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'backend:apply-migrations')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: trusted tokens; the required-gate JIT label first
