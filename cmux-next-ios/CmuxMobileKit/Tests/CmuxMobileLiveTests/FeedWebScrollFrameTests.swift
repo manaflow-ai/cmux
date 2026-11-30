@@ -133,10 +133,16 @@ extension FeedWebEngineBoundTests {
             }
             let cpu = moving.map(\.cpuMs)
             let hitches = moving.filter { $0.intervalMs > $0.nominalMs * 1.5 }
-            var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\theld\n"
+            var tsv = "frame\tinterval_ms\tnominal_ms\tcpu_ms\tmoving\tresized\theld\treveals\tpaint_ms\n"
             for f in frames {
-                tsv += "\(f.index)\t\(String(format: "%.2f", f.intervalMs))\t\(String(format: "%.2f", f.nominalMs))\t\(String(format: "%.2f", f.cpuMs))\t\(f.moving)\t\(f.resized)\t\(f.held)\n"
+                tsv += "\(f.index)\t\(String(format: "%.2f", f.intervalMs))\t\(String(format: "%.2f", f.nominalMs))\t\(String(format: "%.2f", f.cpuMs))\t\(f.moving)\t\(f.resized)\t\(f.held)"
+                    + "\t\(f.reveals.map(String.init) ?? "")\t\(f.paintMs.map { String(format: "%.3f", $0) } ?? "")\n"
             }
+            // The frames in which a web view's drawing was revealed (the paint signal's snapshot answered), moving or
+            // still: the worst of them by main-thread time.
+            let revealFrames = frames.filter { ($0.reveals ?? 0) > 0 }
+            let worstReveal = revealFrames.max { $0.cpuMs < $1.cpuMs }
+            let revealsOverBudget = revealFrames.filter { $0.cpuMs > budget }
             Attachment.record(tsv, named: "webbound-scroll-in-frames.tsv")
             func describe(_ f: ScrollFrame) -> String {
                 "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms interval=\(String(format: "%.1f", f.intervalMs))ms resized=\(f.resized) held=\(f.held)"
@@ -148,6 +154,7 @@ extension FeedWebEngineBoundTests {
                 + "max=\(String(format: "%.2f", cpu.max() ?? 0)) overBudget=\(overBudget.count) hitches=\(hitches.count) "
                 + "reveals=\(frames.compactMap(\.reveals).reduce(0, +)) movingReveals=\(moving.compactMap(\.reveals).reduce(0, +)) "
                 + "paintMs total=\(String(format: "%.3f", frames.compactMap(\.paintMs).reduce(0, +))) maxFrame=\(String(format: "%.3f", frames.compactMap(\.paintMs).max() ?? 0)) "
+                + "revealFrames=\(revealFrames.count) worstRevealFrame: \(worstReveal.map(describe) ?? "none") paintMs=\(String(format: "%.3f", worstReveal?.paintMs ?? 0)) "
                 + "worst: \(worst)")
             #expect(moving.count >= burst * (pauses + 1) - 2, "the Feed moved in \(moving.count) frames, not \(burst * (pauses + 1))")
             #expect(attachedInStops > 0, "no row on screen took a web view while the Feed was still")
@@ -155,6 +162,9 @@ extension FeedWebEngineBoundTests {
             let overList = overBudget.prefix(4).map(describe).joined(separator: "; ")
             #expect(resizedMoving.isEmpty, "\(resizedMoving.count) frames re-laid rows out for their measured heights while the Feed moved: \(resizedList)")
             #expect(overBudget.isEmpty, "\(overBudget.count) moving frames' main thread worked past the \(String(format: "%.1f", budget)) ms frame: \(overList)")
+            // A reveal (two animation frames in the page, then a 1-pixel snapshot after the screen updates) costs its frame
+            // no more than the budget either, moving or still.
+            #expect(revealsOverBudget.isEmpty, "\(revealsOverBudget.count) frames that revealed a drawing worked past the frame: \(revealsOverBudget.prefix(4).map(describe).joined(separator: "; "))")
         }
     }
 }
