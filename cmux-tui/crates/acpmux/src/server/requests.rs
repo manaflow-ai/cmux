@@ -2829,8 +2829,9 @@ async fn dispatch_method(
             if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
                 hub.refresh_models().await;
             } else {
-                // An old live list is probed again behind this answer (`hub/live_ages.rs`).
+                // Old or changed-binary/auth lists are probed again behind this answer.
                 hub.revalidate_live_models().await;
+                hub.revalidate_acp_models().await;
             }
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;

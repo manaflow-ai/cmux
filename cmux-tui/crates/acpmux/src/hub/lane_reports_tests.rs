@@ -1038,3 +1038,17 @@ fn the_links_file_reads_back_what_it_wrote_and_nothing_from_a_bad_one() {
     assert!(super::links_file::read(&path).is_empty());
     assert!(super::links_file::read(&dir.path().join("missing.json")).is_empty());
 }
+
+#[test]
+fn a_report_of_one_sentence_says_it_once() {
+    let once = Report { reply: "I'll wait for both background tasks.".into(), ..report(2, &[]) };
+    assert_eq!(once.text(), "[lane] I'll wait for both background tasks. · turn 2, idle");
+    let more = Report {
+        reply: "Fixed the crash. The retry now waits for the socket.".into(),
+        ..report(4, &[])
+    };
+    assert_eq!(
+        more.text(),
+        "[lane] Fixed the crash. · turn 4, idle\nFixed the crash. The retry now waits for the socket."
+    );
+}
