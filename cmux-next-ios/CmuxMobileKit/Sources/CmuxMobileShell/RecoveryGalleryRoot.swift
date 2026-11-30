@@ -177,7 +177,7 @@ public struct RecoveryGalleryRoot: View {
     /// B: an empty state with the bound and no motion (reads as stopped).
     /// C: an inline row with a determinate bar (implies progress the link does not report).
     private var cloud: some View {
-        return ScrollView {
+        ScrollView {
             VStack(spacing: 28) {
                 galleryLabel("A · picked")
                 CloudChatsConnecting()

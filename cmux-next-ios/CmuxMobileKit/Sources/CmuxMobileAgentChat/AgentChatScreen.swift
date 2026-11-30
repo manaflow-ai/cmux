@@ -46,9 +46,7 @@ public final class AgentChatSurface {
     }
     /// Told when the draft changes: a workspace tab keeps it on disk (`ComposerDraftStore`).
     @ObservationIgnored public var onTextChange: (@MainActor (String) -> Void)?
-    /// Where the reader was when the app last ran (a workspace tab's chat, `LastPlaceMemory`):
-    /// applied once, when the transcript first lays out its cached rows, instead of the newest
-    /// turn. A row that is not among them leaves the chat on its newest turn.
+    /// Where the reader was when the app last ran (a workspace tab's chat, `LastPlaceMemory`).
     @ObservationIgnored public var restoreAnchor: ChatReadingAnchor?
     /// Told when the reader comes to rest: the row at the top, or nil on the newest turn.
     @ObservationIgnored public var onReadingAnchor: (@MainActor (ChatReadingAnchor?) -> Void)?

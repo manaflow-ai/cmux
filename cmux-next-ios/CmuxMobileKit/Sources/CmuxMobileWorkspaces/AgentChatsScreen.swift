@@ -339,11 +339,9 @@ struct AgentChatsScreen: View {
         }
     }
 
-    // Never "Connecting to your Mac…" (Leo, 2026-11-23: "i dont wanna see connecting to
-    // cosmic-gray... with the spinner, i want it to just work"): the list's own load only.
     private var loading: some View {
         // placeholder-ok: no cached chat page exists for this Mac yet.
-        CmuxSpinner(label: Text("Loading chats…"))
+        CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("agentChats.loading")
             .placeholderBound("agentChats.loading", .milliseconds(2000))

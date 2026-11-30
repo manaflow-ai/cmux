@@ -1285,6 +1285,13 @@ public final class TerminalModel {
         return p.stage == .uploading && p.ackedBytes > 0 && p.ackedBytes < p.totalBytes
     }
 
+    /// Demo driver `live-attach`: the surface's screen as text, for the rig's read-back of a sent
+    /// command's output (nil before the Mac's output is drawn).
+    public func demoScreenText() -> String? {
+        guard drewLiveOutput else { return nil }
+        return controller?.surface.screenText()
+    }
+
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
     /// live session reports it. A state that is not attached holds until the
     /// next `demoConnection`, so the mock shell's output (which a live link
@@ -1299,13 +1306,6 @@ public final class TerminalModel {
     /// Mac stays away past its hold, or when keys in flight when the link fell cannot go again.
     public func demoInputDropped(bytes: Int) {
         ingest(.inputNotSent(bytes: bytes))
-    }
-
-    /// Demo driver `live-attach`: the surface's screen as text, for the rig's read-back of a sent
-    /// command's output (nil before the Mac's output is drawn).
-    public func demoScreenText() -> String? {
-        guard drewLiveOutput else { return nil }
-        return controller?.surface.screenText()
     }
 
     /// Demo drivers (`ws-terminal-armed`): arms a modifier as its key-row tap does.

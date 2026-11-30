@@ -32,7 +32,7 @@ import Testing
         return session
     }
 
-    /// This iPhone offline shows "Offline" (no Retry: the link redials on its own, #50367), and once the network is back the link
+    /// This iPhone offline shows "Offline" with its Retry, and once the network is back the link
     /// redials by itself, with no tap.
     @Test func offlineReconnectsWhenTheNetworkReturns() async throws {
         let store = rig.emptyStore()
@@ -47,7 +47,7 @@ import Testing
         live.networkPathChanged(.lost)
         await rig.settle { if case .waiting = live.sessions["m1"]?.link.phase { true } else { false } }
         #expect(store.isOffline)
-        #expect(!ConnectionBannerState.offline.offersRetry, "offline redials by itself: no Retry (#50367)")
+        #expect(ConnectionBannerState.offline.offersRetry)
         let dials = dialer.dialCount("m1")
         dialer.setUnreachable("m1", false)
         live.networkPathChanged(.changed("wifi"))

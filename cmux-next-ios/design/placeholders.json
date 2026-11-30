@@ -62,7 +62,7 @@
     {
       "id": "agentChats.loading",
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
-      "line": 349,
+      "line": 347,
       "bound_ms": 2000,
       "waits_for": "the agent chats list's first load",
       "root_fix": "1c"

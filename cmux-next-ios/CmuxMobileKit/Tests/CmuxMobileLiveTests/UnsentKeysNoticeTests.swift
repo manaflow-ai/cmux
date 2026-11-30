@@ -180,9 +180,10 @@ final class UnsentKeysClock {
     }
 
     /// (b) Keys the person typed while the Mac was unreachable, dropped past
-    /// the hold: they never run, and the notice says so again (the #68290 undo
-    /// of the silent drop #54757 made).
-    @Test func keysTypedDuringAnOutageAreDroppedWithANotice() async throws {
+    /// the hold: they never run, and nothing is said (Leo, 2026-11-23:
+    /// "remove the 'Keys typed while your Mac was unreachable were not sent.'
+    /// banner ... things just work").
+    @Test func keysTypedDuringAnOutageAreDroppedSilently() async throws {
         let rig = try await Self.makeRig()
         defer { rig.close() }
         try await rig.dropLink()
@@ -192,7 +193,6 @@ final class UnsentKeysClock {
         try await rig.reattachAfterTheHold()
 
         try await Task.sleep(for: .milliseconds(200)) // test: the drop's event reaches the screen
-        #expect(rig.model.composerNotice == "Keys typed while your Mac was unreachable were not sent.", "banner for dropped keys")
         #expect(rig.sent == sentBefore, "keys typed in the outage ran after it")
     }
 

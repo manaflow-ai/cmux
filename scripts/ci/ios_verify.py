@@ -504,6 +504,21 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
+# A signed-in pair-e2e step had no bound: its client must follow it (cmux-ci --sign-in), so it was never parked, and
+# it held a mac-gateway runner to the 150 min job timeout. Run 46305556466 (cmux#64126, 11-29 20:16-22:46Z): 75 min
+# in the simulator queue, a 9 min build, then 62 min with no output after app launch, cancelled with nothing posted.
+# Cancelled `cmux ios verify` jobs were 4,835 runner-min/day (NOW, 11-29 22:30Z). Now the step's run stops at
+# SIGNED_RUN_S from its claim (cmux-ci --timeout; compile excluded), and with IOS_VERIFY_SIGNED_QUEUE_S its queue wait
+# is bounded too: past it the step is cancelled and this exits QUEUED_EXIT, so the next run re-sends it.
+SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 2700)
+
+
+def signed_queue_s(environ=os.environ) -> int:
+    """Seconds a signed-in step may wait in the fleet queue (IOS_VERIFY_SIGNED_QUEUE_S); unset: no bound, as before."""
+    raw = (environ.get("IOS_VERIFY_SIGNED_QUEUE_S") or "").strip()
+    return int(raw) if raw.isdigit() else 0
+
+
 def queue_timeout(environ=os.environ) -> int | None:
     """Seconds a step may wait in the fleet queue (IOS_VERIFY_QUEUE_TIMEOUT_S); unset or not a positive int: no
     bound, the client waits as it always did."""
@@ -628,8 +643,13 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         cmd += ["--report-check", report_check_name(step), "--detach"]
     elif wait and not sign_in(step):
         cmd += ["--queue-timeout", str(wait)]
+    elif sign_in(step) and signed_queue_s():
+        wait = signed_queue_s()
+        cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
+    if sign_in(step):
+        cmd += ["--timeout", str(SIGNED_RUN_S)]
     t0 = time.monotonic()
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
@@ -648,6 +668,11 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
+    if run["result"] == "queued" and sign_in(step) and sid:
+        # Its sign-in session is delivered only by this client, so a signed step left queued would later run
+        # unsigned and fail at pairing: drop it; the head's next run sends it again.
+        subprocess.run(["cmux-ci", "cancel", sid, "--reason", "cmux ios verify: signed step past its queue bound"],
+                       capture_output=True, text=True, timeout=120)
     return run
 
 

@@ -147,6 +147,13 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
     std::str::from_utf8(number).ok()?.parse().ok()
 }
 
+/// The `seq`, `dir` and `kind` of one serialized record, read without parsing it; None for a
+/// line that does not start the daemon's way, which the caller parses. A forward page passes a
+/// line its filter surely skips on these (`Hub::events_page`).
+pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
+    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+}
+
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
 pub(super) fn record_dir(line: &[u8]) -> Option<&[u8]> {
     record_head_field(line, b"\"dir\":\"")

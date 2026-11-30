@@ -115,8 +115,7 @@ import UIKit
     /// c45eb3c6 (an M4 Pro). The `actions` rows read again at 2ebc0c3f (fleet step 04658352,
     /// cmux9s), after the merge of feat-cmux-next 5700025e: an actions row holds its whole turn, and
     /// `AgentTurn` gained `localSend` (#57933) and `localKey` (#56958), nil on every turn here.
-    /// Every other row, and every row's id, kind and order, is as it was at 0ddeae6e. The `actions`
-    /// hashes read again after #68311 undid `AgentTurn.localSend` and `localKey` (#57933, #56958).
+    /// Every other row, and every row's id, kind and order, is as it was at 0ddeae6e.
     static let golden: [String: String] = [
         "open": [
             "session-start|other|1c4218c70a24b51c",
