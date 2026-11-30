@@ -2673,3 +2673,7 @@ mod names_tests;
 #[cfg(test)]
 #[path = "remanifest_tests.rs"]
 mod remanifest_tests;
+
+#[cfg(test)]
+#[path = "overlay_numbers_tests.rs"]
+mod numbers_tests;
