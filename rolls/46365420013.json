@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46365420013",
+  "recorded_at": "2026-11-30T06:38:32Z",
+  "reason": "cmux-tui fb1229538ec9 changes the image's cmux-tui (pinned 994b63eca84a)",
+  "dry_run": false,
+  "cmux_tui": "fb1229538ec9ef12a1c014388f4c4f977869f2b7",
+  "fixes": [
+    {
+      "sha": "e1680c491462d61785accfbe3f59be38eb043c9b",
+      "mergedAt": "2026-11-30T05:46:36Z",
+      "subject": "Recipes: each description and theme line one short plain phrase (#63832)"
+    },
+    {
+      "sha": "9ac202abbd2fdf6bdf0fba02f081f1e7435492f0",
+      "mergedAt": "2026-11-29T21:32:30-08:00",
+      "subject": "Model picker account menu: every Add account / sign-in path signs in (#69044)"
+    },
+    {
+      "sha": "a0328946a1e2061d59b8d6f67cd82eabbbb8cece",
+      "mergedAt": "2026-11-29T21:31:13-08:00",
+      "subject": "Cloud chat: a paused machine's chat opens from cmux Cloud's own copy, without waking it (cmux#66354) (#67184)"
+    },
+    {
+      "sha": "de752d0e403ffcec9d4db8e0b386abb16bf09a80",
+      "mergedAt": "2026-11-30T05:30:40Z",
+      "subject": "Base reds: fast-gates struct-literals stub, merged schema index, chat-flow turn-end bounce (#69023)"
+    },
+    {
+      "sha": "9347551886b0e9ac6a3669264a9f0094848ec6db",
+      "mergedAt": "2026-11-30T05:30:09Z",
+      "subject": "a cold pool claim names why it missed (#69073)"
+    },
+    {
+      "sha": "1b4a832bc25f87eb80a9fa684486f1f81521cb4f",
+      "mergedAt": "2026-11-29T21:29:24-08:00",
+      "subject": "acpmux: augment synthetic Full access on restored sessions (#69318)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T06:38:32Z",
+    "snapshot_id": "sh-88cab5c3567c4691abd2076621e35896",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46365420013): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2d2b8ce15c37540e3ae1f609ee919a88e609011e",
+    "image": "cloud-native-auto-fb122953-46365420013-1",
+    "revision": "ci-46365420013-1",
+    "at": "2026-11-30T06:38:32Z"
+  },
+  "rolled_back": false
+}
