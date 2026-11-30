@@ -70,7 +70,9 @@ struct LayoutSizeCommandsTests {
         refused = False
         if cmd == 'identify':
             result = {'app':'cmux-tui','protocol':12,'generation':'sizes-boot',
-                'capabilities':['layout-sizes-batch-v1'] if serves else []}
+                # A real daemon always serves viewport-column-resize-v1 (required in gui-capabilities.json), and
+                # the generated SetColumnWidthRequest refuses to send without it; only the batch capability varies.
+                'capabilities':['viewport-column-resize-v1'] + (['layout-sizes-batch-v1'] if serves else [])}
         elif cmd in ('set-layout-sizes', 'set-viewport-pane-width', 'set-split-ratio'):
             calls.append(frame)
             refused = refuses and (cmd == 'set-layout-sizes' or frame.get('pane') == 5)
