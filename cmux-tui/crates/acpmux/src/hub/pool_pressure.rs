@@ -209,6 +209,7 @@ impl Hub {
         // daemon's CPU (perf, 2026-11-30: 25% of samples in this function, almost all clone
         // and drop).
         let (name, tag) = session.read_meta(|m| {
+            // fleet-only-ok: unchanged behavior; this only borrows what the old full-meta clone read.
             (m.name.clone(), m.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.clone()))
         });
         let leads = usize::from(self.pool_pressure_leaders().contains(&session.id));
