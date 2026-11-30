@@ -271,7 +271,7 @@ impl Hub {
             // A Claude chat with turns but none stored would wake as a fresh conversation with
             // its transcript restored into the prompt (`claude_resume_refusal`): kept awake when
             // its agent did work there; one that only got agent errors loses nothing (cmux#48917).
-            && !session.meta().keeps_unstored_awake()
+            && !session.read_meta(|m| m.keeps_unstored_awake())
     }
 
     /// A Claude chat kept awake as unstored (`SessionMeta::keeps_unstored_awake`) whose
@@ -647,8 +647,9 @@ impl Hub {
         session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms =
             crate::store::now_ms().max(1);
         self.save_meta(session);
-        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`).
-        self.keep_hibernated_credential(session);
+        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`); kept
+        // again here so its kernel timeout counts from the sleep.
+        self.keep_held_credential(session);
         // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
         crate::mcp_gateway::hibernated(&session.id);
         true
@@ -662,9 +663,10 @@ impl Hub {
         let was = std::mem::take(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms,
         );
+        // Its kept credential stays while the chat holds it (`keep_held_credential`): a woken
+        // agent that crashes, or a daemon that ends before the wake's start, still has it.
         if was != 0 {
             self.save_meta(session);
-            crate::kept_credential::forget(&session.id);
         }
     }
 
@@ -694,7 +696,7 @@ impl Hub {
     /// it, timed from here.
     pub(super) fn wake_began(&self, session: &Session) -> Option<(std::time::Instant, u64)> {
         // Wall time (Unix ms) it hibernated at, kept across a restart; 0 when not stored yet.
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         (session.hibernated_at.load(Ordering::SeqCst) != 0).then(|| (std::time::Instant::now(), at))
     }
 
@@ -749,7 +751,7 @@ impl Hub {
         let stops = session.stops.load(Ordering::SeqCst);
         if session.hibernated_at.load(Ordering::SeqCst) == 0
             || session.status() == SessionStatus::Closed
-            || session.meta().watching.is_some()
+            || session.read_meta(|m| m.watching.clone()).is_some()
             || self.stopping.load(Ordering::SeqCst)
         {
             return;
@@ -775,7 +777,7 @@ impl Hub {
     /// Whether `session` hibernated under an earlier daemon: its stored hibernation (wall time)
     /// is older than this daemon's start. One that hibernated under this daemon is newer.
     fn slept_before_this_daemon(&self, session: &Session) -> bool {
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         at != 0 && at < self.started_at
     }
 
@@ -818,7 +820,7 @@ impl Hub {
         for session in self.sessions() {
             // A move to another machine not yet committed or aborted: its watch still settles
             // it, and the chat stays frozen here until it does (`transfer_watch.rs`).
-            if session.moving().is_some() && session.meta().moved_to.is_none() {
+            if session.moving().is_some() && session.read_meta(|m| m.moved_to.clone()).is_none() {
                 return Some("a move under way");
             }
             // A child being published or ended holds the lock: counted as running.
@@ -903,7 +905,7 @@ impl Hub {
         // its watch settles it, so a pause now would strand it mid-move.
         // Auto's own freeze is no move: a chat another holder runs has no work here.
         let moving = session.moving().is_some_and(|mark| mark != super::AUTO_AWAY)
-            && session.meta().moved_to.is_none();
+            && session.read_meta(|m| m.moved_to.clone()).is_none();
         // A timer its agent set that has not fired: the machine must be up when it is due.
         let timer = self.pending_timer(session, now_ms);
         if !(turn || subagents > 0 || below || processes > 0 || moving || timer.is_some()) {

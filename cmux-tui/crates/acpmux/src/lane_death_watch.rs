@@ -56,6 +56,10 @@ pub const WINDOW_MS: u64 = 60 * 60 * 1000;
 pub const OUTAGE_MIN_HOSTS: usize = 4;
 /// The provenance kind of the notice.
 pub const KIND: &str = "lane_death";
+/// Why an `unreachable` row reads dead: what this daemon saw, which cannot tell a down machine
+/// from a down route (see [`dead_why`]).
+pub const UNREACHABLE_WHY: &str =
+    "this daemon has not heard from its machine (the machine or the route to it is down)";
 
 /// The tags that name who started a session, first found wins: the coordinator's parent tag,
 /// the spawner, the lane's report target (`hub/lane_reports.rs`).
@@ -94,8 +98,12 @@ pub fn dead_why(row: &Value, now_ms: u64, grace_ms: u64) -> Option<Dead> {
         }
         "unreachable" => {
             let since = ms(&row["lastSeen"]).unwrap_or(0);
+            // An `unreachable` row is this daemon's peer link gone stale, not a reading of the
+            // machine: a lane VM (2026-11-29 06:2xZ) was up 1d1h with its mesh connected and its
+            // carrier answering other hosts while one daemon's watch told its lanes "its machine
+            // does not answer". The notice says what was read, and recovery checks which.
             return past(since).then_some(Dead {
-                why: "its machine does not answer",
+                why: UNREACHABLE_WHY,
                 since_ms: since,
                 host_down: true,
             });
@@ -171,7 +179,9 @@ pub fn step_line(route: &Route, at: &str) -> String {
             "start it again from its briefs on a healthy host.".into()
         }
         Route::Respawn { to, .. } => format!("start it again from its briefs on {to}."),
-        Route::StartHost => "start its machine again; it resumes in place.".into(),
+        Route::StartHost => "read its machine over another route: if it is down, start it again \
+(it resumes in place); if it answers, repair this daemon's route to it, not the machine."
+            .into(),
         Route::Move { to, .. } => format!("`acpmux session move {at} --host {to}`."),
         Route::MoveFromCopy { to } => {
             format!("`acpmux session move {at} --from-snapshot --host {to}`.")
@@ -371,6 +381,29 @@ impl Watch {
     /// down; None while that goes on and when it is not so.
     pub fn outage_began(&mut self) -> Option<(usize, usize)> {
         self.outage_edge.take()
+    }
+
+    /// When the next row of `rows` comes to read dead with no change of its own: the first
+    /// `lastSeen` or `stuckSince` grace still to end (ms since the epoch).
+    pub fn next_due<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a Value>,
+        now_ms: u64,
+        grace_ms: u64,
+    ) -> Option<u64> {
+        let due = |since: Option<u64>| {
+            let at = since?.checked_add(grace_ms)?;
+            (at > now_ms).then_some(at)
+        };
+        rows.into_iter()
+            .filter_map(|row| match row["status"].as_str().unwrap_or_default() {
+                // Read dead at once (`dead_why`), or never.
+                "closed" | "disconnected" | "failed" => None,
+                // Down past the grace of this daemon's own life too (`dead_now`).
+                "unreachable" => due(ms(&row["lastSeen"]).map(|since| since.max(self.born_ms))),
+                _ => due(ms(&row["stuckSince"])),
+            })
+            .min()
     }
 
     /// `notice` reached its starter: it is not told again for this death.

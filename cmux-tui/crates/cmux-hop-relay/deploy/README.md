@@ -11,6 +11,12 @@ One `cmux-hop-relay serve` per region. Each is two things at once:
 1. A Linux box with systemd and a public IPv4, in the region. Open udp 3479 (control) and udp 1024-65535 (relayed
    ports) inbound. A DNS name (`pop-REGION.relay.cmux.dev`, DNS only) is optional; the address works too.
 2. Build for it: `cargo build --release -p cmux-hop-relay` in `cmux-tui/`.
+   On a box that must not build Rust (a shared fleet host, a lane VM), build it on the org's runners from a PR
+   of yours and download it: `lane-gh ci manaflow-ai/cmux PR --artifact DIR -- bash -c 'set -e; cd cmux-tui;
+   cargo build --release -p cmux-hop-relay; t=$(cargo metadata --format-version 1 --no-deps | python3 -c
+   "import json,sys; print(json.load(sys.stdin)[\"target_directory\"])"); cp "$t/release/cmux-hop-relay"
+   "$FAST_CHECKS_OUT/"'`. The runners set their own target directory (not `target/`), hence `cargo metadata`.
+   They are x86_64 Ubuntu, so the binary runs on an x86_64 box with the same or newer glibc.
 3. On the box, as root: `HOP_RELAY_SECRET=... HOP_RELAY_BIN=./cmux-hop-relay ./install.sh`. `cloud-init.yaml`
    does the same as user-data. The script ends by asking the installed PoP for STUN over loopback and fails if it
    does not answer.
