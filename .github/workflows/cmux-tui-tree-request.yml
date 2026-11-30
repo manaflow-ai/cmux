@@ -100,10 +100,8 @@ jobs:
         with:
           ref: ${{ github.ref }}
           sparse: scripts/ci
-          # The next steps prove ancestry with git (cat-file, merge-base, rev-list): without keep-git the sparse mirror
-          # checkout extracts files with no .git, and every commit read "not on feat-cmux-next" (runs 46430780268,
-          # 46469899109, 46471035924: commits 11-55 behind the tip refused; tests/test_mirror_checkout_keeps_history.py). The
-          # drop step at the end removes it.
+          # The steps below run git (cat-file, merge-base, checkout, fetch): without a .git every request
+          # failed "not on feat-cmux-next; nothing is published" (job 142050009756, 2026-11-30).
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
@@ -350,8 +348,8 @@ jobs:
           echo "Re-ran cmux-tui artifacts run $run_id ($how, after attempt $run_attempt: $run_conclusion) for $run_commit."
           report publishing "$run_url"
       - name: Drop the mirror-borrowing git store
-        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror; a step timeout can kill the
-        # checkout before its own cleanup, and the next job on this runner must not find it.
+        # keep-git above: the sparse mirror checkout keeps a .git that borrows the mirror; a step timeout can kill
+        # the checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
