@@ -112,8 +112,9 @@ import UIKit
         #expect(abs(rig.newestRowGap) <= 0.5, "the newest row sits \(Int(rig.newestRowGap)) pt from the top")
     }
 
-    /// Rows the table measured keep their heights in its sums after it forgets them (a re-sort far
-    /// below rebuilds the section): a jump up over them meets their real heights, not a 140 pt guess.
+    /// The header and the rows above the reader keep their places after the table forgets their heights
+    /// (a re-sort far below rebuilds the section): a jump up over them meets no 140 pt guess. Its red was
+    /// the header's estimate (every row below it moved 130 pt); the next test covers the event rows'.
     @Test func rowsAboveTheReaderKeepTheirHeightsThroughARebuild() async throws {
         let rig = await Rig(rows: 80)
         defer { rig.close() }
@@ -131,6 +132,31 @@ import UIKit
             #expect(abs(now.minY - frame.minY) <= 0.5 && abs(now.height - frame.height) <= 0.5,
                     "row \(row) was at \(Int(frame.minY)) (\(Int(frame.height)) tall), now at \(Int(now.minY)) (\(Int(now.height)) tall)")
         }
+    }
+
+    /// Event rows the table forgot come back at their own heights: after a re-sort far below, the table
+    /// asks every row's estimate again, and the rows between the first and the reader add up as they did.
+    /// The span leaves out the header and row 0, so only the event rows' estimate counts.
+    @Test func eventRowsTheTableForgotKeepTheirHeights() async throws {
+        let rig = await Rig(rows: 80)
+        defer { rig.close() }
+        let table = rig.table
+        // Each row from the top down to the reader comes on screen, so the table measures it.
+        for row in 0...60 {
+            rig.list.scrollTo(id: "e\(row)", animated: false)
+            rig.window.layoutIfNeeded()
+        }
+        await rig.show()
+        let span = { table.rectForRow(at: IndexPath(row: 60, section: 1)).minY - table.rectForRow(at: IndexPath(row: 1, section: 1)).minY }
+        let measured = span()
+        try #require(measured > 59 * 200, "rows 1 to 59 are not tall: \(Int(measured)) pt")
+        let asked = rig.list.estimateQueries
+        rig.items.swapAt(70, 72)
+        await rig.show()
+        try #require(rig.list.estimateQueries > asked, "the re-sort asked no estimates, so the table forgot no row")
+        // Within a pixel a row (the table may round each height it is given); a 140 pt guess is about 200 pt a row off.
+        let pixel = 1 / max(1, rig.window.traitCollection.displayScale)
+        #expect(abs(span() - measured) <= 59 * pixel, "rows 1 to 59 add up to \(Int(span())) pt after the table forgot them, \(Int(measured)) pt before")
     }
 }
 #endif
