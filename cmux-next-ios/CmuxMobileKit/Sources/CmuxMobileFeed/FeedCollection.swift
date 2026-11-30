@@ -119,8 +119,6 @@ final class FeedCollectionView: UITableView {
 final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching, FeedRowCellDelegate {
     enum Section: Hashable { case header, events }
     static let headerID = "feed.header"
-    /// The most rows that travel at once when asks leave or join the pinned group; more is a rebuild.
-    static let pinnedMoveLimit = 4
     /// How many rows before the end the next page of spilled events is read.
     static let loadOlderLead = 30
     /// A row's height before it is laid out (a one- or two-line event): the table sums estimates
@@ -144,8 +142,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var shownSet: Set<String> = []
     /// Each shown row's height (its shown layout's), so a commit reads no layout it did not change.
     private var shownHeights: [String: CGFloat] = [:]
-    /// How many of the first shown rows are the pinned group (open asks, the whole Feed only).
-    private var shownPinned = 0
     /// The latest events from the store, applied once per run-loop turn.
     private var pending: [FeedItem]?
     /// The store's events as last given (before stacking): a fold line's tap stacks them again.
@@ -533,14 +529,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         let animated = animatesNextCommit && !UIAccessibility.isReduceMotionEnabled && mounted == nil
         animatesNextCommit = false
-        // The pinned group (open asks first, the whole Feed only): an ask leaving or joining it moves its row.
-        let pinned = FeedPinnedGroup.count(next, filter: store.filter)
-        let wasPinned = shownPinned
-        guard !plan.isEmpty || mounted != nil || pinned != wasPinned || dataSource.snapshot().numberOfSections == 0 else { return }
+        guard !plan.isEmpty || mounted != nil || dataSource.snapshot().numberOfSections == 0 else { return }
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
-        var anchor = syncAtTop() || jumpingToTop || animated ? nil : visibleAnchor()
+        let anchor = syncAtTop() || jumpingToTop || animated ? nil : visibleAnchor()
         let previousOrder = shownOrder
         let previousSet = shownSet
         shownOrder = next.map(\.id)
@@ -563,9 +556,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             shownHeights[id] = layout.height
         }
         var snapshot = dataSource.snapshot()
-        // An answered ask travels from the pinned group to its place in time (the table's row move).
-        var travelling: Set<String> = []
-        shownPinned = pinned
         if snapshot.numberOfSections == 0 {
             snapshot = NSDiffableDataSourceSnapshot<Section, String>()
             snapshot.appendSections([.header, .events])
@@ -573,18 +563,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             snapshot.appendItems(shownOrder, toSection: .events)
         } else if plan.orderChanged {
             // Inserts and removals with the rest in order (a live event, a done swipe): edits, not a new
-            // snapshot of every row to diff. An ask leaving or joining the pinned group: row moves.
-            // Anything else (a re-sort) rebuilds the section.
+            // snapshot of every row to diff. Anything else (a re-sort) rebuilds the section.
             if !FeedListController.edit(&snapshot, from: previousOrder, to: shownOrder) {
-                let movers = Set(previousOrder.prefix(wasPinned)).symmetricDifference(shownOrder.prefix(pinned))
-                if let move = FeedMoveEdit(old: previousOrder, new: shownOrder, movers: movers, limit: Self.pinnedMoveLimit) {
-                    FeedListController.apply(move, to: &snapshot)
-                    travelling = movers
-                } else {
-                    snapshot.deleteSections([.events])
-                    snapshot.appendSections([.events])
-                    snapshot.appendItems(shownOrder, toSection: .events)
-                }
+                snapshot.deleteSections([.events])
+                snapshot.appendSections([.events])
+                snapshot.appendItems(shownOrder, toSection: .events)
             }
         }
         // Reconfigured rows are shown rows by construction (the plan lists only ids it had shown); a
@@ -593,21 +576,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if !reconfigure.isEmpty { snapshot.reconfigureItems(reconfigure) }
         rowsReconfigured += reconfigure.count
         applyCount += 1
-        if !travelling.isEmpty, !UIAccessibility.isReduceMotionEnabled, collectionView.window != nil {
-            // The rows show their new state where they are (an answered card, at once), then the
-            // table moves the answered ask to its place in time and closes the gap it left. The row
-            // kept in place is never one that travels: the reader stays with the asks still open.
-            if anchor.map({ travelling.contains($0.id) }) == true { anchor = visibleAnchor(excluding: travelling) }
-            if !reconfigure.isEmpty {
-                var inPlace = dataSource.snapshot()
-                inPlace.reconfigureItems(reconfigure)
-                UIView.performWithoutAnimation { dataSource.apply(inPlace, animatingDifferences: false) }
-            }
-            dataSource.apply(snapshot, animatingDifferences: true)
-            if heightChanged { collectionView.performBatchUpdates(nil) }
-            if let anchor { restore(anchor) }
-            continueJumpToTop()
-        } else if animated {
+        if animated {
             // The stack's rows slide in under its fold line (or out), as the system inserts rows.
             dataSource.apply(snapshot, animatingDifferences: true)
         } else {
@@ -651,27 +620,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for group in plan.groups { snapshot.insertItems(group.ids, beforeItem: group.before) }
         if !plan.tail.isEmpty { snapshot.appendItems(plan.tail, toSection: .events) }
         return true
-    }
-
-    /// Applies an ask's move out of (or into) the pinned group, with the inserts and removals beside it.
-    static func apply(_ move: FeedMoveEdit, to snapshot: inout NSDiffableDataSourceSnapshot<Section, String>) {
-        if !move.removed.isEmpty { snapshot.deleteItems(move.removed) }
-        for step in move.steps {
-            switch step {
-            case .move(let id, let before):
-                if let before {
-                    snapshot.moveItem(id, beforeItem: before)
-                } else if let last = snapshot.itemIdentifiers(inSection: .events).last, last != id {
-                    snapshot.moveItem(id, afterItem: last)
-                }
-            case .insert(let id, let before):
-                if let before {
-                    snapshot.insertItems([id], beforeItem: before)
-                } else {
-                    snapshot.appendItems([id], toSection: .events)
-                }
-            }
-        }
     }
 
     // MARK: Warm-up

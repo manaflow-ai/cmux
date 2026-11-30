@@ -59,9 +59,22 @@ test("each build shows its health and pull reason and links to its commit, PRs a
   expect(pulled.querySelector<HTMLAnchorElement>("[data-channel-compare]")?.href).toBe(
     "https://github.com/manaflow-ai/cmux/compare/3c1d9e0a...9f1e2d3c",
   );
-  expect(pulled.querySelector<HTMLAnchorElement>("[data-channel-pr]")?.href).toBe(
+  // Which PRs went into the build: the host's count, which opens every one as "#N title".
+  const toggle = pulled.querySelector<HTMLButtonElement>("[data-channel-prs-toggle]")!;
+  expect(toggle.textContent).toBe("PRs (3)");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(pulled.querySelector("[data-channel-pr]")).toBeNull();
+  await run(() => toggle.click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const prs = [...pulled.querySelectorAll<HTMLAnchorElement>("[data-channel-pr]")];
+  expect(prs.map((pr) => pr.href)).toEqual([
     "https://github.com/manaflow-ai/cmux/pull/23947",
-  );
+    "https://github.com/manaflow-ai/cmux/pull/23948",
+    "https://github.com/manaflow-ai/cmux/pull/23949",
+  ]);
+  expect(pulled.querySelector("[data-channel-prs] li")?.textContent).toBe("#23947 Fix the Dock badge after a restart");
+  // Other builds stay closed.
+  expect(element.querySelectorAll("[data-channel-prs]").length).toBe(1);
   // The installed build compares with nothing.
   expect(element.querySelector('[data-channel-build="3419"] [data-channel-compare]')).toBeNull();
   expect(element.querySelector('[data-channel-build="3418"]')?.textContent).toContain("Kept on This Mac");
@@ -337,9 +350,11 @@ test("a switch's stages show on its row with a bar, every other button waits, an
   await settle();
   const element = card(page.container)!;
   const row = element.querySelector<HTMLElement>('[data-channel="nightly"] [data-channel-build="3422"]')!;
+  // A Switch waits in a disabled fieldset (ChannelsCard's SwitchWaits), which `disabled` on a button
+  // does not reflect.
   const enabled = () =>
     [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build], [data-channel-go-back]")].filter(
-      (button) => !button.disabled,
+      (button) => !button.matches(":disabled"),
     );
   expect(enabled().length).toBeGreaterThan(1);
   await run(() => page.provider.setSwitchProgress({ build: "3422", label: "Downloading… 42%", fraction: 0.42 }));
@@ -397,7 +412,9 @@ test("a card opened mid-switch shows the read's progress", async () => {
   expect(running[0]!.closest<HTMLElement>("[data-channel]")?.dataset.channel).toBe("nightly");
   expect(running[0]!.querySelector("[data-channel-switch-build]")?.textContent).toBe("Restarting…");
   expect(
-    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((button) => button.disabled),
+    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((button) =>
+      button.matches(":disabled"),
+    ),
   ).toBe(true);
   page.unmount();
 });
@@ -422,7 +439,9 @@ test("a click shows busy at once, on the clicked row, before the host's first st
   expect(button.querySelector(".cv-spinner")).not.toBeNull();
   expect(button.textContent).toBe("Switch");
   expect(
-    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((other) => other.disabled),
+    [...element.querySelectorAll<HTMLButtonElement>("[data-channel-switch-build]")].every((other) =>
+      other.matches(":disabled"),
+    ),
   ).toBe(true);
   await run(() => page.provider.setSwitchProgress({ build: "3422", label: "Downloading… 7%", fraction: 0.07 }));
   expect(button.textContent).toBe("Downloading… 7%");
@@ -433,6 +452,6 @@ test("a click shows busy at once, on the clicked row, before the host's first st
   await settle();
   expect(row.dataset.running).toBeUndefined();
   expect(row.querySelector(".row-error")?.textContent).toBe("The download failed its signature check.");
-  expect(button.disabled).toBe(false);
+  expect(button.matches(":disabled")).toBe(false);
   page.unmount();
 });

@@ -189,7 +189,7 @@ impl Hub {
         if session.purged.load(Ordering::SeqCst) {
             return Err(RpcError::invalid_params(format!("session {} was purged", session.id)));
         }
-        if !session.meta().pull_requests.iter().any(|u| u == url) {
+        if !session.read_meta(|m| m.pull_requests.clone()).iter().any(|u| u == url) {
             return Err(RpcError::invalid_params(format!(
                 "session {} opened no pull request {url}",
                 session.id

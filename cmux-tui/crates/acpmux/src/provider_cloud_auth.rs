@@ -306,17 +306,19 @@ where
         if provider.key_vars().iter().any(|k| own(k)) {
             return Mode::Own("key");
         }
+        // The two Google switches choose only when "true": a "false" one is no choice.
+        let switches = ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"];
         let google_switch = || {
-            ["GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"]
-                .iter()
-                .any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
+            switches.iter().any(|k| var(k).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")))
         };
         let switched = match provider {
             Provider::Gemini => google_switch() || gemini_selects_another(&store),
             Provider::Antigravity => google_switch(),
             Provider::Grok => false,
         };
-        if switched || provider.endpoint_vars().iter().any(|k| var(k).is_some()) {
+        let endpoint_set =
+            provider.endpoint_vars().iter().any(|k| !switches.contains(k) && var(k).is_some());
+        if switched || endpoint_set {
             return Mode::Own("endpoint");
         }
     }

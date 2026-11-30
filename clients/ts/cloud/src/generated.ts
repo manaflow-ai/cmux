@@ -219,6 +219,7 @@ export type CloudAllotmentSetting = {
   readonly auto_max_micros: number | null
   readonly tiers: Readonly<Record<string, "standard" | "plus" | "max">>
   readonly snoozed_until: number | null
+  readonly person_hold_seconds?: number
   readonly changed_at: number
   readonly changed_by: string
 }
@@ -369,6 +370,8 @@ export type CloudMachine = {
   readonly hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
   readonly paused_hourly_rate_usd?: number | "Infinity" | "-Infinity" | "NaN" | null
   readonly running_since?: number | null
+  readonly provider?: string | null
+  readonly running_seconds_period?: number | null
   readonly desktop?: boolean
   readonly evict_at?: number | null
   readonly delete_reason?: CloudDeleteReason | null
@@ -1280,6 +1283,9 @@ export type PairingPreview = {
 /** user_<id>, agent_<name> or addr_<26> (an invited address). */
 export type ParticipantId = string
 
+/** An X.509 signing certificate of the IdP, PEM or base64 DER. */
+export type PemCertificate = string
+
 export type Platform = "macos" | "ios" | "linux" | "windows" | "web"
 
 export type PolicyChange = {
@@ -1384,6 +1390,12 @@ export type RunWithBody = {
   readonly body: Body
 }
 
+export type SamlSettings = {
+  readonly idp_entity_id: string
+  readonly sso_url: string
+  readonly certificates: ReadonlyArray<PemCertificate>
+}
+
 export type ServerCapability = string
 
 export type ServerNetworkBinding = {
@@ -1427,10 +1439,10 @@ export type SshPresenceProof = {
 
 export type SsoConnection = {
   readonly id: SsoConnectionId
-  readonly kind: "oidc"
+  readonly kind: "oidc" | "saml"
   readonly state: "draft" | "active" | "disabled"
   readonly domains: ReadonlyArray<EmailDomain>
-  readonly oidc: {
+  readonly oidc?: {
     readonly issuer: string
     readonly client_id: string
     readonly scopes: ReadonlyArray<string>
@@ -1438,6 +1450,7 @@ export type SsoConnection = {
     readonly token_endpoint: string | null
     readonly jwks_uri: string | null
   }
+  readonly saml?: SamlSettings
   readonly secret_set: boolean
   readonly secret_generation?: number
   readonly jit: {
@@ -1757,6 +1770,17 @@ export type TeamPolicyVersion = {
   readonly at: number
   readonly reason: string | null
   readonly rollback_of: number | null
+}
+
+export type TeamProviderKeyProvider = "e2b" | "daytona" | "freestyle"
+
+export type TeamProviderKeyState = {
+  readonly provider: TeamProviderKeyProvider
+  readonly set: boolean
+  readonly generation: number
+  readonly updated_at: number | null
+  readonly updated_by: UserId | null
+  readonly hint: string | null
 }
 
 export type TeamRole = "owner" | "admin" | "member" | "billing" | "guest"
@@ -2263,6 +2287,18 @@ export interface CloudOps {
   readonly "cloud.allotment.get": {
     readonly params: Readonly<Record<string, never>>
     readonly result: CloudAllotmentView
+  }
+  /** Answer this team's Cloud allotment proposal (a team admin): down or up moves the pooled monthly commit (to the proposal's figure when it is the proposal, one step otherwise), hold keeps it and snoozes proposals. Without action only auto and auto_max_micros change (the commit and any snooze stay). auto: true applies later proposals without asking, up to auto_max_micros of commit (null: up to the spending cap). person_hold_seconds (300, 900 or 1800; null clears it) keeps a person's machine running that long after their chat, so their next message does not wait on a resume; the held time is metered as running time, and an agent's machine pauses as before. Agent principals are refused; the client asks a person first. */
+  readonly "cloud.allotment.set": {
+    readonly params: {
+      readonly action?: "down" | "hold" | "up"
+      readonly auto?: boolean
+      readonly auto_max_micros?: number | null
+      readonly person_hold_seconds?: 300 | 900 | 1800 | null
+    }
+    readonly result: {
+      readonly allotment: CloudAllotmentSetting
+    }
   }
   /** Start a checkout: an https URL the client opens in the browser. With a plan it changes the plan; without one it attaches a payment method. No card data enters cmux. cloud.billing.off: payments are not open for this deployment. Agent principals are refused; the client asks a person first. */
   readonly "cloud.billing.checkout": {
@@ -4047,7 +4083,7 @@ export interface CloudOps {
     }
     readonly result: unknown
   }
-  /** Fetch the issuer's OpenID discovery document and activate the connection (owners and admins). Needs the secret and every domain verified by this team. */
+  /** Activate the connection (owners and admins). OIDC: fetches the issuer's discovery document and needs the secret. SAML: needs a valid IdP certificate. Both need every domain verified by this team. */
   readonly "sso.connection.activate": {
     readonly params: {
       readonly connection: SsoConnectionId
@@ -4061,6 +4097,20 @@ export interface CloudOps {
       readonly client_id: string
       readonly domains: ReadonlyArray<EmailDomain>
       readonly scopes?: ReadonlyArray<string>
+      readonly jit?: {
+        readonly enabled: boolean
+        readonly default_role: "member" | "admin"
+      }
+    }
+    readonly result: SsoConnection
+  }
+  /** Create a SAML 2.0 connection in draft (owners and admins) from the IdP's entity id, sign-on URL and signing certificate. Give the IdP the SP metadata at /v1/sso/saml/metadata/{team}/{connection}, then activate it. */
+  readonly "sso.connection.create_saml": {
+    readonly params: {
+      readonly idp_entity_id: string
+      readonly sso_url: string
+      readonly certificates: ReadonlyArray<PemCertificate>
+      readonly domains: ReadonlyArray<EmailDomain>
       readonly jit?: {
         readonly enabled: boolean
         readonly default_role: "member" | "admin"
@@ -4666,6 +4716,47 @@ export interface CloudOps {
     }
     readonly result: TeamPolicy
   }
+  /** Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key. */
+  readonly "team.provider_key.remove": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly removed: boolean
+    }
+  }
+  /** Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned. */
+  readonly "team.provider_key.set": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+      readonly secret: string
+    }
+    readonly result: TeamProviderKeyState
+  }
+  /** Whether the team has its own key for each sandbox provider (members). Never returns a key. */
+  readonly "team.provider_key.status": {
+    readonly params: {
+      readonly team?: TeamId
+    }
+    readonly result: {
+      readonly team: TeamId
+      readonly can_manage: boolean
+      readonly providers: ReadonlyArray<TeamProviderKeyState>
+    }
+  }
+  /** Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key. */
+  readonly "team.provider_key.test": {
+    readonly params: {
+      readonly provider: TeamProviderKeyProvider
+    }
+    readonly result: {
+      readonly provider: TeamProviderKeyProvider
+      readonly ok: boolean
+      readonly status: number | null
+      readonly message: string
+    }
+  }
   /** Set the title, status (open or resolved) or owner of the thread of a top-level message; any participant, a chief too. An empty title or owner clears it; the owner is a current participant. A new reply reopens a resolved thread. */
   readonly "thread.update": {
     readonly params: {
@@ -4831,6 +4922,7 @@ export const cloudOpMeta = {
   "chief.list": { class: "read", idempotency: "forbidden", owner: "cloud:UserDO", risk: "read" },
   "chief.update": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
   "cloud.allotment.get": { class: "read", idempotency: "forbidden", owner: "cloud:CloudDO", risk: "read" },
+  "cloud.allotment.set": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.billing.checkout": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.environment.boot": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
   "cloud.environment.build": { class: "mutation", idempotency: "required", owner: "cloud:CloudDO", risk: "money" },
@@ -4984,6 +5076,7 @@ export const cloudOpMeta = {
   "slack.post_as_bot": { class: "mutation", idempotency: "required", owner: "cloud:ConnectionDO", risk: "send-external" },
   "sso.connection.activate": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
   "sso.connection.create": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "sso.connection.create_saml": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
   "sso.connection.disable": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
   "sso.connection.list": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
   "sso.connection.set_secret": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
@@ -5037,6 +5130,10 @@ export const cloudOpMeta = {
   "team.policy.history": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
   "team.policy.rollback": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
   "team.policy.update": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.remove": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "destructive" },
+  "team.provider_key.set": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "mutate-shared" },
+  "team.provider_key.status": { class: "read", idempotency: "forbidden", owner: "cloud:TeamDO", risk: "read" },
+  "team.provider_key.test": { class: "mutation", idempotency: "required", owner: "cloud:TeamDO", risk: "send-external" },
   "thread.update": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "title.set": { class: "mutation", idempotency: "required", owner: "cloud:ConversationDO", risk: "mutate-shared" },
   "tunnel.attach": { class: "mutation", idempotency: "required", owner: "cloud:UserDO", risk: "mutate-own" },
