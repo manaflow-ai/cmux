@@ -5086,6 +5086,12 @@
       "title" : "Quiet Connections",
       "type" : "boolean"
     },
+    "experiments.quietToasts" : {
+      "default" : false,
+      "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
+      "title" : "Quiet Toasts",
+      "type" : "boolean"
+    },
     "experiments.seeThroughDock" : {
       "default" : false,
       "description" : "The conversation stays visible behind the notices and the Needs your input row above the composer.",
