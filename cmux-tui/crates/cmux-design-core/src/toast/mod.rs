@@ -55,6 +55,9 @@ struct StackPushRequest {
     undo: bool,
     #[serde(default)]
     keeps_slot: bool,
+    /// A notice's kind (no real action): it replaces every notice of that kind.
+    #[serde(default)]
+    notice_kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +207,8 @@ pub fn call(name: &str, request: &Value) -> OpResult {
         "tunables" => reply(&json!({"section": tunable_section(), "tunables": tunables()})),
         "stackPush" => {
             let mut r = parse::<StackPushRequest>(request)?;
-            let removed = r.stack.push(r.serial, &r.id, r.undo, r.keeps_slot);
+            let removed =
+                r.stack.push(r.serial, &r.id, r.undo, r.keeps_slot, r.notice_kind.as_deref());
             reply(
                 &json!({"stack": r.stack, "removed": removed, "newestUndo": r.stack.newest_undo()}),
             )
