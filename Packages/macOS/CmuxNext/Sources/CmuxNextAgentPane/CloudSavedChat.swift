@@ -14,16 +14,16 @@ public struct CloudSavedChat {
     /// One POST to the API Worker as the person (path, JSON body): its status and body.
     public typealias Post = @Sendable (_ path: String, _ body: Data) async throws -> (status: Int, body: Data)
 
-    struct Page: Codable { var generation: Int64?; var last_seq: UInt64?; var lines: [String]?; var has_more: Bool? }
-    struct Reads: Encodable { var head: Page?; var pages: [Page] = []; var missing = false }
+    nonisolated struct Page: Codable { var generation: Int64?; var last_seq: UInt64?; var lines: [String]?; var has_more: Bool? }
+    nonisolated struct Reads: Encodable { var head: Page?; var pages: [Page] = []; var missing = false }
     /// `{read: {after_seq, limit}}` or `{done: {tail}}` (a null tail: none).
-    struct Next: Decodable {
-        struct Read: Decodable { var after_seq: UInt64; var limit: UInt64 }
-        struct Done: Decodable { var tail: CmuxNextDaemon.JSONValue? }
+    nonisolated struct Next: Decodable {
+        nonisolated struct Read: Decodable { var after_seq: UInt64; var limit: UInt64 }
+        nonisolated struct Done: Decodable { var tail: CmuxNextDaemon.JSONValue? }
         var read: Read?
         var done: Done?
     }
-    struct Answer: Decodable { var ok: Bool?; var value: Page? }
+    nonisolated struct Answer: Decodable { var ok: Bool?; var value: Page? }
 
     /// The reader of machine `machine`'s chats, as the person signed in to `auth`: each read through the bundled cmux's
     /// `cloud install-post` to the owner API (``CloudConfiguration/ownerAPIBaseURL(environment:)``), never to the machine.
@@ -39,7 +39,7 @@ public struct CloudSavedChat {
 
     /// The chat pane's tail of chat `session` on machine `machine` (`tailCache.ts` `tailFromHost`'s shape), or nil
     /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests.
-    public static func tail(machine: String, session: String, post: Post) async -> Data? {
+    @concurrent nonisolated public static func tail(machine: String, session: String, post: Post) async -> Data? {
         guard machine.hasPrefix("vm_"), !machine.contains("/"), !session.isEmpty, !session.contains("/") else { return nil }
         var reads = Reads()
         for _ in 0..<reads.limit {
@@ -60,5 +60,5 @@ public struct CloudSavedChat {
 
 extension CloudSavedChat.Reads {
     /// The head, the tail's pages (cmux-cloud-machine `MAX_PAGES`, 8) and the answer that ends them.
-    var limit: Int { 10 }
+    nonisolated var limit: Int { 10 }
 }
