@@ -87,6 +87,49 @@ def test_token_stays_on_github():
     assert seen == {"api": "Bearer t0k", "blob": None}, seen
 
 
+def test_github_5xx_retries_then_skips():
+    """GitHub's artifact store answered 503 "ServerBusy: Egress is over the account limit" and
+    the run went red (run 46502152080). A 5xx retries; past the budget it is a skip, not a red."""
+    import http.server
+    import importlib.util
+    import threading
+    hits = []
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path == "/flaky" and len(hits) == 1 or self.path == "/down":
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(b"<Error><Code>ServerBusy</Code></Error>")
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"zip")
+
+        def log_message(self, *a):
+            pass
+
+    gh = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=gh.serve_forever, daemon=True).start()
+    spec = importlib.util.spec_from_file_location("web_ota_replay", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    slept = []
+    mod.job_deadline = type("JD", (), {"sleep": staticmethod(lambda want, *a, **k: slept.append(want))})
+    url = f"http://127.0.0.1:{gh.server_port}"
+    assert mod.api(f"{url}/flaky", "t", raw=True, budget=[180]) == b"zip"
+    assert slept == [10], slept
+    slept.clear()
+    try:
+        mod.api(f"{url}/down", "t", raw=True, budget=[180])
+        raise AssertionError("a lasting 503 should raise RateLimited")
+    except mod.RateLimited as e:
+        assert "HTTP 503" in str(e), e
+    gh.shutdown()
+    assert slept == [10, 20, 40, 80], slept  # 150 s spent; the next 160 s wait passes the budget
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         runs = os.path.join(tmp, "runs")
@@ -123,6 +166,7 @@ def main():
                                capture_output=True, text=True, env=env)
         assert gated.returncode == 1, gated
     test_token_stays_on_github()
+    test_github_5xx_retries_then_skips()
     print("ok test_cas_web_ota_replay")
 
 
