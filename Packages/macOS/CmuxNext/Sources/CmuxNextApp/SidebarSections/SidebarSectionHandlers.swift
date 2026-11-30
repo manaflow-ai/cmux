@@ -33,15 +33,26 @@ enum SidebarSectionHandlers {
         })
     }
 
+    /// The Chief item's way into the App; `conversation`: the Chief's conversation now (Home's).
+    static func chiefHost(_ services: AppServices, conversation: (() -> String?)? = nil) -> ChiefSidebar.Host {
+        let conversation = conversation ?? { TopHomePageView.chief(services.home) }
+        return .init(conversation: conversation, chiefHost: { services.agentTabs.chiefHost },
+            tab: { services.agentTabs.tab(showing: $0, host: $1) }, reveal: { services.revealTab($0) },
+            openWorkspace: { session, host in try services.chatsOpener.pending.work(services.registry) { try AgentSessionWorkspace.open(session: session, name: nil, cwd: nil, host: host, focus: true, services: services) } },
+            openRight: { services.agentTabs.openRight?($0, $1, $2) ?? false },
+            keeps: { [weak services] in await services?.agentTabs.chiefHomes?.keeps(session: $0, host: $1) ?? false },
+            openSidePanel: { [weak services] in services.map { $0.chiefSidePanel.open(host: $0) } ?? false },
+            // The Chief item dots exactly when Home dots its conversation (unread or Mark as Unread, never muted).
+            unread: { ChiefSidebar.isUnread(conversation(), in: services.home.groupMuting) })
+    }
+
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let layout = context.services.sidebarLayout
         let services = context.services
         let sidebarDoc = services.sidebarDoc
-        ChiefSidebar.shared.bind(into: registry, host: .init(conversation: { TopHomePageView.chief(services.home) }, chiefHost: { services.agentTabs.chiefHost },
-            tab: { services.agentTabs.tab(showing: $0, host: $1) }, reveal: { services.revealTab($0) },
-            openWorkspace: { session, host in try services.chatsOpener.pending.work(services.registry) { try AgentSessionWorkspace.open(session: session, name: nil, cwd: nil, host: host, focus: true, services: services) } }, openRight: { services.agentTabs.openRight?($0, $1, $2) ?? false }, keeps: { [weak services] in await services?.agentTabs.chiefHomes?.keeps(session: $0, host: $1) ?? false }))
-        // Agent chats on other machines are not sidebar rows (the top band holds what the person put there,
-        // Lawrence 2026-10-26): `RemoteMachinesSidebar` is not bound, so it reads no peers and follows no lanes.
+        ChiefSidebar.shared.bind(into: registry, host: chiefHost(services))
+        // Agent chats on other machines are not sidebar rows (Lawrence 2026-10-26): only the Labs Hosts section
+        // (`labs.hostsSidebar`, off by default) binds `RemoteMachinesSidebar`, per window, never in the document.
         SettingsAppFeatures.sidebarItems = storeItems(chief: SettingsAppFeatures.sidebarItems, document: { layout.document }, registry: registry)
         // Item adds and removes are undo steps (P4) through the one pin path,
         // named as the menu showed them.
@@ -119,13 +130,11 @@ enum SidebarSectionHandlers {
         bind("sidebar.item.removeEverywhere", undoable: true) { invocation, doc in
             .itemRemoveRef(try SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store).ref)
         }
-        // On a tile the menu reads Unpin Workspace; on a top row, Remove from Top.
+        // In Pinned the menu reads Unpin Workspace on a workspace, Unpin on anything else (Leo 2026-11-29); on a top row, Remove from Top.
         ActionTargetTitles.set("sidebar.item.remove", in: registry) { invocation in
             let doc = layout.document
             guard let item = try? SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store), let (s, _) = doc.locate(item.id) else { return nil }
-            if doc.sections[s].id == SidebarLayoutDocument.pinnedSectionID, item.ref.kind == LayoutItemRef.workspaceKind {
-                return PinStrings.unpinWorkspace
-            }
+            if doc.sections[s].id == SidebarLayoutDocument.pinnedSectionID { return item.ref.kind == LayoutItemRef.workspaceKind ? PinStrings.unpinWorkspace : PinStrings.unpin }
             return doc.sections[s].region == .top ? PinStrings.removeFromTop : nil
         }
         // Hide is app-level state owned by the app platform (D55): the

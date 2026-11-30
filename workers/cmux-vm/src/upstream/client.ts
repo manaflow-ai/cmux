@@ -25,10 +25,27 @@ import type { TenantMayGrow } from "../proofs/tenant-may-grow.ts";
 import type { TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import type { TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 
+/** The operation a create refused by the provider create queue fails with (limits/create-admission.ts); nothing was sent. */
+export const CREATE_QUEUE_FULL = "createQueueFull";
+/**
+ * The operation a create refused by the provider create queue for its own deadline fails with (create-admission.ts
+ * `past_deadline`): nothing was sent, and no retry under the same deadline can finish, so the platform stops.
+ */
+export const CREATE_PAST_DEADLINE = "createPastDeadline";
+/** The operation a create fails with when the VM it took over had none of its TLS edge rule and was deleted (live-create.ts). */
+export const CREATE_EDGE_RULE_MISSING = "createVmEdgeRuleMissing";
+/**
+ * The operation a create fails with when the VM it took over has none of its TLS edge rule yet but its create may still
+ * be in progress (live-create.ts TAKEOVER_SETTLE_MS): nothing is deleted, and the same key's retry reads it again.
+ */
+export const CREATE_EDGE_RULE_PENDING = "createVmEdgeRulePending";
+
 export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly operation: string;
   /** HTTP status from the provider, or null when no response arrived. */
   readonly status: number | null;
+  /** A bounded, internal classification of a provider response. Never contains provider text. */
+  readonly kind?: "capacity_overloaded";
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */
@@ -69,7 +86,27 @@ export interface CreateVmSpec {
   /** Private effect journal: persist only the opaque request/context digest before provider I/O. */
   readonly journal: {
     readonly context: string | null;
+    /**
+     * The VM id was minted in this request (the key's ledger held no creation to resume), so no create can have been
+     * sent for its slug yet. False on every resumed creation, whose earlier attempt may have sent one.
+     */
+    readonly minted: boolean;
+    /** A resumed creation's retained source digest (its probe's `source`), when it booted a snapshot or an image. */
+    readonly source: string | null;
+    /** A resumed creation's retained request digest (its probe's `request`): what its VM carries as `cmux_create`. */
+    readonly request: string | null;
+    /**
+     * When an earlier attempt under this key began its provider send (the ledger's dispatch `at`, state `sent`), or null
+     * (none began, or a legacy record without the time). Takeover (live-create.ts) leaves a VM whose create may still be
+     * in progress alone. Absent: unknown, as null.
+     */
+    readonly sentAt?: number | null;
     readonly beforeSend: (context: string, probe: VmCreationProbe) => Effect.Effect<void, UpstreamError>;
+    /**
+     * Fails as beginSend would refuse now (a send under this key still in flight or of unknown outcome, a cancelled or
+     * finished creation), writing nothing. Run before a provider create slot is taken, so such a retry holds none.
+     */
+    readonly checkSend: () => Effect.Effect<void, UpstreamError>;
     readonly beginSend: () => Effect.Effect<string, UpstreamError>;
     readonly rejected: (token: string) => Effect.Effect<void, UpstreamError>;
     readonly active: Effect.Effect<void, UpstreamError>;
@@ -83,9 +120,18 @@ export interface CreateVmSpec {
   /** Deployment name (staging, production, ...), tagged on the upstream VM. */
   readonly environment: string;
   /**
+   * The caller's switch (TenantPolicy.createsWithoutReads): no provider read before the create. The exact-slug read is
+   * skipped only when `journal.minted`; the boot image read always. Absent: both reads come first.
+   */
+  readonly withoutReads?: boolean;
+  /** A create no one is waiting on (a spare): its provider create slot is taken behind everyone else's. */
+  readonly background?: boolean;
+  /** `x-cmux-create-deadline` (epoch ms): the caller's own deadline; the wait for a create slot spans it. */
+  readonly deadlineAt?: number;
+  /**
    * Filled as the create runs, for the handler's vm_create line: recoverMs, verifyImageMs, createMs, recoverAfterMs,
-   * resizeMs (each only when that provider call was made), `recovered`, and the provider's own `providerTotalMs` and
-   * `providerTimingsMs` when its create answer carried them.
+   * resizeMs (each only when that provider call was made), `recovered`, `imageVariant` for an approved image, and the
+   * provider's own `providerTotalMs` and `providerTimingsMs` when its create answer carried them.
    */
   readonly phases?: TimedPhases;
 }
@@ -181,9 +227,10 @@ export interface UpstreamClientService {
     vm: Named<R, VmId>,
     proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:network"> },
   ) => Effect.Effect<number, UpstreamError>;
+  /** vm:files may read the state too: the paused-read replica answers only while the VM is unchanged. */
   readonly getVm: <C, R>(
     vm: Named<R, VmId>,
-    proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:read"> },
+    proofs: { readonly owns: Owns<C, R>; readonly scope: KeyHasScope<C, "vm:read"> | KeyHasScope<C, "vm:files"> },
   ) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Reads a VM's state on the way to changing it. */
   readonly getVmForWrite: <C, R>(
@@ -224,7 +271,7 @@ export interface UpstreamClientService {
     },
     UpstreamError
   >;
-  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
+  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, priority?: { readonly tenant: string; readonly background: boolean }) => Effect.Effect<UpstreamVm, UpstreamError>;
   readonly pauseVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Shuts the guest down from inside (the provider has no stop operation). */
   readonly shutdownVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<void, UpstreamError>;
