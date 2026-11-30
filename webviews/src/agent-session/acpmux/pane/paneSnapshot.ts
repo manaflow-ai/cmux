@@ -20,12 +20,7 @@ import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
 import { postNative } from "../native";
 import { resendToastAvoidance } from "../toastAvoidance";
 import { NativeError } from "../nativeError";
-import {
-  errorMessage,
-  isStartCancelled,
-  knownRefusalText,
-  startCancelled,
-} from "../transportErrors";
+import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
 import { pageHostClient, startHostEvents } from "../pageHost";
 import { newTabHost, type NewTabHost } from "../newTabModel";
 import { setDeviceChats } from "../newtab/deviceChats";
@@ -33,22 +28,13 @@ import { setRecentlyClosed } from "../newtab/recentlyClosed";
 import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
-import {
-  type useEarlyNewTabContext,
-  type useLostSharedPart,
-  withHandshakeNewTab,
-} from "../newtab/adoption";
+import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import {
-  drawPaneSnapshot,
-  drawsAtOnce,
-  type PendingPaneDraw,
-  keepDrawnMembers,
-} from "../paneSnapshotLane";
+import { drawPaneSnapshot, drawsAtOnce, type PendingPaneDraw, keepDrawnMembers } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -60,18 +46,9 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import {
-  followHarnessChanges,
-  type HarnessCatalogSource,
-  type useHarnessCatalog,
-} from "../catalog";
+import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
-import {
-  type HarnessSwitch,
-  lastOfferedModel,
-  type SwitchPort,
-  type SwitchView,
-} from "../harnessSwitch";
+import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
@@ -95,14 +72,7 @@ import { streamingRow, streamingRowBlocked } from "../streamingRow";
 import { liveToolOutput, sameButRows, toolOutputOnly } from "../liveToolOutput";
 import { liveThought, thoughtMiss, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
-import {
-  callMiss,
-  callOnly,
-  callOnlyMiss,
-  liveCallLine,
-  setLiveLine,
-  setOpenRows,
-} from "../liveCallLine";
+import { callMiss, callOnly, callOnlyMiss, liveCallLine, setLiveLine, setOpenRows } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
@@ -126,11 +96,7 @@ import {
 } from "../computerUse/computerUseState";
 import { cloudMachineAsleep } from "../cloudMachines";
 import type { TrustHeldPrompt, useTrustHeldPrompts } from "../trustHeld";
-import {
-  routeCurrentTrustRefusal,
-  routeOwnedTrustRefusal,
-  type TrustRefusalOwner,
-} from "../trustRefusalRoute";
+import { routeCurrentTrustRefusal, routeOwnedTrustRefusal, type TrustRefusalOwner } from "../trustRefusalRoute";
 import { heldPrompts, type SendGesture } from "../heldPrompt";
 import { FILE_SEARCH_LIMIT } from "../fileSearchModel";
 import type { useSessionInfo } from "../session-info/useSessionInfo";
@@ -142,17 +108,10 @@ import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
 import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
-import {
-  interruptedResumeRunner,
-  type InterruptedResumeState,
-} from "../conversation/resumeInterrupted";
+import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
-import {
-  type ChatMarks,
-  type CloudTurnCheckpoints,
-  handshakeMarks,
-} from "../conversation/cloudTurnCheckpoints";
+import { type ChatMarks, type CloudTurnCheckpoints, handshakeMarks } from "../conversation/cloudTurnCheckpoints";
 import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
@@ -183,10 +142,7 @@ import {
 import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
 import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
 import { configureQuickActions } from "../header/quickActions";
-import {
-  configureNativeSidebarPreviewVariant,
-  configureSidebarPreviewVariant,
-} from "../sidebarPreview";
+import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
 import { handoffTurns } from "../cloudHandoffTurn";
 import { agentAvatarChanged } from "../agentAvatar";
 import { recordedConversationMarkdown } from "../conversation/exportMarkdown";
@@ -278,10 +234,7 @@ import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/to
 /// What the chat-list stores read of a snapshot (newtab/chatStore.ts `publishSessions`,
 /// newtab/warmSnapshot.ts `publishWarmNewTab`, newtab/recentProject.ts `rememberRecentFolders`),
 /// plus whether this page shows New Tab. If these fields are the same objects, the listener skips all three.
-type ListInput = Pick<
-  AcpmuxSnapshot,
-  "sessions" | "listedSessions" | "sessionsWindowed" | "connection" | "origin"
-> & {
+type ListInput = Pick<AcpmuxSnapshot, "sessions" | "listedSessions" | "sessionsWindowed" | "connection" | "origin"> & {
   readonly showsNewTab: boolean;
 };
 
@@ -321,9 +274,7 @@ export type PaneSnapshotArgs = {
   setProjectDraft: React.Dispatch<React.SetStateAction<string | undefined>>;
   startedFromHint: React.RefObject<string | undefined>;
   setChooseFolder: React.Dispatch<React.SetStateAction<boolean>>;
-  setFolderNeeded: React.Dispatch<
-    React.SetStateAction<{ reason: string; error?: string } | undefined>
-  >;
+  setFolderNeeded: React.Dispatch<React.SetStateAction<{ reason: string; error?: string } | undefined>>;
   setPastTurns: React.Dispatch<React.SetStateAction<PastTurn[] | undefined>>;
   setPastWaitsForTrust: React.Dispatch<React.SetStateAction<boolean>>;
   setMachineName: React.Dispatch<React.SetStateAction<string | undefined>>;
@@ -341,9 +292,7 @@ export type PaneSnapshotArgs = {
   cloudCheckpoints: React.RefObject<CloudTurnCheckpoints | undefined>;
   observeCloudTurn: (next: AcpmuxSnapshot) => void;
   setCloudTeamMachine: React.Dispatch<React.SetStateAction<boolean>>;
-  setScrollAnchor: React.Dispatch<
-    React.SetStateAction<(ScrollAnchor & { sessionId: string }) | undefined>
-  >;
+  setScrollAnchor: React.Dispatch<React.SetStateAction<(ScrollAnchor & { sessionId: string }) | undefined>>;
   setGithubRepository: React.Dispatch<React.SetStateAction<string | undefined>>;
   setSnapshot: React.Dispatch<React.SetStateAction<AcpmuxSnapshot>>;
   harnessSwitch: HarnessSwitch;
@@ -355,9 +304,7 @@ export type PaneSnapshotArgs = {
   directClient: React.RefObject<AcpmuxDirectClient | undefined>;
   notices: ReturnType<typeof paneNotices>;
   connectedClients: ReturnType<typeof clientWaiter<AcpmuxDirectClient>>;
-  setCatalogSource: React.Dispatch<
-    React.SetStateAction<{ id: number; client: HarnessCatalogSource } | undefined>
-  >;
+  setCatalogSource: React.Dispatch<React.SetStateAction<{ id: number; client: HarnessCatalogSource } | undefined>>;
   setBlockedHarness: React.Dispatch<React.SetStateAction<HarnessBlock | undefined>>;
   catalogRef: React.RefObject<ReturnType<typeof useHarnessCatalog>>;
   trustRouteSnapshot: React.RefObject<AcpmuxSnapshot>;
@@ -371,9 +318,7 @@ export type PaneSnapshotArgs = {
   revealRef: React.RefObject<(value: string) => undefined>;
   startFolderRef: React.RefObject<string | undefined>;
   peerTrustStarted: React.RefObject<(() => void) | undefined>;
-  trustRefused: React.RefObject<
-    ((error: unknown, again?: () => void, declined?: () => void) => boolean) | undefined
-  >;
+  trustRefused: React.RefObject<((error: unknown, again?: () => void, declined?: () => void) => boolean) | undefined>;
   trustCancelEpoch: React.RefObject<number>;
   pendingTrustRefusal: React.RefObject<
     | {
@@ -388,8 +333,7 @@ export type PaneSnapshotArgs = {
     | undefined
   >;
   trustRouteOwner: React.RefObject<
-    | { client: AcpmuxDirectClient; generation: number; sessionId?: string; cancelEpoch: number }
-    | undefined
+    { client: AcpmuxDirectClient; generation: number; sessionId?: string; cancelEpoch: number } | undefined
   >;
   holdPrompt: React.RefObject<(() => void) | undefined>;
   holdRefused: React.RefObject<
@@ -401,9 +345,7 @@ export type PaneSnapshotArgs = {
   setSurface: React.Dispatch<React.SetStateAction<PaneSurface>>;
   setPreviewHost: React.Dispatch<React.SetStateAction<boolean>>;
   lastFailedRuns: React.RefObject<ReadonlyMap<string, FailedRun> | undefined>;
-  setWokenFolds: React.Dispatch<
-    React.SetStateAction<{ session: string; folds: PaneFolds } | undefined>
-  >;
+  setWokenFolds: React.Dispatch<React.SetStateAction<{ session: string; folds: PaneFolds } | undefined>>;
   foldsNow: React.RefObject<{ session?: string } & PaneFolds>;
   findRef: React.RefObject<ChatFind | undefined>;
   toggleInspector: (open?: boolean) => boolean;
@@ -425,8 +367,7 @@ export type PaneSnapshotArgs = {
   earlyNewTab: ReturnType<typeof useEarlyNewTabContext>;
   checkSharedPart: ReturnType<typeof useLostSharedPart>;
   automationView: React.RefObject<
-    | { snapshot: AcpmuxSnapshot; selectSession: (sessionId: string) => void; openDiff: OpenDiff }
-    | undefined
+    { snapshot: AcpmuxSnapshot; selectSession: (sessionId: string) => void; openDiff: OpenDiff } | undefined
   >;
   setShortcuts: React.Dispatch<React.SetStateAction<Readonly<Record<string, string>>>>;
   setCloudPickRequest: React.Dispatch<React.SetStateAction<number>>;
@@ -661,11 +602,7 @@ export function paneSnapshotEffect({
   window.cmuxAcpmuxRegistry = {
     register(kind, renderer, options) {
       const registered = window.cmuxAcpmuxRegistry as unknown as Record<string, unknown>;
-      if (
-        registered[kind] === renderer &&
-        (!options?.measure || options.measure === renderer.measure)
-      )
-        return;
+      if (registered[kind] === renderer && (!options?.measure || options.measure === renderer.measure)) return;
       if (options?.measure) renderer.measure = options.measure;
       registered[kind] = renderer;
       setRegistry(currentRegistry());
@@ -739,9 +676,7 @@ export function paneSnapshotEffect({
       if (name === "sideQuestion") {
         const shown = snapshotRef.current;
         const selected = directClient.current?.selectedSession;
-        const side = shown?.sessions.some(
-          (entry) => entry.sessionId === sessionId && entry.side === true,
-        );
+        const side = shown?.sessions.some((entry) => entry.sessionId === sessionId && entry.side === true);
         if (
           !opensSideSessionsRef.current ||
           !sessionId ||
@@ -762,13 +697,11 @@ export function paneSnapshotEffect({
       // Switch Model… (Ctrl-Cmd-M): opens the picker via the shared opener path, keyboard in its search.
       if (name === "openModelPicker") openPicker(translate(PICKER_LABELS.model));
       // Other composer bar controls (composerControls.ts) open as a click does.
-      if (name.startsWith("composer."))
-        openComposerControl(name.slice("composer.".length), translate);
+      if (name.startsWith("composer.")) openComposerControl(name.slice("composer.".length), translate);
       // Integrate a Harness… (palette or File menu) on New Tab: opens the Harnesses page in place.
       if (name === "showHarnesses") openHarnessesPage();
       // A chat just opened from Fork Conversation: the composer takes the keyboard.
-      if (name === "focusComposer")
-        focusRoute(composerHandle.current, "system", "the host's focusComposer");
+      if (name === "focusComposer") focusRoute(composerHandle.current, "system", "the host's focusComposer");
       // Files another app sent (Send to cmux Chat, image opened with cmux): the composer takes them as
       // a drop's unsent draft, with the keyboard (composer/externalAttach.ts).
       if (name === "attachExternal")
@@ -918,10 +851,8 @@ export function paneSnapshotEffect({
       return rowId !== undefined && (placeTranscript.current?.(rowId) ?? false);
     },
     toggleDraft: () => toggleDraft(composerHandle.current?.draft()),
-    takeToggleDraft: (text, until) =>
-      takeToggleDraft(composerHandle.current ?? undefined, text, until),
-    putToggleDraft: (text, until) =>
-      putToggleDraft(composerHandle.current ?? undefined, text, until),
+    takeToggleDraft: (text, until) => takeToggleDraft(composerHandle.current ?? undefined, text, until),
+    putToggleDraft: (text, until) => putToggleDraft(composerHandle.current ?? undefined, text, until),
     applyCustomization(customization) {
       if ("themeCSS" in customization) {
         applyPaneThemeCSS(customization.themeCSS ?? "");
@@ -953,9 +884,7 @@ export function paneSnapshotEffect({
   // In a shared pane document this chat's host events reach its bridge by view (viewBridges.ts);
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
-    paneView !== null && window.cmuxAcpmuxBridge
-      ? registerViewBridge(paneView, window.cmuxAcpmuxBridge)
-      : undefined;
+    paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
@@ -981,8 +910,7 @@ export function paneSnapshotEffect({
     automation: {
       snapshot: () => automationView.current!.snapshot,
       // The chat's own actions only, once connected; never the native host (automation.ts pageAction).
-      call: async (method, params) =>
-        (await pageAction(() => window.cmuxAcpmuxActions, method))(params ?? {}),
+      call: async (method, params) => (await pageAction(() => window.cmuxAcpmuxActions, method))(params ?? {}),
       ready: async (method) => void (await pageAction(() => window.cmuxAcpmuxActions, method)),
       selectSession: (sessionId) => automationView.current?.selectSession(sessionId),
       openDiff: (rowId) => automationView.current?.openDiff(rowId),
@@ -1040,8 +968,7 @@ export function paneSnapshotEffect({
     receivedSnapshot.current = next;
     // Replay bench's per-kind table: records whose one changed row is hidden under the running turn's
     // closed fold vs. those that redraw the pane (drawnRows.ts).
-    const hiddenChange =
-      acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
+    const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
     if (hiddenChange) acpmuxPerf.render("record:row-hidden");
     const at = drawn ? streamedOnly(drawn, next) : -1;
     if (drawn && at >= 0) {
@@ -1099,12 +1026,7 @@ export function paneSnapshotEffect({
     // Nothing drawn moved: same rows, other values same or only the streamed kind (liveToolOutput.ts
     // `sameButRows`). Each such record used to redraw the pane: 35 a replay window under load (bench
     // replay-under-load RENDERS=1, `redraw:none`/`redraw:connection`; goal renderer-main-busy).
-    if (
-      received &&
-      !pendingPaneDraw.pending &&
-      next.rows === received.rows &&
-      sameButRows(received, next)
-    ) {
+    if (received && !pendingPaneDraw.pending && next.rows === received.rows && sameButRows(received, next)) {
       if (acpmuxPerf.enabled) acpmuxPerf.render("record:no-change");
       liveCallLine.follow(received, next);
       return;
@@ -1341,9 +1263,7 @@ export function paneSnapshotEffect({
       // A pane opened on a subagent is the subagent's from the first frame: header and composer match (avoids the 41 px composer drop and 40 to 28 px header shift, Leo 2026-11-22: "they need to be able to load faster and without layout shifts"). The post-connect reveal changes nothing. A rebuilt page (hidden one released, crash, reload) gets no reveal: wake state, else host `subagentPane`, says which subagent it showed (subagentPanes.ts `paneReveal`).
       const subagentReveal = paneReveal(
         host.revealTurn,
-        !reconnect
-          ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane }
-          : undefined,
+        !reconnect ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane } : undefined,
       );
       if (subagentReveal !== undefined) revealRef.current(subagentReveal);
       acpmuxPerf.markAgent("handshakeReady");
@@ -1354,22 +1274,17 @@ export function paneSnapshotEffect({
       if (resume) setCloudStart((current) => resumedCloudStart(current, resume));
       setCloudTeamMachine(host.cloudTeamMachine === true);
       const turnRewind =
-        Array.isArray(host.cloudTurnRewind) &&
-        host.cloudTurnRewind.every((id) => typeof id === "string")
+        Array.isArray(host.cloudTurnRewind) && host.cloudTurnRewind.every((id) => typeof id === "string")
           ? new Set(host.cloudTurnRewind as string[])
           : undefined;
       const turnRewindChat =
-        (typeof host.sessionId === "string" && host.sessionId) ||
-        snapshotRef.current?.sessionId ||
-        undefined;
+        (typeof host.sessionId === "string" && host.sessionId) || snapshotRef.current?.sessionId || undefined;
       cloudTurnRewindUnbound.current = turnRewind !== undefined && !turnRewindChat;
       setCloudTurnRewind((marks) => handshakeMarks(marks, turnRewind, turnRewindChat));
       cloudCheckpoints.current?.setOn(turnRewind !== undefined);
       setCloudRepositoryAvailable(host.cloudRepositoryAvailable === true);
       setCloudMachineID(
-        typeof host.cloudMachineID === "string" && host.cloudMachineID
-          ? host.cloudMachineID
-          : undefined,
+        typeof host.cloudMachineID === "string" && host.cloudMachineID ? host.cloudMachineID : undefined,
       );
       cloudIdentityBound.current = true;
       setCloudChatIdentity(
@@ -1381,14 +1296,8 @@ export function paneSnapshotEffect({
       );
       setNewSession(host.newSession === true && !host.sessionId);
       // The store's start folder: the app's same folder changes nothing, another replaces it, none clears it unless the person picked a folder meanwhile.
-      if (host.newSession && !host.sessionId && typeof host.cwd === "string" && host.cwd)
-        setProjectDraft(host.cwd);
-      else if (
-        host.newSession &&
-        !host.sessionId &&
-        !reconnect &&
-        startedFromHint.current !== undefined
-      ) {
+      if (host.newSession && !host.sessionId && typeof host.cwd === "string" && host.cwd) setProjectDraft(host.cwd);
+      else if (host.newSession && !host.sessionId && !reconnect && startedFromHint.current !== undefined) {
         const hinted = startedFromHint.current;
         setProjectDraft((current) => reconciledProject(current, hinted, undefined));
       }
@@ -1417,9 +1326,7 @@ export function paneSnapshotEffect({
       for (const run of pendingSubmits.current.splice(0)) run();
       if (
         (host.newSession && !host.sessionId) ||
-        (host.sessionId &&
-          snapshotRef.current?.sessionId &&
-          host.sessionId !== snapshotRef.current.sessionId)
+        (host.sessionId && snapshotRef.current?.sessionId && host.sessionId !== snapshotRef.current.sessionId)
       )
         // Chats list and peers stay (New Tab hero projects and Recents draw from them); the client's first frame replaces them.
         setSnapshot((previous) => ({
@@ -1428,13 +1335,9 @@ export function paneSnapshotEffect({
           peers: previous.peers,
         }));
       if (!reconnect) setSurface(readSurface(host.surface));
-      setMachineName(
-        typeof host.machineName === "string" && host.machineName ? host.machineName : undefined,
-      );
+      setMachineName(typeof host.machineName === "string" && host.machineName ? host.machineName : undefined);
       setLocalMachineName(
-        typeof host.localMachineName === "string" && host.localMachineName
-          ? host.localMachineName
-          : undefined,
+        typeof host.localMachineName === "string" && host.localMachineName ? host.localMachineName : undefined,
       );
       // Before transcript rows arrive, open where the reader left it (cx-6bgzj); a woken page (last one released while hidden) returns as left.
       const wake = !reconnect ? readWake(host.wake) : undefined;
@@ -1503,19 +1406,13 @@ export function paneSnapshotEffect({
       if (mock) markMockPage();
       if (mock)
         setCheckpointVariant(
-          new URLSearchParams(window.location.search).get("checkpointVariant") === "expanded"
-            ? "expanded"
-            : "compact",
+          new URLSearchParams(window.location.search).get("checkpointVariant") === "expanded" ? "expanded" : "compact",
         );
       // The app's host owns the socket (`acpmux-bridge`); the page gets no endpoint or token.
       const bridge = host.transport === "acpmux-bridge";
       // Only the dev slot opens its own WebSocket (hostRetry.ts `quickRetry`).
       browserSocket = !mock && !bridge;
-      if (
-        !mock &&
-        !bridge &&
-        !(host.transport === "acpmux-websocket" && host.endpoint && host.token)
-      ) {
+      if (!mock && !bridge && !(host.transport === "acpmux-websocket" && host.endpoint && host.token)) {
         // With no daemon to reach, nothing can fail and no send waits.
         paneSends.noAcpmux = true;
         setHostError(undefined);
@@ -1560,9 +1457,7 @@ export function paneSnapshotEffect({
             harnessProfiles.observe(summary, true);
           } else if (summary !== observedSummary) {
             observedSummary = summary;
-            lanes.idle("pane:harness-profiles", () => harnessProfiles.observe(summary, false), {
-              durable: true,
-            });
+            lanes.idle("pane:harness-profiles", () => harnessProfiles.observe(summary, false), { durable: true });
           }
           // The next New Tab page names the last-used project on its first frame (newtab/recentProject.ts); the mock daemon's chats aren't the app's. Reads only the chat list: compared by object, then run in the idle lane with the latest list.
           const listInput = listInputOf(next, showsNewTabRef.current);
@@ -1606,11 +1501,7 @@ export function paneSnapshotEffect({
           if (!mock) void postNative("pane.clientReady", { ready: false }).catch(() => undefined);
           // A drop alone says nothing; its reconnect usually lands. Only a failed attempt marks the link down (`linkDown`, quiet chip).
           failingSince = Date.now();
-          troubleSince = troubleSinceAfterLoss(
-            troubleSince,
-            failingSince - connectedAt,
-            failingSince,
-          );
+          troubleSince = troubleSinceAfterLoss(troubleSince, failingSince - connectedAt, failingSince);
           setHostTroubleSince(troubleSince);
           // A client lost soon after connecting keeps the backoff growing, so a daemon dropping the pane after every connect isn't asked every 250 ms. Jittered so tabs that lost one daemon together don't retry in lockstep.
           const lost = lostRetryDelay(retryDelay, Date.now() - connectedAt);
@@ -1631,20 +1522,14 @@ export function paneSnapshotEffect({
           retryDelay = lost.next;
         },
         mockModule
-          ? () =>
-              new mockModule.MockAcpmuxSocket(
-                undefined,
-                window.cmuxAcpmuxMockScript,
-              ) as unknown as WebSocket
+          ? () => new mockModule.MockAcpmuxSocket(undefined, window.cmuxAcpmuxMockScript) as unknown as WebSocket
           : bridge
             ? () => new BridgeSocket() as unknown as WebSocket
             : undefined,
         mock ? "daemon" : "native",
         undefined,
         carriedChat,
-        turnRewind !== undefined
-          ? (state) => cloudCheckpoints.current?.observeHiddenTurn(state)
-          : undefined,
+        turnRewind !== undefined ? (state) => cloudCheckpoints.current?.observeHiddenTurn(state) : undefined,
       );
       carriedChat = undefined;
       if (cancelled) {
@@ -1663,8 +1548,7 @@ export function paneSnapshotEffect({
       client.setFollowing(followingTranscript.current);
       // A reader scrolled far up keeps the rows in view and the screens under them (direct.ts `shedNewerHeld`).
       client.readerView = () => transcriptInView.current?.();
-      client.toastSink = (text, kind) =>
-        kind === "error" ? notices.failed(text) : notices.transient(text);
+      client.toastSink = (text, kind) => (kind === "error" ? notices.failed(text) : notices.transient(text));
       connectedClients.connected(client);
       // connect() may deliver its first snapshot before returning; associate it only after the client binding exists (avoids a TDZ read).
       if (snapshotRef.current)
@@ -1694,8 +1578,7 @@ export function paneSnapshotEffect({
       // Stashed drafts live in acpmux too, since the page's storage goes with it (draftStash.ts).
       setStashTransport({
         list: (chat) => client.listStash(chat),
-        push: (chat, text, attachments, replaces) =>
-          client.pushStash(chat, text, attachments, replaces),
+        push: (chat, text, attachments, replaces) => client.pushStash(chat, text, attachments, replaces),
         get: (chat, id) => client.getStash(chat, id),
         drop: (chat, id) => client.dropStash(chat, id),
         move: (chat, to) => client.moveStash(chat, to),
@@ -1781,18 +1664,10 @@ export function paneSnapshotEffect({
         // The id its row was drawn under before the chat started (startingSends.ts), when no other names it.
         drawnAs?: string,
       ) => {
-        if (
-          expectedSessionId &&
-          (directClient.current !== client || client.selectedSession !== expectedSessionId)
-        )
+        if (expectedSessionId && (directClient.current !== client || client.selectedSession !== expectedSessionId))
           throw startCancelled();
         // The reader sent it: by default the transcript jumps to the latest message, even scrolled up. With the preference off, only a reader already at the latest row follows; an up-scroll keeps its row and offset.
-        if (
-          shouldScrollToBottomAfterSend(
-            scrollToBottomOnSendRef.current,
-            followingTranscript.current,
-          )
-        ) {
+        if (shouldScrollToBottomAfterSend(scrollToBottomOnSendRef.current, followingTranscript.current)) {
           setSends((count) => count + 1);
         }
         // WEB-SWAP: until the client holds the prompt (its `swapHold`), only this call does.
@@ -1824,12 +1699,7 @@ export function paneSnapshotEffect({
       /// The chat a trust refusal belongs to: client, selection generation and session.
       type TrustOwner = TrustRefusalOwner<AcpmuxDirectClient>;
       // A trust refusal belongs to the request's selection and cancellation epoch.
-      const routeTrustFor = (
-        owner: TrustOwner,
-        error: unknown,
-        again?: () => void,
-        declined?: () => void,
-      ): boolean => {
+      const routeTrustFor = (owner: TrustOwner, error: unknown, again?: () => void, declined?: () => void): boolean => {
         if (!isTrustRefusal(error)) return false;
         return routeOwnedTrustRefusal(
           owner,
@@ -1903,20 +1773,12 @@ export function paneSnapshotEffect({
             } else if (!handedBack && !(newTabRetainsDraft.current && expectedSessionId)) {
               // It joins its chat's hold (trustHeld.ts) and goes, in order, after Trust with this send's
               // gesture; the composer lets it go (`heldRefusals`).
-              if (routeForSend(error, heldGoesAfterTrust))
-                holdRefused.current(text, attachments, error, sentFrom);
+              if (routeForSend(error, heldGoesAfterTrust)) holdRefused.current(text, attachments, error, sentFrom);
             } else {
               const retry =
                 newTabRetainsDraft.current && expectedSessionId
                   ? () =>
-                      void send(
-                        text,
-                        attachments,
-                        accepted,
-                        steer,
-                        promptId,
-                        expectedSessionId,
-                      ).catch(() => undefined)
+                      void send(text, attachments, accepted, steer, promptId, expectedSessionId).catch(() => undefined)
                   : () => composerHandle.current?.send();
               if (routeForSend(error, retry)) {
                 void heldPrompt.hold();
@@ -1927,8 +1789,7 @@ export function paneSnapshotEffect({
           throw error;
         };
         const ownsSession = () =>
-          !expectedSessionId ||
-          (directClient.current === client && client.selectedSession === expectedSessionId);
+          !expectedSessionId || (directClient.current === client && client.selectedSession === expectedSessionId);
         if (!ownsSession()) throw startCancelled();
         // A harness switch holds the prompt in its own row until its session is ready, and hands
         // it back to the composer if the switch fails.
@@ -1972,9 +1833,7 @@ export function paneSnapshotEffect({
         // A trust-held prompt (trustHeld.ts) goes with its own send's ticket; a send the composer
         // held for its files goes with its own Enter or click gesture.
         const heldForTrust = fromTrust ?? gesture ?? heldPrompt.take();
-        const kept =
-          heldForTrust ??
-          (client.selectedSession ? client.bindSendGesture(sendPromptId) : undefined);
+        const kept = heldForTrust ?? (client.selectedSession ? client.bindSendGesture(sendPromptId) : undefined);
         // A chat starting while acpmux starts or reconnects waits for it (sendWhenReady.ts): the
         // composer keeps the prompt, saying "Sending when ready"; only past the deadline is the
         // send refused.
@@ -2007,12 +1866,7 @@ export function paneSnapshotEffect({
               // Any other failed start says why too, and its cause goes to the log (#44964). Not when
               // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
               // it was out (`superseded`): the notice would land in that chat.
-              else if (
-                !block &&
-                !isTrustRefusal(error) &&
-                !isStartCancelled(error) &&
-                !isStartSuperseded(error)
-              ) {
+              else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
                 const line = startFailureNotice(translate, startHarness, error);
                 if (line) client.notice(line);
               }
@@ -2038,18 +1892,14 @@ export function paneSnapshotEffect({
         if (sessionId && sessionId === started) void persistSession(sessionId);
         else await persistSession(sessionId);
         if (!ownsSession()) throw startCancelled();
-        if (
-          client.trustGeneration !== sendOwner.generation ||
-          client.selectedSession !== sendOwner.sessionId
-        ) {
+        if (client.trustGeneration !== sendOwner.generation || client.selectedSession !== sendOwner.sessionId) {
           if (!accepted) restorePrompt(text, attachments);
           throw new Error("agent_session.changed_during_send");
         }
 
         // A New Tab's session/new consumes the gesture into the transport's start credit, so
         // reserve the prompt ticket only after that start succeeds.
-        const sendTicket =
-          kept !== undefined ? kept.ticket : client.bindSendGesture(sendPromptId)?.ticket;
+        const sendTicket = kept !== undefined ? kept.ticket : client.bindSendGesture(sendPromptId)?.ticket;
 
         // A Quick Composer handoff can close this page only after acpmux takes the prompt; a local
         // queued row is released earlier, while its gesture may still be pending.
@@ -2078,20 +1928,9 @@ export function paneSnapshotEffect({
           return { ...state, canResume: state.canResume && directClient.current === client };
         },
         bind: () => client.bindSendGesture(),
-        emptyTurn: (owner, promptId, ticket, current) =>
-          client.resumeInterrupted(owner, promptId, ticket, current),
+        emptyTurn: (owner, promptId, ticket, current) => client.resumeInterrupted(owner, promptId, ticket, current),
         textTurn: (owner, gesture) =>
-          send(
-            CONTINUE_PROMPT,
-            [],
-            undefined,
-            false,
-            gesture.promptId,
-            owner,
-            false,
-            undefined,
-            gesture,
-          ),
+          send(CONTINUE_PROMPT, [], undefined, false, gesture.promptId, owner, false, undefined, gesture),
       });
       window.cmuxAcpmuxActions = {
         // In-page only: `accepted`: the composer holds the prompt until acpmux takes it.
@@ -2101,17 +1940,7 @@ export function paneSnapshotEffect({
         // restores the prompt.
         // `drawnAs`: the prompt id a new chat's first prompt was drawn under (startingSends.ts
         // `withStartingPrompt`), so the chat's row is that same row.
-        "chat.send": ({
-          text,
-          attachments,
-          accepted,
-          steer,
-          expectedSessionId,
-          fromTrust,
-          gesture,
-          taken,
-          drawnAs,
-        }) =>
+        "chat.send": ({ text, attachments, accepted, steer, expectedSessionId, fromTrust, gesture, taken, drawnAs }) =>
           send(
             String(text ?? ""),
             Array.isArray(attachments) ? attachments : [],
@@ -2158,10 +1987,7 @@ export function paneSnapshotEffect({
           ).then(() => true);
         },
         "chat.typing": async ({ text, sessionId }) =>
-          client.typing(
-            typeof text === "string" ? text : "",
-            typeof sessionId === "string" ? sessionId : undefined,
-          ),
+          client.typing(typeof text === "string" ? text : "", typeof sessionId === "string" ? sessionId : undefined),
         "chat.queue.remove": ({ promptId }) => client.removeQueued(String(promptId)),
         "chat.queue.approve": ({ promptId, revision }) =>
           client.answerHeld(String(promptId), true, typeof revision === "number" ? revision : 0),
@@ -2178,13 +2004,9 @@ export function paneSnapshotEffect({
               : change.op === "send_now" || change.op === "steer"
                 ? // Send Now (and Steer) also releases the steers still waiting to be read: each is its own message.
                   [
-                    trustRouteSnapshot.current?.queue.find((entry) => entry.id === String(promptId))
-                      ?.prompt ?? "",
+                    trustRouteSnapshot.current?.queue.find((entry) => entry.id === String(promptId))?.prompt ?? "",
                     ...client.waitingSteerTexts(),
-                  ].find(
-                    (words) =>
-                      computerUseGate(words, computerUseState(), chatPlace(client)) !== "free",
-                  )
+                  ].find((words) => computerUseGate(words, computerUseState(), chatPlace(client)) !== "free")
                 : undefined;
           const place = chatPlace(client);
           if (queued && computerUseGate(queued, computerUseState(), place) !== "free") {
@@ -2202,25 +2024,14 @@ export function paneSnapshotEffect({
             typeof value === "string" ? value : undefined,
             typeof keepAs === "string" ? keepAs : undefined,
           ),
-        "chat.permission": ({
-          permissionId,
-          optionId,
-          answers,
-          annotations,
-          sessionId,
-          forkFirst,
-        }) =>
+        "chat.permission": ({ permissionId, optionId, answers, annotations, sessionId, forkFirst }) =>
           client.permission(
             String(permissionId),
             optionId === undefined || optionId === null ? undefined : String(optionId),
-            answers && typeof answers === "object"
-              ? (answers as Record<string, unknown>)
-              : undefined,
+            answers && typeof answers === "object" ? (answers as Record<string, unknown>) : undefined,
             // The Needs you list answers asks of other chats too.
             typeof sessionId === "string" && sessionId ? sessionId : undefined,
-            annotations && typeof annotations === "object"
-              ? (annotations as Record<string, unknown>)
-              : undefined,
+            annotations && typeof annotations === "object" ? (annotations as Record<string, unknown>) : undefined,
             forkFirstOffer(forkFirst),
           ),
         "chat.plan.build": ({ permissionId, target, sessionId, plan }) =>
@@ -2231,10 +2042,7 @@ export function paneSnapshotEffect({
             typeof plan === "string" && plan.trim() ? plan : undefined,
           ),
         "chat.plan.compare": ({ buildId, sessionId }) =>
-          client.planCompare(
-            String(buildId),
-            typeof sessionId === "string" && sessionId ? sessionId : undefined,
-          ),
+          client.planCompare(String(buildId), typeof sessionId === "string" && sessionId ? sessionId : undefined),
         "chat.plan.keep": ({ buildId, keep, sessionId }) =>
           client.planKeep(
             String(buildId),
@@ -2258,9 +2066,7 @@ export function paneSnapshotEffect({
           // (#46874 review).
           const failedPick = shownCloudStartPickNow();
           if (!summary?.sessionId && !snapshotRef.current?.switching && failedPick)
-            return harnessSwitch.switchTo(failedPick.harness, undefined, {
-              model: String(modelId),
-            });
+            return harnessSwitch.switchTo(failedPick.harness, undefined, { model: String(modelId) });
           return harnessSwitch.pickModel(
             String(modelId),
             summary?.sessionId ? { sessionId: summary.sessionId, model: summary.model } : undefined,
@@ -2296,12 +2102,9 @@ export function paneSnapshotEffect({
         // decides if it rests long enough (hoverPrefetch.ts).
         "chat.prefetch": async ({ sessionId, sessionIds, hover, lowPower }) => {
           if (hover === true) {
-            client.hoverPrefetch(
-              typeof sessionId === "string" && sessionId ? sessionId : undefined,
-              {
-                lowPower: lowPower === true,
-              },
-            );
+            client.hoverPrefetch(typeof sessionId === "string" && sessionId ? sessionId : undefined, {
+              lowPower: lowPower === true,
+            });
             return;
           }
           const ids = Array.isArray(sessionIds) ? sessionIds : [sessionId];
@@ -2368,8 +2171,7 @@ export function paneSnapshotEffect({
             const selectedHarness = intent?.harness ?? summary?.harness;
             const selectedModel = intent?.config.model ?? summary?.model;
             // Read-only stays in the declined folder (acpmux hub/restricted.rs); else no folder.
-            const readOnlyFolder =
-              readOnly && typeof summary?.cwd === "string" ? summary.cwd : undefined;
+            const readOnlyFolder = readOnly && typeof summary?.cwd === "string" ? summary.cwd : undefined;
             if (readOnly && !readOnlyFolder) return;
             // A pending harness switch may hold prompts behind this folder's trust gate; recovery is a
             // different start, so retire that intent first.
@@ -2387,14 +2189,7 @@ export function paneSnapshotEffect({
                       undefined,
                       true,
                     )
-                  : client.startSession(
-                      selectedHarness,
-                      undefined,
-                      undefined,
-                      undefined,
-                      true,
-                      selectedModel,
-                    ),
+                  : client.startSession(selectedHarness, undefined, undefined, undefined, true, selectedModel),
               current: () =>
                 directClient.current === client &&
                 client.trustGeneration === generation &&
@@ -2498,8 +2293,7 @@ export function paneSnapshotEffect({
           await persistSession(sessionId);
           return { sessionId };
         },
-        "chat.harness.hint": async ({ harness }) =>
-          harnessSwitch.hint(harness ? String(harness) : undefined),
+        "chat.harness.hint": async ({ harness }) => harnessSwitch.hint(harness ? String(harness) : undefined),
         "chat.harness.retry": async () => harnessSwitch.retry(),
         // The catalog acpmux uses, for a host without `models.catalog` (modelCatalogHost.ts): a
         // model the feed lists shows without a page update.
@@ -2534,17 +2328,13 @@ export function paneSnapshotEffect({
               // A Cancel changes nothing. Any refusal reads as one plain line with Try again; acpmux's
               // reason (no Trust answer, an invalid file) goes to the log.
               if (refused?.code === "transport.harness_not_confirmed") return undefined;
-              console.warn(
-                "agent pane: enabling the harness was refused",
-                refused?.detail ?? error,
-              );
+              console.warn("agent pane: enabling the harness was refused", refused?.detail ?? error);
               // retry-prompt-ok: enabling a harness changes the person's settings.
               notices.failed(translate("harnesses.enableUnavailable"));
               return undefined;
             },
           ),
-        "chat.harness.cancelPrompt": async ({ promptId }) =>
-          harnessSwitch.cancelQueued(String(promptId)),
+        "chat.harness.cancelPrompt": async ({ promptId }) => harnessSwitch.cancelQueued(String(promptId)),
         // A failure card acts on its run of prompts (`rowIds`, in order; sendFailure.ts), else
         // `rowId`. Retry resends the run as one prompt: one click, one gesture (direct.ts
         // `retryPrompts`).
@@ -2556,10 +2346,7 @@ export function paneSnapshotEffect({
             .join("\n\n");
           const retryPlace = chatPlace(client);
           const retryGate = computerUseGate(retried, computerUseState(), retryPlace);
-          if (
-            retryGate !== "free" &&
-            holdsForComputerUseSetupRef.current(retried, false, retryPlace)
-          )
+          if (retryGate !== "free" && holdsForComputerUseSetupRef.current(retried, false, retryPlace))
             throw new CmuxCommandRefused(translate(computerUseHoldText(retryGate).title));
           // The retry belongs to the chat it was clicked in: a trust refusal goes to that chat's
           // question, whose Trust resends the run (no second manual Retry).
@@ -2570,25 +2357,20 @@ export function paneSnapshotEffect({
             cancelEpoch: trustCancelEpoch.current,
           };
           return retryAfterTrust.current(() =>
-            rowRetry.retry(failedRowIds(rowId, rowIds), (error, again) =>
-              routeTrustFor(owner, error, again),
-            ),
+            rowRetry.retry(failedRowIds(rowId, rowIds), (error, again) => routeTrustFor(owner, error, again)),
           );
         },
         // Edit on unsent prompts: their rows go and the prompts return to the composer as one, in
         // order, ahead of what is typed now.
         "chat.editFailedPrompt": async ({ rowId, rowIds }) => {
-          const taken = failedRowIds(rowId, rowIds).flatMap(
-            (id) => client.takeFailedPrompt(id) ?? [],
-          );
+          const taken = failedRowIds(rowId, rowIds).flatMap((id) => client.takeFailedPrompt(id) ?? []);
           if (!taken.length) return;
           composerHandle.current?.restore(
             taken.map((failed) => failed.input).join("\n\n"),
             taken.flatMap((failed) => failed.attachments),
           );
         },
-        "chat.recap.dismiss": async ({ rowId, key }) =>
-          client.dismissRecap(String(rowId), String(key)),
+        "chat.recap.dismiss": async ({ rowId, key }) => client.dismissRecap(String(rowId), String(key)),
         // The prompt coach card's × (conversation/PromptCoachCard.tsx).
         "chat.coach.dismiss": async ({ rowId, sessionId }) =>
           client.dismissPromptCoach(String(rowId), String(sessionId)),
@@ -2653,9 +2435,7 @@ export function paneSnapshotEffect({
           const summary = snapshotRef.current?.summary;
           const next = String(model ?? "");
           if (summary?.model !== next) {
-            const live = summary?.sessionId
-              ? { sessionId: summary.sessionId, model: summary.model }
-              : undefined;
+            const live = summary?.sessionId ? { sessionId: summary.sessionId, model: summary.model } : undefined;
             if (!(await harnessSwitch.pickModel(next, live))) return;
           }
           const draft = await client.resendPrompt(String(rowId ?? ""), String(prompt ?? ""));
@@ -2690,11 +2470,7 @@ export function paneSnapshotEffect({
           // The native menu can outlive its transcript: require both the client selection and the
           // drawn snapshot to still name the target session, else no-op.
           if (
-            !messageMenuSessionMatches(
-              requestedSessionId,
-              client.selectedSession,
-              snapshotRef.current?.sessionId,
-            ) ||
+            !messageMenuSessionMatches(requestedSessionId, client.selectedSession, snapshotRef.current?.sessionId) ||
             !Number.isSafeInteger(seq) ||
             seq <= 0
           )
@@ -2703,22 +2479,16 @@ export function paneSnapshotEffect({
         },
         "chat.history": () => client.loadOlder(),
         // Find in Chat (the app's Find commands on an agent pane).
-        "chat.find": async ({ text }) =>
-          findRef.current?.show(typeof text === "string" ? text : undefined),
+        "chat.find": async ({ text }) => findRef.current?.show(typeof text === "string" ? text : undefined),
         "chat.findNext": async () => findRef.current?.next(),
         "chat.findPrevious": async () => findRef.current?.previous(),
         "chat.hideFind": async () => findRef.current?.hide(),
         // Composer drafts belong to the daemon session so every host can restore them.
         "chat.readDraft": ({ sessionId }) => client.readDraft(String(sessionId)),
-        "chat.writeDraft": ({ sessionId, text }) =>
-          client.writeDraft(String(sessionId), String(text ?? "")),
-        "chat.readDraftAttachments": ({ sessionId }) =>
-          client.readDraftAttachments(String(sessionId)),
+        "chat.writeDraft": ({ sessionId, text }) => client.writeDraft(String(sessionId), String(text ?? "")),
+        "chat.readDraftAttachments": ({ sessionId }) => client.readDraftAttachments(String(sessionId)),
         "chat.writeDraftAttachments": ({ sessionId, attachments }) =>
-          client.writeDraftAttachments(
-            String(sessionId),
-            Array.isArray(attachments) ? attachments : [],
-          ),
+          client.writeDraftAttachments(String(sessionId), Array.isArray(attachments) ? attachments : []),
         "acp.trust.get": ({ cwd }) => client.trustGet(String(cwd)),
         "acp.trust.set": ({ cwd, level }) => client.trustSet(String(cwd), String(level)),
         "file.search": ({ path, query, limit }) =>
@@ -2740,11 +2510,9 @@ export function paneSnapshotEffect({
         "chat.menu.revealImage": () => actOnReportedImage("image.reveal"),
         // Its Attachments Inline / at Top on a sent prompt: `agentPane.attachmentView`, written as
         // the composer's right-click writes it, so every bubble redraws at once.
-        "chat.menu.attachmentView": async ({ view }) =>
-          setAttachmentView(view === "inline" ? "inline" : "strip"),
+        "chat.menu.attachmentView": async ({ view }) => setAttachmentView(view === "inline" ? "inline" : "strip"),
         // Its Open on a path: the path chip's open, which the host rechecks (link.openPath).
-        "chat.menu.openPath": ({ path }) =>
-          callChipHost("link.openPath", { path: String(path ?? "") }),
+        "chat.menu.openPath": ({ path }) => callChipHost("link.openPath", { path: String(path ?? "") }),
         // A fork and a started Continue In… open in their own tab, so the chat keeps its tab and
         // sidebar entry (Leo 2026-10-13). A host that opens none (older app, floating chat) gets
         // the new chat in this tab.
@@ -2775,11 +2543,7 @@ export function paneSnapshotEffect({
           harnessSwitch.cancel();
           const chat = client.selectedSession;
           // A working chat forks as it is; its own turn goes on (acpmux `hub/fork.rs`).
-          const forked = await client.fork(
-            "live" in target ? "live" : target.throughSeq,
-            undefined,
-            true,
-          );
+          const forked = await client.fork("live" in target ? "live" : target.throughSeq, undefined, true);
           return openFork(forked, chat, placement, {
             open: openOwnTab,
             selected: () => client.selectedSession,
@@ -2792,10 +2556,7 @@ export function paneSnapshotEffect({
         // child acpmux to fork its latest transcript before opening a sibling. postNative, never
         // callNative, which would pick this same page action again.
         "chat.tryAnotherApproach": async ({ throughSeq }) => {
-          if (
-            !cloudMachineIDRef.current ||
-            Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? [])
-          )
+          if (!cloudMachineIDRef.current || Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? []))
             return undefined;
           return postNative("chat.tryAnotherApproach", { throughSeq: Number(throughSeq) });
         },
@@ -2808,12 +2569,7 @@ export function paneSnapshotEffect({
           // all prompt versions are siblings (conversation/branches.ts).
           const current = snapshotRef.current;
           const anchor = current
-            ? forkAnchor(
-                current.summary?.sessionId,
-                current.rows,
-                current.sessions,
-                current.forkedAtSeq,
-              )
+            ? forkAnchor(current.summary?.sessionId, current.rows, current.sessions, current.forkedAtSeq)
             : undefined;
           const forked =
             anchor && anchor.row.id === rowId
@@ -2860,14 +2616,10 @@ export function paneSnapshotEffect({
             const code = (error as { code?: unknown } | null)?.code;
             // Held at dispatch for Computer Use (direct.ts `sendHold`): show the reason as a send's bubble.
             if (code === "computer_use_held")
-              return notices.failed(
-                translate("prompt.notSent", { reason: (error as Error).message }),
-              );
+              return notices.failed(translate("prompt.notSent", { reason: (error as Error).message }));
             if (typeof code === "string" && code.startsWith("transport."))
               notices.failed(
-                translate("prompt.notSent", {
-                  reason: knownRefusalText(error) ?? translate("transport.refused"),
-                }),
+                translate("prompt.notSent", { reason: knownRefusalText(error) ?? translate("transport.refused") }),
               );
           };
           // A chat on a machine that opens side chats itself (Cloud, SSH): that machine forks, tags and
@@ -2877,10 +2629,7 @@ export function paneSnapshotEffect({
             const boundary = live === true ? "live" : Number(throughSeq);
             // That call takes only a text prompt; with files the side chat opens bare and the prompt
             // follows as any prompt, files included.
-            const side = await client.sideChatOnMachine(
-              boundary,
-              files.length ? undefined : text || undefined,
-            );
+            const side = await client.sideChatOnMachine(boundary, files.length ? undefined : text || undefined);
             if (!side || !chat) throw new Error("");
             await postNative("chat.sideChat", { sessionId: side.sessionId, ...split });
             if (files.length) {
@@ -2888,8 +2637,7 @@ export function paneSnapshotEffect({
               return;
             }
             // The side chat is open; a prompt it did not take stays in the composer, which says why.
-            if (side.notSent)
-              throw new CmuxCommandRefused(translate("prompt.notSent", { reason: side.notSent }));
+            if (side.notSent) throw new CmuxCommandRefused(translate("prompt.notSent", { reason: side.notSent }));
             return;
           }
           const sessionId = await client.forkAside(live === true ? "live" : Number(throughSeq));
@@ -2911,17 +2659,11 @@ export function paneSnapshotEffect({
           const lateHold = text ? client.sendHold?.(text) : undefined;
           if (lateHold) throw new CmuxCommandRefused(lateHold);
           void client
-            .promptSide(
-              sessionId,
-              text,
-              files,
-              held ? { ...held, ticket: Promise.resolve(ticket) } : undefined,
-            )
+            .promptSide(sessionId, text, files, held ? { ...held, ticket: Promise.resolve(ticket) } : undefined)
             .catch((error: unknown) => {
               // Held right before the wire (child attach outlasted Computer Use): words and files return
               // to the composer, not just a notice.
-              if ((error as { code?: unknown } | null)?.code === "computer_use_held")
-                restorePrompt(text, files);
+              if ((error as { code?: unknown } | null)?.code === "computer_use_held") restorePrompt(text, files);
               sidePromptRefused(error);
             });
         },
@@ -2944,9 +2686,7 @@ export function paneSnapshotEffect({
           } catch (error) {
             const reason = errorMessage(error);
             notices.transient(
-              reason
-                ? translate("notice.forkFailedReason", { reason })
-                : translate("notice.forkFailed"),
+              reason ? translate("notice.forkFailedReason", { reason }) : translate("notice.forkFailed"),
             );
           }
         },
@@ -3027,15 +2767,7 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({
-          harness,
-          model,
-          effort,
-          fast,
-          text,
-          attachments,
-          gesture,
-        }) => {
+        "chat.switchModel": async ({ harness, model, effort, fast, text, attachments, gesture }) => {
           harnessSwitch.cancel();
           const forked = await client.forkTo({
             harness: String(harness),
@@ -3047,8 +2779,7 @@ export function paneSnapshotEffect({
           // The held effort and Fast, best effort, before the first message.
           if (typeof effort === "string" && effort)
             await client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined);
-          if (fast === true)
-            await client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined);
+          if (fast === true) await client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined);
           const message = typeof text === "string" ? text : "";
           const files = Array.isArray(attachments) ? (attachments as ComposerAttachment[]) : [];
           if (!message.trim() && files.length === 0) return forked;
@@ -3080,11 +2811,9 @@ export function paneSnapshotEffect({
           try {
             const receipt = await client.startHandoff(review as HandoffReviewInput);
             const startedTarget = receipt?.targetSessionId;
-            if (!startedTarget || !source || client.selectedSession !== startedTarget)
-              return receipt;
+            if (!startedTarget || !source || client.selectedSession !== startedTarget) return receipt;
             if (await openOwnTab(startedTarget)) {
-              if (client.selectedSession === startedTarget)
-                await persistSession(await client.select(source));
+              if (client.selectedSession === startedTarget) await persistSession(await client.select(source));
             } else await persistSession(startedTarget);
             return receipt;
           } catch (error) {
@@ -3130,8 +2859,7 @@ export function paneSnapshotEffect({
                 : Promise.reject(new Error(translate("header.prMergeFailed")))
               : client.gitPullRequest(),
         // What the agent works on, for a terminal or browser opened from this chat (#16620).
-        "pane.context": async () =>
-          snapshotRef.current ? paneContext(snapshotRef.current) : { urls: [] },
+        "pane.context": async () => (snapshotRef.current ? paneContext(snapshotRef.current) : { urls: [] }),
         // What this page holds that acpmux does not: kept by the host when a hidden chat's page lets
         // go, handed back with the next page's handshake (`wake`).
         // Transcript place: an anchor, the latest message, or omitted when unknown (never in view, or a
@@ -3166,14 +2894,11 @@ export function paneSnapshotEffect({
           // As for a closing page, the shown chat's go into its draft with what acpmux holds (another
           // client's newer save kept), not through the composer's copy.
           const released = quitting === true ? held.release() : [];
-          const chips = released.length
-            ? await giveBackTrustHeld.current(released, false, true, until)
-            : [];
+          const chips = released.length ? await giveBackTrustHeld.current(released, false, true, until) : [];
           await settleDraftWithin(composerHandle.current, Math.max(0, until - Date.now()));
           // Only untouched New Tabs are capped. Keep their drafts, attachments, sends, composition and
           // popups; quit and close still hand back state.
-          if (quitting !== true && newTabNow.current && pageReleaseHold())
-            return { holdsPageState: true };
+          if (quitting !== true && newTabNow.current && pageReleaseHold()) return { holdsPageState: true };
           // A subagent draft the storage refused lives only in this page (subagentDrafts.ts).
           if (quitting !== true && subagentDraftUnsaved()) return { holdsPageState: true };
           const anchor = transcriptAnchor.current?.();
@@ -3211,12 +2936,7 @@ export function paneSnapshotEffect({
       setMessageMenuSource((rowId) => {
         const current = snapshotRef.current;
         if (!current) return undefined;
-        const target = messageMenuTarget(
-          current,
-          rowId,
-          opensSideChat.current,
-          counted.current.childRows,
-        );
+        const target = messageMenuTarget(current, rowId, opensSideChat.current, counted.current.childRows);
         return withSendPromptAgain(target, rowId, readSendAgain(), translate);
       });
       // The harness switch runs on this client; one waiting on a connection runs now.
@@ -3315,9 +3035,7 @@ export function paneSnapshotEffect({
         // A held pick spends its gesture now (pane-native transport); the ticket goes with the pick's
         // frame when the switch applies it. A host without the op refuses.
         gesture: (intent) =>
-          postNative<{ ticket?: string }>("transport.gesture", { intent }).then(
-            (reply) => reply?.ticket,
-          ),
+          postNative<{ ticket?: string }>("transport.gesture", { intent }).then((reply) => reply?.ticket),
         holdPrompt: (promptId) => void heldPrompt.hold(promptId),
       });
       harnessSwitch.connect(switchPort);
@@ -3331,8 +3049,7 @@ export function paneSnapshotEffect({
       client.sendHold = (text) => {
         const place = chatPlace(client);
         const gate = computerUseGate(text, computerUseState(), place);
-        if (gate === "free" || !holdsForComputerUseSetupRef.current(text, false, place, false))
-          return undefined;
+        if (gate === "free" || !holdsForComputerUseSetupRef.current(text, false, place, false)) return undefined;
         return translate(computerUseHoldText(gate).title);
       };
       acpmuxPerf.markAgent("composerReady");
@@ -3381,42 +3098,27 @@ export function paneSnapshotEffect({
       if (host.peer && !host.sessionId && !client.attachedSession() && !client.adopted) {
         // The Environment picker's action owns peer creation and persistence; an explicit host uses
         // it too, with no second session/new handler.
-        await window.cmuxAcpmuxActions["chat.new"]!({
-          peer: host.peer,
-          cwd: host.cwd,
-          harness,
-          model,
-        }).catch((error: unknown) => {
-          // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
-          // not a reason to reconnect and repeat session/new forever.
-          console.warn("agent pane: the new chat on the machine did not start", error);
-          if (!cancelled && directClient.current === client)
-            // retry-prompt-ok: starting a chat again makes a new session.
-            client.notice(knownRefusalText(error) ?? translate("chat.newFailed"));
-        });
+        await window.cmuxAcpmuxActions["chat.new"]!({ peer: host.peer, cwd: host.cwd, harness, model }).catch(
+          (error: unknown) => {
+            // The handshake succeeded. A rejected folder/model is a creation failure on this connection,
+            // not a reason to reconnect and repeat session/new forever.
+            console.warn("agent pane: the new chat on the machine did not start", error);
+            if (!cancelled && directClient.current === client)
+              // retry-prompt-ok: starting a chat again makes a new session.
+              client.notice(knownRefusalText(error) ?? translate("chat.newFailed"));
+          },
+        );
       } else if (harness && hasPrompt) {
         void harnessSwitch.switchTo(harness, host.cwd, { model, ...(options ? { options } : {}) });
-        void send(
-          prompt ?? "",
-          attachments,
-          undefined,
-          false,
-          ticket?.promptId,
-          undefined,
-          true,
-        ).catch(() => undefined);
+        void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
+          () => undefined,
+        );
       } else if (hasPrompt)
-        void send(
-          prompt ?? "",
-          attachments,
-          undefined,
-          false,
-          ticket?.promptId,
-          undefined,
-          true,
-        ).catch((error: unknown) => {
-          if (!isTrustRefusal(error)) restorePrompt(prompt ?? "", attachments);
-        });
+        void send(prompt ?? "", attachments, undefined, false, ticket?.promptId, undefined, true).catch(
+          (error: unknown) => {
+            if (!isTrustRefusal(error)) restorePrompt(prompt ?? "", attachments);
+          },
+        );
       // A new chat seeded with the harness/model starts on them with the first Send; no session opens before that.
       // A model-only seed stays sessionless until the first Send; AcpmuxDirectClient retains
       // it in its host config and ensureSession() carries it into session/new.
@@ -3447,10 +3149,7 @@ export function paneSnapshotEffect({
         // retry-prompt-ok: "Update cmux to open this chat, then Retry": update comes first.
         setHostError(tooLarge ? translate("host.tooLarge") : errorMessage(error) || String(error));
         setHostFailure(error);
-        const restoring = readHostRestoring(
-          (error as { details?: unknown } | null)?.details,
-          Date.now(),
-        );
+        const restoring = readHostRestoring((error as { details?: unknown } | null)?.details, Date.now());
         setHostRestoring(restoring);
         // Any failed attempt means the link is down, except a planned restart's (update handoff,
         // start under way), which ends when the restarted daemon answers.
@@ -3461,9 +3160,7 @@ export function paneSnapshotEffect({
         const recovering = hostIsReconnecting(error);
         // A sleeping Cloud machine is never "Can't reach"; an SSH peer of the same name still is.
         const asleep = (peer: string | undefined) =>
-          peer !== undefined &&
-          snapshotRef.current?.peerKinds?.[peer] !== "ssh" &&
-          cloudMachineAsleep(peer);
+          peer !== undefined && snapshotRef.current?.peerKinds?.[peer] !== "ssh" && cloudMachineAsleep(peer);
         // A reconnect's definite refusal (stopped agent service) is not said: the starting ask that
         // follows clears it (`startOnAsk`) and reports only if refused too.
         const restartOffered = offersAcpmuxRestart(error);
@@ -3549,8 +3246,7 @@ export function paneSnapshotEffect({
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
     const hidden = document.visibilityState === "hidden";
     const asleep = cloudAsleep.current === true;
-    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent, asleep }))
-      return;
+    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent, asleep })) return;
     answerSpent = event.type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;
@@ -3591,9 +3287,7 @@ export function paneSnapshotEffect({
 function redrawCause(before: AcpmuxSnapshot, after: AcpmuxSnapshot): string {
   const a = before as unknown as Record<string, unknown>;
   const b = after as unknown as Record<string, unknown>;
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
-    (key) => !Object.is(a[key], b[key]),
-  );
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => !Object.is(a[key], b[key]));
   const parts = keys
     .filter((key) => key !== "rows")
     .sort()
