@@ -64,7 +64,7 @@ nonisolated enum UpdateAcpmuxCaller {
             let temporary = home.appendingPathComponent("\(fileName).\(ProcessInfo.processInfo.processIdentifier)", isDirectory: false)
             do {
                 try fileManager.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try (data + Data("\n".utf8)).write(to: temporary)
+                try (data + Data("\n".utf8)).blockingWrite(to: temporary)
                 try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path)
                 _ = try fileManager.replaceItemAt(file, withItemAt: temporary)
                 written.append(home)
