@@ -12,8 +12,9 @@ import Testing
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 @MainActor @Suite(.serialized)
 struct CloudChatToolsTests {
-    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Browser and Terminal go to its machine (here one
-    /// with no desktop, which says so) and never fall back to a tab on this Mac; this Mac's chats keep the local route.
+    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Terminal goes to its machine and never falls back
+    /// to a terminal on this Mac, even with no pane listing the Mac tab; its Browser opens beside that tab, so with no
+    /// pane it is the pane's own; this Mac's chats keep the local route.
     @Test func theHeaderToolsOfACloudChatTargetTheCloudMachine() {
         let services = MachineIconTests.services()
         AppActions.bind(services)
@@ -21,12 +22,8 @@ struct CloudChatToolsTests {
         let chat = AgentTabKey(machine: session.machineID, key: "chat-1"), local = services.machines.local.machineID
         services.agentTabs.frontedChats.front(AgentTabKey(machine: local, key: "mac-1"),
                                               with: CloudFrontedChats.Front(machine: session.machineID, key: chat.key, workspace: "ws-chat"))
-        var browser: Bool?, terminal: Bool?
-        let refusal = services.registry.capturingRefusal {
-            browser = CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services)
-        }
-        #expect(browser == true)
-        #expect(refusal == CloudStrings.desktopUnavailable(session.machine.title))
+        var terminal: Bool?
+        #expect(CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services) == nil)
         _ = services.registry.capturingRefusal { terminal = CloudFrontedChats.openTool(.terminal, chat: chat, cwd: "/root/app", services: services) }
         #expect(terminal == true, "the terminal opens on the machine, not as a split of this Mac's tab")
         #expect(CloudFrontedChats.openTool(.browser, chat: AgentTabKey(machine: local, key: "chat-2"), cwd: nil, services: services) == nil)
@@ -109,9 +106,9 @@ struct CloudChatToolsTests {
         #expect(asked.count == 2, "a chat that is not fronted asks, then keeps its own split")
     }
 
-    /// The desktop a Cloud chat's Browser opens is the machine's own `cmux-rd` desktop over its carrier, which every
-    /// build connects to (``RemoteViewTabPolicy``), the record Open Desktop opens.
-    @Test func theBrowserOpensTheMachinesCarrierDesktop() throws {
+    /// The desktop Open Desktop opens is the machine's own `cmux-rd` desktop over its carrier, which every build
+    /// connects to (``RemoteViewTabPolicy``). A chat's Browser is a cmux browser instead (cmux#57249).
+    @Test func openDesktopOpensTheMachinesCarrierDesktop() throws {
         let services = MachineIconTests.services()
         var machine = CloudMachine(id: "VM-Desk1", capabilities: CloudMachine.Capabilities(exec: true, desktop: true))
         machine.provider = "cmux-next"

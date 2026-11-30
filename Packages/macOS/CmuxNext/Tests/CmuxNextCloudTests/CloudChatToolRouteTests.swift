@@ -3,12 +3,12 @@ import Testing
 
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 struct CloudChatToolRouteTests {
-    @Test func aCloudChatsBrowserIsItsMachinesDesktopAndItsTerminalRunsThere() {
-        // Shown in place in a Mac tab: the desktop beside it, a terminal on the machine.
-        #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: true) == .desktopBeside)
+    @Test func aCloudChatsBrowserUsesItsMachinesLocalhostAndItsTerminalRunsThere() {
+        // Shown in place in a Mac tab: a browser beside it on the machine's localhost, a terminal on the machine.
+        #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: true) == .browserBeside)
         #expect(CloudChatToolRoute.resolve(.terminal, onCloud: true, shownOnThisMac: true) == .machineTerminal)
-        // In its machine's workspace: the desktop in its own workspace; the pane's own split already runs there.
-        #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: false) == .desktopWorkspace)
+        // In its machine's workspace: the pane's own browser and split already use the machine.
+        #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: false) == .asLocal)
         #expect(CloudChatToolRoute.resolve(.terminal, onCloud: true, shownOnThisMac: false) == .asLocal)
     }
 
@@ -41,7 +41,7 @@ struct CloudChatFocusTests {
         #expect(CloudChatFocus.resolve(byPerson: true, namesPlace: true, shown: fronted) == .asBefore, "an open that names its place keeps it")
     }
 
-    /// A New Tab page from a Cloud chat: Terminal runs or types its one line there, a blank Browser opens the desktop;
+    /// A New Tab page from a Cloud chat: Terminal runs or types its one line there, a blank Browser opens a browser on the machine's localhost;
     /// the page's own setup (keep), an address, an agent pick and several lines stay this Mac's.
     @Test func aNewTabPagesPicksFromACloudChat() {
         #expect(CloudChatFocus.pick(terminal: true, browser: false, text: " ls ", run: true, keep: false, picked: true) == .terminal(typing: "ls\n"))

@@ -101,10 +101,12 @@ extension RemoteTerminalService {
     ///
     /// `name` is the tab's own name (what `open-remote` finds it by the next time), `command` is typed
     /// into the new shell, `ratio` is the split's share for the new pane and `keepFocus` leaves the
-    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway).
+    /// user's focus where it was (daemons without `tab-split-keep-focus-v1` take focus anyway). `made` hears the new
+    /// tab's surface once it is in `pane` (a ``LinkOpener`` placement, which then moves it); `typing` is typed as is, with no
+    /// newline added.
     func openTerminal(on machine: DaemonService, in pane: PaneModel, home: DaemonService, cwd: String?,
                       splitting direction: SplitDirection? = nil, name tabName: String? = nil, command: String? = nil,
-                      ratio: Double? = nil, keepFocus: Bool = false) -> ActionWorkFailure? {
+                      ratio: Double? = nil, keepFocus: Bool = false, typing: String? = nil, made: (@MainActor (SurfaceID) -> Void)? = nil) -> ActionWorkFailure? {
         // Only the tab's session stores the reference; the terminal's session
         // needs no new capability.
         guard home.supports(DaemonCapability.remoteTerminalTabs.rawValue) else {
@@ -138,15 +140,16 @@ extension RemoteTerminalService {
                 if let resource { self?.remember(ref, resource: resource) }
                 let created = try await homeConnection.newRemoteTerminalTab(ref, in: paneHandle, title: RemoteStrings.terminalOn(name))
                 if let tabName { try await homeConnection.renameTab(created.surface, to: tabName) }
+                made?(created.surface)
                 // Placed by moving the new tab to a split of its pane (move-tab-to-split): no local seed shell.
                 if let direction {
                     _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: direction == .right ? .right : .bottom,
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
                 // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
-                if let command {
+                if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
                     guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
-                    try await machineConnection.writeTerminal(resource, text: command + "\n")
+                    try await machineConnection.writeTerminal(resource, text: text)
                 }
                 return nil
             } catch {

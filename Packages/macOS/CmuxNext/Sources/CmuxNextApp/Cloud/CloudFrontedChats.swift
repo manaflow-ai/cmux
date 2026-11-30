@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
+import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -174,19 +175,14 @@ extension CloudFrontedChats {
         switch CloudChatToolRoute.resolve(kind == .browser ? .browser : kind == .terminal ? .terminal : .other, onCloud: true, shownOnThisMac: mac != nil) {
         case .asLocal:
             return nil
-        case .desktopBeside, .desktopWorkspace:
-            // A machine with no desktop: a chat in its machine's workspace keeps its pane's browser tab (which runs on the
-            // machine where it has a browser host); a Mac tab showing the chat says why, never a tab on this Mac.
-            guard (try? CloudHandlers.desktopRecord(session)) != nil else {
-                guard mac != nil else { return nil }
-                services.registry.refuse(CloudStrings.desktopUnavailable(session.machine.title))
-                return true
-            }
-            // A Mac tab in no window opens the desktop as Open Desktop does, in its own workspace.
-            if let mac, openDesktop(session, beside: mac, services: services) { return true }
-            do { try CloudHandlers.openDesktop(session, context) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
+        case .browserBeside:
+            // A cmux browser beside the chat whose localhost is the machine's (not its remote desktop: Open Desktop).
+            guard let mac, openBrowser(machine: session.daemon, beside: mac, services: services) else { return nil }
         case .machineTerminal:
-            // Never in the chat's own workspace, which no window shows.
+            // A remote-terminal tab beside the Mac tab that shows the chat (the right split, as any chat's Terminal): its
+            // shell runs on the machine, its tab stays in this Mac's workspace, so nothing switches workspaces.
+            if let mac, openTerminal(on: session.daemon, beside: mac, cwd: cwd, typing: typing, services: services) { return true }
+            // No pane lists the Mac tab: a tab of one of the machine's own workspaces, never the chat's, which no window shows.
             let skipping = fronts.workspaceIDs
             CloudHandlers.runTracked("open Cloud chat terminal", context) {
                 let anchor = try await CloudHandlers.terminalAnchor(on: session, context, skipping: skipping)
@@ -215,23 +211,59 @@ extension CloudFrontedChats {
         return (link, daemon, services.agentTabs.frontedChats.mac(showing: chat)?.key ?? chat.key)
     }
 
-    /// The machine's desktop in a browser tab beside Mac tab `mac`, where the header's Browser opens on a chat of this
-    /// Mac (``RightColumnPlacement``). A person clicked it, so it connects without asking, as Open Desktop's tab does:
-    /// the approval goes on the exact tab this open made, once listed. False when the Mac tab is in no window.
-    static func openDesktop(_ session: CloudMachineSession, beside mac: AgentTabKey, services: AppServices) -> Bool {
-        guard let record = try? CloudHandlers.desktopRecord(session), let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine),
-              let source = services.paneController(for: pane) else { return false }
-        let url = record.url, scope = ActionRunScope.current, cache = services.cache
-        return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, split: services.linkOpener.browserSplit(nil)) { target, placed in
-            let store = target.daemon.store
-            return target.newBrowserTab(url: url, placementOwner: placed != nil) { surface in
-                placed?(surface)
-                // task-owner: one wait for the new tab's mirror, bounded by CloudWait.holds's 10 s; it then records one approval.
-                Task { [weak cache] in
-                    guard await CloudWait.holds(within: .seconds(10), until: { store.tab(surface: surface) != nil }), let id = store.tab(surface: surface)?.id else { return }
-                    cache?.personOpenedRemoteView(id, url: url, scope: scope)
-                }
+    /// Opens a cmux browser tab beside Mac tab `mac` (the one showing a Cloud chat in place) whose localhost is
+    /// `machine`'s. As a chat's sign-in tab (``ChatMachineSignInTab``), its page is made first, in the profile's store
+    /// with a `.noLoopback` guard, and expected for the machine, so the tab is bound before it loads anything: a
+    /// localhost address reroutes to the machine, never this Mac. A machine whose localhost this Mac cannot reach (an
+    /// old cmux, forwarding off) gets a plain tab whose notice says localhost is this Mac and why. Chromium off is
+    /// refused. False only when the Mac tab is in no pane.
+    static func openBrowser(machine: DaemonService, beside mac: AgentTabKey, services: AppServices) -> Bool {
+        guard let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { return false }
+        if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
+        let cef = BrowserEngineTag.cef.rawValue, opener = services.linkOpener
+        let route = services.remoteLocalhost.route(daemon: machine, workspace: nil, engine: .cef)
+        guard case .machine = route else {
+            let notice = RemoteStrings.browserRunsOnThisMac(services.remoteTerminals.sessionName(of: machine), route: route)
+            _ = opener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: .addressBar) { target, placed in
+                target.newBrowserTab(engine: cef, background: placed != nil, notice: notice, placementOwner: placed != nil, then: placed)
             }
+            return true
         }
+        let profile = source.signInProfile(), localhost = services.remoteLocalhost, cache = services.cache, id = machine.machineID
+        // task-owner: one page made, then one tab asked for beside the chat; ends once the tab is asked for.
+        Task { @MainActor [weak source] in
+            guard let page = try? await cache.makeCEFTab(BrowserTabConfiguration(profile: profile.engine, navigationGuard: .noLoopback)) else { return }
+            guard let source else { return page.close() }
+            // An open queued behind another beside the chat runs `make` later: only `make` or a refusal now closes the page.
+            var handed = false
+            let opened = opener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: .addressBar) { target, placed in
+                handed = true
+                localhost.expectPage(page, machine: id)
+                let made = target.newBrowserTab(engine: cef, adopting: page, background: placed != nil, profile: profile.wire,
+                                                placementOwner: placed != nil, then: placed)
+                if !made { page.close() }
+                return made
+            }
+            if !opened, !handed { page.close() }
+        }
+        return true
+    }
+
+    /// Opens a terminal of machine `machine` beside Mac tab `mac` (the one showing a Cloud chat in place) as a
+    /// remote-terminal tab of that Mac tab's workspace, typing `typing` once made; false only when the Mac tab is in no pane.
+    static func openTerminal(on machine: DaemonService, beside mac: AgentTabKey, cwd: String?, typing: String?, services: AppServices) -> Bool {
+        guard let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { return false }
+        let terminals = services.remoteTerminals, registry = services.registry
+        // Routed once the Mac tab is in a pane: a refusal there says why, never then a terminal elsewhere.
+        _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool) { target, placed in
+            if let failure = terminals.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, typing: typing, made: { surface in
+                if let placed { placed(surface) } else { target.selectWhenReported(surface: surface) }
+            }) {
+                registry.refuse(failure: failure)
+                return false
+            }
+            return true
+        }
+        return true
     }
 }

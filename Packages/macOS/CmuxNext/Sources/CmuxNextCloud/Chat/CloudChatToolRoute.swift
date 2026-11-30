@@ -1,20 +1,17 @@
 /// Where a Cloud chat's Terminal and Browser open (the header's buttons, the chat menu's New Terminal and New Browser,
-/// cmux#55413): on the chat's Cloud machine, never on this Mac. Austin, 2026-11-24: "if i click the browser from the
-/// cloud chat it should open a cloudbrowser which is the browser that it is essentially on the cloud machine".
+/// cmux#55413, cmux#57249): on the chat's Cloud machine, never on this Mac.
 ///
-/// The Browser is the machine's own desktop (the `cmux-rd` remote view Open Desktop shows): the browser the agent
-/// drives there, with the machine's localhost and its sessions. A workspace never mixes machines and a remote tree's
-/// remote view record never opens, so the desktop is a tab of this Mac's tree: beside the chat when a Mac tab shows the
-/// chat in place, else in its own Desktop workspace. The Terminal of a chat whose workspace is the machine's is the chat
-/// pane's own split, which already runs there; a Mac tab showing the chat in place cannot hold one, so it opens on the
-/// machine as `cloud ssh` does, in the chat's folder.
+/// The Browser is a cmux browser tab whose `localhost` is the machine's (remote localhost, through the machine's
+/// `loopback-forward-v1`), not the machine's remote desktop: Open Desktop still shows that on its own. A chat in its
+/// machine's workspace gets the pane's own browser tab, which is already the machine's; a Mac tab showing the chat in
+/// place gets a browser tab beside it, bound to the machine. The Terminal of a chat whose workspace is the machine's
+/// is the chat pane's own split, which already runs there; a Mac tab showing the chat in place cannot hold one, so it
+/// opens on the machine, in the chat's folder.
 public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     /// As for a chat on this Mac: the chat pane's own split (a Cloud chat's workspace on its machine runs it there).
     case asLocal
-    /// The machine's desktop, a tab beside the Mac tab that shows the chat.
-    case desktopBeside
-    /// The machine's desktop in its own Desktop workspace on this Mac.
-    case desktopWorkspace
+    /// A browser tab beside the Mac tab that shows the chat, its localhost the machine's.
+    case browserBeside
     /// A terminal tab on the machine, in the chat's folder.
     case machineTerminal
 
@@ -24,7 +21,7 @@ public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     public static func resolve(_ tool: Tool, onCloud: Bool, shownOnThisMac: Bool) -> Self {
         guard onCloud else { return .asLocal }
         switch tool {
-        case .browser: return shownOnThisMac ? .desktopBeside : .desktopWorkspace
+        case .browser: return shownOnThisMac ? .browserBeside : .asLocal
         case .terminal: return shownOnThisMac ? .machineTerminal : .asLocal
         case .other: return .asLocal
         }
@@ -76,12 +73,12 @@ public nonisolated enum CloudChatFocus: Equatable, Sendable {
     public enum Pick: Equatable, Sendable {
         /// A terminal that types `typing` once made (nil: none).
         case terminal(typing: String?)
-        /// The machine's desktop.
+        /// A browser tab whose localhost is the machine's.
         case browser
     }
 
     /// A New Tab page pick from a Cloud chat, nil to pick as before. A Terminal pick runs its one line (`run`) or types
-    /// it; a Browser pick with no address opens the desktop (it takes none, so an address opens here). Only what was typed
+    /// it; a Browser pick with no address opens a browser on the machine's localhost (one with an address opens here). Only what was typed
     /// in the page's field (`picked`) and replaces the page (not `keep`): its setup actions (a harness's Sign In, Install,
     /// Log In, which act on this Mac's harness) and an agent pick are this Mac's.
     public static func pick(terminal: Bool, browser: Bool, text: String, run: Bool, keep: Bool, picked: Bool) -> Pick? {
