@@ -296,7 +296,8 @@ impl Driver {
             // it would retry every 5 s for 90 s at a suspended phone. The
             // session still carries what the owner writes; once it is no
             // longer fresh, or at the release, the handshake goes as usual.
-            let fresh = self.tunn.time_since_last_handshake().is_some_and(|age| age < SESSION_FRESH);
+            let fresh =
+                self.tunn.time_since_last_handshake().is_some_and(|age| age < SESSION_FRESH);
             if retry && fresh && self.stack.hold().is_some() {
                 return;
             }

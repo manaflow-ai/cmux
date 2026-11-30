@@ -399,12 +399,14 @@ async fn a_held_tunnel_does_not_rekey_after_an_unanswered_last_send() {
     let mut pair = pair().await;
     pair.sim.set_link(addr(PHONE), addr(MAC), link(true));
     pair.accepted.write_all(b"unanswered").await.unwrap();
+    pair.dialed.write_all(b"unanswered").await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     pair.mac.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
     pair.phone.hold(Some(Duration::from_secs(10 * 60))).await.unwrap();
-    let before = pair.sim.sent_from(addr(MAC));
+    let sent = |sim: &SimNet| sim.sent_from(addr(MAC)) + sim.sent_from(addr(PHONE));
+    let before = sent(&pair.sim);
     tokio::time::sleep(Duration::from_secs(22)).await;
-    let held = pair.sim.sent_from(addr(MAC)) - before;
+    let held = sent(&pair.sim) - before;
     println!("unanswered last send: held 22 s: {held} datagrams");
     assert_eq!(held, 0, "a held Mac retried a handshake at its suspended phone: {held} datagrams");
 
@@ -417,7 +419,14 @@ async fn a_held_tunnel_does_not_rekey_after_an_unanswered_last_send() {
         .await
         .expect("the held output arrives after the release")
         .unwrap();
-    assert!(alive(&mut pair.dialed, &mut pair.accepted).await, "the connection ended at the release");
+    tokio::time::timeout(Duration::from_secs(10), pair.accepted.read_exact(&mut late))
+        .await
+        .expect("the held input arrives after the release")
+        .unwrap();
+    assert!(
+        alive(&mut pair.dialed, &mut pair.accepted).await,
+        "the connection ended at the release"
+    );
     pair.phone.shutdown().await;
     pair.mac.shutdown().await;
 }
