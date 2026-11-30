@@ -1,22 +1,14 @@
 #!/usr/bin/env bash
-# Temporary (dropped before land): runs the 12 failing kit assertions at the feat-cmux-next tip,
-# then at this head (tip + fix), then the full kit as the ios-kit-macos step runs it.
+# Temporary (dropped before land): runs the 12 failing kit assertions at this head, then the
+# full kit as the ios-kit-macos step runs it.
 set -u
 out="${FAST_CHECKS_OUT:-/tmp/kit-l10n-out}"
 mkdir -p "$out"
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
 bash scripts/ci/ios_link_ffi.sh 8 || exit 1
 pkg=cmux-next-ios/CmuxMobileKit
-files="$pkg/Sources/CmuxMobileAgentChat/ChatPolishModel.swift $pkg/Tests/CmuxMobileTerminalTests/TerminalFitToPhoneMemoryTests.swift"
 filter="EventInspectorCoalesceTests|TerminalFitToPhoneMemoryTests"
-fixed=$(git rev-parse HEAD)
-base=$(git rev-list --max-count=1 --first-parent HEAD~2)
-# shellcheck disable=SC2086
-git checkout "$base" -- $files
-swift test --package-path $pkg --filter "$filter" > "$out/tip.log" 2>&1; echo "tip ($base) exit=$?"
-grep -E '✘ Test .* failed|Test run with' "$out/tip.log" | tail -8
-# shellcheck disable=SC2086
-git checkout "$fixed" -- $files
+# The tip's failures are already on record (run 46514090644 full kit: these 12 issues); this runs the fix.
 swift test --package-path $pkg --filter "$filter" > "$out/fixed.log" 2>&1; f=$?; echo "fixed exit=$f"
 grep -E '✘|Test run with' "$out/fixed.log" | tail -8
 skips="--skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests"
