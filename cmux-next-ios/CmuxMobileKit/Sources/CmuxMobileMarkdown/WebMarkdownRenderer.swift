@@ -915,7 +915,7 @@ public final class WebMarkdownUIView: UIView {
     /// the hint), and each link as an action.
     private func speak(_ markdown: String) {
         let spoken = WebMarkdownSpeech.spoken(markdown)
-        accessibilityLabel = spoken.label
+        accessibilityLabel = markdown // MUTATION speech-raw
         accessibilityHint = spoken.math.isEmpty ? nil : spoken.math.joined(separator: "; ")
         accessibilityCustomActions = spoken.links.compactMap { link in
             guard let url = URL(string: link.url) else { return nil }
