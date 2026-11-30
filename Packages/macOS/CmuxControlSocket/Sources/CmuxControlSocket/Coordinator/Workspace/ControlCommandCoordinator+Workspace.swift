@@ -47,6 +47,10 @@ extension ControlCommandCoordinator {
             return workspacePrevious(request.params)
         case "workspace.last":
             return workspaceLast(request.params)
+        case "workspace.focus_history.back":
+            return workspaceFocusHistoryStep(request.params, forward: false)
+        case "workspace.focus_history.forward":
+            return workspaceFocusHistoryStep(request.params, forward: true)
         case "workspace.equalize_splits":
             return workspaceEqualizeSplits(request.params)
         case "workspace.remote.configure":
@@ -744,6 +748,15 @@ extension ControlCommandCoordinator {
         workspaceNavigationResult(
             context?.controlSelectLastWorkspace(routing: routingSelectors(params)),
             notFoundMessage: "No previous workspace in history"
+        )
+    }
+
+    /// `workspace.focus_history.back` / `.forward` — take one focus-history
+    /// step, like the Focus Back / Focus Forward shortcuts.
+    func workspaceFocusHistoryStep(_ params: [String: JSONValue], forward: Bool) -> ControlCallResult {
+        workspaceNavigationResult(
+            context?.controlNavigateFocusHistory(forward: forward, routing: routingSelectors(params)),
+            notFoundMessage: forward ? "No later entry in focus history" : "No earlier entry in focus history"
         )
     }
 

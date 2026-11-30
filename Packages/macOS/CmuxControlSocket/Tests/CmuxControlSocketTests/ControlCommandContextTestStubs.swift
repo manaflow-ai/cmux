@@ -376,6 +376,13 @@ extension ControlWorkspaceContext {
         .tabManagerUnavailable
     }
 
+    func controlNavigateFocusHistory(
+        forward: Bool,
+        routing: ControlRoutingSelectors
+    ) -> ControlWorkspaceNavigationResolution {
+        .tabManagerUnavailable
+    }
+
     func controlEqualizeWorkspaceSplits(
         routing: ControlRoutingSelectors,
         orientationFilter: String?

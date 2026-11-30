@@ -280,6 +280,7 @@ extension CMUXCLI {
         memory [--all] [--workspace <id|ref|index>] [--groups <count>]
         surface-health [--workspace <id|ref|index>] [--window <id|ref|index>]
         current-workspace [--window <id|ref|index>]
+        focus-back | focus-forward [--window <id|ref|index>]
         \(Self.readSelectionUsageLine)
         \(Self.readScreenUsageLine)
         \(Self.recordUsageLine)

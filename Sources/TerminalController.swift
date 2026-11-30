@@ -409,6 +409,8 @@ class TerminalController {
         "workspace.next",
         "workspace.previous",
         "workspace.last",
+        "workspace.focus_history.back",
+        "workspace.focus_history.forward",
         "workspace.group.focus",
         "workspace.cloud_vm_open",
         "surface.focus", "surface.jump_to_last_prompt",
