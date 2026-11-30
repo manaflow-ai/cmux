@@ -178,6 +178,7 @@ build() {
     OTHER_SWIFT_FLAGS="$swift_other_flags" \
     ${size_opt_settings[@]+"${size_opt_settings[@]}"} \
     ${extra_settings[@]+"${extra_settings[@]}"} \
+    ${CMUX_XCODEBUILD_JOBS:+-jobs "$CMUX_XCODEBUILD_JOBS"} \
     -showBuildTimingSummary build 2>&1 | tee "$log"
   return "${PIPESTATUS[0]}"
 }
