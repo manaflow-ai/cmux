@@ -551,3 +551,52 @@ fn an_unfinished_operation_stays_pending_until_a_later_run_settles_it() {
     assert!(matches!(ledger.run(&provider, &key("d"), &delete), Err(ProviderError::Api { .. })));
     assert!(ledger.pending().is_empty());
 }
+
+#[test]
+fn gcp_cleanup_deletes_once_even_after_a_lost_answer() {
+    let script = Script::default();
+    let provider = gcp(&script);
+    let mut ledger = Ledger::open(&ledger_path("gcp-cleanup")).unwrap();
+    let delete = Request::on(Op::Delete, "cmux-0123");
+    // The DELETE's answer is lost: the key stays pending.
+    script.answer(200, ours());
+    script.lose();
+    assert!(matches!(
+        ledger.run(&provider, &key("d"), &delete),
+        Err(ProviderError::Indeterminate(_))
+    ));
+    assert_eq!(ledger.pending().len(), 1);
+    {
+        let calls = script.calls.borrow();
+        assert_eq!(calls[1].0, "DELETE");
+        let rid = request_id(&key("d"), Op::Delete);
+        assert!(calls[1].1.ends_with(&format!("/instances/cmux-0123?requestId={rid}")));
+    }
+    // Next run looks first: the machine is gone, so the delete took effect
+    // and is settled without a second DELETE.
+    script.answer(404, json!({"error": {"message": "not found"}}));
+    let out = ledger.run(&provider, &key("d"), &delete).unwrap();
+    assert!(matches!(out, Outcome::Reconciled(_)));
+    assert_eq!(out.receipt().state, MachineState::Deleted);
+    assert!(ledger.pending().is_empty());
+    // The same key again replays from the ledger: no call at all.
+    let before = script.calls.borrow().len();
+    let again = ledger.run(&provider, &key("d"), &delete).unwrap();
+    assert!(matches!(again, Outcome::Replayed(_)));
+    assert_eq!(script.calls.borrow().len(), before);
+    let calls = script.calls.borrow();
+    assert_eq!(calls.iter().filter(|(method, ..)| method == "DELETE").count(), 1, "{calls:?}");
+}
+
+#[test]
+fn gcp_cleanup_of_a_machine_already_gone_is_done_without_a_delete() {
+    let script = Script::default();
+    let provider = gcp(&script);
+    let mut ledger = Ledger::open(&ledger_path("gcp-cleanup-gone")).unwrap();
+    script.answer(404, json!({"error": {"message": "not found"}}));
+    let out = ledger.run(&provider, &key("d"), &Request::on(Op::Delete, "cmux-0456")).unwrap();
+    assert_eq!(out.receipt().state, MachineState::Deleted);
+    let calls = script.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "GET");
+}
