@@ -336,13 +336,7 @@ impl Hub {
 
     /// The page `params` asks for (`session_pages::pick_page`: filters, cursor, order and
     /// `limit`), picked, none of its rows built yet: [`Hub::session_page_text`] builds them as its
-    /// reply's bytes take them.
-    #[cfg(test)]
-    pub(crate) fn session_page(&self, params: &Value) -> Result<PickedPage, RpcError> {
-        self.session_page_in(params, Reach::ALL)
-    }
-
-    /// [`Self::session_page`] of the rows `reach` holds.
+    /// reply's bytes take them. Only the rows `reach` holds.
     pub(crate) fn session_page_in(
         &self,
         params: &Value,
@@ -689,7 +683,7 @@ struct Window {
     past: bool,
 }
 
-/// A page by `limit` picked ([`Hub::session_page`]): the rows it is picked from, its rows' places
+/// A page by `limit` picked ([`Hub::session_page_in`]): the rows it is picked from, its rows' places
 /// among them in reply order, its `nextCursor` (null when the list ends there), and the rows'
 /// texts built so far, by place.
 pub(crate) struct PickedPage {

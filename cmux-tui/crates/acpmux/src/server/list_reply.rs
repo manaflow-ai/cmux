@@ -100,7 +100,7 @@ async fn send_list(hub: &Hub, conn: &Conn, text: Arc<String>) -> Result<Value, R
 }
 
 /// A page by `limit`, or a census in its own order (`orderBy`): its own rows, picked before any is
-/// built (`Hub::session_page`), at most `limit` of them and at most [`LIST_PAGE_BYTES`], each
+/// built (`Hub::session_page_in`), at most `limit` of them and at most [`LIST_PAGE_BYTES`], each
 /// built only when the page's bytes take it (`Hub::session_page_text`): a page of five costs five
 /// rows, whatever the list's size, and a page of 1000 cut to 260 by its bytes costs 260.
 async fn page(

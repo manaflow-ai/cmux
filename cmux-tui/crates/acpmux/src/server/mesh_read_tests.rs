@@ -974,7 +974,7 @@ async fn call_error(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
 /// The daemon's own hub identity, which no web connection may use: every call is counted and
 /// refused.
 #[derive(Default)]
-struct DaemonIdentity {
+pub(super) struct DaemonIdentity {
     calls: std::sync::atomic::AtomicUsize,
 }
 
@@ -1020,17 +1020,17 @@ impl MeshHub for DaemonIdentity {
 
 /// One request the fake HTTP hub saw: its request line, its bearer and its JSON body.
 #[derive(Debug, Clone)]
-struct Seen {
+pub(super) struct Seen {
     line: String,
     bearer: String,
     body: Value,
 }
 
-type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
+pub(super) type Respond = Box<dyn Fn(usize, &Seen) -> (u16, Value) + Send + Sync>;
 
 /// The mesh hub over HTTP on a loopback port: it records every request and answers each with
 /// `respond(index, request)`. Its URL goes in the daemon's `meshRelay`.
-async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
+pub(super) async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -1103,7 +1103,7 @@ async fn http_hub(respond: Respond) -> (String, Arc<Mutex<Vec<Seen>>>) {
 /// The hub's answer to a mesh message, as cmux-platform gives it: a send (a read's `control` or
 /// a prompt) is queued; the read's answer comes on the sender's wait for its receipt
 /// (`GET /v1/mesh/messages/:id?waitSeconds=N`), with `info` as its result.
-fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
+pub(super) fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     if let Some(rest) = seen.line.strip_prefix("GET /v1/mesh/messages/") {
         let id = rest.split(['?', ' ']).next().unwrap_or_default();
         let result = info.to_string();
@@ -1116,12 +1116,12 @@ fn mesh_answer(seen: &Seen, info: &Value) -> (u16, Value) {
     (200, json!({"messageId": id, "state": "queued", "createdAt": 1}))
 }
 
-const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
-const DEVICE: &str = "cmm_web_device_credential_for_tests";
+pub(super) const LISTED: &str = "019a5d1e-8f00-7000-8000-0000000000b1";
+pub(super) const DEVICE: &str = "cmm_web_device_credential_for_tests";
 
 /// Daemon A, on the hub at `url`, its own identity `own`, and machine-b's chat `LISTED` in the
 /// address book its own heartbeat read.
-fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
+pub(super) fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
@@ -1150,14 +1150,14 @@ fn daemon_a(url: &str, own: Arc<DaemonIdentity>) -> Arc<Hub> {
 
 /// One connection to a daemon, as a browser on its web listener holds it (`Origin::Web`, the
 /// listener token proven at the upgrade), or as `origin` says.
-struct Client {
+pub(super) struct Client {
     tx: mpsc::Sender<String>,
-    rx: mpsc::Receiver<String>,
+    pub(super) rx: mpsc::Receiver<String>,
     next: u64,
 }
 
 impl Client {
-    fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
+    pub(super) fn connect(hub: &Arc<Hub>, origin: Origin) -> Self {
         let (tx, in_rx) = mpsc::channel(16);
         let (out_tx, rx) = mpsc::channel(4096);
         tokio::spawn(crate::server::serve_connection_with(hub.clone(), in_rx, out_tx, origin));
@@ -1165,7 +1165,7 @@ impl Client {
     }
 
     /// The reply's result, or its error object.
-    async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
+    pub(super) async fn request(&mut self, m: &str, params: Value) -> Result<Value, Value> {
         let id = self.next;
         self.next += 1;
         self.tx.send(crate::rpc::Message::request(id, m, params).to_line()).await.unwrap();
@@ -1184,7 +1184,7 @@ impl Client {
         }
     }
 
-    async fn read(&mut self) -> Result<Value, Value> {
+    pub(super) async fn read(&mut self) -> Result<Value, Value> {
         self.request(method::MUX_INFO, json!({"sessionId": format!("machine-b/{LISTED}")})).await
     }
 
@@ -2266,102 +2266,4 @@ async fn last_and_info_stay_two_asks_with_fifty_thousand_records() {
     let asks = hub.asks.load(std::sync::atomic::Ordering::SeqCst);
     eprintln!("last/info duress: 50000 transcript records, 400 KB detail, {asks} hub asks");
     assert_eq!(asks, 2);
-}
-
-/// How many rows of machine-b's hub chat `LISTED` each list read gives `client`: the whole list,
-/// a page by `limit`, a watch's list and ACP's `session/list`.
-async fn hub_rows_listed(client: &mut Client) -> Vec<usize> {
-    let reads = [
-        (method::MUX_SESSIONS, json!({})),
-        (method::MUX_SESSIONS, json!({"limit": 50})),
-        (method::MUX_WATCH, json!({})),
-        (method::SESSION_LIST, json!({})),
-    ];
-    let mut counts = Vec::new();
-    for (m, params) in reads {
-        let reply = client.request(m, params.clone()).await.unwrap();
-        let rows = reply["sessions"].as_array().unwrap_or_else(|| panic!("{m} {params}: {reply}"));
-        counts.push(rows.iter().filter(|row| row.to_string().contains(LISTED)).count());
-    }
-    counts
-}
-
-/// Leo, 2026-11-30: "i feel like 54008 shouldnt land we should just prevent the problem from being
-/// fixed at the root". A browser with no device of its own was listed every hub machine's chat and
-/// refused `device.required` on each open (cmux#54008 drew that refusal in the pane). It is listed
-/// none now, so no open of one is refused; the app, and a browser with its own device, still list
-/// them.
-#[tokio::test]
-async fn a_web_connection_without_a_device_lists_no_hub_row() {
-    let info = json!({"sessionId": LISTED, "name": "own-e2e"});
-    let (url, _seen) = http_hub(Box::new(move |_, s| mesh_answer(s, &info))).await;
-    let a = daemon_a(&url, Arc::new(DaemonIdentity::default()));
-
-    let mut web = Client::connect(&a, Origin::Web);
-    assert_eq!(hub_rows_listed(&mut web).await, [0, 0, 0, 0], "a browser with no device");
-
-    let mut app = Client::connect(&a, Origin::LocalApp);
-    assert_eq!(hub_rows_listed(&mut app).await, [1, 1, 1, 1], "the app");
-
-    let mut device = Client::connect(&a, Origin::Web);
-    device.request("_acpmux/device_hello", json!({"credential": DEVICE})).await.unwrap();
-    assert_eq!(hub_rows_listed(&mut device).await, [1, 1, 1, 1], "a browser with a device");
-    // What it lists, it opens.
-    let read = device.read().await.unwrap();
-    assert_eq!(read["via"], "hub", "{read}");
-}
-
-/// A browser with no device hears no change of a hub machine's chat, and a watch that follows
-/// from its cursor reads none: its list holds none (above).
-#[tokio::test]
-async fn a_web_connection_without_a_device_hears_no_hub_row_change() {
-    let info = json!({"sessionId": LISTED, "name": "own-e2e"});
-    let (url, _seen) = http_hub(Box::new(move |_, s| mesh_answer(s, &info))).await;
-    let a = daemon_a(&url, Arc::new(DaemonIdentity::default()));
-    let mut web = Client::connect(&a, Origin::Web);
-    let mut app = Client::connect(&a, Origin::LocalApp);
-    let watched = web.request(method::MUX_WATCH, json!({})).await.unwrap();
-    let after = watched["listSeq"].as_u64().unwrap_or_default();
-    app.request(method::MUX_WATCH, json!({})).await.unwrap();
-
-    // machine-b's chat changes: the book's next read has it waiting.
-    let hosts = std::collections::BTreeMap::from([("machine-b".to_owned(), 2)]);
-    let row = crate::mesh::BookSession {
-        name: "own-e2e".into(),
-        session_id: LISTED.into(),
-        host: "machine-b".into(),
-        daemon_id: "inst_b".into(),
-        harness: "fake".into(),
-        state: "waiting".into(),
-        last_seen_at: 2,
-        ..Default::default()
-    };
-    a.set_mesh_book(hosts, vec![row]);
-
-    // The app hears it.
-    let heard = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let line = app.rx.recv().await.unwrap();
-            if line.contains(method::MUX_SESSION_CHANGED) && line.contains(LISTED) {
-                return line;
-            }
-        }
-    })
-    .await;
-    assert!(heard.is_ok(), "the app heard no change of the hub row");
-
-    // The browser does not, and its follow from the watch's cursor lists none.
-    let epoch = watched["listEpoch"].clone();
-    let follow = web
-        .request(method::MUX_WATCH, json!({"afterSeq": after, "listEpoch": epoch}))
-        .await
-        .unwrap();
-    assert_eq!(follow["follow"], true, "{follow}");
-    assert!(!follow.to_string().contains(LISTED), "{follow}");
-    while let Ok(line) = web.rx.try_recv() {
-        assert!(
-            !(line.contains(method::MUX_SESSION_CHANGED) && line.contains(LISTED)),
-            "a browser with no device heard a hub row's change: {line}"
-        );
-    }
 }
