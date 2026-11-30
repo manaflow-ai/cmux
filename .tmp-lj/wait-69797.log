@@ -14,3 +14,10 @@ glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 242s
 glaeda-gh: direct read answered.
 glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 140s (its heartbeat is fresh, its data is not); reading GitHub directly once.
 glaeda-gh: direct read answered.
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 240s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+{"at": "2026-11-30T23:32:23+00:00", "event": "login-fallback", "kind": "pr", "cause": "no-token", "route": "GET /repos/{owner}/{repo}/issues/{id}", "owner": "manaflow-ai", "scope": "GET /repos/manaflow-ai/cmux/issues/69797", "pools": {"land-judge": "no-token", "glaeda": "no-token", "ci-watch": "no-token", "quota-goblin": "no-token", "yap-goblin-9000": "no-token", "yap-goblin-9001": "no-token"}}
+glaeda-gh: direct read answered.
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 568s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+{"at": "2026-11-30T23:41:51+00:00", "event": "login-fallback", "kind": "pr", "cause": "no-token", "route": "GET /repos/{owner}/{repo}/issues/{id}", "owner": "manaflow-ai", "scope": "GET /repos/manaflow-ai/cmux/issues/69797", "pools": {"land-judge": "no-token", "glaeda": "no-token", "ci-watch": "no-token", "quota-goblin": "no-token", "yap-goblin-9000": "no-token", "yap-goblin-9001": "no-token"}}
+{"at": "2026-11-30T23:42:07+00:00", "event": "login-fallback", "kind": "pr", "cause": "no-token", "route": "GET /repos/{owner}/{repo}/commits/{sha}/check-suites?per_page", "owner": "manaflow-ai", "scope": "GET /repos/manaflow-ai/cmux/commits/2e68fd609da8dbecc9878c31405d9ffbdeac4690/check-suites", "pools": {"land-judge": "no-token", "glaeda": "no-token", "ci-watch": "no-token", "quota-goblin": "no-token", "yap-goblin-9000": "no-token", "yap-goblin-9001": "no-token"}}
+glaeda-gh: direct read failed: no answer within 60s (GET commits/2e68fd609da8dbecc9878c31405d9ffbdeac4690/check-suites: no answer in its 19s share, twice).
