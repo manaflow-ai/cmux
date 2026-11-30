@@ -324,6 +324,10 @@ path = "tests/test_ext_prompt_composer.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ext_prompt_model_stub.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ext_prompt_palette.py"
 lane = "linux-guard"
 
