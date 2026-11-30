@@ -1,14 +1,50 @@
-//! The smaller window handlers' ops (`window_notifications_*`,
-//! `window_history_*`, `window_remote_*`, `window_browser_*`,
-//! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_sidebar_doc_drag_*`, `window_sidebar_list_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`): their tables and refusals.
+//! The smaller window handlers' ops and their tables and refusals, one domain per line
+//! (one line each, so slices adding a domain don't conflict):
+//! - `window_appearance_*`
+//! - `window_browser_*`
+//! - `window_classic_import_*`
+//! - `window_crash_*`
+//! - `window_editors_*`
+//! - `window_files_*`
+//! - `window_history_*`
+//! - `window_keybind_*`
+//! - `window_launch_*`
+//! - `window_notifications_*`
+//! - `window_remote_*`
+//! - `window_restore_*`
+//! - `window_run_banner_*`
+//! - `window_server_*`
+//! - `window_sidebar_doc_drag_*`
+//! - `window_sidebar_group_drag_*`
+//! - `window_sidebar_list_drag_*`
+//! - `window_tab_drag_session_*`
+//! - `window_tab_strip_drag_*`
+//! - `window_update_*`
 
-use cmux_window_rules::{
-    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
-    launch, launch_recovery, notification_policy, notifications, onboarding_classic, remote,
-    restore, run_banner, screen_share, server, sidebar_doc_drag, sidebar_group_drag,
-    sidebar_list_drag, tab_strip_drag, update_idle,
-};
+use cmux_window_rules::appearance;
+use cmux_window_rules::browser;
+use cmux_window_rules::cloud_pairing;
+use cmux_window_rules::crash_report;
+use cmux_window_rules::editors;
+use cmux_window_rules::files;
+use cmux_window_rules::history;
+use cmux_window_rules::keybind_route;
+use cmux_window_rules::launch;
+use cmux_window_rules::launch_recovery;
+use cmux_window_rules::notification_policy;
+use cmux_window_rules::notifications;
+use cmux_window_rules::onboarding_classic;
+use cmux_window_rules::remote;
+use cmux_window_rules::restore;
+use cmux_window_rules::run_banner;
+use cmux_window_rules::screen_share;
+use cmux_window_rules::server;
+use cmux_window_rules::sidebar_doc_drag;
+use cmux_window_rules::sidebar_group_drag;
+use cmux_window_rules::sidebar_list_drag;
+use cmux_window_rules::tab_drag_session;
+use cmux_window_rules::tab_strip_drag;
+use cmux_window_rules::update_idle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -219,26 +255,28 @@ struct DocDragFacts {
 }
 
 /// The domains whose ops this module answers.
+// Sorted, one per line, so slices adding a domain don't conflict.
 const DOMAINS: &[&[u8]] = &[
-    b"window_restore_",
-    b"window_notifications_",
-    b"window_history_",
-    b"window_remote_",
-    b"window_browser_",
-    b"window_files_",
     b"window_appearance_",
-    b"window_launch_",
-    b"window_editors_",
-    b"window_update_",
-    b"window_keybind_",
-    b"window_server_",
+    b"window_browser_",
+    b"window_classic_import_",
     b"window_crash_",
+    b"window_editors_",
+    b"window_files_",
+    b"window_history_",
+    b"window_keybind_",
+    b"window_launch_",
+    b"window_notifications_",
+    b"window_remote_",
+    b"window_restore_",
+    b"window_run_banner_",
+    b"window_server_",
+    b"window_sidebar_doc_drag_",
     b"window_sidebar_group_drag_",
     b"window_sidebar_list_drag_",
-    b"window_sidebar_doc_drag_",
+    b"window_tab_drag_session_",
     b"window_tab_strip_drag_",
-    b"window_run_banner_",
-    b"window_classic_import_",
+    b"window_update_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -785,6 +823,70 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
                 "tops": (0..=plan.blocks.len()).map(|slot| plan.top_of(slot)).collect::<Vec<_>>(),
                 "slot": facts.card_centre.map(|centre| plan.slot(centre)),
             })
+        }
+        // The tab drag session's decisions (the app's `TabDragSession`, `TabDragSession+Commit`): pointer velocity, commit path, gap slot, refusal and reveal rules.
+        b"window_tab_drag_session_sample_velocity" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                previous: tab_drag_session::Velocity,
+                last: Option<tab_drag_session::Sample>,
+                now: tab_drag_session::Sample,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "velocity": tab_drag_session::sample_velocity(facts.previous, facts.last, facts.now) })
+        }
+        b"window_tab_drag_session_release_velocity" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                velocity: tab_drag_session::Velocity,
+                last: Option<tab_drag_session::Sample>,
+                time: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "velocity": tab_drag_session::release_velocity(facts.velocity, facts.last, facts.time) })
+        }
+        b"window_tab_drag_session_commit_path" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                item: tab_drag_session::Item,
+                outcome: tab_drag_session::Outcome,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "commit": tab_drag_session::commit_path(facts.item, facts.outcome) })
+        }
+        b"window_tab_drag_session_gap_slot" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                #[serde(default)]
+                last: Option<tab_drag_session::LastDrop>,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "slot": tab_drag_session::gap_slot(facts.last) })
+        }
+        b"window_tab_drag_session_refuses_generic" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                ok: bool,
+                outcome: tab_drag_session::Outcome,
+                shown_before: u64,
+                shown_now: u64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "refuses": tab_drag_session::refuses_generic(facts.ok, facts.outcome, facts.shown_before, facts.shown_now) })
+        }
+        b"window_tab_drag_session_restores_early_reveal" => {
+            let facts: tab_drag_session::EarlyReveal = read(request)?;
+            json!({ "restores": tab_drag_session::restores_early_reveal(facts) })
+        }
+        b"window_tab_drag_session_reveals_landed" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                landed_on_other_machine: bool,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "reveals": tab_drag_session::reveals_landed(facts.landed_on_other_machine) })
         }
         // The strip's in-strip drag rules (the app's `TabStripView+Drag`): tear-off distance, trailing limit, held reorder, autoscroll, settled order.
         b"window_tab_strip_drag_past_tear_off" => {

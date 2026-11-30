@@ -431,6 +431,16 @@
           "lead": ["models"]
         },
         {
+          "id": "cloud",
+          "title": {"key": "settings.category.cloud", "text": "Cloud"},
+          "symbol": "cloud",
+          "note": "Manage Cloud models, environments and workspaces.",
+          "groups": [
+            {"group": "settings.group.cloudWorkspaces"}
+          ],
+          "lead": ["cloudModels", "cloudEnvironments", "cloudCompute"]
+        },
+        {
           "id": "automations",
           "title": {"key": "settings.category.automations", "text": "Automations"},
           "symbol": "bolt",
@@ -572,16 +582,6 @@
           "note": "Each installed extension's own settings, drawn from its manifest's `settings` schema (apps.settings.list); a change reaches the running extension at once (settings.changed).",
           "groups": [],
           "lead": ["extensions"]
-        },
-        {
-          "id": "cloud",
-          "title": {"key": "settings.category.cloud", "text": "Cloud"},
-          "symbol": "cloud",
-          "note": "Manage Cloud models, environments and workspaces.",
-          "groups": [
-            {"group": "settings.group.cloudWorkspaces"}
-          ],
-          "lead": ["cloudModels", "cloudEnvironments", "cloudCompute"]
         },
         {
           "id": "keys",

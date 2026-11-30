@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import signal
 import tempfile
 import unittest
 from pathlib import Path
@@ -143,6 +145,23 @@ class Jobs(unittest.TestCase):
         env = lab.cargo_env(lab.argparse.Namespace(target_dir=None, out=tempfile.mkdtemp()))
         self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "off")
         self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "16")
+
+    def test_the_mem_hog_is_the_oom_victim_and_its_kill_is_recorded(self):
+        # A bench that outgrows the headroom must lose the hog, not the CI runner (webview-x0.1-mem ended as
+        # "the runner has received a shutdown signal", run 46338597157).
+        held = lab.Load("mem", 1, 0)
+        real = lab.meminfo
+        lab.meminfo = lambda field: (64 << 20) if field == "MemAvailable" else 0
+        try:
+            held.start()
+        finally:
+            lab.meminfo = real
+        hog = held.procs[0]
+        self.assertEqual(open(f"/proc/{hog.pid}/oom_score_adj").read().strip(), "1000")
+        os.kill(hog.pid, signal.SIGKILL)
+        hog.wait()
+        held.stop()
+        self.assertTrue(held.detail.get("hogOomKilled"))
 
     def test_the_plan_is_one_job_per_part_scale_and_load(self):
         jobs = lab.plan(lab.PRESETS["nightly"])

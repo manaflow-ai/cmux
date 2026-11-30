@@ -409,7 +409,7 @@ jobs:
     # MACOS_RUNNER_PR now name self-hosted Macs that already run Tailscale, where
     # require-fresh-tailnet-host.sh fails by design. Same selector as
     # main's (#52293): a Blacksmith RUNNER_POOLS member, else the 6vcpu label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["cmux-mac","cmux-mac"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'macos-26' }} # ephemeral-required: joins the tailnet as a fresh host; an owned Mac already runs Tailscale (require-fresh-tailnet-host.sh)
     timeout-minutes: 120
     environment: ios-e2e
     permissions:
