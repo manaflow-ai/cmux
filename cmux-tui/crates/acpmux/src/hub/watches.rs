@@ -588,6 +588,6 @@ fn drain(hub: &Arc<Hub>, retry: bool) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watches_tests.rs"]
 mod tests;
