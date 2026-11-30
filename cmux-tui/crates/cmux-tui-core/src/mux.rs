@@ -952,7 +952,7 @@ pub struct Mux {
     #[cfg(unix)]
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::activity_stream::ActivityStream,
+    pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
@@ -1140,7 +1140,7 @@ impl Mux {
     #[cfg(test)]
     pub(crate) fn set_input_lane_for_test(&self, on: bool) {
         self.state.set_route_publishing_for_test(on);
-        self.control_clients().set_input_lane_for_test(on);
+        self.clients.set_input_lane_for_test(on);
         self.remote_relay().peers.set_publishing_for_test(on);
         self.surface_operation_admission.set_lock_free_for_test(on);
         self.client_sizing.set_publishing_for_test(on);

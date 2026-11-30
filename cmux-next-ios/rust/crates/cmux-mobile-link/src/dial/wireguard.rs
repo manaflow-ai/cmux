@@ -69,8 +69,13 @@ pub mod dormant;
 pub mod multipath;
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "wireguard_reply_source.rs"]
+mod reply_source;
 pub use multipath::{InterfaceKind, NetInterface, set_cellular_assist, set_interfaces};
 pub use paths::{app_backgrounded, set_app_backgrounded};
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub use roam::RoamMessage;
 use roam::apply_multipath_to_live_sessions;
 pub use roam::{
     network_changed, portmap_use, rehome, relay_hold_port, resume_session, roam_timeline, route_destinations,
@@ -695,7 +700,7 @@ fn relay_offer(options: &DialOptions, own_now: bool) -> Option<String> {
 fn relay_endpoint(options: &DialOptions) -> Option<RelayEndpoint> {
     let mut endpoint = options.relay.clone()?;
     endpoint.egress = options.egress.clone();
-    Some(endpoint)
+    Some(crate::peer_relay::endpoint_for(endpoint, &options.relay_choice))
 }
 
 /// Stops a join started on an early ticket that no plan will take.
