@@ -320,6 +320,11 @@ UNRESCUED_WORKFLOW_PATHS = {
         "the declared macos_26 pool, and the scheduled dispatcher on main starts the next run. With "
         "CI_BLACKSMITH_MACOS off (note-350) the journey takes the owned side label, and its timeout clears a "
         "stuck job for that next run",
+    ".github/workflows/punch-pair-staging.yml":
+        "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): "
+        "its one pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off (note-350) and the "
+        "declared macos_26 pool otherwise, so a stuck or refused job ends at its 75-minute timeout and a person "
+        "dispatches it again",
     ".github/workflows/auto-journey.yml":
         "a manual feat-cmux-next journey (lane broker dispatch, nothing gates on it): its one job takes the "
         "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so a "

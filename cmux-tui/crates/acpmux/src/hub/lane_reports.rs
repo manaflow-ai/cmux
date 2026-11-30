@@ -283,14 +283,15 @@ impl Report {
     }
 
     pub(super) fn text(&self) -> String {
-        let mut t = format!(
-            "[{}] {} · turn {}, {}\n{}",
-            self.name,
-            super::lane_report_text::headline(&self.reply),
-            self.turn,
-            self.state,
-            super::lane_report_text::excerpt(&self.reply),
-        );
+        let headline = super::lane_report_text::headline(&self.reply);
+        let excerpt = super::lane_report_text::excerpt(&self.reply);
+        let mut t = format!("[{}] {headline} · turn {}, {}", self.name, self.turn, self.state);
+        // A reply of one sentence is its headline: the excerpt would only say it again (Leo, on a
+        // report that did: "idk what this output is supposed to be trying to do").
+        if !excerpt.is_empty() && excerpt.split_whitespace().ne(headline.split_whitespace()) {
+            t.push('\n');
+            t.push_str(&excerpt);
+        }
         if !self.prs.is_empty() {
             t.push_str(&format!("\nPull requests: {}", self.prs.join(" ")));
         }
