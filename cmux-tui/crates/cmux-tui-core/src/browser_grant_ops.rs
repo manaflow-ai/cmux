@@ -77,8 +77,9 @@ fn list(
     let failed = |error: anyhow::Error| ResourceError::validation_invalid(None, error.to_string());
     let (grants, site_name) = match (site, profile) {
         (Some(site), profile) => {
-            let site = cmux_browser_grants::grant_site(site)
-                .map_err(|error| ResourceError::validation_invalid(Some("site"), error))?;
+            let site = cmux_browser_grants::grant_site(site).map_err(|error| {
+                ResourceError::validation_invalid(Some("site"), error.to_string())
+            })?;
             let mut grants = read(mux, |registry| registry.list_browser_grants_by_site(&site))
                 .map_err(failed)?;
             if let Some(profile) = profile {
@@ -141,10 +142,7 @@ fn revoke(
     let id = field(request, "id")
         .ok_or_else(|| ResourceError::validation_invalid(Some("id"), "name the grant to revoke"))?;
     let (grant, changed) = mux
-        .personal_mutation(|registry| {
-            let (grant, changed) = registry.revoke_browser_grant(id, now_ms)?;
-            Ok(((grant, changed), changed))
-        })
+        .personal_mutation(|registry| registry.revoke_browser_grant(id, now_ms))
         .map_err(|error| ResourceError::validation_invalid(Some("id"), error.to_string()))?;
     Ok(
         json!({"id": grant.id, "site": grant.site, "revoked_at": grant.revoked_at, "changed": changed}),
