@@ -1,7 +1,6 @@
-//! Which content write a `gh ARGS` call is, and whether the one gh ran made anything: the Rust
-//! home of leo-workspace `tools/gh_quota.py`'s `content_kind` and `empty_write`, so the PATH
-//! shim (`tools/gh-quota-shim`) asks `acpmux gh-content` (`cli/gh_content.rs`) instead of
-//! starting a Python interpreter for each (gh_quota removal series).
+//! Which content write a `gh ARGS` call is, and whether the one gh ran made anything, so a `gh`
+//! wrapper on PATH can ask `acpmux gh-content` (`cli/gh_content.rs`) instead of starting an
+//! interpreter for each call.
 //!
 //! - [`content_kind`]: the content gate's class of a landing write (`pr-create`, `receipt`,
 //!   `merge`, `status`, `comment`, or `census` for a `PUT repos/O/R/contents/...`), or None for
@@ -11,7 +10,7 @@
 //!   something or it cannot tell.
 //!
 //! Both are pure, read no state and start nothing, beyond an `--input FILE` whose GraphQL
-//! document is read as gh would read it. A word-for-word port: gh_quota.py's own tests'
+//! document is read as gh would read it. A word-for-word port: the Python original's own tests'
 //! cases are in `github_content_tests.rs`.
 
 use regex::Regex;
@@ -19,7 +18,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// gh's long flags that take a value (gh_quota.py VALUE_LONG). Any other is a switch.
+/// gh's long flags that take a value (the Python original VALUE_LONG). Any other is a switch.
 const VALUE_LONG: [&str; 41] = [
     "--method",
     "--repo",
@@ -103,15 +102,68 @@ const GRAPHQL_MERGE_WRITES: [&str; 4] = [
     "enqueuePullRequest",
 ];
 
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("github_content regex {pattern}: {e}"))
+/// A constant pattern; one that does not compile matches nothing (no panic: the crash ratchet),
+/// and `every_pattern_compiles` fails the tests instead.
+pub(crate) struct Re(Option<Regex>);
+
+impl Re {
+    fn is_match(&self, haystack: &str) -> bool {
+        self.0.as_ref().is_some_and(|r| r.is_match(haystack))
+    }
+    fn replace<'h>(&self, haystack: &'h str, with: &str) -> std::borrow::Cow<'h, str> {
+        match &self.0 {
+            Some(r) => r.replace(haystack, with),
+            None => std::borrow::Cow::Borrowed(haystack),
+        }
+    }
+    fn replace_all<'h>(&self, haystack: &'h str, with: &str) -> std::borrow::Cow<'h, str> {
+        match &self.0 {
+            Some(r) => r.replace_all(haystack, with),
+            None => std::borrow::Cow::Borrowed(haystack),
+        }
+    }
+    fn captures_iter<'h>(&self, haystack: &'h str) -> impl Iterator<Item = regex::Captures<'h>> {
+        self.0.iter().flat_map(move |r| r.captures_iter(haystack))
+    }
 }
 
-static API_HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^https?://[^/]+/(api/v3/)?"));
-static GRAPHQL_HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^https?://[^/]+/(api/)?(v3/)?"));
-static SLASHES: LazyLock<Regex> = LazyLock::new(|| re(r"/+"));
+fn re(pattern: &str) -> Re {
+    Re(Regex::new(pattern).ok())
+}
+
+/// Every pattern this module matches with, for `every_pattern_compiles`.
+#[cfg(test)]
+pub(crate) fn patterns() -> Vec<&'static Re> {
+    let mut all = vec![
+        &*API_HOST,
+        &*GRAPHQL_HOST,
+        &*SLASHES,
+        &*CONTENTS,
+        &*PULLS,
+        &*RECEIPT_PATH,
+        &*STATUS_PATH,
+        &*MERGE_PATH,
+        &*ISSUE_PATH,
+        &*MUTATION,
+        &*MUTATION_FIELD,
+        &*MADE_URL,
+    ];
+    all.extend(LANDING_API.iter().map(|(_, r)| r));
+    all
+}
+
+#[cfg(test)]
+impl Re {
+    pub(crate) fn compiled(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+static API_HOST: LazyLock<Re> = LazyLock::new(|| re(r"^https?://[^/]+/(api/v3/)?"));
+static GRAPHQL_HOST: LazyLock<Re> = LazyLock::new(|| re(r"^https?://[^/]+/(api/)?(v3/)?"));
+static SLASHES: LazyLock<Re> = LazyLock::new(|| re(r"/+"));
 /// (method, path) pairs of the landing REST writes (LANDING_API).
-static LANDING_API: LazyLock<[(&str, Regex); 5]> = LazyLock::new(|| {
+static LANDING_API: LazyLock<[(&str, Re); 5]> = LazyLock::new(|| {
     [
         ("POST", re(r"^repos/[^/]+/[^/]+/(pulls|issues)$")),
         ("POST", re(r"^repos/[^/]+/[^/]+/issues/\d+/comments$")),
@@ -120,22 +172,21 @@ static LANDING_API: LazyLock<[(&str, Regex); 5]> = LazyLock::new(|| {
         ("PUT", re(r"^repos/[^/]+/[^/]+/pulls/\d+/(merge|update-branch)$")),
     ]
 });
-static CONTENTS: LazyLock<Regex> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/contents(?:/.*)?$"));
-static PULLS: LazyLock<Regex> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls$"));
-static RECEIPT_PATH: LazyLock<Regex> =
+static CONTENTS: LazyLock<Re> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/contents(?:/.*)?$"));
+static PULLS: LazyLock<Re> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls$"));
+static RECEIPT_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls/\d+/(reviews|comments)(/.*)?$"));
-static STATUS_PATH: LazyLock<Regex> =
+static STATUS_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/statuses/[0-9a-fA-F]{7,40}$"));
-static MERGE_PATH: LazyLock<Regex> =
+static MERGE_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls/\d+/(merge|update-branch)$"));
-static ISSUE_PATH: LazyLock<Regex> =
+static ISSUE_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/issues(?:/\d+/comments)?$"));
-static MUTATION: LazyLock<Regex> = LazyLock::new(|| re(r"\bmutation\b"));
-static MUTATION_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b([a-z]\w*)\s*\(\s*input\s*:"));
-static MADE_URL: LazyLock<Regex> = LazyLock::new(|| re(r"https://\S+/(issues|pull)/\d+"));
+static MUTATION: LazyLock<Re> = LazyLock::new(|| re(r"\bmutation\b"));
+static MUTATION_FIELD: LazyLock<Re> = LazyLock::new(|| re(r"\b([a-z]\w*)\s*\(\s*input\s*:"));
+static MADE_URL: LazyLock<Re> = LazyLock::new(|| re(r"https://\S+/(issues|pull)/\d+"));
 
-/// One gh call as gh_quota.py's `parse` reads it, as far as these two need.
+/// One gh call as the Python original's `parse` reads it, as far as these two need.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Call {
     /// The positional words, query strings cut.
@@ -167,7 +218,7 @@ fn cut_query(word: &str) -> String {
     word.split('?').next().unwrap_or(word).to_owned()
 }
 
-/// gh's words read as gh_quota.py's `parse` reads them. `cwd` is where a relative `--input`
+/// gh's words read as the Python original's `parse` reads them. `cwd` is where a relative `--input`
 /// file is read from (None: this process's own directory).
 pub fn parse(args: &[String], cwd: Option<&Path>) -> Call {
     let mut call = Call::default();
@@ -241,7 +292,7 @@ pub fn parse(args: &[String], cwd: Option<&Path>) -> Call {
 }
 
 /// The GraphQL query an `--input FILE` document carries (never stdin, `-`), or "" when there
-/// is none or it cannot be read (gh_quota.py `input_query`).
+/// is none or it cannot be read (the Python original `input_query`).
 fn input_query(src: &str, cwd: Option<&Path>) -> String {
     if src.is_empty() || src == "-" {
         return String::new();
@@ -263,7 +314,7 @@ fn input_query(src: &str, cwd: Option<&Path>) -> String {
 }
 
 /// Whether CALL is a landing write: a PR's creation, its receipts, its merge, a commit status,
-/// an issue or its comment (gh_quota.py `is_landing_write`).
+/// an issue or its comment (the Python original `is_landing_write`).
 pub fn is_landing_write(call: &Call, args: &[String]) -> bool {
     if call.word(0) != Some("api") {
         if call.head_is(&["pr", "close"]) {
@@ -303,7 +354,7 @@ pub fn is_landing_write(call: &Call, args: &[String]) -> bool {
 }
 
 /// The content gate's class of `gh ARGS`, or None for a read or a write that is not a landing
-/// one (gh_quota.py `content_kind`).
+/// one (the Python original `content_kind`).
 pub fn content_kind(args: &[String], cwd: Option<&Path>) -> Option<&'static str> {
     let call = parse(args, cwd);
     // Census/heartbeat contents writes are not landing writes, but share the gate.
@@ -351,7 +402,7 @@ pub fn content_kind(args: &[String], cwd: Option<&Path>) -> Option<&'static str>
 }
 
 /// Why a content write gh ran and exited 0 for made nothing, from gh's stdout OUT, or None
-/// (gh_quota.py `empty_write`): a GraphQL mutation whose every payload is null
+/// (the Python original `empty_write`): a GraphQL mutation whose every payload is null
 /// (clientMutationId aside), its --jq or --template output `null`, or a `gh issue create` /
 /// `gh pr create` that printed no URL.
 pub fn empty_write(args: &[String], out: &str, cwd: Option<&Path>) -> Option<String> {
@@ -385,9 +436,7 @@ pub fn empty_write(args: &[String], out: &str, cwd: Option<&Path>) -> Option<Str
         let data = match doc.get("data").and_then(Value::as_object) {
             Some(d) if !d.is_empty() => d,
             _ => {
-                return doc
-                    .contains_key("data")
-                    .then(|| "GitHub's answer has no data".to_owned());
+                return doc.contains_key("data").then(|| "GitHub's answer has no data".to_owned());
             }
         };
         // A payload that selected only clientMutationId says nothing either way: unknown. Only

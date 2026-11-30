@@ -1,4 +1,4 @@
-//! `github_content.rs` against gh_quota.py: `github_content_cases.json` holds what the Python's
+//! `github_content.rs` against the Python original: `github_content_cases.json` holds what the Python's
 //! `content_kind` and `empty_write` answered for each call, generated from the Python itself.
 
 use super::{content_kind, empty_write, parse};
@@ -78,4 +78,11 @@ fn flags_parse_as_gh_reads_them() {
     // A dangling value flag at the end does not panic.
     let dangling: Vec<String> = ["api", "-X"].into_iter().map(str::to_owned).collect();
     assert_eq!(parse(&dangling, None).method, "GET");
+}
+
+#[test]
+fn every_pattern_compiles() {
+    for pattern in super::patterns() {
+        assert!(pattern.compiled());
+    }
 }

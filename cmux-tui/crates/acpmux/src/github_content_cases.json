@@ -1,5 +1,5 @@
 {
- "_comment": "Generated from leo-workspace tools/gh_quota.py content_kind and empty_write (python3 -I gen.py): what each answers for these calls. github_content.rs must answer the same.",
+ "_comment": "Generated from the Python original content_kind and empty_write (python3 -I gen.py): what each answers for these calls. github_content.rs must answer the same.",
  "kind": [
   [
    [
