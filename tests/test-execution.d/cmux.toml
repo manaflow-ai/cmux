@@ -165,15 +165,15 @@ path = "tests/test_cmux_next_fast_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fast_tier_seed_reserved.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
 lane = "linux-guard"
 
 [[test]]
@@ -558,6 +558,10 @@ path = "tests/test_cmux_tui_republish_same_commit.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_select_targets.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_stranded_owner_sweep.py"
 lane = "linux-guard"
 
@@ -592,6 +596,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_request_same_key_neighbour.py"
 lane = "linux-guard"
 
 [[test]]

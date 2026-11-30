@@ -84,7 +84,7 @@ mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
-mod chat_start;
+pub(crate) mod chat_start;
 #[cfg(unix)]
 mod chief;
 mod chief_target;
@@ -243,6 +243,8 @@ mod vm_cleanup;
 mod vm_exec_input;
 #[cfg(unix)]
 mod vm_gcp;
+#[cfg(unix)]
+mod vm_logout;
 #[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
@@ -1209,6 +1211,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
+        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
