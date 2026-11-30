@@ -63,6 +63,45 @@ import Testing
         model.close()
     }
 
+    @Test(.timeLimit(.minutes(1))) func contentHitsListInTabOrderUpToTheCapWhicheverPaneIsReadFirst() async throws {
+        // Twelve panes on twelve hosts, so every read runs at once, each with a full
+        // pane's worth of hits. Ten of them fill the cap.
+        let perPane = RemoteTmuxFindWindowSearch.maximumContentHitsPerPane
+        let panes = (0..<12).map {
+            RemoteTmuxFindWindowSearchTests.pane(window: $0 + 1, name: "w\($0)", order: $0, host: "host-\($0)")
+        }
+        let reads = ReadGate()
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { panes.reversed() },
+            readText: { candidate, _ in await reads.wait(for: candidate.id) },
+            jump: { _ in }
+        ))
+        model.options.matchesWindowNames = false
+        model.options.matchesPaneTitles = false
+        model.open()
+        model.query = "needle"
+        try await waitUntil { reads.waiting.count == panes.count }
+        let lines = (0..<perPane).map { "needle \($0)" }
+
+        // The sixth pane comes in first; keep its third hit selected.
+        reads.release(panes[5].id, lines: lines)
+        try await waitUntil { model.results.count == perPane }
+        model.moveSelection(by: 2)
+        let selected = try #require(model.selectedResult)
+
+        // Panes before it in tab order arrive later and list ahead of it.
+        for index in [11, 0, 3, 10, 1, 2, 4, 6, 7, 8, 9] {
+            reads.release(panes[index].id, lines: lines)
+        }
+        try await waitUntil { !model.isReadingHistory && model.results.count == RemoteTmuxFindWindowSearch.maximumContentHits }
+        try await waitUntil {
+            model.results.map(\.candidate.id) == panes.prefix(10).flatMap { Array(repeating: $0.id, count: perPane) }
+        }
+        #expect(model.selectedResult?.id == selected.id)
+        #expect(model.selectedIndex == 5 * perPane + 2)
+        model.close()
+    }
+
     @Test func panesTakeTheirTextFromOneSharedBudget() async throws {
         let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "one", order: 0)
         let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "two", order: 1)
