@@ -271,6 +271,10 @@ pub struct SessionSummary {
     pub model: Option<String>,
     /// Harness's reasoning effort, if reported. Additive.
     pub effort: Option<String>,
+    /// The resolved effort this new chat will start on, until the harness reports its options.
+    /// Unlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_effort: Option<String>,
     pub policy: Option<String>,
     #[schemars(with = "Enforcement")]
     pub enforcement: Value,

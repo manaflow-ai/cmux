@@ -262,7 +262,12 @@ pub struct Session {
     pub(super) agent_fork: StdMutex<Option<super::fork_own_process::AgentFork>>,
     /// Last model/effort acpmux set; repeats aren't picks (`start_defaults.rs`).
     pub(super) applied: OnFirstUse<StdMutex<Applied>>,
-    /// Purged; late events and audit entries of this copy are dropped, even if the id is reused.
+    /// The resolved first-start effort, set before publishing a newly created session. Memory
+    /// only: restored and adopted chats must never borrow a current start default.
+    pub(super) pending_start_effort: std::sync::OnceLock<String>,
+    /// Set once the session is purged, so late events do not recreate its
+    /// files while the directory is being removed. Shared with the audit writer, which drops an
+    /// entry of this copy that reaches it after the purge, even once a new chat took the id.
     pub(super) purged: Arc<AtomicBool>,
     /// v1 last seq the store took, per the book tee (`book_tee.rs`); only its hook raises it.
     pub(super) book_hint: Arc<AtomicU64>,
