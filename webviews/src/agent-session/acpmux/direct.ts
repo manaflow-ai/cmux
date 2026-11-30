@@ -3594,9 +3594,17 @@ export class AcpmuxDirectClient {
   private async drawTailWhileConnecting(sessionId: string, generation: number): Promise<void> {
     if (connectFailedAfterEarlyTail === sessionId) return;
     this.earlyTailWindow = generation;
-    const held = keptTail(sessionId) ?? (await readHostTail(sessionId).catch(() => undefined));
+    // The host's copy can answer past `HOST_TAIL_READ_MS` (a paused Cloud machine's chat, read from cmux Cloud's
+    // own copy over the network, cmux#66354): it still draws, while this open has drawn nothing of the chat.
+    const late = (tail: KeptTail) => this.drawEarlyTail(sessionId, generation, tail);
+    const held = keptTail(sessionId) ?? (await readHostTail(sessionId, late).catch(() => undefined));
+    if (held) this.drawEarlyTail(sessionId, generation, held);
+  }
+
+  /// ``drawTailWhileConnecting``'s draw of `held`, while the open it was read for still draws nothing.
+  private drawEarlyTail(sessionId: string, generation: number, held: KeptTail): void {
     if (
-      !held ||
+      connectFailedAfterEarlyTail === sessionId ||
       this.closed ||
       this.earlyTailWindow !== generation ||
       generation !== this.selectionGeneration ||
@@ -8873,8 +8881,10 @@ export class AcpmuxDirectClient {
       if (this.queuedResult(msg, event.at)) return;
       // Queued bg finish draws only once its turn takes it (`bgDoneNotice`; Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
-      // A steer awaiting its turn stays put, then steers in (`steersOnStart`).
-      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
+      // A steer awaiting its turn stays put, then steers in (`steersOnStart`); so does the prompt
+      // behind a running compaction (hub/queue.rs `afterCompaction`), never via the queue row (Leo,
+      // 2026-11-29: "when you press enter, the stuff should just start playing").
+      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -12382,7 +12392,9 @@ export class AcpmuxDirectClient {
     }
     // Behind a running turn (`isWorking`): queue row from the send, no bubble first (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    const waits = !steer && shown === sessionId && this.workingNow();
+    // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29).
+    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // Delivery (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
@@ -13921,18 +13933,29 @@ export class AcpmuxDirectClient {
   agentLoginCancel(loginId: string, sessionId: string | undefined): Promise<unknown> {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
-  /// Starts a GitHub sign-in (`_acpmux/account/sign_in`) on chat `sessionId`'s machine; only its
-  /// owner may run it. Returns the device page and one-time code, shown on its card only.
-  accountSignInStart(family: "github", sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in", { family, sessionId });
+  /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
+  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
+  /// one-time code, shown on its card only.
+  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in", {
+      family,
+      ...(sessionId ? { sessionId } : {}),
+      ...(name ? { name } : {}),
+    });
   }
-  /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`).
-  accountSignInFinish(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.finish", { loginId, sessionId });
+  /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`); Claude's pasted `code` with it.
+  /// No code in the wire log (wire.ts).
+  accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in.finish", {
+      loginId,
+      ...(sessionId ? { sessionId } : {}),
+      ...(code ? { code } : {}),
+    });
   }
   /// Stops sign-in `loginId` (`_acpmux/account/sign_in.cancel`).
-  accountSignInCancel(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.cancel", { loginId, sessionId });
+  accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in.cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   async sessionAuth(query: SessionAuthQuery, refresh = false): Promise<unknown> {
     if (!this.features.has("sessionAuth")) return UNKNOWN_AUTH;
