@@ -548,3 +548,24 @@ test("a command that opens has no reason: no tooltip, no aria-description", asyn
   expect(row.hasAttribute("data-closed")).toBe(false);
   expect(row.querySelector("button")!.hasAttribute("aria-description")).toBe(false);
 });
+
+test("a transcript task no registry confirms stops saying running past UNCONFIRMED_RUNNING_MS", () => {
+  // c-0b6dbbc429: a chat whose registry never listed showed "Wait for a new lane message" running 109h.
+  const now = 500 * 60 * 60 * 1000;
+  const transcript = [
+    task("call-old", "until grep -q done log; do sleep 5; done", "running", now - 109 * 60 * 60 * 1000),
+    task("call-new", "pytest -x", "running", now - 60 * 1000),
+    task("call-unknown", "make docs", "running"),
+  ];
+  expect(backgroundCommands([], transcript, false, now).map((command) => [command.id, command.state])).toEqual([
+    ["call-old", "stopped"],
+    ["call-new", "running"],
+    // No start time: nothing says how old it is.
+    ["call-unknown", "running"],
+  ]);
+  // The registry's own long runner keeps running and its clock.
+  const processes = processesOf({ processes: [wire("a", "bun run dev", "running", now - 200 * 60 * 60 * 1000)] }, "s1");
+  expect(splitCommands(backgroundCommands(processes, [], true, now)).running.map((command) => command.id)).toEqual([
+    "s1/a",
+  ]);
+});
