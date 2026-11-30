@@ -276,6 +276,46 @@ import Testing
         #expect(search.state == .notLoaded)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aReseedPaintedAfterTheLoadsRowsLeavesTheHistoryNotLoaded() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+        // The surface shows pane 7's grid, so the load's rows painted straight away.
+        #expect(sessionMirror.pendingPaneSeedBytes[7] == nil)
+
+        // Before the load resumes, a reconnect reseed paints only the newest rows over them.
+        sessionMirror.routeSeed(paneId: 7, seed: Self.seed(.fullHistory))
+
+        #expect(await load.value == false)
+        #expect(search.state == .notLoaded)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aReseedPaintedBeforeTheLoadsRowsLeavesTheLoadLoaded() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        // A reconnect reseed paints while the load's queue is still in tmux; the load's
+        // rows paint after it and replace its scrollback.
+        sessionMirror.routeSeed(paneId: 7, seed: Self.seed(.fullHistory))
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+
+        #expect(await load.value)
+        #expect(search.state == .loaded(historyRows: 2, truncated: false))
+    }
+
     @Test(.timeLimit(.minutes(1))) func aLoadForAPaneNoWindowShowsFails() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
