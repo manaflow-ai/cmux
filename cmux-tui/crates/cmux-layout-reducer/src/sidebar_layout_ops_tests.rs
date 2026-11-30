@@ -5,9 +5,7 @@ fn item(id: &str, kind: &str, value: &str) -> LayoutItem {
         id: id.into(),
         item_ref: Ref { kind: kind.into(), value: value.into() },
         shows_label: true,
-        span: None,
-        label: None,
-        room: None,
+        ..Default::default()
     }
 }
 
@@ -41,11 +39,9 @@ fn app_section(contribution: Option<&str>, items: Vec<LayoutItem>) -> LayoutSect
 }
 
 fn band(id: &str, region: &str, items: &[&str]) -> BandSection {
-    BandSection {
-        id: id.into(),
-        region: region.into(),
-        items: items.iter().map(|s| (*s).to_owned()).collect(),
-    }
+    let mut band = BandSection { id: id.into(), region: region.into(), ..Default::default() };
+    band.items = items.iter().map(|s| (*s).to_owned()).collect();
+    band
 }
 
 /// The default bands: Top, Pinned and the workspace list.

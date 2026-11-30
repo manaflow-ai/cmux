@@ -21,6 +21,7 @@ pub const DEFAULT_ROOM: &str = "default";
 
 /// What a layout item points at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 pub struct Ref {
     pub kind: String,
     pub value: String,
@@ -35,6 +36,7 @@ impl Ref {
 
 /// A layout item as the op carries it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 pub struct LayoutItem {
     pub id: String,
     #[serde(rename = "ref")]
@@ -220,6 +222,7 @@ pub struct Records {
 
 /// One band section as shown: its region and its top-level item ids.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 pub struct BandSection {
     pub id: String,
     pub region: String,
