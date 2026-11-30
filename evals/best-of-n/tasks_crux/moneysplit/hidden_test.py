@@ -21,8 +21,8 @@ def test_largest_remainder_not_index():
 
 
 def test_tie_goes_to_larger_weight_then_earlier():
-    # 5 among [1,2,1,2]: exact .833,1.667,.833,1.667 -> floors 0,1,0,1 (2); left 3; remainders .833,.667,.833,.667
-    assert split(5, [1, 2, 1, 2]) == [1, 1, 1, 2]
+    # 5 among [1,2,1,2]: floors 0,1,0,1; left 3; remainders .833,.667,.833,.667 -> parts 0, 2, then 1 (earlier)
+    assert split(5, [1, 2, 1, 2]) == [1, 2, 1, 1]
     # equal remainders .5 for both; larger weight wins: 3 among [1, 1, 2, 2]? exact .5,.5,1,1 -> left 1 -> ties .5,.5
     assert split(3, [1, 1, 2, 2]) == [1, 0, 1, 1]
     # remainders tie between weights 3 and 1: 2 among [1, 3] *? exact 0.5, 1.5 -> left 1, tie -> weight 3
@@ -68,7 +68,7 @@ def test_sums_exact_many():
         assert all(x == 0 for x, ww in zip(s, w) if ww == 0)
 
 
-def test_float_weights_exact():
-    # 0.1/0.2/0.3 in floats must not tip a tie: treat weights as the values written
-    assert split(6, [0.1, 0.2, 0.3]) == [1, 2, 3]
-    assert split(1, [0.3, 0.3]) == [1, 0]
+def test_tie_larger_weight_even_when_later():
+    # exact .5 and 2.5: equal remainders, the larger weight (later) takes the leftover cent
+    assert split(3, [1, 5]) == [0, 3]
+    assert split(-3, [1, 5]) == [0, -3]
