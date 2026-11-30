@@ -1579,7 +1579,7 @@ impl Source for Listed {
             let stat = wire::Restat {
                 size: before.len(),
                 mtime_ns: mtime_ns(&before),
-                mode: super::local::permissions_of(before.mode()),
+                mode: local::permissions_of(before.mode()),
             };
             return Part::restated(stat, &bytes);
         }

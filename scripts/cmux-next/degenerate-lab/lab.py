@@ -104,9 +104,13 @@ class Load:
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
             hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
-            # The hog touches every page it holds, then sleeps holding them.
+            # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
+            # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
+            # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
+            # with no row and no panic.
             hog = (
-                "import sys,time\nn=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
+                "import sys,time\ntry: open('/proc/self/oom_score_adj','w').write('1000')\nexcept OSError: pass\n"
+                "n=int(sys.argv[1])\nchunks=[]\nstep=64<<20\n"
                 "while n>0:\n b=bytearray(min(step,n))\n for i in range(0,len(b),4096): b[i]=1\n"
                 " chunks.append(b); n-=len(b)\nprint('held',flush=True)\nwhile True: time.sleep(60)\n"
             )
@@ -128,6 +132,9 @@ class Load:
         self.detail["loadavg1"] = os.getloadavg()[0]
 
     def stop(self) -> None:
+        if self.kind == "mem" and self.procs and self.procs[0].poll() is not None:
+            # The kernel took the hog (above): the bench outgrew the headroom and ran the rest unpressed.
+            self.detail["hogOomKilled"] = True
         for p in self.procs:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
@@ -461,8 +468,8 @@ def run_part(args, part: str, scale: float, load: str, out_root: Path) -> list[d
             r = fn(args, scale, phase, out)
         finally:
             if held and phase == load:
-                r_load = dict(held.detail)
                 held.stop()
+                r_load = dict(held.detail)
         if held and phase == load:
             r["loadDetail"] = r_load
         (out / "result.json").write_text(json.dumps(r, indent=1))
