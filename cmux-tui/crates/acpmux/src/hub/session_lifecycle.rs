@@ -239,7 +239,7 @@ impl Hub {
         if !archived {
             // The tag is a logged record: a cold chat's log comes back first, whole, so the
             // record lands in it, and goes cold again below.
-            if session.meta().cold.is_some()
+            if session.read_meta(|m| m.cold.clone()).is_some()
                 && let Err(e) = self.rehydrate_chat(session)
             {
                 tracing::warn!(session = %session.id, "lifecycle: rehydrate: {e:#}");
@@ -256,7 +256,7 @@ impl Hub {
         }
         let preview = match self.cold_archive_chat(session, None, hosted) {
             Ok(preview) => Some(preview),
-            Err("archived") => session.meta().cold,
+            Err("archived") => session.read_meta(|m| m.cold.clone()),
             Err(why) => {
                 tracing::info!(session = %session.id, "lifecycle: archived, not cold: {why}");
                 None
@@ -281,7 +281,7 @@ impl Hub {
         }
         Ok(Taken {
             id: session.id.clone(),
-            name: session.meta().name,
+            name: session.read_meta(|m| m.name.clone()),
             reason: reason.to_owned(),
             bytes_before,
             bytes_after,

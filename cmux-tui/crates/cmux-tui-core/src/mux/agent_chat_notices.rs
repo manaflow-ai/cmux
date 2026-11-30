@@ -293,7 +293,7 @@ impl Mux {
     /// project import (`project_chats.rs`), which the watch wakes whenever it
     /// reaches acpmux.
     pub fn watch_agent_chats(self: &Arc<Self>, socket: Option<PathBuf>) {
-        self.set_acpmux_socket(socket.clone());
+        (crate::server_hooks::server_hooks().set_acpmux_socket)(self, socket.clone());
         let Some(socket) = socket else { return };
         self.start_agent_message_pump();
         self.start_project_chats(socket.clone());
@@ -844,7 +844,10 @@ fn read_watch(
     let watch = watch_request(2, cursor.as_ref());
     // The shares the list may close: one created after the list was asked for may be of a chat
     // the list is too old to name.
-    let before = mux.upgrade().map(|mux| crate::server::open_chat_shares(&mux)).unwrap_or_default();
+    let before = mux
+        .upgrade()
+        .map(|mux| (crate::server_hooks::server_hooks().open_chat_shares)(&mux))
+        .unwrap_or_default();
     writer.write_all(format!("{initialize}\n{watch}\n").as_bytes())?;
     // The chat index (`chat_index.rs`) follows the same list, follows and pushes.
     if let Some(mux) = mux.upgrade() {
@@ -966,7 +969,9 @@ fn read_watch(
                     && let Some(session) = summary.get("sessionId").and_then(Value::as_str)
                     && !pushed.contains(session)
                 {
-                    crate::server::close_listed_chat_shares(&mux, session, &before);
+                    (crate::server_hooks::server_hooks().close_listed_chat_shares)(
+                        &mux, session, &before,
+                    );
                 }
                 let Some(mut next) = Chat::of(summary) else { continue };
                 if pushed.contains(&next.session) {
@@ -995,7 +1000,7 @@ fn read_watch(
                     }
                     unlisted.remove(session);
                     chats.remove(session);
-                    crate::server::close_chat_shares(&mux, session);
+                    (crate::server_hooks::server_hooks().close_chat_shares)(&mux, session);
                     mux.remove_cache_ttl_timer(session);
                 }
                 if result["more"] == true
@@ -1026,7 +1031,9 @@ fn read_watch(
                         // (purged while the watch was away, or before this daemon started). A chat
                         // a push reached is still there.
                         listed.extend(pushed.iter().cloned());
-                        crate::server::close_unlisted_chat_shares(&mux, &listed, &before);
+                        (crate::server_hooks::server_hooks().close_unlisted_chat_shares)(
+                            &mux, &listed, &before,
+                        );
                         for session in unlisted.keys() {
                             mux.remove_cache_ttl_timer(session);
                         }
@@ -1157,7 +1164,7 @@ fn changed(mux: &Arc<Mux>, params: &Value, chats: &mut HashMap<String, Chat>) {
     }
     let Some(session) = params["sessionId"].as_str() else { return };
     if closes_chat(params) {
-        crate::server::close_chat_shares(mux, session);
+        (crate::server_hooks::server_hooks().close_chat_shares)(mux, session);
     }
     if params["kind"] == "purged" {
         chats.remove(session);
@@ -1181,6 +1188,7 @@ fn closes_chat(params: &Value) -> bool {
 fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut HashMap<String, Chat>) {
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
     next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
+    next.held_turn = before.and_then(|chat| chat.held_turn.clone());
     next.keep_asks(before);
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
@@ -1232,6 +1240,10 @@ struct Chat {
     works_below: bool,
     /// The ended turn already notified (or passed over), so it notifies once.
     notified_turn: Option<String>,
+    /// A completed turn whose "finished" waits: acpmux pushed its `lastTurn` while `status` still
+    /// read `running` (it records the turn, then flips the status). A later change that finds the
+    /// chat not running posts it; a newer turn passes it over.
+    held_turn: Option<String>,
     last_message: String,
     last_seq: u64,
     /// The asks of its current wait, by group (asks grouped on one card) or permission id.
@@ -1309,6 +1321,7 @@ impl Chat {
             last_error,
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
+            held_turn: None,
             notified_lost: false,
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
@@ -1394,15 +1407,24 @@ impl Chat {
         let mut failed_turn_notice_posted = false;
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
-            && (self.unread || below_ended || ended_now(turn))
+            && (self.unread
+                || below_ended
+                || ended_now(turn)
+                || self.held_turn.as_ref() == Some(turn))
             && self.notified_turn.as_ref() != Some(turn)
         {
-            self.notified_turn = Some(turn.clone());
+            // The turn is recorded before the chat's status flips, so a change in between reads
+            // `completed` and `running` for a turn nothing follows. It waits (`held_turn`) for
+            // the chat to stop running; a newer turn ending first passes it over (cmux#66105).
+            let held = status == "completed" && self.running;
+            if held {
+                self.held_turn = Some(turn.clone());
+            } else {
+                self.held_turn = None;
+                self.notified_turn = Some(turn.clone());
+            }
             match status.as_str() {
-                // The next turn already runs (a queued message, an auto-continue): nothing is
-                // finished yet, so it posts nothing and the turn counts as passed over
-                // (cmux#66105).
-                "completed" if self.running => {}
+                "completed" if held => {}
                 "completed" => notices.push(Notice {
                     event: Some(AgentEvent::TaskComplete),
                     key: format!("done-{turn}"),

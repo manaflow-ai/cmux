@@ -143,6 +143,10 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   const cwd = path.join(scratch, "work", "uploader");
   const binDir = path.join(scratch, "bin");
   for (const dir of [home, userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
+  // acpmux refuses a state directory another account may write (config.rs validate_private_state_dir), and a
+  // mkdir under a umask of 002 (the cmux-linux runners) leaves it 775: the base web-browser leg failed so on
+  // 2026-11-29 (run 46219264227). Make it owner-only whatever the umask, as acpmux itself would.
+  chmodSync(home, 0o700);
   writeFileSync(path.join(cwd, "README.md"), "# uploader\n");
   const python = Bun.which("python3");
   if (!python) throw new Error("python3 is needed for acpmux's stand-in agents");
