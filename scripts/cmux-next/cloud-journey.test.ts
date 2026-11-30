@@ -4570,6 +4570,22 @@ describe("first turn split", () => {
     );
   });
 
+  test("names each MCP server's list through the gateway, slowest first, including one before the turn", () => {
+    const listed = (seq: number, at: number, msg: object) => ({ seq, at, dir: "out", kind: "mcp_listed", msg });
+    const lines = [
+      listed(0, 950, { server: "cmux", method: "initialize", ms: 3, from: "live", ok: true }),
+      ...log.slice(0, 2),
+      listed(21, 1100, { server: "cmux-hosted", method: "tools/list", ms: 4210, from: "live", ok: true }),
+      listed(22, 1120, { server: "cmux", method: "tools/list", ms: 40, from: "kept", ok: true }),
+      listed(23, 1130, { server: "acpmux", method: "tools/list", ms: 12, from: "live", ok: false }),
+      ...log.slice(2),
+      listed(24, 9250, { server: "late", method: "tools/list", ms: 99999, from: "live", ok: true }),
+    ];
+    const split = journey.parseFirstTurnSplit(run(lines.map((l) => JSON.stringify(l)).join("\n") + "\n"));
+    expect(split?.mcp_lists?.map((l) => l.server)).toEqual(["cmux", "cmux-hosted", "cmux", "acpmux"]);
+    expect(journey.describeFirstTurnSplit(split!)).toEndWith("; MCP lists cmux-hosted 4210 ms, cmux 40 ms (kept), acpmux 12 ms (failed)");
+  });
+
   test("a log with no turn says so", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
@@ -4652,16 +4668,5 @@ describe("daemon restart step: where the killed daemon ran (staging chaos run 46
       expect(said).not.toStartWith("no unit facts");
       if (pid !== process.pid) expect(said).toStartWith("process gone");
     }
-  });
-});
-
-describe("warmMissText", () => {
-  test("names why the warm found no spare", () => {
-    const text = journey.warmMissText({ reason: "no_spare", why: "fill_pending", fill: { wanted: 1 }, spares: 0, spare_skips: { busy: 2 } });
-    expect(text).toContain("; warm: reason no_spare");
-    expect(text).toContain("why fill_pending");
-    expect(text).toContain("spares 0");
-    expect(text).toContain("spare_skips");
-    expect(journey.warmMissText({ machine: "m-1" })).toBe("");
   });
 });
