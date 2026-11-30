@@ -1,9 +1,23 @@
+public import CmuxNextActions
 public import Foundation
 
 /// A guest's `cmux://share-fork` link, landed by this app's acpmux (`_acpmux/share_fork_land {link}`,
 /// `hub/share_fork_land.rs`): it reads the bundle with the link's claim and makes the new chat in the
 /// person's Cloud. Only on a person line (``AcpmuxPersonLine``): a fork lands as the person.
 @MainActor public enum AcpmuxShareForkLanding {
+    /// `link.open`'s work for a fork link: land it, then `open` the new chat; a refusal is `refused(acpmux's reason)`.
+    public static func work(_ link: String, environment: AcpmuxEnvironment?, open: @escaping @MainActor (String) throws -> Void,
+                            refused: @escaping @MainActor (String) -> String) -> ActionWork {
+        Task {
+            guard let environment else { return ActionWorkFailure(refusal: .unavailable, reason: refused("acpmux")) }
+            switch await land(link, environment: environment) {
+            case .success(let id):
+                do { try open(id); return nil } catch { return ActionWorkFailure(refusal: .unavailable, reason: (error as? ActionFailure)?.message ?? "\(error)") }
+            case .failure(let why): return ActionWorkFailure(refusal: .unavailable, reason: refused(why.reason))
+            }
+        }
+    }
+
     /// The new chat's id, or acpmux's reason it did not land.
     public static func land(_ link: String, environment: AcpmuxEnvironment) async -> Result<String, ForkNotLanded> {
         guard let line = await AcpmuxPersonLine.open(environment) else { return .failure(ForkNotLanded(reason: "acpmux")) }
