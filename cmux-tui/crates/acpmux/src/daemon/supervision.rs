@@ -81,15 +81,6 @@ pub(crate) fn handing_over() -> bool {
     )
 }
 
-/// Why this daemon stops, as a log line names it (`update_turns.rs` notes it with a restart).
-pub(crate) fn cause_label() -> Option<String> {
-    STOPPING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .map(|c| format!("{c:?}"))
-}
-
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {

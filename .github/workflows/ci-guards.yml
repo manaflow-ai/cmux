@@ -541,10 +541,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py
 
-      - name: Validate the cmux-tui target selection and the channel's targets_matrix
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cmux_tui_select_targets.py
-
       - name: Validate the journey key migration wiring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_key.py
@@ -2011,7 +2007,6 @@ jobs:
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
-          python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py

@@ -316,7 +316,6 @@ impl Hub {
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.
             waited: false,
             gather: false,
-            supersede: None,
             watch_due: false,
             at: now,
             within: None,

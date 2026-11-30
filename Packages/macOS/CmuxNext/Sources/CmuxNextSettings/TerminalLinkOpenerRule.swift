@@ -27,22 +27,53 @@ public nonisolated struct TerminalLinkOpenerRule: Sendable, Hashable {
     public var urlPattern: String?
     public var target: TerminalLinkOpenerTarget
 
-    /// Reads one rule; nil when it has no ` -> ` or names no target (Rust `link_rules.opener_rule`).
+    /// Reads one rule; nil when it has no ` -> ` or names no target.
     public init?(_ text: String) {
-        self.init(json: SettingsRust.answer("link_rules.opener_rule", ["text": .string(text)])["rule"])
-    }
-
-    /// Reads Rust's `{text, callers, urlPattern, target}`; nil for any other value.
-    init?(json rule: JSONValue?) {
-        guard let text = rule?["text"]?.stringValue, let target = TerminalLinkOpenerTarget(json: rule?["target"]) else { return nil }
-        self.text = text
-        self.callers = rule?["callers"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        self.urlPattern = rule?["urlPattern"]?.stringValue
+        guard let arrow = text.range(of: "->") else { return nil }
+        let lhs = text[..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)
+        guard let target = TerminalLinkOpenerTarget(String(text[arrow.upperBound...])) else { return nil }
+        var callers: [String] = []
+        var pattern: [Substring] = []
+        for token in lhs.split(separator: " ", omittingEmptySubsequences: true) {
+            if token.lowercased().hasPrefix("caller:") {
+                callers += token.dropFirst("caller:".count).split(separator: ",").map { String($0).lowercased() }
+            } else {
+                pattern.append(token)
+            }
+        }
+        let joined = pattern.joined(separator: " ")
+        self.text = text.trimmingCharacters(in: .whitespaces)
+        self.callers = callers
+        self.urlPattern = joined.isEmpty || joined == "*" ? nil : joined
         self.target = target
     }
 
-    /// True when `url`, opened by a process chain named `callers`, matches (Rust `link_rules.decide`).
+    /// True when `url`, opened by a process chain named `callers`, matches.
     public func matches(_ url: URL, callers names: [String]) -> Bool {
-        TerminalLinkOpener(defaultTarget: .system, rules: [self]).decide(url, callers: names).rule == 0
+        if !callers.isEmpty {
+            let lowered = names.map { $0.lowercased() }
+            guard callers.contains(where: { glob in lowered.contains { globMatches(glob, $0) } }) else { return false }
+        }
+        guard let urlPattern else { return true }
+        return LinkRouting.externalRulesMatch([urlPattern], url)
     }
+}
+
+/// `*` and `?` wildcards over the whole name.
+private func globMatches(_ pattern: String, _ name: String) -> Bool {
+    let p = Array(pattern), n = Array(name)
+    var pi = 0, ni = 0, star = -1, mark = 0
+    while ni < n.count {
+        if pi < p.count, p[pi] == "?" || p[pi] == n[ni] {
+            pi += 1; ni += 1
+        } else if pi < p.count, p[pi] == "*" {
+            star = pi; mark = ni; pi += 1
+        } else if star >= 0 {
+            pi = star + 1; mark += 1; ni = mark
+        } else {
+            return false
+        }
+    }
+    while pi < p.count, p[pi] == "*" { pi += 1 }
+    return pi == p.count
 }

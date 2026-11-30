@@ -123,29 +123,11 @@ enum Op {
 /// The host `use-github-login` writes.
 const GITHUB_HOST: &str = "github.com";
 /// How long `gh` may take to answer its token or its login.
-pub(super) const GH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Why a gh run gave no output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GhFailed {
-    /// gh could not be started: none on this Mac.
-    Missing,
-    /// gh did not exit within [`GH_WAIT`], or its output could not be read.
-    NoAnswer,
-}
+const GH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// One gh run for github.com with only gh's own login: every token variable
-/// removed, no prompt. Whether it exited 0, and its stdout (at most 64 KiB).
-pub(super) fn gh_output(args: &[&str]) -> Result<(bool, Zeroizing<String>), GhFailed> {
-    gh_output_as(args, None)
-}
-
-/// [`gh_output`], with `token` as gh's only credential when given (so a check
-/// reads the very token it was handed, not gh's active account's).
-pub(super) fn gh_output_as(
-    args: &[&str],
-    token: Option<&str>,
-) -> Result<(bool, Zeroizing<String>), GhFailed> {
+/// removed, no prompt. Its stdout's first line, when it exits 0 in time.
+fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
     let gh = std::env::var_os("CMUX_GH").filter(|v| !v.is_empty()).unwrap_or_else(|| "gh".into());
     let mut child = cmux_process::Command::new(gh)
         .args(args)
@@ -156,29 +138,18 @@ pub(super) fn gh_output_as(
         .env_remove("GH_HOST")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .envs(token.map(|token| ("GH_TOKEN", token)))
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::piped())
         .stderr(cmux_process::Stdio::null())
         .spawn()
-        .map_err(|_| GhFailed::Missing)?;
+        .ok()?;
     // The Child is owned here: a drop past the wait ends gh with it.
-    let success = match child.wait_timeout(GH_WAIT) {
-        Ok(Some(status)) => status.success(),
-        _ => return Err(GhFailed::NoAnswer),
-    };
-    let mut out = Zeroizing::new(String::new());
-    let stdout = child.stdout.take().ok_or(GhFailed::NoAnswer)?;
-    stdout.take(64 * 1024).read_to_string(&mut out).map_err(|_| GhFailed::NoAnswer)?;
-    Ok((success, out))
-}
-
-/// [`gh_output`]'s first line, when gh exits 0 in time.
-fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
-    let (success, out) = gh_output(args).ok()?;
-    if !success {
-        return None;
+    match child.wait_timeout(GH_WAIT) {
+        Ok(Some(status)) if status.success() => {}
+        _ => return None,
     }
+    let mut out = Zeroizing::new(String::new());
+    child.stdout.take()?.take(64 * 1024).read_to_string(&mut out).ok()?;
     let line = out.lines().next().unwrap_or_default().trim();
     (!line.is_empty()).then(|| Zeroizing::new(line.to_owned()))
 }
@@ -200,7 +171,7 @@ fn own_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
     clippy::indexing_slicing,
     reason = "positions come from the value's own length or search, so they are in range"
 )]
-pub(super) fn is_github_login(login: &str) -> bool {
+fn is_github_login(login: &str) -> bool {
     let bytes = login.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 39

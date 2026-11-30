@@ -3669,7 +3669,6 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
-        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,

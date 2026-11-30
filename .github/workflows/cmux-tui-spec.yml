@@ -140,7 +140,6 @@ on:
       - "docs/mdm/managed-preferences.md"
       - "webviews/bun.lock"
       - "webviews/package.json"
-      - ".github/actions/mirror-checkout/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:

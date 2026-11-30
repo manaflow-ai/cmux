@@ -31,7 +31,7 @@ const MAX_FRAME: usize = 512 * 1024;
 /// A record bigger than this is sent cut.
 const MAX_RECORD: usize = 256 * 1024;
 /// Records one attach or history page asks for.
-pub(super) const PAGE: u64 = 200;
+const PAGE: u64 = 200;
 /// A guest's prompts held at once, and the decided ones a snapshot names.
 const MAX_HELD: usize = 16;
 const MAX_DECIDED: usize = 16;
@@ -238,8 +238,6 @@ pub(super) enum Out {
     /// Try again to start the relay of this connected guest (no connection permit was free, or
     /// its last relay ended while the guest stayed connected).
     Retry(String),
-    /// A frame for the room from other work of the host socket (a fork's refusal).
-    Room(Value),
 }
 
 /// One running relay, as the host socket keeps it. Dropping it ends the relay.
@@ -650,7 +648,7 @@ impl Link {
 }
 
 /// The page's records, oldest first.
-pub(super) fn ordered(data: &Value) -> Vec<Value> {
+fn ordered(data: &Value) -> Vec<Value> {
     let mut records = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
     records.sort_by_key(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
     records
@@ -671,7 +669,7 @@ fn decision(record: &Value) -> Option<(String, &'static str)> {
 }
 
 /// A record over [`MAX_RECORD`] as its seq, dir and kind, `truncated` with its size.
-pub(super) fn cut(record: Value) -> Value {
+fn cut(record: Value) -> Value {
     let full = record.to_string().len();
     if full <= MAX_RECORD {
         return record;

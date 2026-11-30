@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as journey from "./cloud-journey";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeTranscriptModelsProgram, transcriptModels } from "./cloud-journey";
@@ -4645,55 +4645,6 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
     expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
     expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
-  });
-});
-
-describe("stubSettingsKeepProgram: the start reads the stub's base URL (incident hosted#1677)", () => {
-  // Staging journeys from 2026-11-29 19:44Z: settings.json lost ANTHROPIC_BASE_URL between the stub step and the
-  // start, so every reply was a 401 from the machine's own route. The check before the start points it back.
-  const setUp = () => {
-    const home = mkdtempSync(join(tmpdir(), "claude-stub-keep-"));
-    mkdirSync(join(home, ".claude"), { recursive: true });
-    const stub = spawnSync("python3", ["-I", "-", "4321", join(home, ".config/cmux/agent-auth")], { input: journey.claudeStubSettingsProgram(false).replaceAll("/home/cmux", home), encoding: "utf8" });
-    expect(stub.stdout.trim()).toBe("stub-ready");
-    return home;
-  };
-  const keep = (home: string) => {
-    const r = spawnSync("sh", ["-c", journey.stubSettingsKeepProgram("4321", false).replaceAll("/home/cmux", home)], { encoding: "utf8" });
-    const env = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8")).env;
-    return { said: journey.stubSettingsKeepDetail(r.stdout, "4321"), env };
-  };
-  test("an untouched settings.json passes as kept", () => {
-    const home = setUp();
-    const { said, env } = keep(home);
-    expect(said).toEqual({ ok: true, detail: "settings.json still names the stub at 127.0.0.1:4321" });
-    expect(env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4321");
-    rmSync(home, { recursive: true, force: true });
-  });
-  test("a writer that replaced the file without the key: pointed back, and the detail says it was replaced", () => {
-    const home = setUp();
-    const file = join(home, ".claude/settings.json");
-    writeFileSync(`${file}.new`, JSON.stringify({ env: { CLAUDE_CODE_OAUTH_TOKEN: "x" }, hooks: {} }));
-    renameSync(`${file}.new`, file);
-    const { said, env } = keep(home);
-    expect(said.ok).toBe(true);
-    expect(said.detail).toContain("had lost the stub's base URL");
-    expect(said.detail).toContain("replaced");
-    expect(said.detail).not.toContain("x\"");
-    expect(env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "x", ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
-    rmSync(home, { recursive: true, force: true });
-  });
-  test("a deleted settings.json is written again", () => {
-    const home = setUp();
-    rmSync(join(home, ".claude/settings.json"));
-    const { said, env } = keep(home);
-    expect(said.ok).toBe(true);
-    expect(said.detail).toContain("is gone");
-    expect(env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4321");
-    rmSync(home, { recursive: true, force: true });
-  });
-  test("output with no marker fails the step", () => {
-    expect(journey.stubSettingsKeepDetail("sh: python3: not found", "4321").ok).toBe(false);
   });
 });
 
