@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46521704555",
+  "recorded_at": "2026-11-30T22:12:50Z",
+  "reason": "cmux-tui 37e16788ba64 changes the image's cmux-tui (pinned 0d747f3fcc05)",
+  "dry_run": false,
+  "cmux_tui": "37e16788ba6408c3ae2c91ff4888259b536ec26a",
+  "fixes": [
+    {
+      "sha": "37e16788ba6408c3ae2c91ff4888259b536ec26a",
+      "mergedAt": "2026-11-30T20:57:55Z",
+      "subject": "acpmux: a move rides out its target briefly unlisted on the hub (#70138)"
+    },
+    {
+      "sha": "1f6b120fe123683c169323445879616240f4ec36",
+      "mergedAt": "2026-11-30T12:57:16-08:00",
+      "subject": "acpmux: a reader over the network is never cut by the stall rule (#70292)"
+    },
+    {
+      "sha": "9312669719f5c5834da3f37352410788203229dc",
+      "mergedAt": "2026-11-30T20:56:40Z",
+      "subject": "rust-live: skip cmux-build-identity's tree walk on live daemon builds (#70270)"
+    },
+    {
+      "sha": "f7ed6e25d0e643ab2d920031094b0cdedd4e8f96",
+      "mergedAt": "2026-11-30T20:56:18Z",
+      "subject": "cmux-home-rules: group.gate covers every HomeGroupActions change check (#70248)"
+    },
+    {
+      "sha": "06b919f86ad0a35a4ce8b0251b88dfa25b10d108",
+      "mergedAt": "2026-11-30T20:55:57Z",
+      "subject": "cloud start: stuck-machine look names the DNS failure kind, the right server scope and dns-scope state (#69777)"
+    },
+    {
+      "sha": "008f4df5f51c5be34fc6a7c07e9f20a9a910acef",
+      "mergedAt": "2026-11-30T20:45:22Z",
+      "subject": "carrier: keep the ssh key's pre-warm asking until it holds; drill waits for it (#69790)"
+    },
+    {
+      "sha": "358e75c1efcd3c110a7b86157ea89a4d7e55810c",
+      "mergedAt": "2026-11-30T20:44:56Z",
+      "subject": "cmux-tui (core): move inline tests into sibling _tests.rs files (no code change) (#70037)"
+    },
+    {
+      "sha": "08ef5a2b98ceb94391f7b0a117f1758dfe1e7ef8",
+      "mergedAt": "2026-11-30T20:40:44Z",
+      "subject": "acpmux: never list a hub row to a connection that cannot open it (#70189)"
+    },
+    {
+      "sha": "e051b0f539ef29f508ff55d9e80d2c3a2d66708f",
+      "mergedAt": "2026-11-30T20:40:03Z",
+      "subject": "relay bench at 1,100 daemons and 2,000 circuits, on PRs by path (RFD 0225 gap 8) (#69233)"
+    },
+    {
+      "sha": "70f5c5d713f32613a3ee02f27cbdb58ab5f3a4b4",
+      "mergedAt": "2026-11-30T20:38:14Z",
+      "subject": "carrier: sync-github-login op runs the RFD 0241 lifecycle per machine (flagged off) (#69836)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T22:12:50Z",
+    "snapshot_id": "sh-2b225203af4b405b8baf80679ce4108c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46521704555): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5a4b9a397bc807f78469ead7b5004f31703763b0",
+    "image": "cloud-native-auto-37e16788-46521704555-1",
+    "revision": "ci-46521704555-1",
+    "at": "2026-11-30T22:12:50Z"
+  },
+  "rolled_back": false
+}
