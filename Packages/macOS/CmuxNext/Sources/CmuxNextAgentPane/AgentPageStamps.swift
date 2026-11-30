@@ -1,4 +1,5 @@
 public import CmuxNextControl
+public import CmuxNextSettings
 import Foundation
 
 /// When one chat tab's page got each step of opening, first stamp of each name only: the app asked for
