@@ -38,7 +38,21 @@ import UIKit
         list.boundsMayHaveChanged()
         list.collectionView.layoutIfNeeded()
         _ = await settle(list)
+        atNewest(list)
+        _ = await settle(list)
         return list
+    }
+
+    /// The list at its newest row, as the controller keeps a following reader. Left at offset 0 the
+    /// reader sits at the oldest turn kept: the read-ahead brings spilled turns back from disk and the
+    /// resting spill sends them out again, so a measured width change also lays those turns out
+    /// (CI, 11-30: 2067 rows laid for 945; `session-start` and the oldest kept turn left at estimates).
+    static func atNewest(_ list: ChatTranscriptList) {
+        let view = list.collectionView
+        view.layoutIfNeeded()
+        view.contentOffset.y = max(view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height,
+                                   -view.adjustedContentInset.top)
+        view.layoutIfNeeded()
     }
 
     /// Runs the main queue until no native layout is on its way; the seconds that took.
@@ -57,7 +71,10 @@ import UIKit
         list.collectionView.frame.size.width = width
         list.boundsMayHaveChanged()
         list.collectionView.layoutIfNeeded()
-        return CACurrentMediaTime() - start
+        let spent = CACurrentMediaTime() - start
+        // The controller keeps a following reader at the newest row as heights change.
+        atNewest(list)
+        return spent
     }
 
     static func ms(_ seconds: Double) -> String { String(format: "%.2f", seconds * 1000) }
