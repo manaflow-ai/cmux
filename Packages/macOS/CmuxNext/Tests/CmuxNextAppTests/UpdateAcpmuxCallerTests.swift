@@ -48,7 +48,7 @@ import Testing
         #expect(object["tool"] as? String == "app updater")
         #expect(object["from"] as? String == "101")
         #expect(object["to"] as? String == "102")
-        #expect(object["host"] as? String == UpdateAcpmuxCaller.shortHostName(ProcessInfo.processInfo.hostName))
+        #expect(object["host"] as? String == UpdateAcpmuxCaller.shortHostName(UpdateAcpmuxCaller.kernelHostName()))
         let mode = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent("update.caller").path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
     }

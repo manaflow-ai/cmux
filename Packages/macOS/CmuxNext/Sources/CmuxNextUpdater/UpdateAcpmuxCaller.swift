@@ -21,6 +21,13 @@ nonisolated enum UpdateAcpmuxCaller {
         return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
+    /// The kernel's host name (`gethostname`, no DNS lookup, unlike `ProcessInfo.hostName`).
+    static func kernelHostName() -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return "unknown" }
+        return String(cString: buffer)
+    }
+
     /// The machine's short lowercase name, as acpmux's `short(hostname())`.
     static func shortHostName(_ name: String) -> String {
         (name.split(separator: ".").first.map(String.init) ?? name).lowercased()
@@ -74,7 +81,7 @@ extension UpdaterService {
     /// names its caller from, before the install. Every install reaches ``updaterWillInstallUpdate(build:)``
     /// (a click, an idle one, one that installs at quit).
     func recordAcpmuxCaller(toBuild: String) {
-        guard let data = UpdateAcpmuxCaller.record(host: UpdateAcpmuxCaller.shortHostName(ProcessInfo.processInfo.hostName),
+        guard let data = UpdateAcpmuxCaller.record(host: UpdateAcpmuxCaller.shortHostName(UpdateAcpmuxCaller.kernelHostName()),
                                                    fromBuild: identity.build, toBuild: toBuild) else { return }
         // concurrency-allow: one ~150 byte write per acpmux home (a few), once per install, before the app quits.
         let written = UpdateAcpmuxCaller.write(data, to: acpmuxCallerHomes())
