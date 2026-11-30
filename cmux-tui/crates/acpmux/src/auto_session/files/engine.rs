@@ -135,13 +135,25 @@ impl<R: Remote> Engine<R> {
         if !from_machine.is_empty() {
             machine_bytes = self.remote.read(&from_machine).await?;
         }
-        // The bytes of a key: from the laptop's file, else the machine's; checked against the key.
-        let bytes_of = |key: &str| -> Option<Vec<u8>> {
-            let try_local = here.get(key).and_then(|p| std::fs::read(root.join(p)).ok());
-            let got =
-                try_local.or_else(|| there.get(key).and_then(|p| machine_bytes.get(*p).cloned()));
-            got.filter(|b| name_of(b) == sha_of(key))
-        };
+        // Every version this round writes is read before anything is written: a conflict writes
+        // the laptop's version aside after the machine's took its path, so reading it later would
+        // find the machine's bytes and lose the laptop's. Checked against its key.
+        let mut held: HashMap<String, Vec<u8>> = HashMap::new();
+        for op in plan.local_ops.iter().chain(&plan.remote_ops) {
+            let Op::Write { hash, .. } = op else { continue };
+            if held.contains_key(hash) {
+                continue;
+            }
+            let try_local = here.get(hash.as_str()).and_then(|p| std::fs::read(root.join(p)).ok());
+            let got = try_local
+                .filter(|b| name_of(b) == sha_of(hash))
+                .or_else(|| there.get(hash.as_str()).and_then(|p| machine_bytes.get(*p).cloned()))
+                .filter(|b| name_of(b) == sha_of(hash));
+            if let Some(bytes) = got {
+                held.insert(hash.clone(), bytes);
+            }
+        }
+        let bytes_of = |key: &str| -> Option<Vec<u8>> { held.get(key).cloned() };
 
         for op in &plan.local_ops {
             match op {
