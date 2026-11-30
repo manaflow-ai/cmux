@@ -445,6 +445,23 @@ pub(super) async fn run_bounded_noting(
     wait: Duration,
     late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
+    run_bounded_telling(command, program, argv, stdin, wait, late.map(|path| (path, None))).await
+}
+
+/// What a late command's end is handed to, besides its file: the caller's own word to whoever
+/// waits on it (`acpmux_mcp_start.rs` messages the starter). Runs once, on the command's own
+/// blocking task, with the outcome [`late_outcome`] wrote.
+pub(super) type OnLateEnd = Box<dyn FnOnce(&Value) + Send>;
+
+/// [`run_bounded_noting`], and past `wait` the late end also goes to `late`'s [`OnLateEnd`].
+pub(super) async fn run_bounded_telling(
+    mut command: cmux_process::Command,
+    program: &str,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+    late: Option<(std::path::PathBuf, Option<OnLateEnd>)>,
+) -> Result<String, CliError> {
     use cmux_process::Stdio;
     command
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -467,16 +484,19 @@ pub(super) async fn run_bounded_noting(
             child.wait_with_output()
         })();
         let mut phase = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Phase::Late(path) = &*phase {
-            write_outcome(path, &late_outcome(&out));
+        if let Phase::Late(path, told) = std::mem::replace(&mut *phase, Phase::Ended) {
+            let outcome = late_outcome(&out);
+            write_outcome(&path, &outcome);
+            if let Some(told) = told {
+                told(&outcome);
+            }
         }
-        *phase = Phase::Ended;
         out
     });
     let mut run = run;
     match tokio::time::timeout(wait, &mut run).await {
         Err(_) => {
-            if let Some(path) = late {
+            if let Some((path, told)) = late {
                 let mut phase = phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 // Ended between the timeout and this lock: its answer is the caller's, below.
                 if matches!(*phase, Phase::Waiting) {
@@ -484,7 +504,7 @@ pub(super) async fn run_bounded_noting(
                         &path,
                         &json!({"state": "pending", "at": crate::store::now_ms()}),
                     );
-                    *phase = Phase::Late(path);
+                    *phase = Phase::Late(path, told);
                     return Err(CliError::Late);
                 }
             } else {
@@ -502,7 +522,7 @@ pub(super) async fn run_bounded_noting(
 
 enum Phase {
     Waiting,
-    Late(std::path::PathBuf),
+    Late(std::path::PathBuf, Option<OnLateEnd>),
     Ended,
 }
 
