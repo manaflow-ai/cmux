@@ -312,6 +312,10 @@ final class RemoteTmuxSessionChannel: RemoteTmuxSessionSource {
     func reseedPaneWithFullHistory(paneId: Int) async -> RemoteTmuxFullHistorySeedOutcome {
         await underlying.reseedPaneWithFullHistory(paneId: paneId)
     }
+    func holdPaneSeedDelivery(_ deliveryID: UUID) { underlying.holdPaneSeedDelivery(deliveryID) }
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool) {
+        underlying.settlePaneSeedDelivery(deliveryID, painted: painted)
+    }
     func unsubscribePanePath(paneId: Int) { underlying.unsubscribePanePath(paneId: paneId) }
     func unsubscribePaneReflow(paneId: Int) { underlying.unsubscribePaneReflow(paneId: paneId) }
     func unsubscribePaneHeader(paneId: Int) { underlying.unsubscribePaneHeader(paneId: paneId) }

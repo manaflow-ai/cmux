@@ -35,6 +35,11 @@ extension RemoteTmuxControlConnection {
     /// times what the seed keeps through the stdout bridge.
     ///
     /// Nothing is sent for a pane on the alternate screen, which has no history.
+    ///
+    /// It returns `.loaded` only once the seed's rows reach the surface. A mirror whose
+    /// surface has not reached the pane's grid queues the seed and holds its delivery
+    /// (``RemoteTmuxPaneSeed/deliveryID``); the load then ends when that seed paints, or
+    /// fails when the mirror drops it.
     func reseedPaneWithFullHistory(paneId: Int) async -> RemoteTmuxFullHistorySeedOutcome {
         guard connectionState == .connected else { return .failed }
         let reply = await queryOutcomeWithTimeout(
@@ -102,6 +107,7 @@ extension RemoteTmuxControlConnection {
         // it with every other tracked block (``failPendingTrackedSends()``).
         trackedSendCompletions[seedID] = { [weak self] installed in
             let painted = self?.fullHistorySeeds.painted.removeValue(forKey: seedID)
+            self?.fullHistorySeeds.delivering[seedID] = nil
             completion(installed ? painted : nil)
         }
         var commands = [
@@ -198,6 +204,21 @@ extension RemoteTmuxControlConnection {
         releasePendingPaneSeedBytes(pendingPaneSeeds[paneId]![0].snapshot.count)
         pendingPaneSeeds[paneId]![0].snapshot = Data()
         pendingPaneSeeds[paneId]![0].isOnAlternateScreen = true
+    }
+
+    /// Keeps a full-history seed's load waiting after the seed is handed over, because the
+    /// consumer queued it until the pane's surface reaches tmux's grid. Only valid while the
+    /// seed is being handed over; the consumer then settles it with
+    /// ``settlePaneSeedDelivery(_:painted:)``.
+    func holdPaneSeedDelivery(_ deliveryID: UUID) {
+        fullHistorySeeds.delivering[deliveryID]?.isHeld = true
+    }
+
+    /// Ends a full-history seed's delivery: the load succeeds when the rows reached the
+    /// surface, and fails when the consumer dropped them. Later calls do nothing.
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool) {
+        guard let delivery = fullHistorySeeds.delivering.removeValue(forKey: deliveryID) else { return }
+        resolveFullHistorySeed(deliveryID, painted: painted ? delivery.painted : nil)
     }
 
     /// Fires a waiting full-history load's completion once: with what was painted,

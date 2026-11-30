@@ -138,6 +138,9 @@ final class RemoteTmuxSessionMirror: RemoteTmuxControlPaneMutationOwner {
     /// Delivery kind determines whether a later visible repaint may replace the
     /// pending bytes or must follow a full-history snapshot.
     var pendingPaneSeedKinds: [Int: RemoteTmuxPaneSeedKind] = [:]
+    /// The held delivery of a pending full-history load's seed, settled with the
+    /// connection when the seed paints or is dropped.
+    var pendingPaneSeedDeliveryIDs: [Int: UUID] = [:]
     /// Total retained seed plus live-output bytes per pane.
     var pendingPaneSeedByteCounts: [Int: Int] = [:]
     /// Aggregate retained consumer bytes across every pane in this mirror.

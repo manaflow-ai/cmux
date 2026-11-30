@@ -7,6 +7,19 @@ struct RemoteTmuxFullHistorySeedState {
     /// A painted seed's row counts, handed from the seed's end to its tracked
     /// completion (see ``RemoteTmuxControlConnection/resolveFullHistorySeed(_:painted:)``).
     var painted: [UUID: RemoteTmuxPaintedFullHistory] = [:]
+    /// Seeds handed to the consumer and not yet settled, by seed id. Each settles as painted
+    /// when it reaches the surface, or fails when the consumer drops it (see
+    /// ``RemoteTmuxControlConnection/settlePaneSeedDelivery(_:painted:)``).
+    var delivering: [UUID: Delivery] = [:]
+
+    /// A full-history seed the consumer has been handed.
+    struct Delivery {
+        let paneId: Int
+        let painted: RemoteTmuxPaintedFullHistory
+        /// Set when the consumer queued the seed until its surface reaches the pane's grid,
+        /// so the seed settles only when the consumer reports it.
+        var isHeld = false
+    }
 }
 
 /// What a painted full-history seed held.
