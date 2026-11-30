@@ -98,7 +98,7 @@ jobs:
         with:
           name: cmux-projection
           path: out/
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   publish:
     needs: build

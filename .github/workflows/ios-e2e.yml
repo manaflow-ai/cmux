@@ -388,7 +388,7 @@ jobs:
           name: ios-e2e-backend-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-backend/logs
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Runs after the log upload. Blacksmith runners are ephemeral, but the
       # job must not rely on that: stop every process and delete the files
@@ -409,7 +409,7 @@ jobs:
     # MACOS_RUNNER_PR now name self-hosted Macs that already run Tailscale, where
     # require-fresh-tailnet-host.sh fails by design. Same selector as
     # main's (#52293): a Blacksmith RUNNER_POOLS member, else the 6vcpu label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["cmux-mac","cmux-mac"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'cmux-mac' }}
     timeout-minutes: 120
     environment: ios-e2e
     permissions:
@@ -654,7 +654,7 @@ jobs:
           name: ios-e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-evidence
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Stop tagged Mac app
         if: always()
