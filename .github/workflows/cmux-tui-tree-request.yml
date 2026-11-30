@@ -371,6 +371,15 @@ jobs:
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
           how="$(RUN_ID="$run_id" python3 scripts/ci/cmux_tui_tree_request_rerun.py --attempt "${run_attempt:-1}" --conclusion "${run_conclusion:-}")"
+          # Another request for this key may have re-run it first: then it is publishing, not a failure, and not a
+          # second build.
+          rerun_or_report() {
+            gh api -X POST "$1" >/dev/null && return 0
+            [[ "$(gh api "repos/$REPOSITORY/actions/runs/$run_id" --jq .status)" != completed ]] || exit 1
+            echo "cmux-tui artifacts run $run_id for $run_commit is already re-running."
+            report publishing "$run_url"
+            exit 0
+          }
           case "$how" in
             compile-error)
               echo "::error::cmux-tui artifacts run $run_id for $run_commit failed a build leg on a Rust compile error; a re-run builds the same source and fails the same way, so it is not re-run. The next push of a new tree builds it; re-run it by hand (gh run rerun $run_id) if the error was the runner's. Read why it fails: $run_url"
@@ -380,17 +389,10 @@ jobs:
               echo "::error::cmux-tui artifacts run $run_id for $run_commit failed $run_attempt attempts; not re-running it again. Read why it fails: $run_url"
               report failed "$run_url"
               exit 1 ;;
-            failed-jobs|full)
-              endpoint=rerun; [[ "$how" == full ]] || endpoint=rerun-failed-jobs
-              if ! gh api -X POST "repos/$REPOSITORY/actions/runs/$run_id/$endpoint" >/dev/null; then
-                # Another request for this key re-ran it first: it is publishing, not a failure, and not a second build.
-                if [[ "$(gh api "repos/$REPOSITORY/actions/runs/$run_id" --jq .status)" != completed ]]; then
-                  echo "cmux-tui artifacts run $run_id for $run_commit is already re-running."
-                  report publishing "$run_url"
-                  exit 0
-                fi
-                exit 1
-              fi ;;
+            failed-jobs)
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun-failed-jobs" ;;
+            full)
+              rerun_or_report "repos/$REPOSITORY/actions/runs/$run_id/rerun" ;;
             *) echo "::error::unexpected re-run decision '$how'"; exit 1 ;;
           esac
           echo "Re-ran cmux-tui artifacts run $run_id ($how, after attempt $run_attempt: $run_conclusion) for $run_commit."
