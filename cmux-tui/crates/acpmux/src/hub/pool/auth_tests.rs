@@ -401,3 +401,117 @@ fn pool_auth_endpoint_env_and_pins_change_the_key() {
         );
     }
 }
+
+/// The image launcher runs an agent on the team's route unless `/etc/cmux/vm-kind` reads `owner`,
+/// and a cloned machine boots with `team` there until the sync says `owner`: a session warmed
+/// before the flip must not serve a chat after it (run 45952559474's stub chat got the team
+/// route's "No cmux inference gateway is online").
+#[test]
+fn pool_auth_machine_kind_changes_the_key() {
+    for family in ["claude", "codex", "gemini", "grok"] {
+        let files = LoginFiles::new(&format!("kind-{family}"));
+        let root = files.0.join("root");
+        let kind = root.join(KIND_FILE);
+        std::fs::create_dir_all(kind.parent().unwrap()).unwrap();
+        let cache = AuthCache::default();
+        let at = |cache: &AuthCache| cache.fingerprint_in(family, &|_| None, &files.0, &root);
+        let unread = at(&cache);
+        std::fs::write(&kind, "team\n").unwrap();
+        let team = at(&cache);
+        assert_ne!(unread, team, "{family}: a kind appearing must count");
+        std::fs::write(&kind, "owner\n").unwrap();
+        let owner = at(&cache);
+        assert_ne!(
+            team, owner,
+            "{family}: a session warmed on a team machine must not match owner"
+        );
+        std::fs::write(&kind, "owner").unwrap();
+        assert_eq!(owner, at(&cache), "{family}: whitespace is no new kind");
+        assert_eq!(owner.1, team.1, "{family}: a kind names no account");
+    }
+}
+
+/// cloud-journey-prod's Codex stub leg (run 45907662413): a pooled Codex warmed on the image's
+/// `cmux` provider was served after `config.toml` pointed Codex at the stub, and its turn failed on
+/// "Missing environment variable: `OPENAI_API_KEY`.". A provider switch must not match; a model
+/// pick or an unrelated setting keeps the session.
+#[test]
+fn pool_auth_codex_config_provider_change_changes_the_key_not_the_account() {
+    let files = LoginFiles::new("codex-config");
+    let cache = AuthCache::default();
+    let write = |text: &str| {
+        let path = files.0.join(".codex/config.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    files.write(".codex/auth.json", json!({"tokens": {"account_id": "acct-a"}}));
+    write(
+        "model_provider = \"cmux\"\n[model_providers.cmux]\nbase_url = \"https://edge/v1\"\nenv_key = \"OPENAI_API_KEY\"\n",
+    );
+    let team = files.fingerprint(&cache, "codex");
+    write(
+        "model = \"gpt-5\"\nmodel_provider = \"cmux\"\n[model_providers.cmux]\nbase_url = \"https://edge/v1\"\nenv_key = \"OPENAI_API_KEY\"\n[history]\npersistence = \"none\"\n",
+    );
+    assert_eq!(team, files.fingerprint(&cache, "codex"), "a model pick keeps the pooled session");
+    write(
+        "model_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:1/v1\"\nrequires_openai_auth = true\n",
+    );
+    let stub = files.fingerprint(&cache, "codex");
+    assert_ne!(team.0, stub.0, "a Codex warmed on another provider must not match");
+    assert_eq!(team.1, stub.1, "the provider is a route, not the account");
+    write(
+        "model_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:2/v1\"\nrequires_openai_auth = true\n",
+    );
+    assert_ne!(
+        stub,
+        files.fingerprint(&cache, "codex"),
+        "a moved provider endpoint must not match"
+    );
+    write(
+        "profile = \"p\"\nmodel_provider = \"journeystub\"\n[model_providers.journeystub]\nbase_url = \"http://127.0.0.1:2/v1\"\nrequires_openai_auth = true\n[profiles.p]\nmodel_provider = \"openai\"\n",
+    );
+    assert_ne!(stub, files.fingerprint(&cache, "codex"), "a profile's provider must not match");
+}
+
+#[test]
+fn pool_auth_claude_carried_instructions_change_the_key_not_the_account() {
+    // A spare warms Claude before the agent-home pull lands the person's CLAUDE.md and skills;
+    // the pulled files must move the key so the claim starts a harness that read them.
+    let files = LoginFiles::new("claude-instructions");
+    let cache = AuthCache::default();
+    files.write(".claude.json", json!({"oauthAccount": {"accountUuid": "fixture-account"}}));
+    let warm = files.fingerprint(&cache, "claude");
+    let text = |path: &str, body: &str| {
+        let path = files.0.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    text(".claude/CLAUDE.md", "# Rules\n- one\n");
+    let pulled = files.fingerprint(&cache, "claude");
+    assert_ne!(warm.0, pulled.0, "a Claude warmed before CLAUDE.md landed must not match");
+    assert_eq!(warm.1, pulled.1, "CLAUDE.md is not the account");
+    text(".claude/CLAUDE.md", "# Rules\n- two\n");
+    let edited = files.fingerprint(&cache, "claude");
+    assert_ne!(pulled.0, edited.0, "a same-size CLAUDE.md edit must not match");
+    text(".claude/skills/review/SKILL.md", "---\nname: review\n---\n");
+    let skill = files.fingerprint(&cache, "claude");
+    assert_ne!(edited.0, skill.0, "a Claude warmed before a skill landed must not match");
+    assert_eq!(edited.1, skill.1, "a skill is not the account");
+    text(".claude/commands/ship.md", "ship it\n");
+    assert_ne!(skill.0, files.fingerprint(&cache, "claude").0, "a new command must not match");
+    let again = files.fingerprint(&cache, "claude");
+    assert_eq!(again, files.fingerprint(&cache, "claude"), "an unchanged home keeps the warm one");
+}
+
+#[test]
+fn pool_auth_codex_agents_md_changes_the_key() {
+    let files = LoginFiles::new("codex-instructions");
+    let cache = AuthCache::default();
+    files.write(".codex/auth.json", json!({"OPENAI_API_KEY": "fixture-key"}));
+    let warm = files.fingerprint(&cache, "codex");
+    let path = files.0.join(".codex/AGENTS.md");
+    std::fs::write(&path, "be brief\n").unwrap();
+    let pulled = files.fingerprint(&cache, "codex");
+    assert_ne!(warm.0, pulled.0, "a Codex warmed before AGENTS.md landed must not match");
+    assert_eq!(warm.1, pulled.1, "AGENTS.md is not the account");
+}

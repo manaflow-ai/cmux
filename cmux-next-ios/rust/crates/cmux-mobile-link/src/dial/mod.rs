@@ -80,6 +80,8 @@ pub enum LinkPath {
     /// Through a TURN server whose client leg is TCP or TLS (a network that
     /// blocks UDP); WireGuard only.
     TurnTls,
+    /// Through the hop/1 UDP PoP relay, with per-leg repair.
+    Hop,
     /// Through cmux's own WebSocket relay over HTTPS (PROTOCOL.md "WebSocket
     /// relay"), the last resort when neither UDP nor TURN gets through;
     /// WireGuard only.
@@ -91,12 +93,13 @@ pub enum LinkPath {
 
 impl LinkPath {
     /// The path's wire name (`link_stat`, the debug probes): `direct`, `turn`, `turn-tls`,
-    /// `https-relay`, `none`.
+    /// `hop`, `https-relay`, `none`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Direct => "direct",
             Self::Turn => "turn",
             Self::TurnTls => "turn-tls",
+            Self::Hop => "hop",
             Self::HttpsRelay => "https-relay",
             Self::NoPath => "none",
         }
@@ -157,6 +160,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -173,6 +183,15 @@ pub struct DialOptions {
     /// join ends unused). On by default; off dials as a build before it did (the phone
     /// joins as its tunnel starts on the Mac's answer).
     pub relay_join_early: bool,
+    /// Keep cmux's relay joined as the warm second path while a direct path
+    /// carries the session and nothing else could take over (no TURN
+    /// allocation, no hop leg): RFD 0229 Next 4. The leave rule otherwise
+    /// lets it go after [`Self::relay_leave_after`], and a direct path that
+    /// then dies waits out a fresh join. While it is held the selector keeps
+    /// it probed, and keystrokes and screen frames are copied onto it (RFD
+    /// 0229 Next 2), so whichever path is faster delivers them. Off unless
+    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
+    pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
     pub diagnosis: diagnosis::Diagnosis,
@@ -203,6 +222,15 @@ pub struct DialOptions {
     /// side's route to the LAN is broken but the internet works.
     #[doc(hidden)]
     pub drop_udp_to: Option<fn(&std::net::SocketAddr) -> bool>,
+    /// Measurement only: in relay first the phone sends `wg-init` after its
+    /// STUN and TURN gather, as before the offer went out first. Off.
+    #[doc(hidden)]
+    pub init_after_gather: bool,
+    /// Measurement only: in relay first, an answer that comes before the
+    /// phone's gather ended waits for it before the tunnel starts, as before
+    /// the tunnel went first. Off.
+    #[doc(hidden)]
+    pub tunnel_after_gather: bool,
     /// Test support: called with each plain UDP datagram's length as
     /// WireGuard hands it to the OS (the bytes a radio sends).
     #[doc(hidden)]
@@ -340,9 +368,11 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
+            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,
@@ -356,6 +386,8 @@ impl Default for DialOptions {
             drop_outbound_udp: false,
             refuse_udp_to: None,
             drop_udp_to: None,
+            init_after_gather: false,
+            tunnel_after_gather: false,
             on_udp_sent: None,
             restrict_inbound_udp: false,
             impair_inbound: None,
@@ -411,13 +443,13 @@ pub fn is_lan(ip: std::net::IpAddr) -> bool {
 
 /// The route a link's bytes take, as one word: `direct-lan` (a peer address on this network),
 /// `direct-wan` (routed: the internet, a tailnet, CGNAT), `direct` (direct, address unknown),
-/// `relay` (a TURN server, over UDP, TCP or TLS) or `none`.
+/// `relay` (a TURN or hop server, over UDP, TCP or TLS) or `none`.
 pub fn route_name(path: LinkPath, peer: Option<std::net::IpAddr>) -> &'static str {
     match (path, peer) {
         (LinkPath::Direct, Some(ip)) if is_lan(ip) => "direct-lan",
         (LinkPath::Direct, Some(_)) => "direct-wan",
         (LinkPath::Direct, None) => "direct",
-        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::HttpsRelay, _) => "relay",
+        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::Hop | LinkPath::HttpsRelay, _) => "relay",
         (LinkPath::NoPath, _) => "none",
     }
 }
@@ -1086,6 +1118,7 @@ mod tests {
         assert_eq!(route_name(LinkPath::Direct, None), "direct");
         assert_eq!(route_name(LinkPath::Turn, ip("192.168.1.23")), "relay");
         assert_eq!(route_name(LinkPath::TurnTls, None), "relay");
+        assert_eq!(route_name(LinkPath::Hop, None), "relay");
         assert_eq!(route_name(LinkPath::NoPath, None), "none");
     }
 

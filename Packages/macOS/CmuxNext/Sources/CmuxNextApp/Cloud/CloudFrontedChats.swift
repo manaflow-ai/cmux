@@ -4,6 +4,7 @@ import CmuxNextAppCore
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import enum CmuxNextHomeEngine.AgentPaneHostKind
 import CmuxNextTabs
 import Foundation
 import Observation
@@ -160,7 +161,7 @@ extension CloudStartChat {
 extension CloudFrontedChats {
     /// Opens tool `kind` of chat tab `chat` on its Cloud machine: true once routed there (a refusal says why), nil
     /// for a chat that is not a Cloud machine's or a tool its own pane opens on the machine already.
-    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, services: AppServices) -> Bool? {
+    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, splitDown: Bool = false, services: AppServices) -> Bool? {
         guard let session = services.machines.session(chat.machine) else { return nil }
         let fronts = services.agentTabs.frontedChats, mac = fronts.mac(showing: chat), context = AppActionContext(services: services)
         switch CloudChatToolRoute.resolve(kind == .browser ? .browser : kind == .terminal ? .terminal : .other, onCloud: true, shownOnThisMac: mac != nil) {
@@ -177,17 +178,30 @@ extension CloudFrontedChats {
             // A Mac tab in no window opens the desktop as Open Desktop does, in its own workspace.
             if let mac, openDesktop(session, beside: mac, services: services) { return true }
             do { try CloudHandlers.openDesktop(session, context) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
-        case .machineTerminal:
-            // Never in the chat's own workspace, which no window shows.
-            let skipping = fronts.workspaceIDs
-            CloudHandlers.runTracked("open Cloud chat terminal", context) {
-                let anchor = try await CloudHandlers.terminalAnchor(on: session, context, skipping: skipping)
-                guard let connection = session.daemon.connection else { throw ActionFailure(message: CloudStrings.notConnected) }
-                let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(cwd: cwd, workspace: anchor.key))
-                CloudHandlers.reveal(created.surface, in: anchor.pane, workspaceID: anchor.id, context)
+        case .terminalBeside:
+            guard let mac, let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
+            let run = { (target: PaneController, dir: SplitDirection?, placed: (@MainActor (SurfaceID) -> Void)?, done: (@MainActor (SurfaceID?) -> Void)?) -> Bool in
+                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, placed: placed, finished: done) { services.registry.refuse(failure: failure); return false }; return true
             }
+            _ = splitDown ? run(source, .down, nil, nil) : services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, split: { run($0, $1, nil, $2) }) { run($0, nil, $1, nil) }
         }
         return true
+    }
+
+    /// Where chat tab `chat`'s header Files opens: this Mac's tree for a chat here; for a Cloud or SSH chat, its
+    /// machine's tree, read through that machine's daemon (never this Mac's folder), beside the Mac tab that shows the
+    /// chat in place when one does. Nil when the chat names no machine this Mac reaches.
+    static func filesPlace(_ chat: AgentTabKey, services: AppServices) -> (link: AgentPaneGitLink, machine: DaemonService?, beside: String)? {
+        guard let link = services.agentTabs.gitLinkScoped?(chat),
+              let (tab, _) = chat.machine.isEmpty ? services.locateTab(chat.key) : services.locateTab(chat.key, onMachine: chat.machine) else { return nil }
+        // This Mac's tree only for a chat this Mac's acpmux runs (any of its install hosts), listed here: never a chat whose
+        // folder is another host's path.
+        if link === services.agentGit.local {
+            guard services.machines.daemon(forTab: tab).isLocal, let record = tab.agentSession, services.agentTabs.hostKind(record, listedHere: true) == .local else { return nil }
+            return (link, nil, chat.key)
+        }
+        guard let daemon = try? services.machines.agentDaemon(forTab: tab) else { return nil }
+        return (link, daemon, services.agentTabs.frontedChats.mac(showing: chat)?.key ?? chat.key)
     }
 
     /// The machine's desktop in a browser tab beside Mac tab `mac`, where the header's Browser opens on a chat of this

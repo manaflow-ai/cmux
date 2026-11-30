@@ -511,6 +511,25 @@ impl Hub {
                 _ => {}
             }
         }
+        // The same for a Claude Code scratchpad (`/tmp/claude-<uid>/<project>/<uuid>/scratchpad`) a
+        // temp cleaner took: without it every deadline wake of a chat that ran in one was refused
+        // and its held messages expired unread after 24 h.
+        #[cfg(unix)]
+        if meta.worktree.is_none() && !meta.remote_origin {
+            let cwd = meta.cwd.clone();
+            let made =
+                tokio::task::spawn_blocking(move || scratch::revive_claude_scratchpad(&cwd)).await;
+            match made {
+                Ok(Ok(true)) => {
+                    gone::forget(&meta.cwd);
+                    self.append(session, "mux", "scratch_recreated", json!({"cwd": meta.cwd}));
+                }
+                Ok(Err(e)) => {
+                    tracing::warn!(session = %session.id, cwd = %meta.cwd.display(), "claude scratchpad not made again: {e}")
+                }
+                _ => {}
+            }
+        }
         if tokio::fs::try_exists(&meta.cwd).await.unwrap_or(true) {
             gone::forget(&meta.cwd);
         } else if let Some(what) = gone::known(&meta.cwd, &meta.worktree) {
@@ -564,7 +583,7 @@ impl Hub {
     /// Restores the folder of `session` from cleanup's archive when it is missing and one holds
     /// it. Whether an archive for it was found (restored or not).
     async fn care_restore_for(&self, session: &Arc<Session>) -> bool {
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         if tokio::fs::try_exists(&cwd).await.unwrap_or(true) {
             return false;
         }
@@ -610,7 +629,7 @@ impl Hub {
     /// or `folder_recall_failed`. Whether an evicted folder held it. A few stats when none does;
     /// nothing evicts unless a caller asks, so this is a no-op by default.
     async fn cold_recall_for(&self, session: &Arc<Session>) -> bool {
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let Some(records) = cmux_worktree_care::cold::default_records() else { return false };
         let recalled = tokio::task::spawn_blocking(move || {
             cmux_worktree_care::cold::recall_for(&cwd, &records)

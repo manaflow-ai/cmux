@@ -141,6 +141,14 @@
   --acpmux-stack-edge: color-mix(in srgb, var(--agent-text) 8%, var(--agent-page-bg, var(--acpmux-base)));
   --acpmux-stack-shadow: 0 1px 2px color-mix(in srgb, black 2%, transparent);
 }
+/* Increase Contrast never softens an edge: a tray-joined stack draws the composer's edge there, as the
+   rest of the stack does (composerStates.css keeps the outline under Increase Contrast; the softer
+   seam above is for the default contrast). test/composer-one-edge.test.ts. */
+@media (prefers-contrast: more) {
+  :root .acpmux-dock {
+    --acpmux-stack-edge: var(--acpmux-composer-edge);
+  }
+}
 .acpmux-dock > .acpmux-running-tray[data-card]:has(+ .acpmux-composer),
 .acpmux-dock > .acpmux-running-tray[data-card] + .acpmux-composer {
   --acpmux-composer-edge: var(--acpmux-stack-edge);
@@ -199,7 +207,7 @@
       [data-cmux-see-through]:is([data-glass="lens"], [data-glass="spectrum"])
     )
     .acpmux-dock
-    > .acpmux-running-tray[data-card]:not(.acpmux-goal[data-look="head"] + *):has(
+    > .acpmux-running-tray[data-card]:not([data-crown]):not(.acpmux-goal[data-look="head"] + *):has(
       + .acpmux-composer > .acpmux-composer-box.ui-glass-material
     ) {
     --acpmux-tray-glint: var(--acpmux-composer-glint, 0.5);
@@ -395,7 +403,7 @@
   position: absolute;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   max-width: min(320px, 60%);
   transform-origin: 50% 100%;
   will-change: transform, opacity;
@@ -404,7 +412,7 @@
 .acpmux-send-tuck__pill {
   overflow: hidden;
   min-width: 0;
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   border-radius: 6px;
   background: color-mix(in srgb, var(--agent-text) 14%, var(--glass-surface, Canvas));
   color: var(--agent-text);

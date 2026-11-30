@@ -62,7 +62,7 @@ pub(super) fn handle(
         return match prepared {
             Ok((result, start)) => {
                 if !send_resource_response(writer, id, operation, Ok(result)) {
-                    let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
+                    let _ = mux.control_clients().take_resource_stream(client, &start.stream_id);
                     return false;
                 }
                 events::start(mux.clone(), client, writer.clone(), start);

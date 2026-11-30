@@ -164,6 +164,14 @@ fn origin_host(url: &str) -> &str {
     url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("")
 }
 
+/// Whether two `https://` URLs name the same non-empty host (and port), whatever their paths.
+pub fn same_host(a: &str, b: &str) -> bool {
+    a.starts_with("https://")
+        && b.starts_with("https://")
+        && !origin_host(a).is_empty()
+        && origin_host(a).eq_ignore_ascii_case(origin_host(b))
+}
+
 /// How long one spawn waits for the resolver before it starts without the route.
 const RESOLVE_WAIT: Duration = Duration::from_secs(5);
 /// How long "it resolves" is reused, so a burst of spawns asks the resolver once.
@@ -224,10 +232,37 @@ fn lookup_now(host: &str) -> bool {
     if lookup.is_err() {
         return false;
     }
-    let answer = Answer::new(host, Instant::now(), rx.recv_timeout(RESOLVE_WAIT).ok());
+    let now = Instant::now();
+    let answer = Answer::new(host, now, rx.recv_timeout(RESOLVE_WAIT).ok());
     let ok = answer.resolves;
     *cache() = Some(answer);
+    let mut since = missing_since();
+    *since = missing_from(*since, ok, now);
     ok
+}
+
+/// When this process first found the route missing (a [`lookup_now`] "no" or no answer, or a turn
+/// that failed with no route), cleared once the route resolves. The young machine's
+/// [`ROUTE_WAIT`] runs from here: once per machine, not once per failed turn.
+static MISSING_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn missing_since() -> std::sync::MutexGuard<'static, Option<Instant>> {
+    MISSING_SINCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The route's missing-since after an answer at `now`: the earliest "no" kept, a "yes" clears it.
+fn missing_from(since: Option<Instant>, resolves: bool, now: Instant) -> Option<Instant> {
+    if resolves { None } else { Some(since.unwrap_or(now)) }
+}
+
+/// What is left at `now` of a `wait` that began when the route was first found missing (`since`,
+/// or `now` when this is the first sign): the whole wait once, then less, then none. Production
+/// app-chat-production 2026-11-27 (runs 46003837951, vm_fbec1b5f122f8fb9017b): the moved chat's
+/// first prompt answered "has no model route" after 20.8 s (24.3 s at 12:44Z), the fresh 20 s
+/// wait again on a machine whose route had been missing since its first chat minutes before,
+/// while the same failure on the Mac answered in 2.5 s.
+pub fn wait_left(since: Option<Instant>, now: Instant, wait: Duration) -> Duration {
+    (since.unwrap_or(now) + wait).saturating_duration_since(now)
 }
 
 /// Whether `host` resolves here, from a short cache ([`Answer`]), else [`lookup_now`].
@@ -315,12 +350,78 @@ pub fn arrives_within(
 /// Whether the image's model route resolves now, waiting for it as [`route_wait_for`] says:
 /// fresh lookups ([`lookup_now`]), so a "no" the cache held since the spawn does not answer, and
 /// a "yes" is kept, so the agent's restart gets the route. Blocking: call off the runtime.
+///
+/// The wait is the machine's, not the turn's ([`wait_left`]): it runs from the first sign the route
+/// was missing, so a later failed turn waits only for what is left of it. Once it is spent, the
+/// round asks through the burst cache ([`plane_host_resolves`]): a hung resolver this turn's own
+/// spawn just asked is not asked again for [`NO_ANSWER_REUSE`].
 pub fn route_arrives() -> bool {
     let hosts = image_plane_hosts();
+    if hosts.is_empty() {
+        return false;
+    }
     let began = Instant::now();
-    arrives_within(&hosts, route_wait_for(machine_uptime()), lookup_now, std::thread::sleep, || {
-        began.elapsed()
-    })
+    let since = *missing_since().get_or_insert(began);
+    let wait = wait_left(Some(since), began, route_wait_for(machine_uptime()));
+    let resolves: fn(&str) -> bool = if wait.is_zero() { plane_host_resolves } else { lookup_now };
+    arrives_within(&hosts, wait, resolves, std::thread::sleep, || began.elapsed())
+}
+
+/// Claude's half of the route: the pair an own-mode Claude must never get from it.
+pub const CLAUDE_PAIR: [&str; 2] = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"];
+
+/// The image's route as its file names it, whether or not its host resolves yet; nothing off a
+/// Cloud VM. For dropping the route, never for filling it: a young machine's edge name can start
+/// resolving between a spawn's drop and its fill (each asks [`machine_plane`] on its own, and a
+/// "no" is reused for [`NO_REUSE`] only), so a drop that read the resolved route kept nothing
+/// while the fill a moment later added the pair (cloud-journey-prod run 46220269847).
+pub fn image_plane() -> BTreeMap<String, String> {
+    if !crate::cloud_host::is_cloud_vm() {
+        return BTreeMap::new();
+    }
+    read_at(Path::new(PLANE_FILE), true).unwrap_or_default()
+}
+
+/// Whether Claude signs in on its own on this owner Cloud machine: `CMUX_CLAUDE_AUTH=own` in the
+/// daemon's env, or `cr use`'s recorded choice `own` (also what a claim with the team's gateway
+/// mode off records) with no `CMUX_CLAUDE_AUTH=team` pin.
+pub fn claude_chose_own() -> bool {
+    let root = Path::new("/");
+    if !crate::cloud_host::is_cloud_vm() || !crate::codex_cloud_auth::owner_cloud_image_at(root) {
+        return false;
+    }
+    let pin = std::env::var("CMUX_CLAUDE_AUTH").ok();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir);
+    let recorded = home.and_then(|home| {
+        std::fs::read_to_string(home.join(crate::codex_cloud_auth::CHOICE_DIR).join("claude")).ok()
+    });
+    chooses_own(pin.as_deref(), recorded.as_deref())
+}
+
+/// [`claude_chose_own`]'s rule, pure: `pin` is `CMUX_CLAUDE_AUTH`, `recorded` the choice file.
+pub fn chooses_own(pin: Option<&str>, recorded: Option<&str>) -> bool {
+    match pin.map(str::trim) {
+        Some("own") => true,
+        Some("team") => false,
+        _ => recorded.and_then(|text| text.lines().next()).is_some_and(|line| line.trim() == "own"),
+    }
+}
+
+/// The part of `plane` every fill may add: all of it, less [`CLAUDE_PAIR`] when Claude chose own
+/// (`claude_own`). Every harness command acpmux builds goes through a fill (chats, the session
+/// pool's warm starts, the model list's `claude -p --input-format stream-json` probe, health
+/// probes, sign-in checks), so an own-mode Claude started on any of those paths kept the pair a
+/// spare readied in gateway mode resolves, and answered from the team's route instead of its
+/// own sign-in or endpoint (cloud-journey-prod run 46220269847: the stub chat's Claude carried
+/// `coderouter.cmux.internal` while its settings named the stub). Team mode never needed the fill:
+/// `claude_cloud_auth::team_pair` sets the pair on the launch itself.
+pub fn for_fill(mut plane: BTreeMap<String, String>, claude_own: bool) -> BTreeMap<String, String> {
+    if claude_own {
+        for key in CLAUDE_PAIR {
+            plane.remove(key);
+        }
+    }
+    plane
 }
 
 /// The `plane` variables for each name `present` says the child does not have yet.
@@ -342,7 +443,7 @@ fn has(cmd: &std::process::Command, inherits: bool, key: &str) -> bool {
 
 /// Adds the machine's route to a harness command. `inherits`: the command was not `env_clear`ed.
 pub fn fill_std(cmd: &mut std::process::Command, inherits: bool) {
-    let plane = machine_plane();
+    let plane = for_fill(machine_plane(), claude_chose_own());
     if plane.is_empty() {
         return;
     }
@@ -352,7 +453,7 @@ pub fn fill_std(cmd: &mut std::process::Command, inherits: bool) {
 
 /// Same, for tokio's process builder.
 pub fn fill_tokio(cmd: &mut tokio::process::Command, inherits: bool) {
-    let plane = machine_plane();
+    let plane = for_fill(machine_plane(), claude_chose_own());
     if plane.is_empty() {
         return;
     }
@@ -362,8 +463,8 @@ pub fn fill_tokio(cmd: &mut tokio::process::Command, inherits: bool) {
 
 /// Adds the machine's route to an environment computed without spawning (sign-in checks).
 pub fn fill_map(env: &mut BTreeMap<String, String>) {
-    for (key, value) in missing(&machine_plane(), |key| env.get(key).is_some_and(|v| !v.is_empty()))
-    {
+    let plane = for_fill(machine_plane(), claude_chose_own());
+    for (key, value) in missing(&plane, |key| env.get(key).is_some_and(|v| !v.is_empty())) {
         env.insert(key, value);
     }
 }

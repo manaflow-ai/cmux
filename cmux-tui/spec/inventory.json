@@ -67,6 +67,7 @@
     "closed.delete",
     "closed.list",
     "closed.reopen",
+    "cloud.artifacts.read",
     "cloud.machine.chat_access",
     "cloud.machine.chief_resize",
     "cloud.machine.chief_start",
@@ -102,6 +103,7 @@
     "cloud.runs.sandbox",
     "cloud.runs.start",
     "cloud.runs.wait",
+    "cloud.vm.agent_key_create",
     "cloud.vm.domains",
     "cloud.vm.firewall_create",
     "cloud.vm.firewall_delete",
@@ -467,6 +469,7 @@
       "list-bookmarks",
       "list-clients",
       "list-notifications",
+      "record-notification-delivery",
       "list-personal",
       "list-saved-screen-groups",
       "list-saved-tab-groups",
@@ -642,6 +645,7 @@
     "local-admin": [
       "server-stats",
       "process-census",
+      "live-auto",
       "subscribe-activity",
       "set-terminal-command-history",
       "list-terminal-commands",
@@ -685,6 +689,7 @@
       "cloud-requests-list",
       "cloud-selfhost-info",
       "cloud-environment",
+      "vault-env",
       "cloud-conversation-snapshot",
       "cloud-conversation-history",
       "cloud-conversation-thread",
@@ -809,6 +814,12 @@
       "name": "client-detached",
       "streams": [
         "subscribe"
+      ]
+    },
+    {
+      "name": "client-disconnected-by",
+      "streams": [
+        "control"
       ]
     },
     {
@@ -2306,13 +2317,19 @@
         "restore_workspace",
         "purge_workspace",
         "invoke_action",
-        "close_machine"
+        "close_machine",
+        "lane_vm_create",
+        "lane_vm_suspend",
+        "lane_vm_resume",
+        "lane_vm_move",
+        "lane_vm_delete"
       ],
       "events": [
         "snapshot_changed",
         "connection_closed",
         "notice",
-        "connection_progress"
+        "connection_progress",
+        "lane_vm_move_progress"
       ]
     },
     "machine_agent_v1": {

@@ -6,7 +6,6 @@ import {
   use,
   useCallback,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -16,6 +15,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type RefObject,
+  useMemo,
 } from "react";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useOverlayPosition, usePopupHost, usePortalContainer } from "./UiProvider";
@@ -23,6 +23,7 @@ import { useEscapingPopup, type AnchorBox } from "./popupHost";
 import { useNativePopup, type NativePopupDescription, type NativePopupEvent } from "./nativePopup";
 import { popupAction } from "./popupDescriptors";
 import { cx } from "./cx";
+import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
 import { KeyHint } from "./KeyHint";
 import { MenuCheckGlyph } from "./MenuCheckGlyph";
 import { useScrollEdges } from "./scrollEdges";
@@ -259,6 +260,7 @@ export interface MenuButtonProps {
   /** The hover tooltip (the page's title tooltips show it). */
   title?: string;
   disabled?: boolean;
+  "aria-disabled"?: boolean;
   "aria-haspopup"?: "menu" | "listbox" | "dialog";
   "aria-labelledby"?: string;
   /** The name automation finds the menu by (`button[data-menu]`), whatever the UI language. */
@@ -281,6 +283,7 @@ export function MenuButton({
   label,
   title,
   disabled,
+  "aria-disabled": ariaDisabled,
   "aria-haspopup": ariaHasPopup,
   "aria-labelledby": ariaLabelledBy,
   "data-menu": dataMenu,
@@ -310,6 +313,7 @@ export function MenuButton({
       aria-label={label}
       title={title}
       aria-labelledby={ariaLabelledBy}
+      aria-disabled={ariaDisabled}
       aria-haspopup={ariaHasPopup}
       data-menu={dataMenu}
       data-tooltip-shortcut={tooltipShortcut || undefined}
@@ -800,7 +804,7 @@ export function MenuItem({
       {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
       {waits ? (
         <span className="ui-menu-async" aria-hidden="true">
-          {pending ? <span className="ui-menu-spinner" /> : null}
+          {pending ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
         </span>
       ) : null}
     </BaseMenu.Item>
