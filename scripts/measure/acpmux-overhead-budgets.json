@@ -1,4 +1,0 @@
-{
-  "_doc": "Allowances (ms, or the metric's own unit) acpmux may add over each harness run directly, per harness and metric, beyond scripts/measure/acpmux-overhead.sh's guard_ms and noise. Each entry is a known gap with its issue; a fix lowers or removes it. An unlisted metric has no allowance. cmux#65869.",
-  "budgets": {}
-}
