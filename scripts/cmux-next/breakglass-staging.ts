@@ -143,10 +143,30 @@ async function main(): Promise<number> {
       }
       return { value: null, detail: `pid ${daemon.pid}` };
     });
+    // The verbs' ops go to the session owner's socket (cli/wire/socket.rs), not the ACP socket: start this run's
+    // owner as the app does (`server start` runs it in the foreground) and name its session on every verb.
+    const session = `bg${process.pid}`;
+    await step("this run's session owner", async () => {
+      const log = path.join(out, "server.log");
+      writeFileSync(log, "");
+      const fd = (await import("node:fs")).openSync(log, "a");
+      server = spawn(cmuxTui, ["--session", session, "server", "start"], { env, stdio: ["ignore", fd, fd] });
+      const until = Date.now() + 120_000;
+      for (;;) {
+        if (server.exitCode !== null) throw new Error(`the owner exited ${server.exitCode}: ${readFileSync(log, "utf8").slice(-400)}`);
+        const r = spawnSync(cmuxTui, ["--session", session, "--json", "server", "status"], { env, encoding: "utf8", timeout: 20_000 });
+        try {
+          const st = JSON.parse((r.stdout ?? "").trim().split("\n").filter(Boolean).at(-1) ?? "{}");
+          if (st.status === "running") return { value: null, detail: `session ${session}, pid ${st.pid}` };
+        } catch {}
+        if (Date.now() > until) throw new Error(`the owner was not running in 120 s: ${readFileSync(log, "utf8").slice(-400)}`);
+        await sleep(500);
+      }
+    });
 
     /** One verb as a person types it, with --json: exit code, stdout, the stderr tail. */
     const cli = (args: string[]) => {
-      const r = spawnSync(cmuxTui, ["--json", ...args], { env, encoding: "utf8", timeout: 240_000 });
+      const r = spawnSync(cmuxTui, ["--session", session, "--json", ...args], { env, encoding: "utf8", timeout: 240_000 });
       let json: unknown = null;
       try {
         json = JSON.parse((r.stdout ?? "").trim().split("\n").filter(Boolean).at(-1) ?? "");
