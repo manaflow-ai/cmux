@@ -10,6 +10,10 @@ use super::drop_zones::{
 };
 use super::pane_chrome::{self, ChromeStyle};
 use super::{DockEdge, Point, Rect, Size, SplitAxis};
+use crate::screen_layout::Node;
+use crate::split_geometry::{
+    self, EvenRow, EvenStack, PointerRatio, PushResize, PushStart, SplitStyle,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -141,6 +145,40 @@ struct ChromeRequest {
     scale: Option<f64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitLayoutRequest {
+    node: Node,
+    rect: Rect,
+    style: SplitStyle,
+    #[serde(default = "default_scale")]
+    scale: f64,
+}
+
+fn default_scale() -> f64 {
+    2.
+}
+
+#[derive(Deserialize)]
+struct SplitMinimumRequest {
+    node: Node,
+    style: SplitStyle,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushTargetsRequest {
+    push: PushResize,
+    delta: f64,
+}
+
+#[derive(Deserialize)]
+struct EvenRowsRequest {
+    rows: Vec<EvenRow>,
+    stack: Option<EvenStack>,
+    style: SplitStyle,
+}
+
 fn parse<T: DeserializeOwned>(request: Value) -> Result<T, String> {
     serde_json::from_value(request).map_err(|error| error.to_string())
 }
@@ -264,6 +302,26 @@ pub fn call(operation: &str, request: Value) -> Result<Value, String> {
                 "cornerRadius": rounded.map(|rect| pane_chrome::corner_radius(rect, r.style.pane_corner_radius)),
                 "hairlineWidth": pane_chrome::hairline_width(r.scale.unwrap_or(2.)),
             }))
+        }
+        "split_layout" => {
+            let r: SplitLayoutRequest = parse(request)?;
+            to_value(split_geometry::layout(&r.node, r.rect, &r.style, r.scale))
+        }
+        "split_minimum" => {
+            let r: SplitMinimumRequest = parse(request)?;
+            to_value(split_geometry::minimum_size(&r.node, &r.style))
+        }
+        "split_ratio" => {
+            to_value(split_geometry::ratio_for_pointer(&parse::<PointerRatio>(request)?))
+        }
+        "push_resize" => to_value(PushResize::start(&parse::<PushStart>(request)?)),
+        "push_targets" => {
+            let r: PushTargetsRequest = parse(request)?;
+            to_value(r.push.targets(r.delta))
+        }
+        "even_row_heights" => {
+            let r: EvenRowsRequest = parse(request)?;
+            to_value(split_geometry::even_row_heights(&r.rows, r.stack, &r.style))
         }
         _ => Err(format!("unknown operation {operation}")),
     }

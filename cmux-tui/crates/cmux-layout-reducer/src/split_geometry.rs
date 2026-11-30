@@ -22,7 +22,7 @@ pub const DEFAULT_COLUMN_WIDTH: f64 = 0.5;
 pub const ROW_HEIGHT_RANGE: (i64, i64) = (100, 1000);
 
 /// The parts of `LayoutStyle` split geometry reads.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitStyle {
     pub minimum_pane_size: Size,
@@ -44,10 +44,17 @@ pub struct Divider {
     pub minimum_b: f64,
 }
 
+/// One pane's frame.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PaneFrame {
+    pub pane: String,
+    pub frame: Rect,
+}
+
 /// `SplitLayoutResult`, panes in tree order (leading first).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SplitLayout {
-    pub panes: Vec<(String, Rect)>,
+    pub panes: Vec<PaneFrame>,
     pub dividers: Vec<Divider>,
 }
 
@@ -83,12 +90,9 @@ fn combine(first: Size, second: Size, axis: Axis, divider: f64) -> Size {
 pub fn minimum_size(node: &Node, style: &SplitStyle) -> Size {
     match node {
         Node::Leaf { .. } => style.minimum_pane_size,
-        Node::Split { axis, a, b, .. } => combine(
-            minimum_size(a, style),
-            minimum_size(b, style),
-            *axis,
-            style.divider_thickness,
-        ),
+        Node::Split { axis, a, b, .. } => {
+            combine(minimum_size(a, style), minimum_size(b, style), *axis, style.divider_thickness)
+        }
     }
 }
 
@@ -156,10 +160,10 @@ fn place(
 ) {
     match node {
         Node::Leaf { pane } => {
-            if let Some(entry) = result.panes.iter_mut().find(|(id, _)| id == pane) {
-                entry.1 = rect;
+            if let Some(entry) = result.panes.iter_mut().find(|p| &p.pane == pane) {
+                entry.frame = rect;
             } else {
-                result.panes.push((pane.clone(), rect));
+                result.panes.push(PaneFrame { pane: pane.clone(), frame: rect });
             }
         }
         Node::Split { split, axis, ratio, a, b } => {
@@ -244,6 +248,22 @@ pub struct PointerRatio {
     pub snap_distance: f64,
 }
 
+impl Default for PointerRatio {
+    fn default() -> Self {
+        Self {
+            pointer: 0.,
+            grab_offset: 0.,
+            container: Rect::default(),
+            axis: SplitAxis::Horizontal,
+            style: SplitStyle::default(),
+            minimum_a: None,
+            minimum_b: None,
+            snaps: Vec::new(),
+            snap_distance: 0.,
+        }
+    }
+}
+
 /// The ratio that puts a divider under the pointer; a divider within `snap_distance` of a snap
 /// ratio lands on it if both sides keep their minimums there.
 pub fn ratio_for_pointer(r: &PointerRatio) -> f64 {
@@ -254,11 +274,8 @@ pub fn ratio_for_pointer(r: &PointerRatio) -> f64 {
     if available <= 0. {
         return 0.5;
     }
-    let leaf = if horizontal {
-        r.style.minimum_pane_size.width
-    } else {
-        r.style.minimum_pane_size.height
-    };
+    let leaf =
+        if horizontal { r.style.minimum_pane_size.width } else { r.style.minimum_pane_size.height };
     let min_a = r.minimum_a.unwrap_or(leaf);
     let min_b = r.minimum_b.unwrap_or(leaf);
     let mut a_extent = r.pointer - r.grab_offset - start;
@@ -269,10 +286,13 @@ pub fn ratio_for_pointer(r: &PointerRatio) -> f64 {
     let mut snap: Option<(f64, f64)> = None;
     for &ratio in &r.snaps {
         let at = ratio * available;
-        if (at - a_extent).abs() <= r.snap_distance && at >= min_a && available - at >= min_b {
-            if snap.is_none_or(|(_, best)| (at - a_extent).abs() < (best - a_extent).abs()) {
-                snap = Some((ratio, at));
-            }
+        let near = (at - a_extent).abs() <= r.snap_distance;
+        if near
+            && at >= min_a
+            && available - at >= min_b
+            && snap.is_none_or(|(_, best)| (at - a_extent).abs() < (best - a_extent).abs())
+        {
+            snap = Some((ratio, at));
         }
     }
     let ratio = snap.map_or(a_extent / available, |(ratio, _)| ratio);
@@ -285,14 +305,11 @@ pub fn column_fraction(width: f64, viewport_width: f64, gap: f64) -> f64 {
     if denominator <= 0. {
         return DEFAULT_COLUMN_WIDTH;
     }
-    swift_min(
-        swift_max((width + gap) / denominator, COLUMN_WIDTH_RANGE.0),
-        COLUMN_WIDTH_RANGE.1,
-    )
+    swift_min(swift_max((width + gap) / denominator, COLUMN_WIDTH_RANGE.0), COLUMN_WIDTH_RANGE.1)
 }
 
 /// One divider's frame as `PushResize` reads it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushDivider {
     pub id: String,
@@ -303,7 +320,7 @@ pub struct PushDivider {
 }
 
 /// A push resize's start (`PushResize.init`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushStart {
     pub split: String,
@@ -452,7 +469,9 @@ pub fn even_shares(total: f64, minimums: &[f64]) -> Vec<f64> {
         let share = (total - taken) / free.len() as f64;
         let raised: Vec<usize> = free.iter().copied().filter(|&i| minimums[i] > share).collect();
         if raised.is_empty() {
-            return (0..minimums.len()).map(|i| if held[i] { minimums[i] } else { share }).collect();
+            return (0..minimums.len())
+                .map(|i| if held[i] { minimums[i] } else { share })
+                .collect();
         }
         for i in raised {
             held[i] = true;
