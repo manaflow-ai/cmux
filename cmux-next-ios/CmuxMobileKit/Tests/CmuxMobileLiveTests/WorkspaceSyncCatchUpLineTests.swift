@@ -310,7 +310,7 @@ import Testing
     }
 
     /// The chat tab (surface 100) in `tree`.
-    static func chat(_ tree: DaemonTree?) -> WorkspaceTab? {
+    nonisolated static func chat(_ tree: DaemonTree?) -> WorkspaceTab? {
         tree?.workspaces.lazy.flatMap(\.tabs).first { $0.id == "s100" }
     }
 
