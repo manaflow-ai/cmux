@@ -84,7 +84,7 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
             "cmux is not signed in on this computer yet; sign in, then try again".to_owned(),
         ),
         (None, None) => match error {
-            AutoCloudError::Transport { message } | AutoCloudError::Decoding { message } => {
+            AutoCloudError::Transport { message, .. } | AutoCloudError::Decoding { message } => {
                 ("auto.unreachable", format!("the Cloud did not answer ({message}); try again"))
             }
             AutoCloudError::Http { .. } => {

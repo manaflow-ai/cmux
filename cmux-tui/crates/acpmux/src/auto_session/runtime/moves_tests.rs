@@ -44,7 +44,8 @@ fn a_move_the_cloud_did_not_answer_says_why_and_can_be_asked_again() {
     ];
     for cause in causes {
         let error = move_error(&cause, MoveTo::Cloud);
-        let (AutoCloudError::Transport { message } | AutoCloudError::Decoding { message }) = &cause
+        let (AutoCloudError::Transport { message, .. } | AutoCloudError::Decoding { message }) =
+            &cause
         else {
             unreachable!()
         };
