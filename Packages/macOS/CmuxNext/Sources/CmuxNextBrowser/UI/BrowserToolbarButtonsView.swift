@@ -46,7 +46,7 @@ public final class BrowserToolbarButtonsView: NSStackView {
         let ringed: NSView = profileAvatar.map { $0 } ?? button
         for view in [profileAvatar, button].compactMap({ $0 }) where view !== ringed { view.layer?.borderWidth = 0 }
         ringed.wantsLayer = true
-        if ringed === button { ringed.layer?.cornerRadius = min(button.bounds.width, button.bounds.height) / 2 }
+        if ringed === button { ringed.layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(button.bounds.width, button.bounds.height)) }
         ringed.layer?.borderWidth = agentRingColor == nil ? 0 : Metrics.lineWidth(2)
         ringed.layer?.borderColor = agentRingColor?.cgColor
     }

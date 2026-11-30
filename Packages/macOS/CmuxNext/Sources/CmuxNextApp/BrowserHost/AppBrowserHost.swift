@@ -84,7 +84,7 @@ final class AppBrowserHost {
             cursorLeases.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
             inputBridge.leaseChanged(target: targetID, session: lease?.session, wireState: lease?.state)
             provider?.showAgentDrive(on: services?.cache.existingBrowser(targetID)?.state, targetID: targetID, lease: lease, // RFD 0125 D7.5
-                                     marks: (services?.settings?.snapshot.browserAgentDriveIndicator.rawValue).flatMap(BrowserAgentDrive.Marks.init(rawValue:)),
+                                     marks: (services?.settings?.snapshot).flatMap { BrowserAgentDrive.Marks(rawValue: BrowserAgentDriveSetting.value(in: $0).rawValue) },
                                      color: { AgentCursorPresenceColors.shared.color(for: $0, store: services?.daemon.store) })
         }
         inputObservation = provider.observeInputs { [inputBridge, weak services] event in

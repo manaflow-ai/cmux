@@ -76,9 +76,9 @@ public final class BrowserChromeTabState: Sendable {
     public var showsFocusModeIndicator = false { didSet { chrome?.showsFocusModeIndicator = showsFocusModeIndicator } }
     public var focusModeExitArmed = false { didSet { chrome?.focusModeExitArmed = focusModeExitArmed } }
     /// The agent driving the tab, or nil (RFD 0125 D7.5: its ring, border and Stop on the pane).
-    public var agentDrive: BrowserAgentDrive? { didSet { chrome?.agentDrive = agentDrive } }
+    public var agentDrive: BrowserAgentDrive? { didSet { chrome?.agentMarks.drive = agentDrive } }
     /// Stop pressed on the pane: the host ends the session's control and revokes its live leases.
-    public var onAgentStop: ((String) -> Void)? { didSet { chrome?.onAgentStop = onAgentStop } }
+    public var onAgentStop: ((String) -> Void)? { didSet { chrome?.agentMarks.onStop = onAgentStop } }
     /// The bar under the toolbar (the bookmarks bar) and its height.
     public var accessory: (view: NSView, height: CGFloat)? {
         didSet { chrome?.setAccessoryView(accessory?.view, height: accessory?.height ?? 0) }

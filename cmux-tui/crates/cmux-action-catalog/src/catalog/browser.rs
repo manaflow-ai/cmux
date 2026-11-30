@@ -507,22 +507,6 @@ pub static ACTIONS: &[Action] = &[
         is_person_only: true,
         ..Action::DEFAULT
     },
-    // RFD 0125 D7.5: the browser profile menu's Stop All, one click: every agent's control of every tab ends and its
-    // live leases are revoked (cmux-browser-host LeaseOp::StopAll). The person's alone: an agent never runs it.
-    Action {
-        id: "browser.agents.stopAll",
-        group: GROUP,
-        title: t("ActionCatalog", "action.browser.agents.stopAll", "Stop All Agents"),
-        keywords: &["agent", "agents", "stop", "browser", "control", "automation", "lease", "take back"],
-        category: "browser",
-        symbol: "stop.circle",
-        surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        targets: &["pane"],
-        cli_name: "action browser-agents-stop-all",
-        is_person_only: true,
-        ..Action::DEFAULT
-    },
     Action {
         id: "password.importCSV",
         group: GROUP,

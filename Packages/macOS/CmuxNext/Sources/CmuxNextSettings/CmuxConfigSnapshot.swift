@@ -70,8 +70,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var browserBuiltInAdBlocker = BuiltInAdBlockerSetting.fallback
     /// `browser.showAgentCursor`; on when unset.
     public var browserShowAgentCursor = AgentCursorSetting.fallback
-    /// RFD 0125 D7.5: the marks and Stop a browser pane shows while an agent drives it; off by default.
-    public var browserAgentDriveIndicator = BrowserAgentDriveSetting.fallback
     /// `browser.agentMouse.*`: how an agent's pointer moves; human motion,
     /// 350 ms cap when unset.
     public var browserAgentMouse = AgentMouseSetting.fallback
@@ -429,7 +427,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         snapshot.take(HomeChiefBubbleStyleSetting.parse(root), \.homeChiefBubbleStyle)
         snapshot.take(BuiltInAdBlockerSetting.parse(root), \.browserBuiltInAdBlocker)
         snapshot.take(AgentCursorSetting.parse(root), \.browserShowAgentCursor)
-        snapshot.take(BrowserAgentDriveSetting.parse(root), \.browserAgentDriveIndicator)
         snapshot.take(AgentMouseSetting.parse(root), \.browserAgentMouse)
         snapshot.takeHome(root)
         snapshot.takePlainKeys(root)
