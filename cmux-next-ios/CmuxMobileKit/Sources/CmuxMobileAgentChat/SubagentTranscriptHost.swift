@@ -1,5 +1,5 @@
 #if os(iOS)
-import CmuxMobileArtifacts
+import CmuxMobileDiff
 import SwiftUI
 import UIKit
 

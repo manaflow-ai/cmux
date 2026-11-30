@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileArtifacts
+import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
 import Foundation
