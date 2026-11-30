@@ -202,7 +202,10 @@ class WorkflowShape(unittest.TestCase):
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30}.get(key, 15)
+                         "compile-rust": 70, "compile-ios-rust": 30,
+                         # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
+                         # (TS_TIMEOUT_S), and again on the base for a red.
+                         "compile-ts": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -778,7 +781,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         poster = job(doc, "post")
         self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
-                                         "compile-swift-tests", "compile-swift"])
+                                         "compile-swift-tests", "compile-swift", "compile-ts"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -3098,9 +3101,9 @@ class MergedTreeCompile(unittest.TestCase):
     def test_compile_route_names_the_typescript_workspaces_a_change_reaches(self):
         route = self.module.ts_route
         self.assertEqual(route(["workers/presence/src/index.ts"]), ["presence"])
-        # A nested workspace owns its own paths: the sdk, not the worker around it.
-        self.assertEqual(route(["workers/cmux-vm/sdk/src/a.ts"]), ["cmux-vm-sdk"])
-        self.assertEqual(route(["workers/cmux-vm/src/a.ts"]), ["backend", "cmux-vm", "release-rails"])
+        # A nested workspace owns its own paths (the sdk, not the worker around it); backend imports it.
+        self.assertEqual(route(["workers/cmux-vm/sdk/src/a.ts"]), ["backend", "cmux-vm-sdk"])
+        self.assertEqual(route(["workers/cmux-vm/src/a.ts"]), ["backend", "release-rails", "cmux-vm"])
         # A shared library reaches every workspace that imports it.
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),

@@ -2186,9 +2186,9 @@ jobs:
   # one read and one dispatch with the run's token. vars.CI_MERGED_PAST_RED=0 turns it off.
   merged-past-red:
     name: merged before its gates went red
-    needs: [fast-gates, compile-swift, compile-swift-tests, compile-rust, compile-ios-rust, cargo-locks]
+    needs: [fast-gates, compile-swift, compile-swift-tests, compile-rust, compile-ios-rust, cargo-locks, compile-ts]
     if: ${{ (failure() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_MERGED_PAST_RED) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write
