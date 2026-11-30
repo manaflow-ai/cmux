@@ -702,3 +702,149 @@ fn a_jailed_machines_meta_lives_outside_its_chroot() {
     assert_eq!(host.vsock_path(&chroot), chroot.join("run").join("v.sock"));
     assert_eq!(host.vsock_uds(), "run/v.sock");
 }
+
+/// A stand-in for a Firecracker that was killed but is slow to go: a child process that
+/// listens on `api` itself (so the socket's peer pid is the child's), and a grandchild that
+/// holds the same listening socket open for `linger_s` more seconds after the child is killed.
+/// A connect to `api` keeps succeeding for that long, as it does to a real VMM whose guest
+/// memory is still being freed. Returns the child's pid once the socket answers.
+#[cfg(target_os = "linux")]
+async fn lingering_vmm(api: &Path, linger_s: u32) -> u32 {
+    use std::os::unix::ffi::OsStrExt;
+    let _ = std::fs::remove_file(api);
+    let bytes = api.as_os_str().as_bytes();
+    // SAFETY: an all-zero sockaddr_un is a valid value; the path is copied in below.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    assert!(bytes.len() < addr.sun_path.len(), "socket path too long for the test");
+    for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
+        *dst = *src as libc::c_char;
+    }
+    let len = libc::socklen_t::try_from(size_of::<libc::sockaddr_un>()).unwrap();
+    // SAFETY: fork(2); the child calls only async-signal-safe functions (socket, bind, listen,
+    // close_range, fork, usleep, sleep, pause, _exit) on memory prepared above, and never returns into the test.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork failed");
+    if pid == 0 {
+        // SAFETY: as above; `addr` is a valid sockaddr_un of length `len`.
+        unsafe {
+            // Drop every descriptor inherited from the test process: a socket of another
+            // test running beside this one would otherwise stay open in the stand-in.
+            libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, 0);
+            let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+            if fd < 0 || libc::bind(fd, (&raw const addr).cast::<libc::sockaddr>(), len) != 0 {
+                libc::_exit(1);
+            }
+            let me = libc::getpid();
+            if libc::fork() == 0 {
+                // The grandchild: outlives the kill of its parent, holding the socket. It
+                // keeps none of the test's output pipes, so the test run does not wait on it.
+                libc::close(0);
+                libc::close(1);
+                libc::close(2);
+                while libc::getppid() == me {
+                    libc::usleep(10_000);
+                }
+                libc::sleep(linger_s);
+                libc::_exit(0);
+            }
+            // Listen only once the grandchild holds the socket: the test kills this process as
+            // soon as the socket answers.
+            if libc::listen(fd, 64) != 0 {
+                libc::_exit(1);
+            }
+            loop {
+                libc::pause();
+            }
+        }
+    }
+    let pid = u32::try_from(pid).unwrap();
+    for _ in 0..500 {
+        if cmd::firecracker_pid(api).await == Some(pid) {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the stand-in VMM never listened on {}", api.display());
+}
+
+/// The scw disk-pause loss: the snapshot is written, the VMM is killed, and its API socket
+/// still answers for a while (a large guest being freed). The write-out must keep the snapshot
+/// and take the machine as paused on disk, not discard the only copy and say "left it in
+/// memory" for a process that is already going.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_killed_vmm_that_still_answers_keeps_its_snapshot() {
+    let m = fake_machine("slowexit", RunState::Paused, &[], 0).await;
+    let dir = m.host.machine_dir(&m.id);
+    let api = m.host.api_sock(&dir);
+    let pid = lingering_vmm(&api, 2).await;
+    m.host.lock_state().machines.get_mut(&m.id).unwrap().pid = pid;
+    let next = dir.join(PAUSE_NEXT_DIR);
+    std::fs::create_dir_all(&next).unwrap();
+    std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    std::fs::write(next.join("vmstate"), b"state").unwrap();
+    let meta = m.host.machine(&m.id).unwrap();
+
+    let t = Instant::now();
+    let mem_bytes = m
+        .host
+        .stop_and_commit(&m.id, &meta, false, Duration::from_secs(20))
+        .await
+        .expect("a write-out whose VMM was killed must not fail");
+
+    assert_eq!(mem_bytes, 12);
+    let pause = dir.join(PAUSE_DIR);
+    assert_eq!(std::fs::read(pause.join("mem")).unwrap(), b"guest memory");
+    assert!(!next.exists(), "pause.next was not committed");
+    let after = m.host.machine(&m.id).unwrap();
+    assert_eq!(after.state, RunState::Paused);
+    assert!(after.on_disk, "the machine is not marked on disk");
+    assert_eq!(after.pid, 0);
+    assert!(t.elapsed() >= Duration::from_secs(1), "committed before the VMM was gone");
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// A VMM that outlasts the wait is still not a reason to discard: the snapshot is the only
+/// copy once the kill is sent.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_killed_vmm_that_outlasts_the_wait_still_keeps_its_snapshot() {
+    let m = fake_machine("outlast", RunState::Paused, &[], 0).await;
+    let dir = m.host.machine_dir(&m.id);
+    let pid = lingering_vmm(&m.host.api_sock(&dir), 3).await;
+    m.host.lock_state().machines.get_mut(&m.id).unwrap().pid = pid;
+    let next = dir.join(PAUSE_NEXT_DIR);
+    std::fs::create_dir_all(&next).unwrap();
+    std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    let meta = m.host.machine(&m.id).unwrap();
+
+    m.host.stop_and_commit(&m.id, &meta, false, Duration::from_millis(200)).await.unwrap();
+
+    assert_eq!(std::fs::read(dir.join(PAUSE_DIR).join("mem")).unwrap(), b"guest memory");
+    assert!(m.host.machine(&m.id).unwrap().on_disk);
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
+
+/// No kill sent (the API socket is served by a pid that is not the machine's): the machine is
+/// intact in memory, so the write-out fails and leaves it there.
+#[tokio::test]
+async fn a_vmm_that_was_not_killed_stays_in_memory() {
+    let m = fake_machine("nokill", RunState::Paused, &[], 0).await;
+    let dir = m.host.machine_dir(&m.id);
+    let next = dir.join(PAUSE_NEXT_DIR);
+    std::fs::create_dir_all(&next).unwrap();
+    std::fs::write(next.join("mem"), b"guest memory").unwrap();
+    let meta = m.host.machine(&m.id).unwrap();
+
+    let err =
+        m.host.stop_and_commit(&m.id, &meta, false, Duration::from_millis(200)).await.unwrap_err();
+
+    assert!(err.to_string().contains("left it in memory"), "{err}");
+    assert!(!next.exists());
+    assert!(!dir.join(PAUSE_DIR).exists());
+    let after = m.host.machine(&m.id).unwrap();
+    assert!(!after.on_disk);
+    assert_eq!(after.pid, 1);
+    std::fs::remove_dir_all(&m.root).unwrap();
+}
