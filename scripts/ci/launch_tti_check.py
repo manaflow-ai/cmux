@@ -453,7 +453,7 @@ def put_front(inst: rr.Instance, which: str, made: dict) -> str | None:
         return "no browser tab recorded at seed"
     for step in (("workspace", ws, "focus"), ("tab", tab, "focus")):
         answer = inst.cmux(*step)
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not rr.still_running(answer["error"]):
             return f"putting browser in front failed: {answer['error']}"
     if not rr.wait(lambda: browser_fronted(rr.front(inst.topology())), 10, 0.1):
         return f"browser never showed in the front window: {json.dumps(rr.front(inst.topology()))[:300]}"
