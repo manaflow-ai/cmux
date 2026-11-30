@@ -285,7 +285,7 @@ fn a_relay_or_helper_is_its_executable_not_its_argv() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// A native wrapper harness (`the pool launcher ARGS`, `sr codex ARGS`) runs the agent as its child with
+/// A native wrapper harness (`pool claude ARGS`, `sr codex ARGS`) runs the agent as its child with
 /// the same args plus its own, before them (`claude --settings S ARGS`) or after them
 /// (`cmux-codex ARGS -c model_provider=...`), and that agent starts the MCP servers. The census
 /// took the agent itself for work the harness left running, so no idle wrapped chat ever ended:
@@ -298,7 +298,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
         "forum": {"command": "/home/u/acpmux", "args": ["forum-mcp"]},
     })));
     let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
-    let pool = &format!("/home/u/.local/bin/the pool launcher {args}");
+    let pool = &format!("/home/u/.local/bin/pool claude {args}");
     let claude =
         format!("/opt/homebrew/bin/claude --autocompact 402663 --settings /tmp/s.json {args}");
     let idle = vec![
@@ -346,7 +346,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
     // flag), a wrapper with no args to pass on, or an interpreter running a script.
     for leader in [
         format!("/opt/homebrew/bin/claude {args}"),
-        "/home/u/.local/bin/the pool launcher".to_owned(),
+        "/home/u/.local/bin/pool claude".to_owned(),
         format!("/usr/bin/python3 /tmp/wrap.py claude {args}"),
     ] {
         let census = census_of(&idle, &leader, &servers);
@@ -354,7 +354,7 @@ fn a_native_wrappers_relayed_agent_and_its_servers_let_it_end() {
     }
 }
 
-/// pool names an account's agent with a number (`the pool launcher ARGS`) and runs `claude` for it. The
+/// pool names an account's agent with a number (`pool claude2 ARGS`) and runs `claude` for it. The
 /// census took that `claude` for work the harness left running, so no idle `claude-pool` chat ever
 /// ended: 20 of them up for hours on one Mac (2026-11-03), which with the rest pushed it into swap.
 #[test]
@@ -362,7 +362,7 @@ fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     let servers =
         from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
     let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
-    let pool = &format!("/home/u/.local/bin/the pool launcher {args}");
+    let pool = &format!("/home/u/.local/bin/pool claude2 {args}");
     let claude =
         format!("/home/u/.local/bin/claude --autocompact 404061 --settings /tmp/s.json {args}");
     let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
