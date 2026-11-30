@@ -1,3 +1,5 @@
+//! Tests of `host.rs`: its file stays under the god-file budget.
+
 use super::*;
 
 pub(super) fn machine(
@@ -80,23 +82,6 @@ fn meta_from_before_pause_to_disk_still_loads() {
     assert!(!m.on_disk);
     assert_eq!(m.state_since_ms, 0);
     assert_eq!(eviction_candidate([&m]).as_deref(), Some("vm-1"));
-}
-
-#[test]
-fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
-    let old = json!({
-        "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
-    });
-    let m: MachineMeta = serde_json::from_value(old).unwrap();
-    assert!(!m.dirty_base, "no dirty log to diff against: full");
-    assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
-    let snap = json!({
-        "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "created_unix_ms": 7,
-    });
-    let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
-    assert_eq!(s.last_used_unix_ms, 0);
 }
 
 #[test]
@@ -311,6 +296,30 @@ pub(super) async fn fake_machine(
     FakeMachine { host, id, fc_calls, root }
 }
 
+/// S3 of the security review: a jailed machine's meta (pid, slot, egress the daemon trusts)
+/// is outside the chroot the jail can write, and its sockets are in the one dir it owns.
+#[test]
+fn a_jailed_machines_meta_lives_outside_its_chroot() {
+    let root = PathBuf::from("/tmp/cmux-vmd-meta-test");
+    let host = Host {
+        cfg: Config {
+            root: root.clone(),
+            jail: Some(jail::Jail::new("/usr/local/bin/jailer".into())),
+            ..Config::default()
+        },
+        state: Mutex::new(State::default()),
+        scope: cmux_scope::Scope::new("cmux-vmd meta test"),
+        warm_wanted: Arc::new(tokio::sync::Notify::new()),
+    };
+    let chroot = host.machine_dir("m1");
+    let meta = host.meta_path("m1");
+    assert_eq!(meta, root.join("jail-meta").join("m1.json"));
+    assert!(!meta.starts_with(chroot.parent().unwrap()), "{} in the jail", meta.display());
+    assert_eq!(host.api_sock(&chroot), chroot.join("run").join("api.sock"));
+    assert_eq!(host.vsock_path(&chroot), chroot.join("run").join("v.sock"));
+    assert_eq!(host.vsock_uds(), "run/v.sock");
+}
+
 fn exec_echo() -> ExecRequest {
     ExecRequest {
         program: "echo".into(),
@@ -403,4 +412,21 @@ async fn a_call_in_flight_is_never_paused_under() {
 #[test]
 fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
+}
+
+#[test]
+fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
+    let old = json!({
+        "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
+        "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
+    });
+    let m: MachineMeta = serde_json::from_value(old).unwrap();
+    assert!(!m.dirty_base, "no dirty log to diff against: full");
+    assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
+    let snap = json!({
+        "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
+        "created_unix_ms": 7,
+    });
+    let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
+    assert_eq!(s.last_used_unix_ms, 0);
 }

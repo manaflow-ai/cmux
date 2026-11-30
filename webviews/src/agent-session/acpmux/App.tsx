@@ -894,6 +894,9 @@ const trustHeldLostOn = new WeakMap<object, AcpmuxDirectClient | undefined>();
 const PREVIEW_TURNS = 8;
 /// How long a reveal holds a run open while its row draws.
 const REVEAL_HOLD_MS = 2_000;
+/// The longest the header's tools wait unseen for the host's first snapshot (`headerToolsWait`): a host
+/// that sends none still shows them.
+const HEADER_TOOLS_WAIT_MS = 250;
 /// An inbox notice's thread the person opened (`chat.inbox.thread`): its messages, oldest first.
 // Agent links and `HOST/NAME` refs in replies resolve through the page's acpmux client.
 setSessionRefResolver((query) => callNative<unknown>("chat.session.resolve", { query }));
@@ -1369,6 +1372,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// What the direct client (or the host) last reported; `snapshot` draws a pending harness or
   /// model switch over it (harnessSwitch.ts).
   const [clientSnapshot, setSnapshot] = useState<AcpmuxSnapshot>(() => initialChat?.snapshot ?? cachedSnapshot());
+  // The header's tools wait for the first chats (the copy this page held, the host's, or a beat after
+  // the handshake at most): the Needs you badge widens by its count when the chats come in, and drawn before them it
+  // shoved every tool beside it left in the next frame (gallery app.window#environment-picker, the
+  // tools box 624 -> 580 px). Unseen for that frame, they first draw where they stay.
+  // Keyed on the chats, not on a snapshot coming in: a new chat resets its snapshot on the handshake
+  // (still no chats) a task before the host's arrives.
+  const [toolsBeatOver, setToolsBeatOver] = useState(false);
+  const headerToolsWait = !toolsBeatOver && !initialChat && clientSnapshot.sessions.length === 0;
+  useEffect(() => {
+    if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
+  }, [toolsBeatOver, clientSnapshot]);
+  // The beat counts from the handshake, which the snapshot follows: a page still loading its chunks
+  // spent it before the tools ever drew. A host that never answers still shows them after the reveal hold.
+  useEffect(() => {
+    if (!headerToolsWait) return;
+    const beat = window.setTimeout(() => setToolsBeatOver(true), handshaken ? HEADER_TOOLS_WAIT_MS : REVEAL_HOLD_MS);
+    return () => window.clearTimeout(beat);
+  }, [headerToolsWait, handshaken]);
   if (acpmuxPerf.enabled) {
     // Debug (replay bench RENDERS=1): a pane render with a new client snapshot, or one for another reason.
     acpmuxPerf.render(clientSnapshot === lastPaneClient ? "pane:same-snapshot" : "pane:new-snapshot");
@@ -11946,6 +11967,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pane = drawPaneBody({
     framesDock,
     knowsWhatItIs,
+    headerToolsWait,
     shortcuts,
     setShell,
     inTabRow,

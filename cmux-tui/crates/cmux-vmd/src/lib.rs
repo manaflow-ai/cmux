@@ -16,6 +16,7 @@ pub mod fc;
 pub mod fleet;
 pub mod forward;
 pub mod host;
+pub mod jail;
 pub mod ledger;
 pub mod net;
 pub mod ownhost;

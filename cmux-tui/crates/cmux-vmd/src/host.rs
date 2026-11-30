@@ -5,6 +5,7 @@
 //! ```text
 //! images/<name>/{vmlinux, rootfs.ext4, boot_args?}
 //! machines/<id>/{api.sock, v.sock, rootfs.ext4, console.log, meta.json}
+//! (jailed: the chroot holds run/{api.sock, v.sock}; meta is jail-meta/<id>.json, outside it)
 //! snapshots/<id>/{vmstate, mem, rootfs.ext4, meta.json}
 //! ```
 //!
@@ -28,10 +29,12 @@ use serde_json::json;
 use crate::net::{self, Egress, Slot};
 mod capacity;
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, console, diskstate, fc, vsock};
+use crate::{cmd, console, diskstate, fc, jail, vsock};
 use capacity::contract_capacity;
 
 pub mod cold;
+
+pub mod lease;
 
 #[derive(Debug)]
 pub enum VmdError {
@@ -119,6 +122,10 @@ pub struct Config {
     /// there survive losing this host; the collector pushes a snapshot before deleting it and a
     /// fork of a snapshot this host lacks pulls it. None: this host's disk is the only tier.
     pub cold: Option<Arc<cold::Cold>>,
+    /// Run each Firecracker under the jailer: its own uid, chroot, mount namespace and cgroup
+    /// with memory, CPU and pids limits ([`jail`]). None (the default) runs it as root in its
+    /// network namespace.
+    pub jail: Option<jail::Jail>,
     /// Per-machine abuse limits and egress pool (`net::Limits`); the default limits nothing.
     pub limits: net::Limits,
     /// Quarantine a machine whose dropped tcp/25 attempts in one abuse sweep reach this; 0 is off.
@@ -131,6 +138,11 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// MiB the root filesystem keeps free once every sparse disk is full; 0 is off (S6).
+    pub disk_reserve_mib: u64,
+    /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
+    /// is paused to disk and kept. None (the default) is off.
+    pub lease_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -153,10 +165,13 @@ impl Default for Config {
             snapshot_ttl: None,
             disk_budget_bytes: 0,
             cold: None,
+            jail: None,
             limits: net::Limits::default(),
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_reserve_mib: 0,
+            lease_grace: None,
         }
     }
 }
@@ -222,6 +237,9 @@ fn eviction_candidate<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -
 const PAUSE_DIR: &str = "pause";
 const PAUSE_NEXT_DIR: &str = "pause.next";
 
+mod paths;
+
+mod disk_reserve;
 mod drain;
 
 /// How long a machine restored from disk has for its guest agent to answer.
@@ -321,6 +339,10 @@ struct State {
     gc_last: serde_json::Value,
     /// Killed Firecrackers still tearing down, by slot: each holds its slot's tap until it exits.
     exiting: HashMap<u16, cmd::Exiting>,
+    /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
+    lease_renewed: HashMap<String, u64>,
+    /// What the last lease sweep did, for `GET /v1/leases`.
+    lease_last: serde_json::Value,
 }
 
 /// How long a start waits for the slot's previous Firecracker to exit.
@@ -496,6 +518,15 @@ async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+/// A jailed machine's directory Firecracker writes a snapshot into, before it moves out.
+const SNAPSHOT_OUT: &str = "snapshot-out";
+
+async fn copy_out(src: PathBuf, dst: PathBuf) -> Result<()> {
+    Ok(tokio::task::spawn_blocking(move || jail::copy_out(&src, &dst))
+        .await
+        .map_err(anyhow::Error::from)??)
+}
+
 async fn copy_disk(src: &Path, dst: &Path) -> Result<()> {
     let mut c = cmux_process::Command::new("cp");
     c.args(["--reflink=auto", "--sparse=always"]).arg(src).arg(dst);
@@ -520,6 +551,13 @@ impl Host {
         }
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
+        }
+        if cfg.jail.is_some() {
+            use std::os::unix::fs::PermissionsExt as _;
+            tokio::fs::create_dir_all(jail::machines_base(&cfg.root, &cfg.firecracker)).await?;
+            tokio::fs::create_dir_all(jail::meta_dir(&cfg.root)).await?;
+            // Jailed uids never need the root: each sees only its own chroot.
+            tokio::fs::set_permissions(&cfg.root, std::fs::Permissions::from_mode(0o700)).await?;
         }
         net::init_host(cfg.ipv6, &cfg.limits).await?;
         let host = Arc::new(Self {
@@ -591,6 +629,16 @@ impl Host {
                 .await;
             }
         });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("leases", async move {
+            loop {
+                tokio::time::sleep(lease::LEASE_SWEEP).await;
+                let Some(host) = weak.upgrade() else { return };
+                if host.leases_wanted() {
+                    host.sweep_leases(now_ms()).await;
+                }
+            }
+        });
         Ok(host)
     }
 
@@ -622,17 +670,44 @@ impl Host {
                 self.lock_state().snapshots.insert(meta.id.clone(), meta);
             }
         }
-        let mut dirs = tokio::fs::read_dir(self.cfg.root.join("machines")).await?;
+        if let Some(j) = &self.cfg.jail {
+            // Slots of deleted machines whose cgroup outlived them: free once it is gone.
+            for (id, slot) in jail::holds(&self.cfg.root) {
+                match j.remove_cgroup(&id).await {
+                    true => jail::clear_hold(&self.cfg.root, &id),
+                    false => drop(self.lock_state().slots.insert(slot)),
+                }
+            }
+        }
+        let mut dirs = tokio::fs::read_dir(self.machines_base()).await?;
         while let Some(e) = dirs.next_entry().await? {
-            let meta = match tokio::fs::read(e.path().join("meta.json")).await {
-                Ok(b) => serde_json::from_slice::<MachineMeta>(&b).ok(),
-                Err(_) => None,
+            let dir = match self.cfg.jail {
+                Some(_) => e.path().join("root"),
+                None => e.path(),
             };
+            // Jailed, meta sits outside the chroot. A chroot with it inside is from before that
+            // layout (sockets at its top, not in `run/`): its meta is the jail's to forge, so it
+            // is neither adopted nor killed; its slot stays taken and an operator removes it.
+            let meta_file = match (&self.cfg.jail, e.file_name().to_str()) {
+                (Some(_), Some(id)) => self.meta_path(id),
+                _ => dir.join("meta.json"),
+            };
+            let bytes = tokio::fs::read(&meta_file).await.ok();
+            if bytes.is_none() && self.cfg.jail.is_some() {
+                if let Ok(b) = tokio::fs::read(dir.join("meta.json")).await
+                    && let Ok(m) = serde_json::from_slice::<MachineMeta>(&b)
+                {
+                    eprintln!("cmux-vmd: {} has the old jail layout; left as is", dir.display());
+                    self.lock_state().slots.insert(m.slot);
+                }
+                continue;
+            }
+            let meta = bytes.and_then(|b| serde_json::from_slice::<MachineMeta>(&b).ok());
             let found = match &meta {
                 Some(m) => Some(classify(
                     m,
-                    cmd::firecracker_pid(&e.path()).await,
-                    &e.path().join(PAUSE_DIR),
+                    cmd::firecracker_pid(&self.api_sock(&dir)).await,
+                    &dir.join(PAUSE_DIR),
                 )),
                 None => None,
             };
@@ -705,7 +780,11 @@ impl Host {
                         meta.id
                     );
                     let _ = net::teardown(&Slot { n: meta.slot }).await;
-                    let _ = tokio::fs::remove_dir_all(e.path()).await;
+                    self.kill_vmm(&meta.id, &dir, 0).await;
+                    if !self.remove_machine_files(&dir, Some(meta.slot)).await {
+                        // Its cgroup outlived it: keep the slot (its uid) off other machines.
+                        self.lock_state().slots.insert(meta.slot);
+                    }
                 }
                 (None, _) => {}
             }
@@ -737,10 +816,6 @@ impl Host {
         self.lock_state().machines.get(id).cloned().ok_or(VmdError::MachineNotFound)
     }
 
-    fn machine_dir(&self, id: &str) -> PathBuf {
-        self.cfg.root.join("machines").join(id)
-    }
-
     fn snapshot_dir(&self, id: &str) -> PathBuf {
         self.cfg.root.join("snapshots").join(id)
     }
@@ -759,8 +834,17 @@ impl Host {
     }
 
     /// Kill the Firecracker behind `dir`; one still exiting is held against `slot`.
-    async fn kill_in_slot(&self, dir: &Path, pid: u32, slot: u16) {
-        if let Some(e) = cmd::kill_firecracker(dir, pid).await {
+    async fn kill_in_slot(&self, id: &str, dir: &Path, pid: u32, slot: u16) {
+        if let Some(j) = &self.cfg.jail
+            && !id.is_empty()
+            && j.kill(id).await
+        {
+            self.lock_state().children.remove(&pid);
+            return;
+        }
+        if pid != 0
+            && let Some(e) = cmd::kill_firecracker(&self.api_sock(dir), pid).await
+        {
             eprintln!(
                 "cmux-vmd: firecracker {pid} in slot {slot} still exiting; the next start there waits"
             );
@@ -868,6 +952,7 @@ impl Host {
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "disk_reserve_mib": self.cfg.disk_reserve_mib,
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
             "diff_pause": self.cfg.diff_pause,
@@ -995,14 +1080,66 @@ impl Host {
 
     /// Start Firecracker for machine `id` inside `slot`'s namespace; returns its pid once the API
     /// socket is up.
-    async fn spawn_firecracker(&self, dir: &Path, slot: &Slot) -> Result<u32> {
+    async fn spawn_firecracker(
+        &self,
+        dir: &Path,
+        slot: &Slot,
+        vcpus: u8,
+        mem_mib: u32,
+    ) -> Result<u32> {
         self.settle_slot(slot.n).await?;
         let log = console::open(&dir.join("console.log"))?;
-        let mut c = cmux_process::Command::new("ip");
-        c.args(["netns", "exec", &slot.netns()])
-            .arg(&self.cfg.firecracker)
-            .args(["--api-sock", "api.sock", "--level", "Warning"])
-            .current_dir(dir)
+        let api_arg = match self.cfg.jail {
+            Some(_) => "run/api.sock",
+            None => "api.sock",
+        };
+        let fc_args = ["--api-sock", api_arg, "--level", "Warning"];
+        let mut c = match &self.cfg.jail {
+            None => {
+                let mut c = cmux_process::Command::new("ip");
+                c.args(["netns", "exec", &slot.netns()]).arg(&self.cfg.firecracker).args(fc_args);
+                c
+            }
+            Some(j) => {
+                // The chroot is the machine directory. It stays root's (0755), so the jail can't
+                // put a name in it that root later opens; its uid gets `run/` (its sockets) and
+                // the files it writes (the disk, a snapshot's out dir), each by fd, never through
+                // a symlink, never a linked-in shared file.
+                let uid = j.uid(slot.n);
+                let run = dir.join(jail::RUN_DIR);
+                match std::fs::create_dir(&run) {
+                    Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                        return Err(e.into());
+                    }
+                    _ => {}
+                }
+                jail::own(&run, uid)?;
+                for f in ["rootfs.ext4", SNAPSHOT_OUT] {
+                    match jail::own(&dir.join(f), uid) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                }
+                let id = dir
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| anyhow!("bad chroot {}", dir.display()))?;
+                let mut c = cmux_process::Command::new(&j.jailer);
+                c.args(j.args(
+                    id,
+                    &self.cfg.firecracker,
+                    &jail::chroot_base(&self.cfg.root),
+                    &Path::new("/var/run/netns").join(slot.netns()),
+                    slot.n,
+                    vcpus,
+                    mem_mib,
+                    &fc_args,
+                ));
+                c
+            }
+        };
+        c.current_dir(dir)
             .stdin(cmux_process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -1010,7 +1147,7 @@ impl Host {
         // Until its API socket is up the handle owns it: an early return drops (ends) it.
         let mut child = c.spawn().context("spawn firecracker")?;
         let pid = child.id();
-        let sock = dir.join("api.sock");
+        let sock = self.api_sock(dir);
         let start = Instant::now();
         while !sock.exists() {
             if start.elapsed() > Duration::from_secs(5) {
@@ -1046,7 +1183,7 @@ impl Host {
                     (slot, built)
                 }
                 Err(e) => {
-                    let _ = tokio::fs::remove_dir_all(&dir).await;
+                    self.remove_machine_files(&dir, None).await;
                     return Err(e);
                 }
             },
@@ -1056,7 +1193,7 @@ impl Host {
             Err(e) => {
                 let _ = net::teardown(&slot).await;
                 self.free_slot(slot.n);
-                let _ = tokio::fs::remove_dir_all(&dir).await;
+                self.remove_machine_files(&dir, Some(slot.n)).await;
                 Err(e.into())
             }
         }
@@ -1064,11 +1201,15 @@ impl Host {
 
     async fn abandon(&self, dir: &Path, slot: &Slot, pid: Option<u32>) {
         if let Some(pid) = pid {
-            self.kill_in_slot(dir, pid, slot.n).await;
+            let id =
+                dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
+            self.kill_in_slot(id, dir, pid, slot.n).await;
         }
         let _ = net::teardown(slot).await;
-        self.free_slot(slot.n);
-        let _ = tokio::fs::remove_dir_all(dir).await;
+        // A slot is its jail uid: free it only once that uid's cgroup is gone.
+        if self.remove_machine_files(dir, Some(slot.n)).await {
+            self.free_slot(slot.n);
+        }
     }
 
     /// Cold-boot a machine from an image. Timing: `boot_ms` runs from the first API call to the
@@ -1092,12 +1233,19 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&image_dir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
+        let kernel = match self.fc_input(&dir, &image_dir.join("vmlinux"), "vmlinux").await {
+            Ok(k) => k,
+            Err(e) => {
+                self.abandon(&dir, &slot, None).await;
+                return Err(e);
+            }
+        };
         let disk_ms = ms(t);
-        let pid = match self.spawn_firecracker(&dir, &slot).await {
+        let pid = match self.spawn_firecracker(&dir, &slot, vcpus, mem_mib).await {
             Ok(p) => p,
             Err(e) => {
                 self.abandon(&dir, &slot, None).await;
@@ -1112,21 +1260,21 @@ impl Host {
             extra.trim()
         );
         let t = Instant::now();
-        let api = dir.join("api.sock");
+        let api = self.api_sock(&dir);
         let booted = async {
             fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": image_dir.join("vmlinux"), "boot_args": boot_args.trim(),
+                "kernel_image_path": kernel, "boot_args": boot_args.trim(),
             }))).await?;
             fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
                 "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
             }))).await?;
             fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
             fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
-            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": "v.sock"}))).await?;
+            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": self.vsock_uds()}))).await?;
             fc::call(&api, "PUT", "/mmds/config", Some(&mmds_config())).await?;
             fc::call(&api, "PUT", "/mmds", Some(&mmds_data(&id))).await?;
             fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"}))).await?;
-            vsock::wait_ready(&dir.join("v.sock"), self.cfg.boot_timeout).await
+            vsock::wait_ready(&self.vsock_path(&dir), self.cfg.boot_timeout).await
         }
         .await;
         let uptime_ms = match booted {
@@ -1157,7 +1305,7 @@ impl Host {
             dirty_base: false,
             own_mem: false,
         };
-        write_json(&dir.join("meta.json"), &meta).await?;
+        write_json(&self.meta_path(&id), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
         let timing = json!({"net_ms": net_ms, "disk_ms": disk_ms, "boot_ms": boot_ms, "guest_uptime_ms": uptime_ms, "total_ms": ms(t_all)});
         Ok((meta, timing))
@@ -1171,7 +1319,7 @@ impl Host {
             m.state_since_ms = now_ms();
             m.clone()
         };
-        write_json(&self.machine_dir(id).join("meta.json"), &meta).await
+        write_json(&self.meta_path(id), &meta).await
     }
 
     /// Pause with the host's default: in memory, or to disk when `pause_to_disk` is set.
@@ -1200,7 +1348,7 @@ impl Host {
         }
         let t = Instant::now();
         fc::call(
-            &self.machine_dir(id).join("api.sock"),
+            &self.api_sock(&self.machine_dir(id)),
             "PATCH",
             "/vm",
             Some(&json!({"state": "Paused"})),
@@ -1218,7 +1366,7 @@ impl Host {
     /// is merged onto `pause/mem` once Firecracker is gone; a refused diff falls back to full.
     async fn write_out(&self, id: &str, m: &MachineMeta) -> Result<serde_json::Value> {
         let dir = self.machine_dir(id);
-        let api = dir.join("api.sock");
+        let api = self.api_sock(&dir);
         let next = dir.join(PAUSE_NEXT_DIR);
         let t = Instant::now();
         let was_running = m.state == RunState::Running;
@@ -1232,11 +1380,15 @@ impl Host {
         let written = async {
             let _ = tokio::fs::remove_dir_all(&next).await;
             tokio::fs::create_dir_all(&next).await?;
+            // Jailed, the VMM writes as its own uid, inside its chroot.
+            if let Some(j) = &self.cfg.jail {
+                jail::own(&next, j.uid(m.slot))?;
+            }
             let mut kind = "full";
             if diff_ok {
                 let diff = fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                    "snapshot_type": "Diff", "snapshot_path": next.join("vmstate"),
-                    "mem_file_path": next.join(diskstate::MEM_DIFF),
+                    "snapshot_type": "Diff", "snapshot_path": self.fc_path(&dir, &next.join("vmstate")),
+                    "mem_file_path": self.fc_path(&dir, &next.join(diskstate::MEM_DIFF)),
                 }))).await;
                 match diff {
                     Ok(_) => kind = "diff",
@@ -1248,7 +1400,8 @@ impl Host {
             }
             if kind == "full" {
                 fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                    "snapshot_type": "Full", "snapshot_path": next.join("vmstate"), "mem_file_path": next.join("mem"),
+                    "snapshot_type": "Full", "snapshot_path": self.fc_path(&dir, &next.join("vmstate")),
+                    "mem_file_path": self.fc_path(&dir, &next.join("mem")),
                 }))).await?;
             }
             tokio::fs::write(next.join(diskstate::COMPLETE), b"").await?;
@@ -1270,13 +1423,17 @@ impl Host {
             return Err(e);
         }
         let write_ms = ms(t);
-        self.kill_in_slot(&dir, m.pid, m.slot).await;
-        if cmd::firecracker_pid(&dir).await.is_some() {
+        self.kill_in_slot(id, &dir, m.pid, m.slot).await;
+        if cmd::firecracker_pid(&api).await.is_some() {
             let _ = tokio::fs::remove_dir_all(&next).await;
             if was_running {
                 let _ = fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await;
             }
             return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
+        }
+        // The jailer leaves the cgroup behind; the resume's jailer makes a fresh one.
+        if let Some(j) = &self.cfg.jail {
+            j.remove_cgroup(id).await;
         }
         let t = Instant::now();
         let (n2, p2) = (next.clone(), pause.clone());
@@ -1285,8 +1442,8 @@ impl Host {
             .map_err(anyhow::Error::from)?
             .map_err(anyhow::Error::from)?;
         let merge_ms = ms(t);
-        for s in ["api.sock", "v.sock"] {
-            let _ = tokio::fs::remove_file(dir.join(s)).await;
+        for s in [self.api_sock(&dir), self.vsock_path(&dir)] {
+            let _ = tokio::fs::remove_file(s).await;
         }
         let mem_bytes = std::fs::metadata(pause.join("mem")).map(|f| f.len()).unwrap_or(0);
         let meta = {
@@ -1300,7 +1457,16 @@ impl Host {
             mm.state_since_ms = now_ms();
             mm.clone()
         };
-        write_json(&dir.join("meta.json"), &meta).await?;
+        write_json(&self.meta_path(id), &meta).await?;
+        // The VMM that wrote it is gone (its whole cgroup): give the image back to root, read
+        // only. A refusal (a symlink or hard link it planted) leaves the machine on disk with the
+        // image still the jail's: its resume reads it inside the jail, and a snapshot of it goes
+        // through `jail::copy_out`, which refuses the same links, so root never reads through one.
+        if self.cfg.jail.is_some()
+            && let Err(e) = jail::seal_dir(&pause, &["vmstate", "mem"])
+        {
+            eprintln!("cmux-vmd: sealing the pause image of {id}: {e:#}");
+        }
         Ok(json!({
             "pause_ms": pause_ms, "write_ms": write_ms, "merge_ms": merge_ms, "mem_bytes": mem_bytes,
             "snapshot_type": kind, "written_bytes": written_bytes, "on_disk": true,
@@ -1336,7 +1502,7 @@ impl Host {
     async fn resume_in_memory(&self, id: &str) -> Result<serde_json::Value> {
         let t = Instant::now();
         fc::call(
-            &self.machine_dir(id).join("api.sock"),
+            &self.api_sock(&self.machine_dir(id)),
             "PATCH",
             "/vm",
             Some(&json!({"state": "Resumed"})),
@@ -1344,7 +1510,8 @@ impl Host {
         .await?;
         let resume_ms = ms(t);
         self.set_state(id, RunState::Running).await?;
-        let clock = sync_clock(&self.machine_dir(id).join("v.sock")).await;
+        self.lock_state().last_active.insert(id.to_owned(), Instant::now());
+        let clock = sync_clock(&self.vsock_path(&self.machine_dir(id))).await;
         Ok(json!({"resume_ms": resume_ms, "clock": clock}))
     }
 
@@ -1355,20 +1522,20 @@ impl Host {
         let dir = self.machine_dir(id);
         let pause = dir.join(PAUSE_DIR);
         let slot = Slot { n: m.slot };
-        for s in ["api.sock", "v.sock"] {
-            let _ = tokio::fs::remove_file(dir.join(s)).await;
+        for s in [self.api_sock(&dir), self.vsock_path(&dir)] {
+            let _ = tokio::fs::remove_file(s).await;
         }
         let t = Instant::now();
-        let pid = self.spawn_firecracker(&dir, &slot).await?;
-        let api = dir.join("api.sock");
+        let pid = self.spawn_firecracker(&dir, &slot, m.vcpus, m.mem_mib).await?;
+        let api = self.api_sock(&dir);
         let restored = async {
             fc::call(
                 &api,
                 "PUT",
                 "/snapshot/load",
                 Some(&json!({
-                    "snapshot_path": pause.join("vmstate"),
-                    "mem_backend": {"backend_type": "File", "backend_path": pause.join("mem")},
+                    "snapshot_path": self.fc_path(&dir, &pause.join("vmstate")),
+                    "mem_backend": {"backend_type": "File", "backend_path": self.fc_path(&dir, &pause.join("mem"))},
                     "track_dirty_pages": self.cfg.diff_pause,
                     "resume_vm": false,
                 })),
@@ -1377,7 +1544,7 @@ impl Host {
             fc::call(&api, "PUT", "/mmds", Some(&mmds_data(id))).await?;
             fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await?;
             let restore_ms = ms(t);
-            vsock::wait_ready(&dir.join("v.sock"), DISK_RESUME_READY)
+            vsock::wait_ready(&self.vsock_path(&dir), DISK_RESUME_READY)
                 .await
                 .context("guest agent never answered after resume from disk")?;
             Ok::<_, anyhow::Error>(restore_ms)
@@ -1387,14 +1554,17 @@ impl Host {
             Ok(r) => r,
             Err(e) => {
                 let console = tail(&dir.join("console.log"), 2000);
-                self.kill_in_slot(&dir, pid, m.slot).await;
+                self.kill_in_slot(id, &dir, pid, m.slot).await;
+                if let Some(j) = &self.cfg.jail {
+                    j.remove_cgroup(id).await;
+                }
                 return Err(e
                     .context(format!("resume from disk failed; console tail:\n{console}"))
                     .into());
             }
         };
         let ready_ms = ms(t);
-        let clock = sync_clock(&dir.join("v.sock")).await;
+        let clock = sync_clock(&self.vsock_path(&dir)).await;
         let meta = {
             let mut st = self.lock_state();
             let mm = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
@@ -1405,7 +1575,7 @@ impl Host {
             mm.state_since_ms = now_ms();
             mm.clone()
         };
-        write_json(&dir.join("meta.json"), &meta).await?;
+        write_json(&self.meta_path(id), &meta).await?;
         // The memory file is MAP_PRIVATE-mapped by the new Firecracker; `pause/` stays until the
         // next write-out replaces it or the machine is deleted.
         Ok(
@@ -1420,7 +1590,7 @@ impl Host {
         let _g = lock.lock().await;
         let m = self.machine(id)?;
         let mdir = self.machine_dir(id);
-        let api = mdir.join("api.sock");
+        let api = self.api_sock(&mdir);
         let sid = new_id("snap");
         let sdir = self.snapshot_dir(&sid);
         tokio::fs::create_dir_all(&sdir).await?;
@@ -1432,15 +1602,45 @@ impl Host {
         let result = async {
             let t = Instant::now();
             if m.on_disk {
-                // No Firecracker to ask: the pause snapshot already is one.
+                // No Firecracker to ask: the pause snapshot already is one. Jailed, the copies
+                // never follow a link the jail planted (`jail::copy_out`).
                 let pause = mdir.join(PAUSE_DIR);
                 for f in ["vmstate", "mem"] {
-                    copy_disk(&pause.join(f), &sdir.join(f)).await?;
+                    match self.cfg.jail {
+                        Some(_) => copy_out(pause.join(f), sdir.join(f)).await?,
+                        None => copy_disk(&pause.join(f), &sdir.join(f)).await?,
+                    }
                 }
             } else {
-                fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                    "snapshot_type": "Full", "snapshot_path": sdir.join("vmstate"), "mem_file_path": sdir.join("mem"),
-                }))).await?;
+                // A jailed Firecracker writes only inside its chroot: into its out dir, then the
+                // files move to the snapshot and go back to root, read only.
+                let out = match &self.cfg.jail {
+                    Some(j) => {
+                        let out = mdir.join(SNAPSHOT_OUT);
+                        tokio::fs::create_dir_all(&out).await?;
+                        jail::own(&out, j.uid(m.slot))?;
+                        out
+                    }
+                    None => sdir.clone(),
+                };
+                fc::call(
+                    &api,
+                    "PUT",
+                    "/snapshot/create",
+                    Some(&json!({
+                        "snapshot_type": "Full",
+                        "snapshot_path": self.fc_path(&mdir, &out.join("vmstate")),
+                        "mem_file_path": self.fc_path(&mdir, &out.join("mem")),
+                    })),
+                )
+                .await?;
+                // The VMM is still alive and may hold the files open, so they are copied to new
+                // root-owned inodes (a reflink where it can) rather than moved and sealed.
+                if self.cfg.jail.is_some() {
+                    for f in ["vmstate", "mem"] {
+                        copy_out(out.join(f), sdir.join(f)).await?;
+                    }
+                }
             }
             if !m.on_disk {
                 // Firecracker restarts its dirty-page log at every snapshot, so a diff from here
@@ -1458,10 +1658,13 @@ impl Host {
         let clock = if m.state == RunState::Running {
             fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await?;
             // The pause spanned the memory write and the disk copy.
-            sync_clock(&mdir.join("v.sock")).await
+            sync_clock(&self.vsock_path(&mdir)).await
         } else {
             serde_json::Value::Null
         };
+        if self.cfg.jail.is_some() {
+            let _ = tokio::fs::remove_dir_all(mdir.join(SNAPSHOT_OUT)).await;
+        }
         let (snapshot_ms, disk_ms) = match result {
             Ok(r) => r,
             Err(e) => {
@@ -1515,19 +1718,31 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&sdir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
+        let staged = async {
+            let vmstate = self.fc_input(&dir, &sdir.join("vmstate"), "snapshot.vmstate").await?;
+            let mem = self.fc_input(&dir, &sdir.join("mem"), "snapshot.mem").await?;
+            Ok::<_, VmdError>((vmstate, mem))
+        };
+        let (vmstate, mem) = match staged.await {
+            Ok(s) => s,
+            Err(e) => {
+                self.abandon(&dir, &slot, None).await;
+                return Err(e);
+            }
+        };
         let disk_ms = ms(t);
-        let pid = match self.spawn_firecracker(&dir, &slot).await {
+        let pid = match self.spawn_firecracker(&dir, &slot, snap.vcpus, snap.mem_mib).await {
             Ok(p) => p,
             Err(e) => {
                 self.abandon(&dir, &slot, None).await;
                 return Err(e);
             }
         };
-        let api = dir.join("api.sock");
+        let api = self.api_sock(&dir);
         let t = Instant::now();
         let restored = async {
             fc::call(
@@ -1535,8 +1750,8 @@ impl Host {
                 "PUT",
                 "/snapshot/load",
                 Some(&json!({
-                    "snapshot_path": sdir.join("vmstate"),
-                    "mem_backend": {"backend_type": "File", "backend_path": sdir.join("mem")},
+                    "snapshot_path": vmstate,
+                    "mem_backend": {"backend_type": "File", "backend_path": mem},
                     "resume_vm": false,
                 })),
             )
@@ -1557,14 +1772,14 @@ impl Host {
                 return Err(e.context(format!("restore failed; console tail:\n{console}")).into());
             }
         };
-        let ready = vsock::wait_ready(&dir.join("v.sock"), Duration::from_secs(10)).await;
+        let ready = vsock::wait_ready(&self.vsock_path(&dir), Duration::from_secs(10)).await;
         let ready_ms = ms(t);
         if let Err(e) = ready {
             self.abandon(&dir, &slot, Some(pid)).await;
             return Err(e.context("forked guest agent never answered").into());
         }
         // The snapshot's clock is the bake's: step it to now before cmux-host looks again.
-        let clock = sync_clock(&dir.join("v.sock")).await;
+        let clock = sync_clock(&self.vsock_path(&dir)).await;
         let name = if req.name.is_empty() { id.clone() } else { req.name.clone() };
         let mut labels = req.labels;
         labels.entry("cmux.vmd/forked-from".into()).or_insert_with(|| sid.to_owned());
@@ -1586,7 +1801,7 @@ impl Host {
             dirty_base: false,
             own_mem: false,
         };
-        write_json(&dir.join("meta.json"), &meta).await?;
+        write_json(&self.meta_path(&id), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
         Ok((
             meta,
@@ -1598,15 +1813,24 @@ impl Host {
         let lock = self.machine_lock(id);
         let _g = lock.lock().await;
         let m = self.machine(id)?;
-        self.kill_in_slot(&self.machine_dir(id), m.pid, m.slot).await;
+        self.kill_in_slot(id, &self.machine_dir(id), m.pid, m.slot).await;
         let slot = Slot { n: m.slot };
         let _ = net::teardown(&slot).await;
-        tokio::fs::remove_dir_all(self.machine_dir(id))
-            .await
-            .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+        let gone = if self.cfg.jail.is_some() {
+            self.remove_machine_files(&self.machine_dir(id), Some(m.slot)).await
+        } else {
+            tokio::fs::remove_dir_all(self.machine_dir(id)).await.or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+            })?;
+            true
+        };
         let mut st = self.lock_state();
         st.machines.remove(id);
-        st.slots.remove(&m.slot);
+        if gone {
+            st.slots.remove(&m.slot);
+        } else {
+            eprintln!("cmux-vmd: cgroup of {id} outlived it; slot {} stays taken", m.slot);
+        }
         st.locks.remove(id);
         st.last_active.remove(id);
         st.inflight.remove(id);
@@ -1647,7 +1871,7 @@ impl Host {
         timeout: Duration,
     ) -> Result<(GuestResponse, Vec<u8>)> {
         let _call = self.begin_guest_call(id, operation).await?;
-        Ok(vsock::exchange(&self.machine_dir(id).join("v.sock"), &req, body, timeout).await?)
+        Ok(vsock::exchange(&self.vsock_path(&self.machine_dir(id)), &req, body, timeout).await?)
     }
 
     /// Count a guest call in flight and resume the machine first if it is paused (resume on
@@ -1836,9 +2060,6 @@ fn tail(path: &Path, max: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests;
-
-/// Raw guest I/O against a guest agent on a Unix socket: the real [`crate::proto::serve_one`]
-/// for a current guest, and a hand-rolled older one that knows only base64.
-#[cfg(test)]
 mod raw_io_tests;
+#[cfg(test)]
+mod tests;
