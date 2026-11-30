@@ -14,8 +14,8 @@
 //! - `--on vm`: my Cloud VM: my one VM (or the one running of several), a new one when I have
 //!   none (`my_vm`);
 //! - `--on cloud`: cmux Cloud decides where it runs (Leo, 2026-11-07: "in the future, the cloud
-//!   kind of namespace will be a bit reserved"), and never asks which VM: today my most recently
-//!   used running chat VM, else a new one (`cloud_vm`); the answer's `placement` (`vm:ID`) names
+//!   kind of namespace will be a bit reserved"), and never asks which VM: today always a new one
+//!   (`cloud_vm`); the answer's `placement` (`vm:ID`) names
 //!   what it chose, so nothing depends on `cloud` meaning a VM;
 //! - `--on vm:new`: a new Cloud VM; `--on vm:ID|NAME`: the app's existing Cloud VM with that id,
 //!   or the one VM with that title, never one made for it. Both are the run `cmux cloud
@@ -53,9 +53,12 @@ use serde_json::{Value, json};
 use super::agents::turn::{self, Begin};
 use super::cloud_start_chat::{self, Machine};
 use super::{GlobalArgs, OutputMode, UsageError};
+use cloud_vm::{cloud_vm, my_vm};
 use cmux_cloud_start_core::machine_repo::Repo;
 
 mod brief;
+pub(crate) mod cloud_token;
+mod cloud_vm;
 mod fallback;
 mod local_repo;
 pub(super) mod topic;
@@ -219,7 +222,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return None;
     }
     let rest = start_words(rest)?;
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
+    let rest = match cloud_token::strip(rest) {
+        Ok(rest) => rest,
+        Err(error) => return Some(usage_failure(&error, global.output)),
+    };
+    let words = cloud_start_chat::lift_output_of(&rest, &mut global.output, TAKES_VALUE);
     // `--fallback` / `--place-timeout`: each target tried in a child, bounded (fallback.rs).
     let (words, ladder) = match fallback::take(&words, TAKES_VALUE) {
         Ok(taken) => taken,
@@ -788,104 +796,6 @@ fn retryable(mut error: Value) -> Value {
     error
 }
 
-/// The VM statuses `--on vm` does not reuse: a VM that is failing or going away.
-const NOT_REUSED: &[&str] = &["failed", "deleting", "deleted", "destroyed"];
-
-/// `--on vm`, "my VM" (Leo's CLI walkthrough, 2026-11-07): the one VM
-/// of yours the app lists, a new one when you have none, or the one running VM of several. Several VMs and not
-/// one running is refused with their names, never guessed; a paused VM resumes when the chat
-/// starts on it (the app's `start-chat --target`).
-fn my_vm(listed: &Value) -> Result<Machine, Value> {
-    let usable = usable_vms(listed)?;
-    let running: Vec<&Value> =
-        usable.iter().copied().filter(|row| row.get_str("status") == Some("running")).collect();
-    // A VM the app is still making (`creating`, not failed) is mine too: never start a second.
-    let making = listed
-        .get("creating")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(|row| row.get_str("status") != Some("failed")));
-    let id = match (usable.as_slice(), running.as_slice()) {
-        ([], _) if making => {
-            return Err(retryable(refusal(
-                "chat_target.vm_starting",
-                "your Cloud VM is still being made".to_owned(),
-                "run this command again once `cmux vm ls` lists it",
-                json!({}),
-            )));
-        }
-        ([], _) => return Ok(Machine::New),
-        ([only], _) | (_, [only]) => only.get_str("machine_id"),
-        _ => None,
-    };
-    if let Some(id) = id {
-        return Ok(Machine::Target(id.to_owned()));
-    }
-    let names: Vec<&str> = usable
-        .iter()
-        .map(|row| row.get_str("title").or(row.get_str("machine_id")).unwrap_or(""))
-        .collect();
-    Err(refusal(
-        "chat_target.which_vm",
-        format!("you have {} Cloud VMs: {}", usable.len(), names.join(", ")),
-        "name one with --on vm:NAME (`cmux vm ls`), or use --on vm:new",
-        json!({"names": names}),
-    ))
-}
-
-/// The VMs `listed` (the app's `cloud list-machines` answer) has that a chat may reuse: not
-/// failing or going away. Refused when the list says signed out, or is not loaded yet.
-fn usable_vms(listed: &Value) -> Result<Vec<&Value>, Value> {
-    if listed.pointer("/account/signed_in") == Some(&Value::Bool(false)) {
-        return Err(refused(&ChatTargetRefusal::SignedOut));
-    }
-    if let Some(error) = not_loaded(listed) {
-        return Err(error);
-    }
-    let rows = listed.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    Ok(rows
-        .iter()
-        .filter(|row| !row.get_str("status").is_some_and(|status| NOT_REUSED.contains(&status)))
-        .collect())
-}
-
-/// The words of a VM title that mark a machine made for something other than chat: a fleet lease
-/// (`lease-…`), a probe, the Cloud dev loop's machine (`cloud-devloop`).
-const NOT_FOR_CHAT: &[&str] = &["lease", "probe", "devloop"];
-
-/// Whether a VM titled `title` was made for something other than chat: one of its words (split
-/// at anything not a letter or digit, any case) is in [`NOT_FOR_CHAT`].
-fn made_for_other_than_chat(title: &str) -> bool {
-    title
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| NOT_FOR_CHAT.iter().any(|other| word.eq_ignore_ascii_case(other)))
-}
-
-/// `--on cloud`: cmux Cloud picks the place, so the person is never asked which VM (the help:
-/// "cmux Cloud runs it; where may change"; `--on vm` may still ask). Today it is the person's
-/// most recently used running chat VM: running, not made for something else
-/// ([`made_for_other_than_chat`]), made by the signed-in person when the list names them
-/// (`account.user`), latest `last_active_at` (else `created_at`) first, the machine id breaking a
-/// tie, so the same list always picks the same VM. None of those: a new VM.
-fn cloud_vm(listed: &Value) -> Result<Machine, Value> {
-    let me = listed.pointer("/account/user").and_then(Value::as_str);
-    let chosen = usable_vms(listed)?
-        .into_iter()
-        .filter(|row| row.get_str("status") == Some("running"))
-        .filter(|row| !made_for_other_than_chat(row.get_str("title").unwrap_or("")))
-        .filter(|row| me.is_none_or(|me| row.get_str("created_by") == Some(me)))
-        .filter_map(|row| row.get_str("machine_id").map(|id| (last_used(row), id)))
-        .max_by(|(left_at, left), (right_at, right)| {
-            left_at.cmp(right_at).then_with(|| right.cmp(left))
-        });
-    Ok(chosen.map_or(Machine::New, |(_, id)| Machine::Target(id.to_owned())))
-}
-
-/// When VM `row` was last used: its `last_active_at`, else its `created_at`. The list's times are
-/// one fixed form (`2026-11-10T23:56:32Z`), so their text sorts as they do.
-fn last_used(row: &Value) -> Option<&str> {
-    row.get_str("last_active_at").or_else(|| row.get_str("created_at"))
-}
-
 /// The app's existing Cloud VM with machine id `id`, else the one VM titled `name`, from its
 /// `cloud list-machines` answer. Err: the ids that matched (none, or several).
 pub(super) fn existing_vm(
@@ -1006,8 +916,10 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
         peers: || super::agents::chat::chat_peers(global),
     };
     // Refused before any target is read, so a signed-out or ambiguous Cloud target says this.
-    if start.repo.is_some() && start.on.as_deref().is_some_and(names_cloud) {
-        return usage_failure(&UsageError::new(REPO_HERE_ONLY), global.output);
+    if start.on.as_deref().is_some_and(names_cloud)
+        && let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused)
+    {
+        return usage_failure(&error, global.output);
     }
     let sources = joined::Sources { hub: joined::hub_peers, rows: || joined::account_rows(global) };
     let route = match route_or_joined(start.on.as_deref(), || route_start(&start, reads), sources) {
@@ -1065,8 +977,8 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
                 return super::wire::print_local_error(&error, global.output, 1);
             }
         },
-        Route::Cloud(_) if start.repo.is_some() => {
-            return usage_failure(&UsageError::new(REPO_HERE_ONLY), global.output);
+        Route::Cloud(_) if let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused) => {
+            return usage_failure(&error, global.output);
         }
         Route::Cloud(_) | Route::Peer(_) => start,
         // A joined machine runs the chat in its own folders: no clone or copy from here.
@@ -1157,8 +1069,18 @@ const JOINED_OWN_FOLDERS: &str = "--repo, --from-folder and --attach carry this 
      chat here or in Cloud; a chat on a joined machine starts in that machine's folders \
      (--cwd DIR there)";
 
-const REPO_HERE_ONLY: &str = "--repo starts a chat here in a clone; a Cloud chat goes to a \
-     repository with cmux chat cd SESSION --repo REPO once it has started";
+/// Why a Cloud chat can't start in a clone of `repo`: the machine clones from GitHub with the access
+/// it has (chat_cd.rs), so a repository elsewhere is refused.
+fn cloud_repo_refused(repo: &Repo) -> Option<UsageError> {
+    if !repo.is_github() {
+        return Some(UsageError::new(format!(
+            "--repo {}: a Cloud chat clones from GitHub (OWNER/NAME); start this one here, \
+             without --on",
+            repo.spec()
+        )));
+    }
+    None
+}
 
 /// `start` with `--repo`'s clone made (or found) and its folder as the chat's `--cwd`; without
 /// `--repo`, `start` as it is. `--cwd` with `--repo` names where the clone goes.
@@ -1442,6 +1364,16 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
     ] {
         if on {
             words.push(flag.to_owned());
+        }
+    }
+    // The clone on the machine before the first prompt (`cloud start-chat --repo`).
+    if let Some(repo) = &start.repo {
+        if let Some(error) = cloud_repo_refused(repo) {
+            return Err(error);
+        }
+        words.extend(["--repo".to_owned(), repo.display()]);
+        if let Some(reference) = &repo.r#ref {
+            words.extend(["--ref".to_owned(), reference.clone()]);
         }
     }
     // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).

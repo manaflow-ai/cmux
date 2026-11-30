@@ -164,7 +164,7 @@ jobs:
         with:
           name: resume-matrix-cmux-tui-${{ github.run_id }}
           path: ${{ runner.temp }}/cmux-tui-bin/cmux-tui
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   machine:
     needs: [plan, build]
@@ -219,7 +219,7 @@ jobs:
             ${{ runner.temp }}/resume-matrix/**/journey.json
             ${{ runner.temp }}/resume-matrix/**/summary.md
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 2  # retention-class: rerun
 
   # The 24 h cell (resume-matrix: day): the machine job's steps with a day's timeouts (cloud-journey.ts DAY_JOURNEY_MS
   # holds its machines twice this long).
@@ -276,7 +276,7 @@ jobs:
             ${{ runner.temp }}/resume-matrix/**/journey.json
             ${{ runner.temp }}/resume-matrix/**/summary.md
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   table:
     needs: [machine, machine-day]
@@ -308,4 +308,4 @@ jobs:
         with:
           name: resume-matrix
           path: ${{ runner.temp }}/samples
-          retention-days: 3
+          retention-days: 3  # retention-class: report
