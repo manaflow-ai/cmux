@@ -847,10 +847,16 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
                 row_height: Option<f64>,
             }
             let facts: Facts = read(request)?;
-            let (edge, display_y) =
-                sidebar_list_drag::probe_edge(facts.used_centre, facts.moving_up, facts.centre, facts.leading);
+            let (edge, display_y) = sidebar_list_drag::probe_edge(
+                facts.used_centre,
+                facts.moving_up,
+                facts.centre,
+                facts.leading,
+            );
             let fraction = match (facts.base_y, facts.row_y, facts.row_height) {
-                (Some(y), Some(row_y), Some(height)) => Some(sidebar_list_drag::row_fraction(y, row_y, height)),
+                (Some(y), Some(row_y), Some(height)) => {
+                    Some(sidebar_list_drag::row_fraction(y, row_y, height))
+                }
                 _ => None,
             };
             json!({ "edge": edge, "displayY": display_y, "fraction": fraction })

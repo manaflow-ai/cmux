@@ -86,18 +86,55 @@ fn only_one_unstacked_row_morphs_and_a_stack_badges_what_it_hides() {
 fn morph_step_scales_the_grab_point_and_steps_into_a_group() {
     let old = rect(8.0, 90.0, 200.0, 30.0);
     // To a 100x60 block slot: the grab point scales, the card follows the pointer on x.
-    let step = morph_step(old, rect(0.0, 0.0, 100.0, 60.0), false, None, 8.0, 50.0, 100.0, 40.0, 10.0).unwrap();
-    assert_eq!(step, MorphStep { frame: rect(30.0, 80.0, 100.0, 60.0), grab_offset_x: 20.0, grab_offset_y: 20.0 });
+    let step =
+        morph_step(old, rect(0.0, 0.0, 100.0, 60.0), false, None, 8.0, 50.0, 100.0, 40.0, 10.0)
+            .unwrap();
+    assert_eq!(
+        step,
+        MorphStep {
+            frame: rect(30.0, 80.0, 100.0, 60.0),
+            grab_offset_x: 20.0,
+            grab_offset_y: 20.0
+        }
+    );
     // Back to its row, into a group one step in: x locks to the inset plus the step.
-    let step = morph_step(old, rect(8.0, 0.0, 200.0, 30.0), true, Some(20.0), 8.0, 50.0, 100.0, 40.0, 10.0).unwrap();
+    let step = morph_step(
+        old,
+        rect(8.0, 0.0, 200.0, 30.0),
+        true,
+        Some(20.0),
+        8.0,
+        50.0,
+        100.0,
+        40.0,
+        10.0,
+    )
+    .unwrap();
     assert_eq!(step.frame, rect(28.0, 90.0, 180.0, 30.0));
     assert_eq!((step.grab_offset_x, step.grab_offset_y), (36.0, 10.0));
     // Already that shape: nothing to do.
-    assert_eq!(morph_step(old, rect(8.0, 0.0, 200.0, 30.0), true, None, 8.0, 50.0, 100.0, 40.0, 10.0), None);
+    assert_eq!(
+        morph_step(old, rect(8.0, 0.0, 200.0, 30.0), true, None, 8.0, 50.0, 100.0, 40.0, 10.0),
+        None
+    );
     // A slot of the same size off the row's x is not a morph either (x is the pointer's there).
-    assert_eq!(morph_step(old, rect(90.0, 0.0, 200.0, 30.0), false, None, 8.0, 50.0, 100.0, 40.0, 10.0), None);
+    assert_eq!(
+        morph_step(old, rect(90.0, 0.0, 200.0, 30.0), false, None, 8.0, 50.0, 100.0, 40.0, 10.0),
+        None
+    );
     // A zero-sized old card keeps the grab point.
-    let step = morph_step(rect(0.0, 0.0, 0.0, 0.0), rect(0.0, 0.0, 10.0, 10.0), false, None, 0.0, 5.0, 5.0, 3.0, 4.0).unwrap();
+    let step = morph_step(
+        rect(0.0, 0.0, 0.0, 0.0),
+        rect(0.0, 0.0, 10.0, 10.0),
+        false,
+        None,
+        0.0,
+        5.0,
+        5.0,
+        3.0,
+        4.0,
+    )
+    .unwrap();
     assert_eq!((step.grab_offset_x, step.grab_offset_y), (3.0, 4.0));
 }
 

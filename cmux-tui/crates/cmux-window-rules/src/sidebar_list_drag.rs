@@ -60,7 +60,12 @@ pub fn probe_points(card: Rect, moving_up: bool) -> (f64, f64) {
 
 /// Which card point decided, as the drop probe names it (`"centre"`, else the leading edge's
 /// `"top"` or `"bottom"`), and the display y it was at.
-pub fn probe_edge(used_centre: bool, moving_up: bool, centre: f64, leading: f64) -> (&'static str, f64) {
+pub fn probe_edge(
+    used_centre: bool,
+    moving_up: bool,
+    centre: f64,
+    leading: f64,
+) -> (&'static str, f64) {
     if used_centre {
         ("centre", centre)
     } else {
@@ -180,11 +185,22 @@ pub fn is_under_card(frame: Rect, cards: &[Rect]) -> bool {
 /// The rows a drag look moves, sorted: those with a view (`with_views`, row indexes) and those the
 /// realization band `[realize_top, realize_bottom)` reaches, found from the last row starting at or
 /// above its top (`row_tops` in y order; the rows do not overlap). None for the band: no realization.
-pub fn look_rows(with_views: &[usize], row_tops: &[f64], realize: Option<(f64, f64)>) -> Vec<usize> {
+pub fn look_rows(
+    with_views: &[usize],
+    row_tops: &[f64],
+    realize: Option<(f64, f64)>,
+) -> Vec<usize> {
     let mut rows: Vec<usize> = with_views.to_vec();
     if let Some((top, bottom)) = realize {
         let start = row_tops.partition_point(|y| *y <= top).saturating_sub(1);
-        rows.extend(row_tops.iter().enumerate().skip(start).take_while(|(_, y)| **y < bottom).map(|(i, _)| i));
+        rows.extend(
+            row_tops
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take_while(|(_, y)| **y < bottom)
+                .map(|(i, _)| i),
+        );
     }
     rows.sort_unstable();
     rows.dedup();
