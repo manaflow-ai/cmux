@@ -448,6 +448,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/venv-with-packages.sh
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Provide Python test dependencies
