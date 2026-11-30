@@ -717,6 +717,17 @@ struct TransportPage: View {
                 Text("Talk to your Mac directly when you share a network. Off: always use the relay.")
             }
             Section {
+                Picker(selection: $settings.tailnetCarrier) {
+                    ForEach(TailnetCarrier.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Tailscale Carrier")
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.transport.tailnetCarrier")
+            } footer: {
+                Text("Race your Mac's direct Tailscale address with the other paths when this phone and your Mac share a Tailscale network. Your Mac needs Tailscale Carrier on too, in Settings → Transport. Off makes no Tailscale call. Applies at the next connection.")
+            }
+            Section {
                 Toggle(isOn: $settings.quietCloudConnect) {
                     Text("Quiet Cloud Connections")
                 }

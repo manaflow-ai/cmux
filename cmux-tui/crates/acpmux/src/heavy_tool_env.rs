@@ -13,13 +13,24 @@
 //! - `GOMAXPROCS`: one per [`GO_WORKER_BYTES`] of room, at most the scope's cores.
 //! - `CARGO_BUILD_JOBS`: one rustc per [`RUSTC_JOB_BYTES`] of room, at most the scope's cores.
 //!
-//! The room is the scope's `MemoryMax` less [`HARNESS_RESERVE`] for the agent beside the tool
-//! (at most half). A background task's env is its session harness's (`hub/bg_tasks.rs`
+//! - `CLAUDE_CODE_TOOL_MEMORY_LIMIT`: the tool cgroup's share of the room, in bytes
+//!   (`session_budget::tool_room`; the tasks slice beside it gets the rest). Claude Code then runs every command it
+//!   starts (Bash, MCP and LSP servers, hooks, subagents) in its own tool cgroup beside the
+//!   harness's scope (`<session slice>/claude-code-bash`), capped there, and tells the agent a
+//!   command died at the limit. Before, they ran in the harness's `run-r*.scope` itself, so a lint
+//!   at the session's cap took the agent's room with it (p4's census, 2026-11-29: 8 kills of
+//!   tsgolint in vm-d6adf898's run-r scope). Other harnesses ignore it.
+//!
+//! The room is the scope's `MemoryMax` less `HARNESS_RESERVE` for the agent beside the tool
+//! (at most half), split between Claude Code's tool cgroup and the session's tasks slice. The Go
+//! and cargo values size to the smaller share, since the same env reaches both. A background task's env is its session harness's (`hub/bg_tasks.rs`
 //! `bg_env`), so it gets the same values; its own scope is the session's total less the same
 //! reserve (`session_budget::task_memory_max`). A value the person's login shell, the daemon's
 //! env or the profile sets wins, and a scope with no memory ceiling sets none.
+// Only Linux reads a session scope's budget; the rest is its arithmetic.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use crate::session_budget::{Budget, HARNESS_RESERVE};
+use crate::session_budget::{Budget, tasks_room, tool_room};
 
 const GIB: u64 = 1 << 30;
 /// `GOMEMLIMIT`'s share of the room, in tenths.
@@ -30,14 +41,16 @@ pub(crate) const GO_WORKER_BYTES: u64 = 3 * GIB / 2;
 pub(crate) const RUSTC_JOB_BYTES: u64 = 2 * GIB;
 
 /// The variables these tools read.
-pub(crate) const KEYS: [&str; 3] = ["GOMEMLIMIT", "GOMAXPROCS", "CARGO_BUILD_JOBS"];
+pub(crate) const KEYS: [&str; 4] =
+    ["GOMEMLIMIT", "GOMAXPROCS", "CARGO_BUILD_JOBS", "CLAUDE_CODE_TOOL_MEMORY_LIMIT"];
 
 /// The values for a scope with `budget` on a host of `host_cores`; empty with no memory ceiling.
 pub(crate) fn for_budget(budget: &Budget, host_cores: u64) -> Vec<(&'static str, String)> {
     if budget.memory_max == 0 {
         return Vec::new();
     }
-    let room = budget.memory_max - HARNESS_RESERVE.min(budget.memory_max / 2);
+    let tools = tool_room(budget.memory_max);
+    let room = tools.min(tasks_room(budget.memory_max));
     // `CPUQuota` is a percent of one core; none means every core.
     let cores = match budget.cpu_quota / 100 {
         0 => host_cores,
@@ -49,6 +62,7 @@ pub(crate) fn for_budget(budget: &Budget, host_cores: u64) -> Vec<(&'static str,
         (KEYS[0], format!("{}MiB", (room / 10 * GO_HEAP_TENTHS) >> 20)),
         (KEYS[1], per(GO_WORKER_BYTES)),
         (KEYS[2], per(RUSTC_JOB_BYTES)),
+        (KEYS[3], tools.to_string()),
     ]
 }
 
