@@ -415,13 +415,15 @@ export function HarnessesScreen({
                       : otherFix
               : undefined;
           const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : undefined;
-          const label =
-            doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFix?.label ?? action(row));
-          const spinning =
-            doing?.kind === "installing" ||
-            doing?.kind === "waiting" ||
-            doing?.kind === "launching" ||
-            row.status === "checking";
+          // A row at work keeps the button it was clicked on, disabled, with the spinner inside it in place
+          // of its words (Leo 2026-11-30: a "wimpy and layout shifted spinner thing"): the button's width
+          // holds, so neither the row's words nor the rows below move when an install starts or ends.
+          const busy = doing?.kind === "installing" || doing?.kind === "waiting" || doing?.kind === "launching";
+          const label = busy
+            ? (action(row) ?? t(doing?.kind === "installing" ? "harnesses.install" : "harnesses.checkAgain"))
+            : (failedFix?.label ?? action(row));
+          // A row acpmux is still checking has no button yet: its spinner sits in a button-sized slot.
+          const spinning = !busy && row.status === "checking";
           // acpmux's reason can run to several lines: the row shows the first, the tooltip all.
           // Words for the person (a failure, the network wait, what a harness needs) wrap to read in
           // full; an installer's own output line and acpmux's detail stay one line, so a running
@@ -470,15 +472,21 @@ export function HarnessesScreen({
               {/* One group: when the words need the row's width, the actions move under them together. */}
               {(spinning || label || secondFix) && (
                 <span className="acpmux-harness-actions">
-                  {spinning && <WaitSpinner size={12} className="acpmux-harness-spinner" />}
+                  {spinning && (
+                    <span className="acpmux-harness-slot" data-harness-slot>
+                      <WaitSpinner size={14} className="acpmux-harness-spinner" until={null} />
+                    </span>
+                  )}
                   {label && (
                     <button
                       type="button"
                       className={row.status === "ready" ? "acpmux-harness-action" : "acpmux-harness-action is-primary"}
-                      disabled={doing?.kind === "launching"}
+                      disabled={busy}
+                      {...(busy ? { "aria-busy": true } : {})}
                       onClick={() => (failedFix ? failedFix.run() : act(row))}
                     >
-                      {label}
+                      <span className="acpmux-harness-action-label">{label}</span>
+                      {busy && <WaitSpinner size={14} className="acpmux-harness-spinner" until={null} />}
                     </button>
                   )}
                   {secondFix && (

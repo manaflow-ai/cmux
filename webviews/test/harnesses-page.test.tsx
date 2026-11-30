@@ -417,7 +417,12 @@ test("Install runs the install command in place, shows its progress, then checks
   const installing = row(container, "OpenCode")!;
   expect(installing.dataset.harnessStatus).toBe("installing");
   expect(installing.querySelector(".acpmux-harness-detail")?.textContent).toBe("added 1 package in 3s");
-  expect(installing.querySelectorAll("button").length).toBe(0);
+  // The button it was clicked on stays, disabled and busy, so the row's width holds (no layout shift).
+  const busy = installing.querySelectorAll<HTMLButtonElement>("button");
+  expect(busy.length).toBe(1);
+  expect(busy[0]!.disabled).toBe(true);
+  expect(busy[0]!.getAttribute("aria-busy")).toBe("true");
+  expect(busy[0]!.querySelector(".acpmux-harness-action-label")?.textContent).toBe("Install…");
   end();
   await until(() => refreshed.length > 0, "the catalog read after the install");
   // Done: acpmux looks for harnesses again (`rescan`) and the page reads its catalog again.
