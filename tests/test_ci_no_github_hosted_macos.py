@@ -34,7 +34,11 @@ RUNNERS = ROOT / ".github/runners.json"
 # The look-behind keeps owned and Blacksmith labels out (blacksmith-6vcpu-macos-26, glaeda-...-macos-26).
 HOSTED_MACOS = re.compile(r"(?<![A-Za-z0-9_.-])macos-(?:latest|[0-9]+)(?:-(?:intel|large|xlarge|arm64))?(?![A-Za-z0-9_.-])")
 # The fork branch: only a repository owner other than manaflow-ai reaches it.
-FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)")
+# Also a fork pull request in manaflow-ai: #68244 sends it to a hosted Mac ("on fork PR branches, a GitHub-hosted one").
+FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)"
+    r"|github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != github\.repository"
+    r"(?: && !contains\(fromJSON\(inputs\.owned_head_repos\), github\.event\.pull_request\.head\.repo\.full_name\))?"
+    r" && 'macos-(?:latest|\d+)'")
 # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
 # "It's fine to sign on GitHub hosted tonight", while the only owned signer had no power). The variable is
 # compared with macos-26, never used as the label; unset, the jobs keep the trusted signer.
