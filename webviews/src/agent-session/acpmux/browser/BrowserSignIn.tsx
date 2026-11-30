@@ -45,7 +45,12 @@ export function BrowserSignIn({
   };
   const signedOut = reason === "device.revoked" || reason === "device.unauthorized";
   return (
-    <div className="acpmux-browser-sign-in" role="dialog" aria-modal="true" aria-labelledby="acpmux-browser-sign-in-title">
+    <div
+      className="acpmux-browser-sign-in"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="acpmux-browser-sign-in-title"
+    >
       <form className="acpmux-browser-sign-in-card" onSubmit={submit}>
         <h1 id="acpmux-browser-sign-in-title">{t("browserSignIn.title")}</h1>
         <p>

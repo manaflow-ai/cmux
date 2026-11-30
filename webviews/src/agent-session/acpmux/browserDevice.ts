@@ -25,7 +25,11 @@ let deviceRefusal: "device.revoked" | "device.unauthorized" | undefined;
  * the one it had (`device.revoked`, `device.unauthorized`). Each is "sign in", never a dead end
  * (Leo, 2026-11-30: "prevent the problem from being fixed at the root").
  */
-export type BrowserSignInReason = "device.identity_required" | "device.required" | "device.revoked" | "device.unauthorized";
+export type BrowserSignInReason =
+  | "device.identity_required"
+  | "device.required"
+  | "device.revoked"
+  | "device.unauthorized";
 let signInNeeded: BrowserSignInReason | undefined;
 const signInListeners = new Set<() => void>();
 
