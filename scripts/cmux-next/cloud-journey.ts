@@ -77,6 +77,10 @@
  * passed is a made-up setup-token shape, so no real credential exists. The reply must carry the stub's nonce, every
  * model request must carry the passed login (its SHA-256, which the stub logs: the credential hop), and one Bash tool
  * call must come back with its output. Account, machine, acpmux and the Claude Code binary are the real ones.
+ * --stub-login none (Claude only) passes no login at all: the sign-in a person without one has (team mode, the
+ * SR2/CodeRouter route). Every stub request must then carry only the machine's own route key (the model-route
+ * placeholder or the stub settings' placeholder), never a person's login (judgeStubNoLogin). With --model stub,
+ * `--agent claude/MODEL` checks the model each chat turn asked the stub for (stubSessionModelVerdict).
  *
  * --seed none|auto sets the create's seed (none: boot from the image even when the person has a machine to copy;
  * auto, the default, the server's choice). The summary and the probe row carry ready_ms, create machine to agent
@@ -5004,6 +5008,38 @@ export function judgeStubCredentials(rows: { cred_sha256?: string; tools?: strin
   return { detail: `${all}: ${chat.length} chat turns, each with the launch credential (SHA-256 match)${side.length ? `; ${side.length} side requests, ${routed} of them on the machine's model route` : ""}` };
 }
 
+/** The key claudeStubSettingsProgram puts in settings.json when the journey passes no login. */
+export const STUB_PLACEHOLDER_KEY = "journey-stub";
+
+/**
+ * --stub-login none (team mode): every stub-logged model request carried the machine's own route key (the model-route
+ * placeholder or the stub settings' placeholder), so no person's login was used; a request with another credential
+ * or none fails, naming how many.
+ */
+export function judgeStubNoLogin(rows: { cred_sha256?: string }[]): { error?: string; detail: string } {
+  const sha = (v: string) => createHash("sha256").update(v).digest("hex");
+  const plane = sha(MODEL_PLANE_PLACEHOLDER);
+  const stub = sha(STUB_PLACEHOLDER_KEY);
+  if (!rows.length) return { error: "the stub logged no model request", detail: "" };
+  const onPlane = rows.filter((x) => x.cred_sha256 === plane).length;
+  const onStub = rows.filter((x) => x.cred_sha256 === stub).length;
+  const other = rows.length - onPlane - onStub;
+  if (other) return { error: `${other} of ${rows.length} model requests carried a credential other than the machine's own route key (no login was passed)`, detail: "" };
+  return { detail: `${rows.length} model requests, no person's login: ${onPlane} on the machine's model-route placeholder, ${onStub} on the stub settings' placeholder key` };
+}
+
+/**
+ * `--agent claude/MODEL` with --model stub: the model each chat turn (a streamed request offering tools, not a side
+ * request) asked the stub for must be the one asked; side requests (titles, topics) may use another.
+ */
+export function stubSessionModelVerdict(rows: { model?: string | null; tools?: string[]; side?: boolean; stream?: boolean }[], asked: string): { error?: string; detail: string } {
+  const chat = rows.filter((x) => x.stream && !x.side && (x.tools ?? []).length > 0);
+  if (!chat.length) return { error: `the stub logged no chat turn to read the model from (asked ${asked})`, detail: "" };
+  const wrong = [...new Set(chat.map((x) => String(x.model ?? "")).filter((m) => m !== asked))];
+  if (wrong.length) return { error: `asked ${asked}, a chat turn asked the stub for ${wrong.join(", ")}`, detail: "" };
+  return { detail: `${asked}: each of ${chat.length} chat turns asked the stub for it` };
+}
+
 /**
  * Which Claude processes on the machine could send a credential: each one's command (cut short) and which provider
  * names its env sets (names only, never a value).
@@ -6748,6 +6784,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const modelStub = argValue("--model", argv) === "stub";
   // --stub-replay (or CMUX_JOURNEY_STUB_REPLAY): the stub answers its first model request after a captured real time
   // to first token (journeyStubScript), so the stub leg's create_to_first_text has a real-sized model term.
+  // --stub-login none: a stub run with no login of the person's (team mode), as the matrix's sr2 row signs in.
+  const stubLoginArg = argValue("--stub-login", argv) ?? "made-up";
+  if (stubLoginArg !== "made-up" && stubLoginArg !== "none") throw new Error(`--stub-login ${stubLoginArg}: made-up or none`);
+  if (stubLoginArg === "none" && !modelStub) throw new Error("--stub-login needs --model stub");
+  if (stubLoginArg === "none" && agent.split("/")[0] !== "claude") throw new Error("--stub-login none: Claude only (a Codex stub leg needs its made-up auth.json)");
+  const stubNoLogin = stubLoginArg === "none";
   const stubReplay = modelStub ? parseStubReplay(argValue("--stub-replay", argv) ?? process.env.CMUX_JOURNEY_STUB_REPLAY) : null;
   const gatewayCmux = argValue("--gateway", argv);
   const gatewayLocal = argValue("--gateway-local", argv);
@@ -6773,7 +6815,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   // Every slot spent: team mode (no login of its own), the app's default for a person, instead of no run at all.
   const claudeTeam = teamFallback(claudePick, process.env);
   const claudeLogin = modelStub
-    ? `sk-ant-oat01-journeystub-${randomBytes(24).toString("hex")}`
+    ? stubNoLogin ? "" : `sk-ant-oat01-journeystub-${randomBytes(24).toString("hex")}`
     : claudePick ? claudePick.login ?? "" : claudeCandidates[0] ?? "";
   // Codex's login is its auth.json (a ChatGPT sign-in), as the app copies it; CODEX_AUTH_JSON for a real run.
   const codexLogin = modelStub ? stubCodexAuth() : (process.env.CODEX_AUTH_JSON || creds.CODEX_AUTH_JSON || "").trim();
@@ -8327,7 +8369,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     } else if (!provider || only.has("chat") || only.has("login")) {
       J.skip(loginStep, !provider ? `agent ${agent}` : "--skip");
     } else if (!login) {
-      J.skip(loginStep, provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
+      J.skip(loginStep, stubNoLogin ? "--stub-login none: no login of the person's; the agent takes the machine's own route (team mode)" : provider === "codex" ? "no CODEX_AUTH_JSON: the reply needs the person's Codex login on the machine" : claudeTeam ? "team mode: every login slot is spent, so none is copied; the agent takes the team's model route" : "no CLAUDE_CODE_OAUTH_TOKEN: the reply needs the person's Claude login on the machine");
     } else if (loginPathAfterClaim({ receipt: Boolean(prepared?.spare === created.id && preclaimLoginCmux && preclaimStateDir && await spareLoginReceipt(preclaimLoginCmux, api, preclaimStateDir, install.token, prepared!, created.id)), launchCredential, launchOnMiss }) === "receipt") {
       // The claim handed out the spare whose login was copied on spare.ready, and its receipt says installed. The app
       // reads that receipt from its own ledger (spare_warm.rs login_receipt, no machine call) and starts the agent;
@@ -8830,6 +8872,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           return { value: null, detail: await sessionModelVerdict(exec, second, other) };
         });
       }
+      if (askedModel && modelStub && harness === "claude") {
+        // The stub echoes whatever model it is asked for, so the transcript proves nothing: the stub's own log says
+        // which model each chat turn asked for.
+        await J.step("session model", async () => {
+          const verdict = stubSessionModelVerdict(await stubTurns(), askedModel);
+          if (verdict.error) throw new Error(verdict.error);
+          return { value: null, detail: verdict.detail };
+        });
+      }
       if (modelStub && provider) {
         await J.step("stub: forwarded login and a tool round trip", async () => {
           const r = await exec(`cat ${shq(stubLog)} 2>/dev/null`);
@@ -8837,9 +8888,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // Every model request the harness made: streamed or not, count_tokens and title side requests too.
           const route = provider === "codex" ? "/v1/responses" : "/v1/messages";
           const turns = rows.filter((x: any) => x.method === "POST" && String(x.path).startsWith(route));
-          const want = createHash("sha256").update(loginBearer(provider, login)).digest("hex");
+          const want = login ? createHash("sha256").update(loginBearer(provider, login)).digest("hex") : "";
           if (!turns.some((x: any) => x.stream && !x.side)) throw new Error(`${agent} sent the stub no streamed ${route} turn`);
-          const judged = judgeStubCredentials(turns, want, launchCredential);
+          const judged = login ? judgeStubCredentials(turns, want, launchCredential) : judgeStubNoLogin(turns);
           if (judged.error) {
             const procs = (await exec(CREDENTIAL_PROCESSES_PROGRAM).catch(() => null))?.stdout.replace(/\n/g, "; ").slice(0, 900) ?? "unread";
             throw new Error(`${judged.error} (the forwarded credential did not reach ${agent}): ${credentialSeen(turns, want)} (processes: ${procs})`);
