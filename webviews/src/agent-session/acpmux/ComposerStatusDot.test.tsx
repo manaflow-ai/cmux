@@ -172,10 +172,11 @@ test("the dot is a button that names its worst item and controls its dialog", as
   expect(element.getAttribute("aria-controls")).toBe(card()!.id);
 });
 
-test("with nothing to say, a remote chat names the dot Session details and a local one hides it", async () => {
+test("with nothing to say, a connected remote chat hides the dot like a local one (no 'Connected to' card)", async () => {
+  // Leo, 2026-11-30, on the "Connected to <machine>" card: "anyways this is weird to show".
   await dot({ connectedTo: "walk-remote" });
-  expect(button().getAttribute("aria-label")).toBe("Session details");
-  expect(button().dataset.tone).toBe("connected");
+  expect(button().hasAttribute("data-shown")).toBe(false);
+  expect(button().tabIndex).toBe(-1);
   await dot({});
   expect(button().hasAttribute("data-shown")).toBe(false);
   expect(button().tabIndex).toBe(-1);
@@ -220,9 +221,13 @@ test("after a click closes the pin, a hover peeks again only once the pointer ha
 });
 
 test("an unknown words key draws nothing, never the key", async () => {
-  await dot({ items: [{ ...stuck, words: "status.stuck.someday" }], connectedTo: "walk-remote", initial: "pinned" });
-  expect(button().dataset.tone).toBe("connected");
-  expect(card()?.textContent).not.toContain("status.");
+  await dot({
+    items: [{ ...stuck, words: "status.stuck.someday" }, offline],
+    connectedTo: "walk-remote",
+    initial: "pinned",
+  });
+  expect(card()).not.toBeNull();
+  expect(card()!.textContent).not.toContain("status.");
 });
 
 test("a remote chat from an older acpmux keeps the machine row; a newer one gets the dot", async () => {
