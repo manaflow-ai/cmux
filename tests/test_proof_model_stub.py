@@ -6,6 +6,7 @@ the stub's turn, logins and verdict hold their shape.
 Leo, 2026-11-30: "id rather we just remove all the true calls to models" / "honestly cant we just simulate the response".
 """
 import hashlib
+import base64
 import json
 import re
 import sys
@@ -50,6 +51,20 @@ class StubShape(unittest.TestCase):
         login = proof_model_stub.codex_login(now=1_700_000_000)
         self.assertEqual(proof_model_stub.bearer(False, login), json.loads(login)["tokens"]["access_token"])
         self.assertEqual(proof_model_stub.bearer(True, "tok"), "tok")
+
+    def test_codex_login_passes_acpmux_chatgpt_import(self):
+        # chatgpt/import.rs: refresh, access and ID tokens; the ID token's aud names Codex's client and it has a sub.
+        rust = (ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs")
+        if rust.exists():
+            self.assertIn(f'CODEX_CLIENT_ID: &str = "{proof_model_stub.CODEX_CLIENT_ID}"', rust.read_text())
+        tokens = json.loads(proof_model_stub.codex_login(now=1_700_000_000))["tokens"]
+        for key in ("refresh_token", "access_token", "id_token"):
+            self.assertTrue(tokens[key])
+        body = tokens["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        self.assertIn(proof_model_stub.CODEX_CLIENT_ID, claims["aud"])
+        self.assertTrue(claims["sub"])
+        self.assertTrue(claims["https://api.openai.com/auth"]["chatgpt_account_id"])
 
     def test_turn_reads_folder_and_browser_then_replies(self):
         turn = proof_model_stub.script("https://example.com/?x=1", "MARK", "cmux-folder-proof.txt")
