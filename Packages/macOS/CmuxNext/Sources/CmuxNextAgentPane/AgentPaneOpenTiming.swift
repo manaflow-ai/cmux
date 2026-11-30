@@ -13,13 +13,22 @@ import OSLog
 ///
 /// `painted ms=N` is one open's time to content; `not loaded in 10s` is an open still covered at
 /// 10 s, with the last step it reached (none: the page never answered its handshake; handshake: its
-/// acpmux client never connected; connected: acpmux never answered the chat's read).
+/// acpmux client never connected; connected: acpmux never answered the chat's read). `seen` says
+/// whether the pane was on screen when the line was written, and `session=none` marks a page with
+/// no chat yet (a New Tab page or a parked spare): Leo's opens are `seen=true` with a session. The
+/// first NIGHTLY read (air-blue, 2026-11-29) had 10 of its 11 lines from such pages, its one
+/// `not loaded` among them, so a count over every line said nothing about the chats he opened.
+/// `launch_ms` is how long after the app's process started the open began (`unknown` when the
+/// kernel would not say): the 11-30 read had every open cold and painted in 6.4 s, all within
+/// moments, so a relaunch's restored tabs and the chats he opens later are told apart by it.
 public struct AgentPaneOpenTiming: Sendable {
     public static let notLoadedAfter: Duration = .seconds(10)
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chat-open")
 
     public let started: ContinuousClock.Instant
     public let kind: Kind
+    /// Milliseconds from the app process's start to this open's start; nil when unread.
+    public let launchMs: Int?
     public private(set) var reportedNotLoaded = false
 
     public enum Kind: String, Sendable {
@@ -27,12 +36,33 @@ public struct AgentPaneOpenTiming: Sendable {
         case cold
         /// A connected New Tab page adopting the chat (a sidebar open).
         case adopt
+        /// A New Tab spare handed to a tab before it painted (``AgentPaneView/handOutOpenTiming()``).
+        case spare
     }
 
+    /// An open now, its launch time read from the process start. (A public default argument can't call
+    /// `msSinceProcessStart`: it reads Foundation and the process table, which this module imports internally.)
     public init(kind: Kind, started: ContinuousClock.Instant = .now) {
+        self.init(kind: kind, started: started, launchMs: Self.msSinceProcessStart())
+    }
+
+    public init(kind: Kind, started: ContinuousClock.Instant = .now, launchMs: Int?) {
         self.kind = kind
         self.started = started
+        self.launchMs = launchMs
     }
+
+    /// Milliseconds since this process started (`kinfo_proc.p_starttime`, one sysctl per open), by the
+    /// wall clock; nil when the start is unread.
+    static func msSinceProcessStart(now: Date = Date(),
+                                    startUs: UInt64? = EventSourceProcesses.startTime(getpid())) -> Int? {
+        guard let startUs else { return nil }
+        let nowUs = now.timeIntervalSince1970 * 1_000_000
+        guard nowUs >= Double(startUs) else { return 0 }
+        return Int((nowUs - Double(startUs)) / 1000)
+    }
+
+    private var launchField: String { launchMs.map(String.init) ?? "unknown" }
 
     public func elapsedMs(at now: ContinuousClock.Instant = .now) -> Int {
         let d = now - started
@@ -45,15 +75,19 @@ public struct AgentPaneOpenTiming: Sendable {
     }
 
     /// The painted line's text (tested).
-    public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?) -> String {
+    public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?,
+                           seen: Bool) -> String {
         "chat-open painted ms=\(ms) kind=\(kind.rawValue) steps=\(waits.steps.map(\.rawValue).joined(separator: ",")) "
-            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none")"
+            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none") seen=\(seen) "
+            + "launch_ms=\(launchField)"
     }
 
     /// The 10 s line's text (tested).
-    public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?) -> String {
+    public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?,
+                              seen: Bool) -> String {
         "chat-open not loaded in 10s kind=\(kind.rawValue) last_step=\(Self.lastStep(waits)) handshake=\(handshake) "
-            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none")"
+            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none") seen=\(seen) "
+            + "launch_ms=\(launchField)"
     }
 
     mutating func markReportedNotLoaded() { reportedNotLoaded = true }
@@ -72,11 +106,25 @@ extension AgentPaneView {
     private func reportOpenNotLoaded() {
         guard var timing = loadingView.openTiming, !model.hasPainted else { return }
         let line = timing.notLoadedLine(waits: model.openWaits, handshake: model.hasHandshake,
-                                        documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId)
+                                        documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId,
+                                        seen: loadingView.paneIsSeen)
         AgentPaneOpenTiming.logger.error("\(line, privacy: .public)")
         timing.markReportedNotLoaded()
         loadingView.openTiming = timing
     }
+
+    /// A page made for the New Tab spare pool, or returned to it: parked off screen, it is no open until
+    /// a tab takes it. Its 10 s line counted every spare that had not drawn while parked (a window out of
+    /// sight, the person away) as a chat that never loaded: `last_step=connected`, no late paint, as the
+    /// adopt that takes it starts its own record. Leo's NIGHTLY read 9 of 27 opens so (2026-11-30).
+    public func parkOpenTiming() {
+        loadingView.openTimingTimer.cancel()
+        loadingView.openTiming = nil
+    }
+
+    /// The pool handed this spare to a tab: an open from here, when it has not painted yet. An adopt
+    /// that follows (``adoptSession(_:tab:revealTurn:place:moved:)``) starts its own in its place.
+    public func handOutOpenTiming() { beginOpenTiming(kind: .spare) }
 
     /// Ends the open record at the page's first paint.
     func endOpenTiming() {
@@ -84,7 +132,7 @@ extension AgentPaneView {
         guard let timing = loadingView.openTiming else { return }
         loadingView.openTiming = nil
         let line = timing.paintedLine(ms: timing.elapsedMs(), waits: model.openWaits, keptTail: model.paintedFromKeptTail,
-                                      engine: engineName, session: model.sessionId)
+                                      engine: engineName, session: model.sessionId, seen: loadingView.paneIsSeen)
         AgentPaneOpenTiming.logger.notice("\(line, privacy: .public)")
     }
 }
