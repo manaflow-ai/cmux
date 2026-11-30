@@ -32,9 +32,9 @@ import Testing
 
     static func devices(_ n: Int, bump: Int? = nil) -> [MacScreenHomeSnapshot.Device] {
         (0..<n).map { i in
-            let scope: DeviceScope = i == bump ? .view : (i % 5 == 0 ? .ask : .full)
+            let access: MacScreenAccess = i == bump ? MacScreenAccess(.view) : (i % 5 == 0 ? MacScreenAccess(.ask) : MacScreenAccess(.full))
             return .init(id: "host-\(i)", name: "lane-\(i)", isPhone: false, online: i % 4 != 0,
-                         macScreenShared: i % 3 != 0, access: MacScreenAccess(scope), platform: .macos)
+                         macScreenShared: i % 3 != 0, access: access, platform: .macos)
         }
     }
 
