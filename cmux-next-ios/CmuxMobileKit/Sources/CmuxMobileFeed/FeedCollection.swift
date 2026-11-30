@@ -1394,7 +1394,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// rebuilt section): the row's own height when the list knows it, so a jump up over rows not
     /// shown since meets no 140 pt guess that UIKit corrects by moving the offset. A lookup, never a layout.
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-        guard indexPath.section != 0 else { return headerHeight > 0 ? headerHeight : Self.estimatedRowHeight }
+        guard indexPath.section != 0 else { return Self.estimatedRowHeight }
         estimateQueries += 1
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return Self.estimatedRowHeight }
         return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? Self.estimatedRowHeight
