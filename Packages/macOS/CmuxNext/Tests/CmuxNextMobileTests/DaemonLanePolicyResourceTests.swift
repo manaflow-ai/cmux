@@ -23,6 +23,7 @@ struct DaemonLanePolicyResourceTests {
         for request in [
             resource("notification.clear", current, key: "cmux-next-ios-notification-clear-1"),
             resource("sidebar_layout.get", current),
+            resource("sidebar.get", current),
         ] {
             guard case .rewrite(let sent) = policy.evaluate(request) else {
                 Issue.record("refused \(String(decoding: request, as: UTF8.self))")
@@ -75,6 +76,11 @@ struct DaemonLanePolicyResourceTests {
             resource("notification.clear", current.merging(["terminal_id": "term_1"]) { a, _ in a }, key: "k"),
             resource("notification.clear", current),
             resource("sidebar_layout.update", ["op": ["kind": "layout.reset"]], key: "k"),
+            // Pin and unpin need cmux-mobile-host's check that the item is this session's workspace.
+            resource("sidebar.pin", current.merging(["items": ["itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a1b"]]) { a, _ in a }, key: "k"),
+            resource("sidebar.unpin", current.merging(["items": ["itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a1b"]]) { a, _ in a }, key: "k"),
+            resource("sidebar.pin", current.merging(["items": ["sec_pinned"]]) { a, _ in a }, key: "k"),
+            resource("sidebar.get", current.merging(["section": "x"]) { a, _ in a }),
             resource("sidebar_layout.update", ["op": ["kind": "item.remove", "id": "itm_account"]], key: "k"),
             resource("sidebar_layout.update", ["op": ["kind": "item.remove", "id": "itm_abcdefgh234567ab", "x": 1]], key: "k"),
             line(["protocol": "cmux.protocol/2", "type": "request", "id": "r7", "operation": "notification.clear",

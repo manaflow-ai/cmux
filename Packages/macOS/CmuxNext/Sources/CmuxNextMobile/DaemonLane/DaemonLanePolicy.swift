@@ -110,6 +110,9 @@ public struct DaemonLanePolicy: Sendable {
     static let allowedResourceOperations: [String: Set<String>] = [
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
+        "sidebar.get": ["machine", "session"],
+        "sidebar.pin": ["machine", "session", "items"],
+        "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
         "workspace_group.create": ["machine", "session", "name", "color", "room"],
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
@@ -338,7 +341,7 @@ public struct DaemonLanePolicy: Sendable {
     /// workspace tile). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        return ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
             .contains(object["operation"] as? String ?? "")
     }
 
@@ -371,7 +374,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get" {
+        if operation != "sidebar_layout.get" && operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
@@ -379,6 +382,12 @@ public struct DaemonLanePolicy: Sendable {
         }
         if operation.hasPrefix("workspace_group.") || operation == "workspace.place", let why = groupRefusal(operation, params) {
             return why
+        }
+        if operation == "sidebar.pin" || operation == "sidebar.unpin" {
+            guard let items = params["items"] as? [Any], items.count == 1, let item = items[0] as? String,
+                  documentWorkspaceItem(item) else {
+                return "\(operation) takes exactly one workspace item from a phone"
+            }
         }
         if operation == "sidebar_layout.update" {
             guard let op = params["op"] as? [String: Any], op.count == 2, op["kind"] as? String == "item.remove",
@@ -440,6 +449,17 @@ public struct DaemonLanePolicy: Sendable {
         guard id.hasPrefix("itm_") else { return false }
         let rest = id.utf8.dropFirst(4)
         return rest.count == 16 && rest.allSatisfy { ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x32 && $0 <= 0x37) }
+    }
+
+    /// A sidebar document workspace item, `itm_w_<session uuid>_ws_<1-64 lower hex>`
+    /// (policy.rs `document_item_parts`).
+    static func documentWorkspaceItem(_ id: String) -> Bool {
+        guard id.hasPrefix("itm_w_"), let split = id.range(of: "_ws_") else { return false }
+        let session = id[id.index(id.startIndex, offsetBy: 6)..<split.lowerBound].utf8
+        let workspace = id[split.upperBound...].utf8
+        let lowerHex: (UInt8) -> Bool = { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }
+        return session.count == 36 && session.allSatisfy { $0 == 0x2D || lowerHex($0) }
+            && (1...64).contains(workspace.count) && workspace.allSatisfy(lowerHex)
     }
 
     /// A v2 failure response line (no trailing newline).
