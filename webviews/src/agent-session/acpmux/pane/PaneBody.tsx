@@ -28,6 +28,7 @@ import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTa
 import type { NewTabStartFailure } from "../newtab/StartFailure";
 import type { NewTabScreenActions } from "../newtab/NewTabScreen";
 import { LazyNewTabPage, LazyNewTabScreen } from "../newtab/lazyNewTab";
+import { SurfaceHidden } from "../../../ui/surfaceHidden";
 import { HistoryScreen } from "../lazyScreens";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { NewTabAppSlot } from "../newtab/NewTabAppSlot";
@@ -924,6 +925,8 @@ export function drawPaneBody({
             <>
               {/* Setup keeps this page's draft and project, while its hidden input effects stop. */}
               <Activity mode={harnessesOpen ? "hidden" : "visible"}>
+                {/* Its open popovers and menus portal out of the hidden page: they hide and close too (ui/surfaceHidden.ts). */}
+                <SurfaceHidden value={harnessesOpen}>
                 <LazyNewTabScreen
                   // `@computer-use` held on the send's own gesture, before the page waits or starts anything (CMUX-682).
                   // A page whose chats start on another machine (an inherited remote workspace: the client starts
@@ -1239,6 +1242,7 @@ export function drawPaneBody({
                       }
                     : {})}
                 />
+                </SurfaceHidden>
               </Activity>
               {harnessesOpen && harnessesPage}
             </>
