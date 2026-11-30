@@ -11,8 +11,8 @@ public struct TerminalToChatPlaceholders {
     public init() {}
     public static let ids: [ActionID] = ["terminal.fixLastCommand", "terminal.sendLastOutputToChat", "terminal.sendSelectionToChat"]
 
-    public static var reason: String {
-        String(localized: "terminalToChat.unavailable", defaultValue: "This build of cmux can't send terminal text to a chat yet.", bundle: .localizedModule)
+    static var reason: String {
+        String(localized: "terminalToChat.unavailable", defaultValue: "This build of cmux can't send terminal text to a chat yet.", bundle: .module)
     }
 
     public static func bind(into registry: ActionRegistry) {
