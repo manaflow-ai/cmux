@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// `cmux-home-rules-call` (cmux-home-rules `src/bin`) as ``HomeChatRules``' caller when no app installed
 /// one: the package tests' Rust, one long-lived process, a line per request and per answer.

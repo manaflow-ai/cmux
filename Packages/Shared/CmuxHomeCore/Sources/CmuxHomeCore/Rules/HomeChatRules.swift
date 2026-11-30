@@ -1,4 +1,7 @@
 public import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// The chat rules in Rust (cmux-tui/crates/cmux-home-rules, area `chat`): a Chief thought's headline
 /// and the Chiefs that answer a message. This package links no Rust binary; each app installs the
