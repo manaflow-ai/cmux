@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46494974773",
+  "recorded_at": "2026-11-30T19:38:57Z",
+  "reason": "cmux-tui 65302146bf5a changes the image's cmux-tui (pinned 3f59378f59e2)",
+  "dry_run": false,
+  "cmux_tui": "65302146bf5abbdde1a820f2e0711af973f5d8dc",
+  "fixes": [
+    {
+      "sha": "65302146bf5abbdde1a820f2e0711af973f5d8dc",
+      "mergedAt": "2026-11-30T18:52:53Z",
+      "subject": "ci: old Python pins move to the fleet's pinned 3.15 (#69283)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T19:38:57Z",
+    "snapshot_id": "sh-b23a0e8c22894dae94c59ce72535bae2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46494974773): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "45063c06076ff34b49f4e88e1b0f0533fc7c0ced",
+    "image": "cloud-native-auto-65302146-46494974773-1",
+    "revision": "ci-46494974773-1",
+    "at": "2026-11-30T19:38:57Z"
+  },
+  "rolled_back": false
+}
