@@ -503,7 +503,7 @@ jobs:
           name: gallery-advisory-${{ github.event.pull_request.number || 0 }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/gallery-advisory
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The baseline check's numbers: cmux-shotdiff on each changed base/head pair of the receipt. Base-branch code
   # only; the images are data. Read-only token; the comment job judges and posts.
@@ -561,6 +561,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           mkdir -p "$RUNNER_TEMP/baseline"
           python3 ../scripts/ci/visual_baseline.py measure --review "$RUNNER_TEMP/receipt/gallery-review.json" \
@@ -575,7 +576,7 @@ jobs:
           name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/baseline
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The PR status comment's `gallery` section, from the artifact's data only:
   # base-branch scripts, no pull request code, plain ids (gallery_select.py).
@@ -693,11 +694,30 @@ jobs:
             } > "$RUNNER_TEMP/gallery.md"
             python3 scripts/ci/pr_status.py set --repo "$REPOSITORY" --pr "$PR" --section gallery --body-file "$RUNNER_TEMP/gallery.md"
           fi
+      # The cmux-bot App's own REST budget for the verdict post, as cmux-next-fast-gates.yml's status post. The
+      # job's github.token draws on the repository's hour, which every workflow drains: run 46312542286 judged
+      # cmux#68436 success twice (21:37Z, 22:13Z), each post was refused for that hour through every round, and
+      # the head kept a stale failure, so land-judge refused a green PR (2026-11-29).
+      - name: Mint the status token
+        id: status-token
+        if: ${{ !cancelled() && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       # Fails only on a measured difference no Visual-change line explains; anything not judged is success.
       - name: Post the baseline check
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          # gh_budget_wait.sh moves the first rate-limited call to the spare at once, with no wait; empty when the
+          # mint was skipped or failed, and the post then waits as before.
+          GH_TOKEN_SPARE: ${{ steps.status-token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}

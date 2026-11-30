@@ -1,7 +1,7 @@
 // A queued prompt's row shows ChatGPT's and Codex's actions, in their order (Leo, 2026-10-21: "I
 // thought we had a trash can"): Steer (its text beside its glyph), a trash can that deletes it, and
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
-// `_acpmux/queue_edit` send_now; Delete withdraws it. Steer is a click only: no key sends it.
+// `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -189,9 +189,42 @@ test("Steer sends the prompt now through the queue's steer path; Delete withdraw
   await act(async () => steer!.click());
   const [, remove] = actions(container, "p-1");
   await act(async () => remove!.click());
-  expect(edits).toEqual([["p-2", { op: "send_now" }]]);
+  // `steer`: acpmux stops a turn its agent cannot steer, so a Steer never only waits for the turn to
+  // end (Lucas, 2026-11-28: Antigravity ran it 85 s later). An agent that steers takes the steer.
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
   expect(removed).toEqual(["p-1"]);
   expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
+});
+
+test("Steer falls back to send_now when acpmux refuses the steer op (an older acpmux)", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      if (edit.op === "steer") throw Object.assign(new Error("op must be ..."), { code: "rpc.invalid_params" });
+      return true;
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }, { op: "send_now" }]);
+});
+
+test("a Steer whose answer was lost is not sent again as send_now", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      throw Object.assign(new Error("timed out"), { code: "native.timed_out" });
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }]);
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {

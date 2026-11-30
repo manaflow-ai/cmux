@@ -425,7 +425,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # On a miss the Mac job regenerates, and it takes the owned gui label only while one of
       # its runners is idle now (read live, as the nightly visual gate's route does), else
@@ -586,7 +586,7 @@ jobs:
           name: action-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The settings exports on a Linux runner of our own pool (Leo, 2026-11-25: "if it works on linux and is at least
   # as fast if not faster, then we ought to just go ahead"): base-autofix-settings-exports.sh at the newest tip, as
@@ -656,7 +656,7 @@ jobs:
           name: settings-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # Regenerates the action exports and the settings exports on a Mac with a
   # read-only token and hands them to autofix as the action-exports artifact
@@ -898,7 +898,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       # A failed regeneration must not end in a successful run: the next run
       # diffs from the last successful one, and would drop this change.
@@ -970,7 +970,7 @@ jobs:
           name: webviews-fmt-patch
           path: ${{ runner.temp }}/webviews-fmt.patch
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The CI target graph on its own Linux job, so it never waits for the Mac exports job: the
   # graph is made from the package manifest alone (base-autofix-repair.sh dumps it in the Swift 6.2
@@ -1245,6 +1245,13 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (cmux-next-fast-gates.yml compile-rust).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: steps.areas.outputs.clippy == 'true' && steps.warm.outputs.linked != 'true'
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1387,8 +1394,11 @@ jobs:
           permission-contents: write
 
       # base-autofix-land.sh opens the pull request for Swift rewrites it cannot compile (as
-      # package-deps-heal does). Its own mint, so a missing pull-requests grant on the App costs only
-      # that pull request (opened with GITHUB_TOKEN instead), never the push.
+      # package-deps-heal does). The route App opens it (ci-guard-attribution.yml): the autofix App's
+      # installation has no pull-requests permission, so asking it for one failed this mint on every
+      # run (422 "The permissions requested are not granted to this installation", runs 46248377601,
+      # 46256141765) and the pull request fell back to GITHUB_TOKEN. Its own mint, so a missing grant
+      # costs only that pull request, never the push.
       - name: Mint the pull-request token
         id: pr-token
         if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
@@ -1396,12 +1406,31 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
+      # feat-cmux-next commit makes GitHub check its workflow files against main's, which a token without
+      # workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
+      # `workflows` scope may be required"): runs 46248377601, 46256141765 and 46267761313 (2026-11-29),
+      # every finished run that day. cmux-bot holds workflows (cloud-devbox-image-rebake.yml); the push
+      # App's mint stays contents-only, so a missing grant here costs only the proposal, never the push.
+      - name: Mint the sources-branch token
+        id: sources-token
+        if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1' && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-          permission-pull-requests: write
+          permission-workflows: write
 
       - name: Push the repairs
         id: push
@@ -1434,6 +1463,8 @@ jobs:
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           # The Swift rewrites' pull request only (gh pr list/create in base-autofix-land.sh).
           PR_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
+          # The base-autofix-sources push only (push_sources in base-autofix-land.sh); empty: TOKEN.
+          SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}
           # The compile gate (base-autofix-compile-gate.sh): a repair that changes Swift is pushed only after
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.
           COMPILE_GATE_TOKEN: ${{ github.token }}
@@ -1514,7 +1545,7 @@ jobs:
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum
