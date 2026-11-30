@@ -246,8 +246,8 @@ jobs:
           # A pin off the branch (a hand pin of a lane build) is fetched with its history; a pin that cannot be
           # fetched fails the plan, never skips the guard. A build commit off the branch is "not on the tip" anyway.
           pinned="$(jq -r '.programs[] | select(.name == "cmux-tui") | .version' images/cmux-vm/inputs.lock.json)"
-          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$pinned"; fi
-          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$COMMIT" || true; fi
+          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi
+          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$COMMIT" || true; fi
           bun images/cmux-vm/auto-roll.ts plan --event "$EVENT" --commit "$COMMIT" --before "${BEFORE:-}" --dry-run "$DRY_RUN" --tip HEAD > "$RUNNER_TEMP/plan.json"
           cat "$RUNNER_TEMP/plan.json"
           {
@@ -481,7 +481,7 @@ jobs:
             ${{ runner.temp }}/message.txt
             ${{ runner.temp }}/approve.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # RFD 0100 step 6: every rolled image also goes out as a compressed qcow2 with its sha256, the second format
   # beside the Freestyle snapshot chain, for hosts that run agent VMs themselves. It runs beside promote, never
@@ -570,7 +570,9 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 75
     # The dev Freestyle account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     permissions:
       contents: read
     defaults:
@@ -656,7 +658,7 @@ jobs:
             cmux-vm-image-out/*.qcow2.sha256
             cmux-vm-image-out/qcow2-export*
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The record and, on a red gate or promotion, the loud part: an ::error, the summary and a comment on the
   # one open cloud-image-roll issue. The GITHUB_TOKEN writes both; its push to the record branch starts nothing.
@@ -698,7 +700,7 @@ jobs:
           hold=""
           if [ -z "$roll" ]; then
             hold="$image is not an auto-rolled image"
-          elif ! git fetch -q --depth 1 origin refs/heads/cloud-image-rolls; then
+          elif ! git fetch --no-recurse-submodules -q --depth 1 origin refs/heads/cloud-image-rolls; then
             hold="the roll records (cloud-image-rolls) did not fetch"
           elif [ "$(git show "FETCH_HEAD:rolls/${roll}.json" 2>/dev/null | jq -r '.production.green // false')" != true ]; then
             hold="roll ${roll} is not green in production yet"

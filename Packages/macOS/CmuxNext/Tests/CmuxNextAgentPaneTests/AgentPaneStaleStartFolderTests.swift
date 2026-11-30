@@ -142,6 +142,33 @@ struct AgentPaneStaleStartFolderTests {
         #expect(refusal.method == "session/new")
     }
 
+    /// A new chat with no folder of its own, a workspace folder that fills nothing (none, or the
+    /// home folder or above) and no agent-home is refused naming that (feature-flows walk
+    /// 46238585289's Customize chat at launch read only "transport.path_invalid").
+    @Test func aStartWithNoFolderToFillIsRefusedByReason() throws {
+        let root = try Self.folder("root")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let text = try Self.frame(["mcpServers": [Any]()])
+        for fill in [nil, "/"] as [String?] {
+            let scope = AcpmuxPathPolicy.Scope(roots: [root], fillCwd: fill)
+            guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: scope) else {
+                Issue.record("a start with no folder to fill was let through (\(fill ?? "nil"))")
+                continue
+            }
+            #expect(refusal.error == .pathInvalid)
+            #expect(refusal.reason == AcpmuxPathPolicy.noStartFolderReason)
+        }
+        // With an agent-home that cannot be made (its base is a file), the reason says so.
+        let file = root + "/not-a-folder"
+        try Data().write(to: URL(fileURLWithPath: file))
+        let unmade = AcpmuxPathPolicy.Scope(roots: [root], agentHome: AgentHomeFill(home: AgentHome(base: file), workspace: "w"))
+        guard case .failure(let refusal) = AcpmuxPathPolicy.checkNow(text, scope: unmade) else {
+            Issue.record("a start whose agent-home cannot be made was let through")
+            return
+        }
+        #expect(refusal.reason == AcpmuxPathPolicy.agentHomeUnmadeReason)
+    }
+
     /// The native reply for a pick that is gone names the folder and says what to do.
     @Test func theFolderMissingReplyNamesTheFolder() throws {
         let reply = AgentPaneModel.folderMissing("/tmp/gone")
