@@ -115,19 +115,17 @@ impl Hub {
     /// Forgets the trust in chat `id`'s sealed segments, this daemon's and the kept one.
     pub(in crate::hub) fn forget_pack_trust(&self, id: &str) {
         self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
-        if let Some(chat) = self.store.session_dir(id) {
+        // The path only (`session_path`): `session_dir` of a fork writes its whole history into
+        // it first, and a pack file is no record of the chat's.
+        if let Some(chat) = self.store.session_path(id) {
             let _ = crate::home_fs::remove_file(chat.join(PACK_DIR).join(TRUST_FILE));
         }
     }
 
-    /// Removes the seal scratch a gone daemon left in chat `id`'s pack store (module docs).
-    pub(in crate::hub) fn sweep_pack_work(&self, id: &str) {
-        let Some(chat) = self.store.session_dir(id) else { return };
-        sweep_pack_work_in(&chat.join(PACK_DIR));
-    }
-
-    /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start: the evicted ones
+    /// [`sweep_pack_work_in`] of every chat this daemon holds, at its start: the evicted ones
     /// too, whose folders keep their pack stores (and whatever scratch a gone daemon left there).
+    /// The path only: a start's sweep of every chat through `session_dir` copied each fork's
+    /// whole history into the fork (`long_chat_tests`, a fork's Session Info copies none).
     pub(in crate::hub) fn sweep_all_pack_work(&self) {
         let mut ids: Vec<String> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
@@ -145,7 +143,7 @@ pub(in crate::hub) fn pack_work_dir(root: &Path) -> PathBuf {
     root.join(format!("work-{}-{}", std::process::id(), uuid::Uuid::now_v7().simple()))
 }
 
-/// [`Hub::sweep_pack_work`] of the pack store folder `dir`.
+/// Removes the seal scratch a gone daemon left in the pack store folder `dir` (module docs).
 pub(in crate::hub) fn sweep_pack_work_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {

@@ -9,7 +9,8 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
     if ev.remote.is_some() {
         return None;
     }
-    ev.event_params.get_or_build(|| Some(event_value(&ev.session_id, &ev.record)))
+    ev.event_params
+        .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
 }
 
 /// Turn a hub record into client notifications for one connection. It is called only for the
@@ -185,8 +186,10 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     // Every other connection reads the line as it is: built once per record,
                     // shared (`HubEvent::update_line`). None: too large for one frame.
                     // Held while this connection sends it ([`crate::hub::Shared`]).
-                    let line =
-                        ev.update_line.get_or_build(|| message().bounded_line_replying(None).ok());
+                    // Kept for the connections still owed it ([`crate::hub::Shared`]).
+                    let line = ev.update_line.get_or_build_for(ev.row.fanout.owed(), || {
+                        message().bounded_line_replying(None).ok()
+                    });
                     match line {
                         Some(line) => conn.send_line(&line),
                         None => conn.send(&message()),
