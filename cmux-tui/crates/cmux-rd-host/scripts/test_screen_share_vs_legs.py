@@ -100,6 +100,49 @@ class Legs(unittest.TestCase):
                 vs.load_budgets([empty])
 
 
+class ScreenSplit(unittest.TestCase):
+    """Screen's two parts: the marker app's draw (inject -> its `commit` line) and the composite
+    (commit -> ScreenCaptureKit's display time)."""
+
+    def breakdown(self, commits):
+        o = vs.Orchestrator(types.SimpleNamespace(
+            source="synthetic", host="h", viewer="v", via="ssh", root="/r", python="p", out=None))
+        timing = [{"recv_us": 1_000, "inject_us": 1_100},
+                  {"shown_us": 30_100, "arrived_us": 31_000, "release_us": 31_000,
+                   "encoded_us": 33_000, "sent_us": 34_000}]
+        timing += [{"commit_us": t} for t in commits]
+        sample = {"capture_us": 31_000, "sent_ns": 900_000, "first_rx_ns": 35_000_000,
+                  "complete_ns": 36_000_000, "decoded_ns": 38_000_000}
+        return o.breakdown({"sample_times": [sample]}, timing, 0)[0]
+
+    def test_commit_splits_screen_into_draw_and_composite(self):
+        # An earlier commit (before the inject) is not this press's; the first one after it is.
+        row = self.breakdown([500, 2_100, 9_000])
+        self.assertEqual((row["draw"], row["commit"], row["composite"]), (29.0, 1.0, 28.0))
+        named = rows_named(vs.build_budget({"rows": [row]}, None))
+        self.assertEqual(named[" Draw"]["cmux"]["p50"], 1.0)
+        self.assertEqual(named[" Composite"]["cmux"]["p50"], 28.0)
+        self.assertEqual(named["Screen"]["cmux"]["p50"], 29.0)
+
+    def test_without_a_commit_in_100_ms_the_parts_say_why(self):
+        row = self.breakdown([200_000])
+        self.assertEqual((row["commit"], row["composite"]), (None, None))
+        named = rows_named(vs.build_budget({"rows": [row]}, None))
+        self.assertIn("--verbose", named[" Draw"]["cmux"]["null"])
+        self.assertIn("commit", named[" Composite"]["cmux"]["null"])
+        self.assertEqual(named["Screen"]["cmux"]["p50"], 29.0)
+
+    def test_marker_commits_reads_only_commit_lines(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write("marker-origin 10,20\nkey -> 1\ncommit 1 5000\ncommit 2 4000\ncommit x\n")
+        try:
+            self.assertEqual(vs.marker_commits(f.name), [4000, 5000])
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(vs.marker_commits(f.name), [])
+
+
 class CaptureSplit(unittest.TestCase):
     """Capture's two parts: the gate wait (ss-encode-transport's stage) and the Linux readback
     (ss-capture's capture_start_us)."""
@@ -126,6 +169,23 @@ class CaptureSplit(unittest.TestCase):
         b = vs.build_budget({"rows": [row]}, None)
         self.assertIn("capture_start_us", rows_named(b)[" Readback"]["cmux"]["null"])
         self.assertEqual(rows_named(b)["Capture"]["cmux"]["p50"], 5.0)  # sck 2 + gate 3, unchanged
+
+    def test_mac_frame_lead_explains_a_capture_below_zero(self):
+        # ScreenCaptureKit hands the frame over 3 ms before the vsync it is composited for; the
+        # gate releases at once (release before capture start, the Mac order).
+        row = self.breakdown({"shown_us": 9_000, "arrived_us": 6_000, "capture_start_us": 6_200,
+                              "encode_start_us": 6_500})
+        self.assertEqual((row["lead"], row["gate_wait"], row["readback"]), (3.0, 0.2, 0.3))
+        b = vs.build_budget({"rows": [row]}, None)
+        named = rows_named(b)
+        self.assertEqual(named[" Frame lead"]["cmux"]["p50"], 3.0)
+        self.assertEqual(named["Capture"]["cmux"]["p50"], -2.5)
+        self.assertGreaterEqual(named[" Readback"]["cmux"]["p50"], 0)
+
+    def test_without_a_display_time_frame_lead_says_why(self):
+        row = self.breakdown({"damage_us": 6_000})
+        b = vs.build_budget({"rows": [row]}, None)
+        self.assertIn("shown_us", rows_named(b)[" Frame lead"]["cmux"]["null"])
 
     def test_a_record_from_before_the_split_still_tables_beside_a_new_one(self):
         old = vs.build_budget({"rows": [breakdown_row()]}, None, link="old")
@@ -266,6 +326,202 @@ class Shape(unittest.TestCase):
         o = orchestrator(shape_sudo="local:false")
         with self.assertRaises(RuntimeError):
             o.shape_run("show")
+
+
+WINDOWS = [
+    {"owner": "Dock", "pid": 1, "window": 5, "title": "", "layer": 20, "w": 2000, "h": 80},
+    {"owner": "Screen Sharing", "pid": 900, "window": 41, "title": "old", "layer": 0, "w": 800, "h": 600},
+    {"owner": "Screen Sharing", "pid": 900, "window": 77, "title": "10.0.0.5", "layer": 0, "w": 1600,
+     "h": 1000},
+    {"owner": "Screen Sharing", "pid": 900, "window": 78, "title": "", "layer": 0, "w": 40, "h": 20},
+]
+
+
+class FakeViewer:
+    """The viewing Mac: answers `apple open|close` and observe."""
+
+    def __init__(self, opened):
+        self.opened, self.calls = opened, []
+
+    def run(self, cmd, timeout=120, stdin=None):
+        self.calls.append(cmd)
+        if " apple open " in cmd:
+            return json.dumps(self.opened) + "\n"
+        if " apple close " in cmd:
+            return json.dumps({"killed": 900}) + "\n"
+        if "cmux-rd observe" in cmd:
+            return json.dumps({"complete": True, "samples_us": [40000, 50000, 60000], "n": 3}) + "\n"
+        raise AssertionError(cmd)
+
+
+def apple_orchestrator(opened):
+    o = orchestrator(shape=None, vnc_user="bench", vnc_password_file="/Users/c/.vncpw",
+                     timeout=30, samples=3, apple_presented_pid=None, apple_presented_window=None)
+    o.a.apple_viewer = True  # past setup's check for --tools (no Mac here)
+    o.viewer = FakeViewer(opened)
+    o.rig = lambda msg: {}
+    o.logged = []
+    o.log = o.logged.append
+    return o
+
+
+class AppleViewer(unittest.TestCase):
+    def test_the_url_quotes_the_password_and_redact_hides_it(self):
+        url = vs.vnc_url("bench", "p@ss:w/rd", "10.0.0.5")
+        self.assertEqual(url, "vnc://bench:p%40ss%3Aw%2Frd@10.0.0.5")
+        self.assertEqual(vs.redact_vnc(f"open {url}: exit 1"), "open vnc://bench:***@10.0.0.5: exit 1")
+
+    def test_the_window_is_the_new_screen_sharing_window_naming_the_host(self):
+        self.assertEqual(vs.screen_sharing_window(WINDOWS, "10.0.0.5"),
+                         {"pid": 900, "window": 77, "title": "10.0.0.5", "matched": "title"})
+        # One there before the run is never picked; a tiny one is no viewer window.
+        only_old = [w for w in WINDOWS if w["window"] != 77]
+        self.assertIsNone(vs.screen_sharing_window(only_old, "10.0.0.5", exclude={41}))
+        self.assertIsNone(vs.screen_sharing_window([], "10.0.0.5"))
+
+    def test_a_found_window_is_observed_and_apple_total_ends_presented(self):
+        o = apple_orchestrator({"pid": 900, "window": 77, "title": "10.0.0.5", "launched": True,
+                                "origin": "100,200", "cell": 32, "at": "90,190"})
+        self.assertEqual(o.run_apple_presented(), [40.0, 50.0, 60.0])
+        self.assertEqual(o.apple_presented_source["kind"], "apple-viewer")
+        self.assertEqual(o.apple_presented_source["window"], 77)
+        opened = next(c for c in o.viewer.calls if " apple open " in c)
+        self.assertIn("--password-file /Users/c/.vncpw", opened)
+        self.assertIn("--host 10.0.0.5", opened)
+        observe = next(c for c in o.viewer.calls if "cmux-rd observe" in c)
+        self.assertIn("--pid 900 --window 77", observe)
+        self.assertIn("--marker-origin 100,200 --at 90,190", observe)
+        self.assertTrue(o.viewer.calls[-1].endswith("--launched --state /Users/c/rd/state"), o.viewer.calls[-1])
+        b = vs.build_budget(None, {"g2g": [20.0], "presented": [40.0, 50.0, 60.0],
+                                   "presented_source": o.apple_presented_source})
+        total = rows_named(b)["Total"]["apple"]
+        self.assertEqual((total["to"], total["via"]), ("presented", "apple-viewer"))
+
+    def test_a_failed_open_is_a_null_reason_on_apple_total_only(self):
+        o = apple_orchestrator({"error": "no Screen Sharing window to 10.0.0.5 in 30 s"})
+        self.assertIsNone(o.run_apple_presented())
+        self.assertIn("no Screen Sharing window", o.apple_presented_source["null"])
+        self.assertFalse(any("cmux-rd observe" in c for c in o.viewer.calls))
+        self.assertFalse(any(" apple close " in c for c in o.viewer.calls))
+        b = vs.build_budget(None, {"g2g": [20.0, 30.0], "presented": None,
+                                   "presented_source": o.apple_presented_source})
+        total = rows_named(b)["Total"]["apple"]
+        self.assertEqual(total["to"], "RFB update")
+        self.assertIn("no Screen Sharing window", total["presented_null"])
+
+    def test_apple_open_never_prints_the_password(self):
+        with tempfile.TemporaryDirectory() as d:
+            pw = os.path.join(d, "pw")
+            with open(pw, "w") as f:
+                f.write("hunter2secret\n")
+            calls = []
+
+            def fake_run(argv, **kw):
+                calls.append(argv)
+                return types.SimpleNamespace(returncode=1, stdout="", stderr=f"cannot open {argv[-1]}")
+            old_run, old_list = vs.subprocess.run, vs.list_windows
+            vs.subprocess.run, vs.list_windows = fake_run, lambda state: []
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    vs.cmd_apple(argparse.Namespace(action="open", host="10.0.0.5", user="bench",
+                                                    password_file=pw, state=d, locate="x", wait=1,
+                                                    locate_wait=1, pid=None, launched=False))
+            finally:
+                vs.subprocess.run, vs.list_windows = old_run, old_list
+            self.assertIn(["open", "vnc://bench:hunter2secret@10.0.0.5"], calls)
+            text = out.getvalue()
+            self.assertNotIn("hunter2secret", text)
+            self.assertIn("***@10.0.0.5", json.loads(text)["error"])
+
+    def open_with(self, windows_after, pids_before, pids_after, wait=0):
+        """cmd_apple open with `open` succeeding, WINDOWS_AFTER listed once it ran, and pgrep
+        answering PIDS_BEFORE then PIDS_AFTER: its JSON line and the pids it SIGTERMed."""
+        pgreps, killed = [set(pids_before), set(pids_after)], []
+
+        def fake_run(argv, **kw):
+            if argv[0] == "pgrep":
+                pids = pgreps.pop(0) if len(pgreps) > 1 else pgreps[0]
+                return types.SimpleNamespace(returncode=0 if pids else 1, stderr="",
+                                             stdout="".join(f"{x}\n" for x in sorted(pids)))
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        lists = [[], windows_after]
+        saved = (vs.subprocess.run, vs.list_windows, vs.os.kill)
+        vs.subprocess.run = fake_run
+        vs.list_windows = lambda state: lists.pop(0) if len(lists) > 1 else lists[0]
+        vs.os.kill = lambda pid, sig: killed.append(pid)
+        out = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(out):
+                pw = os.path.join(d, "pw")
+                with open(pw, "w") as f:
+                    f.write("pw\n")
+                vs.cmd_apple(argparse.Namespace(action="open", host="10.0.0.5", user="bench",
+                                                password_file=pw, state=d, locate="x", wait=wait,
+                                                locate_wait=1, pid=None, launched=False))
+        finally:
+            vs.subprocess.run, vs.list_windows, vs.os.kill = saved
+        return json.loads(out.getvalue()), killed
+
+    def test_no_window_quits_only_the_screen_sharing_this_run_started(self):
+        out, killed = self.open_with([], pids_before={500}, pids_after={500, 900})
+        self.assertIn("no Screen Sharing window to 10.0.0.5", out["error"])
+        self.assertEqual((killed, out["killed"]), ([900], [900]))
+        self.assertNotIn("pid", out)  # nothing left for the caller to close
+        # One that ran before is never touched.
+        out, killed = self.open_with([], pids_before={500}, pids_after={500})
+        self.assertEqual((killed, out["killed"]), ([], []))
+
+    def test_untitled_windows_take_the_one_new_window_of_the_screen_sharing_this_run_started(self):
+        untitled = [{"owner": "Screen Sharing", "pid": 900, "window": 90, "title": "",
+                     "layer": 0, "w": 1600, "h": 1000}]
+        self.assertEqual(vs.screen_sharing_window(untitled, "10.0.0.5", launched={900}),
+                         {"pid": 900, "window": 90, "title": "", "matched": "launched pid"})
+        self.assertIsNone(vs.screen_sharing_window(untitled, "10.0.0.5"))
+        two = untitled + [{**untitled[0], "window": 91}]
+        self.assertIsNone(vs.screen_sharing_window(two, "10.0.0.5", launched={900}))
+        other = untitled + [{**untitled[0], "window": 92, "pid": 901, "title": "other-mac"}]
+        self.assertIsNone(vs.screen_sharing_window(other, "10.0.0.5", launched={900}))
+        out, _ = self.open_with(untitled, pids_before=set(), pids_after={900})
+        self.assertEqual((out.get("window"), out.get("matched")), (90, "launched pid"))
+        self.assertIn("no marker visible through the Screen Sharing window", out["error"])
+
+    def test_an_unnamed_window_is_never_picked_and_says_so(self):
+        unnamed = [{"owner": "Screen Sharing", "pid": 900, "window": 90, "title": "other-mac",
+                    "layer": 0, "w": 1600, "h": 1000}]
+        self.assertIsNone(vs.screen_sharing_window(unnamed, "10.0.0.5"))
+        out, killed = self.open_with(unnamed, pids_before=set(), pids_after={900})
+        self.assertIn("no Screen Sharing window names 10.0.0.5", out["error"])
+        self.assertEqual(killed, [900])
+
+    def test_the_presented_flags_path_says_why_when_observe_is_incomplete(self):
+        o = orchestrator(shape=None, timeout=30, samples=3, apple_presented_pid=900,
+                         apple_presented_window=77, apple_presented_origin="100,200",
+                         apple_presented_cell=32, apple_presented_at="90,190")
+        o.a.apple_viewer = False
+        o.viewer = types.SimpleNamespace(run=lambda cmd, timeout=120, stdin=None:
+                                         json.dumps({"complete": False, "error": "obscured"}) + "\n")
+        o.rig = lambda msg: {}
+        o.log = lambda rec: None
+        self.assertIsNone(o.run_apple_presented())
+        self.assertEqual(o.apple_presented_source["kind"], "presented-flags")
+        self.assertEqual(o.apple_presented_source["null"], "observe incomplete")
+        b = vs.build_budget(None, {"g2g": [20.0], "presented": None,
+                                   "presented_source": o.apple_presented_source})
+        total = rows_named(b)["Total"]["apple"]
+        self.assertEqual((total["to"], total["presented_null"]), ("RFB update", "observe incomplete"))
+
+    def test_setup_refuses_apple_viewer_without_the_locate_tool(self):
+        with self.assertRaises(SystemExit) as e:
+            orchestrator(shape=None, apple_viewer=True, vnc_user="bench", vnc_password_file="p",
+                         apple_presented_pid=None, apple_presented_window=None)
+        self.assertIn("screen-eval-marker-locate", str(e.exception))
+
+    def test_close_kills_only_a_process_this_run_started(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(out):
+            vs.cmd_apple(argparse.Namespace(action="close", pid=900, launched=False, state=d))
+        self.assertIn("left", json.loads(out.getvalue()))
 
 
 if __name__ == "__main__":

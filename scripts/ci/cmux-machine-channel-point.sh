@@ -18,7 +18,12 @@
 # cmux-linux-release-aliases.sh) mark-tree-commits in
 # .github/workflows/cmux-tui-artifacts.yml.
 #
-# usage: scripts/ci/cmux-machine-channel-point.sh PAYLOAD DIR [--same-tree | --commit-only]
+# usage: scripts/ci/cmux-machine-channel-point.sh PAYLOAD DIR [--same-tree | --commit-only | --channel-only]
+#
+# --channel-only (a Linux release payload of `cmux-machine-channel.py repoint`): move the channel alone,
+# with `newer --follow`. The commit's release.json (and its tree's) were written by the build that
+# published it, for its own channel; this channel (linux-nightly) follows that build, so the per-commit
+# files are never rewritten and the channel may go back to an older commit (a NIGHTLY rollback).
 #
 # --commit-only (a payload with a per-commit file): write that file and leave the channel alone. A PR
 # head's Mac live update file (`cmux app try PR`) is published this way; only feat-cmux-next moves
@@ -31,6 +36,8 @@
 # its fat cmux-tui/<sha>/ build, and every Cloud machine updated to identical code. A key that
 # cannot be computed (the commit is not fetchable) keeps the old rule: the channel moves.
 #
+# A Cloud machine payload is first judged against the Mac apps still shipped (skew_gate below).
+#
 # DIR is a private scratch directory (mode 700). Reads SIGNING_KEY, R2_ENDPOINT and the R2
 # credentials (AWS_*) from the environment. A Linux release file is also signed with
 # LINUX_RELEASE_SIGNING_KEY (the secret CMUX_LINUX_RELEASE_SIGNING_KEY, the dedicated release key of
@@ -39,11 +46,12 @@
 # web update key's signature alone and a warning says so. A compare-and-swap on the bytes compared (as
 # cmux-tui-point-channel.sh): a run that finds the channel moved under it reads and compares again.
 set -euo pipefail
-payload=$1 dir=$2 same_tree="" commit_only=""
+payload=$1 dir=$2 same_tree="" commit_only="" channel_only=""
 case "${3:-}" in
   "") ;;
   --same-tree) same_tree=--same-tree ;;
   --commit-only) commit_only=1 ;;
+  --channel-only) channel_only=1 ;;
   *) echo "::error::unknown option $3"; exit 1 ;;
 esac
 ptr=scripts/cmux-next/web-ota-pointer.py
@@ -54,10 +62,14 @@ p = json.load(open(sys.argv[1]))
 print(p["purpose"], p.get("channel") or "-", p["commit"], p.get("tree_key") or "-")' "$payload")
 [[ "$channel" == - ]] && channel=""
 [[ "$release_tree" == - ]] && release_tree=""
-if [[ -n "$release_tree" && ( "$purpose" != cmux-linux-release || ! "$release_tree" =~ ^[0-9a-f]{40}$ ) ]]; then
-  echo "::error::$payload names tree_key $release_tree: only a Linux release payload names a tree, by its 40-hex key"
+if [[ -n "$release_tree" && ( ( "$purpose" != cmux-linux-release && "$purpose" != cmux-mac-live-update ) \
+      || ! "$release_tree" =~ ^[0-9a-f]{40}$ ) ]]; then
+  echo "::error::$payload names tree_key $release_tree: only a Linux release or Mac live payload names a tree, by its 40-hex key"
   exit 1
 fi
+# A Mac live payload names its tree for the Team-signed set a NIGHTLY's daemon updater takes
+# (cmux-tui/tree/<key>/team-signed/); only a Linux release file is also written under the tree.
+[[ "$purpose" == cmux-mac-live-update ]] && release_tree=""
 case "$purpose" in
   cmux-cloud-machine-update) object=cmux-tui/channels/cloud-machine.json label="Cloud machine channel" ;;
   cmux-linux-release) object="cmux-tui/channels/linux-$channel.json" label="Linux release channel $channel"
@@ -72,6 +84,10 @@ if [[ -n "$same_tree" && "$purpose" != cmux-cloud-machine-update ]]; then
   echo "::error::--same-tree is for the Cloud machine channel, not $purpose"
   exit 1
 fi
+if [[ -n "$channel_only" && "$purpose" != cmux-linux-release ]]; then
+  echo "::error::--channel-only is for a Linux release channel, not $purpose"
+  exit 1
+fi
 if [[ -n "$commit_only" && -z "${once:-}" ]]; then
   echo "::error::--commit-only needs a per-commit file; $purpose has none"
   exit 1
@@ -82,7 +98,7 @@ tree_key_of() { # COMMIT: its v2 tree key, fetching the commit when this checkou
   if [[ ! "$key" =~ ^[0-9a-f]{40}$ ]]; then
     local depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
     [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-    scripts/ci/timeout.sh 60 git fetch --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
+    scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
     key="$(scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$1" 2>/dev/null)" || key=""
   fi
   [[ "$key" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$key"
@@ -92,6 +108,33 @@ tree_key=""
 if [[ -n "$same_tree" ]]; then
   tree_key="$(tree_key_of "$commit")"
   [[ -n "$tree_key" ]] || echo "::warning::no tree key for $commit; the channel moves by commit time alone"
+fi
+# Shipped Mac apps vs this Cloud machine build (cmuxterm-hq RFD draft cross-version-ci-matrix): the machine
+# serves the agent pane relay to every Mac app still on an older NIGHTLY or stable build, and nothing else
+# asked whether they can still open a chat before every machine took the build. scripts/ci/protocol_skew_check.py
+# judges the payload's commit against each shipped build, with the channel's current commit as the base (a skew
+# the running machines already have only warns). A refusal holds the channel; a check that could not run (exit 2,
+# a crash) warns and lets it move, so the gate never stalls updates on its own failure.
+# CLOUD_CHANNEL_SKEW_OVERRIDE="why" moves it anyway (a fix forward or a rollback), logged.
+skew_gate() {
+  local out rc=0
+  out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
+    --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
+    --head "$commit" 2>&1)" || rc=$?
+  printf '%s\n' "$out"
+  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' <<<"$out"; then
+    if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
+      echo "::warning::the $label moves past a shipped-app skew: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"
+      return 0
+    fi
+    echo "::error::the $label stays: $commit would refuse a Mac app still shipped (above). Fix the skew, or set CLOUD_CHANNEL_SKEW_OVERRIDE with the reason"
+    return 1
+  fi
+  [[ $rc == 0 ]] || echo "::warning::the shipped-app skew check did not run (exit $rc); the $label moves unjudged"
+  return 0
+}
+if [[ "$purpose" == cmux-cloud-machine-update && -z "${CLOUD_CHANNEL_SKEW_SKIP:-}" ]]; then
+  skew_gate || exit 1
 fi
 if [[ -z "${SIGNING_KEY:-}" ]]; then
   echo "::error::CMUX_WEB_OTA_SIGNING_KEY is required to sign the $label"
@@ -160,6 +203,15 @@ write_once() { # OBJECT LABEL [SAME-BUILD-ARGS...]
   echo "$label -> $release" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
+if [[ -n "$channel_only" ]]; then
+  # The channel names a build already published: its commit's file must be there and verify.
+  curl -fsS --retry 3 --max-time 60 -o "$dir/release-check.json" "https://files.cmux.com/$once?check=$GITHUB_RUN_ID" || {
+    echo "::error::$once is not published; --channel-only points only at a published build"
+    exit 1
+  }
+  python3 "$ptr" verify --pointer "$dir/release-check.json" --keys "$keys" --purpose "$purpose" --allow-expired >/dev/null
+  release_tree="" once=""
+fi
 if [[ -n "$release_tree" ]]; then
   # Before the commit's file and the channel, so neither names a tree without its signed release file.
   write_once "cmux-tui/tree/$release_tree/release.json" "Linux release file of tree ${release_tree:0:12}" --same-tree
@@ -194,7 +246,8 @@ for attempt in 1 2 3 4 5; do
     fi
   fi
   rc=0
-  python3 "$ptr" newer --pointer "$signed" --keys "$keys" --current "$dir/current.json" "${tree_args[@]}" || rc=$?
+  python3 "$ptr" newer --pointer "$signed" --keys "$keys" --current "$dir/current.json" ${tree_args[@]+"${tree_args[@]}"} \
+    ${channel_only:+--follow} || rc=$?
   [[ $rc == 3 ]] && exit 0
   [[ $rc == 0 ]] || exit "$rc"
   rc=0

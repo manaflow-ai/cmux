@@ -196,7 +196,7 @@ fn remote_launch_shape_refused() -> RpcError {
     .with_data(json!({"reason": "remote.executable_refused"}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod remote_refusal_tests {
     /// Door A timing run: the VM refused a remote Claude start with the asking-mode text while
     /// the reason was its program. A program refusal names the program in its own words.
@@ -346,14 +346,22 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         icon: None,
         name_given: false,
         former_names: Vec::new(),
+        succeeds: Vec::new(),
+        roles: Vec::new(),
         harness: d.agent.into(),
         harness_argv: d.profile.argv.clone(),
         spawn_argv: None,
+        credential_connection: None,
+        credential_withdrawn: false,
+        credential_model: None,
+        claude_token_recovery: None,
+        claude_login_restart_pending: None,
         launch_digest: None,
         family: Some(d.family.to_owned()),
         preset: d.preset,
         model_request: d.model_request,
         effort_request: None,
+        capacity_fallback: None,
         cwd: d.cwd,
         additional_directories: Vec::new(),
         stop_condition: None,
@@ -375,6 +383,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         history_from: None,
         history_kept_through: None,
         fork_requests: Default::default(),
+        fork_start: None,
         fork_parent_verified: None,
         agent_info: None,
         agent_capabilities: None,
@@ -392,11 +401,14 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         title_asking: false,
         title_failures: 0,
         title_thin: false,
+        start_pool: None,
+        start_pool_why: None,
         last_prompt: None,
         preview: None,
         event_count: 0,
         turn_count: 0,
         usage: None,
+        cold_batch_due: None,
         context_breakdown: None,
         cmux_context: None,
         cmux_preset_prompt: None,
@@ -406,7 +418,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         usage_limits: None,
         available_commands: None,
         goal: None,
-        task_list: None,
         permission_rules: None,
         tags: Default::default(),
         unread: false,
@@ -414,7 +425,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         unread_turns: 0,
         last_return: None,
         away_recap: None,
-        rolling_summary: None,
         approved_plan: None,
         read_through: Default::default(),
         claude_unstored: false,
@@ -423,8 +433,11 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         wait_start: false,
         throwaway: false,
         create_key: None,
+        placed_by: None,
         agent_behind_seq: None,
         hibernated_ms: 0,
+        idle_gaps_ms: Vec::new(),
+        close: None,
         idle_launch: None,
         start_level: None,
         moved_to: None,
@@ -434,6 +447,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         harness_failures: Default::default(),
         harness_sandbox: Default::default(),
         remote_origin: d.remote,
+        owner_credential: false,
         vm_boundary: false,
         session_env: Default::default(),
         workspace_id: None,
@@ -442,16 +456,20 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         harness_roots: vec![],
         watching: None,
         composer_draft: None,
+        pinned: false,
         preset_mode_approval: None,
         bookmarks: Default::default(),
         tools: Default::default(),
         // Read off the async runtime by `session/new` (`adoption::start_folder`).
         totals: None,
         harness_cost_usd: None,
+        task_cost_usd: None,
+        cache_rebuild: Default::default(),
         pull_requests: vec![],
         pull_request_times: Default::default(),
         closed_pull_requests: vec![],
         touched_files: vec![],
+        taint: Default::default(),
         git_branch: None,
         git_head: None,
         worktree: None,
@@ -466,11 +484,15 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         turn_cap_noticed: None,
         delegator: None,
         cold: None,
+        auto_session: None,
         fork_of_subagent: None,
+        // A new chat starts on Auto; a pick is the chat's own and never a default.
+        place_mode: None,
+        manifest: None,
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod tests {
     use super::*;
     use crate::config::HarnessKind;

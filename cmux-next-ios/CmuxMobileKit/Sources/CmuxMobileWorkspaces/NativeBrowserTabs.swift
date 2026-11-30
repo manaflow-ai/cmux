@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileBrowserStream
+import CmuxMobileModel
 import Foundation
 import Observation
 
@@ -28,10 +29,10 @@ public final class NativeBrowserTabs {
     private var nativeKeys: Set<String>
     @ObservationIgnored private var entries: [String: Entry]
     @ObservationIgnored private var models: [String: BrowserTabModel] = [:]
-    /// The `localhost` ports each tab opened: they stay forwarded until the tab
-    /// mirrors or closes (a sign-in round trip through another site comes back).
-    @ObservationIgnored private var tabPorts: [String: Set<UInt16>] = [:]
+    /// The forwarding targets each tab opened; they stay live until the tab mirrors or closes.
+    @ObservationIgnored private var tabTargets: [String: Set<LocalhostForwarder.Target>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
+    private static let storeIDPrefix = "cmuxMobile.browser.nativeStore."
     static let defaultsKey = "cmuxMobile.browser.nativeTabs"
     /// Forwards a tab's `localhost:<port>` page to its Mac's loopback (nil: those
     /// pages stay on the Mac).
@@ -39,8 +40,39 @@ public final class NativeBrowserTabs {
     /// Whether a Mac serves `localhost` (its `version` says `localhost-forward-v1`).
     @ObservationIgnored public var macForwardsLocalhost: @MainActor (_ macID: String?) -> Bool = { _ in false }
     public static let forwardCapability = "localhost-forward-v1"
+    /// Whether a Mac's localhost service can resolve and connect to named private hosts.
+    @ObservationIgnored public var macForwardsPrivateHost: @MainActor (_ macID: String?) -> Bool = { _ in false }
+    public static let privateHostForwardCapability = "localhost-hosts-v1"
+    /// The Mac's hand-off of a tab's site data on Open on iPhone (`site-data`): its
+    /// frame for (Mac, tab key, address), or nil. Nil: pages open signed out.
+    @ObservationIgnored public var siteData: (@MainActor (_ macID: String?, _ tab: String, _ url: String) async -> Data?)?
+    /// Whether a Mac hands over sign-ins (its `version` says `site-data-handoff-v1`,
+    /// listed only while the person turned it on on the Mac).
+    @ObservationIgnored public var macHandsSiteData: @MainActor (_ macID: String?) -> Bool = { _ in false }
+    public static let siteDataCapability = "site-data-handoff-v1"
+    /// Reads an HTML file on a Mac (`file:///…/report.html`) over its link's `file-preview`
+    /// service, for a tab that shows it on this iPhone (nil: such pages stay on the Mac).
+    @ObservationIgnored public var readMacHTML: (@MainActor (_ url: URL, _ macID: String?) async throws -> String)?
+    /// Settings → Browser → Open New Pages, read when a new tab appears.
+    @ObservationIgnored public var preference: @MainActor () -> BrowserOpenDefault = { BrowserOpenDefault.current() }
 
-    init(defaults: UserDefaults = .standard) {
+    /// Tabs whose first placement was decided (or that were already open when this iPhone
+    /// first saw their Mac): the rule never moves them again. Oldest first, capped.
+    @ObservationIgnored private var placed: [String]
+    @ObservationIgnored private var placedSet: Set<String>
+    /// Macs this iPhone has listed tabs of; their tabs open before that stay as they were.
+    @ObservationIgnored private var seededMacs: Set<String>
+    /// A Mac's first lists can come in pieces: tabs listed this soon after its first list
+    /// were open before too.
+    @ObservationIgnored private var seedingUntil: [String: ContinuousClock.Instant] = [:]
+    static let placedKey = "cmuxMobile.browser.placedTabs"
+    static let seededKey = "cmuxMobile.browser.placedMacs"
+    static let placedCap = 2000
+    @ObservationIgnored public var seedWindow: Duration = .seconds(10)
+    /// The last placement the rule made per tab key (the tab's notice, the DEBUG receipt).
+    @ObservationIgnored public private(set) var lastPlacement: [String: BrowserPagePlacement] = [:]
+
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.defaultsKey),
            let saved = try? JSONDecoder().decode([String: Entry].self, from: data) {
@@ -49,6 +81,100 @@ public final class NativeBrowserTabs {
             entries = [:]
         }
         nativeKeys = Set(entries.keys)
+        placed = defaults.stringArray(forKey: Self.placedKey) ?? []
+        placedSet = Set(placed)
+        seededMacs = Set(defaults.stringArray(forKey: Self.seededKey) ?? [])
+    }
+
+    // MARK: Placement of new pages (Settings → Browser → Open New Pages)
+
+    /// Whether the tab's first placement was already decided.
+    func isPlaced(tab: String, macID: String?) -> Bool {
+        placedSet.contains(Self.key(tab: tab, macID: macID))
+    }
+
+    /// The rule's answer for a page of the Mac `macID` (nothing changes).
+    public func placement(for url: URL?, macID: String?) -> BrowserPagePlacement {
+        var decision = BrowserPagePlacement.decide(url, preference: preference(), forwardsLocalhost: canForward(macID: macID))
+        // A Mac this iPhone can't read files from: its HTML file stays mirrored.
+        if decision.target == .phone, url.map(BrowserPagePlacement.isMacHTMLFile) == true, readMacHTML == nil {
+            decision = BrowserPagePlacement(.stream, .macOnly)
+        }
+        return decision
+    }
+
+    /// A browser tab that just opened (on this iPhone, or listed new by its Mac): shown
+    /// where the rule says, once. A tab already placed keeps the person's choice.
+    /// `load`: make its web view now (the tab is on screen), else when it is first shown.
+    @discardableResult
+    public func place(tab: String, macID: String?, url: URL?, load: Bool = false) -> BrowserPagePlacement? {
+        let key = Self.key(tab: tab, macID: macID)
+        guard !placedSet.contains(key) else { return nil }
+        markPlaced(key)
+        savePlaced()
+        let decision = placement(for: url, macID: macID)
+        lastPlacement[key] = decision
+        guard decision.target == .phone, !nativeKeys.contains(key) else { return decision }
+        if load {
+            open(tab: tab, macID: macID, at: url)
+        } else {
+            let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
+            entries[key] = Entry(url: start?.absoluteString)
+            nativeKeys.insert(key)
+            save()
+        }
+        return decision
+    }
+
+    /// A tab the person sent where it is on purpose: the rule leaves it there.
+    public func keepWhereItIs(tab: String, macID: String?) {
+        let key = Self.key(tab: tab, macID: macID)
+        guard !placedSet.contains(key) else { return }
+        markPlaced(key)
+        savePlaced()
+    }
+
+    /// One Mac's browser tabs as it lists them now. The first list of a Mac this iPhone
+    /// never listed only notes its tabs (they were open before: they stay as they are);
+    /// a tab new after that is placed by the rule. Returns the tabs placed on the phone.
+    @discardableResult
+    public func listed(macID: String, browserTabs: [(id: String, url: URL?)]) -> [String] {
+        let now = ContinuousClock.now
+        let first = !seededMacs.contains(macID)
+        if first {
+            seededMacs.insert(macID)
+            seedingUntil[macID] = now.advanced(by: seedWindow)
+            defaults.set(seededMacs.sorted(), forKey: Self.seededKey)
+        }
+        let seeding = first || seedingUntil[macID].map { now < $0 } ?? false
+        var onPhone: [String] = []
+        var changed = false
+        for tab in browserTabs {
+            let key = Self.key(tab: tab.id, macID: macID)
+            guard !placedSet.contains(key) else { continue }
+            if seeding {
+                markPlaced(key)
+                changed = true
+                continue
+            }
+            if place(tab: tab.id, macID: macID, url: tab.url)?.target == .phone { onPhone.append(tab.id) }
+        }
+        if changed { savePlaced() }
+        return onPhone
+    }
+
+    private func markPlaced(_ key: String) {
+        placed.append(key)
+        placedSet.insert(key)
+        if placed.count > Self.placedCap {
+            let gone = placed.prefix(placed.count - Self.placedCap)
+            placedSet.subtract(gone)
+            placed.removeFirst(gone.count)
+        }
+    }
+
+    private func savePlaced() {
+        defaults.set(placed, forKey: Self.placedKey)
     }
 
     static func key(tab: String, macID: String?) -> String {
@@ -73,39 +199,44 @@ public final class NativeBrowserTabs {
     /// Whether `url` (a Mac `localhost:<port>` page) may load in the tab `key`.
     private func loopbackPolicy(_ url: URL, key: String) -> BrowserTabModel.LoopbackForward {
         let macID = Self.macID(ofKey: key)
-        guard forwarder != nil, let port = PhoneReach.port(url) else { return .macOnly(detail: nil) }
-        guard macForwardsLocalhost(macID) else {
+        guard let target = PhoneReach.forwardingTarget(url), let forwarder else { return .macOnly(detail: nil) }
+        let allowed = PhoneReach(url) == .macLoopback ? macForwardsLocalhost(macID) : macForwardsPrivateHost(macID)
+        guard allowed else {
             return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this iPhone. The mirrored page can show it now."))
         }
         // One port, one Mac: the port forwards to another Mac whose tab on this iPhone
         // still shows it (a tab that was refused the port never holds it).
-        let owner = forwarder?.forwardsElsewhere(port, than: macID) == true
+        let owner = forwarder.forwardsElsewhere(host: target.host, port: target.port, than: macID)
         let shownThere = nativeKeys.contains { other in
             other != key && Self.macID(ofKey: other) != macID && models[other]?.problem == nil
-                && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
+                && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.forwardingTarget) == target
         }
         if owner && shownThere {
-            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone shows localhost:\(port). Mirror this one, or close that tab first."))
+            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone shows \(target.host ?? "localhost"):\(target.port). Mirror this one, or close that tab first."))
         }
         return .forwarded
     }
 
     /// Readies `url`'s port on this iPhone, forwarded to the Mac of the tab `key`.
     private func forward(_ url: URL, key: String) async -> BrowserTabModel.LoopbackForward {
-        guard case .forwarded = loopbackPolicy(url, key: key), let forwarder, let port = PhoneReach.port(url) else {
+        guard case .forwarded = loopbackPolicy(url, key: key), let forwarder,
+              let target = PhoneReach.forwardingTarget(url) else {
             return loopbackPolicy(url, key: key)
         }
+        guard target.host == nil else { return .macOnly(detail: nil) }
         do throws(LocalhostForwarder.Failure) {
-            try await forwarder.forward(port: port, macID: Self.macID(ofKey: key))
+            try await forwarder.forward(port: target.port, host: target.host, macID: Self.macID(ofKey: key))
             // The tab closed or mirrored while the port was starting: nothing keeps it.
             guard nativeKeys.contains(key) else {
                 retainPorts()
                 return .forwarded
             }
-            tabPorts[key, default: []].insert(port)
+            tabTargets[key, default: []].insert(target)
             return .forwarded
         } catch .portInUse {
-            return .macOnly(detail: String(localized: "Another app on this iPhone uses port \(port), so the mirrored page has to show it."))
+            return .macOnly(detail: String(localized: "Another app on this iPhone uses port \(target.port), so the mirrored page has to show it."))
+        } catch .targetInUse {
+            return .macOnly(detail: String(localized: "Another Mac's tab on this iPhone uses port \(target.port) for a different host, so the mirrored page has to show it."))
         } catch {
             return .macOnly(detail: nil)
         }
@@ -114,9 +245,15 @@ public final class NativeBrowserTabs {
     /// Stops forwarding ports no tab on this iPhone shows any more.
     private func retainPorts() {
         guard let forwarder else { return }
-        tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
-        let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
-        forwarder.retain(ports: Set(shown).union(tabPorts.values.joined()))
+        tabTargets = tabTargets.filter { nativeKeys.contains($0.key) }
+        let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.forwardingTarget) }
+            .filter { $0.host == nil }
+        forwarder.retain(ports: Set(shown.map(\.port)).union(tabTargets.values.joined().filter { $0.host == nil }.map(\.port)))
+        let proxyTargets = tabTargets.compactMap { key, targets -> [LocalhostForwarder.ProxyTarget]? in
+            guard nativeKeys.contains(key) else { return nil }
+            return targets.filter { $0.host != nil }.map { .init(target: $0, macID: Self.macID(ofKey: key)) }
+        }.flatMap { $0 }
+        forwarder.retain(proxies: Set(proxyTargets))
     }
 
     public func isNative(tab: String, macID: String?) -> Bool {
@@ -132,22 +269,35 @@ public final class NativeBrowserTabs {
         return makeModel(key: key, url: entries[key]?.url.flatMap(URL.init(string:)))
     }
 
-    /// Shows the tab on this iPhone at the Mac's current address.
+    /// Shows the tab on this iPhone at the Mac's current address. When the Mac hands
+    /// over sign-ins, the tab's site data goes into the phone's store first, then the
+    /// page loads (`onHandOff` says whether any came).
     @discardableResult
-    func open(tab: String, macID: String?, at url: URL?) -> BrowserTabModel {
+    func open(tab: String, macID: String?, at url: URL?,
+              onHandOff: (@MainActor (Bool) -> Void)? = nil) -> BrowserTabModel {
         let key = Self.key(tab: tab, macID: macID)
         let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         entries[key] = Entry(url: start?.absoluteString)
         nativeKeys.insert(key)
         save()
-        if let model = models[key] {
+        let model: BrowserTabModel
+        if let existing = models[key] {
             // Back on the phone after mirroring: the page follows the Mac, keeping
             // the phone's own history behind it.
-            model.clearProblem()
-            if let start, model.url != start { model.load(start) }
+            existing.clearProblem()
+            model = existing
+        } else {
+            model = makeModel(key: key, url: nil)
+        }
+        guard let start, let siteData, macHandsSiteData(macID), ["http", "https"].contains(start.scheme?.lowercased()) else {
+            if let start, model.url != start || PhoneReach(start) == .privateNetwork { model.load(start) }
             return model
         }
-        return makeModel(key: key, url: start)
+        // Reload even when already there: the page now has the Mac's sign-in.
+        model.load(start, handOff: {
+            await siteData(macID, tab, start.absoluteString).flatMap(SiteDataHandOff.decode)
+        }, onHandOff: onHandOff)
+        return model
     }
 
     /// Back to the mirror. Returns the address the Mac should go to: the phone's
@@ -187,11 +337,18 @@ public final class NativeBrowserTabs {
             let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
             entries[next] = entries.removeValue(forKey: key)
             models[next] = models.removeValue(forKey: key)
-            tabPorts[next] = tabPorts.removeValue(forKey: key)
+            tabTargets[next] = tabTargets.removeValue(forKey: key)
             nativeKeys.remove(key)
             nativeKeys.insert(next)
             if let model = models[next] { observe(model, key: next) }
         }
+        for (index, key) in placed.enumerated() where Self.tab(ofKey: key) == old {
+            let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
+            placed[index] = next
+            placedSet.remove(key)
+            placedSet.insert(next)
+        }
+        savePlaced()
         save()
     }
 
@@ -203,7 +360,7 @@ public final class NativeBrowserTabs {
     }
 
     private func makeModel(key: String, url: URL?) -> BrowserTabModel {
-        let model = BrowserTabModel(url: nil, guardsMacAddresses: true)
+        let model = BrowserTabModel(url: nil, guardsMacAddresses: true, storeIdentifier: storeIdentifier(for: key))
         observe(model, key: key)
         models[key] = model
         if let url { model.load(url) }
@@ -219,13 +376,49 @@ public final class NativeBrowserTabs {
         model.forwardLoopback = { [weak self] url in
             await self?.forward(url, key: key) ?? .macOnly(detail: nil)
         }
+        model.preparePrivateHost = { [weak self] url in
+            await self?.preparePrivateHost(url, key: key)
+        }
         model.loopbackIsOpen = { [weak self] url in
             guard let self, let port = PhoneReach.port(url) else { return false }
             return self.forwarder?.ports.contains(port) == true
         }
         model.loopbackRefusal = { [weak self] url in
-            PhoneReach.port(url).flatMap { self?.forwarder?.refusals[$0] }
+            guard let target = PhoneReach.forwardingTarget(url) else { return nil }
+            return self?.forwarder?.refusal(host: target.host, port: target.port)
         }
+        if readMacHTML != nil {
+            let macID = Self.macID(ofKey: key)
+            model.readMacHTML = { [weak self] url in
+                guard let read = self?.readMacHTML else { throw MacHTMLUnavailable() }
+                return try await read(url, macID)
+            }
+        }
+    }
+
+    private func preparePrivateHost(_ url: URL, key: String) async -> LocalhostForwarder.ProxyRoute? {
+        guard PhoneReach(url) == .privateNetwork,
+              macForwardsPrivateHost(Self.macID(ofKey: key)),
+              let target = PhoneReach.forwardingTarget(url), let host = target.host, let forwarder else { return nil }
+        do {
+            let route = try await forwarder.proxy(host: host, port: target.port, macID: Self.macID(ofKey: key))
+            guard nativeKeys.contains(key) else {
+                retainPorts()
+                return nil
+            }
+            tabTargets[key, default: []].insert(target)
+            return route
+        } catch {
+            return nil
+        }
+    }
+
+    private func storeIdentifier(for key: String) -> UUID {
+        let defaultsKey = Self.storeIDPrefix + key
+        if let raw = defaults.string(forKey: defaultsKey), let id = UUID(uuidString: raw) { return id }
+        let id = UUID()
+        defaults.set(id.uuidString, forKey: defaultsKey)
+        return id
     }
 
     private func remember(_ url: URL, for key: String) {
@@ -252,6 +445,9 @@ public final class NativeBrowserTabs {
     }
 }
 
+/// No link reads the Mac's files now.
+struct MacHTMLUnavailable: Error {}
+
 /// Where an address points, seen from this iPhone: a Mac page's `localhost` is
 /// the Mac itself (the phone would load its own), and a tailnet or LAN host may
 /// answer the Mac but not the phone.
@@ -269,6 +465,19 @@ enum PhoneReach: Equatable {
     /// The loopback port of a `localhost` page.
     static func port(_ url: URL) -> UInt16? {
         guard PhoneReach(url) == .macLoopback else { return nil }
+        return portForAddress(url)
+    }
+
+    /// The channel target for a loopback or named private host.
+    static func forwardingTarget(_ url: URL) -> LocalhostForwarder.Target? {
+        let reach = PhoneReach(url)
+        guard reach == .macLoopback || reach == .privateNetwork, let port = portForAddress(url) else { return nil }
+        let host = reach == .macLoopback ? nil : url.host(percentEncoded: false)
+        return LocalhostForwarder.Target(host: host, port: port)
+    }
+
+    static func portForAddress(_ url: URL) -> UInt16? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         if let port = url.port { return port == 0 ? nil : UInt16(exactly: port) }
         return url.scheme?.lowercased() == "https" ? 443 : 80
     }

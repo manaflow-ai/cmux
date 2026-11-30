@@ -28,6 +28,14 @@ import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo }
 import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
+import {
+  MachinePlace,
+  SessionInfoCloudRows,
+  type SessionInfoCloudControl,
+  type SessionInfoCloudLook,
+} from "../hybrid/SessionInfoCloud";
+import type { MachinePlaceLook } from "../hybrid/machinePlace";
+import type { HybridLook } from "../hybrid/hybridModel";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;
@@ -102,6 +110,10 @@ export function EnvironmentSection({
   repository,
   cloudRepositoryAvailable = false,
   remoteControl,
+  cloud,
+  cloudLook = "where",
+  cloudToggleLook = "rainbow",
+  machinePlaceLook = "menu",
   onSave,
   onOpenFolder,
   edits,
@@ -121,6 +133,14 @@ export function EnvironmentSection({
   cloudRepositoryAvailable?: boolean;
   /// Remote Control's state and switch, when the App offers it for this chat.
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  /// The chat's cloud controls (RFD 0078): Keep Running and where it may run. Where the App offers
+  /// them they stand in Remote Control's place, and that row is not drawn: Remote Control is one
+  /// app-wide switch in Settings, not a chat's.
+  cloud?: SessionInfoCloudControl;
+  cloudLook?: SessionInfoCloudLook;
+  cloudToggleLook?: HybridLook;
+  /// How the machine row offers the chat's place when AutoCloud's choices come (`cloud.modes`).
+  machinePlaceLook?: MachinePlaceLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
   onSave?: () => Promise<unknown> | void;
   /// Opens a folder in the Files tree beside the chat (a chat on this Mac).
@@ -149,6 +169,10 @@ export function EnvironmentSection({
   const pending = useRef(false);
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
   const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable);
+  // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
+  // choices; its name stays, and the choice stands where the kind word was.
+  const machinePlace = cloud?.modes?.length ? cloud : undefined;
+  const placeInline = machinePlace && machinePlaceLook !== "stacked";
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
@@ -216,7 +240,11 @@ export function EnvironmentSection({
   );
   return (
     <ul className="acpmux-session-info-list" data-section="environment">
-      <li className="acpmux-session-info-row" data-machine={machine.kind}>
+      <li
+        className="acpmux-session-info-row"
+        data-machine={machine.kind}
+        data-machine-place={machinePlace ? machinePlaceLook : undefined}
+      >
         <Icon
           name={machine.icon}
           size={ROW_ICON}
@@ -225,9 +253,13 @@ export function EnvironmentSection({
           color={machine.kind !== "local" && machine.name ? machineColor(machine.name) : undefined}
         />
         <span className="acpmux-session-info-row__name">{machine.name ?? "—"}</span>
-        <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-          {t(MACHINE_KIND_LABELS[machine.kind])}
-        </span>
+        {placeInline ? (
+          <MachinePlace control={machinePlace} look={machinePlaceLook} />
+        ) : (
+          <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
+            {t(MACHINE_KIND_LABELS[machine.kind])}
+          </span>
+        )}
         {save && (
           <button
             type="button"
@@ -249,6 +281,11 @@ export function EnvironmentSection({
           </button>
         )}
       </li>
+      {machinePlace && machinePlaceLook === "stacked" && (
+        <li className="acpmux-session-info-row acpmux-machine-place-line">
+          <MachinePlace control={machinePlace} look="stacked" />
+        </li>
+      )}
       {screenSharingLook !== "grouped" && screenSharingRows}
       {canUseCloudRepositories && cloudSession && (
         <>
@@ -336,7 +373,8 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {remoteControl && (
+      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />}
+      {!cloud && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />
           <WithFacts facts={[{ value: t("sessionInfo.environment.remoteControl.help") }]}>

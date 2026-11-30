@@ -70,8 +70,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     var stopChief: @MainActor (HomeHostView) -> Void = { HomeChiefActions.stop(shown: $0) }
     /// Where this Chief runs and its other host, for the settings card (no floating switch over the chat).
     private var hostWatch: Task<Void, Never>?
-    /// The card's Runs On chip, on the Chief that `cmux chief move` moves (the header has none).
-    private var runsOn: ChiefRunsOnChip?
     /// Where attachments open and their right-click menu (the transcript holds it weakly).
     private var fileActions: HomeFileActions?
     /// The live view over the chat while a Chief uses its computer (cmux issue 31488); made at its first turn.
@@ -109,9 +107,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         loadAvatar()
         // The header's top-right toggles (Share Screen, Memory): each runs its panel's action.
-        transcript.onHeaderPanel = { [weak self] id in
-            if let self { HomeHeaderPanels.toggle(id, headerPanelContext) }
-        }
+        transcript.onHeaderPanel = { [weak self] id in if let self { HomeHeaderPanels.toggle(id, headerPanelContext) } }
         followChosenPicture()
         transcript.chatColors = service.chatColors  // Chat Colors…: this chat's own colours, live
         // task-owner: lives as long as this view; event-driven (Observation)
@@ -119,10 +115,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             for await host in ObservationStream({ service?.chiefHost(of: conversation) ?? HomeChiefHostLine() }) {
                 self?.card.setHost(host)
             }
-        }
-        runsOn = ChiefRunsOnChip(model: services.chiefTeleport)
-        runsOn?.follow(for: self, { [weak service] in service?.showsTeleport(conversation: conversation) ?? false }) { [weak self] in
-            self?.card.showTeleport($0)
         }
         // The stop button (HomeHostView+StopAll): a click, Esc and Cmd-. stop the Chief; Option-click stops all agents.
         let registry = services.registry
@@ -149,10 +141,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // A link pressed and moved: dragged into the layout's drop zones, a split or a pane opens it (LinkDragSession).
         transcript.onDragLink = { [weak services] url, point in services?.linkDrags.begin(url, screenPoint: point) ?? false }
-        // Forward… on a bubble: Send To… with its text (the palette asks where).
-        transcript.onForward = { text in
-            _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user))
-        }
+        // Forward… on a bubble: Send To… with its text (the palette asks where). Sign in on a signed-out Chief's card: the agent's own login typed and run in a terminal tab.
+        transcript.onForward = { text in _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user)) }
+        transcript.onChiefSignIn = { agent in _ = registry.perform("accounts.reauthenticate", invocation: ActionInvocation(arguments: ["provider": .string(agent)], origin: .user)) }
         let store = service.homeStore
         // task-owner: lives as long as this view; event-driven (Observation):
         // whether this is the Chief conversation, and a refresh of the
@@ -219,7 +210,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // Settings > Home: whether attached photos and videos keep their location.
         transcript.keepLocation = { [weak services] in services?.settings?.snapshot.homeKeepLocation ?? false }
-        transcript.clipboardHistory = service.clipboardHistory  // the + menu's recent copies
+        transcript.clipboardHistory = service.clipboardHistory; transcript.installPlusMenuActions(services.registry)  // the + menu's recent copies and its rows' actions
 
         spellCheckingWatch = Task { [weak self, weak services] in
             for await enabled in ObservationStream({ services?.settings?.snapshot.agentPaneComposer.spellChecking ?? false }) {
@@ -399,7 +390,8 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private func wire(_ settingsView: HomeChiefSettingsView) {
         let services = control.services, service = services.home, conversation = control.conversation.rawValue
         let petRows = ChiefPetSettingsRows(settings: { [weak services] in services?.settings }, homes: services.chiefPetHomes, picks: services.chiefMascotPicks, uploads: services.chiefAvatarUploads)
-        (petRows.chief, self.petRows) = (petChief, petRows)
+        (petRows.chief, self.petRows, petRows.hidesPickerWhileOff) = (petChief, petRows, true)
+        petRows.onResize = { [weak settingsView] in settingsView?.onResize() }
         petRows.onRefusal = { [settingsView] in settingsView.showNote($0) }  // why an upload was refused
         petRows.install(in: self, addRow: { [settingsView] in settingsView.addAppearanceRow($0, control: $1) },
                         open: { [weak self] in self?.openProfile(.settings) ?? false })
@@ -605,7 +597,8 @@ extension HomeHostView {
 
     /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
     private func followComputerPopup(working: Bool) {
-        guard window != nil else { return }
+        // A chat kept hidden for a quick switch back (TopHomePageView's recent chats) shows no popup.
+        guard window != nil, !isHiddenOrHasHiddenAncestor || !working else { return }
         (computerPopup ?? makeComputerPopup()).follow(working: working)
     }
 

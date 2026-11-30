@@ -42,7 +42,7 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onTerminalOutput: (@MainActor (String?) -> Void)?
     /// The tabs of each surface in `tree`, built on the first output after it changes.
     @ObservationIgnored private var tabsBySurface: [Int: [String]]?
-    @ObservationIgnored private var client: DaemonClient?
+    private var client: DaemonClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -84,7 +84,7 @@ public final class WorkspaceSync {
     @ObservationIgnored private var titles: [Int: String] = [:]
     /// Title events dropped as repeats (tests).
     @ObservationIgnored private(set) var titleEventsIgnored = 0
-    @ObservationIgnored public private(set) var macID = ""
+    public private(set) var macID = ""
     /// Counts bound `daemon` channels: names the current connection (a new
     /// channel, even to the same Mac, is a new one).
     @ObservationIgnored public private(set) var connectionSerial = 0
@@ -127,7 +127,8 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                          firstWindow: ListFirstWindow.honors(macID, defaults: firstWindowDefaults))
+                                          firstWindow: ListFirstWindow.honors(macID, defaults: firstWindowDefaults),
+                                          macID: macID)
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -146,6 +147,18 @@ public final class WorkspaceSync {
         var sentKnown = false
         /// The setup list asked for the first window (`ListFirstWindow`).
         var sentFirstWindow = false
+        /// The setup list sent the revision of the tree this process held for the Mac (`heldKnown`).
+        var sentHeld: WorkspaceProjection.KnownTree?
+    }
+
+    /// The revision of the last whole tree each Mac's list gave this process, so the setup batch
+    /// of the next link to that Mac (a redial: a foreground return, a network change) can send it
+    /// as `known`. Written before `identify` answers, like `setupSendsKnown`.
+    nonisolated static let heldKnown = Mutex<[String: WorkspaceProjection.KnownTree]>([:])
+
+    /// Records what `projection` now holds for `macID` (nil: a list with no revision).
+    nonisolated static func noteHeld(_ known: WorkspaceProjection.KnownTree?, macID: String) {
+        heldKnown.withLock { $0[macID] = known }
     }
 
     /// Whether the last daemon this process identified takes `known` on `list-workspaces`.
@@ -167,11 +180,18 @@ public final class WorkspaceSync {
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String,
         firstWindow: Bool = false,
+        macID: String? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline,
         sendsKnown: Bool? = nil
     ) async -> Prepared {
         let sendsKnown = sendsKnown ?? setupSendsKnown.withLock { $0 }
+        // A redial to a Mac whose tree this process holds sends that tree's revision: a Mac
+        // that has not changed answers `unchanged` and the phone keeps what it shows (no whole
+        // tree, no first window) (Leo, 2026-11-24: "deltas can be sipped and maintained").
+        let held = sendsKnown ? macID.flatMap { id in heldKnown.withLock { $0[id] } } : nil
+        let listParams = held.map { Self.listParams(known: $0, sendsKnown: true) }
+            ?? Self.setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow)
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
@@ -179,20 +199,21 @@ public final class WorkspaceSync {
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
+                    "capabilities": WorkspaceSync.clientCapabilities,
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow)),
+                ("list-workspaces", listParams),
                 ("list-personal", [:]),
-            ], resources: [("sidebar_layout.get", [:])], deadline: authorizationTimeout + replyTimeout)
+            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
             return replies
         }
-        return Prepared(client: client, replies: replies, sentKnown: sendsKnown, sentFirstWindow: firstWindow)
+        return Prepared(client: client, replies: replies, sentKnown: sendsKnown, sentFirstWindow: firstWindow && held == nil,
+                        sentHeld: held)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
@@ -201,6 +222,8 @@ public final class WorkspaceSync {
         stopUpdates()
         let oldClient = client
         initializing = true
+        // The same Mac's projection, kept for a setup list answered `unchanged`.
+        let heldProjection = macID == self.macID && tree != nil ? projection : nil
         projection = WorkspaceProjection()
         let projection = projection
         // The same Mac again (a redial): its activity times, order and pins
@@ -272,11 +295,12 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            if replies.count == Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
+            if replies.count >= Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
                case .success(let layout) = replies[Self.setupCount + 1] {
                 // Read on this connection after the subscribe: events before the first of the
-                // two replies are already in it.
-                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data) }.value
+                // replies are already in it. The document (third) is best effort: an older Mac refuses it.
+                let document: Data? = replies.count > Self.setupCount + 2 ? (try? replies[Self.setupCount + 2].get())?.data : nil
+                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data, document: document) }.value
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -296,19 +320,43 @@ public final class WorkspaceSync {
                     return
                 }
             }
-            let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
-            let kept = known.isEmpty ? cached : known
-            var next = try await projection.reset(snapshot: snapshot.data, macID: macID,
+            var next: DaemonTree
+            if let sent = prepared.sentHeld, Self.isUnchanged(snapshot.data), let heldProjection,
+               await heldProjection.known == sent, let current = tree {
+                // The Mac's tree is the one this phone holds: keep it, with this link's agents
+                // and arrangement, instead of reading it again.
+                self.projection = heldProjection
+                let update = try await heldProjection.updateAgents(agents: agents, activity: activity)
+                let rearranged = await heldProjection.rearrange(arrangement)
+                next = rearranged ?? update?.tree ?? current
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+            } else {
+                if prepared.sentHeld != nil, Self.isUnchanged(snapshot.data) {
+                    // `unchanged`, but this sync no longer holds that tree: read it whole.
+                    snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
+                        sendsKnown: setup.listsKnown, firstWindow: false))
+                    guard self.client === client, !Task.isCancelled else {
+                        await closeFailedClient(client)
+                        return
+                    }
+                }
+                let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
+                let kept = known.isEmpty ? cached : known
+                next = try await projection.reset(snapshot: snapshot.data, macID: macID,
                                                   previous: kept,
                                                   agents: agents, activity: activity, arrangement: arrangement)
-            guard self.client === client, !Task.isCancelled else {
-                await closeFailedClient(client)
-                return
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
+                Self.noteHeld(await projection.known, macID: macID)
+                // A first window: draw it over the rows already held; the whole tree follows
+                // from `refresh()` below, in the background.
+                if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
             }
-            // A first window: draw it over the rows already held; the whole tree follows
-            // from `refresh()` below, in the background.
-            let partial = ListFirstWindow.isPartial(snapshot.data)
-            if partial { next = ListFirstWindow.drawn(next, keeping: kept) }
             // Setup subscribed before its list. Replay every setup event;
             // reply arrival is not a watermark for the captured snapshot.
             discardBeforeSnapshot()
@@ -320,11 +368,11 @@ public final class WorkspaceSync {
             onTerminalOutput?(nil)
             drain()
             // The Mac's order and pins came with the setup; a Mac that failed either read
-            // gets them here (`arrangementStale`), and the list is checked once more.
-            Task {
-                guard self.client === client else { return }
-                await refresh()
-            }
+            // gets them here (`arrangementStale`), and the list is checked once more. The check is
+            // registered before bind returns, so a `listNow()` right after joins it instead of
+            // racing a detached start (which made a second list or not by scheduling: run
+            // 46250789336, six unchanged answers for five lists).
+            startRefresh()
         } catch {
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -346,6 +394,29 @@ public final class WorkspaceSync {
         agents.pending = pending
         agents.waitingFor = waitingFor
         agents.chatTitles = chatTitles
+        pendingChanged = true
+        drain()
+    }
+
+    /// ``setPending(_:waitingFor:chatTitles:)`` for the chats in `rows` only (nil: the chat went):
+    /// every other chat's entry stands. A row whose pending and title did not change, with the
+    /// same open asks, costs a lookup, not a pass over every chat.
+    public func setPending(rows: [String: AcpmuxSession?], waitingFor: [String: WorkspaceTab.WaitingFor]) {
+        var changed = agents.waitingFor != waitingFor
+        if changed { agents.waitingFor = waitingFor }
+        for (id, row) in rows {
+            let pending = row.map { $0.pendingPermissions > 0 }
+            let title = row?.title
+            if agents.pending[id] != pending {
+                agents.pending[id] = pending
+                changed = true
+            }
+            if agents.chatTitles[id] != title {
+                agents.chatTitles[id] = title
+                changed = true
+            }
+        }
+        guard changed else { return }
         pendingChanged = true
         drain()
     }
@@ -553,7 +624,18 @@ public final class WorkspaceSync {
             await refreshTask.value
             return
         }
-        guard let client, !initializing else { return }
+        await startRefresh()?.value
+    }
+
+    /// Starts a list now, or asks the one under way to list again; it returns the task a caller
+    /// waits on. Synchronous, so the list is registered before the caller's next suspension.
+    @discardableResult
+    private func startRefresh() -> Task<Void, Never>? {
+        if let refreshTask {
+            dirty = true
+            return refreshTask
+        }
+        guard let client, !initializing else { return nil }
         let projection = projection
         let task = Task { [weak self] in
             guard let self else { return }
@@ -603,6 +685,7 @@ public final class WorkspaceSync {
                                                           previous: tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
                     guard self.client === client, !Task.isCancelled else { return }
+                    if !macID.isEmpty { Self.noteHeld(await projection.known, macID: macID) }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                     discardBeforeSnapshot()
@@ -618,7 +701,7 @@ public final class WorkspaceSync {
             } while dirty && !Task.isCancelled
         }
         refreshTask = task
-        await task.value
+        return task
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a
@@ -642,7 +725,8 @@ public final class WorkspaceSync {
         arrangementStale = false
         let personal = try? await client.request("list-personal")
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout) }.value
+        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
         arrangement = next
@@ -651,9 +735,10 @@ public final class WorkspaceSync {
     /// The setup batch's requests before the arrangement's two (`prepare`).
     nonisolated static let setupCount = 5
 
-    /// The Mac's order, groups, rooms and pins from `list-personal` and `sidebar_layout.get`
-    /// replies; a missing or failed one leaves its part empty.
-    nonisolated static func arrangement(personal: Data?, layout: Data?) -> SidebarArrangement {
+    /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
+    /// `sidebar_layout.get` replies; a missing or failed one leaves its part empty. Pins come
+    /// from the sidebar document when the Mac answers one (its old layout is frozen then).
+    nonisolated static func arrangement(personal: Data?, layout: Data?, document: Data? = nil) -> SidebarArrangement {
         var next = SidebarArrangement()
         if let personal, let reply = try? check(personal) {
             next.rows = SidebarArrangement.rows(personal: reply)
@@ -661,7 +746,11 @@ public final class WorkspaceSync {
             next.rooms = SidebarArrangement.rooms(personal: reply)
             next.roomPins = SidebarArrangement.roomPins(personal: reply)
         }
-        if let layout, let reply = try? checkResource(layout) {
+        if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
+            next.pins = doc.pins
+            next.documentItems = doc.items
+            next.documentRows = doc.rows
+        } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
         return next
@@ -716,5 +805,79 @@ public final class WorkspaceSync {
             throw DaemonReplyError(message: object["error"] as? String ?? "request failed", code: object["error_code"] as? String)
         }
         return object
+    }
+}
+
+// MARK: - One-request catch-up (`catch-up` link service)
+
+extension WorkspaceSync {
+    /// What the phone's `daemon` line lists in `set-client-info`; a `catch-up` lists the same
+    /// for its own read, so its tree reads as this line's does.
+    nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"]
+
+    /// Where a `catch-up` starts: the held tree's `known` and the line position its answer will
+    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list). Nil
+    /// while the line sets up or lists, or on a daemon that does not take `known`: today's
+    /// list answers then.
+    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64)? {
+        guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
+        let known = await projection.known
+        return (known, await client.receivedPosition)
+    }
+
+    /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
+    /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
+    /// whole tree replaces it. False when it was not applied (a list ran meanwhile, the line
+    /// changed): the caller lists as today.
+    @discardableResult
+    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64) async -> Bool {
+        guard let client, !initializing, refreshTask == nil else { return false }
+        let projection = projection
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            await updateTask?.value
+            defer {
+                if self.client === client {
+                    refreshTask = nil
+                    // A refresh() asked while this applied lists after it, as its own loop would.
+                    if dirty {
+                        dirty = false
+                        Task { await self.refresh() }
+                    } else {
+                        drain()
+                    }
+                }
+            }
+            guard self.client === client, !Task.isCancelled else { return false }
+            if unchanged {
+                let next = await projection.rearrange(arrangement)
+                guard self.client === client, !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                lastError = nil
+                if let next {
+                    tree = next
+                    onTree?(next)
+                }
+                return true
+            }
+            do {
+                let next = try await projection.reset(snapshot: data, macID: macID,
+                                                      previous: tree?.workspaces ?? [], agents: agents,
+                                                      activity: activity, arrangement: arrangement)
+                guard self.client === client, !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                tree = next
+                lastError = nil
+                onTree?(next)
+                return true
+            } catch {
+                log.error("catch-up tree: \(String(describing: error), privacy: .public)")
+                return false
+            }
+        }
+        refreshTask = Task { _ = await task.value }
+        return await task.value
     }
 }
