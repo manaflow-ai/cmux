@@ -381,8 +381,14 @@ public struct DaemonLauncher: Sendable {
     /// account's own, so an app on another HOME (a fresh-HOME launch check, an isolated profile) starts and
     /// reaches its own owner and never the one of another app of the same user. The usual single app has no
     /// scope, so its socket keeps the path it always had. Always set or cleared, never inherited.
+    ///
+    /// An app on a state root (``NextSupport/stateRootKey``) is scoped by that root instead: it keeps its own
+    /// state, so another app of the same build on the same HOME (the Mac's installed NIGHTLY, a second CI
+    /// runner's copy) must not hand it its owner, which serves another state and refuses the ensure
+    /// (`server.different_state`, cloud-chat-proof run 46320900345 prod on glaeda-10: the app never answered).
     static func applyRuntimeScope(to environment: inout [String: String]) {
-        environment["CMUX_TUI_RUNTIME_SCOPE"] = DaemonLaunchRules.runtimeScope(home: environment["HOME"])
+        let root = NextSupport.stateRoot(environment: environment) ?? NextSupport.currentStateRoot
+        environment["CMUX_TUI_RUNTIME_SCOPE"] = DaemonLaunchRules.runtimeScope(home: root?.path ?? environment["HOME"])
     }
 
     /// Returns the live endpoint: a running owner from `server status`

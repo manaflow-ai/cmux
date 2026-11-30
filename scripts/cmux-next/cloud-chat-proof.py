@@ -808,7 +808,27 @@ def launch_diagnostics(bundle: str, launcher, since: float) -> dict:
     out["crash_reports"] = crash_reports(executable, since - 5)
     started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since - 5))
     out["app_log"] = app_link_log(started, keep=120, predicate=APP_LOG_PREDICATE)
+    cause = launch_cause(out)
+    if cause:
+        out["cause"] = cause
     return out
+
+
+# A daemon refusal in the launched app's own log names why it never answered, so the step's failure says it
+# rather than a bare "launched app ready" (run 46320900345 prod, glaeda-10: another app's cmux-tui owner held
+# the session and refused this copy's ensure 240 s long, server.different_state).
+LAUNCH_CAUSES = (
+    ("server.different_state", "another app's cmux-tui owner holds this build's session (server.different_state)"),
+    ("server.spawn_failed", "the app's cmux-tui owner could not start (server.spawn_failed)"),
+)
+
+
+def launch_cause(diagnostics: dict) -> str:
+    """The first known daemon refusal in DIAGNOSTICS' app log, as a short reason; "" when none."""
+    log = diagnostics.get("app_log")
+    lines = log.get("lines") if isinstance(log, dict) else None
+    text = "\n".join(line for line in lines or [] if isinstance(line, str))
+    return next((reason for code, reason in LAUNCH_CAUSES if code in text), "")
 
 
 def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fail=None) -> dict:
@@ -841,7 +861,7 @@ def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fa
     record(name, 0 if satisfied else (code or 1), "", "" if satisfied else why,
            elapsed_ms=round((time.monotonic() - started) * 1000), **safe)
     if not satisfied:
-        finish(f"fail: {name}")
+        finish(f"fail: {name}: {safe['cause']}" if safe.get("cause") else f"fail: {name}")
     return value
 
 
