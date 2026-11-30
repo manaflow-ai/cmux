@@ -300,7 +300,7 @@ pub async fn announce_registrations_pausing(bound: Duration) -> usize {
         listeners.retain(|listener| !listener.is_closed());
         listeners.clone()
     };
-    let answered = futures::future::join_all(listeners.iter().map(|listener| async move {
+    let answered = futures_util::future::join_all(listeners.iter().map(|listener| async move {
         let (ack, answered) = oneshot::channel();
         if listener.send(ack).is_err() {
             return false;
