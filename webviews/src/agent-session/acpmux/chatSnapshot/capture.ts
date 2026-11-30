@@ -20,6 +20,10 @@ const ROW_SELECTOR = ".acpmux-row";
 const TRANSCRIPT_SCROLL_SELECTOR = ".acpmux-scroll";
 /// What a copy never carries: script, frames, and the page's own media (a copy cannot play it).
 const DROPPED = "script, iframe, object, embed, frame, frameset, video, audio, canvas";
+/// Fold copies and cards live only while WAAPI animations run; cloning strips those animations
+/// and would freeze them at full opacity over the landed rows.
+const FOLD_ARTIFACTS = ".acpmux-row--fold-ghost, .acpmux-fold-card";
+const FOLD_STATE_ATTRIBUTES = ["data-turn-end-folding", "data-turn-fold"] as const;
 
 type Plan = { drop: boolean; scroll?: string; checked?: boolean; shadow?: ShadowRoot; style?: string };
 
@@ -68,7 +72,7 @@ function exactStyle(element: Element): string | undefined {
 function planFor(element: Element, viewHeight: number): Plan | undefined {
   let plan: Plan | undefined;
   // What the next launch's first frame won't draw leaves the copy (``SNAPSHOT_TRANSIENT_ATTRIBUTE``).
-  if (element.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)) return { drop: true };
+  if (element.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE) || element.matches(FOLD_ARTIFACTS)) return { drop: true };
   if (element.matches(ROW_SELECTOR)) {
     const rect = element.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > viewHeight) return { drop: true };
@@ -232,6 +236,8 @@ export function captureSnapshot(doc: Document, theme: string): ChatSnapshot | un
     }
   });
   for (const node of Array.from(copy.querySelectorAll(DROPPED))) node.remove();
+  for (const attr of FOLD_STATE_ATTRIBUTES)
+    for (const node of Array.from(copy.querySelectorAll(`[${attr}]`))) node.removeAttribute(attr);
   stripHandlers(copy);
   scrubFields(copy);
   const html = copy.outerHTML;

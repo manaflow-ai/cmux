@@ -19,6 +19,7 @@ import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "../chatSnapshot/shared";
 import { cssTimeMs } from "./fold";
 import { INLINE_TOKEN } from "../attachments";
 
@@ -227,6 +228,7 @@ function layer(doc: Document, half: "over" | "under"): HTMLElement {
   const element = doc.createElement("div");
   element.className = "acpmux-send-tuck-layer";
   element.setAttribute("data-send-tuck-layer", half);
+  element.setAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE, "");
   element.setAttribute("aria-hidden", "true");
   return element;
 }

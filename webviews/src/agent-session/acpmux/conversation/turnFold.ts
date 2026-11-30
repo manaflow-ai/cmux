@@ -16,6 +16,7 @@ import { foldMotion, foldMs } from "./fold";
 import { FOLD_SETTLE_MS } from "./foldAnchor";
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "../chatSnapshot/shared";
 import type { LayoutGeometry } from "../conversationGeometry";
 
 /// The fold's state on the thread while it plays: "open" or "close" (the CSS and tests read it).
@@ -123,6 +124,9 @@ const placedCopies = new WeakMap<HTMLElement, Set<HTMLElement>>();
 /// Puts a fold's `copy` in `thread` before `before`, and records it for `sweepFoldCopies`. Every fold
 /// puts its copies in through here.
 export function placeCopy(thread: HTMLElement, copy: HTMLElement, before: Node | null): void {
+  // Fold copies and morph cards live only for the fold's animations: chat snapshots strip WAAPI
+  // animations on clone, so leaving one in a snapshot freezes it at full ink over the landed rows.
+  copy.setAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE, "");
   thread.insertBefore(copy, before);
   let copies = placedCopies.get(thread);
   if (!copies) placedCopies.set(thread, (copies = new Set()));
@@ -196,6 +200,7 @@ export function ghostOf(row: HTMLElement): HTMLElement {
   for (const node of copy.querySelectorAll<HTMLElement>(".acpmux-row__message-presentation"))
     node.classList.remove("acpmux-row__message-presentation");
   copy.classList.add(TURN_FOLD_GHOST);
+  copy.setAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE, "");
   copy.setAttribute("aria-hidden", "true");
   copy.setAttribute("inert", "");
   return copy;
@@ -334,7 +339,17 @@ export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefin
 export function settleTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined, ghosts: Set<HTMLElement>): void {
   if (!fold) return;
   fold.until = 0;
-  for (const animation of fold.animations) animation.finish();
+  for (const animation of fold.animations)
+    try {
+      animation.finish();
+    } catch {
+      // An animation that cannot finish must not abort copy removal or leave a live row stuck.
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore an already-detached or un-cancellable animation.
+      }
+    }
   fold.animations.clear();
   fold.moving.clear();
   fold.copies.clear();

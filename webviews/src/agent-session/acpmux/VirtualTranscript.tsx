@@ -6039,6 +6039,23 @@ function TranscriptView({
     },
     [sessionId],
   );
+  // Hiding the page finishes WAAPI animations (pageReveal.ts) without running turn-end cleanup,
+  // right before watchChatSnapshot captures the hidden snapshot. Capture phase guarantees this
+  // settles active folds (and any remaining fold ghosts) before watchChatSnapshot's bubble write.
+  useEffect(() => {
+    const doc = ref.current?.ownerDocument ?? document;
+    const settleHiddenFolds = () => {
+      if (doc.visibilityState !== "hidden") return;
+      settleTurnEnd(thread.current, turnEnd.current);
+      turnEnd.current = undefined;
+      settleTurnFold(thread.current, turnFold.current, foldGhosts.current);
+      turnFold.current = undefined;
+      for (const ghost of foldGhosts.current) ghost.remove();
+      foldGhosts.current.clear();
+    };
+    doc.addEventListener("visibilitychange", settleHiddenFolds, { capture: true });
+    return () => doc.removeEventListener("visibilitychange", settleHiddenFolds, true);
+  }, []);
   // A fold copy no playing fold owns goes at the next commit (turnFold.ts `sweepFoldCopies`), and the
   // flicker log records it: each fold takes its own copies out when it ends, so one found here is one
   // a fold left behind. O(1) while the thread holds no copy (copies are recorded where they go in).

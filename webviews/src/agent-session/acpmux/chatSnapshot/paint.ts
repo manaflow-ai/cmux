@@ -121,9 +121,16 @@ function setAttributes(element: Element, attributes: SnapshotAttributes): void {
   }
 }
 
-/// Script, frames and handlers out of the parsed copy: it draws, it never runs anything.
+/// Script, frames, handlers, and legacy fold copies out of the parsed copy: it draws settled markup only.
 function inertCopy(root: ParentNode): void {
-  for (const node of Array.from(root.querySelectorAll("script, iframe, object, embed, frame, frameset"))) node.remove();
+  for (const node of Array.from(
+    root.querySelectorAll("script, iframe, object, embed, frame, frameset, .acpmux-row--fold-ghost, .acpmux-fold-card"),
+  ))
+    node.remove();
+  for (const element of Array.from(root.querySelectorAll("[data-turn-end-folding], [data-turn-fold]"))) {
+    element.removeAttribute("data-turn-end-folding");
+    element.removeAttribute("data-turn-fold");
+  }
   for (const element of Array.from(root.querySelectorAll("*")))
     for (const attribute of Array.from(element.attributes))
       if (/^on/i.test(attribute.name)) element.removeAttribute(attribute.name);

@@ -733,7 +733,17 @@ export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | un
   clearTimeout(fold.timer);
   fold.stop?.();
   fold.stop = undefined;
-  for (const animation of fold.animations) animation.finish();
+  for (const animation of fold.animations)
+    try {
+      animation.finish();
+    } catch {
+      // An animation that cannot finish must not abort copy removal or leave a live row stuck.
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore an already-detached or un-cancellable animation.
+      }
+    }
   fold.animations.clear();
   for (const copy of fold.copies) copy.remove();
   fold.copies.clear();

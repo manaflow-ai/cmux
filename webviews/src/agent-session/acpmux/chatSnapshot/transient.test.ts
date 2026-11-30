@@ -5,7 +5,10 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { captureSnapshot } from "./capture";
-import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./shared";
+import { paintSnapshot } from "./paint";
+import { PAGE_STYLE_ID, SNAPSHOT_HOST_TAG, SNAPSHOT_THEME_GLOBAL, SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./shared";
+import { ghostOf, placeCopy, TURN_FOLD_ATTR, TURN_FOLD_GHOST } from "../conversation/turnFold";
+import { TURN_END_ATTR, TURN_END_CARD } from "../conversation/turnEndFold";
 import { askDrawnAtLaunch, type FolderTrustAsk } from "../useFolderTrustAsk";
 
 const CWD = "/Users/someone/project";
@@ -80,4 +83,88 @@ test("a question only this page's memory holds is not drawn at the next launch",
       false,
     ),
   ).toBe(false);
+});
+
+test("a copy captured mid-fold drops fold ghosts, morph cards, and folding attributes", () => {
+  const dom = new JSDOM(
+    `<!doctype html><html><body><main id="root"><div class="acpmux-scroll"><div class="acpmux-thread" ${TURN_END_ATTR}="fade" ${TURN_FOLD_ATTR}="close"><div class="acpmux-row acpmux-assistant" data-row-id="answer">Final answer</div></div></div></main></body></html>`,
+    { pretendToBeVisual: true },
+  );
+  const doc = dom.window.document;
+  const thread = doc.querySelector<HTMLElement>(".acpmux-thread")!;
+  const answer = thread.querySelector<HTMLElement>('[data-row-id="answer"]')!;
+  const progress = doc.createElement("div");
+  progress.className = "acpmux-row acpmux-assistant";
+  progress.dataset.rowId = "progress-1";
+  progress.textContent = "Folded progress message";
+  const ghost = ghostOf(progress);
+  expect(ghost.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)).toBe(true);
+  placeCopy(thread, ghost, answer);
+
+  const card = doc.createElement("div");
+  card.className = TURN_END_CARD;
+  placeCopy(thread, card, thread.firstElementChild);
+  expect(card.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)).toBe(true);
+
+  // Even a legacy/unmarked ghost without the transient attribute is dropped.
+  const unmarked = doc.createElement("div");
+  unmarked.className = `acpmux-row ${TURN_FOLD_GHOST}`;
+  unmarked.textContent = "Legacy unmarked ghost";
+  thread.insertBefore(unmarked, answer);
+
+  const snapshot = captureSnapshot(doc, "dark");
+  expect(snapshot).toBeDefined();
+  expect(snapshot!.html).toContain("Final answer");
+  expect(snapshot!.html).not.toContain("Folded progress message");
+  expect(snapshot!.html).not.toContain("Legacy unmarked ghost");
+  expect(snapshot!.html).not.toContain(TURN_FOLD_GHOST);
+  expect(snapshot!.html).not.toContain(TURN_END_CARD);
+  expect(snapshot!.html).not.toContain(TURN_END_ATTR);
+  expect(snapshot!.html).not.toContain(TURN_FOLD_ATTR);
+  // Live DOM stays untouched until the fold settles.
+  expect(thread.querySelectorAll(`.${TURN_FOLD_GHOST}`).length).toBe(2);
+  dom.window.close();
+});
+
+test("painting an older stored copy strips baked-in fold ghosts and folding attributes", () => {
+  const dom = new JSDOM(
+    `<!doctype html><html><head><link id="${PAGE_STYLE_ID}" rel="stylesheet" href="https://example.test/pane.css" data-copy="pane-copy.css"></head><body><main id="root"></main></body></html>`,
+    { url: "https://example.test/index.html", pretendToBeVisual: true },
+  );
+  const win = dom.window as unknown as Window & typeof globalThis & Record<string, unknown>;
+  win[SNAPSHOT_THEME_GLOBAL] = "dark";
+  // JSDOM lacks constructable stylesheets: stub CSSStyleSheet so paintSnapshot runs its markup pass.
+  class FakeSheet {
+    cssRules: CSSRule[] = [];
+    replaceSync() {}
+  }
+  win.CSSStyleSheet = FakeSheet as unknown as typeof CSSStyleSheet;
+  const painted = paintSnapshot(win.document, {
+    v: 1,
+    html:
+      `<main id="root"><div class="acpmux-scroll"><div class="acpmux-thread" ${TURN_END_ATTR}="fade" ${TURN_FOLD_ATTR}="close">` +
+      `<div class="${TURN_END_CARD}"></div>` +
+      `<div class="acpmux-row ${TURN_FOLD_GHOST}">Stale ghost</div>` +
+      `<div class="acpmux-row acpmux-assistant" data-row-id="answer">Final answer</div>` +
+      `</div></div></main>`,
+    width: win.innerWidth,
+    height: win.innerHeight,
+    root: {},
+    body: {},
+    sheets: [],
+    styles: [],
+    theme: "dark",
+    savedAt: Date.now(),
+  });
+  expect(painted).toBe(true);
+  const shadow = win.document.querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
+  expect(shadow).toBeTruthy();
+  expect(shadow!.textContent).toContain("Final answer");
+  expect(shadow!.textContent).not.toContain("Stale ghost");
+  expect(shadow!.querySelector(`.${TURN_FOLD_GHOST}`)).toBeNull();
+  expect(shadow!.querySelector(`.${TURN_END_CARD}`)).toBeNull();
+  const thread = shadow!.querySelector(".acpmux-thread");
+  expect(thread?.hasAttribute(TURN_END_ATTR)).toBe(false);
+  expect(thread?.hasAttribute(TURN_FOLD_ATTR)).toBe(false);
+  dom.window.close();
 });
