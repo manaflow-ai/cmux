@@ -886,6 +886,19 @@ label:not([for]):has(:is(input, select, textarea):disabled):not(
      --agent-motion-in, which ui.animationSpeed scales; a look may set its own. */
   --cmux-motion-stream: initial;
   --cmux-ease-stream: initial;
+  /* The spatial (moves) and effects (colour, opacity, blur) springs: a duration and its linear(). */
+  --cmux-spring-spatial-fast-duration: 120ms;
+  --cmux-spring-spatial-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-spatial-default-duration: 180ms;
+  --cmux-spring-spatial-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-spatial-slow-duration: 240ms;
+  --cmux-spring-spatial-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-fast-duration: 80ms;
+  --cmux-spring-effects-fast: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-default-duration: 120ms;
+  --cmux-spring-effects-default: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
+  --cmux-spring-effects-slow-duration: 180ms;
+  --cmux-spring-effects-slow: linear(0, 0.0596, 0.186, 0.3294, 0.4656, 0.584, 0.6819, 0.7601, 0.821, 0.8677, 0.9029, 0.9292, 0.9487, 0.963, 0.9734, 0.9809, 1);
   /* One turn of every spinner (`cmux-spin`); not a transition. */
   --cmux-spinner-period: 2000ms;
 }
