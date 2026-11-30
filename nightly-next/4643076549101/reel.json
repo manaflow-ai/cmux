@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "build": "4643076549101",
+  "notes": "notes/4643076549101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69697,
+      "title": "CmuxNextAgentPaneTests links CmuxVisibleRowsTesting; the dependency check catches unlinked product imports",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68309,
+      "title": "Fix: session-link chips show the Claude/ChatGPT icon from harness= (\"why these dont simply have the claude icon\")",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68309/hv-eb8c9c9c5b90-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69803,
+      "title": "fix(ci): mobile-ffi publish re-reads and retries release create after a 5xx, so one GitHub 504 no longer leaves the base red",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69128,
+      "title": "fix(next): an opening tab shows its rest form, revealed by its growing pill",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69780,
+      "title": "clippy seed: key by CARGO_HOME, save nothing off-path; ratchet lints the seeded resolve",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69712,
+      "title": "webviews test stub: one requestStrikes key, not two (TS1117 base red in fast gates)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69654,
+      "title": "titlebar-hover-reveal: test posted moves at a fresh point, not where the park left the cursor",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
