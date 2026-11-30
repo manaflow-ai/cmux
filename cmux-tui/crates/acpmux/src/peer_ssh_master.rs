@@ -47,12 +47,20 @@ pub(crate) struct SshMux {
     /// Streams ride the master as channels, with no ssh process each (`peer_ssh_channel.rs`);
     /// false: each is an `ssh -W` client.
     pub(crate) channels: bool,
+    /// A host's ssh is one in-process connection, no ssh process (`peer_ssh_direct.rs`), on the
+    /// routes it takes; false: always OpenSSH.
+    pub(crate) direct: bool,
 }
 
 impl SshMux {
     /// The daemon's: `ssh`, its masters under `<home>/run/ssh`.
     pub(crate) fn for_home(home: &Path) -> Self {
-        Self { program: "ssh".into(), dir: Some(home.join("run").join("ssh")), channels: true }
+        Self {
+            program: "ssh".into(),
+            dir: Some(home.join("run").join("ssh")),
+            channels: true,
+            direct: true,
+        }
     }
 
     /// The socket of `destination`'s master; None when the path would not fit a socket.
@@ -98,6 +106,8 @@ pub(crate) fn options(path: &Path) -> Option<[String; 10]> {
 #[path = "peer_ssh_channel.rs"]
 mod channel;
 pub(crate) use channel::Tunnel;
+#[path = "peer_ssh_direct.rs"]
+pub(crate) mod direct;
 
 impl Peer {
     /// This peer's ssh program and socket directory.
@@ -110,6 +120,7 @@ impl Peer {
                 program: "ssh".into(),
                 dir: None,
                 channels: false,
+                direct: false,
             })
         }
         #[cfg(not(test))]
