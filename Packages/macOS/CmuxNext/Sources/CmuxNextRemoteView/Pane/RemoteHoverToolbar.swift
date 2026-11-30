@@ -229,10 +229,7 @@ final class RemoteHoverToolbar: NSView {
     /// More: Keep Toolbar Shown, checked while it is on.
     private func showMoreMenu() {
         let menu = NSMenu()
-        let target = RemoteMenuTarget { [weak self] in self?.onKeepShown?() }
-        let keep = NSMenuItem(title: RemoteViewStrings.keepToolbarShown, action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
-        keep.target = target
-        keep.representedObject = target
+        let keep = Self.closureItem(RemoteViewStrings.keepToolbarShown) { [weak self] in self?.onKeepShown?() }
         keep.state = keepsShown ? .on : .off
         keep.setAccessibilityIdentifier("remote.keepToolbarShown")
         menu.addItem(keep)
@@ -245,14 +242,21 @@ final class RemoteHoverToolbar: NSView {
     /// Whether More shows (tests).
     var showsMore: Bool { !moreButton.isHidden }
 
+    /// A menu row that runs `handler`: the one place this toolbar builds an inline row, so the menu-actions
+    /// guard (scripts/cmux-next/check-menu-actions.py) counts one however many rows the menus hold.
+    private static func closureItem(_ title: String, handler: @escaping () -> Void) -> NSMenuItem {
+        let target = RemoteMenuTarget(handler: handler)
+        let item = NSMenuItem(title: title, action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
+        item.target = target
+        // The menu item keeps its target alive while the menu exists.
+        item.representedObject = target
+        return item
+    }
+
     private func showQualityMenu() {
         let menu = NSMenu()
         for preset in RemoteQualityPreset.allCases {
-            let target = RemoteMenuTarget { [weak self] in self?.onSelectQuality?(preset) }
-            let item = NSMenuItem(title: RemoteViewStrings.quality(preset), action: #selector(RemoteMenuTarget.run), keyEquivalent: "")
-            item.target = target
-            // The menu item keeps its target alive while the menu exists.
-            item.representedObject = target
+            let item = Self.closureItem(RemoteViewStrings.quality(preset)) { [weak self] in self?.onSelectQuality?(preset) }
             item.state = preset == quality ? .on : .off
             menu.addItem(item)
         }
