@@ -27,8 +27,13 @@ struct PerfCountersTests {
                 now: { self.values.withLock { $0.now } }, mainCPUNanos: { self.values.withLock { $0.mainCPU } },
                 takeGapMaxNanos: { self.values.withLock { v in defer { v.gapMax = 0 }; return v.gapMax } },
                 gapCounts: { self.values.withLock { ($0.gaps.0, $0.gaps.1) } }, mainWakes: { self.values.withLock { $0.wakes } },
-                stalls: { self.values.withLock { ($0.stalls.0, $0.stalls.1) } }, passes: { self.values.withLock { $0.passes } },
-                processes: { self.values.withLock { $0.processes } })
+                stalls: { self.values.withLock { ($0.stalls.0, $0.stalls.1) } }, passes: { self.values.withLock { $0.passes } })
+        }
+
+        func counters(window: Duration = PerfCounters.defaultWindow, capacity: Int = PerfCounters.capacity) -> PerfCounters {
+            let counters = PerfCounters(sources: sources, window: window, capacity: capacity)
+            counters.setProcessSource { self.values.withLock { $0.processes } }
+            return counters
         }
     }
 
@@ -38,7 +43,7 @@ struct PerfCountersTests {
 
     @Test func firstReadIsTheBaseAndTheNextAWindow() throws {
         let fake = Fake()
-        let counters = PerfCounters(sources: fake.sources)
+        let counters = fake.counters()
         fake.values.withLock { $0.processes = [Self.app(cpu: 1_000_000, footprint: 100)] }
         counters.sample()
         #expect(counters.samples().isEmpty)
@@ -67,7 +72,7 @@ struct PerfCountersTests {
 
     @Test func passesDiffAgainstThePreviousWindow() throws {
         let fake = Fake()
-        let counters = PerfCounters(sources: fake.sources)
+        let counters = fake.counters()
         fake.values.withLock { $0.passes = [.stallSidebarRows: .init(count: 10, totalNanos: 100, maxNanos: 9)] }
         counters.sample()
         fake.values.withLock { $0.passes = [.stallSidebarRows: .init(count: 10, totalNanos: 100, maxNanos: 0)] }
@@ -82,7 +87,7 @@ struct PerfCountersTests {
 
     @Test func ringDropsTheOldestAndAnswersAfterASequence() throws {
         let fake = Fake()
-        let counters = PerfCounters(sources: fake.sources, capacity: 3)
+        let counters = fake.counters(capacity: 3)
         for step in 0...5 {
             fake.values.withLock { $0.now = UInt64(step) * 10 }
             counters.sample()
@@ -98,14 +103,20 @@ struct PerfCountersTests {
         #expect(throws: ControlError.self) { try counters.json(["since": .number(-1)]) }
     }
 
-    @Test func timerSamplesOffTheMainThreadAndStops() async throws {
+    /// A wake opens a window; a wake during it opens the next at its end; a window with no wake closes the run,
+    /// so an idle app takes no deadline from the counters.
+    @Test func wakesOpenWindowsAndIdleClosesThem() async throws {
         let fake = Fake()
-        let counters = PerfCounters(sources: fake.sources)
-        counters.start()
-        counters.start() // no second timer
+        let counters = fake.counters(window: .milliseconds(40))
+        counters.noteAwake() // opens: the base read
+        counters.noteAwake() // during the first window: a second opens at its end
+        let deadline = ContinuousClock.now + .seconds(5)
+        while counters.samples().count < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try await Task.sleep(for: .milliseconds(200))
-        counters.stop()
-        // The first fire (at start) is the base: no window yet, and no crash on stop.
-        #expect(counters.samples().isEmpty)
+        // The first window, then the second (no wake during it): the run ends there.
+        #expect(counters.samples().map(\.sequence) == [1, 2])
+        counters.noteAwake() // a new run after the idle stretch
+        while counters.samples().count < 3, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(Array(counters.samples().map(\.sequence).prefix(3)) == [1, 2, 3])
     }
 }

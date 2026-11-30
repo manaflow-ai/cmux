@@ -4,8 +4,9 @@ import Testing
 /// The pass tally counts each committed interval once with its length, leaves out a missed commit and a
 /// nested-loop end, and a drain starts each name's longest interval over. Each test uses its own tally.
 struct SignpostTallyTests {
-    private let tally = SignpostTally()
-    private var stall: Signposter { Signposter(category: .stall, mirror: SignpostMetricKitMirror(), tally: tally) }
+    private let mirror = SignpostMetricKitMirror()
+    private var tally: SignpostTally { mirror.tally }
+    private var stall: Signposter { Signposter(category: .stall, mirror: mirror) }
 
     @Test func recordAddsCountTotalAndMax() {
         tally.record(.stallSidebarRows, beganNanos: 1_000, endedNanos: 4_000)

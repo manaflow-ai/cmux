@@ -4,6 +4,7 @@ import Foundation
 import os
 import CmuxNextCompat
 import CmuxNextSettings
+import CmuxNextSignposts
 import CmuxNextWakeups
 
 /// Records every main-thread stall longer than `threshold` (default 50 ms)
@@ -132,6 +133,8 @@ public final class MainThreadWatchdog: Sendable {
     public let log: HangLog
     /// Busy windows (CPU with no input, animation or output) share the log.
     public let busy: BusyWatchdog
+    /// The always-on counters (`perf.counters`): windows open on the wakes this watchdog sees.
+    public let perf: PerfCounters
     private let thresholdNanos: UInt64
     /// `CLOCK_UPTIME_RAW` nanoseconds; tests inject a clock that moves only
     /// when they move it, so host load adds no stall.
@@ -249,11 +252,13 @@ public final class MainThreadWatchdog: Sendable {
         self.uptime = uptime
         self.log = HangLog(capacity: configuration.capacity)
         self.busy = BusyWatchdog(log: log)
+        self.perf = PerfCounters()
         self.thresholdNanos = UInt64(clamping: max(configuration.threshold.wholeMilliseconds, 1)).saturatingMultiplication(1_000_000)
         self.sampleAfterNanos = thresholdNanos / 5 * 3 + thresholdNanos % 5 * 3 / 5
         self.hangNanos = Self.nanos(configuration.hangThreshold)
         self.hangIntervalNanos = Self.nanos(configuration.hangReportInterval)
         self.hangAssertNanos = configuration.hangAssertThreshold.map(Self.nanos)
+        perf.attach(PerfCounters.Sources(watchdog: self, tally: SignpostMetricKitMirror.shared.tally))
     }
 
     public var isRunning: Bool { running.load(ordering: .relaxed) }
@@ -423,6 +428,7 @@ public final class MainThreadWatchdog: Sendable {
         if wasAsleep, !asleep {
             mainWakeCount.add(1, ordering: .relaxed)
             busy.noteAwake()
+            perf.noteAwake()
             // The deadlines that may run early run on this wake instead of waking the app again.
             WakeupLedger.shared.coalescer.wake()
             // The watchdog thread wakes only if this turn is still running when it is due to sample.
