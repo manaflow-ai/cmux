@@ -5935,6 +5935,27 @@ class UnreadPartFirstTests(unittest.TestCase):
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
             self.assertEqual(cron.goal_product_fixed(state, nxt, "d" * 40), [], "once in a row: no thrash")
 
+    def test_a_tip_after_a_goal_give_way_of_any_kind_keeps_its_mac_pass(self):
+        # 2026-11-29: tip e21b12629599 gave its Mac parts up at 18:17Z for web-ui-ladder-500 (never produced a
+        # reading); tip ea55962b89f8 then gave its own up at 22:31Z for chat-anim's product change before any Mac part
+        # ran, and NOW's hot_swap_mac_unfocused_pane_p95_ms had no reading for a day more.
+        for prior in (cron.UNREAD_MARK, cron.HARNESS_FIX_MARK, cron.PRODUCT_FIX_MARK):
+            state = self.product_tip()
+            state.setdefault("history", []).append(
+                {"kind": "tip", "sha": "e" * 40, "failed_parts": ["hot-swap"],
+                 "failed_why": {"hot-swap": f"web-ui-ladder-500 {prior} {self.OLD[:12]} has it"}})
+            with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+                self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], prior)
+                self.assertEqual(cron.goal_harness_fixed(state, state["current"], self.NEW), [], prior)
+                cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+            self.assertNotIn("superseded", state["current"], f"after a give-way for {prior!r} the tip keeps its Mac")
+        state = self.product_tip()
+        state.setdefault("history", []).append(
+            {"kind": "tip", "sha": "e" * 40, "failed_parts": ["launch"], "failed_why": {"launch": "exit 1"}})
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"],
+                             "a tip that only failed parts gave nothing away: the product fix still takes the Mac")
+
     def test_a_goal_part_keeps_the_rotation_without_a_product_change_or_once_fresh_or_run(self):
         state = self.product_tip()
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
