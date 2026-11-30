@@ -2804,6 +2804,7 @@ fn a_restored_machine_does_not_flip_past_the_bound() {
 /// Every systemctl and systemd-run in the restore's step ends by its deadline
 /// (`role::commands_within`): each gets what is left, at most 60 s, never `0`
 /// (no timeout at all), and none runs past it.
+#[cfg(target_os = "linux")]
 #[test]
 fn commands_in_the_restore_step_end_by_its_deadline() {
     use std::time::{Duration, Instant};
