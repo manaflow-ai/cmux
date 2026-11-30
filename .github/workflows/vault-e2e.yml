@@ -159,4 +159,4 @@ jobs:
           name: vault-e2e-${{ github.run_id }}
           path: ${{ runner.temp }}/vault-e2e/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report

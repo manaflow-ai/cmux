@@ -244,4 +244,21 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             r#"acpmux daemon placement '{"kind":"moved","workspace":"default","placement":{"ssh":"10.0.0.5:22"}}'"#,
         )],
     ),
+    (
+        "daemon expect-relaunch",
+        &[
+            ("Wait for the app an update relaunches", "acpmux daemon expect-relaunch"),
+            (
+                "Wait up to two minutes, with a reason",
+                "acpmux daemon expect-relaunch --within 120 --reason \"a rollback\"",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            ("List the chats a lifecycle pass would take", "acpmux daemon lifecycle --dry-run"),
+            ("Run one pass now", "acpmux daemon lifecycle"),
+        ],
+    ),
 ];

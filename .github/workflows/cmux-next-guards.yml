@@ -844,7 +844,7 @@ jobs:
             ${{ runner.temp }}/guards-head.json
             ${{ runner.temp }}/guards-head.json.failures.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The static checks that may be red on the base, in one runner session and one checkout. Each was a job of its own
   # (vt-link-graph, nightly-static-capabilities, defaults-snapshot, page-strings), seconds of work behind a runner start
@@ -1595,7 +1595,7 @@ jobs:
     needs: [coalesce, workflow-start-lint]
     name: spec checks (cmux-tui spec, bindings, server events)
     if: ${{ github.event.action != 'ready_for_review' && !cancelled() && needs.coalesce.outputs.run != 'false' && needs.workflow-start-lint.outputs.spec_checks != 'false' && (github.event_name != 'pull_request' || needs.workflow-start-lint.result == 'success' || needs.workflow-start-lint.result == 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2188,8 +2188,7 @@ jobs:
           venv="$cache/tooling-tests-venv-$key"
           build() {
             rm -rf "$1"
-            python3 -m venv "$1"
-            "$1/bin/python" -m pip install --disable-pip-version-check --no-input "${pins[@]}"
+            bash scripts/ci/venv-with-packages.sh "$1" "${pins[@]}"
             touch "$1/.complete"
           }
           if [ -e "$venv/.complete" ] && "$venv/bin/python" -c 'import yaml, pytest, xdist' 2>/dev/null; then
@@ -2386,6 +2385,7 @@ jobs:
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
+          python3 tests/test_ci_check_test_struct_literals.py
           python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
@@ -2746,7 +2746,7 @@ jobs:
         with:
           name: tooling-tests-passed-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   # One writer per shared answer (Leo, 2026-11-28: "> scheduled job hit GitHub's shared rate limit"): each base push
