@@ -20,6 +20,14 @@
    (gallery agent-pane.header-tools/density-*); test/chat-header-more-spacing.test.ts keeps it so. */
 .acpmux-header-tool{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--acpmux-header-tool-size,var(--grid-pill,24px));height:var(--acpmux-header-tool-size,var(--grid-pill,24px));padding:0;border:0;border-radius:var(--ds-radius-md,6px);background:none;color:inherit;font:inherit;transition:background-color var(--acpmux-motion-hover,80ms) var(--acpmux-motion-ease,ease-out)}
 .acpmux-header-tool:disabled{color:var(--agent-muted)}
+/* A narrowing pane's fold (headerOverflow.ts useHeaderFold): the next tool to fold shrinks by the overflow the row has
+   left, its glyph scaling and fading with it, and once its square is gone it eats its gap too, so the row loses exactly
+   the overflow on every divider step and "..." stays on the pane's edge (Leo, 2026-11-29: "its browser icon then
+   terminal icon should gradually just shrink out of view, leaving only the session info, then leaving only hte
+   ellipsis"). With every quick action folded the panel toggle (Session Info) folds the same way, then waits in "...". */
+.acpmux-header-tool[data-header-shrink]{overflow:hidden;min-width:0;width:max(0px,calc(var(--acpmux-fold-base,var(--acpmux-header-tool-size,var(--grid-pill,24px))) - var(--acpmux-fold-shrink,0px)));margin-inline-start:min(0px,calc(var(--acpmux-fold-base,var(--acpmux-header-tool-size,var(--grid-pill,24px))) - var(--acpmux-fold-shrink,0px)));pointer-events:none}
+.acpmux-header-tool[data-header-shrink]>*{flex:none;opacity:var(--acpmux-fold-left,1);transform:scale(var(--acpmux-fold-left,1))}
+.acpmux-header-tools[data-header-fold-panel] .acpmux-header-panel-toggle{display:none}
 /* The chat menu's trigger is the app's horizontal ellipsis (the pack's action.more, SF Symbol ellipsis), as the
    transcript's and the queue's more buttons are (Leo 2026-11-04: "i guess we ought to just make this a horizontal
    ellipsis?"). Its dots span the glyph box like the other glyphs, so it takes the same square as every tool; the 16px
@@ -32,7 +40,7 @@
    rounded square, hovered or not (as specific as the hover rule and after it, so the pointer never swaps it for the
    pill), with the lit ink while on (PaneToolbarView: Palette.litGlyph). */
 .acpmux-header-tools .acpmux-header-tool:not(:disabled):hover,.acpmux-floating-header .acpmux-header-tool:not(:disabled):hover,.acpmux-floating-bar .acpmux-header-tool:not(:disabled):hover{background:var(--acpmux-header-tool-hover,var(--ds-surface-inset))}
-.acpmux-header-tools .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]),.acpmux-floating-header .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]),.acpmux-floating-bar .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]){background:var(--acpmux-header-tool-on,color-mix(in srgb,var(--agent-text) 12%,transparent))}
+.acpmux-header-tools .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]),.acpmux-floating-header .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]),.acpmux-floating-bar .acpmux-header-tool:not(:disabled):is([aria-pressed=true],[data-popup-open]){background:var(--acpmux-header-tool-on,var(--ds-color-selection))}
 .acpmux-header-tools .acpmux-header-tool[aria-pressed=true],.acpmux-header-tools .acpmux-header-tool[aria-pressed=true]:not(:disabled):hover{color:var(--agent-lit-glyph,var(--agent-accent,var(--agent-text)))}
 /* A pane without the keyboard (pageKey.ts marks the root data-page-inactive) keeps its tools quiet: an open panel's
    toggle drops its filled square and lit ink at rest, so the selected state shows at rest
@@ -68,10 +76,9 @@
 .ui-positioner{z-index:var(--layer-dropdown);outline:none}
 .acpmux-chat-menu-popover .ui-submenu-chevron{flex:none;margin-inline-start:auto;width:6px;height:6px;border-block-start:1.5px solid currentColor;border-inline-end:1.5px solid currentColor;transform:rotate(45deg);opacity:.6}
 .acpmux-chat-menu-popover .ui-submenu-chevron:dir(rtl){transform:rotate(-45deg)}
-/* Changes open on the right, beside the transcript, at every width: never over the chat (Leo, 2026-10-31: "why does it
-   still not open to the right"). The chat keeps 44% of the pane, and at least 320px while the pane has 640px.
-   test/agent-pane-changes-placement.test.ts keeps it so. */
-.acpmux-stage{container-type:inline-size}
+/* .acpmux-stage is no size container: it held the in-page Changes view (gone since 5c388eb6, Changes open in a diff
+   tab), and a size container over the transcript makes WebKit restyle every row on each width step of a pane drag
+   (conversation.css .acpmux-scroll, test/css-invalidation-scope.test.ts). */
 
 /* Keep status text out of sizing: long translations and error details never move the tools. */
 .acpmux-header-status-slot{--acpmux-header-control-height:26px;position:relative;flex:1 1 0;min-width:0;height:26px}
@@ -124,8 +131,8 @@
 /* The pill's popover (cx-lyqio.4): the branch, what it is a worktree of, then Apply and where it stands. */
 .acpmux-worktree-status{width:280px}
 .acpmux-worktree-apply{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:2px;padding:8px 6px 2px;border-top:.5px solid var(--acpmux-composer-edge);font-size:var(--text-detail);overflow-wrap:anywhere;letter-spacing:var(--text-detail--letter-spacing)}
-.acpmux-worktree-apply button{height:24px;padding:0 10px;border:0;border-radius:var(--ds-radius-control);background:var(--agent-control,color-mix(in srgb,var(--agent-text) 10%,var(--agent-page-bg)));color:var(--agent-text);font:inherit;transition:background-color var(--acpmux-motion-hover) var(--acpmux-motion-ease)}
-.acpmux-worktree-apply button:hover:not(:disabled){background:var(--agent-control-hover,color-mix(in srgb,var(--agent-text) 14%,var(--agent-page-bg)))}
+.acpmux-worktree-apply button{height:24px;padding:0 10px;border:0;border-radius:var(--ds-radius-control);background:var(--agent-control,var(--ds-surface-inset));color:var(--agent-text);font:inherit;transition:background-color var(--acpmux-motion-hover) var(--acpmux-motion-ease)}
+.acpmux-worktree-apply button:hover:not(:disabled){background:var(--agent-control-hover,var(--ds-surface-hover-layer), var(--ds-surface-inset))}
 .acpmux-worktree-apply button:focus-visible{outline:2px solid var(--agent-accent);outline-offset:-2px}
 .acpmux-worktree-apply button:disabled{color:var(--agent-muted)}
 .acpmux-worktree-apply>output{color:var(--agent-status-success)}
@@ -161,8 +168,8 @@
 /* Sticky, so Merge stays in reach under a long check list. */
 .acpmux-pr-merge{position:sticky;bottom:-6px;display:flex;flex-direction:column;gap:6px;margin:6px 0 -6px;padding:8px 6px 8px;background:var(--surface-popup);border-top:.5px solid var(--acpmux-composer-edge);font-size:var(--text-detail);letter-spacing:var(--text-detail--letter-spacing)}
 .acpmux-pr-merge-buttons{display:flex;justify-content:flex-end;gap:6px}
-.acpmux-pr-merge button{height:24px;padding:0 10px;border:0;border-radius:var(--ds-radius-control);background:var(--agent-control,color-mix(in srgb,var(--agent-text) 10%,var(--agent-page-bg)));color:var(--agent-text);font:inherit;transition:background-color var(--acpmux-motion-hover) var(--acpmux-motion-ease)}
-.acpmux-pr-merge button:hover{background:var(--agent-control-hover,color-mix(in srgb,var(--agent-text) 14%,var(--agent-page-bg)))}
+.acpmux-pr-merge button{height:24px;padding:0 10px;border:0;border-radius:var(--ds-radius-control);background:var(--agent-control,var(--ds-surface-inset));color:var(--agent-text);font:inherit;transition:background-color var(--acpmux-motion-hover) var(--acpmux-motion-ease)}
+.acpmux-pr-merge button:hover{background:var(--agent-control-hover,var(--ds-surface-hover-layer), var(--ds-surface-inset))}
 .acpmux-pr-merge button:focus-visible{outline:2px solid var(--agent-accent);outline-offset:1px}
 .acpmux-pr-merge button[aria-disabled=true]{opacity:.6}
 .acpmux-pr-merge-start{align-self:flex-start}
@@ -228,7 +235,7 @@
 .acpmux-header-new-preview-chat{display:flex;flex-direction:column;justify-content:flex-end;gap:4px;padding:8px;background:var(--ds-surface-inset)}
 .acpmux-header-new-preview-chat>i{display:block;border-top:3px solid color-mix(in srgb,var(--agent-text) 18%,transparent);border-radius:4px}
 .acpmux-header-new-preview-chat>i:nth-child(2){width:70%}
-.acpmux-header-new-preview-tab{display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--agent-accent,var(--agent-text)) 14%,transparent);color:var(--agent-lit-glyph,var(--agent-accent,var(--agent-text)))}
+.acpmux-header-new-preview-tab{display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--agent-accent,var(--agent-text)) 14%,transparent);color:var(--agent-lit-glyph,var(--agent-accent,var(--agent-text)))} /* chat-surface-allow: the accent role colour, not a surface level */
 .acpmux-header-new-preview-text{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .acpmux-header-new-preview-name{font-weight:var(--weight-emphasis);color:var(--agent-text)}
 .acpmux-header-new-preview-detail{display:grid;margin-top:4px;color:var(--agent-muted)}
@@ -267,7 +274,7 @@
 /* The fill only in the pressed state, so no header tool draws one at rest (chat-header-plain-icons.test.ts):
    the plate grows in with it, and closing drops it at once. */
 .acpmux-header-tools[data-header-motion] .acpmux-header-tool:not(:disabled):is([aria-pressed="true"], [data-popup-open])::before {
-  background: var(--acpmux-header-tool-on, color-mix(in srgb, var(--agent-text) 12%, transparent));
+  background: var(--acpmux-header-tool-on, var(--ds-color-selection));
   opacity: 1;
   transform: none;
 }
@@ -314,7 +321,7 @@
   box-sizing: border-box;
   padding: 0 8px 0 4px;
   border-radius: var(--ds-radius-md, 6px);
-  background: color-mix(in srgb, var(--agent-text) 12%, var(--agent-page-bg, Canvas));
+  background: color-mix(in srgb, var(--agent-text) 12%, var(--agent-page-bg, Canvas)); /* chat-surface-allow: a floating morph over the header, opaque so the tools under it never show; floating, not a chat level */
   color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text)));
   font-size: var(--text-detail);
   line-height: 1;
@@ -415,7 +422,7 @@
   width: 70%;
 }
 .acpmux-header-preview-panel {
-  background: color-mix(in srgb, var(--agent-accent, var(--agent-text)) 14%, transparent);
+  background: color-mix(in srgb, var(--agent-accent, var(--agent-text)) 14%, transparent); /* chat-surface-allow: the accent role colour, not a surface level */
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-accent, var(--agent-text)) 45%, transparent);
 }
 .acpmux-header-preview[data-closes] .acpmux-header-preview-panel {

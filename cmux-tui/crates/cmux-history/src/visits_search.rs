@@ -49,9 +49,11 @@ pub(super) const SHORT_WORD_WINDOW: i64 = 2048;
 /// as the scan it replaced kept; every `SET` reads the row as it was), kept by triggers so a
 /// profile open reads `limit` rows instead of the whole log. A delete that takes a URL's last or
 /// titled visit only marks the row `stale` (no per-row rescan, so a bulk delete stays linear),
-/// as does any update of a visit's URL, title, time or actor; `summaries` sums the stale URLs
-/// again, each once, before it reads. A row that is not stale is exact: its last person visit's
-/// delete drops it. Older daemons keep it current too: their writes fire the same triggers.
+/// as does any update of a visit's URL, title, time or actor; the write that marked them sums the
+/// stale URLs again, each once, before it commits ([`URL_STATS_RESUM_SQL`]). A row that is not
+/// stale is exact: its last person visit's delete drops it. Older daemons keep it current too:
+/// their writes fire the same triggers, and the rows they leave stale [`URL_STATS_READ_SQL`]
+/// answers from the log, so `summaries` never writes.
 pub(super) const URL_STATS_SQL: &str = "CREATE TABLE IF NOT EXISTS url_stats(
        url TEXT PRIMARY KEY, visits INTEGER NOT NULL, last_ms INTEGER NOT NULL, title TEXT,
        titled_ms INTEGER, titled_id INTEGER, stale INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
@@ -100,6 +102,32 @@ pub(super) const URL_STATS_RESUM_SQL: &str = "UPDATE url_stats SET
        stale = 0
      WHERE stale;
      DELETE FROM url_stats WHERE visits <= 0;";
+
+/// The omnibox seed's read (`?1`: the limit): the newest exact rows by the last-visit index, plus
+/// any stale rows (an older daemon's write, which does not sum again) summed from the log in
+/// place, read-only, so a profile open takes no write lock and works inside a caller's
+/// transaction. Order and ties as the `GROUP BY` it replaced: last visit, then URL, descending.
+pub(super) const URL_STATS_READ_SQL: &str = "SELECT url, title, visits, last_ms FROM (
+       SELECT * FROM (SELECT url, title, visits, last_ms FROM url_stats WHERE NOT stale
+                      ORDER BY last_ms DESC, url DESC LIMIT ?1)
+       UNION ALL
+       SELECT * FROM (SELECT s.url AS url,
+           (SELECT title FROM visits WHERE url = s.url AND actor = 'person' AND title IS NOT NULL
+             ORDER BY visit_time_ms DESC, id ASC LIMIT 1) AS title,
+           (SELECT count(*) FROM visits WHERE url = s.url AND actor = 'person') AS visits,
+           (SELECT max(visit_time_ms) FROM visits WHERE url = s.url AND actor = 'person') AS last_ms
+         FROM url_stats AS s WHERE stale) WHERE visits > 0)
+     ORDER BY last_ms DESC, url DESC LIMIT ?1";
+
+/// The omnibox seed's read when no row is stale (`?1`: the limit), by the last-visit index.
+pub(super) const URL_STATS_PAGE_SQL: &str =
+    "SELECT url, title, visits, last_ms FROM url_stats ORDER BY last_ms DESC, url DESC LIMIT ?1";
+
+/// Sums the rows a write in `transaction` left stale again, before it commits: each stale URL
+/// once, by the `visits_url` index (nothing to do, one partial-index probe, when none is).
+pub(super) fn settle_url_stats(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(URL_STATS_RESUM_SQL)
+}
 
 /// Builds `url_stats` for a log from before it, in two passes over the log.
 pub(super) const URL_STATS_BUILD_SQL: &str = "INSERT INTO url_stats(url, visits, last_ms)

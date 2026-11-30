@@ -7,6 +7,7 @@
 //!
 //! Ops: `dialog.NAME` (see [`call`]). Every request and reply is camelCase JSON.
 
+pub mod answer;
 pub mod keycap;
 pub mod keys;
 pub mod panel;
@@ -54,6 +55,9 @@ pub use values::{StepState, Value as DialogValue};
 /// | `keycapCornerRadius` | `{style, width, height, userScale, buttonCornerRadius}` | the corner |
 /// | `metrics` | `{userScale, buttonCornerRadius}` | the [`Metrics`] |
 /// | `startsDrag` | `{inCard, chain}` | bool |
+/// | `dismissed` | `{spec, values?}` | an [`answer::Answer`] |
+/// | `answer` | `{answer, fields}` | `{isCancel, isDismissal, text: {field: str?}, isOn: {field: bool}}` |
+/// | `strings` | `{letter?, origin?}` | `{ok, cancel, keyReturn, keyEscape, keyCommand, from}` |
 pub fn call(name: &str, request: &Value) -> OpResult {
     match name {
         "action" => {
@@ -153,6 +157,34 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: panel::DragRequest = parse(request)?;
             reply(&panel::starts_drag(r.in_card, &r.chain))
         }
+        "dismissed" => {
+            let r: DismissedRequest = parse(request)?;
+            reply(&answer::Answer::dismissed(&r.spec, r.values))
+        }
+        "answer" => {
+            let r: AnswerRequest = parse(request)?;
+            let texts: std::collections::BTreeMap<&str, Option<&str>> =
+                r.fields.iter().map(|f| (f.as_str(), r.answer.text(f))).collect();
+            let on: std::collections::BTreeMap<&str, bool> =
+                r.fields.iter().map(|f| (f.as_str(), r.answer.is_on(f))).collect();
+            reply(&serde_json::json!({
+                "isCancel": r.answer.is_cancel(),
+                "isDismissal": r.answer.is_dismissal,
+                "text": texts,
+                "isOn": on,
+            }))
+        }
+        "strings" => {
+            let r: StringsRequest = parse(request)?;
+            reply(&serde_json::json!({
+                "ok": answer::OK,
+                "cancel": answer::CANCEL,
+                "keyReturn": answer::KEY_RETURN,
+                "keyEscape": answer::KEY_ESCAPE,
+                "keyCommand": r.letter.as_deref().map(answer::key_command),
+                "from": r.origin.as_deref().map(answer::from),
+            }))
+        }
         _ => Err(OpError::Unknown),
     }
 }
@@ -191,4 +223,25 @@ struct NameOnly {
 #[derive(Deserialize)]
 struct FieldOnly {
     field: Field,
+}
+
+#[derive(Deserialize)]
+struct DismissedRequest {
+    spec: Spec,
+    #[serde(default)]
+    values: values::Values,
+}
+
+#[derive(Deserialize)]
+struct AnswerRequest {
+    answer: answer::Answer,
+    #[serde(default)]
+    fields: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StringsRequest {
+    letter: Option<String>,
+    origin: Option<String>,
 }

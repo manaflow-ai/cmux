@@ -101,22 +101,30 @@ struct NoteStallBench {
     @MainActor static func steady(_ label: String, iterations: Int) -> String {
         let resolved = ResolvedCount()
         let c = HangReportCollector(resolve: { _ in
-            resolved.value.wrappingIncrement(ordering: .releasing)
+            _ = resolved.value.wrappingAdd(1, ordering: .releasing)
             return [.other]
         })
         c.setEnabled(true)
         var times: [UInt64] = []
         times.reserveCapacity(iterations)
+        var unresolved = 0
         for i in 0..<iterations {
             let t0 = ns()
             c.noteStall(durationNanos: 500_000_000, cpuNanos: 0, addresses: [1, 2, 3])
             times.append(ns() &- t0)
-            let deadline = ns() + 1_000_000_000
+            let deadline = ns() + 100_000_000
             while resolved.value.load(ordering: .acquiring) <= i, ns() < deadline {}
+            if resolved.value.load(ordering: .acquiring) <= i { unresolved += 1 }
+            // Untimed: empty the aggregate, so the next call is sampled too. Without it the aggregate fills its 8
+            // stall slots with equal 500 ms stalls, wantsStallSample turns false, no job resolves, and every wait ran
+            // to its bound (step 02bfd636 sat 25 min on the first SHA).
+            _ = c.drain()
+            guard unresolved <= 20 else { break }
         }
+        #expect(unresolved == 0)
         times.sort()
         func p(_ q: Double) -> UInt64 { times[min(times.count - 1, Int(Double(times.count) * q))] }
-        return "BENCH \(label) n=\(iterations) p50=\(p(0.5))ns p99=\(p(0.99))ns p999=\(p(0.999))ns max=\(times.last!)ns"
+        return "BENCH \(label) n=\(times.count) p50=\(p(0.5))ns p99=\(p(0.99))ns p999=\(p(0.999))ns max=\(times.last!)ns unresolved=\(unresolved)"
     }
 
     /// The spinners' join, synchronous: `DispatchGroup.wait` is unavailable in an async function (Swift 6).
