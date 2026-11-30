@@ -110,6 +110,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     func load(_ url: URL) { tab.load(url) }
 
     func reload() { tab.reload() }
+    func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void) { tab.whenNextFrameShown(body) }
     var isUnresponsive: Bool { tab.state.isUnresponsive }
     func restartRenderer() { if tab.state.isUnresponsive { tab.answerUnresponsivePage(terminate: true) } else { tab.reload() } }
 

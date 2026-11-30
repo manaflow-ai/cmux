@@ -437,6 +437,26 @@ final class CEFLayerHosting {
     /// page window with a live browser, on an engine with the fence (fork API ``resizeFenceForkAPI``).
     var joinsResizeFence: Bool { page != nil && browser != nil && fork?.resizeFence != nil }
 
+    /// Runs `body` once the window shows the page's next frame where the view is now: the page joins this turn's window
+    /// fence and `body` gets its `done(presented)` (`true`), or the fence's deadline (`false`). A page parked away was
+    /// detached (``placementChanged()``), so a frame it drew there was headless, and the window shows white until the
+    /// attached page presents (frames d790eb02: 450 to 680 ms after a launch picture cleared). Not hosted, detached
+    /// still, or below the fork's fence: at once, `false`.
+    func whenNextFrameShown(timeoutMs: Int32, _ body: @escaping @MainActor (_ shown: Bool) -> Void) {
+        placementChanged()
+        guard !isDetached, page != nil, let browser, let resizeFence = fork?.resizeFence,
+              let view, let window = view.window, let layer = view.layer else { return body(false) }
+        let refreshMs = (shortestIntervals().min() ?? 1.0 / 60) * 1_000
+        forkCalls += 1
+        let joined = resizeFences.join(window: window, layer: layer, timeoutMs: timeoutMs, refreshMs: refreshMs) { port, done in
+            resizeFence(browser, port, timeoutMs) { presented in
+                done(presented)
+                body(presented)
+            }
+        }
+        if !joined { body(false) }
+    }
+
     /// The fork's tracker read the host view (`-cmuxClipPath`): it is attached
     /// to the page window now, so a refused request may succeed.
     func trackerDidRead() { // perf-hot: 1us cef-geometry (each tracker read)
