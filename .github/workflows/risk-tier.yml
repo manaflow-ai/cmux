@@ -7,7 +7,8 @@ name: risk tier
 # (`Review (<reviewer>): SHIP at <full head sha>`) clears it. No person is needed (Leo, 2026-11-06:
 # "this does not need a human."). The check is red for one thing, in any tier: the pull request takes
 # back another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
-# gh-merge-green and next-autoland refuse a red `risk evidence` check.
+# This check never goes red (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade and the
+# takeback steps are continue-on-error, so their findings are warnings and the job passes.
 #
 # This copy is the one that runs. GitHub runs pull_request_target workflows from the default branch
 # (main) whatever the pull request's base, so the copy on feat-cmux-next never ran: no feat pull
@@ -260,6 +261,9 @@ jobs:
       # the 08:45:29Z refusals (tests/test_ci_risk_tier_rate_limit_wait.py).
       - name: Grade the pull request
         id: grade
+        # Never a merge gate (Leo, 2026-11-30: "dont block on these, ever", "dude stop having the risk evidence
+        # gate"): a failed or ungraded grade warns in the log and the job still passes.
+        continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
           GH_TOKEN: ${{ github.token }}
@@ -488,6 +492,8 @@ jobs:
       # ENFORCE_FROM stays for gh-merge-green, which reads it from the base's copy.
       - name: Hold only an unowned takeback
         if: steps.grade.outputs.ready != 'true'
+        # Reports a takeback without holding the merge (Leo, 2026-11-30: "dude stop having the risk evidence gate").
+        continue-on-error: true
         env:
           TIER: ${{ steps.grade.outputs.tier }}
           TAKES_BACK: ${{ steps.grade.outputs.takes_back }}
