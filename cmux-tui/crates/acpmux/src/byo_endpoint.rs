@@ -112,14 +112,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The machine harness that speaks this endpoint protocol.
-    pub(crate) fn harness(self) -> &'static str {
-        match self {
-            Self::Anthropic => "claude",
-            Self::OpenAi => "opencode",
-        }
-    }
-
     /// The kind an `example` name asks for.
     pub fn from_example(name: &str) -> Option<Self> {
         match name {
@@ -150,6 +142,14 @@ impl Kind {
             Some("anthropic") => Some(Self::Anthropic),
             Some("openai") => Some(Self::OpenAi),
             _ => None,
+        }
+    }
+
+    /// The machine harness that speaks this endpoint protocol.
+    pub(crate) fn harness(self) -> &'static str {
+        match self {
+            Self::Anthropic => "claude",
+            Self::OpenAi => "opencode",
         }
     }
 

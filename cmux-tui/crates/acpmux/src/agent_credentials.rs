@@ -199,7 +199,6 @@ impl LaunchEndpoint {
         Some(Self { kind, base_url: byo_endpoint::check_cloud_base_url(base_url).ok()?, models })
     }
 
-    /// The machine harness that speaks this endpoint's protocol (server/connections.rs).
     pub(crate) fn harness(&self) -> &'static str {
         self.kind.harness()
     }

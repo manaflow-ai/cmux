@@ -442,7 +442,6 @@ impl Service {
         Ok(Self::stop(self.attempt(id)?.as_ref()).await)
     }
 
-    /// A provider's access token and its expiry (server/connections.rs hands it to a Cloud launch).
     pub async fn token(
         &self,
         provider: Provider,
