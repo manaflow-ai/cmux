@@ -50,8 +50,12 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     @MainActor
     func testPickerSitsUnderTheFullWidthField() {
         let app = XCUIApplication()
-        app.launchArguments += Self.chat
+        // The capture scenes' launch: mock sign-in, setup done, the demo chat.
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_LAUNCH_MARKS"] = "1"
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES"] + Self.chat
         app.launch()
+        _ = UIStateCaptureCase.waitForMark("demo_done", in: app, timeout: 30)
         XCTAssertNil(Self.openComposer(app))
         let field = app.textViews["chat.composer.field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "composer field")
