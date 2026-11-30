@@ -5,7 +5,7 @@ async fn antigravity_chat_signs_in_to_its_own_store_and_invalidates_old_failure(
     let home = tempfile::tempdir().unwrap();
     let cfg: Config = serde_json::from_value(json!({
         "harnesses": {"antigravity": {"argv": ["agy", "acp"],
-            "env": {"GEMINI_CLI_HOME": home.path()}}},
+            "env": {"GEMINI_HOME": home.path().join(".gemini")}}},
         "store": {"mode": "memory"}
     }))
     .unwrap();
