@@ -50,6 +50,11 @@ fn to_config_reads_the_targets_when_over_the_actions() {
     assert!(to_config(&row));
     row.when = Some("terminalFocused".into());
     assert!(!to_config(&row));
+    // A target with no `when` falls back to the action's own context, as the Swift `??` did.
+    row.target = Some(target(Source::Default));
+    assert!(to_config(&row));
+    row.when = None;
+    assert!(!to_config(&row));
 }
 
 #[test]
@@ -168,4 +173,12 @@ fn the_wire_shape_the_app_sends() {
         plan,
         json!({"toConfig": false, "movesUnsetFamily": false, "movesFamily": true, "alternateIndex": null})
     );
+}
+
+#[test]
+fn sources_read_the_apps_names() {
+    for (name, source) in [("ghostty-fallback", Source::GhosttyFallback), ("default", Source::Default),
+                           ("app", Source::App), ("ghostty", Source::Ghostty), ("user", Source::User)] {
+        assert_eq!(serde_json::from_value::<Source>(json!(name)).unwrap(), source);
+    }
 }

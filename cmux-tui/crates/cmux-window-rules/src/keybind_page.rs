@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
+    /// `KeyBinding.Source.name`'s spelling.
+    #[serde(rename = "ghostty-fallback")]
     GhosttyFallback,
     Default,
     App,
@@ -114,10 +116,8 @@ pub fn moves_family(facts: &Facts) -> bool {
 /// One key or a two-key chord in the action's own `when`, not an app's or keybindings.json's entry.
 pub fn to_config(facts: &Facts) -> bool {
     let target = facts.target.as_ref();
-    let scope = match target {
-        Some(target) => target.when.as_ref(),
-        None => facts.requiring.as_ref(),
-    };
+    // `target?.when?.text ?? requiring?.text`: a target without a `when` reads the action's own.
+    let scope = target.and_then(|target| target.when.as_ref()).or(facts.requiring.as_ref());
     facts.when.as_ref() == scope
         && target.is_none_or(|target| target.source != Source::App)
         && !is_from_file(target)
