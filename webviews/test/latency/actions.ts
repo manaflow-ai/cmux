@@ -1158,14 +1158,17 @@ export const RAIL_POINTER_PAGE: LatencyPageSpec = {
 // back, one move per painted frame, on the 3,000-prompt chat and a typical 100-prompt one. Each move
 // is timed to the frame that shows its tick lit and the card previewing its prompt.
 const RAIL_SWEEP_TICKS = 120;
-export const RAIL_SWEEP_PAGES: LatencyPageSpec[] = [3000, 100].map((turns) => ({
-  name: `chat rail sweep ${turns}`,
-  path: `/test/latency/flows.html?mock&turns=${turns}&resident`,
+// Each size quiet, and the 3,000-prompt chat again with a busy agent streaming 60 events a second
+// into it (flows.harness.ts `load=`): hover cost must not grow with the event rate.
+const RAIL_SWEEP_CASES: Array<{ turns: number; load?: number }> = [{ turns: 3000 }, { turns: 100 }, { turns: 3000, load: 60 }];
+export const RAIL_SWEEP_PAGES: LatencyPageSpec[] = RAIL_SWEEP_CASES.map(({ turns, load }) => ({
+  name: `chat rail sweep ${turns}${load ? ` load ${load}` : ""}`,
+  path: `/test/latency/flows.html?mock&turns=${turns}&resident${load ? `&load=${load}` : ""}`,
   ready: `document.documentElement.dataset.latencyFlowsReady === "true"`,
   actions: [
     {
-      id: `chat.rail.hover.sweep.${turns}`,
-      name: `rail hover sweep (${turns} prompts)`,
+      id: `chat.rail.hover.sweep.${turns}${load ? `.load${load}` : ""}`,
+      name: `rail hover sweep (${turns} prompts${load ? `, ${load} events/s` : ""})`,
       metricType: "target_painted",
       requiredInstrumentation: requiredProfiled,
       measureRun: measureRailSweep(RAIL_SWEEP_TICKS),

@@ -81,6 +81,28 @@ if (live) {
   const { installLiveBackground } = await import("../../src/ui/liveBackground/liveBackground");
   if (!installLiveBackground(document, live)) throw new Error("the live background needs WebGL");
 }
+// EVENT LOAD: `load=<events per second>` keeps a busy agent streaming into the open chat for the
+// whole run (Leo, 2026-11-30: "we should be abel to get a buttry 120hz even when shit's going
+// terribly"): reply text deltas at that rate, a running command's output growing ten lines a second,
+// and a new tool row every 40 deltas. Input cases on this page measure hover and scroll against it.
+const load = Number(new URLSearchParams(location.search).get("load") ?? 0);
+if (load) {
+  if (!Number.isFinite(load) || load < 1 || load > 1000) throw new Error(`unsupported event load ${load}`);
+  const streamLoad = () =>
+    void MockAcpmuxSocket.live!.streamLoadTurn(sessionId, {
+      seconds: 3600,
+      chunkChars: 24,
+      chunkMs: 1000 / load,
+      fixedSchedule: true,
+      toolEvery: 40,
+      toolLinesPerSecond: 10,
+    }).then(streamLoad);
+  streamLoad();
+  // The stream's turn has opened (its prompt is on screen and on the rail) before cases run.
+  await until(() =>
+    [...document.querySelectorAll(".cv-user__bubble")].some((node) => node.textContent?.includes("stream a long answer")),
+  );
+}
 document.documentElement.dataset.latencyFlowsReady = "true";
 
 /** A synthetic, colourful still: the picture behind the window glass, as the host sends it. */
