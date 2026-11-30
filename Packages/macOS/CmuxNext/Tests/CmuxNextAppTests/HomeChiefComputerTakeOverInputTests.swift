@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextApp
 import CmuxNextFocusUI
 @testable import CmuxNextHomeEngine
+import CmuxNextHostedChief
 import Foundation
 import Testing
 
@@ -75,5 +76,16 @@ import Testing
         #expect(chord.hasSuffix(#"cua_win '' hotkey '{"keys":["ctrl","shift","?"]}'"#))
         let page = try #require(HomeChiefComputerRoute.machineInputCommand(.key("Next")))
         #expect(page.hasSuffix(#"cua_win '' press_key '{"key":"pagedown"}'"#))
+    }
+
+    @Test func popupControlBarWiresWithoutOpeningTheSettingsPopover() {
+        let services = ChiefComputerControlTests.services()
+        let conversation = "conv-\(UUID().uuidString.prefix(8).lowercased())"
+        let machine = "vm_b4db504d886b262aca56"
+        services.cloud.computerControl.attachedMachines[conversation] = machine
+        let popup = HomeChiefComputerPopup()
+        #expect(popup.controlBar.source == nil)
+        ChiefComputerWiring.followControl(nil, popup: popup, host: services, conversation: conversation)
+        #expect(popup.controlBar.source != nil, "Take Over bar wires on the popup even before the settings popover opens")
     }
 }
