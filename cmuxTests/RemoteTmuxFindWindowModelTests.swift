@@ -102,6 +102,31 @@ import Testing
         model.close()
     }
 
+    @Test func aPaneReadWithoutItsOldestHistoryIsCountedApartFromUnreadPanes() async throws {
+        let cut = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "long", order: 0)
+        let whole = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "short", order: 1)
+        let unreadable = RemoteTmuxFindWindowSearchTests.pane(window: 3, name: "gone", order: 2)
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { [cut, whole, unreadable] },
+            readText: { candidate, _ in
+                switch candidate.id {
+                case cut.id: return RemoteTmuxPaneText(lines: ["newest"], paneWidth: 80, isTruncated: true)
+                case whole.id: return RemoteTmuxPaneText(lines: ["all of it"], paneWidth: 80, isTruncated: false)
+                default: return nil
+                }
+            },
+            jump: { _ in }
+        ))
+
+        model.open()
+        try await waitUntil { !model.isReadingHistory }
+
+        // The panel tells the user some history went unsearched, apart from panes it could not read.
+        #expect(model.truncatedPaneCount == 1)
+        #expect(model.unreadPaneCount == 1)
+        model.close()
+    }
+
     @Test func panesTakeTheirTextFromOneSharedBudget() async throws {
         let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "one", order: 0)
         let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "two", order: 1)

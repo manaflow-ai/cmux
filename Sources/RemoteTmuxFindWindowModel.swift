@@ -42,6 +42,9 @@ final class RemoteTmuxFindWindowModel {
     private(set) var settledPaneCount = 0
     /// Panes that could not be read or did not fit the memory budget.
     private(set) var unreadPaneCount = 0
+    /// Panes read with their oldest history left out (``RemoteTmuxPaneText/isTruncated``),
+    /// so content matches there may be missing.
+    private(set) var truncatedPaneCount = 0
     var isReadingHistory: Bool { settledPaneCount < paneCount }
 
     var selectedResult: RemoteTmuxFindWindowResult? {
