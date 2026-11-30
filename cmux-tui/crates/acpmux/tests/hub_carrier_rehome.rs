@@ -396,7 +396,7 @@ async fn hub_carrier_two_full_relays_are_asked_once_per_retry_after() {
     let _ = HERMETIC;
     let (one, asks_one) = full_relay("2").await;
     let (two, asks_two) = full_relay("2").await;
-    let p = pair(&one, &[two.clone()]).await;
+    let p = pair(&one, std::slice::from_ref(&two)).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let (a, b) = (asks_one.load(Ordering::SeqCst), asks_two.load(Ordering::SeqCst));
     eprintln!("relay-503 two full: {a} + {b} asks in 5 s");

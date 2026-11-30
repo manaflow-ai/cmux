@@ -512,6 +512,10 @@ fn mount_tmpfs(home: &Path) -> Result<(), String> {
     sudo(&["/bin/mount", "-t", "tmpfs", "-o", &opts, "tmpfs", &home.display().to_string()])
 }
 
+#[allow(
+    clippy::useless_conversion,
+    reason = "the widths differ by OS; on Linux they are u64 already"
+)]
 fn statvfs(path: &Path) -> Option<(u64, u64)> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
     // SAFETY: a zeroed statvfs is a valid out parameter; `c` is a valid C string.

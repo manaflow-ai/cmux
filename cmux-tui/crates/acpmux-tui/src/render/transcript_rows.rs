@@ -67,9 +67,9 @@ pub(super) fn transcript_rows_range(
                     return false;
                 }
             }
-            (show_system || !is_system_noise(it))
-                && !matches!(it, Item::TurnEnd { stop } if stop == "end_turn")
-                && !(matches!(it, Item::Error { .. }) && crate::turn_fold::superseded_error(t, i))
+            !(matches!(it, Item::TurnEnd { stop } if stop == "end_turn")
+                || !show_system && is_system_noise(it)
+                || matches!(it, Item::Error { .. }) && crate::turn_fold::superseded_error(t, i))
         })
         .collect();
     // An ended turn the person steered right before its end reads its work, the steer, then the
@@ -562,7 +562,7 @@ pub(super) fn transcript_rows_range(
             it if group(it) => {
                 let start_k = k;
                 while let Some(&j) = vis.get(k)
-                    && t.items.get(j).is_some_and(|x| group(x))
+                    && t.items.get(j).is_some_and(&group)
                     && trailing.contains(&j) == trailing.contains(&i)
                 {
                     k += 1;

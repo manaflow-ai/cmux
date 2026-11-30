@@ -3098,6 +3098,7 @@ struct DelayProxy {
 }
 
 impl DelayProxy {
+    #[allow(dead_code, reason = "kept beside `start_with` for tests without a rate")]
     async fn start(target: SocketAddr, delay: Duration) -> Self {
         Self::start_with(target, delay, None).await
     }
@@ -3491,7 +3492,7 @@ async fn hub_carrier_later_dials_to_a_machine_ride_its_kept_circuit_as_streams()
 
     // A refusal comes back over the kept circuit too, and the circuit stays.
     fixture.gate.granted.store(false, Ordering::SeqCst);
-    let refused = fixture.dial().await.err().expect("no consent, no stream");
+    let refused = fixture.dial().await.expect_err("no consent, no stream");
     assert!(refused.contains("consent_required"), "{refused}");
     fixture.gate.granted.store(true, Ordering::SeqCst);
     let _again = fixture.dial_to_banner().await;
@@ -3579,7 +3580,7 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
     assert_eq!(keys, vec![key_a.clone(), key_b, key_c]);
     assert_eq!(unlisted, vec!["gone-host".to_owned()]);
     // A key the book does not list is still held: the book can lag a machine that just joined.
-    let (keys, unlisted) = resolve_held(&[key_a.clone()], &[]);
+    let (keys, unlisted) = resolve_held(std::slice::from_ref(&key_a), &[]);
     assert_eq!((keys, unlisted), (vec![key_a], Vec::<String>::new()));
 }
 
@@ -4747,10 +4748,10 @@ async fn hub_carrier_sends_to_a_chat_moving_around_a_ring_arrive_exactly_once() 
     mesh.put(1, original);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
-        let s = mesh.state.lock().unwrap();
-        let settled =
-            s.acks.len() > again && s.waiting.iter().all(|w| w.is_empty()) && s.leased.is_empty();
-        drop(s);
+        let settled = {
+            let s = mesh.state.lock().unwrap();
+            s.acks.len() > again && s.waiting.iter().all(|w| w.is_empty()) && s.leased.is_empty()
+        };
         if settled {
             break;
         }

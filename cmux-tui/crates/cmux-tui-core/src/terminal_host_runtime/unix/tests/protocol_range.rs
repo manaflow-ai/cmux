@@ -22,7 +22,7 @@ fn owner_hello(host: &HostShared, min_version: u16, max_version: u16) -> ClientH
 fn owner_handshake_selects_newest_common_version() {
     let host = test_host_shared();
     let n = PROTOCOL_VERSION;
-    assert!(PROTOCOL_MIN_VERSION <= n - 1);
+    assert!(PROTOCOL_MIN_VERSION < n);
     let selected = |min, max| authenticate_client(&host, &owner_hello(&host, min, max));
     assert_eq!(selected(n - 1, n - 1).unwrap().selected_version, n - 1, "N-1");
     assert_eq!(selected(n, n + 1).unwrap().selected_version, n, "N+1");

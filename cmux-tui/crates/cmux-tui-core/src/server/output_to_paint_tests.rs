@@ -87,7 +87,7 @@ fn output_to_paint_headless_under_duress() {
             }
             if Instant::now() >= next {
                 frames += 1;
-                if frames % 60 == 0 {
+                if frames.is_multiple_of(60) {
                     direction = -direction;
                 }
                 term.scroll_delta(direction);
