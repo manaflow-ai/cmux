@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """scripts/ci/ios_internal_wait_handoff.py: the INTERNAL signer starts with the run and waits for the
-archive job's hand-off step (not the job's end), fails fast when the archive cannot come, and gives the
-What to Test note a bounded grace (runs 46232340084, 46233472511, 2026-11-29)."""
+archive job's hand-off artifact (not the job's end), reading only this run's artifact list, never the
+REST job list (run 46284261962, 2026-11-29: 20 min of HTTP 403 after the hand-off). It fails fast on the
+archive's failure marker and gives the What to Test note a bounded grace (runs 46232340084, 46233472511)."""
 from __future__ import annotations
 
 import sys
 import unittest
-import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,21 +14,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import ios_internal_wait_handoff as w  # noqa: E402
 
-
-def archive(status="in_progress", conclusion=None, steps=()):
-    return {"name": w.ARCHIVE_JOB, "status": status, "conclusion": conclusion,
-            "steps": [{"name": n, "status": s, "conclusion": c} for n, s, c in steps]}
-
-
-def notes(status="in_progress", conclusion=None, handed=False):
-    steps = [{"name": w.NOTES_HANDOFF_STEP, "status": "completed", "conclusion": "success"}] if handed else []
-    return {"name": w.NOTES_JOB, "status": status, "conclusion": conclusion, "steps": steps}
-
-
-BUILDING = archive(steps=[("Archive", "in_progress", None)])
-BUILT = archive(steps=[("Archive", "completed", "success"), (w.ARCHIVE_HANDOFF_STEP, "in_progress", None)])
-HANDED = archive(steps=[("Archive", "completed", "success"), (w.ARCHIVE_HANDOFF_STEP, "completed", "success"),
-                        ("Clear the hand-off and checkout copies", "in_progress", None)])
+N = w.names("7")
+WORKFLOW = ROOT / ".github" / "workflows" / "ios-internal-nightly.yml"
 
 
 class Clock:
@@ -45,63 +32,103 @@ class Clock:
 
 
 def run(seq, deadline=600.0, grace=90.0):
-    clock, logs, it = Clock(), [], iter(seq)
-    last = [None]
+    """wait() over a sequence of artifact lists (short keys: archive, archive_failed, notes, notes_failed);
+    the last item repeats."""
+    clock, logs, it, last = Clock(), [], iter(seq), [None]
 
-    def fetch():
+    def listed():
         item = next(it, last[0])
         last[0] = item
         if isinstance(item, Exception):
             raise item
-        return item
+        return {N[k]: v for k, v in item.items()}
 
-    code = w.wait(fetch, deadline_s=deadline, clock=clock, sleep=clock.sleep, log=logs.append, notes_grace_s=grace)
+    code = w.wait(listed, N, deadline_s=deadline, clock=clock, sleep=clock.sleep, log=logs.append,
+                  notes_grace_s=grace)
     return code, clock, logs
 
 
 class WaitHandoff(unittest.TestCase):
-    def test_returns_at_the_handoff_step_before_the_job_ends(self):
-        code, clock, _ = run([[BUILDING], [BUILT], [HANDED, notes(handed=True)]])
-        self.assertEqual(code, 0)
-        self.assertEqual(clock.sleeps, [w.SLOW_POLL_S, w.FAST_POLL_S])
 
-    def test_a_job_not_yet_listed_is_waited_for(self):
-        code, _, _ = run([[], [notes()], [HANDED, notes("completed", "success")]])
-        self.assertEqual(code, 0)
+    def test_returns_the_poll_after_the_archive_is_finalized(self):
+        # Run 46284261962's shape: the note is up early, the archive is listed unfinalized, then finalized.
+        code, clock, logs = run([{}] * 12 + [{"notes": 900, "archive": 0}, {"notes": 900, "archive": 250 << 20}])
+        self.assertEqual(code, 0, logs)
+        self.assertEqual(clock.t, 13 * w.POLL_S)
 
-    def test_archive_job_failure_fails_fast(self):
-        for job in (archive("completed", "failure"), archive("completed", "cancelled"),
-                    archive("completed", "skipped"),
-                    archive(steps=[("Archive", "completed", "failure"), ("Clear the hand-off and checkout copies", "in_progress", None)])):
-            code, clock, logs = run([[BUILDING], [job]])
-            self.assertEqual(code, 1, job)
-            self.assertEqual(clock.t, w.SLOW_POLL_S)
-            self.assertIn("::error::", logs[-1])
-
-    def test_a_late_note_gets_a_bounded_grace(self):
-        code, clock, logs = run([[HANDED, notes()]], grace=30.0)
-        self.assertEqual(code, 0)
-        self.assertLessEqual(clock.t, 30.0 + w.FAST_POLL_S)
-        self.assertIn("::warning::", logs[-1])
-
-    def test_a_failed_or_missing_note_does_not_hold_the_signer(self):
-        for jobs in ([HANDED, notes("completed", "failure")], [HANDED]):
-            code, clock, _ = run([jobs])
-            self.assertEqual((code, clock.t), (0, 0.0))
-
-    def test_api_errors_are_retried_until_the_deadline(self):
-        code, _, logs = run([urllib.error.URLError("boom"), [HANDED]])
-        self.assertEqual(code, 0)
-        code, _, logs = run([urllib.error.URLError("boom")], deadline=60.0)
+    def test_an_unfinalized_archive_is_not_ready(self):
+        code, _, logs = run([{"archive": 0}], deadline=60)
         self.assertEqual(code, 1)
-        self.assertIn("no archive hand-off within 60 s", logs[-1])
+        self.assertIn("no archive hand-off", logs[-1])
 
-    def test_reads_stay_few(self):
-        # A 6-minute archive and a 45-second hand-off: about 20 reads of the shared GITHUB_TOKEN budget.
-        seq = [[BUILDING]] * int(360 / w.SLOW_POLL_S) + [[BUILT]] * int(45 / w.FAST_POLL_S) + [[HANDED]]
-        code, clock, _ = run(seq)
+    def test_the_archive_failure_marker_stops_the_wait(self):
+        code, clock, logs = run([{}, {"archive_failed": 7}])
+        self.assertEqual(code, 1)
+        self.assertEqual(clock.t, w.POLL_S)
+        self.assertIn("::error::the archive job failed", logs[-1])
+
+    def test_the_note_gets_a_grace_then_the_signer_goes_on(self):
+        code, clock, logs = run([{"archive": 5}], grace=90)
         self.assertEqual(code, 0)
-        self.assertLessEqual(len(clock.sleeps) + 1, 30)
+        self.assertEqual(clock.t, 90)
+        self.assertIn("first line only", logs[-1])
+
+    def test_the_notes_failure_marker_ends_the_grace(self):
+        code, clock, logs = run([{"archive": 5}, {"archive": 5, "notes_failed": 7}])
+        self.assertEqual(code, 0)
+        self.assertEqual(clock.t, w.POLL_S)
+        self.assertIn("notes job failed", logs[-1])
+
+    def test_a_failed_list_read_is_retried(self):
+        code, _, logs = run([OSError("reset"), ValueError("bad json"), {"archive": 5, "notes": 3}])
+        self.assertEqual(code, 0, logs)
+
+    def test_a_broken_artifact_service_is_bounded(self):
+        code, clock, logs = run([OSError("reset")], deadline=10_000)
+        self.assertEqual(code, 1)
+        self.assertEqual(clock.t, (w.MAX_ERRORS - 1) * w.POLL_S)
+        self.assertIn("giving up", logs[-1])
+
+    def test_main_needs_the_runtime_token(self):
+        import os
+        saved = dict(os.environ)
+        try:
+            for k in ("ACTIONS_RUNTIME_TOKEN", "ACTIONS_RESULTS_URL"):
+                os.environ.pop(k, None)
+            os.environ["GITHUB_RUN_ID"] = "7"
+            self.assertEqual(w.main(["--deadline-minutes", "1"]), 1)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def test_the_workflow_runs_the_wait_from_a_javascript_step_with_no_rest_token(self):
+        text = WORKFLOW.read_text()
+        step = text[text.index("      - name: Wait for the archive"):text.index("      - name: Download the archive")]
+        self.assertIn("uses: actions/github-script@", step)
+        self.assertIn("ios_internal_wait_handoff.py", step)
+        self.assertNotIn("GITHUB_ENV", step)
+        self.assertNotIn("exportVariable", step)
+        self.assertNotIn("github.token", step)
+
+    def test_the_workflow_uploads_the_names_the_wait_reads(self):
+        text = WORKFLOW.read_text()
+        for name in w.names("${{ github.run_id }}").values():
+            self.assertIn(f"name: {name}\n", text)
+        self.assertEqual(text.count("        if: failure()\n        uses: actions/upload-artifact@"), 2)
+
+    def test_the_script_reads_no_rest_endpoint(self):
+        src = (ROOT / "scripts" / "ci" / "ios_internal_wait_handoff.py").read_text()
+        for needle in ("GITHUB_TOKEN", "actions/runs", "gh_http", "urllib.request"):
+            self.assertNotIn(needle, src)
+
+    def test_api_listed_reads_sizes(self):
+        import fetch_run_artifact as f
+        api = f.Api.__new__(f.Api)
+        api.run_id, api.job_id = "r", "j"
+        api._call = lambda method, body: {"artifacts": [
+            {"name": "archive", "size": "262144000"}, {"name": "note", "size": {"value": "12"}},
+            {"name": "note", "size": "0"}, {"name": "empty"}]}
+        self.assertEqual(api.listed(), {"archive": 262144000, "note": 12, "empty": 0})
 
 
 if __name__ == "__main__":

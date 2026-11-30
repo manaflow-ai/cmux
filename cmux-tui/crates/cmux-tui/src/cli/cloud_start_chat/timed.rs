@@ -185,13 +185,15 @@ impl Runner for Timed<'_> {
         &mut self,
         socket: &str,
         surface: u64,
-        prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
-        let from = self.begin("link send");
-        let answer = self.inner.send_link(socket, surface, prompt_id, text, wait);
-        self.mark("link send", from, i32::from(answer.is_err()));
+        // A settings-only round trip (no prompt) is its own step, so `link send` stays the prompt's.
+        let step = if prompt.is_some() { "link send" } else { "link settings" };
+        let from = self.begin(step);
+        let answer = self.inner.send_link(socket, surface, settings, prompt, wait);
+        self.mark(step, from, i32::from(answer.is_err()));
         answer
     }
 

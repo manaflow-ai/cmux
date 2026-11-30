@@ -113,10 +113,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::god_fixture::SEED_CHAT_ARG) {
         return crate::god_fixture::seed_chat_main(args.get(1..).unwrap_or_default());
     }
-    // A shared MCP server's relay for a harness (`mcp_pool.rs`): no runtime, stdout is MCP's.
+    // A shared MCP server's relay for a harness, or the pool alone for a bench (`mcp_pool.rs`).
     #[cfg(unix)]
-    if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
-        return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
+    if let Some(run) = crate::mcp_pool::subcommand(&args) {
+        return run;
     }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
@@ -799,6 +799,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                     errors::Code::Runtime,
                     "machine_auth_not_ok",
                     "this machine's agents do not reach models through the Cloud service",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    return errors::exit_with(&anyhow::Error::new(app), cli.json);
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
                 )
                 .with_exit(1);
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
