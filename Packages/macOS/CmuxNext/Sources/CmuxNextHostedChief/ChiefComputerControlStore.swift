@@ -75,7 +75,7 @@ public final class ChiefComputerControlStore {
         /// The person's last take-over or input, in ms since 1970; 0 while they did neither.
         var lastHumanMs: Int64 = 0
 
-        init(state: HomeChiefComputerControlState) { self.state = Wire(state) }
+        @MainActor init(state: HomeChiefComputerControlState) { self.state = Wire(state) }
     }
 
     /// A person's hold on a machine with no take-over or input for this long returns to the Chief,
@@ -304,13 +304,13 @@ extension ChiefComputerControlStore {
         var sinceMs: Int64
         var reason: String?
 
-        init(_ state: HomeChiefComputerControlState) {
+        @MainActor init(_ state: HomeChiefComputerControlState) {
             holder = state.holder.rawValue
             sinceMs = state.sinceMs
             reason = state.reason
         }
 
-        var value: HomeChiefComputerControlState {
+        @MainActor var value: HomeChiefComputerControlState {
             HomeChiefComputerControlState(holder: HomeChiefComputerHolder(rawValue: holder) ?? .chief, sinceMs: sinceMs, reason: reason)
         }
     }
