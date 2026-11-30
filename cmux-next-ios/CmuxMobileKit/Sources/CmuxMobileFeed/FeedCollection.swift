@@ -214,6 +214,18 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var estimateQueries = 0
     /// Row layouts built (`FeedRowLayout.make`), on the main thread or off it.
     private(set) var rowsLaidOut = 0
+    /// Of ``rowsLaidOut``, the rows UIKit's prefetch asked for (``tableView(_:prefetchRowsAt:)``), laid
+    /// out off the main thread: rows around the screen, whenever UIKit's update cycle has idle time
+    /// (`-[UITableView _updateCycleIdleUntil:]`), so a pass may or may not include them.
+    private(set) var rowsPrefetched = 0
+    #if DEBUG
+    /// The main thread's CPU time (seconds) in UIKit's prefetch: the handler and the hop back that
+    /// stores its layouts. The layouts themselves are built on `queue` (``prefetchBuildCPU``, that
+    /// thread's CPU time); ``prefetchLaidOutOnMain`` counts any built on the main thread (none).
+    private(set) var prefetchMainCPU: Double = 0
+    private(set) var prefetchBuildCPU: Double = 0
+    private(set) var prefetchLaidOutOnMain = 0
+    #endif
     /// Event rows handed to a snapshot's `reconfigureItems`.
     private(set) var rowsReconfigured = 0
     /// Event cells the cell provider bound to a layout.
@@ -1427,6 +1439,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// UIKit's prefetch (about a screen ahead in the scroll direction) is the list's overscan: those
     /// rows are laid out off the main thread, so they scroll in with their layout ready.
     func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+        #if DEBUG
+        let cpu0 = Self.threadCPU()
+        defer { prefetchMainCPU += Self.threadCPU() - cpu0 }
+        #endif
         guard let dataSource else { return }
         let keys = indexPaths.filter { $0.section != 0 }.compactMap { dataSource.itemIdentifier(for: $0) }
             .filter { !prefetching.contains($0) && shownHeights[$0] == nil }
@@ -1435,12 +1451,26 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard !keys.isEmpty else { return }
         prefetching.formUnion(keys.map(\.item.id))
         rowsLaidOut += keys.count
+        rowsPrefetched += keys.count
         let styles = styles, scale = scale
         queue.async { [weak self] in
+            #if DEBUG
+            let build0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            #endif
             let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
+            #if DEBUG
+            let builtOnMain = Thread.isMainThread
+            let buildCPU = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - build0) / 1e9
+            #endif
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    #if DEBUG
+                    let cpu0 = Self.threadCPU()
+                    if builtOnMain { self.prefetchLaidOutOnMain += built.count }
+                    self.prefetchBuildCPU += buildCPU
+                    defer { self.prefetchMainCPU += Self.threadCPU() - cpu0 }
+                    #endif
                     var stored: [String] = []
                     for layout in built {
                         let id = layout.key.item.id
