@@ -98,7 +98,7 @@ import PackageDescription
 //   CmuxNextAgentCursorVisibility -> CCmuxAppFFI, AgentCursor (visibility of a cursor target: snapshot in,
 //     visible / hidden anchor / not drawn out, from cmux-focus-core's rules through the typed app FFI call;
 //     no AppKit; the App builds the snapshot from the live models)
-//   CmuxNextWorkspaceNaming -> Bridge, Compat, Daemon, DesignTokens (hq#1957: the name a workspace takes from a moved
+//   CmuxNextWorkspaceNaming -> Bridge, BrowserCore, Compat, Daemon, DesignTokens (hq#1957: the name a workspace takes from a moved
 //     tab or its front tab, and the one-time rename; pure rules; the App supplies its pages and the rename command)
 //   CmuxNextAgentActivity -> Design (Agent activity pane: computer use sessions, timeline, prototype layouts;
 //     a projection of the CUA host; no daemon; the App supplies the source; plans/cmux-next/computer-use.md)
@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 6624409d4c1714da383b0c50fce412ac787402243a452a4fdd09c604035a06b0
+// app-ffi-pin-checksum: 8293509448c198fdd85f66b22a173d41c2418cdcbb2eabe3a0529b9f4af19212
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -257,6 +257,8 @@ let uiLayerPreviewProducts: [Product] = [
     // module, so a push to one rebuilds only that module, what it needs and its small host.
     .library(name: "CmuxNextUiSettingsModules", targets: ["CmuxNextSettingsWindow"]),
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
+    // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
+    .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
@@ -1435,6 +1437,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
                 "CmuxNextBridge",
+                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesignTokens",
