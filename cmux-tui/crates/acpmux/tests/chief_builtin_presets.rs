@@ -193,8 +193,8 @@ async fn a_chief_outside_the_app_installs_its_built_in_presets_without_env() {
             "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
             "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
             "DISABLE_AUTOUPDATER": "1",
-            "SUBROUTER_SESSION_HEADER": "1",
-            "SUBROUTER_SESSION_KEY": format!("optchat-{id}-compact"),
+            cmux_gateway_wire::wire!(SESSION_HEADER_ENV): "1",
+            cmux_gateway_wire::wire!(SESSION_KEY_ENV): format!("optchat-{id}-compact"),
         })
     );
     // A later change of another field keeps the built-in env.
@@ -203,7 +203,7 @@ async fn a_chief_outside_the_app_installs_its_built_in_presets_without_env() {
         .await;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(
-        stored_env(&mut chief, compact).await["SUBROUTER_SESSION_KEY"],
+        stored_env(&mut chief, compact).await[cmux_gateway_wire::wire!(SESSION_KEY_ENV)],
         format!("optchat-{id}-compact")
     );
 
@@ -271,7 +271,10 @@ async fn any_env_a_client_sends_stays_the_persons_to_set() {
     let mut chief = Rpc::connect(&d.socket).await;
     for (name, env) in [
         // A built-in name with a changed value, an added key, or a PATH.
-        ("optchat-compact-1a2b3c4d-slot-3", json!({"SUBROUTER_SESSION_KEY": "other"})),
+        (
+            "optchat-compact-1a2b3c4d-slot-3",
+            json!({cmux_gateway_wire::wire!(SESSION_KEY_ENV): "other"}),
+        ),
         ("optchat-chief-1a2b3c4d", json!({"NODE_OPTIONS": "--require /tmp/x.js"})),
         ("optchat-sub-1a2b3c4d", json!({"PATH": "/tmp/evil:/usr/bin"})),
         ("optchat-chief-codex-1a2b3c4d", json!({"CODEX_HOME": "/tmp/attacker"})),

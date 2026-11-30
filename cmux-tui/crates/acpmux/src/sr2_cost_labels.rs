@@ -1,7 +1,7 @@
 //! sr2 cost labels: when a Claude Code agent's final `ANTHROPIC_BASE_URL` is
 //! the sr2 gateway, its requests carry which cmux agent, workspace and
 //! acpmux session they belong to, so `sr2 costs --by agent|workspace` can
-//! split dollars (subrouter `docs/sr2-costs.md`). The gateway reads and
+//! split dollars (account gateway `docs/sr2-costs.md`). The gateway reads and
 //! deletes these headers before anything goes upstream; they are labels,
 //! not credentials. A base URL that is not the sr2 gateway gets nothing, so
 //! the ids never go to a provider directly. `sr2 claude` (the `claude-sr2`

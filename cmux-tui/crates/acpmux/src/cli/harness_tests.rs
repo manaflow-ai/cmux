@@ -122,12 +122,12 @@ async fn doctor_turns_a_launcher_that_takes_only_stream_json() {
 import json, sys
 args = sys.argv[1:]
 if "--version" in args:
-    sys.stderr.write("subrouter: sr2 claude2 runs the Claude TUI only in a cmux terminal\n")
+    sys.stderr.write("sr2: claude2 runs the Claude TUI only in a cmux terminal\n")
     sys.exit(1)
 def after(name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else ""
 if after("--input-format") != "stream-json" or after("--output-format") != "stream-json":
-    sys.stderr.write("subrouter: sr2 claude2 runs the Claude TUI only in a cmux terminal (it types /compact through the cmux CLI); elsewhere start a session with `acpmux new -m claude-sr2`\n")
+    sys.stderr.write("sr2: claude2 runs the Claude TUI only in a cmux terminal (it types /compact through the cmux CLI); elsewhere start a session with `acpmux new -m claude-sr2`\n")
     sys.exit(1)
 print(json.dumps({"type": "system", "subtype": "init", "model": after("--model")}))
 lines = [json.loads(l) for l in sys.stdin if l.strip()]

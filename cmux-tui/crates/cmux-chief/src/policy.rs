@@ -42,7 +42,7 @@ pub fn spawn_floor(
 /// acpmux reports it as kind `claude-stdio`; an external ACP adapter is
 /// refused whatever its profile is named. `claude-sr` and `claude` are
 /// routes, not profile names: `claude-sr` asks for a `claude-stdio` profile
-/// whose command is `sr claude proxy` (or `claude` with the team subrouter as
+/// whose command is `sr claude proxy` (or `claude` with the team account gateway as
 /// its base URL), `claude` for one whose command is `claude`. Any other name
 /// is a profile: a Claude-family one must still be `claude-stdio`.
 pub mod harness {
@@ -51,13 +51,9 @@ pub mod harness {
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
-    /// The team subrouter's addresses (a `claude` profile with one of them as
-    /// `ANTHROPIC_BASE_URL` is the subrouter route too).
-    pub const TEAM_GATEWAY_URLS: [&str; 3] = [
-        "http://cmux-lawrences-mac-mini:31415",
-        "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
-        "http://100.89.225.106:31415",
-    ];
+    /// The team account gateway's addresses (a `claude` profile with one of them as
+    /// `ANTHROPIC_BASE_URL` is the gateway route too).
+    pub const TEAM_GATEWAY_URLS: [&str; 3] = cmux_gateway_wire::TEAM_SERVER_URLS;
 
     /// An admitted harness: the profile a session asks for and what acpmux
     /// says it runs.
@@ -170,7 +166,7 @@ pub mod harness {
     /// (acpmux's order: codex before claude), never from its name.
     ///
     /// A `claude-stdio` profile is Claude Code whatever family it declares:
-    /// `claude-sr2` (Claude Code through subrouter2, Lawrence 2026-10-18)
+    /// `claude-sr2` (Claude Code through the SR2 gateway, Lawrence 2026-10-18)
     /// keeps its own family so acpmux's `-m claude` never resolves to it,
     /// but the Chief must still give it the Claude turn and subagent
     /// presets, the cached prompt layout and CLAUDE.md.

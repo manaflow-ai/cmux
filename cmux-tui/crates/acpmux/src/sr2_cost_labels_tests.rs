@@ -14,13 +14,20 @@ fn sr2_route_gets_labels_and_keeps_other_lines() {
         ("ACPMUX_SESSION_NAME", "optchat-sub-2e448bc2-a444"),
         ("ACPMUX_SESSION_ID", "01a161cb-7203-77c0-87b4-ee37fce53896"),
         ("CMUX_WORKSPACE_ID", "F524F024-9AF5-4DD6-BE7E-1DF1DA620B87"),
-        (HEADERS_ENV, "X-Subrouter-Session: optchat-a-turn\nx-cmux-agent-id: old"),
+        (
+            HEADERS_ENV,
+            concat!(
+                cmux_gateway_wire::wire!(SESSION_HEADER),
+                ": optchat-a-turn\nx-cmux-agent-id: old"
+            ),
+        ),
     ]);
     assert_eq!(
         got.as_deref(),
-        Some(
-            "X-Subrouter-Session: optchat-a-turn\nX-Cmux-Agent-Id: optchat-sub-2e448bc2-a444\nX-Cmux-Workspace-Id: F524F024-9AF5-4DD6-BE7E-1DF1DA620B87\nX-Cmux-Session: 01a161cb-7203-77c0-87b4-ee37fce53896"
-        )
+        Some(concat!(
+            cmux_gateway_wire::wire!(SESSION_HEADER),
+            ": optchat-a-turn\nX-Cmux-Agent-Id: optchat-sub-2e448bc2-a444\nX-Cmux-Workspace-Id: F524F024-9AF5-4DD6-BE7E-1DF1DA620B87\nX-Cmux-Session: 01a161cb-7203-77c0-87b4-ee37fce53896"
+        ))
     );
 }
 
@@ -66,12 +73,13 @@ fn a_lane_behind_the_model_front_gets_labels() {
         ("ANTHROPIC_BASE_URL", "http://127.0.0.1:4026"),
         ("ACPMUX_SESSION_NAME", "ci-v2-borg-lead"),
         ("ACPMUX_SESSION_ID", "01a1fdec-5746-73df-9422-d0f5528288d5"),
-        (HEADERS_ENV, "X-Subrouter-Priority: background"),
+        (HEADERS_ENV, concat!(cmux_gateway_wire::wire!(PRIORITY_HEADER), ": background")),
     ]);
     assert_eq!(
         got.as_deref(),
-        Some(
-            "X-Subrouter-Priority: background\nX-Cmux-Agent-Id: ci-v2-borg-lead\nX-Cmux-Session: 01a1fdec-5746-73df-9422-d0f5528288d5"
-        )
+        Some(concat!(
+            cmux_gateway_wire::wire!(PRIORITY_HEADER),
+            ": background\nX-Cmux-Agent-Id: ci-v2-borg-lead\nX-Cmux-Session: 01a1fdec-5746-73df-9422-d0f5528288d5"
+        ))
     );
 }

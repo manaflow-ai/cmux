@@ -1,24 +1,23 @@
-//! Owns launcher probing and subrouter fallback profile verification.
+//! Owns launcher probing and account gateway fallback profile verification.
 
 use super::*;
 
 /// Drop discovered launcher profiles whose binary cannot actually run the
-/// harness: an older subrouter without `claude proxy`, one whose proxy
+/// harness: an older account gateway without `claude proxy`, one whose proxy
 /// setup fails before Claude starts, or a configured CodeRouter route
 /// (`claude-cr`) the installed CLI does not have. Runs once at daemon start, so a
 /// `claude` session never fails over into a launcher that dies at once.
 pub fn verify_launchers(cfg: &mut Config) {
     // A capture fixture's harnesses name no installed program, and nothing
-    // of this host (`~/.subrouter`) is read (`harness_fixture.rs`).
+    // of this host (the gateway's state folder) is read (`harness_fixture.rs`).
     if crate::harness_fixture::active().is_some() {
         return;
     }
     let servers =
         dirs::home_dir().map(|home| home.join(cmux_gateway_wire::SERVERS_JSON)).unwrap_or_default();
-    let env_route =
-        std::env::var(cmux_gateway_wire::URL_ENV)
-            .ok()
-            .or_else(|| crate::login_env::var(cmux_gateway_wire::URL_ENV));
+    let env_route = std::env::var(cmux_gateway_wire::URL_ENV)
+        .ok()
+        .or_else(|| crate::login_env::var(cmux_gateway_wire::URL_ENV));
     let route = gateway_route(env_route.as_deref(), &servers);
     let cache = home().join(CHECKS_FILE);
     verify_launchers_cached(cfg, route, &cache, &launcher_ok);
@@ -71,9 +70,9 @@ fn launcher_key(argv: &[String]) -> Option<String> {
     Some(format!("{}\0{path}\0{}\0{modified}", argv.join("\u{1f}"), meta.len()))
 }
 
-/// The subrouter server Claude traffic goes to when `sr` has no `claude proxy`:
-/// `SUBROUTER_URL`, else the default server in `sr`'s own list
-/// (`~/.subrouter/codex/servers.json`, read only). Only an http(s) URL counts.
+/// The account gateway server Claude traffic goes to when `sr` has no `claude proxy`:
+/// the gateway URL env var, else the default server in `sr`'s own list
+/// (the gateway's server list, read only). Only an http(s) URL counts.
 pub fn gateway_route(env_url: Option<&str>, servers_json: &std::path::Path) -> Option<String> {
     let http = |url: &str| {
         let url = url.trim().trim_end_matches('/');
@@ -95,7 +94,7 @@ pub fn gateway_route(env_url: Option<&str>, servers_json: &std::path::Path) -> O
         .and_then(http)
 }
 
-/// `verify_launchers` with the subrouter route given: a proxy launcher that
+/// `verify_launchers` with the account gateway route given: a proxy launcher that
 /// fails becomes the `claude` profile routed through that server when there
 /// is one and it is acpmux's own adapter (`claude-stdio`), else it is
 /// marked unavailable.
@@ -141,7 +140,10 @@ fn verify_launchers_checked(
                 env.insert("ANTHROPIC_BASE_URL".into(), url.clone());
                 // The server picks the pooled account and ignores the client token.
                 env.insert("ANTHROPIC_AUTH_TOKEN".into(), cmux_gateway_wire::AUTH_TOKEN.into());
-                env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), cmux_gateway_wire::AGENT_HEADER_LINE.into());
+                env.insert(
+                    "ANTHROPIC_CUSTOM_HEADERS".into(),
+                    cmux_gateway_wire::AGENT_HEADER_LINE.into(),
+                );
                 let previous = cfg.harnesses.get(&name).cloned();
                 cfg.harnesses.insert(
                     name.clone(),
@@ -149,7 +151,9 @@ fn verify_launchers_checked(
                         kind: claude.kind,
                         argv: claude.argv.clone(),
                         env,
-                        description: Some(format!("Claude through the account gateway server {url}")),
+                        description: Some(format!(
+                            "Claude through the account gateway server {url}"
+                        )),
                         fallback: None,
                         family: previous
                             .as_ref()
@@ -174,7 +178,7 @@ fn verify_launchers_checked(
     }
 }
 
-/// `sr claude proxy` (the subrouter account pool).
+/// `sr claude proxy` (the gateway account pool).
 pub fn is_gateway_proxy(argv: &[String]) -> bool {
     argv.get(1).map(String::as_str) == Some("claude")
         && argv.get(2).map(String::as_str) == Some("proxy")

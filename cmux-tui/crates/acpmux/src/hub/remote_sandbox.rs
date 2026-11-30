@@ -52,7 +52,7 @@
 //! source (`--setting-sources project,local`), whose env would otherwise
 //! replace the route's endpoint and key. `sr claude proxy` (`claude-sr`)
 //! starts its own proxy, which the sandbox never allows: a remote chain runs
-//! Claude Code straight to the subrouter server that proxy would use, as
+//! Claude Code straight to the account gateway server that proxy would use, as
 //! acpmux does when that launcher cannot run (`config/launchers.rs`).
 //!
 //! Refused as well, before any process starts: a platform without either
@@ -172,7 +172,7 @@ pub(super) fn user_settings_endpoint(home: &Path) -> Option<String> {
 }
 
 /// `sr claude proxy` for a remote chain: Claude Code itself (`claude`, the
-/// first word of acpmux's own Claude profile) on the subrouter server
+/// first word of acpmux's own Claude profile) on the account gateway server
 /// `route`, as `config/launchers.rs` routes it when the launcher cannot run.
 /// The proxy `sr` would start needs a loopback listener, which the sandbox
 /// refuses. `args` are the plan's, after `claude proxy`; a profile with any
@@ -198,7 +198,9 @@ pub(super) fn gateway_plan(
     profile.env.insert("ANTHROPIC_BASE_URL".into(), route);
     // The server picks the pooled account and ignores the client token.
     profile.env.insert("ANTHROPIC_AUTH_TOKEN".into(), cmux_gateway_wire::AUTH_TOKEN.into());
-    profile.env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), cmux_gateway_wire::AGENT_HEADER_LINE.into());
+    profile
+        .env
+        .insert("ANTHROPIC_CUSTOM_HEADERS".into(), cmux_gateway_wire::AGENT_HEADER_LINE.into());
     Ok((claude, args, profile))
 }
 

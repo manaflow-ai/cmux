@@ -94,7 +94,7 @@ const ALLOWED: &[&str] = &[
     "CMUX_TEST_JOIN_ENABLE_FAKE",
     "CODEX_PROMPT_CACHE_KEY",
     "SR2_AUTO_COMPACT_TOKENS",
-    "SUBROUTER_SESSION_KEY",
+    cmux_gateway_wire::wire!(SESSION_KEY_ENV),
     // Public keys: nothing to hide.
     "CMUX_SERVER_RELEASE_KEYS",
     "CMUX_TUI_TEST_CONTENT_PUBLIC_KEY",

@@ -311,10 +311,18 @@ fn team_mode_keeps_the_spawn_priority_line() {
         &mut argv,
         None,
         team_pair_value(),
-        "x-personal: 1\nX-Subrouter-Priority: background\nx-cmux-workspace-id: ws-1",
+        concat!(
+            "x-personal: 1\n",
+            cmux_gateway_wire::wire!(PRIORITY_HEADER),
+            ": background\nx-cmux-workspace-id: ws-1"
+        ),
         false,
     );
-    let want = "x-cmux-workspace-id: ws-1\nX-Subrouter-Priority: interactive";
+    let want = concat!(
+        "x-cmux-workspace-id: ws-1\n",
+        cmux_gateway_wire::wire!(PRIORITY_HEADER),
+        ": interactive"
+    );
     assert_eq!(env[HEADERS], want);
     let settings: Value = serde_json::from_str(argv.last().unwrap()).unwrap();
     assert_eq!(settings["env"][HEADERS], want);
@@ -326,10 +334,10 @@ fn team_mode_keeps_the_spawn_priority_line() {
         &mut argv,
         None,
         team_pair_value(),
-        "x-personal: 1\nX-Subrouter-Priority: background",
+        concat!("x-personal: 1\n", cmux_gateway_wire::wire!(PRIORITY_HEADER), ": background"),
         false,
     );
-    assert_eq!(env[HEADERS], "X-Subrouter-Priority: background");
+    assert_eq!(env[HEADERS], concat!(cmux_gateway_wire::wire!(PRIORITY_HEADER), ": background"));
 }
 
 #[test]

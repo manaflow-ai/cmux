@@ -451,7 +451,7 @@ fn claude_codes_temporary_folder_is_the_spawns_own() {
 }
 
 /// `sr claude proxy` cannot start its proxy in the sandbox: Claude Code
-/// runs straight to the subrouter server instead, or the chain is refused.
+/// runs straight to the account gateway server instead, or the chain is refused.
 #[test]
 fn sr_claude_proxy_runs_claude_on_the_gateway_server() {
     let sr = profile(&["/u/.local/bin/sr", "claude", "proxy"], &[]);
@@ -467,7 +467,7 @@ fn sr_claude_proxy_runs_claude_on_the_gateway_server() {
     assert_eq!(out, vec!["-p".to_string(), "--verbose".into()]);
     assert_eq!(routed.argv, vec!["/u/.local/bin/claude".to_string()]);
     assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://100.89.225.106:31415");
-    assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "subrouter");
+    assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], cmux_gateway_wire::AUTH_TOKEN);
     assert!(gateway_plan(&sr, args.clone(), Some("c".into()), None).is_err());
     assert!(gateway_plan(&sr, args.clone(), None, Some("http://r:1".into())).is_err());
     let extra = profile(&["/u/sr", "claude", "proxy", "--account"], &[]);

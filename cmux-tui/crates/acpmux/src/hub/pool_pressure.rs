@@ -8,7 +8,7 @@
 //! properly with better designs".
 //!
 //! The verdict is leo-workspace `tools/sr2_pool.py` `pressure()`, which that tool writes into its
-//! cache of the gateway's `/_subrouter/health` (`SR2_POOL_CACHE`, else
+//! cache of the gateway's health endpoint (`SR2_POOL_CACHE`, else
 //! `~/.cache/sr2-pool/health.json`) each time lane placement or the elastic fleet reads it:
 //! `{"level": "ok"|"tight"|"shed", "why", "codex_room"}`. acpmux reads that file, never the
 //! gateway, and needs no credential. A file older than [`STALE`] or without a verdict means
@@ -18,7 +18,7 @@
 //!   as asked, with a warning (`poolPressure` in `_meta.acpmux.admission`) that suggests
 //!   `-m codex` when Codex has room.
 //! - Idle (`idle.rs`, `host_level.rs` `idle_period`): while the level is shed, a session that
-//!   is no person's, coordinator's, Chief's, leader's or priority lane's (the subrouter
+//!   is no person's, coordinator's, Chief's, leader's or priority lane's (the account gateway
 //!   priority `background`, `gateway_priority.rs`) hibernates after [`SHED_IDLE`] instead of the
 //!   full idle period, logged with the cause `pool-pressure`. The elastic fleet holds scale-up
 //!   while the pool sheds (`tools/lane_elastic.py`), so sleeping lanes free host room for the
@@ -149,7 +149,7 @@ pub(crate) fn field(p: &Pressure) -> Value {
     })
 }
 
-/// Whether a session of subrouter priority `priority` sleeps after [`SHED_IDLE`] under `p`.
+/// Whether a session of account gateway priority `priority` sleeps after [`SHED_IDLE`] under `p`.
 pub(crate) fn sleeps_sooner(p: Option<&Pressure>, priority: &str) -> bool {
     p.is_some_and(|p| p.level == Level::Shed) && priority == crate::gateway_priority::BACKGROUND
 }

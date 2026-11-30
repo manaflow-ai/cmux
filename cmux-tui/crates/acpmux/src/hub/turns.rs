@@ -1277,7 +1277,7 @@ impl Hub {
             child.person_turn(false).await;
         }
         // The account behind this harness is exhausted: move the session
-        // onto its fallback profile (the subrouter pool for Claude), which
+        // onto its fallback profile (the account gateway pool for Claude), which
         // resumes the same agent session, and run the prompt once more.
         // A fallback that cannot start now takes no turn: `(profile, why)`.
         let mut unstartable = None;

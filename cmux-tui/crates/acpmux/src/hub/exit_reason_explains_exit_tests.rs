@@ -2,7 +2,10 @@ use super::explains_exit;
 
 #[test]
 fn a_wrapper_exit_line_does_not_hide_the_real_error() {
-    let tail = ["No conversation found with session ID: e140627e", "subrouter: exit status 1"];
+    let tail = [
+        "No conversation found with session ID: e140627e",
+        concat!(cmux_gateway_wire::wire!(ERROR_PREFIX), " exit status 1"),
+    ];
     let last = tail.iter().rev().map(|l| l.trim()).find(|l| explains_exit(l));
     assert_eq!(last, Some("No conversation found with session ID: e140627e"));
 }
@@ -35,7 +38,7 @@ fn an_exit_after_a_429_is_classed_rate_limit_with_its_line() {
     use super::{ExitLine, exit_cause, exited_data};
     let tail = [
         "API Error: Request rejected (429) · This request would exceed your account's rate limit",
-        "subrouter: exit status 1",
+        concat!(cmux_gateway_wire::wire!(ERROR_PREFIX), " exit status 1"),
     ];
     let mut heard = ExitLine::default();
     tail.iter().for_each(|l| heard.heard(l));
@@ -61,7 +64,7 @@ fn an_earlier_turns_429_does_not_class_a_clean_idle_exit_rate_limit() {
         "API Error: Request rejected (429) · This request would exceed your account's rate limit";
     let mut last = ExitLine::default();
     last.heard(line);
-    last.heard("subrouter: exit status 1");
+    last.heard(concat!(cmux_gateway_wire::wire!(ERROR_PREFIX), " exit status 1"));
     last.turn_ended_well();
     let data = exited_data(Some(0), last.take().as_deref());
     assert_eq!(data, serde_json::json!({"code": 0, "reason": "agent_exited"}));

@@ -96,7 +96,7 @@ pub(super) fn made_for_a_person(
 pub(super) const MOVE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Hub {
-    /// The subrouter priority `session`'s agent starts with (`gateway_priority.rs`
+    /// The account gateway priority `session`'s agent starts with (`gateway_priority.rs`
     /// [`crate::gateway_priority::classify_role`]): its tag `priority`, else its role, from
     /// how many live chats on this machine report to it (`lane.reportsTo`), else its name.
     pub(super) fn gateway_priority(

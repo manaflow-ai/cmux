@@ -12,7 +12,7 @@
 //! the session env. A sub-session, a lane an agent started or a script's chat
 //! is no person's. The command builder (`agent/command.rs`) takes the mark
 //! off the env, as it does acpmux's other markers, so the agent never sees it
-//! and a daemon's own env can never pass one on. The launch then sends `X-Subrouter-Priority: person` in
+//! and a daemon's own env can never pass one on. The launch then sends `the priority header: person` in
 //! `ANTHROPIC_CUSTOM_HEADERS` ([`custom_headers`]) when the request goes to
 //! the sr2 gateway: its base URL names the gateway
 //! (`sr2_cost_labels::is_sr2_gateway`), or the harness is the sr2 launcher
@@ -25,7 +25,7 @@
 //! lane's `background`): until 2026-11-24 this pass dropped that one too, so
 //! on sr2 every coordinator ran as a lane and its `/compact` got the pool's
 //! 503 (Leo, 2026-11-24: "fix 529s properly with better designs"). The
-//! gateway reads the header as an admission class (subrouter
+//! gateway reads the header as an admission class (account gateway
 //! `internal/proxy/admission_class.go`).
 
 use crate::gateway_session::HEADERS_ENV;

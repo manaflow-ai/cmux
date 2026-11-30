@@ -1,7 +1,7 @@
 use super::super::NewRequest;
 use super::*;
-use crate::store::{CreatedBy, CreatorKind};
 use crate::gateway_priority::{BACKGROUND, INTERACTIVE, TAG};
+use crate::store::{CreatedBy, CreatorKind};
 
 fn test_hub() -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");

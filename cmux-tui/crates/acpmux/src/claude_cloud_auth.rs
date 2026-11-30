@@ -585,7 +585,9 @@ pub(crate) fn cmux_headers(value: &str) -> String {
         .filter(|l| {
             let l = l.trim_start().to_ascii_lowercase();
             // fleet-only-ok: the gateway priority line every user's gateway call already sends.
-            l.starts_with("x-cmux-") || l.strip_prefix(cmux_gateway_wire::PRIORITY_HEADER_LOWER).is_some_and(|r| r.starts_with(':'))
+            l.starts_with("x-cmux-")
+                || l.strip_prefix(cmux_gateway_wire::PRIORITY_HEADER_LOWER)
+                    .is_some_and(|r| r.starts_with(':'))
         })
         .collect::<Vec<_>>()
         .join("\n")

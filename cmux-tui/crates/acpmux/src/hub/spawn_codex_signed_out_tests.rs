@@ -78,8 +78,8 @@ async fn a_codex_with_no_login_on_a_lane_vm_is_refused_with_the_host_and_fix() {
     let keyed = profile(&[("CODEX_API_KEY", "sk-own")]);
     assert!(hub.spawn_profile_for(&meta, &keyed, &none).await.is_ok());
 
-    // A provider of its own (a lane VM's subrouter), though `codex login status` says signed out.
-    std::fs::write(home.join(".codex/config.toml"), "model_provider = \"subrouter\"\n").unwrap();
+    // A provider of its own (a lane VM's account gateway), though `codex login status` says signed out.
+    std::fs::write(home.join(".codex/config.toml"), "model_provider = \"team-gateway\"\n").unwrap();
     assert!(hub.spawn_profile_for(&meta, &profile(&[]), &none).await.is_ok());
     std::fs::remove_file(home.join(".codex/config.toml")).unwrap();
 

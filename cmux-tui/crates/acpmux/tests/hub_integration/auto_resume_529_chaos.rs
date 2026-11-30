@@ -4,9 +4,9 @@
 //!
 //! A fake Anthropic upstream (a local HTTP server, [`Upstream`]) answers `/v1/messages`. For
 //! [`STORM_MS`] it answers a share of the calls to the big model `529 overloaded_error`, with
-//! `Retry-After` and `X-Subrouter-Alternate` (`account` when the gateway's reserved interactive
+//! `Retry-After` and `the alternate header` (`account` when the gateway's reserved interactive
 //! share could take the call elsewhere, `none` when nothing could), then recovers. The share
-//! follows the call's `X-Subrouter-Priority`, as the SR2 gateway's reserve does: [`PCT_BACKGROUND`]
+//! follows the call's `the priority header`, as the SR2 gateway's reserve does: [`PCT_BACKGROUND`]
 //! of the background calls, [`PCT_INTERACTIVE`] of the interactive ones. A call to the fallback
 //! model (Sonnet) is not refused: the provider's overload is per model.
 //!
@@ -151,7 +151,7 @@ async fn serve(
     }
     let body: Value = serde_json::from_slice(&buf[head_end..]).unwrap_or(Value::Null);
     let model = body["model"].as_str().unwrap_or_default().to_owned();
-    let priority = header("x-subrouter-priority").unwrap_or_default();
+    let priority = header(cmux_gateway_wire::PRIORITY_HEADER_LOWER).unwrap_or_default();
     let interactive = priority == gateway_priority_interactive();
     let big = !model.contains("sonnet") && !model.contains("haiku");
     let storming = storm.lock().unwrap().is_some_and(|end| tokio::time::Instant::now() < end);
@@ -169,11 +169,12 @@ async fn serve(
         let alternate = if interactive { "account" } else { "none" };
         let body = r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#;
         let retry_after = RETRY_AFTER_MS as f64 / 1000.0;
+        let alt_header = cmux_gateway_wire::ALTERNATE_HEADER_LOWER;
         (
             529,
             format!(
                 "HTTP/1.1 529 Overloaded\r\ncontent-type: application/json\r\nretry-after: {retry_after}\r\n\
-                 x-subrouter-alternate: {alternate}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                 {alt_header}: {alternate}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             ),
         )

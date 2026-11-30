@@ -1,14 +1,14 @@
 //! The sr2 launcher for a remote chain: Claude Code itself on the sr2 gateway.
 //!
-//! `sr2 claude2` (subrouter2) cannot run inside `remote-chain.sb`. Before its
+//! `sr2 claude2` (the SR2 gateway) cannot run inside `remote-chain.sb`. Before its
 //! `main`, CoreFoundation's initializer asks notifyd for the user's encoding
 //! (`getpwuid_r` -> `notify_register_check` -> `bootstrap_look_up3`), a Mach
 //! lookup the profile denies, and the reply never comes: the launch sleeps
 //! forever with no child (a Mac, 2026-11-28: sr2 16861 and 18931, 80743 and
 //! 81030 for 88 minutes). When it gets past that, it writes its account store
-//! (`~/.subrouter/codex/claude.json.lock`), which the profile also denies:
+//! (the gateway's Claude config lock), which the profile also denies:
 //! "operation not permitted". So a remote chain never runs the launcher: it
-//! runs what the launcher would, Claude Code on `SUBROUTER2_BASE_URL`, whose
+//! runs what the launcher would, Claude Code on SR2 base URL env var, whose
 //! gateway picks the pooled account (tailnet identity) and ignores the client
 //! token, as `gateway_plan` does for `sr claude proxy`.
 
@@ -24,7 +24,7 @@ const TOKEN: &str = cmux_gateway_wire::V2_AUTH_TOKEN;
 /// profile is such a wrapper: `claude-coord-cap COORD DENY ~/bin/sr2 claude2
 /// --autocompact N` (leo-workspace machines/harnesses/claude.toml), which a
 /// first-word test missed, so sr2 ran in the sandbox and every remote Claude
-/// turn on a Mac died on "subrouter: mkdir /tmp/sr2-claude2-N: operation
+/// turn on a Mac died on "(gateway) mkdir /tmp/sr2-claude2-N: operation
 /// not permitted" (2026-11-28 23:32Z on). A flag's value (`--settings x/sr2`) is
 /// not a launcher.
 pub(super) fn launcher_at(argv: &[String]) -> Option<usize> {
@@ -41,7 +41,7 @@ pub(super) fn is_sr2(argv: &[String]) -> bool {
     launcher_at(argv).is_some()
 }
 
-/// The gateway route for `profile`: its own `SUBROUTER2_BASE_URL`, else the
+/// The gateway route for `profile`: its own SR2 base URL env var, else the
 /// daemon's, else the login environment's.
 pub(super) fn route(profile: &HarnessProfile) -> Option<String> {
     profile

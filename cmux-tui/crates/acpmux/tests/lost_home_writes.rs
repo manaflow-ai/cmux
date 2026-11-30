@@ -221,7 +221,7 @@ fn a_route_backup_is_not_written_into_a_replaced_home() {
     isolated("a_route_backup_is_not_written_into_a_replaced_home", |home| {
         let routes = home.parent().unwrap().join("routes");
         let file = acpmux::routes::file_from_json(&serde_json::json!({
-            "kind": "subrouter", "anthropicBaseUrl": "http://127.0.0.1:9/a"
+            "kind": "gateway", "anthropicBaseUrl": "http://127.0.0.1:9/a"
         }))
         .unwrap();
         acpmux::routes::add(Some(&routes), "proxy-a", &file, false).unwrap();

@@ -347,7 +347,7 @@ pub fn claude_retry_env(env: &[(String, String)]) -> &'static [(&'static str, &'
 /// `model`) goes first too, as `-m <model>`, when `args` name none (cmux#48354).
 /// A chat's app-server is told its model over the protocol (`thread/start`),
 /// after it started, so a launcher that routes by the model on its command
-/// line (a subrouter wrapper installed as `codex`) saw none and sent the
+/// line (an account gateway wrapper installed as `codex`) saw none and sent the
 /// configured model to the plain provider, which refused it (400
 /// `model_not_found`), while `codex` in a terminal, whose wrapper puts the
 /// configured model on the command line, worked. Codex itself takes `-m` before
@@ -384,7 +384,7 @@ pub fn codex_args(args: Vec<String>, configs: &[toml::Table]) -> Vec<String> {
 /// subcommand once the subcommand has one of its own, so cmux's `app-server -c
 /// developer_instructions=…` (`context_inventory::launch_args`) and credentials' provider
 /// (`agent_credentials::codex_config_index`) dropped acpmux's lifted limits and the root-level
-/// overrides a launcher wrapper adds (a subrouter `codex` wrapper's `-c model_provider=…`): the
+/// overrides a launcher wrapper adds (an account gateway `codex` wrapper's `-c model_provider=…`): the
 /// chat went to the plain provider and was refused (400 `model_not_found`) while `codex` in a
 /// terminal worked. Every codex reads a root override, and the subcommand's come after the
 /// root's in its merge, so the order kept here keeps which one wins.

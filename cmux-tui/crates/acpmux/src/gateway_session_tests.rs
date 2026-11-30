@@ -12,11 +12,24 @@ fn opt_in_adds_one_line_and_replaces_an_older_one() {
     let got = run(&[
         (HEADER_ENV, "1"),
         (KEY_ENV, "optchat-a-turn"),
-        (HEADERS_ENV, "X-Subrouter-Agent: claude\nx-subrouter-session: old"),
+        (
+            HEADERS_ENV,
+            concat!(
+                cmux_gateway_wire::wire!(AGENT_HEADER_LINE),
+                "\n",
+                cmux_gateway_wire::wire!(SESSION_HEADER_LOWER),
+                ": old"
+            ),
+        ),
     ]);
     assert_eq!(
         got.as_deref(),
-        Some("X-Subrouter-Agent: claude\nX-Subrouter-Session: optchat-a-turn")
+        Some(concat!(
+            cmux_gateway_wire::wire!(AGENT_HEADER_LINE),
+            "\n",
+            cmux_gateway_wire::wire!(SESSION_HEADER),
+            ": optchat-a-turn"
+        ))
     );
 }
 
