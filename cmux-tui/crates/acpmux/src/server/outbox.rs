@@ -1982,6 +1982,10 @@ mod no_session_next_tests;
 mod retry_delay_tests;
 
 #[cfg(test)]
+#[path = "outbox_unreachable_tests.rs"]
+mod unreachable_tests;
+
+#[cfg(test)]
 #[path = "outbox_redeliver_tests.rs"]
 mod redeliver_tests;
 
