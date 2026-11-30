@@ -2763,7 +2763,9 @@ fn a_restored_machine_whose_updater_stopped_does_not_flip() {
     assert!(load_pending(&paths).is_none());
     assert_eq!(io.disarmed, 1, "the guard it armed is disarmed");
     assert!(io.restarted.is_empty());
-    assert_eq!(load_state(&paths).first_ready.unwrap().outcome, "on_image");
+    let first_ready = load_state(&paths).first_ready.unwrap();
+    assert_eq!(first_ready.outcome, "on_image");
+    assert_eq!(first_ready.reason.as_deref(), Some("stopped"), "the step it stopped at");
 }
 
 /// The restore's step holds the gate's flock, which a bind waits on, no longer
@@ -2802,6 +2804,7 @@ fn a_restored_machine_does_not_flip_past_the_bound() {
 /// Every systemctl and systemd-run in the restore's step ends by its deadline
 /// (`role::commands_within`): each gets what is left, at most 60 s, never `0`
 /// (no timeout at all), and none runs past it.
+#[cfg(target_os = "linux")]
 #[test]
 fn commands_in_the_restore_step_end_by_its_deadline() {
     use std::time::{Duration, Instant};
@@ -2901,6 +2904,7 @@ fn first_ready_failed_channel_is_unknown_not_current() {
     assert_eq!(timing["update_ms"], serde_json::Value::Null);
     assert_eq!(timing["to_version"], serde_json::Value::Null);
     assert_eq!(timing["outcome"], "on_image");
+    assert_eq!(timing["reason"], "channel-read");
 }
 
 /// Once the step flipped, nothing flips after the ready on this path: the exec'd

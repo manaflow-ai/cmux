@@ -51,6 +51,7 @@ import { focusRingShown } from "../../ui/focusModality";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";
 import { statusDotMounts, type StatusSnapshot } from "./composerStatusDotModel";
+import "../../ui/srOnly.css";
 import "./composerStatusDot.css";
 
 /// A focus move inside the footer never scrolls the pane.
