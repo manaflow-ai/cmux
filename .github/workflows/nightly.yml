@@ -164,8 +164,8 @@ concurrency:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Main's promote guard reads this exact line (promote-nightly-next.mjs G5); see resolve-tree-pending.sh.
   NIGHTLY_NEXT_TREE_AT_INSTALL: v1
   CREATE_DMG_VERSION: 8.0.0
@@ -362,15 +362,29 @@ jobs:
           echo "node_version_22=$(tr -d '[:space:]' < .node-version-22)" >> "$GITHUB_OUTPUT"
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-1.md
+      - &ats
+        name: Check out the App token spread action
+        # Why: .github/actions/app-token-spread (#64871); no if: the step is continue-on-error and only the mint is gated.
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
+          persist-credentials: false
       - name: Mint a spare read token for decide
         id: decide-spare-token
         if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-contents: read
           permission-actions: read
 
@@ -1351,7 +1365,7 @@ jobs:
           name: cmux-nightly-ghostty-cli-helper
           path: nightly-helper/ghostty
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   build-nightly-ghostty-cli-helper:
     permissions:
@@ -1458,7 +1472,7 @@ jobs:
           name: cmux-nightly-ghostty-cli-helper
           path: nightly-helper/ghostty
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - name: Upload Ghostty CLI helper (retry)
@@ -1468,7 +1482,7 @@ jobs:
           name: cmux-nightly-ghostty-cli-helper
           path: nightly-helper/ghostty
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - &x4
@@ -1495,7 +1509,9 @@ jobs:
           name: cmux-next-source-archive
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
+          # A re-run of pick-nightly-build-runner re-runs this job after a success
+          # (owned_pool_rescue.repick_job()); its second upload replaces the first.
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-upload-ghostty-cli-helper-r.md
           overwrite: true
 
@@ -1507,7 +1523,7 @@ jobs:
           name: cmux-next-source-archive
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-upload-cmux-next-license-tr.md
@@ -1520,7 +1536,9 @@ jobs:
           name: cmux-next-license-trees
           path: ${{ runner.temp }}/source-archive/*-licenses
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
+          # A re-run of pick-nightly-build-runner re-runs this job after a success
+          # (owned_pool_rescue.repick_job()); its second upload replaces the first.
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-upload-cmux-next-license-tr-2.md
           overwrite: true
 
@@ -1531,7 +1549,7 @@ jobs:
           name: cmux-next-license-trees
           path: ${{ runner.temp }}/source-archive/*-licenses
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: docs/ci/nightly-workflow-notes.md#note-9
@@ -1634,7 +1652,7 @@ jobs:
           name: cmux-nightly-web-bundles
           path: ${{ runner.temp }}/nightly-inputs/web
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Upload the web bundles (retry)
         if: "!cancelled() && steps.upload-the-web-bundles.outcome == 'failure'"
@@ -1643,7 +1661,7 @@ jobs:
           name: cmux-nightly-web-bundles
           path: ${{ runner.temp }}/nightly-inputs/web
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - name: Set up Rust for the third-party notices
@@ -1665,7 +1683,7 @@ jobs:
           name: cmux-nightly-notices
           path: ${{ runner.temp }}/nightly-inputs/notices
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Upload the third-party notices (retry)
         if: "!cancelled() && steps.upload-the-third-party-notices.outcome == 'failure'"
@@ -1674,7 +1692,7 @@ jobs:
           name: cmux-nightly-notices
           path: ${{ runner.temp }}/nightly-inputs/notices
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
   # Why: docs/ci/nightly-workflow-notes.md#note-37
@@ -1711,15 +1729,19 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -1735,15 +1757,19 @@ jobs:
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
+      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
 
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
@@ -1784,7 +1810,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
   build-nightly-app:
@@ -1830,15 +1856,19 @@ jobs:
           submodules: false
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
+      - *ats
       - name: Mint the glaeda read token for the unsigned restore
         id: resume-read-token
         if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
           permission-contents: read
 
@@ -1862,7 +1892,7 @@ jobs:
           name: cmux-nightly-unsigned-app
           path: unsigned-resume/app/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       - name: Retain resumed cmux-nightly-unsigned-app (retry)
@@ -1872,7 +1902,7 @@ jobs:
           name: cmux-nightly-unsigned-app
           path: unsigned-resume/app/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
 
@@ -1885,7 +1915,7 @@ jobs:
           name: cmux-nightly-remote-daemon
           path: unsigned-resume/daemon/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       - name: Retain resumed cmux-nightly-remote-daemon (retry)
@@ -1895,7 +1925,7 @@ jobs:
           name: cmux-nightly-remote-daemon
           path: unsigned-resume/daemon/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
 
@@ -1908,7 +1938,7 @@ jobs:
           name: cmux-nightly-ghostty-cli-helper
           path: unsigned-resume/ghostty/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       - name: Retain resumed cmux-nightly-ghostty-cli-helper (retry)
@@ -1918,7 +1948,7 @@ jobs:
           name: cmux-nightly-ghostty-cli-helper
           path: unsigned-resume/ghostty/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
 
@@ -1931,7 +1961,7 @@ jobs:
           name: cmux-next-license-trees
           path: unsigned-resume/licenses/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       - name: Retain resumed cmux-next-license-trees (retry)
@@ -1941,7 +1971,7 @@ jobs:
           name: cmux-next-license-trees
           path: unsigned-resume/licenses/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
 
@@ -1954,7 +1984,7 @@ jobs:
           name: cmux-next-source-archive
           path: unsigned-resume/source/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       - name: Retain resumed cmux-next-source-archive (retry)
@@ -1964,7 +1994,7 @@ jobs:
           name: cmux-next-source-archive
           path: unsigned-resume/source/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
           overwrite: true
 
@@ -1977,7 +2007,7 @@ jobs:
           name: cmux-nightly-unsigned-resume-receipt
           path: unsigned-resume/receipt.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Retain unsigned resume provenance (retry)
         if: "!cancelled() && steps.upload-retain-unsigned-resume-provenance.outcome == 'failure' && (inputs.nightly_next_unsigned_run != '')"
@@ -1986,7 +2016,7 @@ jobs:
           name: cmux-nightly-unsigned-resume-receipt
           path: unsigned-resume/receipt.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       - *clear-stale-git-locks-self-hos-2
@@ -2716,7 +2746,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-nightly-unsigned.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Upload unsigned nightly app (retry)
         if: "!cancelled() && steps.upload-unsigned.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true'))"
@@ -2728,7 +2758,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-nightly-unsigned.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-9.md
@@ -2742,7 +2772,7 @@ jobs:
           name: nightly-next-dsyms-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           path: build-universal/Build/Products/Release/**/*.dSYM
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 6
           overwrite: true
 
@@ -2759,7 +2789,7 @@ jobs:
             cmux-tui/target/aarch64-apple-darwin/release/cmux-tui-host.dSYM
             cmux-tui/target/aarch64-apple-darwin/release/cmux-holder.dSYM
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - name: Finish the dSYM upload to Sentry
@@ -2794,7 +2824,7 @@ jobs:
           name: cmux-nightly-next-release-archive-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           path: ${{ steps.nightly-product-pack.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
       - name: Upload the nightly app record
@@ -2805,7 +2835,7 @@ jobs:
           name: cmux-nightly-next-release-product-${{ steps.nightly-product.outputs.key }}
           path: ${{ steps.nightly-product-pack.outputs.manifest }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
 
       - &x50
@@ -2866,7 +2896,7 @@ jobs:
           name: cmux-nightly-remote-daemon
           path: remote-daemon-assets/cmuxd-remote-*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       - &x54
@@ -2877,7 +2907,7 @@ jobs:
           name: cmux-nightly-remote-daemon
           path: remote-daemon-assets/cmuxd-remote-*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   attest-nightly-remote-daemon:
@@ -2927,7 +2957,7 @@ jobs:
           name: cmux-nightly-remote-daemon-provenance
           path: ${{ runner.temp }}/cmuxd-remote.sigstore.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Store the daemon attestation (one try, no budget wait)
@@ -3103,7 +3133,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-source
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
       - name: Pack this workflow commit's scripts
         id: scripts-pack
@@ -3120,7 +3150,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
           if-no-files-found: error
           overwrite: true
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Record pending tree dependency
         id: tree-source
         continue-on-error: true
@@ -3139,7 +3169,7 @@ jobs:
           path: ${{ steps.tree-source.outputs.path }}
           if-no-files-found: error
           overwrite: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Compute portable OptChat Chief input key
         id: chief-key
         if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == ''
@@ -3560,7 +3590,7 @@ jobs:
           path: prepared-app-handoff/cmux-prepared-app.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - &upload-prepared-app-for-signin-retry
         if: "!cancelled() && steps.upload-prepared-app-for-signing.outcome == 'failure' && (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true')"
@@ -3572,7 +3602,7 @@ jobs:
           path: prepared-app-handoff/cmux-prepared-app.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
 
@@ -3986,7 +4016,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/cef-runtime
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload the Chromium runtime pack (retry)
         if: "!cancelled() && steps.upload-the-chromium-runtime-pack.outcome == 'failure' && (needs.decide.outputs.track == 'nightly-next' && vars.CMUX_NEXT_CEF_ON_DEMAND == '1')"
@@ -3995,7 +4025,7 @@ jobs:
           name: cef-runtime-pack
           path: ${{ runner.temp }}/cef-runtime
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-upload-the-language-packs.md
@@ -4011,7 +4041,7 @@ jobs:
             ${{ runner.temp }}/language-packs/
             !${{ runner.temp }}/language-packs/stage
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload the language packs (retry)
         if: "!cancelled() && steps.upload-the-language-packs.outcome == 'failure' && (needs.decide.outputs.track == 'nightly-next' && (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' && !env.LEFT_SLOT)"
@@ -4022,7 +4052,7 @@ jobs:
             ${{ runner.temp }}/language-packs/
             !${{ runner.temp }}/language-packs/stage
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       - &x66
@@ -4101,7 +4131,7 @@ jobs:
           path: signed-app-handoff/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Upload signed app for the verify job (retry)
@@ -4112,7 +4142,7 @@ jobs:
           path: signed-app-handoff/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
 
@@ -4125,7 +4155,7 @@ jobs:
           overwrite: true
           path: ${{ runner.temp }}/signed-unnotarized/*.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
 
       - name: Package signed fast dogfood DMG
@@ -4190,7 +4220,7 @@ jobs:
             remote-daemon-assets/cmuxd-remote-*
             recovery-source-archive/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload pending notarization recovery artifact (retry)
         if: "!cancelled() && steps.upload-pending-notarization-recovery-artifact.outcome == 'failure' && (always() && steps.prepare-notarization-recovery.outcome == 'success')"
@@ -4207,7 +4237,7 @@ jobs:
             remote-daemon-assets/cmuxd-remote-*
             recovery-source-archive/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
 
@@ -4265,7 +4295,7 @@ jobs:
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
             appcast*.xml
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Upload nightly variant artifacts (retry)
@@ -4278,7 +4308,7 @@ jobs:
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
             appcast*.xml
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
 
@@ -4295,7 +4325,7 @@ jobs:
             ${{ needs.decide.outputs.dmg_prefix }}-arm64-*.dmg
             remote-daemon-assets/cmuxd-remote-*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload fast arm64 dogfood artifact (retry)
         if: "!cancelled() && steps.upload-fast-arm64-dogfood-artifact.outcome == 'failure' && (needs.decide.outputs.fast_build == 'true')"
@@ -4307,7 +4337,7 @@ jobs:
             ${{ needs.decide.outputs.dmg_prefix }}-arm64-*.dmg
             remote-daemon-assets/cmuxd-remote-*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
 
@@ -4334,7 +4364,7 @@ jobs:
           overwrite: true
           path: notary-receipt/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload notary test receipt (retry)
         if: "!cancelled() && steps.upload-notary-test-receipt.outcome == 'failure' && (always() && steps.notary-receipt.outcome == 'success')"
@@ -4343,7 +4373,7 @@ jobs:
           name: cmux-notary-test-receipt-${{ needs.decide.outputs.import_variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: notary-receipt/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
 
@@ -4556,7 +4586,7 @@ jobs:
           overwrite: true
           path: tested/tested-${{ matrix.variant }}.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload tested DMG digests (retry)
         if: "!cancelled() && steps.upload-tested-dmg-digests.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true')"
@@ -4565,7 +4595,7 @@ jobs:
           name: cmux-nightly-tested-${{ matrix.variant }}
           path: tested/tested-${{ matrix.variant }}.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   find-nightly-next-recovery:
@@ -4600,15 +4630,19 @@ jobs:
 
       - *wait-through-github-api-rate-l
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == 'nightly-next'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -4745,7 +4779,7 @@ jobs:
           name: cmux-nightly-recovered-variant-arm64
           path: recovered/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the recovered variant (retry)
         if: "!cancelled() && steps.upload-the-recovered-variant.outcome == 'failure' && (steps.continue.outputs.accepted == 'true')"
@@ -4754,7 +4788,7 @@ jobs:
           name: cmux-nightly-recovered-variant-arm64
           path: recovered/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: docs/ci/nightly-workflow-notes.md#note-43
@@ -4802,7 +4836,7 @@ jobs:
           name: cmux-nightly-recovered-tested-arm64
           path: tested/tested-recovered-arm64.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload tested DMG digests (retry)
         if: "!cancelled() && steps.upload-tested-dmg-digests.outcome == 'failure'"
@@ -4811,7 +4845,7 @@ jobs:
           name: cmux-nightly-recovered-tested-arm64
           path: tested/tested-recovered-arm64.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: docs/ci/nightly-workflow-notes.md#note-44
@@ -4854,7 +4888,7 @@ jobs:
           name: cmux-nightly-republished-variant-arm64
           path: ${{ runner.temp }}/republished/variant/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the republished variant (retry)
         if: "!cancelled() && steps.upload-the-republished-variant.outcome == 'failure'"
@@ -4863,7 +4897,7 @@ jobs:
           name: cmux-nightly-republished-variant-arm64
           path: ${{ runner.temp }}/republished/variant/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Upload the republished build's tested DMG digests
@@ -4874,7 +4908,7 @@ jobs:
           name: cmux-nightly-republished-tested-arm64
           path: ${{ runner.temp }}/republished/tested/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the republished build's tested DMG digests (retry)
         if: "!cancelled() && steps.upload-the-republished-build-s-tested-dmg-digest.outcome == 'failure'"
@@ -4883,7 +4917,7 @@ jobs:
           name: cmux-nightly-republished-tested-arm64
           path: ${{ runner.temp }}/republished/tested/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-next-upload-the-republished-build-s-chromi.md
@@ -4896,7 +4930,7 @@ jobs:
           name: cef-runtime-pack
           path: ${{ runner.temp }}/republished/cef-runtime/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the republished build's Chromium runtime pack (retry)
         if: "!cancelled() && steps.upload-the-republished-build-s-chromium-runtime.outcome == 'failure' && (steps.fetch.outputs.cef == 'true')"
@@ -4905,7 +4939,7 @@ jobs:
           name: cef-runtime-pack
           path: ${{ runner.temp }}/republished/cef-runtime/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-next-upload-the-republished-build-s-langua.md
@@ -4918,7 +4952,7 @@ jobs:
           name: language-packs
           path: ${{ runner.temp }}/republished/language-packs/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the republished build's language packs (retry)
         if: "!cancelled() && steps.upload-the-republished-build-s-language-packs.outcome == 'failure' && (steps.fetch.outputs.language_packs == 'true')"
@@ -4927,7 +4961,7 @@ jobs:
           name: language-packs
           path: ${{ runner.temp }}/republished/language-packs/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-next-1.md
@@ -4976,15 +5010,19 @@ jobs:
         run: bash scripts/ci/nightly-steps/visual-gate-resolve-mode.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-route-visual-gate-nightly-mint-the-owned-pool-routing-token.md
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: steps.mode.outputs.mode != 'off' && steps.mode.outputs.mode != 'invalid' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -5119,7 +5157,7 @@ jobs:
           name: nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: ${{ runner.temp }}/visual-gate
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Keep the stills and the report (retry)
         if: "!cancelled() && steps.upload-keep-the-stills-and-the-report.outcome == 'failure' && (always())"
@@ -5128,7 +5166,7 @@ jobs:
           name: nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: ${{ runner.temp }}/visual-gate
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Hold publication
@@ -5498,7 +5536,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-nightly-${{ steps.source.outputs.build_short_sha }}
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
           path: |
             nightly-out/${{ needs.decide.outputs.dmg_prefix }}*.dmg
@@ -5512,7 +5550,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-nightly-${{ steps.source.outputs.build_short_sha }}
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           path: |
             nightly-out/${{ needs.decide.outputs.dmg_prefix }}*.dmg
             nightly-out/${{ needs.decide.outputs.dmg_prefix }}*.delta
@@ -5742,7 +5780,7 @@ jobs:
           name: nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}
           path: next-github/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - &x97
         name: Upload the published feed for the GitHub release job (retry)
@@ -5752,7 +5790,7 @@ jobs:
           name: nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}
           path: next-github/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - name: Record verified nightly publication
@@ -6173,7 +6211,43 @@ jobs:
       BUILD_SHA: ${{ needs.published-build.outputs.publish_build_sha }}
     steps:
       - *github-token-for-git
-      - *checkout-publication-tooling-a
+      - &bring-mirror-checkout-action
+        name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout publication tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
 
       - *wait-through-github-api-rate-l-2
 
@@ -6305,7 +6379,7 @@ jobs:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt/*.delta
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Upload the prebuilt deltas (retry)
         if: "!cancelled() && steps.upload-the-prebuilt-deltas.outcome == 'failure'"
@@ -6314,7 +6388,7 @@ jobs:
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
           path: nightly-delta/prebuilt/*.delta
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-yield-the-signer-mac-to-the-nightly-nex.md
       - name: Yield the signer Mac to the nightly-next build loop
@@ -6468,7 +6542,7 @@ jobs:
           name: cmux-nightly-deltas-${{ matrix.variant }}
           path: nightly-delta/output/*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload delta result (retry)
         if: "!cancelled() && steps.upload-delta-result.outcome == 'failure'"
@@ -6477,7 +6551,7 @@ jobs:
           name: cmux-nightly-deltas-${{ matrix.variant }}
           path: nightly-delta/output/*
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   republish-nightly-deltas:
@@ -6633,15 +6707,19 @@ jobs:
           sparse-checkout: scripts/ci
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-next-signer-1.md
+      - *ats
       - name: Mint a spare read token for the pick
         id: pick-spare-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-contents: read
           permission-actions: read
 
@@ -7021,7 +7099,7 @@ jobs:
           path: prepared-app-handoff/cmux-prepared-app.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Retry unsigned app upload for signer shadow
         if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !cancelled() && steps.signer-shadow-upload.outcome == 'failure' && !env.LEFT_SLOT
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -7030,7 +7108,7 @@ jobs:
           path: prepared-app-handoff/cmux-prepared-app.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
       - name: Finish the webview checks before any signing secret
         if: ${{ !env.LEFT_SLOT }}
@@ -7241,7 +7319,7 @@ jobs:
             !final-dmg/${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
             ${{ steps.upload_next_appcasts.outputs.feed_written == 'true' && '!final-dmg/*.dmg' || '' }}
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.one-up-variant.outcome == 'failure' && (!env.LEFT_SLOT)"
@@ -7256,12 +7334,12 @@ jobs:
           name: cmux-nightly-tested-arm64
           path: tested/tested-arm64.sha256
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
       - name: Upload tested DMG digests (retry)
         if: "!cancelled() && steps.one-up-tested.outcome == 'failure' && (!env.LEFT_SLOT)"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: {name: cmux-nightly-tested-arm64, path: "tested/tested-arm64.sha256", if-no-files-found: error, retention-days: 3, overwrite: true}
+        with: {name: cmux-nightly-tested-arm64, path: "tested/tested-arm64.sha256", if-no-files-found: error, retention-days: 3, overwrite: true}  # retention-class: report
       - *x53
       - *x54
       - *x6
@@ -7403,7 +7481,7 @@ jobs:
           path: prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   nightly-next-variant-from-r2:
     needs: [decide, nightly-next-one]
@@ -7438,11 +7516,11 @@ jobs:
         id: up-variant-from-r2
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}
+        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
       - name: Upload the variant artifact (retry)
         if: "!cancelled() && steps.up-variant-from-r2.outcome == 'failure'"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}
+        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
 
   # The hedge compile: the signer Mac the pick did not take builds the same tree, no signing, no publish.
   # Nothing needs it, so it never holds or reddens the nightly. Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md
@@ -7564,7 +7642,7 @@ jobs:
           name: nightly-next-hedge-rows
           path: ${{ runner.temp }}/nightly-next-hedge-rows.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   nightly-next-deltas:
     needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2]
@@ -7780,7 +7858,7 @@ jobs:
           name: live-code-${{ needs.nightly-next-one.outputs.build }}
           path: ${{ runner.temp }}/live-code/*.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
       - name: Upload the live code overlay (retry)
         if: "!cancelled() && steps.upload-live-code.outcome == 'failure'"
@@ -8002,7 +8080,18 @@ jobs:
       SHA: ${{ github.sha }}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *bring-mirror-checkout-action
+      - name: Checkout the CI scripts (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: scripts/ci
+      - name: Checkout the CI scripts
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8034,7 +8123,7 @@ jobs:
           name: nightly-published-build-${{ github.run_attempt }}
           path: ${{ runner.temp }}/published-build/published-build.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the record (retry)
         if: "!cancelled() && steps.readback.outputs.published == 'true' && steps.upload-record.outcome == 'failure'"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -8042,7 +8131,7 @@ jobs:
           name: nightly-published-build-${{ github.run_attempt }}
           path: ${{ runner.temp }}/published-build/published-build.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
       - name: Ask for this build's post-publication run
         if: steps.readback.outputs.published == 'true'
@@ -8147,7 +8236,7 @@ jobs:
         with:
           name: release-notes
           path: notes/
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload the signed release notes (retry)
         if: "!cancelled() && steps.upload-the-signed-release-notes.outcome == 'failure'"
@@ -8155,7 +8244,7 @@ jobs:
         with:
           name: release-notes
           path: notes/
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   restore-historical-notes:
