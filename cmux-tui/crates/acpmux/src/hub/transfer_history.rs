@@ -132,6 +132,74 @@ struct LoggedLine<'a> {
     host_seq: Option<u64>,
 }
 
+impl LoggedLine<'_> {
+    /// Whether `line`, which this was read from, is the bytes `serde_json` writes for it, as
+    /// `serde_json::to_writer(self) == line` asks, without writing the message again: only the
+    /// fields around it are written (into `scratch`, the message a one-byte stand-in) and
+    /// compared, and the message is the line's own bytes where they stand. Writing and
+    /// comparing every message was most of a whole pack's time (cosmic-gray, 2026-11-30: 3,036
+    /// samples in `LoggedLine::serialize`, 3,125 in `serde_json::ser::to_writer`).
+    fn writes_back(&self, line: &[u8], scratch: &mut Vec<u8>) -> bool {
+        static STAND_IN: std::sync::LazyLock<Box<serde_json::value::RawValue>> =
+            std::sync::LazyLock::new(|| {
+                serde_json::value::RawValue::from_string("0".to_owned()).expect("a JSON number")
+            });
+        let msg = self.msg.get().as_bytes();
+        let Some(at) = (msg.as_ptr() as usize).checked_sub(line.as_ptr() as usize) else {
+            return false;
+        };
+        let end = at.saturating_add(msg.len());
+        if end > line.len() {
+            return false;
+        }
+        let around = LoggedLine {
+            seq: self.seq,
+            at: self.at,
+            dir: std::borrow::Cow::Borrowed(&self.dir),
+            kind: std::borrow::Cow::Borrowed(&self.kind),
+            msg: &STAND_IN,
+            host_seq: self.host_seq,
+        };
+        scratch.clear();
+        if serde_json::to_writer(&mut *scratch, &around).is_err() {
+            return false;
+        }
+        // The stand-in follows the message's key: a `,"msg":` outside a string, as no string
+        // `serde_json` writes holds an unescaped quote.
+        const KEY: &[u8] = b",\"msg\":";
+        let Some(key) = scratch.windows(KEY.len()).position(|w| w == KEY) else { return false };
+        let stand_in = key + KEY.len();
+        stand_in == at
+            && scratch.get(stand_in) == Some(&b'0')
+            && line.get(..at) == scratch.get(..at)
+            && line.get(end..) == scratch.get(stand_in + 1..)
+    }
+}
+
+/// What a pack that found `manifest` already through its seq did: kept every segment,
+/// encoded nothing.
+fn unchanged_stats(manifest: &pack::Manifest) -> pack::PackStats {
+    pack::PackStats {
+        raw_bytes: manifest.raw_bytes,
+        stored_bytes: manifest.stored_bytes(),
+        manifest_bytes: manifest.to_json().map_or(0, |j| j.len() as u64),
+        kept_segments: manifest.segments.len() as u64,
+        ..pack::PackStats::default()
+    }
+}
+
+/// Whether a pack may reuse what an earlier one did (`ACPMUX_PACK_REUSE`, on unless `0`,
+/// `false` or `off`): a pack already through the asked seq is not made again, a kept trust
+/// holds across builds that write the same lines ([`pack_trust::PACK_LINE_RULES`]), and a whole
+/// pack keeps its trust piece by piece. Off, every pack does what it did before them (a bench's
+/// before, on the same build).
+pub(in crate::hub) fn pack_reuse() -> bool {
+    !matches!(
+        std::env::var("ACPMUX_PACK_REUSE").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "off")
+    )
+}
+
 /// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
 /// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
 /// test writes its lines in several passes and checks they are the bytes one pass wrote.
@@ -513,6 +581,7 @@ impl Hub {
         store: &pack::Store,
         work: &Path,
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
+        let _timer = crate::pack_counters::PackTimer::start();
         crate::home_fs::create_dirs(work)?;
         if let Some(kept) = self.pack_kept_through(session, through, store, work)? {
             return Ok(kept);
@@ -551,9 +620,24 @@ impl Hub {
             .collect();
         let Some(last) = candidates.last().and_then(|s| s.seq) else { return Ok(None) };
         let trusted = self.pack_trusted(&session.id, store, stamp);
+        // Already through `through`, and nothing changed since: nothing to write or encode (a
+        // compaction's outline or an export after a seal, an export asked twice).
+        if trusted && self.pack_current(&session.id, store, &manifest, through) {
+            let digest = self
+                .digest_at(&session.id, through)
+                .map_err(|e| anyhow::anyhow!("{}", e.message))?
+                .ok_or_else(|| anyhow::anyhow!("the log here holds no record at seq {through}"))?;
+            if self.store.log_stamp(&session.id)? == stamp {
+                crate::pack_counters::PACKS_UNCHANGED
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let stats = unchanged_stats(&manifest);
+                return Ok(Some((manifest, stats, digest)));
+            }
+        }
         let keep = if trusted {
             candidates.len()
         } else {
+            crate::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
@@ -648,6 +732,9 @@ impl Hub {
         use std::io::Write as _;
         let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
         let mut capped = false;
+        let (written_before, mut lines, mut rewritten) = (out.1, 0u64, 0u64);
+        let mut scratch = Vec::new();
+        let reuse = pack_reuse();
         // In passes of at most WRITE_LINES_PASS records, each a scan of its own: a scan holds the
         // store's fork-view lock (`store/fork_view.rs` `dropping`, one for every chat) shared for
         // its whole run, a cold archive commit waits for it exclusively, and every read of any
@@ -694,7 +781,9 @@ impl Hub {
                                     &head.kind,
                                     head.msg.get(),
                                 )
-                                && {
+                                && if reuse {
+                                    head.writes_back(line, &mut scratch)
+                                } else {
                                     again.clear();
                                     serde_json::to_writer(&mut again, head).is_ok() && again == line
                                 } =>
@@ -702,6 +791,7 @@ impl Hub {
                             out.write_all(line)?;
                         }
                         _ => {
+                            rewritten += 1;
                             let mut e = serde_json::from_slice::<EventRecord>(line)?;
                             if at_end {
                                 digest = crate::sha256::sha256_hex(&serde_json::to_vec(&e)?);
@@ -717,6 +807,7 @@ impl Hub {
                     failed = Some(e);
                 }
                 seen += 1;
+                lines += 1;
                 let more = failed.is_none() && !at_end;
                 if more && out.1 >= cap {
                     capped = true;
@@ -732,6 +823,13 @@ impl Hub {
             if failed.is_some() || capped || ended || last == from {
                 break;
             }
+        }
+        {
+            use crate::pack_counters as c;
+            use std::sync::atomic::Ordering::Relaxed;
+            c::RENDERED_BYTES.fetch_add(out.1.saturating_sub(written_before), Relaxed);
+            c::RENDERED_LINES.fetch_add(lines, Relaxed);
+            c::REWRITTEN_LINES.fetch_add(rewritten, Relaxed);
         }
         if let Some(e) = failed {
             return Err(e);
