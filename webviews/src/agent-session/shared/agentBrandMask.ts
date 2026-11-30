@@ -20,8 +20,8 @@ export function agentMaskUrl(agent: string | undefined): string | undefined {
         const opacity = path.monoOpacity === undefined ? "" : ` opacity="${path.monoOpacity}"`;
         const paint =
           path.strokeWidth === undefined
-            ? `fill="#000"${path.evenOdd ? ' fill-rule="evenodd"' : ""}`
-            : `fill="none" stroke="#000" stroke-width="${path.strokeWidth}"`;
+            ? `fill="#000"${path.evenOdd ? ' fill-rule="evenodd"' : ""}` // colour-allow: a CSS mask, alpha only, never painted
+            : `fill="none" stroke="#000" stroke-width="${path.strokeWidth}"`; // colour-allow: a CSS mask, alpha only, never painted
         return `<path d="${path.d}" ${paint}${opacity}/>`;
       })
       .join("");
