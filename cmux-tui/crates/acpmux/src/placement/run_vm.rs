@@ -241,6 +241,7 @@ const NOTE_ASKING: &str = ": asking for a ";
 pub fn is_note(line: &str) -> bool {
     line.starts_with(NOTE_RAN_THERE)
         || line.starts_with(NOTE_RAN_HERE)
+        || line.starts_with(super::run_vm_ci::NOTE)
         || (line.starts_with("[run-vm] ") && line.contains(NOTE_ASKING))
 }
 
@@ -517,6 +518,11 @@ pub async fn fork_or_here(
     command: &str,
     via: &'static str,
 ) -> anyhow::Result<Option<i32>> {
+    // RFD 0144 piece 4, default off (`CMUX_RUN_VM_VIA_CI`): the CI pool first; a 501, a start_by
+    // hand-back or any error falls through to the fork below, unchanged.
+    if let Some(exit) = super::run_vm_ci::first(class, command, via).await {
+        return Ok(Some(exit));
+    }
     let machines = match sub_fork::CloudMachines::from_env(|k| std::env::var(k).ok()) {
         Ok(m) => Arc::new(m),
         Err(e) => {

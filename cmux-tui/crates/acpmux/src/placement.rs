@@ -58,6 +58,7 @@ pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
 pub mod run_vm;
+pub mod run_vm_ci;
 pub mod run_vm_env;
 pub mod run_vm_rows;
 pub mod run_vm_shell;
