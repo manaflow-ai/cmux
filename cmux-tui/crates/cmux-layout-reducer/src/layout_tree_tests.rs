@@ -34,13 +34,26 @@ mod baseline {
                 split: split.clone(),
                 axis: *axis,
                 ratio: if split == id { value } else { *ratio },
-                a: Box::new(if split == id { (**a).clone() } else { setting_ratio(a, value, id, count) }),
-                b: Box::new(if split == id { (**b).clone() } else { setting_ratio(b, value, id, count) }),
+                a: Box::new(if split == id {
+                    (**a).clone()
+                } else {
+                    setting_ratio(a, value, id, count)
+                }),
+                b: Box::new(if split == id {
+                    (**b).clone()
+                } else {
+                    setting_ratio(b, value, id, count)
+                }),
             },
         }
     }
 
-    fn minimums(node: &TreeNode, style: &TreeStyle, out: &mut HashMap<usize, (Size, Size)>, count: &mut Count) -> Size {
+    fn minimums(
+        node: &TreeNode,
+        style: &TreeStyle,
+        out: &mut HashMap<usize, (Size, Size)>,
+        count: &mut Count,
+    ) -> Size {
         count.visits += 1;
         match node {
             TreeNode::Leaf { .. } => style.minimum_pane,
@@ -65,7 +78,14 @@ mod baseline {
         laid
     }
 
-    fn pass(node: &TreeNode, rect: Rect, style: &TreeStyle, mins: &HashMap<usize, (Size, Size)>, laid: &mut Laid, count: &mut Count) {
+    fn pass(
+        node: &TreeNode,
+        rect: Rect,
+        style: &TreeStyle,
+        mins: &HashMap<usize, (Size, Size)>,
+        laid: &mut Laid,
+        count: &mut Count,
+    ) {
         count.visits += 1;
         match node {
             TreeNode::Leaf { pane } => {
@@ -85,14 +105,24 @@ mod baseline {
                     (
                         Rect::new(rect.min_x(), rect.min_y(), ae, rect.height()),
                         line,
-                        Rect::new(line.max_x(), rect.min_y(), f64::max(0., rect.max_x() - line.max_x()), rect.height()),
+                        Rect::new(
+                            line.max_x(),
+                            rect.min_y(),
+                            f64::max(0., rect.max_x() - line.max_x()),
+                            rect.height(),
+                        ),
                     )
                 } else {
                     let line = Rect::new(rect.min_x(), rect.min_y() + ae, rect.width(), t);
                     (
                         Rect::new(rect.min_x(), rect.min_y(), rect.width(), ae),
                         line,
-                        Rect::new(rect.min_x(), line.max_y(), rect.width(), f64::max(0., rect.max_y() - line.max_y())),
+                        Rect::new(
+                            rect.min_x(),
+                            line.max_y(),
+                            rect.width(),
+                            f64::max(0., rect.max_y() - line.max_y()),
+                        ),
                     )
                 };
                 let hit = DividerBand::new(
@@ -121,7 +151,13 @@ mod baseline {
     }
 
     /// One drag tick today: `settingRatio`, then `ScreenGeometry.compute` over the screen.
-    pub fn drag_tick(tree: &TreeNode, split: &str, ratio: f64, viewport: Rect, style: &TreeStyle) -> (TreeNode, Count) {
+    pub fn drag_tick(
+        tree: &TreeNode,
+        split: &str,
+        ratio: f64,
+        viewport: Rect,
+        style: &TreeStyle,
+    ) -> (TreeNode, Count) {
         let mut count = Count::default();
         let next = setting_ratio(tree, ratio, split, &mut count);
         layout(&next, viewport, style, &mut count);
@@ -179,7 +215,8 @@ fn deepest_two_leaf_split(node: &TreeNode) -> Option<(String, usize)> {
                 .max_by_key(|(_, depth)| *depth)
                 .map(|(id, depth)| (id, depth + 1));
             below.or_else(|| {
-                matches!((&**a, &**b), (TreeNode::Leaf { .. }, TreeNode::Leaf { .. })).then(|| (split.clone(), 1))
+                matches!((&**a, &**b), (TreeNode::Leaf { .. }, TreeNode::Leaf { .. }))
+                    .then(|| (split.clone(), 1))
             })
         }
     }
@@ -248,7 +285,10 @@ fn drag_row(shape: &'static str, value: TreeNode) -> Row {
     assert!(ops.frame_applies <= k as u64, "{shape} {panes}: {ops:?} k {k}");
     assert!(!changes.panes.is_empty(), "{shape} {panes}: the drag moved nothing");
     // The bound has teeth: today's tick breaks it.
-    assert!(!within_bound(before.visits, depth, k), "{shape} {panes}: baseline {before:?} within bound");
+    assert!(
+        !within_bound(before.visits, depth, k),
+        "{shape} {panes}: baseline {before:?} within bound"
+    );
     assert!(before.frame_applies > k as u64);
     Row { shape, panes, before: before.visits, after: ops.visits, after_applies: ops.frame_applies }
 }
@@ -302,7 +342,10 @@ fn viewport_resize_skips_unchanged_subtrees_and_keeps_minimums() {
 
         let mut before = baseline::Count::default();
         baseline::layout(&value, t.viewport(), &style(), &mut before);
-        eprintln!("resize {n:>5} panes: before {:>6} visits, after {:>6} visits, 0 minimum updates", before.visits, ops.visits);
+        eprintln!(
+            "resize {n:>5} panes: before {:>6} visits, after {:>6} visits, 0 minimum updates",
+            before.visits, ops.visits
+        );
         assert!(ops.visits < before.visits);
     }
 }
@@ -342,9 +385,14 @@ fn split_and_close_update_minimums_on_the_path_only() {
         let target = "p7";
         let depth = t.depth_of_pane(target).expect("depth");
 
-        let changes = t.split_pane(target, "new-split", SplitAxis::Vertical, 0.5, "new-pane", false).expect("split");
+        let changes = t
+            .split_pane(target, "new-split", SplitAxis::Vertical, 0.5, "new-pane", false)
+            .expect("split");
         let split_ops = t.last_ops();
-        assert!(split_ops.minimum_updates <= (depth + 1) as u64, "{n}: {split_ops:?} depth {depth}");
+        assert!(
+            split_ops.minimum_updates <= (depth + 1) as u64,
+            "{n}: {split_ops:?} depth {depth}"
+        );
         assert!(within_bound(split_ops.visits, depth + 1, 2), "{n}: {split_ops:?}");
         assert!(changes.panes.len() <= 2, "{n}: {:?}", changes.panes);
         assert_same_frames(&t, &t.to_tree().expect("tree"), "split");
@@ -364,7 +412,11 @@ fn split_and_close_update_minimums_on_the_path_only() {
         baseline::layout(&value, VIEWPORT, &style(), &mut before);
         eprintln!(
             "split {n:>5} panes: before {:>6} visits, after {:>3} visits + {:>2} minimum updates; close after {:>3} + {:>2}",
-            before.visits, split_ops.visits, split_ops.minimum_updates, close_ops.visits, close_ops.minimum_updates
+            before.visits,
+            split_ops.visits,
+            split_ops.minimum_updates,
+            close_ops.visits,
+            close_ops.minimum_updates
         );
     }
 }
@@ -375,7 +427,8 @@ struct Lcg(u64);
 
 impl Lcg {
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.0 =
+            self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         self.0 >> 33
     }
     fn below(&mut self, n: usize) -> usize {
@@ -431,14 +484,23 @@ fn incremental_frames_equal_full_layout_on_random_trees() {
         let mut value = random_tree(&mut rng, &mut panes, &mut splits, budget);
         // Small viewports and large minimums too, so the proportional (does-not-fit) path runs.
         let style = if rng.below(3) == 0 { TreeStyle::default() } else { style() };
-        let viewport = Rect::new(rng.below(50) as f64, rng.below(50) as f64, 200. + rng.below(3_000) as f64, 150. + rng.below(2_000) as f64);
+        let viewport = Rect::new(
+            rng.below(50) as f64,
+            rng.below(50) as f64,
+            200. + rng.below(3_000) as f64,
+            150. + rng.below(2_000) as f64,
+        );
         let (mut t, initial) = LayoutTree::new(Some(&value), viewport, style).expect("tree");
         assert_eq!(initial.panes.len(), count_panes(&value));
         let check = |t: &LayoutTree, value: &TreeNode, step: &str| {
             let mut count = baseline::Count::default();
             let expected = baseline::layout(value, t.viewport(), &style, &mut count);
             for (pane, rect) in &expected.panes {
-                assert_eq!(t.pane_rect(pane).as_ref(), Some(rect), "case {case} {step}: pane {pane}");
+                assert_eq!(
+                    t.pane_rect(pane).as_ref(),
+                    Some(rect),
+                    "case {case} {step}: pane {pane}"
+                );
             }
             assert_eq!(t.to_tree().as_ref(), Some(value), "case {case} {step}: tree");
         };
@@ -456,18 +518,29 @@ fn incremental_frames_equal_full_layout_on_random_trees() {
                     let before: HashMap<String, Rect> = {
                         let mut ps = Vec::new();
                         all_panes(&value, &mut ps);
-                        ps.into_iter().map(|p| (p.clone(), t.pane_rect(&p).expect("rect"))).collect()
+                        ps.into_iter()
+                            .map(|p| (p.clone(), t.pane_rect(&p).expect("rect")))
+                            .collect()
                     };
                     let changes = t.set_ratio(&id, ratio).expect("set");
                     let mut c = baseline::Count::default();
                     value = baseline::setting_ratio(&value, ratio, &id, &mut c);
                     check(&t, &value, &format!("ratio {step}"));
                     // Exactly the panes that moved are handed back.
-                    let moved: Vec<&String> = before.iter().filter(|(p, r)| t.pane_rect(p).as_ref() != Some(r)).map(|(p, _)| p).collect();
+                    let moved: Vec<&String> = before
+                        .iter()
+                        .filter(|(p, r)| t.pane_rect(p).as_ref() != Some(r))
+                        .map(|(p, _)| p)
+                        .collect();
                     assert_eq!(changes.panes.len(), moved.len(), "case {case}: changed set");
                 }
                 2 => {
-                    let viewport = Rect::new(0., 0., 200. + rng.below(3_000) as f64, 150. + rng.below(2_000) as f64);
+                    let viewport = Rect::new(
+                        0.,
+                        0.,
+                        200. + rng.below(3_000) as f64,
+                        150. + rng.below(2_000) as f64,
+                    );
                     t.resize(viewport);
                     check(&t, &value, &format!("resize {step}"));
                 }
@@ -482,7 +555,11 @@ fn incremental_frames_equal_full_layout_on_random_trees() {
                         let pane = ps[rng.below(ps.len())].clone();
                         let new_pane = format!("n{case}-{step}");
                         let id = format!("ns{case}-{step}");
-                        let axis = if rng.below(2) == 0 { SplitAxis::Horizontal } else { SplitAxis::Vertical };
+                        let axis = if rng.below(2) == 0 {
+                            SplitAxis::Horizontal
+                        } else {
+                            SplitAxis::Vertical
+                        };
                         let ratio = rng.ratio();
                         let first = rng.below(2) == 0;
                         t.split_pane(&pane, &id, axis, ratio, &new_pane, first).expect("split");
@@ -502,13 +579,27 @@ fn remove(node: &TreeNode, pane: &str) -> Option<TreeNode> {
         TreeNode::Split { split, axis, ratio, a, b } => {
             let Some(first) = remove(a, pane) else { return Some((**b).clone()) };
             let Some(second) = remove(b, pane) else { return Some((**a).clone()) };
-            Some(TreeNode::Split { split: split.clone(), axis: *axis, ratio: *ratio, a: Box::new(first), b: Box::new(second) })
+            Some(TreeNode::Split {
+                split: split.clone(),
+                axis: *axis,
+                ratio: *ratio,
+                a: Box::new(first),
+                b: Box::new(second),
+            })
         }
     }
 }
 
 /// `SplitNode.replacingLeaf(_:with:)` with a new split.
-fn split(node: &TreeNode, pane: &str, id: &str, axis: SplitAxis, ratio: f64, new_pane: &str, first: bool) -> TreeNode {
+fn split(
+    node: &TreeNode,
+    pane: &str,
+    id: &str,
+    axis: SplitAxis,
+    ratio: f64,
+    new_pane: &str,
+    first: bool,
+) -> TreeNode {
     match node {
         TreeNode::Leaf { pane: p } if p == pane => {
             let old = Box::new(node.clone());
@@ -534,7 +625,10 @@ fn unknown_ids_and_empty_tree() {
     assert_eq!(t.set_ratio("x", 0.5), Err(TreeError::UnknownSplit("x".into())));
     assert_eq!(t.remove_pane("p"), Err(TreeError::UnknownPane("p".into())));
     let mut t2 = tree(&balanced(4));
-    assert_eq!(t2.split_pane("p0", "s", SplitAxis::Vertical, 0.5, "p1", false), Err(TreeError::DuplicatePane("p1".into())));
+    assert_eq!(
+        t2.split_pane("p0", "s", SplitAxis::Vertical, 0.5, "p1", false),
+        Err(TreeError::DuplicatePane("p1".into()))
+    );
     let generation = t2.generation();
     let ratio = t2.ratio("s0-4").expect("ratio");
     assert!(t2.set_ratio("s0-4", ratio).expect("same").panes.is_empty());

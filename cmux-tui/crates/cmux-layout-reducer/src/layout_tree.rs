@@ -142,7 +142,11 @@ pub struct LayoutTree {
 
 impl LayoutTree {
     /// The tree for `root` laid out in `viewport`: O(N), every pane in the changes.
-    pub fn new(root: Option<&TreeNode>, viewport: Rect, style: TreeStyle) -> Result<(Self, Changes), TreeError> {
+    pub fn new(
+        root: Option<&TreeNode>,
+        viewport: Rect,
+        style: TreeStyle,
+    ) -> Result<(Self, Changes), TreeError> {
         let mut tree = Self {
             nodes: Vec::new(),
             free: Vec::new(),
@@ -315,7 +319,8 @@ impl LayoutTree {
     /// the root only.
     pub fn remove_pane(&mut self, pane: &str) -> Result<Changes, TreeError> {
         self.ops = Ops::default();
-        let leaf = self.panes.remove(pane).ok_or_else(|| TreeError::UnknownPane(pane.to_owned()))?;
+        let leaf =
+            self.panes.remove(pane).ok_or_else(|| TreeError::UnknownPane(pane.to_owned()))?;
         let mut changes = Changes { removed_panes: vec![pane.to_owned()], ..Changes::default() };
         self.generation += 1;
         match self.nodes[leaf].parent {
@@ -414,9 +419,14 @@ impl LayoutTree {
                 });
                 let a = self.insert(a, Some(index))?;
                 let b = self.insert(b, Some(index))?;
-                self.nodes[index].kind = Kind::Split { id: split.clone(), axis: *axis, ratio: *ratio, a, b };
-                self.nodes[index].minimum =
-                    combine(self.nodes[a].minimum, self.nodes[b].minimum, *axis, self.style.divider_thickness);
+                self.nodes[index].kind =
+                    Kind::Split { id: split.clone(), axis: *axis, ratio: *ratio, a, b };
+                self.nodes[index].minimum = combine(
+                    self.nodes[a].minimum,
+                    self.nodes[b].minimum,
+                    *axis,
+                    self.style.divider_thickness,
+                );
                 self.ops.minimum_updates += 1;
                 self.splits.entry(split.clone()).or_default().push(index);
                 Ok(index)
@@ -445,9 +455,12 @@ impl LayoutTree {
             self.ops.minimum_updates += 1;
             let minimum = match self.nodes[index].kind {
                 Kind::Leaf { .. } => self.style.minimum_pane,
-                Kind::Split { axis, a, b, .. } => {
-                    combine(self.nodes[a].minimum, self.nodes[b].minimum, axis, self.style.divider_thickness)
-                }
+                Kind::Split { axis, a, b, .. } => combine(
+                    self.nodes[a].minimum,
+                    self.nodes[b].minimum,
+                    axis,
+                    self.style.divider_thickness,
+                ),
             };
             let unchanged = minimum == self.nodes[index].minimum;
             self.nodes[index].minimum = minimum;
@@ -542,8 +555,15 @@ impl LayoutTree {
             style.scale,
         )
         .hit;
-        let divider =
-            Divider { id, axis, frame: line, hit_frame: hit, container: rect, minimum_a, minimum_b };
+        let divider = Divider {
+            id,
+            axis,
+            frame: line,
+            hit_frame: hit,
+            container: rect,
+            minimum_a,
+            minimum_b,
+        };
         if self.nodes[index].divider.as_ref() != Some(&divider) {
             changes.dividers.push(divider.clone());
             self.nodes[index].divider = Some(divider);
@@ -601,7 +621,13 @@ pub(crate) fn extent_along(size: Size, axis: SplitAxis) -> f64 {
 
 /// `SplitGeometry.firstExtent`: `ratio` of the available space, clamped so both children keep their
 /// minimums; when both can't fit, shared in proportion to the minimums. Pixel-rounded.
-pub(crate) fn first_extent(ratio: f64, available: f64, minimum_a: f64, minimum_b: f64, scale: f64) -> f64 {
+pub(crate) fn first_extent(
+    ratio: f64,
+    available: f64,
+    minimum_a: f64,
+    minimum_b: f64,
+    scale: f64,
+) -> f64 {
     let mut value = available * ratio;
     if available >= minimum_a + minimum_b {
         value = swift_min(swift_max(value, minimum_a), available - minimum_b);
