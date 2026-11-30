@@ -7935,7 +7935,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+        // An older guest cmux answers `usage.invalid` "unknown or incomplete machine action" (run 46356067983).
+        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)|unknown or incomplete machine action/i.test(out) && outcomes.length === 0)
           J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "kept" && outcomes[1] === "ended")
           J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
