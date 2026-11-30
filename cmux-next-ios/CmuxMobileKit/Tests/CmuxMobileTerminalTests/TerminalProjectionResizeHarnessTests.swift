@@ -11,8 +11,8 @@ import Testing
 /// squish well iphone should do more work it lazy relaxing!?"
 ///
 /// The sizing harness: a Mac pane of 120x40 under "Fit the smallest viewer"
-/// (`MacPaneMockSession`), a shell on its primary screen, and the session the
-/// app builds for it (`TerminalSessionChoice.session(live:)`). The page goes
+/// (`MacPaneMockSession`), a shell on its primary screen, and the projecting
+/// session the app builds for it with Fit to Phone off (`TerminalProjectingSession`). The page goes
 /// through attach, an app switch, a short and a long lock, a rotation and back
 /// with the size claims the page makes (`TerminalSizeClaimDebounce`, the
 /// production delays, on a synthetic clock). Per step it counts:
@@ -59,7 +59,9 @@ import Testing
     /// The lifecycle, as the page drives its session.
     static func run(columns: Int = 120, rows: Int = 40) -> (steps: [Step], mac: MacPaneMockSession, bytes: Int) {
         let mac = MacPaneMockSession(columns: columns, rows: rows)
-        let session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh")
+        // The projection itself, whatever Settings → Terminal → Fit to Phone defaults to
+        // (on since #69185: then the page uses the Mac's session as it is).
+        let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         // The production delays (whatever the background grace is, or none).
         var claim = Debounce()
