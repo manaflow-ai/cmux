@@ -364,11 +364,13 @@ describe("the vm_create and vm_start lines", () => {
       const polls = lines.map((line) => Number(record(line["send"])["polls"]));
       expect(lines.map((line) => line["createCut"])).toEqual([true, true]);
       expect(lines.map((line) => record(line["send"])["lastPollStatus"])).toEqual([202, 202]);
-      // 150 s of 10 s polls, and 120 s - 30 s = 90 s of them: never the old 45 s (4 polls).
+      // 150 s of 10 s polls, and the deadline less CREATE_DEADLINE_MARGIN_MS of them (120 s - 75 s = 45 s since #68840).
+      // Read from the constant, so a margin change moves this bound with it.
+      const deadlinePolls = (120_000 - CREATE_DEADLINE_MARGIN_MS) / 10_000;
       expect(polls[0]).toBeGreaterThanOrEqual(13);
       expect(polls[0]).toBeLessThanOrEqual(15);
-      expect(polls[1]).toBeGreaterThanOrEqual(8);
-      expect(polls[1]).toBeLessThanOrEqual(9);
+      expect(polls[1]).toBeGreaterThanOrEqual(Math.floor(deadlinePolls) - 1);
+      expect(polls[1]).toBeLessThanOrEqual(Math.ceil(deadlinePolls));
     } finally {
       vi.restoreAllMocks();
     }
