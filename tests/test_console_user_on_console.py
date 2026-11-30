@@ -4,7 +4,7 @@ import os
 import plistlib
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def load(path, name):
@@ -42,7 +42,7 @@ class Fake:
 
 class Preflight(unittest.TestCase):
     def setUp(self):
-        self.m = load(os.path.join(HERE, 'preflight-e2e-gui-activation.py'), 'preflight_gui')
+        self.m = load(os.path.join(ROOT, 'scripts', 'ci', 'preflight-e2e-gui-activation.py'), 'preflight_gui')
 
     def use(self, fake):
         self.m.run = lambda args, *a, **k: fake.answer(args)
@@ -62,7 +62,7 @@ class Preflight(unittest.TestCase):
 
 class HostAgent(unittest.TestCase):
     def setUp(self):
-        self.m = load(os.path.join(HERE, '..', 'release-media', 'host_agent.py'), 'host_agent')
+        self.m = load(os.path.join(ROOT, 'scripts', 'release-media', 'host_agent.py'), 'host_agent')
 
     def use(self, fake):
         class Result:
