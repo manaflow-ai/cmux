@@ -551,17 +551,6 @@ export class MockAcpmuxSocket {
     this.emit(target, { mux: "user_message", msg: { text: `Turn ${turn}: stream a long answer` } });
     this.emit(target, { mux: "turn_started" });
     let reply = streamedReply(turn, 400);
-    // EXPERIMENT (p4): the Mac harness's text (claude_code_key_latency_route.py chunk_text).
-    const keylat = (globalThis as any).__keylatText as boolean | undefined;
-    if (keylat) {
-      const W = "the reply keeps streaming while the keys are typed so every frame has text to draw and lay out beside the caret and the measured glyph is the one the person asked for".split(" ");
-      const chunkText = (n: number) => {
-        const w = [0, 1, 2].map((k) => W[(n * 3 + k) % W.length]).join(" ");
-        return n % 60 === 59 ? w + ".\n\n" : w + (n % 12 === 11 ? "\n" : " ");
-      };
-      reply = Array.from({ length: 4000 }, (_, n) => chunkText(n)).join("");
-    }
-    if (keylat) options = { ...options, chunkMs: 50 };
     let at = 0;
     let deltas = 0;
     let tools = 0;
@@ -605,17 +594,8 @@ export class MockAcpmuxSocket {
         maxScheduleOffsetMs = Math.max(maxScheduleOffsetMs, Math.max(0, now - nextChunkAt));
         nextChunkAt = started + (deltas + 2) * options.chunkMs;
       }
-      let chunk: string;
-      if (keylat) {
-        const W = "the reply keeps streaming while the keys are typed so every frame has text to draw and lay out beside the caret and the measured glyph is the one the person asked for".split(" ");
-        const n = deltas;
-        const w = [0, 1, 2].map((k) => W[(n * 3 + k) % W.length]).join(" ");
-        chunk = n % 60 === 59 ? w + ".\n\n" : w + (n % 12 === 11 ? "\n" : " ");
-        at += chunk.length;
-      } else {
-        chunk = reply.slice(at % reply.length, (at % reply.length) + options.chunkChars);
-        at += options.chunkChars;
-      }
+      const chunk = reply.slice(at % reply.length, (at % reply.length) + options.chunkChars);
+      at += options.chunkChars;
       const kind = options.kind ?? "text";
       if (kind === "thought")
         this.emit(target, { update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: chunk } } });

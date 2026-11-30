@@ -446,7 +446,6 @@ async function measure(
         await page.close();
       }
     }
-    if (process.env.KEYLAT_TEXT) await page.addInitScript(() => ((globalThis as any).__keylatText = true));
     await page.addInitScript(longTaskProbe);
     await page.addInitScript(frameWorkProbe);
     // --probe in the Chromium idle, stream and reply modes too, not only in the runs runComposerLoad takes.
