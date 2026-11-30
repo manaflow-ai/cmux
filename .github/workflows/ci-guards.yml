@@ -3510,6 +3510,10 @@ jobs:
         if: ${{ matrix.group == 'tui-resolution' }}
         run: ./tests/test_ci_resolve_cmux_tui_client_commit.sh
 
+      - name: Validate a Nightly bundles its own app commit's cmux-tui tree
+        if: ${{ matrix.group == 'tui-resolution' }}
+        run: ./tests/test_nightly_require_app_cmux_tui_tree.sh
+
       - name: Validate cmux profiling support scripts
         if: ${{ matrix.group == 'profiling' }}
         run: ./tests/test_start_cmux_profiling.sh

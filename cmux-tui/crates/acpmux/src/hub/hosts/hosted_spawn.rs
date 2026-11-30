@@ -118,7 +118,7 @@ impl Hub {
         let first = match self.start_hosted(session, meta, &launcher, &spec, tap.clone()).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 return Ok(launched(child));
             }
@@ -159,7 +159,7 @@ impl Hub {
         match self.start_hosted(session, meta, &launcher, &spec, tap).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 Ok(launched(child))
             }

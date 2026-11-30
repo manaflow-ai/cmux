@@ -145,7 +145,7 @@ extension CloudStartChat {
             if start.machine != nil || machineLogin {
                 let owned = await CloudMachineLinks(appLink: session.appLink).ownerLink() != nil
                 if owned && machineLogin { return (session, plan, .own) }
-                if !owned, start.machine != nil { throw CloudMove.Failure(message: CloudMoveStrings.noSuchMachine(machineID)) }
+                if !owned, start.machine != nil { throw session.linkEnded != nil || session.daemon.connection == nil ? CloudMove.Failure(message: CloudMoveStrings.notConnected(session.machine.title, because: session.linkEnded == nil ? nil : session.linkRefusal.reason), retry: .move(machineID: machineID)) : CloudMove.Failure(message: CloudMoveStrings.noSuchMachine(machineID)) } // a link that is down (refused, old image) says why it didn't connect, never "not listed"
             }
             try await CloudMachineRoute(api: cloud.machineAPI, machineID: machineID, start: { @MainActor [invocation] in try await CloudWait.startStopped(status: { session.machine.shownStatus }, within: CloudStartSession.connectWait, read: { await session.refresher?($0) }) { do { try await session.resumer?(machineID, CloudHandlers.connectOrigin(for: invocation)) } catch where !CloudMachineRoute.keepsItsError(error) && CloudMachineCreation.proRefusal(error) == nil { throw CloudMove.Failure(message: CloudMoveStrings.moveFailed(CloudStrings.errorText(error)), retry: .move(machineID: machineID)) } }; _ = try await CloudMove.connected(session, invocation) }).prepare(serves: {
                 services.agentTabs.holdsTabs(session.daemon) && (connection == nil || session.daemon.supports(capability)) && (!teamRoute || session.daemon.supports(AgentSessionAttachClient.ClaudeAuth.team.capability))
