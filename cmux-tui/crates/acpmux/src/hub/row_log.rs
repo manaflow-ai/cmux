@@ -264,6 +264,7 @@ impl Hub {
     /// The reply to `_acpmux/watch {afterSeq: after}` of a list that holds this daemon's own rows
     /// only (`own_only`, a peer's link) or the peers' too, with tools when `tools`. None: `after`
     /// is not a cursor this log can follow (reset).
+    #[cfg(test)]
     pub(crate) fn list_follow(
         &self,
         after: u64,

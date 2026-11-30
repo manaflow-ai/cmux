@@ -45,6 +45,7 @@ impl Reach {
     pub(crate) const NO_HUB: Self = Self { peers: true, hub: false };
 
     /// [`Self::OWN`] when `own_only`, else [`Self::ALL`].
+    #[cfg(test)]
     pub(crate) const fn own_only(own_only: bool) -> Self {
         if own_only { Self::OWN } else { Self::ALL }
     }
@@ -228,6 +229,7 @@ impl Hub {
     /// Every row a list may show, sorted, none built: this daemon's (only its live ones when
     /// `live_only`) and, unless `own_only`, the peers' and the hub machines' (`live_only`: not the
     /// closed ones).
+    #[cfg(test)]
     pub(crate) fn list_rows(&self, live_only: bool, own_only: bool) -> ListRows {
         self.list_rows_in(live_only, Reach::own_only(own_only))
     }
@@ -365,6 +367,7 @@ impl Hub {
     /// The page `params` asks for (`session_pages::pick_page`: filters, cursor, order and
     /// `limit`), picked, none of its rows built yet: [`Hub::session_page_text`] builds them as its
     /// reply's bytes take them.
+    #[cfg(test)]
     pub(crate) fn session_page(&self, params: &Value) -> Result<PickedPage, RpcError> {
         self.session_page_in(params, Reach::ALL)
     }
@@ -466,6 +469,7 @@ impl Hub {
     /// The reply text of a list read with no `limit` (`params`: the whole list, a filter of it,
     /// or a byte page by its `h` cursor) of this daemon's rows and, unless `own_only`, the
     /// peers': at most `budget` bytes of rows (`list_guard::bounded`), each built as it goes.
+    #[cfg(test)]
     pub(crate) fn session_list_text(
         &self,
         params: &Value,
