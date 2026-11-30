@@ -210,7 +210,7 @@ async fn a_burst_of_list_asks_sends_the_server_one() {
     sh.lock().to_server = Some(to_server);
     let mut chats = Vec::new();
     for c in 0..60u64 {
-        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let (tx, rx) = mpsc::unbounded_channel::<Arc<str>>();
         sh.lock().clients.insert(c, tx);
         sh.lock().order.push(c);
         on_client(
