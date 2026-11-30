@@ -180,20 +180,19 @@ enum BrowserHandlers {
         let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()
         // The default engine (never refused: no engine is requested).
         guard case .open(let choice) = browserTabs.resolve(requested: nil, url: url) else { return .done }
-        let intent = pane.workspace?.beginFocusIntent()
+        let intent = pane.workspace?.beginFocusIntent(), outbound = OutboundTab.begin(in: pane) // out of this strip until moved (Leo 2026-11-30: no ghost tab)
         let address = url?.absoluteString ?? context.services.newTabAddress(for: choice)
         // action-wait-allow: an older daemon (no frontend-browser-tab-split-v1) has no provisional browser split; the tab is made, then moved.
         return .waiting(.daemonEcho) {
             do {
-                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
+                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile, activate: false)
+                outbound.made(surface)
                 try await connection.split(handle, direction: direction, movingTab: surface)
-                // The new pane takes focus (its address bar the keyboard
-                // for a new-tab page). The daemon may report the tab in the
-                // source pane before the move: land only in the new pane.
-                pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey,
-                                            generation: intent)
+                outbound.finish(moved: true) // the daemon may report the tab in the source pane before the move: it lands only in the new pane, focused
+                pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey, generation: intent)
                 return nil
             } catch {
+                outbound.finish(moved: false)
                 context.daemon.logger.error("split-browser failed: \(String(describing: error), privacy: .public)")
                 return ActionWorkFailure("split-browser", error)
             }
