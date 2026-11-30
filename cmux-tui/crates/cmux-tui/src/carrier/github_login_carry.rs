@@ -31,7 +31,8 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::github_login_sync::{
-    Action, FLAG, Local, Machine, MachineKind, Record, Request, Setting, Step, decide, step_line,
+    Action, FLAG, Local, Machine, MachineKind, Record, Request, Setting, State, Step, decide,
+    step_line,
 };
 
 /// What the op does on the machine, ready before the dial.
@@ -114,12 +115,40 @@ fn now_ms() -> u64 {
 }
 
 /// The answer line with the step added.
+///
+/// The line keeps the shape the app already reads for `use-github-login`:
+/// `ok` with `login` is a login on the machine, `error_code` (`no_gh_login`,
+/// else the state) is none there. `carry` adds the two answers that shape
+/// lacks: `forgotten` (removed) and `off` (nothing to do, nothing sent).
 pub(super) fn with_step(mut line: Value, step: &Step) -> Value {
-    if let (Value::Object(map), Value::Object(step)) = (&mut line, step_line(step)) {
+    let Value::Object(map) = &mut line else { return line };
+    if let Value::Object(step) = step_line(step) {
         for key in ["action", "state", "next_step"] {
             if let Some(value) = step.get(key) {
                 map.insert(key.into(), value.clone());
             }
+        }
+    }
+    if map.get("ok") != Some(&json!(true)) {
+        return line;
+    }
+    let held = map.get("login").is_some_and(Value::is_string);
+    match (step.action, step.state) {
+        (Action::Forget, _) => {
+            map.insert("carry".into(), json!("forgotten"));
+        }
+        (Action::None, State::Off | State::PolicyOff) => {
+            map.insert("carry".into(), json!("off"));
+        }
+        (Action::Carry, _) | (Action::None, State::Synced) => {}
+        (Action::None, State::Unverified) if held => {}
+        (Action::None, state) => {
+            let code = match state {
+                State::NoGhLogin => json!("no_gh_login"),
+                state => json!(state),
+            };
+            map.insert("ok".into(), json!(false));
+            map.insert("error_code".into(), code);
         }
     }
     line

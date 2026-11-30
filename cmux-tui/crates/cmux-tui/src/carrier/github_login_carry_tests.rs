@@ -1,5 +1,4 @@
 use super::*;
-use crate::carrier::github_login_sync::State;
 
 const MACHINE: &str = "vm_0123abcd";
 const TOKEN: &str = "gho_0123456789abcdef0123456789abcdef0123";
@@ -94,6 +93,7 @@ fn setting_off_with_nothing_carried_answers_off_with_its_next_step() {
     let line =
         prepare(true, MACHINE, Setting::Off, None, false, None, |_| panic!(), 0).err().unwrap();
     assert_eq!(line["state"], "off");
+    assert_eq!(line["carry"], "off");
     assert!(line["next_step"].as_str().is_some());
 }
 
@@ -116,6 +116,7 @@ fn an_unreachable_github_keeps_what_is_there() {
 fn a_shared_machine_never_gets_a_login() {
     let line = run(Setting::On, true, None, valid("octocat", "f1")).err().unwrap();
     assert_eq!(line["state"], "shared_machine");
+    assert_eq!((&line["ok"], &line["error_code"]), (&json!(false), &json!("shared_machine")));
     let held = run(Setting::On, true, Some(record("octocat", "f1")), valid("octocat", "f1"));
     assert_eq!(held.ok().unwrap().step.action, Action::Forget);
 }
@@ -155,6 +156,13 @@ fn a_record_is_written_on_yes_removed_on_forget_and_kept_on_failure() {
     }
     let forget =
         run(Setting::Off, false, carried.carried.clone(), (Local::NoGh, None, None)).ok().unwrap();
-    finish(Some(dir.path()), MACHINE, &forget.step, None, json!({"ok": true}));
+    let line = finish(Some(dir.path()), MACHINE, &forget.step, None, json!({"ok": true}));
+    assert_eq!(line["carry"], "forgotten");
     assert_eq!(load_record(Some(dir.path()), MACHINE), None);
+}
+
+#[test]
+fn nothing_to_carry_on_this_mac_reads_as_no_login() {
+    let line = run(Setting::On, false, None, (Local::NoGh, None, None)).err().unwrap();
+    assert_eq!((&line["ok"], &line["error_code"]), (&json!(false), &json!("no_gh_login")));
 }
