@@ -84,7 +84,8 @@ struct AgentPaneColdChatRevealTests {
 
         // The loading cover is deliberately just the pane background and its delayed busy mark.
         // Transcript-shaped bars are a skeleton and must never return to the chat-open path.
-        #expect(view.loadingView.subviews.allSatisfy { $0 === view.loadingView.indicator },
+        // The sight probe (``AgentPaneVisibilityProbe``) has no size and draws nothing.
+        #expect(view.loadingView.subviews.allSatisfy { $0 === view.loadingView.indicator || $0 is AgentPaneVisibilityProbe },
                 "a cold chat loading cover drew a transcript skeleton")
     }
 
