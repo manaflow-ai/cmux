@@ -323,13 +323,13 @@ fn prune_unknown_fields(
             }
         }
         Some("nullable") if !value.is_null() => {
-            prune_unknown_fields(value, &descriptor["value"], parameters, place, dropped)
+            prune_unknown_fields(value, &descriptor["value"], parameters, place, dropped);
         }
         Some("ref") => {
             if let Some(target) =
                 descriptor["name"].as_str().and_then(|name| catalog["types"].get(name))
             {
-                prune_unknown_fields(value, target, parameters, place, dropped)
+                prune_unknown_fields(value, target, parameters, place, dropped);
             }
         }
         Some("apply") => {
@@ -349,13 +349,13 @@ fn prune_unknown_fields(
                     bindings.insert(name.to_string(), argument.clone());
                 }
             }
-            prune_unknown_fields(value, &generic["body"], &bindings, place, dropped)
+            prune_unknown_fields(value, &generic["body"], &bindings, place, dropped);
         }
         Some("parameter") => {
             if let Some(target) = descriptor["name"].as_str().and_then(|name| parameters.get(name))
             {
                 let target = target.clone();
-                prune_unknown_fields(value, &target, parameters, place, dropped)
+                prune_unknown_fields(value, &target, parameters, place, dropped);
             }
         }
         Some("union") => {
