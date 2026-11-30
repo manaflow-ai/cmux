@@ -332,11 +332,14 @@
             {"title": {"key": "settings.pageGroup.transcript", "text": "Transcript"}, "note": "Unread Banner is here, not in Chat Layout, so Chat Layout stays under max_rows_per_card.", "keys": [
               "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
               "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom", "agentPane.display.liveLineTokens",
-              "agentPane.display.streaming", "agentPane.display.thinking.shimmer", "agentPane.display.thinking.shimmerPeriod", "agentPane.display.thinking.shimmerBand",
-              "agentPane.display.thinking.shimmerSteps",
-              "agentPane.display.thinking.jumpButton", "agentPane.display.thinking.glyphSize",
+              "agentPane.display.streaming",
               "agentPane.needsYou.enabled", "agentPane.display.finishSound", "agentPane.showMachineLoadWarnings",
               "agentPane.display.unreadBanner"
+            ]},
+            {"title": {"key": "settings.pageGroup.thinking", "text": "Thinking"}, "note": "The thinking rows (shimmer, Jump to Latest) are their own card, so Transcript stays under max_rows_per_card.", "keys": [
+              "agentPane.display.thinking.shimmer", "agentPane.display.thinking.shimmerPeriod", "agentPane.display.thinking.shimmerBand",
+              "agentPane.display.thinking.shimmerSteps",
+              "agentPane.display.thinking.jumpButton", "agentPane.display.thinking.glyphSize"
             ]},
             {"title": {"key": "settings.pageGroup.chatLayout", "text": "Chat Layout"}, "keys": [
               "agentPane.display.width", "agentPane.display.fullWidth", "agentPane.zoom", "agentPane.display.minimap",

@@ -866,6 +866,12 @@ class BaseMergeCarryTest(unittest.TestCase):
         chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
         self.assertEqual(self.carry(chain, moved, patches=patches), "")
 
+    def test_seven_base_merges_carry(self) -> None:
+        # cmux#39685: a look at e6768a42, then 7 base merges (the train and cmux-bot, 11 h); the old cap of 6 refused it
+        shas = [self.OLD] + [f"{i:040x}" for i in range(1, 7)] + [self.NEW]
+        chain = {shas[i + 1]: [shas[i], f"{0xb0 + i:040x}"] for i in range(7)}
+        self.assertEqual(self.carry(chain), "")
+
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD
         self.assertIn("within", self.carry(far))
