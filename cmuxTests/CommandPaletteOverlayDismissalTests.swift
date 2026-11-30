@@ -23,6 +23,18 @@ import Testing
         #expect(CommandPaletteOverlayState.agentInbox.dismissalPolicy.dismisses(.windowResignedKey))
     }
 
+    @Test func findWindowClosedForTheMenuBarGivesFocusBack() {
+        // Menu tracking keeps the window key, so the terminal that had focus gets it back
+        // before the menu runs, the way the palette does.
+        #expect(CommandPaletteInteractionDismissal.mainMenuBeganTracking.restoresFindWindowFocus)
+        // A click puts focus where it lands, so find-window leaves focus alone.
+        #expect(!outsideClick.restoresFindWindowFocus)
+        let clickInAnotherWindow = CommandPaletteInteractionDismissal.pointer(
+            CommandPalettePointerEvent(isInObservedWindow: false, locationInWindow: CGPoint(x: 4, y: 4))
+        )
+        #expect(!clickInAnotherWindow.restoresFindWindowFocus)
+    }
+
     @Test(arguments: [CommandPaletteOverlayState.palette, .agentInbox, .findTmuxWindow])
     func aClickOutsideOrTheMenuBarClosesEveryOverlay(state: CommandPaletteOverlayState) {
         #expect(state.dismissalPolicy.dismisses(outsideClick))
