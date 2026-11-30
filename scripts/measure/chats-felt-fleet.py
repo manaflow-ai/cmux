@@ -31,6 +31,7 @@ copy through the smoke harness (its own PIDs under its private root), the scratc
 import importlib.util
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -221,6 +222,14 @@ def main():
         report["error"] = "no cmux NIGHTLY.app installed"
         json.dump(report, open(report_path, "w"), indent=1)
         return 0
+    # Which build was measured: nightly.yml stamps CMUXCommit (short sha) and CFBundleVersion into Info.plist.
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            info = plistlib.load(f)
+        report["app_commit"], report["app_version"] = info.get("CMUXCommit"), info.get("CFBundleVersion")
+    except (OSError, plistlib.InvalidFileException) as e:
+        report["app_commit"] = None
+        report["app_info_error"] = str(e)[:200]
     acpmux = next((os.path.join(app, r) for r in ("Contents/Resources/bin/acpmux", "Contents/MacOS/acpmux", "Contents/Helpers/acpmux")
                    if os.path.exists(os.path.join(app, r))), None)
     report["acpmux"] = acpmux
