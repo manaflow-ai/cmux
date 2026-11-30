@@ -104,6 +104,10 @@ extension LiveCoordinator {
         }
         session.workspaces.onTree = { [weak self, weak session] tree in
             guard let self, let session else { return }
+            // Only the bound line's answers draw the list: a tree published for a line already
+            // replaced (a new try's setup under way, or none bound) would mark the list live with
+            // no channel under it, and a rebind held that never was.
+            guard session.workspaces.isBound else { return }
             session.daemonError = nil
             // A list a rebind brings back is held from this step, the one that marks it live, so a
             // loss in any later step is judged by this return (`workspacesChannelLost`). The rebind's

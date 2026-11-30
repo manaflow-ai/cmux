@@ -367,6 +367,11 @@ public final class WorkspaceSync {
                     return
                 }
                 Self.noteHeld(await projection.known, macID: macID)
+                // Checked again after that wait: only the current line's answer is published.
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
                 // A first window: draw it over the rows already held; the whole tree follows
                 // from `refresh()` below, in the background.
                 if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
@@ -703,6 +708,7 @@ public final class WorkspaceSync {
                                                           activity: activity, arrangement: arrangement)
                     guard self.client === client, !Task.isCancelled else { return }
                     if !macID.isEmpty { Self.noteHeld(await projection.known, macID: macID) }
+                    guard self.client === client, !Task.isCancelled else { return }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                     discardBeforeSnapshot()

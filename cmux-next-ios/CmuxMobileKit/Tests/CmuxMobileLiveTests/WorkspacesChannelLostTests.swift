@@ -224,6 +224,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     }
 }
 
+#if DEBUG
 /// Reads, in the first main-actor turn after the Mac's list goes live, whether it is held from that
 /// moment (`MacSession.workspacesRebindHeldSince` is now; the test clock does not move meanwhile). The
 /// turn that marks the list live queues this read, so it runs before the steps that turn starts (the
@@ -251,6 +252,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         read = (since == rig.live.instants.now(), since.map { "\($0)" } ?? "never")
     }
 }
+#endif
 
 /// The workspace list's `daemon` channel closed under a link that stayed up (2026-11-28: the Mac's
 /// daemon dropped the phone's connection while a 505 KB list could not drain over a stalled TURN
@@ -628,24 +630,32 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         let firstTry = rig.clock.now.advanced(by: Self.tries[0])
         try await eventually("the rebind to wait for its first try") { rig.clock.isSleeping(until: firstTry) }
+        #if DEBUG
         let first = HeldWhenLive(rig)
+        #endif
         rig.clock.advance(by: Self.tries[0])
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #if DEBUG
         try await eventually("the turn after the list went live") { first.read != nil }
         #expect(first.read?.heldFromNow == true,
                 "the list came back, but is held since \(first.read?.since ?? "-"): a loss in the next step is judged by that")
+        #endif
 
         // Lost again at once: the next try is the second's delay away, not the first's.
         rig.dialer.closeDaemonChannels()
         let again = rig.clock.now.advanced(by: Self.tries[1])
         try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: again) }
         #expect(!rig.clock.isSleeping(until: rig.clock.now.advanced(by: Self.tries[0])), "the tries started over")
+        #if DEBUG
         let second = HeldWhenLive(rig)
+        #endif
         rig.clock.advance(by: Self.tries[1])
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #if DEBUG
         try await eventually("the turn after the list went live") { second.read != nil }
         #expect(second.read?.heldFromNow == true,
                 "the list came back, but is held since \(second.read?.since ?? "-"): a loss in the next step is judged by that")
+        #endif
 
         // Held 30 s from the step it went live: a loss now starts over. The clock moves at once, with
         // no wait for the rebind's own steps after its try.
@@ -653,6 +663,36 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "a first try again")
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        #expect(rig.failure == nil)
+    }
+
+    /// A tree for a line that is no longer the bound one (an answer on its way when its channel was
+    /// replaced) arrives while a rebind's try waits for its setup. It draws nothing: the list stays
+    /// last-known, is not marked held, and the tries keep counting. Taken, it marked the list live
+    /// with no answered channel under it and held a rebind that never brought the list back, so a
+    /// Mac that drops each new channel could have its tries started over by stale answers.
+    @Test func aTreeFromALineNoLongerBoundNeitherDrawsNorHoldsTheList() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.dialer.mutesDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "its first try")
+        try await eventually("the first try's open") { rig.dialer.daemonOpens == opened + 1 }
+        try await eventually("the try's line, its setup unanswered") { rig.session.workspaces.daemon != nil }
+        #expect(!rig.session.workspaces.isBound)
+
+        let stale = try DaemonTree(reply: Data(#"{"ok":true,"data":{"workspaces":[]}}"#.utf8), macID: "m1")
+        rig.session.workspaces.onTree?(stale)
+        try await letWokenTasksRun()
+        #expect(rig.session.workspacesRebindHeldSince == nil, "a stale line's tree held the rebind")
+        #expect(rig.phase == .cached(.connecting), "a stale line's tree marked the list live")
+        #expect(rig.session.workspacesRebind != nil, "a stale line's tree ended the rebind")
+
+        // The tries keep counting: this one ends at its deadline, and the next is the second's delay away.
+        try await nextTry(rig, in: Self.deadline, "the first try's deadline")
+        let second = rig.clock.now.advanced(by: Self.tries[1])
+        try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: second) }
         #expect(rig.failure == nil)
     }
 
