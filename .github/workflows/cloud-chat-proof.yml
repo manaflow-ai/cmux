@@ -898,11 +898,8 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
           # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
-          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof. Only
-          # --empty-folder, whose this_folder turn the stub does not script yet, still takes the real logins.
-          PROOF_MODEL_STUB: ${{ !inputs.empty_folder && '--model-stub' || '' }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.empty_folder && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          CODEX_AUTH_JSON: ${{ inputs.empty_folder && inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof; --empty-folder too (its this_folder turn is scripted).
+          PROOF_MODEL_STUB: --model-stub
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
@@ -1214,11 +1211,8 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
           # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
-          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof. Only
-          # --empty-folder, whose this_folder turn the stub does not script yet, still takes the real logins.
-          PROOF_MODEL_STUB: ${{ !inputs.empty_folder && '--model-stub' || '' }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.empty_folder && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          CODEX_AUTH_JSON: ${{ inputs.empty_folder && inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof; --empty-folder too (its this_folder turn is scripted).
+          PROOF_MODEL_STUB: --model-stub
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
