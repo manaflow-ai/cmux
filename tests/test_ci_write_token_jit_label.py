@@ -47,6 +47,7 @@ EXCEPTIONS = {
     "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
+    "ios-e2e.yml": (1, "a macOS job (joins the tailnet as a fresh host): no GCP Linux JIT label can run it"),
     "ios-asc-subscription-records.yml": (1, "leads with the one-job nightly JIT label on the first attempt, the Linux pool on a retry; no skip switch"),
 }
 

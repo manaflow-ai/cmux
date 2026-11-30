@@ -549,7 +549,8 @@ fn agents_by_name_and_what_each_signs_in_with() {
     assert_eq!(Agent::parse("opencode-v2"), None);
     assert!(!Agent::OpenCode.signs_in_by_link() && Agent::OpenCode.takes_api_key());
     assert!(Agent::Cursor.signs_in_by_link() && !Agent::Cursor.takes_api_key());
-    assert!(!Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
+    assert!(Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
+    assert!(Agent::Antigravity.signs_in_by_link() && Agent::Antigravity.takes_api_key());
     assert!(Agent::Grok.signs_in_by_link() && !Agent::Grok.takes_api_key());
     assert!(Agent::Claude.signs_in_by_link() && Agent::Codex.takes_api_key());
 }
@@ -705,7 +706,9 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), root.join("home").display().to_string());
     let e = start(&m, &cli, Agent::Gemini, None).await.unwrap_err();
-    assert_eq!(e.reason, reason::UNSUPPORTED);
+    assert_eq!(e.reason, reason::CLI_MISSING);
+    let e = start(&m, &cli, Agent::Antigravity, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::CLI_MISSING);
     let e = save_api_key(&m, &cli, Agent::Grok, "xai-test-1234").await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED);
     // An owner machine saves the Gemini key with no CLI run.
