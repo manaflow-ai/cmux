@@ -415,7 +415,7 @@
    }
   },
   {
-   "name": "claude-sr prefers a real sr claude proxy over a claude profile pointed at the team subrouter",
+   "name": "claude-sr prefers a real sr claude proxy over a claude profile pointed at the team account gateway",
    "fn": "harness_admit",
    "args": {
     "requested": "claude-sr",
@@ -453,7 +453,7 @@
    }
   },
   {
-   "name": "claude-sr takes a claude profile pointed at the team subrouter when no sr runs",
+   "name": "claude-sr takes a claude profile pointed at the team account gateway when no sr runs",
    "fn": "harness_admit",
    "args": {
     "requested": "claude-sr",

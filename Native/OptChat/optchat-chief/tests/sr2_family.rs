@@ -1,5 +1,5 @@
 //! A Claude Code harness under its own family (`claude-sr2`: Claude Code
-//! through subrouter2, `~/.config/cmux/harnesses/claude-sr2.toml`) is a
+//! through account gateway2, `~/.config/cmux/harnesses/claude-sr2.toml`) is a
 //! Claude harness to the Chief, so its turns and subagents keep the Claude
 //! presets (Lawrence 2026-10-18: "make sure that cmux-home talks to sr2").
 

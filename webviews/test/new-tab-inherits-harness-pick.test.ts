@@ -2,7 +2,7 @@
 // A new chat (Cmd-N, Cmd-D, Cmd-T) starts on the harness picked last. A harness picked on its own
 // default model, picked without a model (an account in the model menu), or started from a New Tab
 // agent row was never remembered, so the next New Tab went back to an older harness and model
-// picked before it (a subrouter Claude profile came back as plain Claude Code).
+// picked before it (an account gateway Claude profile came back as plain Claude Code).
 import { beforeEach, expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { importWithDom } from "./support/importWithDom";

@@ -13,8 +13,8 @@ Code process per turn (`claude -p`, stream-json), the Chief's preset system
 prompt, the turn isolation args (host.rs turn_isolation_args), Claude Code's own
 cache marks off (DISABLE_PROMPT_CACHING=1) and ours on the input blocks: the
 frozen view's end, the previous request's end, this request's end
-(prompt.rs input_layout). With --sticky it also sends X-Subrouter-Session, as
-acpmux now does for a Chief turn (subrouter_session.rs).
+(prompt.rs input_layout). With --sticky it also sends the gateway session header,
+as acpmux now does for a Chief turn (gateway_session.rs).
 
 Both get the same synthetic view (VIEW_KB of `id+n|text` lines) and the same
 turns; each turn appends the previous reply and a new user message. Numbers:
@@ -40,6 +40,9 @@ import time
 import urllib.request
 
 # list prices per million tokens (input, cache write 1h, cache write 5m, cache read, output)
+# The account gateway's session header (optchat-host gateway_wire.rs SESSION_HEADER).
+GATEWAY_SESSION_HEADER = "X-Subrouter-Session"
+
 PRICES = {
     "claude-opus-5-5": (5.0, 10.0, 6.25, 0.5, 25.0),
     "claude-sonnet-5": (3.0, 6.0, 3.75, 0.3, 15.0),
@@ -99,7 +102,7 @@ def headers(sticky):
             k, v = line.split(":", 1)
             h[k.strip()] = v.strip()
     if sticky:
-        h["X-Subrouter-Session"] = sticky
+        h[GATEWAY_SESSION_HEADER] = sticky
     return h
 
 
@@ -210,9 +213,9 @@ def chief_turn(args, system_file, view, delta, prev_end, msg, cwd):
                 "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})
     env.pop("CLAUDECODE", None)
     hdr = [l for l in (env.get("ANTHROPIC_CUSTOM_HEADERS") or "").splitlines()
-           if l.strip() and not l.lower().startswith("x-subrouter-session")]
+           if l.strip() and not l.lower().startswith(GATEWAY_SESSION_HEADER.lower())]
     if args.sticky:
-        hdr.append("X-Subrouter-Session: " + args.sticky)
+        hdr.append(GATEWAY_SESSION_HEADER + ": " + args.sticky)
     env["ANTHROPIC_CUSTOM_HEADERS"] = "\n".join(hdr)
     argv = [args.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--model", args.model, "--effort", args.effort,
@@ -263,9 +266,9 @@ class KeptChief:
         env.pop("CLAUDECODE", None)
         env.pop("DISABLE_PROMPT_CACHING", None)
         hdr = [l for l in (env.get("ANTHROPIC_CUSTOM_HEADERS") or "").splitlines()
-               if l.strip() and not l.lower().startswith("x-subrouter-session")]
+               if l.strip() and not l.lower().startswith(GATEWAY_SESSION_HEADER.lower())]
         if args.sticky:
-            hdr.append("X-Subrouter-Session: " + args.sticky)
+            hdr.append(GATEWAY_SESSION_HEADER + ": " + args.sticky)
         env["ANTHROPIC_CUSTOM_HEADERS"] = "\n".join(hdr)
         argv = [args.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose", "--include-partial-messages", "--model", args.model, "--effort", args.effort,

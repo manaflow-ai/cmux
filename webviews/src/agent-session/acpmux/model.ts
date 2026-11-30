@@ -158,7 +158,7 @@ export type AcpmuxBackgroundState = {
 };
 
 /// A compaction of the chat's context (acpmux `compaction`). `reason` is a wrapper's
-/// ("account_switch": subrouter compacted before moving the chat to another account).
+/// ("account_switch": account gateway compacted before moving the chat to another account).
 export type AcpmuxCompaction = {
   state: "running" | "completed" | "failed";
   /// Failed because its turn ended while it ran; a later end replaces it.

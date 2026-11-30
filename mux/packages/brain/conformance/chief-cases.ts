@@ -1898,10 +1898,10 @@ function policyCases(): PolicyCase[] {
     refused:
       "the Chief runs Claude only through acpmux's own Claude Code adapter (kind claude-stdio), and claude-sr asks for one running `sr claude proxy`; acpmux has none: acpmux's claude-sr is kind acp (/opt/homebrew/bin/claude-code-acp), \"imported from ~/.acpx\"",
   });
-  add("claude-sr prefers a real sr claude proxy over a claude profile pointed at the team subrouter", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl, mine: sr } } }, {
+  add("claude-sr prefers a real sr claude proxy over a claude profile pointed at the team account gateway", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl, mine: sr } } }, {
     admitted: { profile: "mine", kind: "claude-stdio", argv0: "/Users/me/bin/sr", family: "claude" },
   });
-  add("claude-sr takes a claude profile pointed at the team subrouter when no sr runs", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
+  add("claude-sr takes a claude profile pointed at the team account gateway when no sr runs", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "z-url": viaUrl } } }, {
     admitted: { profile: "z-url", kind: "claude-stdio", argv0: "claude", family: "claude" },
   });
   add("claude routes to the direct claude login", "harness_admit", { requested: "claude", answer: { harnesses: { claude: direct, "claude-sr": sr } } }, {

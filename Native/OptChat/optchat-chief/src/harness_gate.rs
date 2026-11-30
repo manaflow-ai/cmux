@@ -12,7 +12,7 @@
 //!
 //! The reserved names are routes, not profile names: `claude-sr` asks for a
 //! `claude-stdio` profile whose command is `sr claude proxy` (the team
-//! subrouter pool), `claude` for one whose command is `claude` (the direct
+//! account gateway pool), `claude` for one whose command is `claude` (the direct
 //! login). The profile is found by kind and command in `_acpmux/harnesses`,
 //! so a user profile named `claude` that runs an ACP adapter is never
 //! picked. Any other harness keeps its name; a Claude-family one must still
@@ -68,8 +68,8 @@ impl Admitted {
     }
 }
 
-/// The team subrouter's addresses (cmux_chief::policy::harness).
-pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS;
+/// The team account gateway's addresses (cmux_chief::policy::harness).
+pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS as TEAM_GATEWAY_URLS;
 
 /// The profile `requested` runs on, from an `_acpmux/harnesses` answer, or
 /// why the Chief refuses it.

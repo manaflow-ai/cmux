@@ -1813,7 +1813,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const selectedOther = selected !== undefined && !selected.ids.includes(harness ?? "");
   const columnEffort = reasoningMenu === "column" && !selectedOther ? layoutEffort : undefined;
   const folderProfiles = cloudServed ? [] : harnesses.filter((entry) => entry.folder);
-  // Several harness profiles can draw one brand's mark (Claude Code, Claude Agent, a subrouter
+  // Several harness profiles can draw one brand's mark (Claude Code, Claude Agent, an account gateway
   // route), so tooltips add the profile id.
   const markCounts = new Map<string, number>();
   for (const entry of harnesses) {

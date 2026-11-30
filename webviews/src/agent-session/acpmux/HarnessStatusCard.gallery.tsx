@@ -18,13 +18,13 @@ const details: Record<Props["harness"], { version: string; model: string; effort
     version: "2.1.309",
     model: "claude-sonnet-5-5",
     effort: "high",
-    route: "sr/subrouter · sonnet-5-5",
+    route: "sr/gateway · sonnet-5-5",
   },
   codex: {
     version: "0.163.0",
     model: "gpt-6.1-sol",
     effort: "xhigh",
-    route: "sr/subrouter · gpt-6.1-sol",
+    route: "sr/gateway · gpt-6.1-sol",
   },
   opencode: {
     version: "1.18.18",

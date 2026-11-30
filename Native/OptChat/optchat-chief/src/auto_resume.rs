@@ -388,7 +388,7 @@ impl TcpProbe {
     /// The endpoints the Chief's sessions use: `OPTCHAT_REACH_PROBE`
     /// (comma-separated `host:port`), else the base URL of
     /// `ANTHROPIC_BASE_URL`, `OPTCHAT_ANTHROPIC_BASE_URL` or the `env` of
-    /// `~/.claude/settings.json` (the subrouter), else api.anthropic.com.
+    /// `~/.claude/settings.json` (the account gateway), else api.anthropic.com.
     pub fn from_env(get: impl Fn(&str) -> Option<String>, home: Option<&Path>) -> TcpProbe {
         let mut endpoints: Vec<String> = get("OPTCHAT_REACH_PROBE")
             .map(|v| {

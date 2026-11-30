@@ -41,11 +41,11 @@ struct ProviderDetectionSourcesTests {
 
     static let codexConfig = "/fixture/home/.codex/config.toml"
     static let srConfig = """
-        model_provider = "subrouter"
+        model_provider = "teamgw"
         openai_base_url = "http://127.0.0.1:31415/v1"
 
-        [model_providers.subrouter]
-        name = "Subrouter"
+        [model_providers.teamgw]
+        name = "Team gateway"
         base_url = "http://127.0.0.1:31415/v1"
         experimental_bearer_token = "sr-secret"
         wire_api = "responses"
@@ -63,7 +63,7 @@ struct ProviderDetectionSourcesTests {
     @Test func codexThroughABearerTokenProviderIsSignedInButNotLinkable() {
         let detection = Self.detector(files: [Self.codexConfig: Self.srConfig]).detectCodex()
         #expect(detection.status == .signedIn)
-        #expect(detection.detail == "Subrouter")
+        #expect(detection.detail == "Team gateway")
         #expect(detection.sources == [.providerConfig("~/.codex/config.toml")])
         var row = AccountRowState(provider: .codex)
         row.reduce(.detected(detection))
@@ -94,8 +94,8 @@ struct ProviderDetectionSourcesTests {
         let config = """
             profile = "sr"
             [profiles.sr]
-            model_provider = "subrouter"
-            [model_providers.subrouter]
+            model_provider = "teamgw"
+            [model_providers.teamgw]
             experimental_bearer_token = "t"
             """
         #expect(Self.detector(files: [Self.codexConfig: config]).detectCodex().status == .signedIn)

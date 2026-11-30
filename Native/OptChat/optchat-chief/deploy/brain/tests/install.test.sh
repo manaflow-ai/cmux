@@ -2,7 +2,7 @@
 # install.sh writes the brain's three LaunchAgents with the environment each process needs.
 # The brain's cmux-tui daemon finds the brain's acpmux only through ACPMUX_HOME (G2, remote
 # acpmux attach), the same value the acpmux agent gets. --no-start: nothing is loaded.
-# No harness is pinned (2026-10-08: agent traffic left the subrouter): the host takes acpmux's
+# No harness is pinned (2026-10-08: agent traffic left the account gateway): the host takes acpmux's
 # default harness, `sr` is not needed, and --harness pins one only when given.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"

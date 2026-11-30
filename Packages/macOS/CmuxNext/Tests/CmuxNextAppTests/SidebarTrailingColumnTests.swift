@@ -178,7 +178,7 @@ import Testing
             // Lawrence msg 11959: the band's pinned group header ("Agents & routing", collapsed, loading).
             let block = SidebarSection(kind: .custom(SidebarCustomSection(id: SidebarLayoutDocument.topSectionID.rawValue)), nodes: [
                 .group(SidebarGroup(id: T.pinned, name: "Agents & routing", color: .purple, isCollapsed: true, isPinned: true,
-                                    workspaces: [SidebarWorkspace(id: T.pinnedMember, title: "subrouter", agentWorking: true, activity: .working)])),
+                                    workspaces: [SidebarWorkspace(id: T.pinnedMember, title: "router", agentWorking: true, activity: .working)])),
             ])
             // A header two levels in (it reaches left over its rail), collapsed and loading.
             var deepGroup = SidebarGroup(id: T.deep, name: "Deep loading", color: .green, isCollapsed: true,
@@ -197,7 +197,7 @@ import Testing
                 .group(deepGroup),
                 .group(SidebarGroup(id: T.folded, name: "Folded loading", color: .blue, isCollapsed: true,
                                     workspaces: [SidebarWorkspace(id: T.loading, title: "Loading member", agentWorking: true, activity: .working)])),
-                .workspace(SidebarWorkspace(id: T.busy, title: "subrouter 2", agentWorking: true, activity: .working)),
+                .workspace(SidebarWorkspace(id: T.busy, title: "router 2", agentWorking: true, activity: .working)),
                 .workspace(SidebarWorkspace(id: T.unread, title: "Tailscale SSH audit", unread: .dot)),
                 .workspace(SidebarWorkspace(id: T.waiting, title: "Needs you", agentWorking: true, activity: .waiting)),
             ]

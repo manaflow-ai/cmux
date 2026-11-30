@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "sessionStart.routeShort.sr2" : {
-      "comment" : "Agent pane: a Claude Code chat's short session start line: the chat reaches Claude through sr2 (the team's subrouter gateway). sr2 is a name; keep it.",
+      "comment" : "Agent pane: a Claude Code chat's short session start line: the chat reaches Claude through sr2 (the team's account gateway). sr2 is a name; keep it.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

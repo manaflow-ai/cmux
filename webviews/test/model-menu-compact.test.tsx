@@ -12,6 +12,7 @@ import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { GATEWAY_ROUTE_KIND } from "../src/agent-session/acpmux/gatewayWire";
 
 const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
   () => import("../src/agent-session/acpmux/composerSettings"),
@@ -374,7 +375,7 @@ test("Account lists the routes that serve this chat and switches to one", async 
   const { sent, asked } = await mount({
     routes: [
       { id: "work", name: "Work Max", kind: "direct-subscription", serves: true },
-      { id: "sr", name: "Subrouter", kind: "subrouter", serves: true },
+      { id: "sr", name: "Team gateway", kind: GATEWAY_ROUTE_KIND, serves: true },
       { id: "openai", name: "OpenAI key", kind: "custom-openai", serves: false },
     ],
     active: { routeId: "sr", scope: "chat" },
@@ -383,11 +384,11 @@ test("Account lists the routes that serve this chat and switches to one", async 
   await open();
   expect(asked).toEqual(["s1"]);
   expect(cols()!.querySelector("button.acpmux-cols-profile")?.getAttribute("aria-label")).toBe(
-    "Claude Code · Account: Subrouter",
+    "Claude Code · Account: Team gateway",
   );
   const card = await openCard();
   // The card's head is the account in use; its list, the others that serve the chat.
-  expect(cardName(card)).toBe("Subrouter");
+  expect(cardName(card)).toBe("Team gateway");
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login", "Work Max"]);
   await click(cardRow(card, "Work Max"));
   expect(sent).toEqual([{ method: "route", value: "work" }]);
@@ -415,9 +416,14 @@ test("Account lists this harness's direct accounts and Cmux providers without un
       { id: "work", name: "Work Max", kind: "direct-subscription", serves: true },
       { id: "key", name: "Work API key", kind: "direct-api-key", serves: true },
       { id: "codex", name: "Codex account", kind: "direct-subscription", serves: false },
-      ...["subrouter", "cliproxyapi", "custom-anthropic", "custom-openai", "local-coderouter", "cmux-router"].map(
-        (kind) => ({ id: kind, name: kind, kind, serves: true }),
-      ),
+      ...[
+        GATEWAY_ROUTE_KIND,
+        "cliproxyapi",
+        "custom-anthropic",
+        "custom-openai",
+        "local-coderouter",
+        "cmux-router",
+      ].map((kind) => ({ id: kind, name: kind, kind, serves: true })),
       { id: "legacy", name: "Unbound legacy route", serves: true },
     ],
     family: "claude",
@@ -435,7 +441,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
     routes: [
       { id: "bound", name: "Selected account", serves: true },
       { id: "other", name: "Other legacy route", serves: true },
-      { id: "proxy", name: "Proxy transport", kind: "subrouter", serves: true },
+      { id: "proxy", name: "Proxy transport", kind: GATEWAY_ROUTE_KIND, serves: true },
     ],
     active: { routeId: "bound", scope: "chat" },
   });

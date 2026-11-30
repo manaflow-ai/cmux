@@ -83,7 +83,7 @@ pub fn default_compactor_harness(turn: &str, family: Family, claude: &str) -> St
 /// the set one (`OPTCHAT_COMPACTOR_HARNESS`, else engine.json's
 /// `compactor_harness`), else the turns' Claude harness (engine.json's
 /// `harness`, else the host's `turn`), else `default_harness`. On a
-/// machine whose only Claude login is the subrouter, a Chief set to
+/// machine whose only Claude login is the account gateway, a Chief set to
 /// `claude-sr` compacts there too, not on a `claude` that is not signed in
 /// (cosmic-gray 2026-10-14).
 pub fn compactor_harness_for(
@@ -133,7 +133,7 @@ pub fn probe_harnesses(
 }
 
 /// The default harness: acpmux's own Claude Code adapter (`claude_stdio`)
-/// running the user's own `claude` login. The subrouter pool (`claude-sr`)
+/// running the user's own `claude` login. The account gateway pool (`claude-sr`)
 /// is only an explicit choice.
 pub const DEFAULT_HARNESS: &str = "claude";
 
@@ -143,7 +143,7 @@ pub const DEFAULT_HARNESS: &str = "claude";
 /// 2026-10-19: "make sure Chief, by default, will talk to the correct
 /// Claude, using the user's Claude CLI"). No other route is ever picked for
 /// the person: not the CodeRouter route (Leo: "For cmux next, just rip it out
-/// for now then"), and the subrouter2 route (`claude-sr2`) only as an
+/// for now then"), and the account gateway2 route (`claude-sr2`) only as an
 /// explicit choice (`chief engine set --harness claude-sr2`): a missing
 /// `claude` is refused with its reason, never moved to another route (Leo
 /// 2026-11-26: "identify all the weird opinoinated fleet things we shipped
@@ -216,7 +216,7 @@ fn trace_codex(paths: &Paths, trace: &crate::trace::Trace, log: &dyn Fn(String))
     }
 }
 
-/// acpmux's profile for Claude Code through the subrouter2 gateway
+/// acpmux's profile for Claude Code through the account gateway2 gateway
 /// (`~/.config/cmux/harnesses/claude-sr2.toml`, command `sr2 claude`).
 pub const SR2_HARNESS: &str = "claude-sr2";
 
@@ -292,15 +292,15 @@ pub fn turn_preset(
     }
     if family == Family::Claude {
         // claude-sr (when chosen): every turn of this Chief on one sticky
-        // subrouter account. Other Claude routes ignore the variable.
+        // account gateway account. Other Claude routes ignore the variable.
         env.insert(
-            crate::compactor::SUBROUTER_SESSION_KEY_ENV.to_owned(),
+            crate::compactor::GATEWAY_SESSION_KEY_ENV.to_owned(),
             codex_cache_key(home, "turn"),
         );
-        // acpmux sends it as X-Subrouter-Session (sr2 and plain routes too):
+        // acpmux sends it as the gateway session header (sr2 and plain routes too):
         // a fresh Claude process per turn stays on one account and its cache.
         env.insert(
-            crate::compactor::SUBROUTER_SESSION_HEADER_ENV.to_owned(),
+            crate::compactor::GATEWAY_SESSION_HEADER_ENV.to_owned(),
             "1".to_owned(),
         );
     }
@@ -390,7 +390,7 @@ pub fn subagent_preset(
     }
     if family == Family::Claude {
         env.insert(
-            crate::compactor::SUBROUTER_SESSION_KEY_ENV.to_owned(),
+            crate::compactor::GATEWAY_SESSION_KEY_ENV.to_owned(),
             codex_cache_key(home, "sub"),
         );
     }
@@ -1156,7 +1156,7 @@ fn start(
     let (base_url, api_key) = (config.base_url.clone(), config.api_key.clone());
     let direct_base_url = optchat_host::DEFAULT_BASE_URL.to_owned();
     let direct_api_key = optchat_host::api_key(&direct_base_url, env);
-    let has_direct_credentials = direct_api_key != optchat_host::SUBROUTER_KEY;
+    let has_direct_credentials = direct_api_key != optchat_host::PLACEHOLDER_KEY;
     let (payer, provider) = crate::usage::payer_provider("native", Some(&base_url));
     trace.emit(
         "usage.native_route",
@@ -1978,7 +1978,7 @@ fn start(
         chat.render_view().text
     ));
 
-    // The default stays acpmux: the team subrouter answers raw Messages API
+    // The default stays acpmux: the team account gateway answers raw Messages API
     // calls for Claude models with 429 (it serves Claude Code clients), so
     // the native engine needs an endpoint that takes API calls
     // (OPTCHAT_ANTHROPIC_BASE_URL plus a key). Checked live on 2026-10-04.
