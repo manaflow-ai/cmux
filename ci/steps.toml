@@ -1291,6 +1291,8 @@ inputs = [
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   ".github/workflows/cmux-vm-clients.yml",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
 ]
 run = '''
 cd workers/cmux-vm/sdk
@@ -4456,6 +4458,8 @@ inputs = [
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
   ".github/workflows/cmux-cloud-cli.yml",
+  ".github/actions/setup-cmux-tui-rust/action.yml",
+  "scripts/ci/warnings_policy.py",
 ]
 run = '''
 cd cmux-tui
@@ -4565,6 +4569,8 @@ inputs = [
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   ".github/workflows/cmux-vm-clients.yml",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
 ]
 run = '''
 status=0
