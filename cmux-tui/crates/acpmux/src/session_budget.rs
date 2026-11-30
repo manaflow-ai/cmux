@@ -577,6 +577,30 @@ pub(crate) fn task_memory_max(own: u64, total: u64) -> u64 {
     if own == 0 { cap } else { own.min(cap) }
 }
 
+/// Tenths of a session's room (its total less [`HARNESS_RESERVE`], at most half) that Claude
+/// Code's tool cgroup (`claude-code-bash`) gets; the session's tasks slice gets the rest. The two
+/// sit side by side in the session's slice, so each capped at the whole room let both fill it at
+/// once and overrun the harness's reserve. More goes to the tool cgroup: p4's census of
+/// 2026-11-29 counted 55 slice-cap kills in `run-r*.scope` (Claude's own commands) and 19 in task
+/// scopes.
+pub(crate) const TOOL_ROOM_TENTHS: u64 = 6;
+
+/// A session's room for tools and tasks: its `total` less [`HARNESS_RESERVE`] (at most half); 0
+/// when the total is off.
+pub(crate) fn session_room(total: u64) -> u64 {
+    total - HARNESS_RESERVE.min(total / 2)
+}
+
+/// The ceiling for Claude Code's tool cgroup in a session of `total` ([`TOOL_ROOM_TENTHS`]).
+pub(crate) fn tool_room(total: u64) -> u64 {
+    session_room(total) / 10 * TOOL_ROOM_TENTHS
+}
+
+/// The ceiling a session's task scopes share: the room [`tool_room`] leaves.
+pub(crate) fn tasks_room(total: u64) -> u64 {
+    session_room(total) - tool_room(total)
+}
+
 /// This machine's [`Host`]. The registry is read once per process; the rest is cheap.
 pub(crate) fn this_host() -> Host {
     #[cfg(target_os = "linux")]

@@ -324,6 +324,9 @@ async fn start_through(
     // A named start that last failed in a way that may pass is resent with its key, so the hub
     // answers with that start's message and session, not a second chat (`unsettled`).
     let slot = name.as_deref().map(|n| unsettled::Slot::new(conn.caller(), host, n));
+    // While it runs, a send to that name is kept for it, not refused as no session
+    // (`send_check::route`); a start the machine refuses fails those sends now (`starting`).
+    let _starting = name.as_deref().map(|n| starting::Start::new(host, n));
     let key = slot
         .as_ref()
         .and_then(unsettled::Slot::key)
@@ -368,6 +371,9 @@ async fn start_through(
     if let Some(slot) = &slot {
         slot.note(&key, &started);
     }
+    if let (Err(e), Some(name)) = (&started, name.as_deref()) {
+        starting::refused(hub, host, name, e);
+    }
     let started = started?;
     if let Some(id) = started.get("sessionId").and_then(Value::as_str) {
         hub.note_created_remote(host, id, name.as_deref());
@@ -407,6 +413,87 @@ async fn settled(
         }
     }
     Ok(receipt)
+}
+
+/// Named starts through the hub running now, and what a refused one does to the sends that
+/// waited for it. A `new` that answered `starting` (lane-b, 2026-11-29: `{"name":
+/// "cmux-hosted-full-base-red","starting":true}`) left two sends to that name queued; the hub
+/// refused each as `mesh.unknown_recipient` for 9 minutes, then each bounced as "unknown
+/// recipient", which named neither the start nor why it never came.
+pub(crate) mod starting {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    fn book() -> &'static Mutex<HashMap<(String, String), usize>> {
+        static BOOK: OnceLock<Mutex<HashMap<(String, String), usize>>> = OnceLock::new();
+        BOOK.get_or_init(Default::default)
+    }
+
+    /// One start of `host`'s session `name` that has not answered yet; dropped when it does.
+    pub(crate) struct Start((String, String));
+
+    impl Start {
+        pub(crate) fn new(host: &str, name: &str) -> Self {
+            let key = (host.to_owned(), name.to_owned());
+            *book().lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default() += 1;
+            Self(key)
+        }
+    }
+
+    impl Drop for Start {
+        fn drop(&mut self) {
+            let mut book = book().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = book.get_mut(&self.0) {
+                *n -= 1;
+                if *n == 0 {
+                    book.remove(&self.0);
+                }
+            }
+        }
+    }
+
+    /// Whether `target` (`NAME` or `HOST/NAME`) names a session a start here is starting now.
+    pub(crate) fn pending(target: &str) -> bool {
+        let book = book().lock().unwrap_or_else(|e| e.into_inner());
+        book.keys().any(|key| matches(key, target))
+    }
+
+    fn matches((host, name): &(String, String), target: &str) -> bool {
+        target == name
+            || target.split_once('/').is_some_and(|(h, n)| h == host.as_str() && n == name)
+    }
+
+    /// The start of `host`'s `name` ended with `e`. A failure (not a start still pending, which
+    /// may come up yet) fails every unsettled send to that name now with the start's reason:
+    /// each bounces once, saying why, instead of 9 minutes of `unknown_recipient`.
+    pub(crate) fn refused(hub: &Hub, host: &str, name: &str, e: &RpcError) {
+        // A start the machine has not answered yet may still bring it. Any other failure,
+        // retryable or not, started nothing: a `new` again is a start of its own, and the sends
+        // kept for this one say why they never arrived.
+        let reason = e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
+        if reason == Some("mesh.start_pending") {
+            return;
+        }
+        // Another start of the same name still runs: its answer decides.
+        if still_running(host, name) {
+            return;
+        }
+        let key = (host.to_owned(), name.to_owned());
+        let failed = hub.outbox.fail_unsettled_to(
+            |t| matches(&key, t),
+            &format!("its session {host}/{name} was never started: {}", e.message),
+        );
+        if !failed.is_empty() {
+            tracing::warn!(host, name, deliveries = failed.len(), "start refused: sends failed");
+        }
+    }
+
+    /// More than this caller's own start of `host`'s `name` is running.
+    fn still_running(host: &str, name: &str) -> bool {
+        let book = book().lock().unwrap_or_else(|e| e.into_inner());
+        book.get(&(host.to_owned(), name.to_owned())).is_some_and(|n| *n > 1)
+    }
 }
 
 /// The keys of named starts through the hub that did not settle, so a `new` sent again for the
@@ -459,12 +546,12 @@ mod unsettled {
                 book.remove(&self.0);
                 return;
             }
-            if book.len() >= MOST && !book.contains_key(&self.0) {
-                if let Some(oldest) =
+            if book.len() >= MOST
+                && !book.contains_key(&self.0)
+                && let Some(oldest) =
                     book.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
-                {
-                    book.remove(&oldest);
-                }
+            {
+                book.remove(&oldest);
             }
             book.insert(self.0.clone(), (key.to_owned(), Instant::now()));
         }

@@ -304,6 +304,7 @@ const MAX_HINTED_WAIT_MS: u64 = 3_600_000;
 /// The wait before attempt `attempts + 1`: the configured `delay`, staggered per chat, or the
 /// failure's own `retry after Ss` when later (jittered as a turn's capacity continuation, at
 /// most [`MAX_HINTED_WAIT_MS`]).
+#[cfg(test)]
 fn retry_wait(delay: u64, failure: &Failure, session_id: &str, attempts: usize) -> u64 {
     let base = super::auto_resume::staggered(delay, session_id);
     with_reset_hint(base, failure, session_id, attempts, crate::store::now_ms())
@@ -1310,7 +1311,7 @@ mod tests {
         // A hint past the cap waits the cap.
         let far = failure("API Error: 503 no non-exhausted accounts, retry after 86400s");
         assert_eq!(retry_wait(10_000, &far, "s1", 0), MAX_HINTED_WAIT_MS);
-        assert_eq!(given_up_text(None, "a1", "x", 4).contains("4 automatic"), true);
+        assert!(given_up_text(None, "a1", "x", 4).contains("4 automatic"));
     }
 
     /// Past the limit the oldest stopped or given-up failures go; a waiting one stays.

@@ -471,6 +471,24 @@ pub fn check_ports(manifest: Option<&SessionManifest>, cwd: &Path, own: &[u16]) 
     check_ports_with(on(), manifest, cwd, own, loopback_taken)
 }
 
+/// The ports a manifest holds, for `_acpmux/info`'s `manifestPorts` (step 17): how many the
+/// session's previews recorded ([`keep_port`]) and how many starts in this daemon found a recorded
+/// one taken ([`ports_taken`]). Counts only, never a port number; none while the switch is off. A
+/// live check reads them to tell a fork or move carried the ports and its start checked them.
+pub fn ports_shown(manifest: Option<&SessionManifest>) -> Option<Value> {
+    ports_shown_with(on(), manifest)
+}
+
+/// [`ports_shown`] with the switch given.
+pub fn ports_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<Value> {
+    on.then(|| {
+        serde_json::json!({
+            "recorded": manifest.map_or(0, |m| m.ports.len()),
+            "takenAtStart": ports_taken(),
+        })
+    })
+}
+
 /// A fork's manifest: its parent's while it works in the same folder; a fork into another
 /// folder derives its own at its first start.
 pub fn for_fork(parent: Option<&SessionManifest>, cwd: &Path) -> Option<SessionManifest> {
