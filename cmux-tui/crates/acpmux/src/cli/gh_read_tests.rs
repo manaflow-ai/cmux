@@ -47,7 +47,8 @@ fn strict_refuses_a_stale_answer_and_an_empty_body() {
     assert_eq!(not_an_answer(&json!({"a": 1}), &fetched), None);
     assert_eq!(not_an_answer(&json!([]), &fetched), None);
     assert!(not_an_answer(&Value::Null, &fetched).is_some_and(|w| w.contains("no body")));
-    let stale = json!({"source": "stale", "ageSecs": 40, "note": "this machine's GitHub budget is spent"});
+    let stale =
+        json!({"source": "stale", "ageSecs": 40, "note": "this machine's GitHub budget is spent"});
     let why = not_an_answer(&json!({"a": 1}), &stale).unwrap_or_default();
     assert!(why.contains("40s") && why.contains("budget is spent"), "{why}");
 }
@@ -66,7 +67,12 @@ fn the_session_is_the_first_key_set() {
 
 #[test]
 fn a_log_line_names_the_caller_and_says_nothing_was_charged() {
-    let ctx = LogContext { caller: "session:lane-1\n", id: Some("12.3"), cwd: "/w", session: "s" };
+    let ctx = LogContext {
+        caller: "session:lane-1\n",
+        id: Some("12.3"),
+        cwd: "/w",
+        ..Default::default()
+    };
     let poller = json!({"source": "cache", "ageSecs": 7});
     let line = log_line("repos/O/R/pulls/1", &poller, &ctx, 1000.12345, Duration::from_millis(42));
     assert_eq!(line["caller"], "session:lane-1");
@@ -84,7 +90,6 @@ fn a_log_line_names_the_caller_and_says_nothing_was_charged() {
 
 #[test]
 fn append_log_adds_one_line_each_time_and_drops_it_under_a_held_lock() {
-    use std::os::unix::io::AsRawFd as _;
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("calls.jsonl");
     append_log(&file, &json!({"n": 1}));
@@ -92,8 +97,8 @@ fn append_log_adds_one_line_each_time_and_drops_it_under_a_held_lock() {
     let text = std::fs::read_to_string(&file).expect("read");
     assert_eq!(text, "{\"n\":1}\n{\"n\":2}\n");
     let lock = std::fs::File::open(dir.path().join("calls.lock")).expect("lock made");
-    // SAFETY: a lock on a descriptor the test owns.
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let _held =
+        cmux_file_lock::FileLock::take(lock, cmux_file_lock::Kind::Exclusive).expect("lock");
     append_log(&file, &json!({"n": 3}));
     assert_eq!(std::fs::read_to_string(&file).expect("read"), text, "held alone: dropped");
 }

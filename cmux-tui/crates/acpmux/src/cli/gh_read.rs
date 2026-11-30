@@ -64,6 +64,16 @@ pub struct GhReadArgs {
 }
 
 pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
+    if let Some(why) = answer(args, json_out).await? {
+        eprintln!("gh-read: {why}");
+        // crash-allow: --strict's caller (a gh wrapper) reads this code as "no answer, read your own way"; nothing is left to drop
+        std::process::exit(NOT_AN_ANSWER);
+    }
+    Ok(())
+}
+
+/// Prints and logs the answer; `Some(why)` is `--strict`'s refusal, with nothing printed.
+async fn answer(args: GhReadArgs, json_out: bool) -> Result<Option<String>> {
     let started = Instant::now();
     let now = unix_now();
     let mut fresh = args.fresh;
@@ -80,10 +90,7 @@ pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
     }
     let reply = match client.request(method::MUX_GITHUB_READ, params).await {
         Ok(reply) => reply,
-        Err(e) if args.strict => {
-            eprintln!("gh-read: {e}");
-            std::process::exit(NOT_AN_ANSWER);
-        }
+        Err(e) if args.strict => return Ok(Some(e.to_string())),
         Err(e) => return Err(e),
     };
     let poller = reply.get("poller").cloned().unwrap_or(Value::Null);
@@ -92,8 +99,7 @@ pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
     if args.strict
         && let Some(why) = not_an_answer(data, &poller)
     {
-        eprintln!("gh-read: {why}");
-        std::process::exit(NOT_AN_ANSWER);
+        return Ok(Some(why));
     }
     if json_out {
         print_json(&reply);
@@ -112,7 +118,8 @@ pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
         }
     }
     if let Some(file) = &args.log {
-        let cwd = std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let cwd =
+            std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let ctx = LogContext {
             caller: args.caller.as_deref().unwrap_or(""),
             id: args.id.as_deref(),
@@ -121,7 +128,7 @@ pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
         };
         append_log(file, &log_line(&args.path, &poller, &ctx, now, started.elapsed()));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Why a reply is no answer for a `--strict` caller: a stale body (it asked for one inside its
@@ -154,7 +161,8 @@ pub(crate) fn repo_of_path(path: &str) -> Option<String> {
 /// The marks file's object, or `{}` when it is missing, too big or not one.
 fn read_marks(file: &Path) -> Value {
     let small = std::fs::metadata(file).is_ok_and(|m| m.len() <= MARKS_MAX_BYTES);
-    let text = if small { std::fs::read_to_string(file).unwrap_or_default() } else { String::new() };
+    let text =
+        if small { std::fs::read_to_string(file).unwrap_or_default() } else { String::new() };
     serde_json::from_str::<Value>(&text).ok().filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
@@ -198,6 +206,7 @@ pub(crate) fn session_of(get: impl Fn(&str) -> Option<String>) -> String {
     SESSION_KEYS.iter().find_map(|k| get(k).filter(|v| !v.is_empty())).unwrap_or_default()
 }
 
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct LogContext<'a> {
     pub caller: &'a str,
     pub id: Option<&'a str>,
@@ -252,30 +261,22 @@ pub(crate) fn log_line(
 /// (holding it alone) never has this line land in the file it is replacing. Best effort: a lock
 /// held past [`LOG_LOCK_WAIT`], or any I/O error, drops the line, never the read.
 pub(crate) fn append_log(file: &Path, line: &Value) {
-    use std::os::unix::io::AsRawFd as _;
+    use cmux_file_lock::{FileLock, Kind};
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let lock_path = file.with_file_name(format!("{stem}.lock"));
     let Ok(lock) = std::fs::OpenOptions::new().create(true).append(true).open(&lock_path) else {
         return;
     };
-    let deadline = Instant::now() + LOG_LOCK_WAIT;
-    loop {
-        // SAFETY: flock on a descriptor this function owns for the call's length.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
-            break;
-        }
-        if Instant::now() >= deadline {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let Ok(_held) =
+        FileLock::take_within(lock, Kind::Shared, LOG_LOCK_WAIT, Duration::from_millis(10))
+    else {
+        return;
+    };
     let mut text = serde_json::to_string(line).unwrap_or_default();
     text.push('\n');
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
         let _ = f.write_all(text.as_bytes());
     }
-    // SAFETY: as above; closing the file would release it too.
-    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
 }
 
 #[cfg(test)]
