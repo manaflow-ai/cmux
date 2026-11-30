@@ -445,8 +445,11 @@ private struct FeedRowBuilder {
         } else {
             let native = NativeMarkdownLayout.make(markdown: item.markdown, width: columnWidth, styles: styles)
             if native.needsWeb {
-                let height = state.webHeight.map { CGFloat($0) } ?? Self.webEstimate(item.markdown, width: columnWidth)
-                let placeholder = attributed(item.markdown.replacingOccurrences(of: "$", with: ""), styles.font(.body))
+                let placeholder = attributed(WebMarkdownSpeech.standIn(item.markdown), styles.font(.body))
+                // Before its body is measured, never shorter than the text that stands in for it until a web view
+                // draws it: a row waiting for its height (the Feed moving) shows that text whole, not cut at its end.
+                let height = state.webHeight.map { CGFloat($0) }
+                    ?? max(Self.webEstimate(item.markdown, width: columnWidth), ceil(nativeTextSize(placeholder, width: columnWidth).height))
                 content = .web(markdown: item.markdown, contentHeight: height, placeholder: placeholder)
                 full = height
             } else {
