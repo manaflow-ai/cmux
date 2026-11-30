@@ -116,13 +116,17 @@ fn prof(kind: HarnessKind, argv: &[&str]) -> HarnessProfile {
 }
 
 #[test]
-fn an_sr_without_claude_proxy_routes_claude_sr_through_the_subrouter_server() {
+fn an_sr_without_claude_proxy_routes_claude_sr_through_the_gateway_server() {
     let dir = std::env::temp_dir().join(format!("acpmux-route-old-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let old = dir.join("sr-old");
     write_executable(
         &old,
-        "#!/bin/sh\necho 'subrouter: unknown command: sr claude proxy' >&2\nexit 1\n",
+        concat!(
+            "#!/bin/sh\necho '",
+            cmux_gateway_wire::wire!(ERROR_PREFIX),
+            " unknown command: sr claude proxy' >&2\nexit 1\n"
+        ),
     );
     let mut cfg = Config::default();
     cfg.harnesses.insert(
@@ -137,7 +141,7 @@ fn an_sr_without_claude_proxy_routes_claude_sr_through_the_subrouter_server() {
     assert_eq!(routed.kind, HarnessKind::ClaudeStdio);
     assert_eq!(routed.argv, vec!["/opt/bin/claude".to_owned()]);
     assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://router.example:31415");
-    assert_eq!(routed.env["ANTHROPIC_CUSTOM_HEADERS"], "X-Subrouter-Agent: claude");
+    assert_eq!(routed.env["ANTHROPIC_CUSTOM_HEADERS"], cmux_gateway_wire::wire!(AGENT_HEADER_LINE));
     assert!(routed.env.contains_key("ANTHROPIC_AUTH_TOKEN"));
     assert_eq!(routed.fallback, None);
     assert!(!cfg.unavailable.contains_key("claude-sr"));
@@ -157,7 +161,11 @@ fn a_failing_sr_never_becomes_an_acp_adapter_under_the_claude_sr_name() {
     let broken = dir.join("sr-broken");
     write_executable(
         &broken,
-        "#!/bin/sh\necho 'subrouter: prepare shared Claude proxy history: file exists' >&2\nexit 0\n",
+        concat!(
+            "#!/bin/sh\necho '",
+            cmux_gateway_wire::wire!(ERROR_PREFIX),
+            " prepare shared Claude proxy history: file exists' >&2\nexit 0\n"
+        ),
     );
     let mut cfg = Config::default();
     cfg.harnesses.insert(

@@ -1,5 +1,5 @@
 //! Root discovery (ALL-CHATS-ON-DEVICE C3): default dirs, env overrides from
-//! the login environment, wrapper layouts (subrouter account homes), roots
+//! the login environment, wrapper layouts (gateway account homes), roots
 //! recorded at launch, and user roots. Every root is a harness data dir that
 //! exists; guarded folders are refused with a reason; roots that resolve to
 //! the same real directory merge into one root with every alias and account.
@@ -67,7 +67,7 @@ pub struct ChatRoot {
     pub source: RootSource,
     /// Every other spelling that reached the same directory.
     pub aliases: Vec<PathBuf>,
-    /// Account labels (subrouter profile dir names, user labels).
+    /// Account labels (account gateway profile dir names, user labels).
     pub accounts: Vec<String>,
 }
 
@@ -123,7 +123,7 @@ pub fn discover_on(input: &DiscoveryInput<'_>, platform: Platform) -> Discovery 
         }
     }
     candidates
-        .extend(subrouter_claude_homes(input).into_iter().map(|spec| (spec, RootSource::Layout)));
+        .extend(gateway_claude_homes(input).into_iter().map(|spec| (spec, RootSource::Layout)));
     candidates.extend(input.recorded.iter().cloned().map(|spec| (spec, RootSource::Recorded)));
     candidates.extend(input.user.iter().cloned().map(|spec| (spec, RootSource::User)));
 
@@ -198,14 +198,14 @@ fn push_unique(list: &mut Vec<String>, value: Option<String>) {
     }
 }
 
-/// Subrouter (`sr claude`) gives each account its own Claude home:
-/// `<SUBROUTER_STATE_DIR|~/.subrouter>/codex/claude/<profile>/projects`.
+/// Account gateway (`sr claude`) gives each account its own Claude home:
+/// `<state dir>/codex/claude/<profile>/projects` (the gateway's state folder, `cmux_gateway_wire::STATE_DIR`).
 /// Most share one physical store through symlinks; the real-path merge
 /// turns them into one root that lists every profile as an account.
-fn subrouter_claude_homes(input: &DiscoveryInput<'_>) -> Vec<RootSpec> {
-    let state = (input.env)("SUBROUTER_STATE_DIR")
+fn gateway_claude_homes(input: &DiscoveryInput<'_>) -> Vec<RootSpec> {
+    let state = (input.env)(cmux_gateway_wire::STATE_DIR_ENV)
         .filter(|value| !value.is_empty())
-        .map_or_else(|| input.home.join(".subrouter"), PathBuf::from);
+        .map_or_else(|| input.home.join(cmux_gateway_wire::STATE_DIR), PathBuf::from);
     if (input.refuse)(&state).is_some() {
         return Vec::new();
     }

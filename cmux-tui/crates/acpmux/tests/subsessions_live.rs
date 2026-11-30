@@ -4,7 +4,7 @@
 //! one child, and the daemon refuses the second child (width) and the
 //! child's own child (depth) with advice the agent reads back.
 //!
-//! Needs the agent CLIs and a model route (the subrouter ignores the key):
+//! Needs the agent CLIs and a model route (the account gateway ignores the key):
 //!
 //! ```text
 //! ACPMUX_SUBSESSIONS_LIVE_CLAUDE=/abs/claude ANTHROPIC_BASE_URL=http://127.0.0.1:31415 \

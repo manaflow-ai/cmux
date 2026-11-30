@@ -878,7 +878,7 @@ acpmux run -m claude/opus "…"                     # that harness, that model
 acpmux run -m codex/gpt-5.5 "…"
 acpmux run -m opencode/zai/glm-5.1 "…"            # provider/model ids keep their slashes
 acpmux run -m opencode/big-pickle "…"             # OpenCode lists it as opencode/big-pickle: the full id is used
-acpmux run -m pi/subrouter/gpt-5.6-sol "…"
+acpmux run -m pi/gateway/gpt-5.6-sol "…"
 acpmux run -m omp "…"; acpmux run -m prime "…"    # forks are their own families
 acpmux run -m gpt-5.5 "…"                         # error: "gpt-5.5" is a model id: write codex/gpt-5.5
 acpmux run "…"                                    # no flag: the default harness and its defaults
@@ -908,7 +908,7 @@ build that includes this command; installing a newer binary does not restart the
 
 **A family resolves to exactly one profile, or fails.** Its `prefer` list, else its only
 profile, else the profile named like it. Two profiles and no preference is an error naming
-both, never a guess. `-m claude` is the user's own Claude login. The subrouter pool (`claude-sr`) is never preferred automatically;
+both, never a guess. `-m claude` is the user's own Claude login. The account gateway pool (`claude-sr`) is never preferred automatically;
 choose it with `acpmux defaults claude prefer=claude-sr,claude` or `-m claude-sr`.
 
 **Defaults** fill in what the flag leaves out, per family or profile: model, effort, policy,
@@ -1416,7 +1416,7 @@ in says what the agent had, how the terminal signs in (the Claude home, keys, se
 keychain) and the fix, ending with Claude's own words. A
 discovered `claude-cr` or `claude-sr` launcher is checked at daemon start (`--version`) and
 dropped, with a log line, when the installed CLI cannot run it; `claude` then has no
-fallback instead of failing over into a launcher that dies at once. When a subrouter server is
+fallback instead of failing over into a launcher that dies at once. When an account gateway server is
 known, the launcher instead becomes a copy of `claude` routed through that server, but only when
 `claude` is acpmux's own adapter: `claude-sr` never becomes an ACP adapter, and the pool never
 falls back onto one.
@@ -1665,15 +1665,13 @@ Stopping a session kills the agent's whole process group, so background shells t
 started stop with it. Resume afterwards is exact, but the agent no longer remembers those
 processes.
 
-## Subrouter: Claude across many accounts (explicit choice only)
+## Account gateways: Claude across many accounts (explicit choice only)
 
-[Subrouter](https://github.com/manaflow-ai/subrouter) is a local proxy that spreads Claude and
-Codex traffic across subscription accounts and fails over when one hits its limit. When `sr`
-is installed, acpmux discovers a `claude-sr` profile that launches Claude through the pool
-(`sr claude proxy`, which accepts acpmux's stream-json flags, `--session-id` and `--resume`).
-It is used only when named, or in a `prefer` or `fallback` the user writes.
+When an account gateway's `sr` launcher is installed, acpmux discovers a `claude-sr` profile that
+runs Claude through it (`sr claude proxy`). It is used only when named, or in a `prefer` or
+`fallback` the user writes.
 
-- `acpmux run -m claude-sr "…"` always uses the pool; the pool picks the account with the
+- `acpmux run -m claude-sr "…"` always uses the gateway; it picks the account with the
   most quota and keeps the conversation sticky to it.
 - A session whose account reports a usage or rate limit mid-turn is moved onto its profile's
   `fallback` automatically: the agent process is replaced by one that resumes the same Claude

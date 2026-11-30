@@ -96,10 +96,10 @@ fn a_resumed_chat_names_the_configured_model_provider() {
     );
     let ask = resume.server.iter().find(|m| m["method"] == "config/read").expect("asks codex");
     let released = split(tr.from_server(&json!({"jsonrpc": "2.0", "id": ask["id"],
-        "result": {"config": {"model_provider": "subrouter"}}})));
+        "result": {"config": {"model_provider": "team-gateway"}}})));
     let resumed =
         released.server.iter().find(|m| m["method"] == "thread/resume").expect("released");
-    assert_eq!(resumed["params"]["modelProvider"], "subrouter");
+    assert_eq!(resumed["params"]["modelProvider"], "team-gateway");
     assert_eq!(resumed["params"]["threadId"], "t");
     // Its answer reaches the hub as before.
     let opened = split(tr.from_server(&json!({"id": resumed["id"],

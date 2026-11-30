@@ -29,7 +29,7 @@
 //!   wait (5 s by default), so 100 chats are all back within about 35 s, and a cut among them
 //!   starts the next outage, holding the rest again.
 //! - **Who it never holds.** A person's chat, a coordinator, a leader, Chief, a priority lane
-//!   (the subrouter class `interactive`, `subrouter_priority.rs`): they have the gateway's
+//!   (the account gateway class `interactive`, `gateway_priority.rs`): they have the gateway's
 //!   reserve, so their calls are no sign of the background pool and they never wait on it.
 //!   Nor a person's own Retry (`_acpmux/retry`), nor a rate limit (its own hold,
 //!   `rate_hold.rs`), nor a full disk.
@@ -257,7 +257,7 @@ impl Hub {
             meta.created_by.as_ref(),
             session.person.load(Ordering::SeqCst),
         );
-        self.subrouter_priority(session, &meta, for_person) == crate::subrouter_priority::BACKGROUND
+        self.gateway_priority(session, &meta, for_person) == crate::gateway_priority::BACKGROUND
     }
 
     async fn gate_timing(&self) -> Timing {

@@ -68,12 +68,12 @@ const INTERACTIVE_WAIT: Duration = Duration::from_secs(30);
 const BACKGROUND_WAIT: Duration = Duration::from_secs(10);
 /// A busy answer's Retry-After is full jitter: uniform in 1..=this many seconds (GatewayQueue.ts: min(30, 2 x 5)).
 const BUSY_RETRY_AFTER_MAX_S: u64 = 10;
-/// Of [`MAX_CALLS`], the calls only an interactive one may take (`x-subrouter-priority: interactive`:
-/// the person's chats and coordinators, acpmux `subrouter_priority.rs`): background calls (lanes,
+/// Of [`MAX_CALLS`], the calls only an interactive one may take (`the priority header: interactive`:
+/// the person's chats and coordinators, acpmux `gateway_priority.rs`): background calls (lanes,
 /// helpers, subagents) reach the limit first, so Leo can still talk to his chats under load.
 const INTERACTIVE_RESERVE: usize = MAX_CALLS / 4;
-/// The request header naming a call's priority; sent upstream too, so the subrouter reserves the same.
-const PRIORITY_HEADER: &str = "x-subrouter-priority";
+/// The request header naming a call's priority; sent upstream too, so the account gateway reserves the same.
+const PRIORITY_HEADER: &str = cmux_gateway_wire::PRIORITY_HEADER_LOWER;
 /// All calls' request bodies held at once, from the first body frame until the provider call ends.
 const MAX_HELD_BYTES: usize = 64 * 1024 * 1024;
 // timeout: a WebSocket upgrade that never completes fails the connect.

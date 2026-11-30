@@ -447,7 +447,7 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
     /// The harness store of an adopted chat that no profile's store holds
-    /// (a subrouter account home, a root the person added; cx-vx54). acpmux
+    /// (a gateway account home, a root the person added; cx-vx54). acpmux
     /// found it in its own chat index, never in a request; every spawn runs
     /// the harness on it (``SessionMeta::apply_chat_store``).
     #[serde(default, skip_serializing_if = "Option::is_none")]

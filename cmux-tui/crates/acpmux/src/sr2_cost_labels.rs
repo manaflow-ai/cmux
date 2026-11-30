@@ -1,19 +1,19 @@
 //! sr2 cost labels: when a Claude Code agent's final `ANTHROPIC_BASE_URL` is
 //! the sr2 gateway, its requests carry which cmux agent, workspace and
 //! acpmux session they belong to, so `sr2 costs --by agent|workspace` can
-//! split dollars (subrouter `docs/sr2-costs.md`). The gateway reads and
+//! split dollars (account gateway `docs/sr2-costs.md`). The gateway reads and
 //! deletes these headers before anything goes upstream; they are labels,
 //! not credentials. A base URL that is not the sr2 gateway gets nothing, so
 //! the ids never go to a provider directly. `sr2 claude` (the `claude-sr2`
 //! harness) adds the same lines itself.
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::gateway_session::HEADERS_ENV;
 
 const AGENT: &str = "X-Cmux-Agent-Id";
 const WORKSPACE: &str = "X-Cmux-Workspace-Id";
 const SESSION: &str = "X-Cmux-Session";
 /// `0` turns the labels off.
-pub const OFF_ENV: &str = "SUBROUTER2_COST_LABELS";
+pub const OFF_ENV: &str = cmux_gateway_wire::V2_COST_LABELS_OFF_ENV;
 const MAX_LABEL: usize = 128;
 
 /// The lane VM's model front: a loopback relay whose every route is the sr2

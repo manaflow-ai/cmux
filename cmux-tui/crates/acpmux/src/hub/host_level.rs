@@ -71,7 +71,7 @@ pub(super) fn pool_serves_person(
 ) -> bool {
     made_for_a_person(created_by, person)
         // fleet-only-ok: every Cloud chat user's start sends this tag (not fleet tooling).
-        || (priority == Some(crate::subrouter_priority::INTERACTIVE)
+        || (priority == Some(crate::gateway_priority::INTERACTIVE)
             && created_by.is_none_or(|c| c.kind == crate::store::CreatorKind::Script))
 }
 
@@ -96,10 +96,10 @@ pub(super) fn made_for_a_person(
 pub(super) const MOVE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Hub {
-    /// The subrouter priority `session`'s agent starts with (`subrouter_priority.rs`
-    /// [`crate::subrouter_priority::classify_role`]): its tag `priority`, else its role, from
+    /// The account gateway priority `session`'s agent starts with (`gateway_priority.rs`
+    /// [`crate::gateway_priority::classify_role`]): its tag `priority`, else its role, from
     /// how many live chats on this machine report to it (`lane.reportsTo`), else its name.
-    pub(super) fn subrouter_priority(
+    pub(super) fn gateway_priority(
         &self,
         session: &Session,
         meta: &crate::store::SessionMeta,
@@ -116,8 +116,8 @@ impl Hub {
                 })
             })
             .count();
-        let tag = meta.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.as_str());
-        crate::subrouter_priority::classify_role(&meta.name, for_person, leads, tag)
+        let tag = meta.tags.get(crate::gateway_priority::TAG).map(|t| t.value.as_str());
+        crate::gateway_priority::classify_role(&meta.name, for_person, leads, tag)
     }
 
     /// Whether the agent start of `session` beginning now is a person's: the chat on a person's
