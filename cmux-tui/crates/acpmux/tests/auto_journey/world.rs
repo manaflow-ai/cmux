@@ -207,8 +207,12 @@ impl World {
         // another id, so the laptop's kill of its own tree does not reach them.
         let machine_hub = hub(agent, json!({"ACPMUX_SESSION_ID": "on-the-cloud-machine"}));
         let root = dir.path().join("machine");
-        let options =
-            HolderOptions { clock: machine_clock.clone(), network: None, new_chats: None };
+        let options = HolderOptions {
+            clock: machine_clock.clone(),
+            network: None,
+            new_chats: None,
+            ..HolderOptions::default()
+        };
         let cloud = Arc::new(phone.as_machine(VM));
         let (reader, holder) = attach_with(machine_hub.clone(), cloud, vm(), root.clone(), options);
         // The reader ends with the test's runtime.
@@ -228,8 +232,12 @@ impl World {
         let cloud = Arc::new(self.laptop_net.clone());
         let importer: Arc<dyn SessionImporter> =
             Importer::new(hub.clone(), cloud.clone(), root.clone());
-        let options =
-            HolderOptions { clock: self.laptop_clock.clone(), network: None, new_chats: None };
+        let options = HolderOptions {
+            clock: self.laptop_clock.clone(),
+            network: None,
+            new_chats: None,
+            ..HolderOptions::default()
+        };
         let holder = spawn_holder_with(hub.clone(), cloud, device(), importer, options);
         Daemon { hub, holder, root }
     }
