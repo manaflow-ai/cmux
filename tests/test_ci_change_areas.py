@@ -2620,7 +2620,9 @@ def test_a_pull_request_cannot_unroute_a_workflow_by_editing_ci_yml() -> None:
 
 
 def test_helper_named_by_product_source_or_a_native_test_fails_open() -> None:
-    assert helper_areas({"Sources/Build.swift": "// scripts/ci/helper.py\n"}) is None
+    # Code that names it (a comment alone runs nothing: _SLASH_COMMENT_SUFFIXES, #64822).
+    assert helper_areas({"Sources/Build.swift": 'let helper = "scripts/ci/helper.py"\n'}) is None
+    assert helper_areas({"Sources/Build.swift": "// scripts/ci/helper.py\n"}) == areas()
     native = (frozenset({"tests/test_helper.py"}), frozenset({"tests/test_helper.py"}))
     assert helper_areas({}, references=native) is None
 
@@ -5387,7 +5389,10 @@ def test_web_workflow_parallelizes_typecheck_tests_and_browser_checks() -> None:
     assert "playwright" not in typecheck
     assert "bun run vercel-build" in production
 
-    assert 'shard: ["1/4", "2/4", "3/4", "4/4"]' in tests
+    # #66350: every event runs all four shards; a post-merge probe of one red shard (inputs.only web-tests-N) runs it alone.
+    assert """|| '["1/4","2/4","3/4","4/4"]') }}""" in tests
+    for n in range(1, 5):
+        assert f"""inputs.only == 'web-tests-{n}' && '["{n}/4"]'""" in tests, n
     assert './scripts/run-tests.sh --shard "${{ matrix.shard }}"' in tests
 
     assert "actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae" in instant
@@ -6104,7 +6109,7 @@ def test_guard_python_setup_is_scoped_to_owning_groups() -> None:
         "matrix.group == 'app-host-cache' || "
         "matrix.group == 'release-notary' || matrix.group == 'release-tooling') }}"
     ) in prepare_block
-    assert "python3 -m venv" in prepare_block
+    assert "bash scripts/ci/venv-with-packages.sh \"$RUNNER_TEMP/workflow-guard-venv\"" in prepare_block
     assert "packages=(PyYAML==6.0.3)" in prepare_block
     assert 'if [[ "${{ matrix.group }}" == "release-tooling" ]]; then' in prepare_block
     assert "packages+=(bashlex==0.18)" in prepare_block

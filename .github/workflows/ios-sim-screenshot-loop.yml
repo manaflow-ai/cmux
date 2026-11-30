@@ -34,6 +34,8 @@ on:
       - Packages/iOS/**
       - scripts/ci/cmux-next-ios-sim.sh
       - .github/workflows/ios-sim-screenshot-loop.yml
+      # Prose (package READMEs, the App Review notes) no build or screenshot reads (tests/test_ci_docs_only_prs.py).
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -75,7 +77,7 @@ jobs:
     # (the image is never pulled: the granted Mac is the container). Unset: the labels below, as before. A fork's
     # pull request never takes a slot.
     container: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && vars.CI_IOS_SIM_LOOP_SLOT != '' && 'ubuntu:24.04' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_IOS_SIM_LOOP_SLOT || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && (vars.CI_LIGHT_LANE_RUNNER || (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_IOS_SIM_LOOP_SLOT || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && (vars.CI_LIGHT_LANE_RUNNER || (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     continue-on-error: true
     # The hosted simulator build and both UI suites can exceed an hour. Keep the
     # fire-and-forget run alive long enough to produce its screenshots instead of
@@ -135,5 +137,5 @@ jobs:
             artifacts/ios-sim/ui-video.mp4
             artifacts/ios-sim/SUMMARY.md
             artifacts/ios-sim/ui-tests-failures.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn

@@ -32,7 +32,7 @@ import { STARTED_SESSIONS } from "../started/startedSessions";
 import type { LiveWait } from "./liveWait";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
 import { QUESTION_RECORD } from "../question/record";
-import { answerOf, chosenAnswer, nextStepAsk, pickedAnswer, type NextStepAsk } from "./nextStepAsk";
+import { answerOf, chosenAnswer, decisionIds, decisionOf, nextStepAsk, pickedAnswer, type NextStepAsk } from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
@@ -1054,11 +1054,12 @@ export function turnViewFrom(
     });
   }
   // A reused card a later one now supersedes changed: the unchanged prefix ends before it.
-  // From the last kept card, back over the cards still waiting on the person or answered out of
-  // order: a click on an older pinned card settles it, so the waiting run is settled again.
+  // From the last kept card, back over the cards not settled for good or answered out of order: a
+  // click on an older pinned card, a later prompt naming its decision id, or a later asking of the
+  // same decision settles it, so that run is settled again.
   let settleFrom = Math.max(0, keptCards - 1);
   // ends: `settleFrom` falls by one each pass, to 0 at most
-  while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.spoke || nextSteps[settleFrom - 1]!.outOfOrder))
+  while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastCompleted));
@@ -1143,14 +1144,24 @@ const recoveredRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 const failedRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 
 /// A next-step card in a turn view: its index in the drawn rows, the row as its turn shaped it,
-/// whether the person said anything after it before the next card, and whether the answer clicked
-/// on it came after a later card (`settleNextSteps`).
+/// whether the person said anything after it before the next card, whether the answer clicked
+/// on it came after a later card, and whether it is settled for good: answered, or a recap a later
+/// card follows (`settleNextSteps`). A card not settled for good is settled again on each change.
 type NextStepAt = {
   at: number;
   row: AcpmuxRow;
   spoke?: boolean;
   outOfOrder?: boolean;
+  settled?: boolean;
 };
+
+/// What makes two cards one decision: the decision id their answers carry (nextStepAsk.ts
+/// `decisionOf`), else the question itself, case and spacing aside. Undefined for a recap.
+function decisionKey(ask: NextStepAsk): string | undefined {
+  if (!ask.question) return undefined;
+  const id = decisionOf(ask);
+  return id ? `id:${id}` : `q:${ask.question.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
 
 /// A card's version spans its shaped version and its settled state (none, answered, superseded,
 /// both), so its memo and height cache redraw when it settles.
@@ -1169,10 +1180,16 @@ const personPrompt = (row: AcpmuxRow) =>
 /// prompt after it that picks one of its answers settles it with that answer, and a later card
 /// (the agent's next wrap-up or tagged ask) supersedes it once the person said something between
 /// them, showing what they said. Turns other agents' messages started answer nothing, so a card they
-/// follow, a later card's included, stays a question waiting on the person (Leo, 2026-11-06). Until
-/// then its buttons still send, whatever came between. Each card's `spoke` records whether the
-/// person said anything before the next card. Returns the first index whose row it changed,
-/// `out.length` for none.
+/// follow, a later card's of another question included, stays a question waiting on the person (Leo,
+/// 2026-11-06). Until then its buttons still send, whatever came between.
+///
+/// One decision asked again settles as one (Leo, 2026-11-29, on a card he had answered by typing:
+/// why is this card still showing): a typed answer that quotes another asking of it, or
+/// none, still picks its answer (`pickedAnswer`); a person's prompt anywhere after it that names its
+/// decision id answers it; and a later asking of the same decision (`decisionKey`) takes it over,
+/// with the answer that later asking got. Each card's `spoke` records whether the person said
+/// anything before the next card. Returns the first index whose row it changed, `out.length` for
+/// none.
 function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): number {
   let changed = out.length;
   const put = (at: number, row: AcpmuxRow) => {
@@ -1201,10 +1218,32 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
       break;
     }
   }
+  // Each decision's cards from `from` on, and the person's prompts after the first of them that
+  // name a decision id one of them carries: what answers a card anywhere after it.
+  const keys: (string | undefined)[] = [];
+  const ids = new Set<string>();
   for (let index = from; index < cards.length; index += 1) {
+    const ask = cards[index]!.row.nextStep!.ask;
+    keys[index] = decisionKey(ask);
+    const id = decisionOf(ask);
+    if (id) ids.add(id);
+  }
+  const named = new Map<string, number[]>();
+  if (ids.size && from < cards.length)
+    for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
+      const said = personPrompt(out[later]!);
+      if (said === undefined) continue;
+      for (const id of decisionIds(said))
+        if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+    }
+  // Newest first, so a card asked again knows its later asking's answer.
+  const answered = new Map<string, string | undefined>();
+  for (let index = cards.length - 1; index >= from; index -= 1) {
     const { at, row } = cards[index]!;
     const { ask } = row.nextStep!;
     const next = index + 1 < cards.length ? cards[index + 1]!.at : out.length;
+    const key = keys[index];
+    const id = decisionOf(ask);
     const mine = own.get(index);
     let answer: string | undefined;
     if (mine !== undefined) {
@@ -1222,14 +1261,24 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
         first ??= said;
         answer ??= pickedAnswer(ask, said);
       }
+    // A prompt after it that names its decision id answers it, wherever it came.
+    if (answer === undefined && id) {
+      const by = named.get(id)?.find((later) => later > at && !(claimed.has(later) && claimed.get(later) !== index));
+      if (by !== undefined) answer = chosenAnswer(ask, personPrompt(out[by]!)!);
+    }
+    // Asked again later: the later asking stands for it, with that asking's answer.
+    const askedAgain = key !== undefined && answered.has(key);
+    if (answer === undefined && askedAgain) answer = answered.get(key!);
+    const superseded = (index + 1 < cards.length && (first !== undefined || !ask.question)) || askedAgain;
+    if (answer === undefined && superseded && first !== undefined) answer = chosenAnswer(ask, first);
+    if (key !== undefined && (!answered.has(key) || answered.get(key) === undefined)) answered.set(key, answer);
     cards[index] = {
       at,
       row,
       spoke: first !== undefined,
       ...(mine !== undefined && mine >= next && { outOfOrder: true }),
+      ...((answer !== undefined || (superseded && !ask.question)) && { settled: true }),
     };
-    const superseded = index + 1 < cards.length && (first !== undefined || !ask.question);
-    if (answer === undefined && superseded && first !== undefined) answer = chosenAnswer(ask, first);
     if (answer === undefined && !superseded) {
       put(at, row);
       continue;
@@ -1573,6 +1622,12 @@ function shapedTurn(
     const sent = last && liveLine.length === 0 ? sentAfterTurn(held) : undefined;
     const sentRow = sent ? sentLine(sent) : undefined;
     const line = sent && sentRow ? [...sentHeader(sent, sentRow, expanded), sentRow] : liveLine;
+    // Its date line comes in the send's frame too, as the turn it opens draws it (`showsTimestamp`
+    // against this turn's answer): drawn only once that turn opened, it came a frame after the
+    // prompt and moved it down.
+    if (sent && sentDated(sent, user, rows, start, end)) {
+      held.splice(held.length - 1, 0, { id: `${DATE}-${sent.id}`, version: 1, at: sent.at, kind: DATE });
+    }
     // Other agents' messages that started a finished turn are its "Worked for"'s first entries
     // (``isAgentPrompt``): out of sight while it is closed, right under its line while it is open,
     // in time order before the work. While the turn runs, or when it did nothing to fold (a reply
@@ -1801,6 +1856,15 @@ const fold = (body: readonly AcpmuxRow[], user: AcpmuxRow) =>
 /// The person's latest prompt held after a turn that ended, still sending or taken but not yet
 /// written by acpmux (`pending`), or none: a failed one waits for Retry, and another session's
 /// message draws in the group of waiting messages.
+/// Whether `sent`, held after the turn at `rows[start]` (`sentAfterTurn`), shows the date line the
+/// turn it opens will show (`dated` in ``turnView``), with this turn as the one before it.
+function sentDated(sent: AcpmuxRow, user: AcpmuxRow, rows: readonly AcpmuxRow[], start: number, end: number): boolean {
+  let answerAt: number | undefined;
+  for (let at = start + 1; at < end; at += 1) if (isAnswer(rows[at]!)) answerAt = rows[at]!.at;
+  // `now` only counts for a chat's first turn, which this is not.
+  return showsTimestamp({ promptAt: sent.at }, { promptAt: user.at, answerAt }, 0, false);
+}
+
 function sentAfterTurn(held: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   const sent = held.at(-1);
   return sent?.pending && !sent.failed && !sent.incoming && !sent.received ? sent : undefined;
@@ -1986,8 +2050,10 @@ const isOwnSteer = (row: AcpmuxRow) => !row.incoming && !row.received;
 /// fold above it would close onto the next one with nothing between them, so it folds in place, the
 /// nearest fold's entry. The default `answer` arm keeps one work disclosure across received
 /// messages, with only the turn's answer beside it; only a personal steer splits that disclosure.
+/// Under the `umbrella` arm the person's steer splits only after such a reply too (`umbrellaSteers`).
 const startsFold = (row: AcpmuxRow, replied: boolean) =>
-  splitsFold(row) && (isOwnSteer(row) || (replied && experimentArm(turnFoldReplies) !== "answer"));
+  splitsFold(row) &&
+  (isOwnSteer(row) ? replied || !umbrellaSteers() : replied && experimentArm(turnFoldReplies) !== "answer");
 /// A reply that lets another agent's message start a fold (`startsFold`), read the same way off the
 /// drawn body (foldSegments) and the raw rows (`foldStarts`): one the turn draws (a bare "." only
 /// where it answers the person, `answeringPerson`), and not a background turn's.
@@ -2534,7 +2600,7 @@ function shapeTurn(
   if (isVisiblyEmptyMessage(user) && body.length === 0 && summary.status === "completed") return [];
   // Each message that came in mid-turn ends a fold of its own (`inOrder`, foldSegments), so the work
   // after it folds below it and nothing draws above a message it came after.
-  const inOrder = style.conclusion && experimentArm(turnFoldSteered) === "in-order";
+  const inOrder = style.conclusion && foldsInOrder();
   const segments = foldSegments(user, body, inOrder);
   const answer = segments.find((segment) => segment.takeaway)?.takeaway;
   // The turn's one clock (`turnClock`): the "Worked for" reads what its "Working for" read, from the
@@ -3031,6 +3097,23 @@ function shapeTurn(
   // The chat's last turn, ended, whose GitHub call found no connection for this chat: its footer
   // draws one Connect GitHub card (githubConnect.ts), gone once a prompt follows the turn.
   const githubConnect = offers ? githubConnectNeed(body) : undefined;
+  // A failed turn with nothing to fold still says how long it ran: "Failed after 6s" over its card,
+  // as a turn with work reads (Leo, 2026-11-29: "these failed things probably still need some kind
+  // of worked for otherwise the empty thing is weird"). The line holds nothing (`foldEmpty`), so it
+  // draws no chevron and opens to nothing (c-763204aef8). It takes the running header's id, so the
+  // "Working for" that stood there swaps its words in place at the end.
+  const failedTime = workedDurationMs ?? summary.durationMs;
+  if (isFailed(summary) && failedTime !== undefined && !shaped.some((row) => row.kind === WORKED))
+    shaped.unshift({
+      id: turnHeaderId(user.id),
+      version,
+      at: user.at,
+      kind: WORKED,
+      status: summary.status,
+      durationMs: failedTime,
+      foldEmpty: true,
+      workedAlone: true,
+    });
   shaped.push({
     ...summary,
     folded,
@@ -4184,6 +4267,22 @@ const ownSteerIn = (row: AcpmuxRow) =>
   !isVisiblyEmptyMessage(row) &&
   (continuesTurn(row) || sentSteer(row));
 
+/// The index in `turn` of the last steer that splits its fold under the `umbrella` arm: one the agent
+/// drew a reply before, since the last split (`startsFold`). -1 when every steer came into silence,
+/// so the running turn draws whole under one "Working for", each steer in it where it arrived.
+function lastSplittingSteer(turn: readonly AcpmuxRow[]): number {
+  let at = -1;
+  let replied = false;
+  for (let index = 0; index < turn.length; index += 1) {
+    const row = turn[index]!;
+    if (ownSteerIn(row) && replied) {
+      at = index;
+      replied = false;
+    } else if (repliesInFold(row)) replied = true;
+  }
+  return at;
+}
+
 /// A running turn the person sent a message into, drawn as it will end (cmux#66217). The ended turn
 /// folds in order (turnFoldSteered.experiment.ts `in-order`): a closed "Worked for" over the work
 /// before the message, the reply before it in sight, the message, then the work after it under a
@@ -4213,7 +4312,8 @@ function steeredLiveTurn(
   if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
   let at = -1;
   // ES2022 has no findLastIndex (tsconfig `lib`).
-  for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
+  if (umbrellaSteers()) at = lastSplittingSteer(turn);
+  else for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
   if (at < 0) return undefined;
   // A call still going when the person sent stays in the stretch it started in, folded where the
   // ended turn keeps it: moved under the message (`afterSends`), it went back up at the end.
@@ -5377,7 +5477,13 @@ export function turnFoldFor(rows: readonly AcpmuxRow[], index: number): string |
 /// Whether a finished turn's folds split at each message that came in mid-turn
 /// (turnFoldSteered.experiment.ts `in-order`, foldSegments). A family with no turn fold draws every
 /// fold open, so its keys never matter.
-const foldsInOrder = () => experimentArm(turnFoldSteered) === "in-order";
+const foldsInOrder = () => {
+  const arm = experimentArm(turnFoldSteered);
+  return arm === "in-order" || arm === "umbrella";
+};
+/// The `umbrella` arm (turnFoldSteered.experiment.ts): a steer splits the turn's fold only after a
+/// reply the agent drew since the fold started; a silent stretch stays under one Working for.
+const umbrellaSteers = () => experimentArm(turnFoldSteered) === "umbrella";
 
 /// The rows a turn's fold anchored at `start` holds: from `from` up to `end` (exclusive), the next
 /// prompt that opens a turn, or, split in order, the next fold's start (`foldStarts`). Another agent's

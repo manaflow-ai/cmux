@@ -28,6 +28,12 @@ on:
       - scripts/cmux-next/degenerate-lab/**
       - .github/workflows/cmux-next-degenerate-lab.yml
       - webviews/bench/degenerate-chat-frames.bench.ts
+      # The daemon's store and journal and the god test: their restart, attach and shutdown
+      # budgets (god_daemon.rs) regressed on base unmeasured once (#65644's replay at the next
+      # open, 3.6-4.1 s to attach), since no PR that changed them ran this lab.
+      - cmux-tui/crates/acpmux/src/store/**
+      - cmux-tui/crates/cmux-journal/**
+      - cmux-tui/crates/acpmux/tests/god_daemon.rs
   workflow_dispatch:
     inputs:
       preset:
@@ -103,30 +109,49 @@ jobs:
       # is the design. So a miss asks this workflow's own runs: a push run today whose report marked the day done.
       # A refused read is not a "no": run 46240936015 (08:05Z 11-29) got "API rate limit exceeded for
       # installation" on the runs list, planned the lab anyway and ran the whole matrix a third time that day
-      # (~380 job-min, after 46217841615's 590 and 46228924583's 488). So a read is tried three times, and one
-      # still refused skips the lab before 18:00Z: nightly-next gets many pushes a day, and the next one asks
-      # again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
+      # (~380 job-min, after 46217841615's 590 and 46228924583's 488). So a refused read skips the lab before 18:00Z:
+      # nightly-next gets many pushes a day, and the next one asks again. From 18:00Z a refused read plans the lab, so a day the API refuses all day still gets its night.
       # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
       # (tests/test_ci_degenerate_lab_once_a_day.py)
+      # A refused REST read cannot say whether tonight's matrix already ran, and from FAIL_OPEN_FROM_HOUR it planned
+      # the whole matrix anyway: on 2026-11-29 run 46306227246 (20:23Z, marked done 21:51Z) and run 46312553805
+      # (21:52Z, "API rate limit exceeded for installation" on both reads) each took ~17 one-job
+      # cmux-gcp-perf-jit-x64 VMs for up to 150 min, and the perf cron's Linux parts on that label waited behind
+      # them (NOW red runner:label:cmux-gcp-perf-jit-x64, start p90 33 min over 206 starts, max 2 h 15 min). This
+      # marker is an Actions cache entry saved when a push plans the lab ("Remember tonight's start" below): the
+      # cache service is not the REST API, so a refused read still sees it.
+      - name: Look for tonight's start
+        id: started
+        if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/degenerate-lab-started
+          key: ${{ steps.day.outputs.key }}-started
+          lookup-only: true
+
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          FAIL_OPEN_FROM_HOUR: "18"
+          # 23, not 18: every push from 18:00Z whose reads were refused planned another full matrix (see "Look for
+          # tonight's start"); from 23:00Z a refused read plans it only when no push started it today.
+          FAIL_OPEN_FROM_HOUR: "23"
+          STARTED_TODAY: ${{ steps.started.outputs.cache-hit }}
         run: |
           set -uo pipefail
           day="$(date -u +%Y-%m-%d)"
-          # Three tries, 15 s and 45 s apart: a rate limit or a 5xx is a refusal, not an empty answer.
-          read_api() {
-            local out try
-            for try in 1 2 3; do
-              if out="$(gh api "$@")"; then printf '%s' "$out"; return 0; fi
-              [ "$try" = 3 ] || sleep $(( try == 1 ? 15 : 45 ))
-            done
-            return 1
-          }
+          # One try: a rate limit or a 5xx is a refusal, not an empty answer. No retry loop: the installation
+          # budget is hourly, so a retry 15 or 45 s later only spends more of it
+          # (tests/test_ci_no_github_token_polling.py); the next push asks again.
+          read_api() { gh api "$@"; }
           refused() {
+            if [ "${STARTED_TODAY:-}" = true ]; then
+              echo "$1, and a push already started the lab $day (cache marker): no lab run on this push"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [ "$(date -u +%-H)" -ge "$FAIL_OPEN_FROM_HOUR" ]; then
               echo "$1, and it is past ${FAIL_OPEN_FROM_HOUR}:00Z: planning the lab so $day gets its night"
               exit 0
@@ -136,7 +161,7 @@ jobs:
             exit 0
           }
           runs="$(read_api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-degenerate-lab.yml/runs?event=push&branch=$GITHUB_REF_NAME&created=%3E%3D${day}T00:00:00Z&per_page=50" \
-            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || refused "the runs list was refused three times"
+            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id")" || refused "the runs list was refused"
           unread=0
           for id in $runs; do
             if ! marked="$(read_api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
@@ -182,6 +207,15 @@ jobs:
           echo "$matrix"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "run=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/degenerate-lab-started" && date -u > "$RUNNER_TEMP/degenerate-lab-started/at"
+
+      - name: Remember tonight's start
+        if: github.event_name == 'push' && steps.plan.outputs.run == 'true' && steps.started.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/degenerate-lab-started
+          key: ${{ steps.day.outputs.key }}-started
 
   run:
     needs: plan
@@ -271,7 +305,7 @@ jobs:
         with:
           name: degenerate-lab-run-${{ matrix.name }}
           path: ${{ runner.temp }}/degenerate-lab
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn
 
   report:
@@ -312,7 +346,7 @@ jobs:
           path: |
             ${{ runner.temp }}/degenerate-lab/god-small.json
             ${{ runner.temp }}/degenerate-lab/summary.md
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn
 
       # Marked once every job finished, a panic included: a red run is a finding for the report, and
@@ -330,7 +364,7 @@ jobs:
         with:
           name: ${{ needs.plan.outputs.key }}
           path: ${{ runner.temp }}/degenerate-lab-marker
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
 
       - name: Fail on a failed run
         if: steps.merge.outputs.status != '0'
