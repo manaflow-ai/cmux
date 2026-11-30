@@ -173,6 +173,8 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+#[cfg(unix)]
+mod doctor;
 mod egress_status;
 mod event_match;
 #[cfg(unix)]
@@ -1277,6 +1279,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| change_background::run_if_requested(args))
         .or_else(|| customize::run_if_requested(args))
         .or_else(|| debug_perf::run_if_requested(args))
+        .or_else(|| doctor::run_if_requested(args))
         .or_else(|| script::run_if_requested(args))
         .or_else(|| setup::run_if_requested(args))
         .or_else(|| remote_host::run_if_requested(args))
