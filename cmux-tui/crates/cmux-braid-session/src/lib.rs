@@ -5,7 +5,8 @@
 //!
 //! - which Noise pattern a link's handshake runs ([`choose`]), and
 //! - the resume ticket a client keeps once it has met a peer ([`ResumeTicket`]), the same bytes
-//!   on the Mac, the phone and the daemon's own dialers.
+//!   on the Mac, the phone and the daemon's own dialers, and
+//! - which static keys a responder accepts across a rotation or a revoke ([`KeyRing`]).
 //!
 //! A first meeting runs XX (`-> e`, `<- e ee s es`, `-> s se`): the client learns the peer's key
 //! from the handshake, and the peer's first answer (its welcome) reaches the client two round
@@ -26,6 +27,10 @@
 //! client that has not seen it runs XX.
 
 use serde::{Deserialize, Serialize};
+
+pub mod rotation;
+
+pub use rotation::{KeyEpoch, KeyRing, RotationError, RotationPolicy, Standing};
 
 /// A first meeting, or a link whose client does not hold the peer's key.
 pub const NOISE_XX: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
