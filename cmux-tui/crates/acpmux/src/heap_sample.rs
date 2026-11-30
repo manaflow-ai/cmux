@@ -543,7 +543,7 @@ fn mappings(n: usize) -> Value {
         }
     }
     flush(&mut head, &mut rss, &mut anon);
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by_key(|b| std::cmp::Reverse(b.0));
     let top: Vec<Value> = rows
         .iter()
         .take(n)

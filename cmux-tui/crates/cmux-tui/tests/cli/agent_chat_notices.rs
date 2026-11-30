@@ -659,7 +659,7 @@ fn daemon_pid(daemon: &Daemon) -> libc::pid_t {
     {
         use std::os::fd::AsRawFd;
         let mut pid: libc::pid_t = 0;
-        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        let mut len = size_of::<libc::pid_t>() as libc::socklen_t;
         // SAFETY: `pid` and `len` are valid for LOCAL_PEERPID's out-parameters.
         let read = unsafe {
             libc::getsockopt(
