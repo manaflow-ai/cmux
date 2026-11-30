@@ -227,6 +227,8 @@ PUBLISH_FIELDS = ("repo", "head_sha", "branch", "pushed_at", "ui_files", "recipi
                   "synthetic", "before_cached", "before_s")
 # Bounds, seconds.
 FETCH_SECONDS = 180
+SHALLOW_FETCH_SECONDS = 60  # a depth-1 fetch by id is about 1 s; past this the branch fetch takes over
+SHALLOW_FETCH = os.environ.get("UI_PREVIEW_SHALLOW_FETCH", "1") != "0"
 COLD_BUILD_SECONDS = 45 * 60
 BUILD_SECONDS = 15 * 60
 SHOOT_SECONDS = 180
@@ -1064,6 +1066,9 @@ class Worker:
         --filter=blob:none: an option the brokered fetch does not carry" (lane-1/2, 2026-11-26). The blob-less
         clone's own config (remote.origin.partialclonefilter) keeps a plain git's fetch blob-less."""
         missing = [s for s in dict.fromkeys(shas) if not self.has_commit(s)]
+        if missing and SHALLOW_FETCH:
+            self.fetch_shallow(missing)
+            missing = [s for s in missing if not self.has_commit(s)]
         names = [b for b in dict.fromkeys(branches) if b and BRANCH_NAME.match(b) and b != BASE_BRANCH]
         for step in (names, [BASE_BRANCH]):
             if not missing:
@@ -1081,6 +1086,26 @@ class Worker:
                 if missing:
                     git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", *missing,
                         timeout=FETCH_SECONDS)
+
+    def fetch_shallow(self, shas: list[str]) -> None:
+        """SHAS by id at depth 1, one fetch: a look reads a head's tree and the diff against its base's tree, never
+        their history, so the pack is two commits' trees whatever the distance to what the clone holds. The branch
+        fetch sent every commit and tree between the clone's haves and the tip: fetch p95 38.6 s, max 176 s on 11-28/29
+        (369 posts), while the same head by id at depth 1 took 0.9 s against a clone 5800 commits behind (32 s by
+        branch). The cache passes a blob-less clone's fetch straight to GitHub (cmux-partial-only), so the pack's
+        size is the whole cost. A refusal or a miss falls through to the branch fetches, which stay the fallback."""
+        with self.fetching(*(f"id:{s}" for s in shas)):
+            shas = [s for s in shas if not self.has_commit(s)]
+            if not shas:
+                return
+            began = time.monotonic()
+            try:
+                git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--depth=1", "origin", *shas,
+                    timeout=SHALLOW_FETCH_SECONDS)
+            except LookError as err:
+                log(f"shallow fetch {shas[0][:12]}: {err}; falling back to the branch fetch")
+                return
+            log(f"shallow fetch {len(shas)} id(s): {time.monotonic() - began:.1f} s")
 
     def fetch_branches(self, *branches: str | None) -> None:
         """BRANCHES' tips into the clone as refs/remotes/origin/B (the caller holds their `ref:` locks, or needs
