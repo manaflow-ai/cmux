@@ -707,7 +707,29 @@ jobs:
           # Three workers per four vCPUs past 8: two threads share each core there, and 12 workers on 16
           # vCPU rendered as fast as 16 with a lower p90 (3.0 s against 4.3) and less ready-CPU drift.
           cpus=$(nproc)
+          # A cgroup CPU quota below nproc (a fleet host's runner slot sees every host core) is the real core count.
+          if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [ "$quota" != max ] && [ "${period:-0}" -gt 0 ]; then
+            q=$(( (quota + period - 1) / period ))
+            [ "$q" -ge 1 ] && [ "$q" -lt "$cpus" ] && cpus=$q
+          fi
           workers=$(( cpus > 8 ? cpus * 3 / 4 : cpus ))
+          # Memory caps the workers too: each holds a Chromium renderer. Sized by cores alone, shards on the shared
+          # fleet hosts (ovh-2-6, ovh-3-6: many runner slots, every host core in nproc, no memory.max) were SIGKILLed
+          # mid-render with no health.json, 4 of the 11 batch reds in run 46408258276 and again in run 46442974296
+          # (2026-11-30, group:gallery-health-reds). The budget is the lower of memory.max and MemAvailable, less
+          # GALLERY_RESERVE_MIB for the browser process and bun, at GALLERY_WORKER_MIB a worker.
+          avail_mib=$(awk '$1 == "MemAvailable:" { print int($2 / 1024); exit }' /proc/meminfo 2>/dev/null || true)
+          cap=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+          if [ "$cap" != max ] && [ -n "$cap" ]; then
+            cap_mib=$(( cap / 1048576 ))
+            if [ -z "$avail_mib" ] || [ "$cap_mib" -lt "$avail_mib" ]; then avail_mib=$cap_mib; fi
+          fi
+          if [ -n "$avail_mib" ]; then
+            by_mem=$(( (avail_mib - ${GALLERY_RESERVE_MIB:-2048}) / ${GALLERY_WORKER_MIB:-768} ))
+            [ "$by_mem" -ge 1 ] || by_mem=1
+            [ "$by_mem" -lt "$workers" ] && workers=$by_mem
+          fi
+          echo "gallery health: nproc $(nproc), cores $cpus, memory budget ${avail_mib:-?} MiB: $workers workers"
           bun health.ts --manifest "$RUNNER_TEMP/manifest.json" --gallery-dir "$RUNNER_TEMP/gallery" \
             --output-dir "$RUNNER_TEMP/health" --shard-count "$SHARDS" --shard-index "$SHARD" --concurrency "$workers"
 
