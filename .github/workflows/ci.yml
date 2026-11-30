@@ -76,6 +76,9 @@ on:
       - "cmux-tui/vendor/terminput-crossterm/README.md"
       - "mux/packages/brain/conformance/README.md"
       - "Native/OptChat/chief-kernel/src/turn_checks.md"
+      - "README.ja.md"
+      - "README.md"
+      - "docs/ci/cmux-next-workflow-notes.md"
     # docs-only paths: END
   # docs-only-fallback.yml calls this in a pull request's own context when the docs-only `paths:` above could
   # have skipped it wrongly (over 300 changed files, or a full-ci/dev-build label): scripts/ci/docs_only_paths.py.
@@ -113,8 +116,8 @@ env:
   # Exact trusted head repositories may use the owned minis. Keep this as one
   # list so adding another team account changes one value and nothing else.
   CI_OWNED_HEAD_REPOS: '["manaflow-ai/cmux", "teamleaderleo/cmux"]'
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   # Adding dev-build gets its own group, so a later label event cannot replace
@@ -167,6 +170,9 @@ jobs:
       agent_session_web: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none' || (github.event_name != 'pull_request' && steps.line.outputs.next_line == 'true')) && 'false' || (steps.detect.outputs.agent_session_web) }}
       release_build: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.next-route.outputs.release_build || steps.detect.outputs.release_build) }}
       owned_head_repos: ${{ steps.owned-head-repos.outputs.repos }}
+      # 'false' when a label event's read found no red on the status comment's checks line, so pr-red-checks has
+      # nothing to clear; empty (not read, or the read failed) runs it.
+      red_line: ${{ steps.red-line.outputs.red_line }}
       linux_guard_tests: ${{ steps.linux_guards.outputs.linux_guard_tests }}
       linux_guard_test_groups: ${{ steps.linux_guards.outputs.linux_guard_test_groups }}
       linux_guard_history: ${{ steps.linux_guards.outputs.linux_guard_history }}
@@ -292,6 +298,30 @@ jobs:
             /web/data/model-catalog/
             /web/services/upstreamError.ts
             /examples/gallery/gallery.json
+
+      # pr-red-checks (below) runs on a label event only when the web checks went red here or the status comment's
+      # checks line already names a red to recompute: a green call with no red line changed nothing (2026-11-25:
+      # ~800 comment jobs an hour, most "own checks green, no red line; action=none"). One GraphQL read; any
+      # failure leaves the output empty, and an empty output runs the job as before.
+      - name: Whether the status comment names a red
+        id: red-line
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 -I - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts/ci")
+          import pr_status
+          line = pr_status.section(os.environ["GITHUB_REPOSITORY"], int(os.environ["PR_NUMBER"]), "checks")
+          red = line is not None and "red: " in line
+          print(f"checks line names a red: {red}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"red_line={'true' if red else 'false'}\n")
+          PY
 
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
@@ -1006,7 +1036,7 @@ jobs:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.macos-pool.outputs.jobs }}p${{ steps.macos-pool.outputs.placed }}-${{ steps.macos-pool.outputs.runner }}
           path: ${{ steps.macos-pool-marker.outputs.path }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
 
       # The owned-pool rescue sweeper (ci-owned-pool-rescue.yml) finds the runs
@@ -1018,7 +1048,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.macos-pool-marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
 
       - name: Route Linux guard suites
@@ -1201,7 +1231,7 @@ jobs:
         with:
           name: build-inputs-${{ steps.inputs.outputs.fingerprint }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/build-inputs.txt
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       # compile_admitted only matters while the macOS route is on. next-route
@@ -1617,7 +1647,7 @@ jobs:
     name: "Dogfood build #${{ github.event.pull_request.number }}"
     needs: [changes, static-preflight]
     if: ${{ (!cancelled() && github.event_name == 'pull_request' && !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && needs.changes.outputs.next_line != 'true' && contains(github.event.pull_request.labels.*.name, 'dev-build') && github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'dev-build') && github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && needs.changes.result == 'success' && needs.static-preflight.result == 'success' && (needs.changes.outputs.macos != 'false' || needs.changes.outputs.delta_base_sha != '')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.CI_BLACKSMITH_MACOS == 'on' && vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.CI_BLACKSMITH_MACOS == 'on' && vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     timeout-minutes: 45
     # This job is intentionally outside ci-status, so a build or publication
     # failure is visible without becoming a merge requirement.
@@ -1670,7 +1700,7 @@ jobs:
           name: dogfood-app-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ steps.artifact.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
   ci-status:
@@ -1828,9 +1858,11 @@ jobs:
   # It starts only when `web` ran: after a skipped `web` this call has no red of its own to add, and the guards
   # call on every head writes the `ran` line and clears an older head's red. On 11-25 03Z..11Z about 86% of
   # 1,897 calls followed a skipped `web`, about 1.3 min each (about 6.4k runner-min a day).
+  # On a label event it also needs a red to recompute: its own red, a re-run, or a red on the status comment's
+  # checks line (changes' red_line read); a green call with no red line changed nothing (2026-11-25).
   pr-red-checks:
-    needs: [web]
-    if: ${{ (always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && needs.web.result != 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: [changes, web]
+    if: ${{ (always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && needs.web.result != 'skipped') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.run_attempt > 1 || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.changes.outputs.red_line != 'false') }}
     permissions:
       actions: read
       checks: read
