@@ -495,6 +495,19 @@ class IdleGpuDiskTests(unittest.TestCase):
         got = {r["name"]: r for r in cron.idle_rows(rep)}
         self.assertEqual(got[cron.DISK_ROW]["window"], "settled-launch")
 
+    def test_the_worst_window_splits_its_writers_report_only(self):
+        rep = self.report()
+        rep["samples"][1]["kinds"]["acpmux-daemon"]["logical_write_mb_per_h"] = 22.1
+        got = {r["name"]: r for r in cron.idle_rows(rep)}
+        phys = got[cron.BREAKDOWN_PREFIX + "disk_write_mb_per_h.acpmux-daemon"]
+        self.assertEqual((phys["p95"], phys["window"]), (2.5, "idle-10"))
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "disk_write_mb_per_h.tui-daemon"]["p95"], 0.75)
+        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "logical_write_mb_per_h.acpmux-daemon"]["p95"], 22.1)
+        self.assertNotIn(cron.BREAKDOWN_PREFIX + "logical_write_mb_per_h.tui-daemon", got, "no reading, no row")
+        for name in got:
+            if ".disk_write_mb_per_h." in name or ".logical_write_mb_per_h." in name:
+                self.assertTrue(perf_cron.REPORT_ONLY_ROW_RE.match(name), name)
+
     def test_the_part_asks_for_gpu_counters(self):
         import argparse
         ns = argparse.Namespace(app="/A.app", agents="10", settle="20", measure="30", settled_at="150", no_app_vm=False,

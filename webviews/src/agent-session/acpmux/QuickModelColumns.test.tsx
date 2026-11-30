@@ -135,6 +135,8 @@ type Calls = {
   open: boolean;
   logins: number;
   refreshes: number;
+  /// The harness ids a terminal sign-in ran for (`ChatAccounts.logIn`, cmux#68911).
+  terminalLogins: string[];
 };
 
 function Harness({
@@ -172,6 +174,14 @@ function Harness({
       calls.added.push(account);
     },
     set: async () => undefined,
+    ...(session.terminalLogIn
+      ? {
+          logIn: async (harness: string) => {
+            calls.terminalLogins.push(harness);
+            return "opened" as const;
+          },
+        }
+      : {}),
   };
   return (
     <QuickModelColumns
@@ -248,6 +258,7 @@ function Harness({
           },
           stars: { has: () => false, toggle() {} },
         },
+        ...(session.setup ? { setup: session.setup } : {}),
       }}
       onMore={() => {}}
     >
@@ -266,6 +277,9 @@ type Session = {
   accounts?: ChatAccountList;
   signIn?: string;
   landsPicks?: boolean;
+  /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
+  terminalLogIn?: boolean;
+  setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
 };
 
 async function openMenu(
@@ -276,7 +290,16 @@ async function openMenu(
 ) {
   const container = installDom();
   QuickModelColumns ??= (await import("./QuickModelColumns")).QuickModelColumns;
-  const calls: Calls = { picks: [], efforts: [], fast: [], added: [], open: false, logins: 0, refreshes: 0 };
+  const calls: Calls = {
+    picks: [],
+    efforts: [],
+    fast: [],
+    added: [],
+    open: false,
+    logins: 0,
+    refreshes: 0,
+    terminalLogins: [],
+  };
   await act(async () => {
     root = createRoot(container);
     root.render(
@@ -1467,4 +1490,79 @@ test("a harness this Mac does not have leads its list with its note and Install 
     .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
     .map((row) => row.textContent?.trim());
   expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
+});
+
+// cmux#68911: on Antigravity's card, Add account… opened a sheet whose only sign-in added a route to
+// the login agy already ran on, so nothing happened. It now runs that harness's own sign-in.
+test("Add account… on a one-login harness runs its own sign-in for that harness (#68911)", async () => {
+  const antigravity: QuickFamily = {
+    id: "agy",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("agy", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "claude",
+    current: "agy-Hydrogen",
+    terminalLogIn: true,
+  });
+  await click(tab("Antigravity"));
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
+    (node) => node.textContent === "Add account…",
+  )!;
+  await click(add);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"].acpmux-add-account')!;
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways[0]).toBe("Sign in with Antigravity");
+  await act(async () => {
+    dialog.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(calls.terminalLogins).toEqual(["agy"]);
+  expect(calls.added).toEqual([]);
+});
+
+test("account card hides uninstalled sibling routes like Gemini CLI under Other accounts", async () => {
+  const antigravity: QuickFamily = {
+    id: "agy",
+    name: "Antigravity",
+    group: "gemini",
+    accountFamily: "antigravity",
+    models: [model("agy", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const geminiMissing: QuickFamily = {
+    id: "gemini",
+    name: "Gemini CLI",
+    group: "gemini",
+    accountFamily: "gemini",
+    note: "Not installed",
+    notInstalled: true,
+    setUp: () => undefined,
+    models: [],
+    more: [],
+  };
+  await openMenu([antigravity, geminiMissing, claude], "medium", undefined, {
+    family: "claude",
+    current: "agy-Hydrogen",
+    terminalLogIn: true,
+  });
+  await click(tab("Antigravity"));
+  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+  expect(accountCard()!.textContent).not.toContain("Gemini CLI");
+  expect(accountCard()!.textContent).not.toContain("Not installed");
+});
+
+test("harness install/setup strip sits in the models column, not above the left rail", async () => {
+  await openMenu(undefined, "medium", undefined, {
+    setup: { text: "Installing Gemini CLI…", detail: "npm i -g @google/gemini-cli", busy: true, actions: [] },
+  });
+  const strips = popup().querySelector(".acpmux-cols-strips")!;
+  const lists = popup().querySelector(".acpmux-cols-lists")!;
+  expect(strips.querySelector(".acpmux-cols-setup")).toBeNull();
+  const wrap = lists.querySelector(":scope > .acpmux-cols-setup-wrap");
+  expect(wrap).not.toBeNull();
+  expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
 });
