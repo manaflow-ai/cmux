@@ -31,6 +31,31 @@ check "cold target restores the deps entry, the ws delta, then applies" \
   '[[ "$(grep -c "^r2 restore" "$log")" == 2 && "$(grep -c "^delta apply" "$log")" == 1 ]]'
 check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{16} " "$log"'
 
+mkdir -p "$work/tmp"; : > "$log"; TMPDIR="$work/tmp" run "$work/cold-tmp" >/dev/null 2>&1
+check "restore leaves no clippy-seed-ws overlay behind" '[[ -z "$(ls -A "$work/tmp")" ]]'
+mkdir -p "$work/tmp/clippy-seed-ws.OLDOLD" "$work/tmp/clippy-seed-ws.NEWNEW" "$work/tmp/other.keep"
+touch -d '-5 hours' "$work/tmp/clippy-seed-ws.OLDOLD" "$work/tmp/other.keep"
+TMPDIR="$work/tmp" run "$work/cold-tmp2" >/dev/null 2>&1
+check "restore sweeps a stale overlay, keeps a fresh one and other names" \
+  '[[ ! -e "$work/tmp/clippy-seed-ws.OLDOLD" && -d "$work/tmp/clippy-seed-ws.NEWNEW" && -d "$work/tmp/other.keep" ]]'
+cat > "$work/repo/scripts/ci/cargo-target-delta.sh" <<F
+#!/usr/bin/env bash
+echo "delta \$*" >> "$log"
+sleep 30
+F
+# A cancelled job: the runner signals the step's whole process group, as kill -TERM -PGID does here.
+rm -rf "$work/tmp"/clippy-seed-ws.*
+TMPDIR="$work/tmp" CARGO_HOME="$work/fleet-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" \
+  setsid bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold-tmp3" >/dev/null 2>&1 & pid=$!
+for _ in $(seq 50); do grep -q "^delta" "$log" 2>/dev/null && ls "$work/tmp" | grep -q clippy-seed-ws && break; sleep 0.1; done
+kill -TERM -- -$pid; wait $pid 2>/dev/null
+check "a TERMed restore removes its overlay" '! ls "$work/tmp" | grep -q clippy-seed-ws'
+cat > "$work/repo/scripts/ci/cargo-target-delta.sh" <<F
+#!/usr/bin/env bash
+echo "delta \$*" >> "$log"
+exit 0
+F
+
 mkdir -p "$work/warm/release/.fingerprint"; : > "$log"; run "$work/warm" >/dev/null 2>&1
 check "a warm target is left alone" '[[ ! -s "$log" ]]'
 
