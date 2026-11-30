@@ -104,6 +104,14 @@ nonisolated enum AppProcesses {
         }
     }
 
+    /// ``sample()`` as the perf counters read it.
+    static func counted() -> [PerfCounters.Process] {
+        sample().map { sample in
+            PerfCounters.Process(pid: sample.usage.pid, kind: sample.kind, name: sample.usage.name, cpuNanos: sample.usage.cpuNanos,
+                                 wakeups: sample.usage.wakeups, footprintBytes: sample.usage.physFootprint)
+        }
+    }
+
     static func sample() -> [Sample] {
         let me = getpid()
         var out: [Sample] = []

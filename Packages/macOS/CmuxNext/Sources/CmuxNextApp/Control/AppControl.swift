@@ -41,6 +41,9 @@ final class AppControl {
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
         driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
+    /// `perf.counters`: the always-on counters of main-thread time, passes and per-process CPU and RAM, an hour of
+    /// 10 s windows sampled off the main thread (started with the watchdog).
+    private lazy var perfCounters = PerfCounters(sources: .init(watchdog: watchdog, processes: { AppProcesses.counted() }))
     /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
     private let keyDriver = PerfKeyDriver()
     #if DEBUG || CMUX_BENCH_HOOKS
@@ -75,6 +78,7 @@ final class AppControl {
         // over_budget). It perturbs what it measures, so it is off unless asked for.
         watchdog.attach(board: mainWork.budget.board, recordTaskBudgets: recordsTaskBudgets)
         watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }
+        perfCounters.start()
         // Input explains CPU use to the busy watchdog (one atomic add per event).
         inputMonitor = ExpectedActivity.shared.monitorInput()
     }
@@ -156,6 +160,7 @@ final class AppControl {
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
+        service.router.register(perfCounters.methods())
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")

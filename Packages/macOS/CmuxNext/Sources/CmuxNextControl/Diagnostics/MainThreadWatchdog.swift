@@ -157,6 +157,10 @@ public final class MainThreadWatchdog: Sendable {
     /// Main run-loop wakes (sleep to awake) since start; never reset (readers diff two reads).
     private let mainWakeCount = Atomic<UInt64>(0)
     private let gapMaxNanos = Atomic<UInt64>(0)
+    /// The longest gap since the perf counter sampler's last ``takeWindowGapMax()`` (no bench resets it).
+    private let windowGapMaxNanos = Atomic<UInt64>(0)
+    private let lifetimeFrames120 = Atomic<UInt64>(0)
+    private let lifetimeLongFrames = Atomic<UInt64>(0)
     static let frame120Nanos: UInt64 = 8_333_333
     let mainAsleep = Atomic<Bool>(true)
     /// `uptime()` and the main thread's CPU time at ``start()``: the base of ``busySinceStart``.
@@ -284,6 +288,18 @@ public final class MainThreadWatchdog: Sendable {
         (Int(clamping: frames120.load(ordering: .relaxed)), .nanoseconds(Int64(clamping: gapMaxNanos.load(ordering: .relaxed))))
     }
 
+    /// The longest main-thread work gap since the previous call, and starts over: the perf counter
+    /// sampler's longest stall per window (its one caller; ``resetLongFrames()`` leaves it alone).
+    public func takeWindowGapMaxNanos() -> UInt64 {
+        windowGapMaxNanos.exchange(0, ordering: .relaxed)
+    }
+
+    /// Main-thread work gaps over 16.7 ms and over 8.3 ms since ``start()``, never reset by a bench: the
+    /// perf counter sampler diffs two reads.
+    public var lifetimeGapCounts: (over60HzFrame: UInt64, over120HzFrame: UInt64) {
+        (lifetimeLongFrames.load(ordering: .relaxed), lifetimeFrames120.load(ordering: .relaxed))
+    }
+
     /// A decided quit is ending: from now on a hang is still reported, but
     /// never logged as a debug busy hang. The quit's own deadline bounds it
     /// (`QuitDeadline`), so a debug build ends as a release one does.
@@ -370,9 +386,14 @@ public final class MainThreadWatchdog: Sendable {
         if !wasAsleep, now > previous {
             let gap = now - previous
             Self.raise(gapMaxNanos, to: gap)
-            if gap >= Self.frame120Nanos { frames120.add(1, ordering: .relaxed) }
+            Self.raise(windowGapMaxNanos, to: gap)
+            if gap >= Self.frame120Nanos {
+                frames120.add(1, ordering: .relaxed)
+                lifetimeFrames120.add(1, ordering: .relaxed)
+            }
             if gap >= Self.frameNanos {
                 longFrames.add(1, ordering: .relaxed)
+                lifetimeLongFrames.add(1, ordering: .relaxed)
                 Self.raise(longFrameMaxNanos, to: gap)
             }
         }
