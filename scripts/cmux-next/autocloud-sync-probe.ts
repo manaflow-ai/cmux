@@ -13,7 +13,7 @@
  *   setup             sign in (the production probe account), a cli install of this run's own for the laptop
  *                     daemon, the machine resumed (resume_ms) and made the owner's Auto machine, the stand-in harness
  *                     on it, the two clocks' offset (the shortest of three `date` round trips).
- *   laptop            this NIGHTLY's acpmux daemon in a fresh HOME with cloud.autoCloud on: the "Mac" is the daemon,
+ *   laptop            this NIGHTLY's acpmux daemon in a fresh HOME with cloud.autoCloud and cloud.autoCloudFileSync (the flagged two-way folder sync) on: the "Mac" is the daemon,
  *                     which is where sync lives; a Linux runner keeps the 15-min cadence cheap.
  *   scratch_chat      a checkout with a 24-file tree/ (committed) and an uncommitted file in it; session/new, Auto on.
  *   toggle_on         POST move {to: cloud}; toggle_on_ms is until the store's holder is vm:<machine>.
@@ -254,7 +254,7 @@ async function main(): Promise<number> {
       const harnesses = path.join(home, ".config", "cmux", "harnesses");
       mkdirSync(harnesses, { recursive: true });
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
-      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
+      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true, autoCloudFileSync: true } }, null, 2));
       const script = path.join(home, "agent.sh");
       writeFileSync(script, agentScript);
       chmodSync(script, 0o755);
