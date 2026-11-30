@@ -1854,6 +1854,58 @@ jobs:
       actions: write
       contents: read
 
+  # A pull request merged while its own gates still ran, then went red: the base is red from that merge on. On
+  # 2026-11-30 a person merged #69330 at 05:50:14Z, 86 s after it opened, while `compile (changed cmux-tui crates)` ran
+  # on its merge with the base; that job failed at 06:10:01Z (acpmux E0599: harness()/token(), dropped by #69224), and
+  # feat-cmux-next has no required checks, so nothing stopped the merge and nothing read the red: the post-merge batch
+  # waited for its window and the fix (#69482) landed about 3.5 h later. This job reads whether the pull request has
+  # merged; if it has, it starts the post-merge batch on the tip now (its bisect names the culprit and opens the revert,
+  # held for a teammate's merge), so a red that ran past the merge is chased at once, not at the next tick. No checkout:
+  # one read and one dispatch with the run's token. vars.CI_MERGED_PAST_RED=0 turns it off.
+  merged-past-red:
+    name: merged before its gates went red
+    needs: [fast-gates, compile-swift, compile-swift-tests, compile-rust, compile-ios-rust, cargo-locks]
+    if: ${{ (failure() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_MERGED_PAST_RED) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Start the post-merge batch when the pull request already merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RED_FAST_GATES: ${{ needs.fast-gates.result == 'failure' && 'fast gates;' || '' }}
+          RED_SWIFT: ${{ needs.compile-swift.result == 'failure' && 'compile (Swift app);' || '' }}
+          RED_SWIFT_TESTS: ${{ needs.compile-swift-tests.result == 'failure' && 'compile (Swift test targets);' || '' }}
+          RED_RUST: ${{ needs.compile-rust.result == 'failure' && 'compile (changed cmux-tui crates);' || '' }}
+          RED_IOS_RUST: ${{ needs.compile-ios-rust.result == 'failure' && 'compile (iPhone Rust);' || '' }}
+          RED_LOCKS: ${{ needs.cargo-locks.result == 'failure' && 'cargo locks;' || '' }}
+        run: |
+          set -euo pipefail
+          red="${RED_FAST_GATES}${RED_SWIFT}${RED_SWIFT_TESTS}${RED_RUST}${RED_IOS_RUST}${RED_LOCKS}"
+          red="${red%;}"
+          [[ -n "$red" ]] || { echo "no gate of this run failed (a skipped or cancelled need): nothing to chase"; exit 0; }
+          if ! merged="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.merged, (.merge_commit_sha // ""), (.merged_by.login // "")] | @tsv')"; then
+            echo "::warning title=merged past red::could not read #$PR; the post-merge batch catches it at its next tick"
+            exit 0
+          fi
+          IFS=$'\t' read -r is_merged sha by <<<"$merged"
+          if [[ "$is_merged" != true ]]; then
+            echo "#$PR is not merged: its red gates hold it (nothing to chase)"
+            exit 0
+          fi
+          echo "::error title=merged past red::#$PR merged ($sha, by $by) before its gates finished, and they went red: $red. feat-cmux-next is red from $sha; starting the post-merge batch now."
+          gh workflow run cmux-next-post-merge.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+            -f mode=batch -f reason="merged past red: #$PR ($red)"
+          {
+            echo "### #$PR merged past its red gates"
+            echo
+            echo "Merge commit \`$sha\` (by $by); red: $red."
+            echo "Started cmux-next-post-merge.yml (mode=batch) on feat-cmux-next to bisect and open the revert."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # A lane receipt that was re-run in full (an audit, or a producer in shadow): tell the controller whether the gates
   # agreed, so a lane whose green re-ran red stops counting until it agrees again (cmuxterm-hq
   # build-fleet/cmd/controller/lane_receipt.go). Best effort: a failed report changes no verdict. No checkout, no
