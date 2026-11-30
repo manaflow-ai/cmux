@@ -32,7 +32,7 @@ use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
-use super::{Build, CapState, Candidate, Lanes, Weighed, Work, canonical, weigh};
+use super::{Build, Candidate, CapState, Lanes, Weighed, Work, canonical, weigh};
 
 /// Hosts sampled from each class per decision.
 pub(crate) const D: usize = 2;
@@ -89,8 +89,7 @@ pub(crate) struct Cell {
 /// The registry's machines by every name they answer to: name → (registry key, entry).
 pub(crate) fn machine_index(registry: Option<&Value>) -> HashMap<String, (&str, &Value)> {
     let mut by = HashMap::new();
-    let Some(machines) = registry.and_then(|r| r.get("machines")).and_then(Value::as_object)
-    else {
+    let Some(machines) = registry.and_then(|r| r.get("machines")).and_then(Value::as_object) else {
         return by;
     };
     for (key, m) in machines {
@@ -111,8 +110,13 @@ fn class_key(key: &str, m: Option<&Value>, lanes: Option<&Lanes>) -> String {
         .or_else(|| m.pointer("/lanes/machine_type"))
         .and_then(Value::as_str)
         .unwrap_or("-");
-    let mut roles: Vec<&str> =
-        m.get("roles").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut roles: Vec<&str> = m
+        .get("roles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     roles.sort_unstable();
     let cap = lanes.and_then(|l| l.max_lanes).map_or("-".to_owned(), |c| format!("{c}"));
     let build = match lanes.map(|l| l.build) {
@@ -130,10 +134,7 @@ impl Cell {
         let index = machine_index(registry);
         let lane_hosts = super::lane_hosts(registry);
         let lanes_by: Option<HashMap<&str, &Value>> = lane_hosts.as_ref().map(|hosts| {
-            hosts
-                .iter()
-                .flat_map(|(names, l)| names.iter().map(move |n| (n.as_str(), l)))
-                .collect()
+            hosts.iter().flat_map(|(names, l)| names.iter().map(move |n| (n.as_str(), l))).collect()
         });
         let order = super::tier_order(registry);
         let mut cell = Cell::default();
@@ -260,12 +261,7 @@ fn fixed(x: f64) -> i64 {
     (x * 1e6).round() as i64
 }
 
-fn score(
-    m: &Member,
-    c: &Candidate,
-    demoted: &[(String, String)],
-    work: Work,
-) -> Option<Scored> {
+fn score(m: &Member, c: &Candidate, demoted: &[(String, String)], work: Work) -> Option<Scored> {
     let w = weigh(c, m.lanes.clone(), work);
     if !fits(&w, work) {
         return None;
@@ -374,14 +370,7 @@ pub(crate) fn route(
         ),
         None => "no host fits: every host weighed, none under its cap with room".to_owned(),
     };
-    Routed {
-        pick: best.map(|s| s.at),
-        weighed,
-        classes: cell.classes.len(),
-        scanned,
-        shape,
-        why,
-    }
+    Routed { pick: best.map(|s| s.at), weighed, classes: cell.classes.len(), scanned, shape, why }
 }
 
 #[cfg(test)]

@@ -12,7 +12,9 @@
 use cmux_place_cost::{Node, Prices, Work as Job, cost};
 use serde_json::{Value, json};
 
-use super::{Work, canonical, machine_names, provider};
+use super::{Work, provider};
+#[cfg(test)]
+use super::{canonical, machine_names};
 
 /// A lane's planning run: two hours and 200 turns; a build's: twenty minutes, no turns.
 fn job(work: Work) -> Job {
@@ -56,12 +58,7 @@ pub(super) fn host_cost(registry: Option<&Value>, name: &str, local: bool, work:
 }
 
 /// `host_cost` with the host's rent already read (`rent_of`).
-pub(super) fn host_cost_of(
-    local: bool,
-    work: Work,
-    name: &str,
-    rent: Option<f64>,
-) -> Value {
+pub(super) fn host_cost_of(local: bool, work: Work, name: &str, rent: Option<f64>) -> Value {
     let node = Node {
         name: name.to_owned(),
         rent_usd_per_hour: rent,

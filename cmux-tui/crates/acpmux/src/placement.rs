@@ -768,8 +768,8 @@ fn provider<'a>(name: &str, m: &'a Value) -> Option<&'a str> {
 /// `lane_place.placement_preference`, a list best first of providers and machine names: its
 /// own name's place in the list, else its provider's (`provider`). `None`: no list, a list
 /// that cannot be read (not a list of distinct providers or machine names, which lane-place
-/// refuses; placement then weighs no tier, as before the list), or a host in no tier.
-/// The registry's `lane_place.placement_preference` when it can be read (`tier`).
+/// refuses; placement then weighs no tier, as before the list), or a host in no tier. The
+/// list's entries when it can be read; [`tier_in`] places a machine in them.
 fn tier_order(registry: Option<&Value>) -> Option<Vec<&str>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
@@ -780,7 +780,7 @@ fn tier_order(registry: Option<&Value>) -> Option<Vec<&str>> {
     (distinct && known).then_some(order)
 }
 
-/// `tier` of registry machine `key` (`m`) in `order` (`tier_order`).
+/// The tier of registry machine `key` (`m`) in `order` (`tier_order`).
 fn tier_in(order: Option<&[&str]>, key: &str, m: &Value) -> Option<(usize, String)> {
     let order = order?;
     let place = |want: &str| order.iter().enumerate().find(|(_, o)| **o == want);
@@ -1002,11 +1002,8 @@ pub fn place_demoting(
     // The cell in one pass (`router_score::Cell`): each candidate's lanes, tier and rent, and its
     // equivalence class, read from the registry by name once, not once per host.
     let cell = router_score::Cell::build(candidates, registry);
-    let mut weighed: Vec<Weighed> = cell
-        .members
-        .iter()
-        .map(|m| weigh(&candidates[m.at], m.lanes.clone(), work))
-        .collect();
+    let mut weighed: Vec<Weighed> =
+        cell.members.iter().map(|m| weigh(&candidates[m.at], m.lanes.clone(), work)).collect();
     for w in weighed.iter_mut() {
         let name = canonical(&w.name);
         w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
