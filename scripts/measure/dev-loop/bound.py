@@ -174,6 +174,10 @@ def main(argv: list[str]) -> int:
         if r["measured"]:
             print(f"DLC {n}: p50 {r['end_to_end_p50_ms']:.0f} ms, bound {r['simulated_bound_p50_ms']:.0f} ms, "
                   f"ratio {r['ratio']}x, biggest gap {r['biggest_gap']}")
+            # Each stage's p50 over its floor p50, in the log: a step that keeps no artifact still shows which stage
+            # moved the bound (step 541da26f: daemon bound 2.2 s -> 13.0 s with no per-stage numbers left anywhere).
+            print(f"DLC-STAGES {n}: " + ", ".join(f"{s} {v['p50_ms']}/{v['floor_p50_ms']}"
+                                                  for s, v in r["stages"].items()))
         else:
             print(f"DLC {n}: UNMEASURED ({r['why']})")
     print(f"DLC-WORST-RATIO {report['worst_ratio'] if complete else 'UNMEASURED'}")
