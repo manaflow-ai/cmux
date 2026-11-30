@@ -548,7 +548,13 @@ def main():
                # by name, and this one sorts first, so the Devices captures show its row on top
                # (step 423a0bae's showed only other Macs) and name no host.
                CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME,
-               CMUX_NEXT_SOCKET_MODE="automation")
+               CMUX_NEXT_SOCKET_MODE="automation",
+               # The Mac's terminals run $SHELL. The runner's is Apple's /bin/bash 3.2, which cmux leaves
+               # without shell integration (shell_integration.rs is_apple_bash), so a `cd` never reports its
+               # folder and the phone's upload destination stayed at the launch folder (run 46341145519:
+               # "live-attach no image-pick: cwd=/Users/runner"). A Mac's default login shell is zsh.
+               SHELL="/bin/zsh")
+    note(f"- Mac terminal shell: /bin/zsh (step's SHELL was {os.environ.get('SHELL') or 'unset'})")
     # The theme-file leg's folder: `themes/` beside the rig's cmux-next.json (ThemeFileSetting).
     themes_dir = os.path.join(rig, "themes")
 
