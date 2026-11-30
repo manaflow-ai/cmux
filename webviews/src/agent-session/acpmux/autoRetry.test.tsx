@@ -78,6 +78,21 @@ test("pause holds the asks while an attempt is in flight", () => {
   loop.dispose();
 });
 
+test("a wake hidden again before its frame asks nothing", () => {
+  jest.useFakeTimers();
+  let asks = 0;
+  let visible = false;
+  const loop = new AutoRetryLoop(() => asks++, { random: full, visible: () => visible });
+  loop.fail();
+  visible = true;
+  loop.wake();
+  visible = false;
+  loop.wake();
+  jest.advanceTimersByTime(120_000);
+  expect(asks).toBe(0);
+  loop.dispose();
+});
+
 test("a hidden view asks nothing and asks once at once when it shows again", () => {
   jest.useFakeTimers();
   let asks = 0;
@@ -90,12 +105,17 @@ test("a hidden view asks nothing and asks once at once when it shows again", () 
   expect(asks).toBe(0);
   visible = true;
   loop.wake();
+  // The ask waits for the shown view's first frame: none inside the event that shows it.
+  expect(asks).toBe(0);
+  jest.advanceTimersByTime(0);
   expect(asks).toBe(1);
   // The component's own shown state gates it too.
   loop.setShown(false);
   jest.advanceTimersByTime(120_000);
   expect(asks).toBe(1);
   loop.setShown(true);
+  expect(asks).toBe(1);
+  jest.advanceTimersByTime(0);
   expect(asks).toBe(2);
   loop.dispose();
   jest.advanceTimersByTime(120_000);

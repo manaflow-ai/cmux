@@ -30,7 +30,27 @@ export type AutoRetryOptions = {
   random?: () => number;
   /// Whether the document is visible now; defaults to `document.visibilityState`.
   visible?: () => boolean;
+  /// Runs a wake's ask after the shown view's first frame; returns its cancel. Defaults to
+  /// `afterNextFrame`; tests pass one they drive.
+  afterPaint?: (run: () => void) => () => void;
 };
+
+/// Runs `run` in a task after the next frame (rAF, then a timeout), or after a timeout where no frame
+/// clock runs; returns its cancel.
+export function afterNextFrame(run: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (typeof requestAnimationFrame !== "function") {
+    timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  }
+  const frame = requestAnimationFrame(() => {
+    timer = setTimeout(run, 0);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    if (timer !== undefined) clearTimeout(timer);
+  };
+}
 
 function documentVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";
@@ -41,7 +61,7 @@ function documentVisible(): boolean {
 /// the asks while an attempt is in flight, `setShown()` follows the view, `wake()` follows the
 /// document's visibility, `dispose()` clears the timer. Each ask arms the next one, so the loop keeps
 /// asking while the failure lasts even when a retry reports nothing new. While hidden no timer runs; on
-/// showing again with a failure outstanding it asks once at once.
+/// showing again with a failure outstanding it asks once, after that view's first frame.
 export class AutoRetryLoop {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private step: number;
@@ -52,6 +72,8 @@ export class AutoRetryLoop {
   private readonly maxMs: number;
   private readonly random: () => number;
   private readonly visible: () => boolean;
+  private readonly afterPaint: (run: () => void) => () => void;
+  private cancelPaint: (() => void) | undefined;
 
   constructor(
     private readonly ask: () => void,
@@ -61,6 +83,7 @@ export class AutoRetryLoop {
     this.maxMs = options.maxMs ?? AUTO_RETRY_MAX_MS;
     this.random = options.random ?? Math.random;
     this.visible = options.visible ?? documentVisible;
+    this.afterPaint = options.afterPaint ?? afterNextFrame;
     this.step = this.firstMs;
   }
 
@@ -97,10 +120,16 @@ export class AutoRetryLoop {
 
   /// The document's visibility changed: a hidden view asks nothing; one visible again with a failure
   /// outstanding asks once at once, then the backoff goes on from where it was.
+  /// The ask runs after the shown view's first frame, never inside the event that shows it: an offline
+  /// chat's failing re-read there held the chat switch's first frame past one 60 Hz frame.
   wake(): void {
     if (this.disposed) return;
     this.clear();
-    if (this.failing && this.live()) this.fire();
+    if (!this.failing || !this.live()) return;
+    this.cancelPaint = this.afterPaint(() => {
+      this.cancelPaint = undefined;
+      this.fire();
+    });
   }
 
   dispose(): void {
@@ -134,6 +163,8 @@ export class AutoRetryLoop {
   private clear(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    this.cancelPaint?.();
+    this.cancelPaint = undefined;
   }
 }
 
@@ -150,23 +181,6 @@ export type AutoRetryState = {
 /// new truthy value (a fresh error from the retry) arms the next ask. `busy` is an attempt in flight;
 /// while it holds no ask starts and the failure stretch goes on, so `stillTrying` counts from the first
 /// failure to the first success, not from the latest attempt. `retry` may change identity each render.
-/// Runs `run` in a task after the next frame (rAF, then a timeout), or after a timeout where no frame
-/// clock runs; returns its cancel.
-function afterNextFrame(run: () => void): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (typeof requestAnimationFrame !== "function") {
-    timer = setTimeout(run, 0);
-    return () => clearTimeout(timer);
-  }
-  const frame = requestAnimationFrame(() => {
-    timer = setTimeout(run, 0);
-  });
-  return () => {
-    cancelAnimationFrame(frame);
-    if (timer !== undefined) clearTimeout(timer);
-  };
-}
-
 export function useAutoRetry(
   failed: unknown,
   retry: () => void,
@@ -185,21 +199,10 @@ export function useAutoRetry(
   useEffect(() => {
     const loop = new AutoRetryLoop(() => retryRef.current(), mountOptions);
     loopRef.current = loop;
-    // A page turning visible paints its rows first: the wake's ask (a redial, a re-read, its state
-    // updates) runs after that frame, not inside the visibilitychange that shows the page, where an
-    // offline chat's failing retries held the switch's first frame past one 60 Hz frame.
-    let pending: (() => void) | undefined;
-    const onVisibility = () => {
-      pending?.();
-      pending = afterNextFrame(() => {
-        pending = undefined;
-        loop.wake();
-      });
-    };
+    const onVisibility = () => loop.wake();
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
-      pending?.();
       loop.dispose();
       loopRef.current = undefined;
     };
