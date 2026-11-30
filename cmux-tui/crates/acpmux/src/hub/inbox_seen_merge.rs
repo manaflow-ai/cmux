@@ -213,14 +213,16 @@ fn saw(session: &str, repo: &str, number: u64, since: u64) -> bool {
 pub(super) fn fold_seen(session: &str, inbox: &mut Inbox) -> Vec<(String, String, &'static str)> {
     let mut folded = Vec::new();
     for at in 0..inbox.items.len() {
-        let item = &inbox.items[at];
+        let Some(item) = inbox.items.get(at) else { break };
         if item.noticed || item.verdict == Some(page_rule::Verdict::Fold) {
             continue;
         }
         let Some((repo, number)) = merge_notice(item) else { continue };
         let since = item.at.saturating_sub(SEEN_WINDOW_MS);
-        let told = inbox.items[..at]
+        let told = inbox
+            .items
             .iter()
+            .take(at)
             .any(|i| i.noticed && merge_notice(i).is_some_and(|p| p == (repo.clone(), number)));
         let why = if told {
             "told"
@@ -229,7 +231,7 @@ pub(super) fn fold_seen(session: &str, inbox: &mut Inbox) -> Vec<(String, String
         } else {
             continue;
         };
-        let item = &mut inbox.items[at];
+        let Some(item) = inbox.items.get_mut(at) else { break };
         item.verdict = Some(page_rule::Verdict::Fold);
         folded.push((item.prompt_id.clone(), format!("{repo}#{number}"), why));
     }
