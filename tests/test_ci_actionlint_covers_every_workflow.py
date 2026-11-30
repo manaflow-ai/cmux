@@ -33,14 +33,7 @@ CONFIG = ROOT / ".github" / "actionlint.yaml"
 # ack jobs, kept in main's shape (see actionlint.yaml).
 # backend.yml: only `concurrency.queue`, which GitHub accepts and the pinned
 # actionlint's schema predates.
-# cmux-mobile-ffi-release.yml: only the two FFI release App names its jobs read from
-# their environment, not from an undeclared workflow_call secret (#67621).
-SUPPRESSED = {
-    ".github/workflows/backend.yml",
-    ".github/workflows/cmux-mobile-ffi-release.yml",
-    ".github/workflows/nightly.yml",
-    ".github/workflows/test-ios.yml",
-}
+SUPPRESSED = {".github/workflows/backend.yml", ".github/workflows/nightly.yml", ".github/workflows/test-ios.yml"}
 
 failures: list[str] = []
 
@@ -66,12 +59,10 @@ def main() -> int:
     step = lint_step(text)
     check(bool(step), "ci-guards.yml has a `Lint every workflow` step")
 
-    # Lines that run the linter itself. A line that only hands the binary to another program
-    # (ACTIONLINT="$RUNNER_TEMP/actionlint" python3 tests/test_ci_workflow_start_lint.py, #60110)
-    # is not this invocation; the bare run below must still take no file arguments.
     invocation = [
         line.strip()
         for line in step.splitlines()
+        # Lines that run the linter; `ACTIONLINT="$RUNNER_TEMP/actionlint" python3 ...` hands its path to a test.
         if line.strip().startswith('"$RUNNER_TEMP/actionlint"')
     ]
     check(
