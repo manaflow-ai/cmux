@@ -51,7 +51,7 @@ pub(in crate::hub) fn strip_forged(request: &mut Value) {
 
 fn request(session: &Session, path: &Path, kind: AccessKind, call: &str) -> Value {
     json!({
-        "sessionId": session.meta().agent_session_id.clone().unwrap_or_else(|| session.id.clone()),
+        "sessionId": session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_else(|| session.id.clone()),
         "toolCall": {
             "toolCallId": call, "kind": "read", "status": "pending",
             "title": format!("Read {}", path.display()),

@@ -273,6 +273,11 @@ struct AgentPaneHandOff {
         return code.hasPrefix("transport.") || refusedHereCodes.contains(code) ? code : nil
     }
 
+    /// Whether the App answered the start with Run on This Mac (``CloudMachineCap/runHereCode``).
+    nonisolated static func runsHere(_ reply: [String: Any]) -> Bool {
+        reply["ok"] as? Bool == false && (reply["error"] as? [String: Any])?["code"] as? String == CloudMachineCap.runHereCode
+    }
+
     private func cloudChecked(_ start: AgentPaneCloudStart) async -> [String: Any] {
         // The folder is a path on this Mac: a chat on another machine never names one to copy.
         guard let run = model.onCloudStartChat, !model.chatIsElsewhere else { return AgentPaneModel.unsupported("cloud.startChat") }
@@ -330,6 +335,13 @@ struct AgentPaneHandOff {
             start.machine = completion?.machine ?? start.machine
             start.usesMachineLogin = completion?.usesMachineLogin == true
             let reply = await run(start)
+            // The App answered Run on This Mac (a hybrid start's first turn, or the cap card's button): the
+            // page now starts the chat here in the folder this send named. The Send's gesture went to this
+            // start, which took that folder as the person's pick without making it a root, so the chat's
+            // `session/new` was refused as outside the pane's folders (cmux#66911). The pick goes on here.
+            if let folder = start.cwd, Self.runsHere(reply) {
+                await model.transport.grantPicked(folder, trust: false)
+            }
             // A chat that started on the machine keeps the hold, even if the App could not close this pane.
             // Placement handles the reservation when it binds the spare or picks a ready machine.
             if reply["ok"] as? Bool != true { replacements.endSandbox() } else if let key = start.reservationKey { model.cloudReservationBound(key) }
@@ -431,6 +443,7 @@ extension AgentPaneCloudStart {
         if let setupHasScript { setupFields["hasScript"] = .bool(setupHasScript) }
         if !setupFields.isEmpty { value["setup"] = .object(setupFields) }
         let push = JSONValue.object(value)
+        view.model.noteCloudStartProgress(push) // a page built again shows the steps so far (AgentPaneCloudStartResume)
         view.deliver([AgentPageEvent(kind: "cloudStartProgress", value: push)],
                      scripts: ["window.cmuxAcpmuxBridge?.cloudStartProgress?.(\(push.compactText));"])
     }
@@ -490,10 +503,11 @@ extension AgentPaneModel {
         cloudSetUpWait?.cancel() // one wait per pane: a newer click replaces it
         let wait = Task { await onCloudSetUp(way, family, machine, environment) } // the model's own actor: it only awaits the App's wait
         cloudSetUpWait = wait
-        let completion = await wait.value
+        let result = await wait.value
         let current = cloudSetUpWait == wait
         if current { cloudSetUpWait = nil }
-        guard let completion, current, cloudSignInGeneration == generation else {
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard case .success(let completion) = result, current, cloudSignInGeneration == generation else {
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         keepCloudSignInGrant(key, generation: generation, completion: completion)
@@ -544,20 +558,28 @@ extension AgentPaneModel {
     }
 
     /// The model picker's setup has its own bounded wait and keeps no click for a start.
-    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> CloudSetup.SetupCompletion?) async -> [String: Any] {
+    private func setUpCloudFromPicker(_ run: @escaping @MainActor () async -> Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) async -> [String: Any] {
         pickerSetUpWait?.cancel()
         let wait = Task { await run() }
         pickerSetUpWait = wait
         let deadline = DemandTimer(owner: "agent-pane-picker-cloud-set-up")
         deadline.schedule(after: Self.pickerSetUpLimit) { wait.cancel() }
-        let completion = await wait.value
+        let result = await wait.value
         deadline.cancel()
         let current = pickerSetUpWait == wait
         if current { pickerSetUpWait = nil }
-        guard current, !wait.isCancelled, completion != nil else {
+        if current, let failed = Self.setUpFailure(result) { return failed }
+        guard current, !wait.isCancelled, case .success = result else {
             return AgentPaneReply.failure(code: "cloud_sign_in_cancelled", message: "cloud_sign_in_cancelled")
         }
         return AgentPaneReply.success(["ready": true])
+    }
+
+    /// A set up whose in-place sign-in failed (cmux#63349): `cloud_setup_failed` with acpmux's code, so the card
+    /// stops waiting, says why and offers Try again. Nil for any other end.
+    static func setUpFailure(_ result: Result<CloudSetup.SetupCompletion, CloudSetup.SetUpEnd>) -> [String: Any]? {
+        guard case .failure(.failed(let code)) = result else { return nil }
+        return AgentPaneReply.failure(code: "cloud_setup_failed", message: code)
     }
 
     /// How long the picker's set up waits for a connection: the Set up Cloud card's (cloudSetup.ts `CLOUD_SETUP_LIMIT_MS`).

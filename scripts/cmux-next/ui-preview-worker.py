@@ -52,7 +52,8 @@ What stays warm under --state:
   swift/         a worktree of it holding Prototypes/UiLayerHost's `.build` (the UI shell, cmux-ui-layer): a changed
                  file in a shell module is an incremental `swift build` (5.8 s in the ui-shell ceiling run), never
                  the app. The same warm `.build` holds the heavy modules' scene hosts (HEAVY_SCENES: cmux-ui-home
-                 for CmuxNextHomeEngine), each built only for a push to its module
+                 for CmuxNextHomeEngine, cmux-ui-agentpane, -screen, -browser and -layout for the view modules),
+                 each built only for a push to its module
   web/           a worktree of it with webviews' node_modules and the live gallery (`bun run gallery:dev`, vite with
                  hot reload) running over it: a checkout of another commit is picked up by the dev server's watcher,
                  so a web look is a checkout plus a headless shot (ui-preview-shoot.mjs), no gallery build
@@ -124,34 +125,70 @@ SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
-# the preview leaf) draw in no scene: a change there has nothing to show here.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps")
+# the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
+# real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
+# variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
+# scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
-# library 31.2 s), and a leaf push never builds them. AgentPane draws in WKWebView: its looks are the web gallery's.
+# library 31.2 s), and a leaf push never builds them. AgentPane's chat is a web page (the web gallery's looks); its
+# scene draws the pane's native parts (Session Info, the act-as-me card). Each view module's scene is a DEBUG enum in
+# the module (LayoutUiScene, BrowserUiScene, AgentPaneUiScene, MacScreenUiScene), so any file in it, logic or view,
+# gets a before and after of the module's real views.
 # CmuxNextApp has no public view to draw, and a scene hook there grows the App (the arch ratchet's app_lines row):
 # it stays needs_build until a playground of its own moves out to a domain package.
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
+    "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
+    "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
+    "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
+    "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
+    "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
+    "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
 }
-HEAVY_HOST_SOURCES = {"UiHomeHost": ("chief-teleport",), "UiSettingsHost": ("density-overlay",),
-                      "UiCloudHost": ("env-secrets",)}
+HEAVY_HOST_SOURCES = {
+    "UiHomeHost": ("chief-teleport",),
+    "UiAgentPaneHost": ("agentpane-native",),
+    "UiScreenHost": ("mac-screen-home",),
+    "UiBrowserHost": ("browser-chrome",),
+    "UiLayoutHost": ("layout-columns",),
+    "UiSettingsHost": ("density-overlay",),
+    "UiCloudHost": ("env-secrets",),
+    "UiActionsHost": ("action-menus",),
+    "UiAccountsHost": ("accounts-section",),
+}
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
     "CmuxNextTabs": ("tabs",),
-    "CmuxNextSidebar": ("sidebar-states",),
+    "CmuxNextSidebar": ("sidebar-states", "sidebar", "updated-card"),
     "CmuxNextDesign": SHELL_SCENES,
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
     "CmuxNextHomeEngine": ("chief-teleport",),
+    "CmuxNextAgentPane": ("agentpane-native",),
+    "CmuxNextMacScreen": ("mac-screen-home",),
+    "CmuxNextBrowser": ("browser-chrome",),
+    "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
+    "CmuxNextActions": ("action-menus",),
+    "CmuxNextAccounts": ("accounts-section",),
+}
+# A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
+# page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
+# not a needs_build miss. AgentActivityHostView is a WKWebView over webviews/src/agent-activity; its Swift is the
+# socket source, the model and the bridge. The gallery draws the page over fixtures, so a Swift-only change shows
+# the screen it feeds with no visible change, which the note says (web_page_of). CmuxNextPages bundles many pages,
+# one per file name: not tabled until a file-to-page map exists.
+SWIFT_WEB_PAGES = {
+    "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
-# root (HomeEngine's closure does not).
+# root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
 GHOSTTY_PRODUCTS: set[str] = set()
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
@@ -171,7 +208,13 @@ GALLERIES = 2
 # prewarm shoots up to PREWARM_ENTRIES of the entries looks shot most in KEEP_H at each new feat-cmux-next tip, one
 # entry at a time and only while no look runs, on a gallery no look holds.
 CONTENT_CACHE_MB = 4096
-CONTENT_SCHEMA = "ui-preview-content/1"  # in every key: a change to what a shot depends on starts a new cache
+CONTENT_SCHEMA = "ui-preview-content/3"  # in every key: a change to what a shot depends on starts a new cache
+# The web shot cache's folder under shots/. A change to how a web shot is taken names a new one, so a before cached
+# under the old way is never paired with an after taken the new way. web-settled: shots wait for every finite
+# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms. web-warmed: no
+# shot is an entry's first frame on a fresh vite (Gallery.warm_up); shots/web-settled held cold preshoot befores.
+WEB_SHOTS = "web-warmed"
+OLD_WEB_SHOTS = ("web", "web-settled")
 PREWARM_ENTRIES = 8
 KEEP_H = 36
 # The published census copy (ui-preview/HOST.json on now-census) goes through the broker's state_put, which refuses a
@@ -187,6 +230,8 @@ PUBLISH_FIELDS = ("repo", "head_sha", "branch", "pushed_at", "ui_files", "recipi
                   "synthetic", "before_cached", "before_s")
 # Bounds, seconds.
 FETCH_SECONDS = 180
+SHALLOW_FETCH_SECONDS = 60  # a depth-1 fetch by id is about 1 s; past this the branch fetch takes over
+SHALLOW_FETCH = os.environ.get("UI_PREVIEW_SHALLOW_FETCH", "1") != "0"
 COLD_BUILD_SECONDS = 45 * 60
 BUILD_SECONDS = 15 * 60
 SHOOT_SECONDS = 180
@@ -195,6 +240,11 @@ SHOOT_SECONDS = 180
 PEER_SECONDS = 10 * 60
 PULL_POLL_S = 25  # GET /swift/next holds this long for a job before answering 204
 PULL_STALE_S = 90  # no Mac asked for a job this long: a Swift ask fails at once instead of waiting PEER_SECONDS
+# A web+Swift push posts its web pictures once they are shot and the Swift side has had this long more; the Swift
+# scenes follow in a second note when they land. Before, the Swift side ran first and the web post waited on it:
+# 11-28 15:29Z/15:40Z the pulling Mac did not answer in PEER_SECONDS, and two pushes whose web shots were ready
+# in under 60 s posted at 710 s and 818 s (the 6 h p95).
+SWIFT_GRACE_S = 20
 PULL = "pull"  # worker.swift_peer under --swift-pull: a pulling Mac shoots the Swift scenes
 REACH_SECONDS = PEER_SECONDS + 120  # --swift-reach: the reach's connect and lease on top of the peer's own bound
 
@@ -252,6 +302,13 @@ GALLERY_UP_SECONDS = 180
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
 SEND_SECONDS = 60
+# The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
+# long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
+# and NOW read a census copy an hour old, counting posted looks as uncovered.
+PUBLISH_SECONDS = 240
+# A fetch step slower than this says which step and refs it was, so the fetch tail (p95 38.6 s, max 176 s on 11-29,
+# every one of them the brokered branch fetch) can be put on a cause.
+FETCH_SLOW_S = 15
 # The look's pictures also go to the push's PR on pr-media (the broker's `media` call: its privacy check, then
 # raw.githubusercontent.com), because the tailnet URL is unreachable from fleet lanes: no ACL grant gives them
 # the worker's port (fs-agent-lane-28's four fetches of 100.109.110.90:8765 timed out at 25 s each, 2026-11-28).
@@ -412,6 +469,34 @@ def git(repo: Path, *args: str, timeout: float = 120) -> str:
     return run(["git", "-C", str(repo), *args], timeout=timeout, what=f"git {args[0]}").strip()
 
 
+class SwiftRun:
+    """One look's Swift sides (before, then after) on a thread of their own, so the web side shoots meanwhile and
+    a slow or silent Mac does not hold the web post. pairs and error are set before done."""
+
+    def __init__(self, worker, req: dict, scenes: list[str], stages: "Stages") -> None:
+        self.pairs: list = []
+        self.error: str | None = None
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(worker, req, scenes, stages), daemon=True,
+                                       name=f"swift-{req['head_sha'][:8]}")
+        self.thread.start()
+
+    def _run(self, worker, req, scenes, stages) -> None:
+        try:
+            with worker.swift_lock:
+                with stages("swift_before"):
+                    before = worker.swift_side(req["base_sha"], scenes)
+                with stages("swift_after"):
+                    after = worker.swift_side(req["head_sha"], scenes, req.get("branch"))
+            self.pairs = [("swift", s, before.get(s), after.get(s)) for s in scenes]
+        except LookError as err:
+            self.error = str(err)
+        except Exception as err:  # a bug here must not leave the look waiting on done forever
+            self.error = f"{type(err).__name__}: {err}"
+        finally:
+            self.done.set()
+
+
 class Stages:
     """Wall seconds per named stage, in order."""
 
@@ -464,6 +549,8 @@ def plan(files: list[str]) -> dict:
     web = False
     needs_build: list[str] = []
     nothing: list[str] = []
+    web_pages: list[str] = []
+    web_page_of: list[str] = []
     for path in files:
         if path.startswith(WEB_PREFIXES):
             web = True
@@ -474,6 +561,10 @@ def plan(files: list[str]) -> dict:
             module = path[len(SWIFT_ROOT):].split("/", 1)[0]
             if module in SWIFT_SCENES:
                 swift.extend(SWIFT_SCENES[module])
+            elif module in SWIFT_WEB_PAGES:
+                web = True
+                web_pages.extend(SWIFT_WEB_PAGES[module])
+                web_page_of.append(module)
             elif module in SHELL_LINKED:
                 nothing.append(path)
             elif path.endswith(".swift") or "/" in path[len(SWIFT_ROOT):]:
@@ -483,8 +574,12 @@ def plan(files: list[str]) -> dict:
             (needs_build if path.endswith("Package.swift") else nothing).append(path)
         else:
             nothing.append(path)
-    return {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
-            "nothing": nothing}
+    out = {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
+           "nothing": nothing}
+    if web_pages:
+        out["web_pages"] = list(dict.fromkeys(web_pages))
+        out["web_page_of"] = list(dict.fromkeys(web_page_of))
+    return out
 
 
 def screen_map(files: list[str]) -> dict:
@@ -539,6 +634,8 @@ class Gallery:
         self.strings_hash: str | None = None
         self.shooter: subprocess.Popen | None = None
         self.shooter_lines: "queue.Queue[str | None]" = queue.Queue()
+        # The entries this vite has drawn once (a throwaway shot, Gallery.warm_up): cleared when the vite stops.
+        self.warmed: set[str] = set()
         suffix = "" if name == "web" else f"-{name}"
         self.log_path = worker.state / f"gallery-dev{suffix}.log"
         self.shooter_log = worker.state / f"shooter{suffix}.log"
@@ -651,6 +748,7 @@ class Gallery:
         if self.proc is not None and self.proc.poll() is None and self.up():
             return
         self.stop()
+        self.warmed.clear()
         self.seed_deps()
         logf = open(self.log_path, "ab")
         self.proc = subprocess.Popen([self.worker.bun(), "run", "gallery:dev"], cwd=self.tree / "webviews",
@@ -672,6 +770,31 @@ class Gallery:
             with _suppress():
                 self.proc.wait(10)
         self.proc = None
+        self.warmed.clear()
+
+    def warm_up(self, entries: list[str], out: Path) -> None:
+        """One throwaway shot of each of ENTRIES this vite has not drawn yet, before the measured one. An entry's first
+        page on a fresh vite marks ready while its modules, fonts and styles still arrive, so that frame is not the
+        one a warm page draws: the preshoot's agent-pane.access-offer, shot first on a cold vite and cached as the
+        next push's before, differed from every warm after by 7.91% though neither side changed it (#65743,
+        11-28; 0 px across warm head and base shots, job b85317d29211d429e3baacf4). The frame is discarded; a
+        warm-up that fails leaves the measured shot to the usual path."""
+        cold = [e for e in entries if e not in self.warmed]
+        if not cold:
+            return
+        scratch = out.with_name(f".{out.name}.warm")
+        shutil.rmtree(scratch, ignore_errors=True)
+        scratch.mkdir(parents=True)
+        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(scratch),
+                "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
+                "shots": [{"name": e, "entry": e} for e in cold]}
+        try:
+            shots, _ = self.collect(self.shoot_resident(spec), scratch)
+            self.warmed.update(shots)
+        except LookError as err:
+            log(f"gallery {self.name}: the warm-up shot of {len(cold)} entries: {err}")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def scenes(self, files: list[str]) -> list[str]:
         """The gallery entries touched.ts ranks first for FILES, at the tree's checkout."""
@@ -721,6 +844,7 @@ class Gallery:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         absent = absent or {}
+        self.warm_up([e for e in entries if e not in absent], out)
         spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(out),
                 "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
                 "shots": [{"name": e, "entry": e, **({"absent": absent[e][:12]} if e in absent else {})}
@@ -737,7 +861,9 @@ class Gallery:
             self.stop_shooter()
             self.stop()
             self.start()
+            self.warm_up([e for e in entries if e not in absent], out)
             shots, errors = self.collect(self.shoot_once(spec, out), out)
+        self.warmed.update(shots)
         if not shots and entries:
             raise LookError(f"the gallery shoot took no shot: {tail('; '.join(errors)) or 'no answer'}")
         return shots
@@ -847,6 +973,7 @@ class Worker:
         self.fetch_locks: dict[str, threading.Lock] = {}
         self.fetch_locks_lock = threading.Lock()
         self.receipt_lock = threading.Lock()
+        self.follow_ups: list[threading.Thread] = []  # late Swift posts (tests join them)
         self.swift_on = True  # serve --no-swift: a web-only worker
         self.swift_peer = ""  # serve --swift-peer: the display Mac that shoots this worker's Swift scenes;
         # PULL under --swift-pull: a display Mac's `pull` takes them from self.pulls
@@ -949,6 +1076,9 @@ class Worker:
         --filter=blob:none: an option the brokered fetch does not carry" (lane-1/2, 2026-11-26). The blob-less
         clone's own config (remote.origin.partialclonefilter) keeps a plain git's fetch blob-less."""
         missing = [s for s in dict.fromkeys(shas) if not self.has_commit(s)]
+        if missing and SHALLOW_FETCH:
+            self.fetch_shallow(missing)
+            missing = [s for s in missing if not self.has_commit(s)]
         names = [b for b in dict.fromkeys(branches) if b and BRANCH_NAME.match(b) and b != BASE_BRANCH]
         for step in (names, [BASE_BRANCH]):
             if not missing:
@@ -958,14 +1088,42 @@ class Worker:
             with self.fetching(*(f"ref:{b}" for b in step)):
                 missing = [s for s in missing if not self.has_commit(s)]
                 if missing:
+                    began = time.monotonic()
                     self.fetch_branches(*step)
+                    took = time.monotonic() - began
+                    if took > FETCH_SLOW_S:
+                        log(f"fetch slow: {took:.1f} s for {' '.join(step)} ({len(missing)} commit(s) missing)")
             missing = [s for s in missing if not self.has_commit(s)]
         if missing:
             with self.fetching(*(f"id:{s}" for s in missing)):
                 missing = [s for s in missing if not self.has_commit(s)]
                 if missing:
+                    began = time.monotonic()
                     git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", *missing,
                         timeout=FETCH_SECONDS)
+                    took = time.monotonic() - began
+                    if took > FETCH_SLOW_S:
+                        log(f"fetch slow: {took:.1f} s by id for {' '.join(m[:12] for m in missing)}")
+
+    def fetch_shallow(self, shas: list[str]) -> None:
+        """SHAS by id at depth 1, one fetch: a look reads a head's tree and the diff against its base's tree, never
+        their history, so the pack is two commits' trees whatever the distance to what the clone holds. The branch
+        fetch sent every commit and tree between the clone's haves and the tip: fetch p95 38.6 s, max 176 s on 11-28/29
+        (369 posts), while the same head by id at depth 1 took 0.9 s against a clone 5800 commits behind (32 s by
+        branch). The cache passes a blob-less clone's fetch straight to GitHub (cmux-partial-only), so the pack's
+        size is the whole cost. A refusal or a miss falls through to the branch fetches, which stay the fallback."""
+        with self.fetching(*(f"id:{s}" for s in shas)):
+            shas = [s for s in shas if not self.has_commit(s)]
+            if not shas:
+                return
+            began = time.monotonic()
+            try:
+                git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--depth=1", "origin", *shas,
+                    timeout=SHALLOW_FETCH_SECONDS)
+            except LookError as err:
+                log(f"shallow fetch {shas[0][:12]}: {err}; falling back to the branch fetch")
+                return
+            log(f"shallow fetch {len(shas)} id(s): {time.monotonic() - began:.1f} s")
 
     def fetch_branches(self, *branches: str | None) -> None:
         """BRANCHES' tips into the clone as refs/remotes/origin/B (the caller holds their `ref:` locks, or needs
@@ -1223,6 +1381,16 @@ class Worker:
         return {"sha": ask["sha"], "shots": {s: base64.b64encode(Path(f).read_bytes()).decode()
                                              for s, f in shots.items()}}
 
+    def shot_dir(self, kind: str, sha: str) -> Path:
+        """SHA's shot cache for KIND (swift, web): web shots live under WEB_SHOTS, so a change to how they are taken
+        starts a new cache instead of pairing an old before with a new after."""
+        return self.state / "shots" / (WEB_SHOTS if kind == "web" else kind) / sha
+
+    def drop_old_web_shots(self) -> None:
+        """The web shot folders an older shooter wrote (OLD_WEB_SHOTS): never read again, so gone."""
+        for name in OLD_WEB_SHOTS:
+            shutil.rmtree(self.state / "shots" / name, ignore_errors=True)
+
     @staticmethod
     def _cached(cache: Path) -> dict:
         try:
@@ -1358,7 +1526,7 @@ class Worker:
 
     def content_hits(self, sha: str, entries: list[str], keys: dict) -> dict:
         """ENTRIES the content cache holds under KEYS, put into SHA's shot cache: {entry: png}."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         found = {e: self.content_file(keys[e]) for e in entries if keys.get(e) and self.content_file(keys[e]).is_file()}
         if not found:
             return {}
@@ -1389,7 +1557,7 @@ class Worker:
 
     def cached_side(self, sha: str, entries: list[str], keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES this worker holds without shooting: its shot cache, then the content cache."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         have = {s: cache / f for s, f in self._cached(cache).items() if s in entries and (cache / f).is_file()}
         missing = [e for e in entries if e not in have]
         if missing and keys:
@@ -1400,7 +1568,7 @@ class Worker:
                  keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES: what the shot cache or the content cache (KEYS, Worker.content_keys) holds, the rest
         shot on GALLERY (else gallery_for) and stored in both."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         have = self.cached_side(sha, entries, keys)
         want = [e for e in entries if e not in have]
         if want:
@@ -1639,7 +1807,7 @@ class Worker:
             kept, gone = tips[:BASE_TIPS_KEPT], tips[BASE_TIPS_KEPT:]
             for old in gone:
                 for kind in ("swift", "web"):
-                    shutil.rmtree(self.state / "shots" / kind / old, ignore_errors=True)
+                    shutil.rmtree(self.shot_dir(kind, old), ignore_errors=True)
             tmp = self.warm_tips_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(kept))
             os.replace(tmp, self.warm_tips_path)
@@ -1648,7 +1816,7 @@ class Worker:
     def is_cached(self, kind: str, sha: str, scenes) -> bool:
         """Every one of SCENES' KIND shots at SHA is in the shot cache (a look's side that shoots nothing)."""
         scenes = list(scenes)
-        return bool(scenes) and set(scenes) <= set(self._cached(self.state / "shots" / kind / sha))
+        return bool(scenes) and set(scenes) <= set(self._cached(self.shot_dir(kind, sha)))
 
     def swift_scenes_here(self) -> tuple[str, ...]:
         return ALL_SWIFT_SCENES if (self.swift_on or self.swift_peer) else ()
@@ -1778,17 +1946,10 @@ class Worker:
         elif planned["swift"] and not self.swift_on and not self.swift_peer:
             errors.append(f"swift: {', '.join(planned['swift'])} not shot: this worker ({self.host}) shoots web "
                           "scenes only")
-        elif planned["swift"]:
+        swift_run = None
+        if not planned["needs_build"] and planned["swift"] and (self.swift_on or self.swift_peer):
             receipt.setdefault("before_cached", {})["swift"] = self.is_cached("swift", base, planned["swift"])
-            try:
-                with self.swift_lock:
-                    with stages("swift_before"):
-                        before = self.swift_side(base, planned["swift"])
-                    with stages("swift_after"):
-                        after = self.swift_side(head, planned["swift"], req.get("branch"))
-                pairs += [("swift", s, before.get(s), after.get(s)) for s in planned["swift"]]
-            except LookError as err:
-                errors.append(f"swift: {err}")
+            swift_run = SwiftRun(self, req, planned["swift"], stages)
         if planned["web"]:
             try:
                 began = time.monotonic()
@@ -1801,6 +1962,7 @@ class Worker:
                             g.stop()
                             g.stop_shooter()
                         web_files = [f for f in req["ui_files"] if f.startswith(WEB_PREFIXES)]
+                        web_files += [f for f in planned.get("web_pages", []) if f not in web_files]
                         touched = g.scene_plan(web_files, base=base)
                         entries = touched["entries"]
                         if not entries and any(EVERY_SCREEN.match(f) for f in web_files):
@@ -1819,28 +1981,21 @@ class Worker:
                     errors.append("web: touched.ts names no gallery entry for these files")
             except LookError as err:
                 errors.append(f"web: {err}")
+        late = None
+        if swift_run is not None:
+            web_shot = any(b is not None and a is not None and b.is_file() and a.is_file() for _, _, b, a in pairs)
+            with stages("swift_wait"):
+                swift_run.done.wait(SWIFT_GRACE_S if web_shot else None)
+            if swift_run.done.is_set():
+                pairs = swift_run.pairs + pairs
+                if swift_run.error:
+                    errors.insert(0, f"swift: {swift_run.error}")
+            else:
+                late = swift_run
+                receipt["swift_late"] = list(planned["swift"])
+        token = secrets.token_hex(16)
         with stages("publish"):
-            token = secrets.token_hex(16)
-            look_dir = self.state / "looks" / token
-            scenes = []
-            for kind, scene, before, after in pairs:
-                row = {"scene": scene, "kind": kind}
-                for side, src in (("before", before), ("after", after)):
-                    if src is not None and src.is_file():
-                        dest = look_dir / side / f"{kind}-{scene}.png"
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(src, dest)
-                        row[side] = self.url(token, side, dest.name)
-                        row[f"{side}_path"] = str(dest)
-                        if src.name.startswith(ABSENT_PREFIX):
-                            row[f"{side}_absent"] = True  # the entry is not in this side's commit (a new entry)
-                if before is not None and after is not None and before.is_file() and after.is_file():
-                    row["changed"] = before.read_bytes() != after.read_bytes()
-                    if row["changed"]:
-                        diff = pixel_diff(before, after)
-                        if diff:
-                            row["diff"] = diff
-                scenes.append(row)
+            scenes = self.scene_rows(token, pairs)
             self.publish_media(req, scenes, receipt)
         receipt["scenes"] = scenes
         receipt["look"] = token
@@ -1853,6 +2008,68 @@ class Worker:
         with stages("send"):
             receipt["sent_to"] = self.send(send_targets(req), self.message(req, scenes, receipt))
         receipt["posted_at"] = utc_now()
+        if late is not None:
+            follow = threading.Thread(target=self.swift_follow_up, args=(req, receipt, late, token), daemon=True,
+                                      name=f"swift-post-{head[:8]}")
+            self.follow_ups.append(follow)
+            follow.start()
+
+    def swift_follow_up(self, req: dict, receipt: dict, run: SwiftRun, token: str) -> None:
+        """The Swift scenes of a look whose web pictures posted without them: once the Swift side ends, its pictures
+        (or why it shot none) go to the same recipient in a second note, and the receipt gains them."""
+        run.done.wait()
+        head = req["head_sha"][:12]
+        try:
+            rows = []
+            if run.pairs:
+                rows = self.scene_rows(token, run.pairs)
+                self.publish_media(req, rows, receipt)
+            shot = [r for r in rows if r.get("before") and r.get("after")]
+            if shot:
+                text = self.message(req, shot, {**receipt, "error": f"swift: {run.error}" if run.error else None})
+                text = text.replace(f"UI preview of your push {head}", f"UI preview (Swift scenes) of your push {head}", 1)
+            else:
+                text = (f"UI preview of your push {head} ({req.get('branch') or 'no branch'}): the Swift scenes "
+                        f"{', '.join(receipt.get('swift_late') or [])} were not shot: {run.error or 'no scene was shot'}\n")
+            sent = self.send(send_targets(req), text)
+            with self.receipt_lock:
+                receipt["scenes"] = rows + list(receipt.get("scenes") or [])
+                if shot:
+                    receipt["swift_posted_at"] = utc_now()
+                if run.error:
+                    receipt["error"] = "; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x)[:500]
+                receipt["swift_sent_to"] = sent
+        except LookError as err:
+            with self.receipt_lock:
+                receipt["error"] = "; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x)[:500]
+        except Exception as err:
+            log(f"{head}: swift follow-up: {type(err).__name__}: {err}")
+        self.write_receipt(receipt)
+
+    def scene_rows(self, token: str, pairs) -> list[dict]:
+        """Each (kind, scene, before, after) as a posted row: both sides copied under looks/TOKEN, URLs, changed,
+        and the pixel diff."""
+        look_dir = self.state / "looks" / token
+        scenes = []
+        for kind, scene, before, after in pairs:
+            row = {"scene": scene, "kind": kind}
+            for side, src in (("before", before), ("after", after)):
+                if src is not None and src.is_file():
+                    dest = look_dir / side / f"{kind}-{scene}.png"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, dest)
+                    row[side] = self.url(token, side, dest.name)
+                    row[f"{side}_path"] = str(dest)
+                    if src.name.startswith(ABSENT_PREFIX):
+                        row[f"{side}_absent"] = True  # the entry is not in this side's commit (a new entry)
+            if before is not None and after is not None and before.is_file() and after.is_file():
+                row["changed"] = before.read_bytes() != after.read_bytes()
+                if row["changed"]:
+                    diff = pixel_diff(before, after)
+                    if diff:
+                        row["diff"] = diff
+            scenes.append(row)
+        return scenes
 
     def post_error(self, req: dict, receipt: dict) -> None:
         """Tells the pusher why its push has no pictures, when the why is in its own code (touched.ts could not
@@ -1939,8 +2156,16 @@ class Worker:
             lines.append(f"- {s['kind']} {s['scene']}{mark}: before {before}  after {after}")
             if s.get("diff"):
                 lines.append(f"  diff: {diff_text(s['diff'])}")
+        page_of = (receipt.get("plan") or {}).get("web_page_of")
+        if page_of:
+            lines.append(f"{', '.join(page_of)} draws a bundled web page: its web scenes are that page over the "
+                         "gallery's fixtures, so Swift-only changes there (source, model, bridge) show no visible "
+                         "change.")
         if receipt.get("error"):
             lines.append(f"Partly: {receipt['error']}")
+        if receipt.get("swift_late") and not receipt.get("swift_sent_to") and all(s["kind"] != "swift" for s in scenes):
+            lines.append(f"The Swift scenes ({', '.join(receipt['swift_late'])}) are still shooting: they follow in "
+                         "a second note.")
         public = any(s.get("before_public") or s.get("after_public") for s in scenes)
         if public:
             lines.append(f"Read one: d=$(mktemp -d) && curl -sL -o \"$d/ui-preview-{head}.png\" URL, then open it "
@@ -2009,7 +2234,7 @@ class Worker:
         if not argv:
             return
         try:
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=SEND_SECONDS)
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=PUBLISH_SECONDS)
         except (OSError, subprocess.SubprocessError) as err:
             log(f"publish: {err}")
             return
@@ -2052,7 +2277,7 @@ class Publisher:
                     self.runs += 1
                     self.cv.notify_all()
 
-    def flush(self, timeout: float = SEND_SECONDS * 2) -> bool:
+    def flush(self, timeout: float = PUBLISH_SECONDS * 2) -> bool:
         """Waits for the publishes asked for so far (a one-shot command before it exits); False past TIMEOUT."""
         deadline = time.monotonic() + timeout
         with self.cv:
@@ -2198,6 +2423,11 @@ FOLLOW_RETRY_S = 10  # after a failed call
 # ttl_s 60 and probe_s 10 (leo-workspace machines/role-leases.json ui-preview-web), role_lease's STOP_S 15 and
 # RESTART_S 5.
 TAKEOVER_S = 90
+# A replayed request no worker answered is taken late only this soon after its push; an older one gets an error
+# receipt instead of a look. 2026-11-28 ~15:06Z gcp-agent-lane-2 took the role over with its follow-seq from its
+# last term (27T18Z); the 27T18-19Z pushes had no receipt anywhere, so it looked at each and posted them 68,000 to
+# 72,000 s after their push: messages about pushes their lanes had long moved past, and the census's p95 with them.
+REPLAY_MAX_S = 60 * 60
 # Where every worker's census copy is (answered_keys reads the predecessor's answers from it).
 CENSUS_REPO, CENSUS_REF, CENSUS_FOLDER = "manaflow-ai/cmuxterm-hq", "reconciler-state/now-census", "ui-preview"
 
@@ -2351,6 +2581,11 @@ def follow_once(worker: "Worker", jobs: "queue.Queue", after: int | None, call=l
                 log(f"follow: request {seq} {req['head_sha'][:12]} pushed {req.get('pushed_at')}, before this worker "
                     f"took the role: its predecessor's, not posted again")
                 continue
+            age = (dt.datetime.now(dt.timezone.utc) - parse_ts(req["pushed_at"])).total_seconds()
+            if age > REPLAY_MAX_S:
+                worker.refuse(req, f"pushed {int(age)} s before this worker took it over and no worker answered it: "
+                                   f"past REPLAY_MAX_S ({REPLAY_MAX_S} s), not posted this late")
+                continue
             log(f"follow: request {seq} {req['head_sha'][:12]} pushed {req.get('pushed_at')}, before this worker "
                 f"took the role, and no worker answered it: taken late")
         planned = plan(req["ui_files"])
@@ -2384,6 +2619,7 @@ def follow(worker: "Worker", jobs: "queue.Queue", call=lane_gh_call) -> None:
 
 def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
+    worker.drop_old_web_shots()
     worker.swift_on = not args.no_swift
     worker.swift_peer = PULL if args.swift_pull else (args.swift_peer or "")
     worker.swift_reach = (args.swift_reach or "") if args.swift_pull else ""
@@ -2587,7 +2823,7 @@ def command_publish(args) -> int:
     try:
         text = publish_doc(json.loads(Path(args.file).read_text()))
         lane_gh_call("state_put", {"name": "now-census", "files": {f"ui-preview/{args.host}.json": text}},
-                     SEND_SECONDS, repo="manaflow-ai/cmuxterm-hq")
+                     PUBLISH_SECONDS - 10, repo="manaflow-ai/cmuxterm-hq")
     except (OSError, ValueError, LookError) as err:
         print(f"ui-preview-worker: publish: {err}", file=sys.stderr)
         return 1

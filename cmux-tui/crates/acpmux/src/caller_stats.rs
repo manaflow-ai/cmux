@@ -13,10 +13,17 @@
 //! in `evicted`). No timer: a bucket is reused when its slot comes round again.
 
 use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use rustc_hash::FxHasher;
 use serde_json::{Map, Value, json};
+
+/// The entry map hashes on every request, so it takes the fast non-keyed hasher (perf book,
+/// "Hashing"); its keys are the daemon's own, never an attacker's flood of distinct keys, as the
+/// map is capped at [`ENTRIES`].
+type Entries = HashMap<(Caller, String), Entry, BuildHasherDefault<FxHasher>>;
 
 /// At most this many (caller, method) pairs remembered.
 pub const ENTRIES: usize = 512;
@@ -44,6 +51,25 @@ pub struct Caller {
     pub session: Option<String>,
     /// Whether that session was proven by its token.
     pub proven: bool,
+    /// The machine a peer link's `initialize` named itself ([`PEER_MACHINE_FIELD`]): without it
+    /// every peer's requests were one `acpmux-peer` row, so a hot daemon's busiest peer (46
+    /// requests a minute, 24 MB of replies in 10 min on fs-agent-lane-28, 11-29) had no name.
+    pub host: Option<String>,
+}
+
+/// `_meta.acpmux` field of a peer link's `initialize`: the machine name it declares.
+pub const PEER_MACHINE_FIELD: &str = "machine";
+
+/// The most bytes of a declared machine name kept.
+const PEER_MACHINE_MAX: usize = 64;
+
+/// The machine name an `initialize` declares, if it is a short plain name.
+pub fn peer_machine(params: &Value) -> Option<String> {
+    let name = params.pointer("/_meta/acpmux")?.get(PEER_MACHINE_FIELD)?.as_str()?;
+    let plain = !name.is_empty()
+        && name.len() <= PEER_MACHINE_MAX
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    plain.then(|| name.to_owned())
 }
 
 #[derive(Default, Clone, Copy)]
@@ -53,6 +79,13 @@ struct Bucket {
     requests: u32,
     request_bytes: u32,
     reply_bytes: u32,
+    /// Microseconds the handler's future spent inside `poll` (on a worker, `block_in_place`
+    /// included), summed.
+    busy_us: u64,
+    /// Microseconds from handler start to its end (waits included), summed.
+    wall_us: u64,
+    /// The longest single handler wall time in this bucket, microseconds.
+    max_us: u64,
 }
 
 struct Entry {
@@ -90,6 +123,9 @@ impl Entry {
             sum.requests += u64::from(b.requests);
             sum.request_bytes += u64::from(b.request_bytes);
             sum.reply_bytes += u64::from(b.reply_bytes);
+            sum.busy_us += b.busy_us;
+            sum.wall_us += b.wall_us;
+            sum.max_us = sum.max_us.max(b.max_us);
         }
         sum
     }
@@ -100,6 +136,9 @@ struct Sum {
     requests: u64,
     request_bytes: u64,
     reply_bytes: u64,
+    busy_us: u64,
+    wall_us: u64,
+    max_us: u64,
 }
 
 impl Sum {
@@ -107,6 +146,9 @@ impl Sum {
         self.requests += other.requests;
         self.request_bytes += other.request_bytes;
         self.reply_bytes += other.reply_bytes;
+        self.busy_us += other.busy_us;
+        self.wall_us += other.wall_us;
+        self.max_us = self.max_us.max(other.max_us);
     }
 
     fn json(self, window: u64) -> Map<String, Value> {
@@ -114,6 +156,9 @@ impl Sum {
         row.insert("requests".into(), json!(self.requests));
         row.insert("requestBytes".into(), json!(self.request_bytes));
         row.insert("replyBytes".into(), json!(self.reply_bytes));
+        row.insert("busyMs".into(), json!(ms(self.busy_us)));
+        row.insert("wallMs".into(), json!(ms(self.wall_us)));
+        row.insert("maxMs".into(), json!(ms(self.max_us)));
         row.insert(
             "perMinute".into(),
             json!((self.requests as f64 * 60.0 / window.max(1) as f64 * 10.0).round() / 10.0),
@@ -124,7 +169,7 @@ impl Sum {
 
 #[derive(Default)]
 struct State {
-    entries: HashMap<(Caller, String), Entry>,
+    entries: Entries,
     evicted: u64,
 }
 
@@ -165,6 +210,31 @@ impl CallerStats {
         });
     }
 
+    /// `caller`'s `method` handler ran `busy` inside polls and `wall` start to end, at `secs`.
+    pub fn observe_handler_at(
+        &self,
+        caller: &Caller,
+        method: &str,
+        busy: Duration,
+        wall: Duration,
+        secs: u64,
+    ) {
+        self.with(|state| {
+            let entry = entry(state, caller, method);
+            entry.last_secs = secs;
+            let bucket = entry.bucket(secs);
+            let wall = micros(wall);
+            bucket.busy_us = bucket.busy_us.saturating_add(micros(busy));
+            bucket.wall_us = bucket.wall_us.saturating_add(wall);
+            bucket.max_us = bucket.max_us.max(wall);
+        });
+    }
+
+    /// [`Self::observe_handler_at`] now.
+    pub fn observe_handler(&self, caller: &Caller, method: &str, busy: Duration, wall: Duration) {
+        self.observe_handler_at(caller, method, busy, wall, now_secs());
+    }
+
     /// [`Self::observe_request_at`] now.
     pub fn observe_request(&self, caller: &Caller, method: &str, bytes: usize) {
         self.observe_request_at(caller, method, bytes, now_secs());
@@ -179,6 +249,11 @@ impl CallerStats {
     /// [`MAX_WINDOW_SECS`]), the `top` callers by requests, each with its busiest methods, and the
     /// `top` methods with how many callers sent them.
     pub fn report_at(&self, now: u64, since: u64, top: usize) -> Value {
+        self.report_sorted_at(now, since, top, false)
+    }
+
+    /// [`Self::report_at`] with callers and methods by handler busy time when `by_busy`.
+    pub fn report_sorted_at(&self, now: u64, since: u64, top: usize, by_busy: bool) -> Value {
         let window = since.clamp(1, MAX_WINDOW_SECS);
         let top = top.max(1);
         self.with(|state| {
@@ -186,7 +261,7 @@ impl CallerStats {
             let mut methods: HashMap<&str, (Sum, usize)> = HashMap::new();
             for ((caller, method), entry) in &state.entries {
                 let sum = entry.sum(now, window);
-                if sum.requests == 0 && sum.reply_bytes == 0 {
+                if sum.requests == 0 && sum.reply_bytes == 0 && sum.busy_us == 0 {
                     continue;
                 }
                 let row = callers.entry(caller).or_default();
@@ -198,24 +273,25 @@ impl CallerStats {
             }
             let mut callers: Vec<_> = callers.into_iter().collect();
             callers.sort_by(|a, b| {
-                (b.1.0.requests, b.1.0.reply_bytes, a.0).cmp(&(
-                    a.1.0.requests,
-                    a.1.0.reply_bytes,
-                    b.0,
-                ))
+                let key = |s: &Sum| (if by_busy { s.busy_us } else { s.requests }, s.reply_bytes);
+                (key(&b.1.0), a.0).cmp(&(key(&a.1.0), b.0))
             });
             let caller_count = callers.len();
             let callers: Vec<Value> = callers
                 .into_iter()
                 .take(top)
                 .map(|(caller, (sum, mut by_method))| {
-                    by_method.sort_by(|a, b| (b.1.requests, a.0).cmp(&(a.1.requests, b.0)));
+                    by_method.sort_by(|a, b| {
+                        let key = |s: &Sum| if by_busy { s.busy_us } else { s.requests };
+                        (key(&b.1), a.0).cmp(&(key(&a.1), b.0))
+                    });
                     let mut row = sum.json(window);
                     row.insert("client".into(), json!(caller.client));
                     row.insert("origin".into(), json!(caller.origin));
                     row.insert("pid".into(), json!(caller.pid));
                     row.insert("session".into(), json!(caller.session));
                     row.insert("sessionProven".into(), json!(caller.proven));
+                    row.insert("host".into(), json!(caller.host));
                     row.insert(
                         "methods".into(),
                         by_method
@@ -233,7 +309,10 @@ impl CallerStats {
                 })
                 .collect();
             let mut methods: Vec<_> = methods.into_iter().collect();
-            methods.sort_by(|a, b| (b.1.0.requests, a.0).cmp(&(a.1.0.requests, b.0)));
+            methods.sort_by(|a, b| {
+                let key = |s: &Sum| if by_busy { s.busy_us } else { s.requests };
+                (key(&b.1.0), a.0).cmp(&(key(&a.1.0), b.0))
+            });
             let method_count = methods.len();
             let methods: Vec<Value> = methods
                 .into_iter()
@@ -268,7 +347,12 @@ impl CallerStats {
             .get("top")
             .and_then(Value::as_u64)
             .map_or(DEFAULT_TOP, |n| usize::try_from(n).unwrap_or(usize::MAX));
-        self.report_at(now_secs(), since, top)
+        let by_busy = params.get("by").and_then(Value::as_str) == Some("busy");
+        let mut v = self.report_sorted_at(now_secs(), since, top, by_busy);
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("runtime".to_owned(), runtime_json());
+        }
+        v
     }
 }
 
@@ -276,6 +360,46 @@ impl Default for CallerStats {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn micros(d: Duration) -> u64 {
+    u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// Microseconds as milliseconds, to a tenth.
+fn ms(us: u64) -> f64 {
+    (us as f64 / 100.0).round() / 10.0
+}
+
+/// tokio's stable runtime metrics of the runtime this runs on: the saturation of the whole
+/// daemon, background tasks included, which no request row shows.
+fn runtime_json() -> Value {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return Value::Null;
+    };
+    let m = handle.metrics();
+    let busy: Duration = (0..m.num_workers()).map(|w| m.worker_total_busy_duration(w)).sum();
+    json!({
+        "workers": m.num_workers(),
+        "aliveTasks": m.num_alive_tasks(),
+        "globalQueueDepth": m.global_queue_depth(),
+        "workerBusyMs": u64::try_from(busy.as_millis()).unwrap_or(u64::MAX),
+    })
+}
+
+/// Polls `fut`, adding the time spent inside each poll to `busy` (microseconds).
+pub async fn polled<F: std::future::Future>(
+    fut: F,
+    busy: &std::sync::atomic::AtomicU64,
+) -> F::Output {
+    let mut fut = std::pin::pin!(fut);
+    std::future::poll_fn(|cx| {
+        let from = Instant::now();
+        let out = fut.as_mut().poll(cx);
+        busy.fetch_add(micros(from.elapsed()), std::sync::atomic::Ordering::Relaxed);
+        out
+    })
+    .await
 }
 
 fn clamp(bytes: usize) -> u32 {
