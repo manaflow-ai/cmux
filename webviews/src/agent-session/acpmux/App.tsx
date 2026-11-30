@@ -272,7 +272,7 @@ import { startFailureClearsByItself } from "./startFailure";
 import { useAutoRetry } from "./autoRetry";
 import { translate, usePaneLanguage, useT } from "./i18n";
 import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
-import { autoCloudOn } from "./autoCloud";
+import { autoCloudOn, autoOfferedHere } from "./autoCloud";
 import {
   refreshCloudMachines,
   useCloudMachines,
@@ -4815,7 +4815,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newTabGeneration],
   );
   const autoOn = autoPick?.page === newTabGeneration ? autoPick.on : autoRemembered;
-  const autoOffered = cloudOfferable && !onOtherMachinePage;
+  /// AutoCloud (autoCloud.ts): the plan and the hidden `cloud.autoCloud` key turn Auto's row into a
+  /// chevron that opens Auto, Cloud only and Machine…. Off, Auto is the one row it was.
+  const autoCloud = autoCloudOn({ key: useAutoCloudKey(), plan: useCloudPlan() });
+  /// Where Cloud is, and with AutoCloud on also on a Cloud chat's own page: its new chat lands on a fork of
+  /// that chat's machine (RFD 0168 piece 2b, `autoOfferedHere`).
+  const autoOffered = autoOfferedHere({
+    autoCloud,
+    cloudOfferable,
+    newChat: sandboxOfferable || pickOnlyChat,
+    cloudChatPage: cloudMachineID !== undefined || snapshot.summary?.hostKind === "cloud",
+  });
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
   /// Read by the Where effect (sandbox.mode): with Auto picked, a mode that is not Cloud keeps Auto's lease.
   const autoPickedNow = useRef(autoPicked);
@@ -4835,9 +4845,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const pickAutoRef = useRef(pickAuto);
   pickAutoRef.current = pickAuto;
-  /// AutoCloud (autoCloud.ts): the plan and the hidden `cloud.autoCloud` key turn Auto's row into a
-  /// chevron that opens Auto, Cloud only and Machine…. Off, Auto is the one row it was.
-  const autoCloud = autoCloudOn({ key: useAutoCloudKey(), plan: useCloudPlan() });
   const autoRow: AutoRow | undefined = autoOffered
     ? {
         picked: autoPicked,

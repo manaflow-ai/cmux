@@ -17,8 +17,26 @@ export function autoCloudOn({ key, plan }: { key: boolean; plan: Pick<CloudPlanV
   return key && plan.state === "active";
 }
 
-/// The Auto list's rows. Auto is offered only where Cloud is (App.tsx `autoOffered`), so the three
-/// always show and each keeps its digit.
+/// Whether Auto is this new chat's offer (App.tsx `autoOffered`). Where Cloud is (`cloudOfferable`), as before.
+/// On a Cloud chat's own page (RFD 0168 piece 2b) only with AutoCloud on: there Auto's Send asks `place_chat`
+/// with the chat's machine as `parent`, and the new chat lands on a fork of it. Leo, 2026-11-24: "when it decides
+/// to create a new session and it would simply automatically be placed on a machine which expected the same
+/// things as the other". A page of another machine that is not a Cloud chat's (a peer, a remote) keeps no Auto,
+/// and AutoCloud off keeps it as it was.
+export function autoOfferedHere(page: {
+  autoCloud: boolean;
+  cloudOfferable: boolean;
+  /// A new chat with nothing started on this page (App.tsx `sandboxOfferable || pickOnlyChat`).
+  newChat: boolean;
+  /// The page is a Cloud chat's: its machine is a Cloud VM (`cloudMachineID`, or the summary's `hostKind`).
+  cloudChatPage: boolean;
+}): boolean {
+  if (page.cloudOfferable) return true;
+  return page.autoCloud && page.cloudChatPage && page.newChat;
+}
+
+/// The Auto list's rows. Auto is offered where Cloud is, and on a Cloud chat's page with AutoCloud on
+/// (`autoOfferedHere`), so the three always show and each keeps its digit.
 export const AUTO_PLACE_ROWS: readonly AutoPlaceRow[] = ["auto", "cloudOnly", "machine"];
 
 /// The row ⌥⌘`digit` names in the Auto list (⌥⌘1 Auto, ⌥⌘2 Cloud only, ⌥⌘3 Machine…); none past the end.
