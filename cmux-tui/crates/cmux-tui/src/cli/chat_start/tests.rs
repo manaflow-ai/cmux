@@ -222,7 +222,16 @@ fn a_vm_chat_is_the_cloud_start_chat_run() {
     assert_eq!(cloud_words(&start(&["go"]), &Machine::New).unwrap(), words(&["--prompt", "go"]));
     // A Cloud chat needs a prompt, and takes no chat name.
     assert!(cloud_words(&start(&[]), &Machine::New).is_err());
-    assert!(cloud_words(&start(&["--name", "n", "go"]), &Machine::New).is_err());
+    // The chat's name, apart from the machine's (`--on vm:NAME`).
+    assert_eq!(
+        cloud_words(&start(&["--name", "n", "go"]), &Machine::Named("box".into())).unwrap(),
+        words(&["--prompt", "go", "--name", "box", "--chat-name", "n"])
+    );
+    assert_eq!(
+        cloud_words(&start(&["--name", "n", "--force", "go"]), &Machine::New).unwrap(),
+        words(&["--prompt", "go", "--chat-name", "n", "--force"])
+    );
+    assert!(cloud_words(&start(&["--force", "go"]), &Machine::New).is_err());
 }
 
 /// Leo, 2026-11-10: a Cloud chat runs the Claude model the person asked for. `--model` reaches

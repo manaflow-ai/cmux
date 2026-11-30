@@ -140,10 +140,10 @@ final class AppControl {
                 let report = await engine.pageProfileReport(browser: call.params["browser"]?.intValue, seconds: call.params["seconds"]?.intValue)
                 return try JSONValue.parse(CEFPageProfileReport.encoded(report))
             }.withDeadline(.fixed(.seconds(45))),
-            // Installed Chrome extensions, shortcuts and toolbar badges.
-            .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) },
+            .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) }, // installed Chrome extensions, shortcuts, toolbar badges
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
+            .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
             // `apps.views`: each open extension view and the words it shows now (read-only).
             .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
             // Ghostty config keys and keybind actions cmux does not apply (R92).

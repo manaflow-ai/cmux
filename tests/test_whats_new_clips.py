@@ -735,6 +735,29 @@ class NightlyTourTests(unittest.TestCase):
         with mock.patch("sys.stdout"):
             self.assertEqual(clips.nightly_tips(1_800_000_000, get=fails), [])
 
+    def test_notes_tips_are_the_shipped_heads_newest_first_without_the_rest_api(self):
+        index = {"builds": [
+            {"build": "4624602551001", "date": "2026-11-29", "head": "c" * 40},
+            {"build": "4612861738601", "date": "2026-11-28", "head": "b" * 40},
+            {"build": "4620000000001", "date": "2026-11-28", "head": "d" * 40},
+            {"build": "4600000000001", "date": "2026-11-27", "head": "a" * 40},
+            {"build": "4590000000001", "date": "2026-11-27", "head": "not a sha"}]}
+        asked = []
+        until = 1_795_827_600  # 2026-11-28T01:00:00Z
+        tips = clips.notes_tips(until, read=lambda url: asked.append(url) or index)
+        self.assertEqual(asked, [clips.NOTES_INDEX])
+        self.assertEqual(tips, ["d" * 40, "b" * 40, "a" * 40])  # 11-29 is after UNTIL's day
+        def down(url):
+            raise OSError("down")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(clips.notes_tips(until, read=down), [])
+        with mock.patch.object(clips, "notes_tips", lambda until: ["e" * 40]), \
+             mock.patch.object(clips, "nightly_tips", lambda until: self.fail("asked REST")):
+            self.assertEqual(clips.shipped_tips(until), ["e" * 40])
+        with mock.patch.object(clips, "notes_tips", lambda until: []), \
+             mock.patch.object(clips, "nightly_tips", lambda until: ["f" * 40]):
+            self.assertEqual(clips.shipped_tips(until), ["f" * 40])
+
     def test_before_only_rows_take_no_plan_limit_slot(self):
         # The tour of 2026-11-16 (nightly-next 3674b7fcca): one row of the tip, six Improved highlights waiting
         # for a before alone, all six marked failed (their app had not built). PLAN_LIMIT 4 planned the three

@@ -17,6 +17,8 @@ export type CodeBlockProps = {
   /** Stable identity and source revision for an artifact in a streaming assistant row. */
   artifactIdentity?: string;
   artifactRevision?: number;
+  /** The fence has no closing line yet (a streaming reply): its highlight is not kept (codeCacheKey.ts). */
+  open?: boolean;
 };
 
 const HighlightedCode = lazy(() => loadHighlightedCode().then((module) => ({ default: module.HighlightedCode })));

@@ -173,7 +173,11 @@ def log_lines(pid, since_unix, path):
 KEY_LOG = re.compile(r"drag|drop|attach|poster|thumbnail|chip|composer|pasteboard|promise|upload|file|asset|video|movie", re.I)
 
 def drop(pid, label, file_path, report):
-    subprocess.run(["open", "-R", str(file_path)], timeout=30)
+    try:
+        subprocess.run(["open", "-R", str(file_path)], timeout=60)
+    except subprocess.TimeoutExpired:
+        # A busy Finder can take long to answer the reveal; the helper looks for the window itself.
+        print(f"DROPLAT-LOG {label}: open -R took over 60 s", flush=True)
     time.sleep(2.5)  # harness: Finder opens the window and selects the item
     log_path = Path(out) / "logs" / f"{label}.ndjson"
     with open(log_path, "wb") as handle:
@@ -220,7 +224,7 @@ def journey(process, socket_path, env, app, run_out, smoke_report):
     folder.mkdir(parents=True, exist_ok=False)
     made = []
     try:
-        base = folder / "base.mov.tmp"
+        base = folder / ".base.mov.tmp"  # a dot name: Finder does not show it, so only the movie under test is an item
         subprocess.run([droplat, "make", str(base), seconds, w, h], timeout=900, check=False)
         if not base.exists():
             say("DROPLAT blocked: could not make the movie")
@@ -240,7 +244,8 @@ def journey(process, socket_path, env, app, run_out, smoke_report):
             drop(process.pid, f"same{again}", last, report)
     finally:
         (Path(out) / "droplat.json").write_text(json.dumps(report, indent=2, sort_keys=True))
-        for path in made + [folder / "base.mov.tmp"]:
+        # The helper hides a movie under a dot name while it pictures the folder; a stopped helper can leave it so.
+        for path in made + [folder / f".droplat-{p.name}" for p in made] + [folder / ".base.mov.tmp"]:
             try:
                 path.unlink()
             except OSError:

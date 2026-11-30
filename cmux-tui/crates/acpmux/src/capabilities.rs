@@ -52,6 +52,8 @@ pub const DAEMON_SERVICE_APP: &str = "daemon-service-app-v1";
 
 /// The hub carrier can list and probe machine routes.
 pub const MACHINE_ROUTES: &str = "machine-routes-v1";
+/// The hub carrier answers `_acpmux/machine_echo`: round trips to another machine's echo service.
+pub const MACHINE_ECHO: &str = "machine-echo-v1";
 /// A fresh local stream accepts a remote pipe request on its first line.
 pub const REMOTE_PIPE: &str = "remote-pipe-v1";
 
@@ -311,6 +313,7 @@ pub const CAPABILITIES: &[Capability] = &[
         id: MACHINE_ROUTES,
         wire: &[method::MUX_MACHINE_ROUTES, method::MUX_MACHINE_ROUTE_PROBE],
     },
+    Capability { id: MACHINE_ECHO, wire: &[method::MUX_MACHINE_ECHO] },
     Capability { id: REMOTE_PIPE, wire: &[method::MUX_REMOTE_PIPE] },
     Capability { id: "machine.join.stdin.v1", wire: &[] },
     // `acpmux daemon service install` run from a cmux app's bundle points the LaunchAgent at that
@@ -402,6 +405,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // Metadata-only paths for a focused chat's config and state files. The
     // daemon serves this surface on its local Unix socket only.
     Capability { id: "session-files-v1", wire: &[method::MUX_SESSION_FILES] },
+    // A chat's newest agent replies from its O(1) slot (`hub/reply_slot.rs`): `acpmux last`
+    // without a read of the log's tail.
+    Capability { id: "last-replies-v1", wire: &[method::MUX_LAST_REPLIES] },
     // A paused machine's file tree and search with no wake; the reply says when it did not
     // answer (setting off, machine running, replica stale), and the client asks the machine.
     Capability { id: PAUSED_READS, wire: &[method::MUX_PAUSED_FILES] },
@@ -742,7 +748,7 @@ pub(crate) fn ids_for_connection(local_stream: bool) -> Vec<&'static str> {
         .iter()
         .filter(|capability| !hidden.contains(&capability.id))
         .filter(|capability| match capability.id {
-            MACHINE_ROUTES => cfg!(feature = "hub-carrier"),
+            MACHINE_ROUTES | MACHINE_ECHO => cfg!(feature = "hub-carrier"),
             REMOTE_PIPE => local_stream && cfg!(feature = "hub-carrier"),
             "agent-session-turn-rewind-v1" => {
                 ["CMUX_PLATFORM_ORIGIN", "CMUX_PLATFORM_WORKSPACE_ID", "CMUX_PLATFORM_MACHINE_ID"]

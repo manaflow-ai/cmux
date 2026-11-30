@@ -572,6 +572,46 @@ class LandAffectedRouteTest(unittest.TestCase):
         # Off iOS it still starts nothing.
         self.assertNotIn("pr-pipeline.yml", self.route(["docs/a.md"], decided=asked)[0])
 
+    def test_at_land_defers_a_later_push_to_the_land_label(self) -> None:
+        # vars.CI_IOS_FAST_AT_LAND=1: a later push of a ready-to-land PR (land-ask or affected tier) starts no verdict;
+        # cmux/ios-fast says the label gate's words, so land-judge re-adds ready-to-land (land_tier.GATE_SAID) and
+        # that event runs it. Never a carried success there. Leo, 2026-11-29: "whatever we need to cut, we cut."
+        import head_tier
+        asked = ("cheap", head_tier.LAND_ASK_REASON + ": a later push of a ready-to-land pull request runs the cheap tier")
+        gate = re.compile(r"runs? when\b.{0,120}?(?<![\w-])ready-to-land(?![\w-]).{0,120}?\bis added\b", re.I)
+        with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": "1"}):
+            for decided in (asked, self.affected):
+                with self.subTest(decided=decided[1][:20]):
+                    start, why = self.route([KIT + "Package.swift"], decided=decided)
+                    # The pipeline may still start for a landing gate's steps; never for the verdict, whose runner
+                    # the route skips (ios_fast_skip below).
+                    self.assertNotIn("ios fast verdict", why.get("pr-pipeline.yml", ""))
+                    state, desc = self.router.ios_status(self.event(), [KIT + "Package.swift"], start, "success",
+                                                         decided)
+                    self.assertEqual(state, "pending")
+                    self.assertRegex(desc, gate)
+                    self.assertIn("iOS-affecting", desc)
+                    self.assertLessEqual(len(desc), 140)
+            self.assertTrue(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+            # The handoff itself (ready-to-land or full-ci added) still runs it.
+            for label in ("ready-to-land", "full-ci"):
+                handoff = dict(self.event(), action="labeled", label={"name": label})
+                self.assertIn("pr-pipeline.yml",
+                              self.router.route(handoff, self.callees, [KIT + "Package.swift"],
+                                                decided=self.affected)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], handoff)[0])
+            # No ready-to-land label, a fork, another base: unchanged.
+            bare = self.event()
+            bare["pull_request"]["labels"] = []
+            self.assertFalse(self.router.ios_fast_at_land(bare))
+            fork = self.event()
+            fork["pull_request"]["head"]["repo"]["full_name"] = "x/r"
+            self.assertFalse(self.router.ios_fast_at_land(fork))
+        for value in ("", "0"):
+            with mock.patch.dict(os.environ, {"CI_IOS_FAST_AT_LAND": value}):
+                self.assertIn("pr-pipeline.yml", self.route([KIT + "Package.swift"], decided=asked)[0])
+                self.assertFalse(self.router.ios_fast_skip([KIT + "Package.swift"], self.event())[0])
+
     def test_a_cheap_head_not_landing_still_waits(self) -> None:
         start, why = self.route([KIT + "Package.swift"], decided=("cheap", "ready head before ready-to-land"))
         self.assertNotIn("pr-pipeline.yml", start)
@@ -721,6 +761,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(runs("skipped", ["pr-pipeline.yml"]))
         self.assertTrue(runs("success", ["pr-pipeline.yml"]))
         self.assertFalse(runs("skipped", ["cmux-next-fast-gates.yml"]))
+        # A runner the route skipped (CI_IOS_FAST_AT_LAND) keeps the route's label-gate pending: no error post.
+        context = {"needs": {"route": {"outputs": {"ios_status": "pending", "ios_fast_skip": "true",
+                                                   "start": json.dumps(["pr-pipeline.yml"])}},
+                             "pipeline": {"result": "success"}},
+                   "github": {"repository": "o/r", "event": {"pull_request": {"head": {"repo": same}}}}}
+        self.assertFalse(gh_expr.truthy(gh_expr.evaluate(cond, context, {"cancelled": False})))
         post = next(s for s in router["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
         self.assertEqual(post["env"]["PIPELINE"], "${{ needs.pipeline.result }}")
         out = subprocess.run(["bash", "-c", post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status",

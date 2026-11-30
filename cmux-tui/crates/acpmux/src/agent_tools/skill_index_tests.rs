@@ -32,7 +32,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-live",
             "cmux-ui-preview",
             "cmux-rich-output",
-            "acpmux",
+            "agents",
             "cmux-quota",
             "cmux-sudo"
         ]
@@ -51,7 +51,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-live",
             "cmux-ui-preview",
             "cmux-rich-output",
-            "acpmux",
+            "agents",
             "cmux-quota"
         ],
         "no computer use or secrets server, no cmux-computer-use or cmux-sudo"

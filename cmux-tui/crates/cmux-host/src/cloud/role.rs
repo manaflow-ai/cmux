@@ -649,7 +649,13 @@ impl Worker {
         // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
         let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
             .and_then(|l| {
-                let hooks = super::auto_session_server::Hooks { now: wall_ms, log };
+                // Before a pause every request in flight fails at once, so none is answered into
+                // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
+                let hooks = super::auto_session_server::Hooks {
+                    now: wall_ms,
+                    log,
+                    pausing: cmux_server::cloud_http::network_changed,
+                };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,

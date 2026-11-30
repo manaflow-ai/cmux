@@ -949,6 +949,9 @@ export function dragHasFiles(transfer: DataTransfer | null): boolean {
   return Boolean(transfer && [...transfer.types].includes("Files"));
 }
 
+/// How often installFileDropLifecycle checks that a drag still sends its dragovers.
+export const STALE_DRAG_CHECK_MS = 1000;
+
 /** Installs the document-level file-drop contract used by the composer. `onActiveChange` gets the
  *  drag event that changed it (none on a reset), so the drop overlay (composer/dropOverlayState.ts)
  *  can read what the drag holds and where the pointer is, and refuse it (`dropEffect`). */
@@ -959,25 +962,49 @@ export function installFileDropLifecycle(
   view: Window = window,
 ): () => void {
   let depth = 0;
+  // A drag over the page sends a dragover every few hundred ms, even with the pointer still. One
+  // whose dragleave or drop never comes (the page busy as the drag left the window, a leave count
+  // WebKit got wrong) would hold the composer's ring up until the next drag (Leo, 2026-11-29: "due
+  // to lag this composer light bar thing with attachments or whatever got super fucked it's just
+  // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
+  // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
+  let watch: ReturnType<typeof setInterval> | undefined;
+  let quiet = 0;
+  const stopWatch = () => {
+    if (watch !== undefined) view.clearInterval(watch);
+    watch = undefined;
+  };
   const reset = () => {
     depth = 0;
+    stopWatch();
     onActiveChange(false);
+  };
+  const beat = () => {
+    quiet = 0;
+    watch ??= view.setInterval(() => {
+      quiet += 1;
+      if (quiet >= 2) reset();
+    }, STALE_DRAG_CHECK_MS);
   };
   const enter = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
     depth += 1;
+    beat();
     onActiveChange(true, event);
   };
   const over = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
+    beat();
     onActiveChange(true, event);
   };
   const leave = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     depth = Math.max(0, depth - 1);
-    if (depth === 0) onActiveChange(false, event);
+    if (depth > 0) return;
+    stopWatch();
+    onActiveChange(false, event);
   };
   const drop = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
@@ -993,6 +1020,7 @@ export function installFileDropLifecycle(
   target.addEventListener("dragend", reset);
   view.addEventListener("blur", reset);
   return () => {
+    stopWatch();
     target.removeEventListener("dragenter", enter);
     target.removeEventListener("dragover", over);
     target.removeEventListener("dragleave", leave);

@@ -23,6 +23,7 @@ on:
     paths: &release-paths
       - "cmux-tui/crates/cmux-browser-host/**"
       - "cmux-tui/Cargo.lock"
+      - "cmux-tui/Cargo.toml"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/cmux-browser-host-release.yml"
       - "scripts/cmux-next/browser-host-release.py"
