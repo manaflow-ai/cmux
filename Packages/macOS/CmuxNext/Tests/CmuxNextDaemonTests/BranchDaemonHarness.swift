@@ -13,6 +13,18 @@ struct BranchDaemonHarness {
     let store: DaemonStore
     private let storeTask: Task<Void, Never>
 
+    /// A daemon environment on the per-terminal host model
+    /// (`CMUX_TUI_TERMINAL_HOST_MODEL=hosts`): one `__terminal-host` child per
+    /// terminal. Since #54418 macOS runs every terminal on the install's one
+    /// holder, which starts no host, so suites that count or end hosts
+    /// (TerminalHosts) opt in to the model they test.
+    static func perTerminalHostsEnvironment() -> [String: String] {
+        var environment = LoginEnvironment.shared.daemonEnvironment(
+            login: nil, base: ProcessInfo.processInfo.environment, overrides: [:])
+        environment["CMUX_TUI_TERMINAL_HOST_MODEL"] = "hosts"
+        return environment
+    }
+
     static func start(
         daemonEnvironment: [String: String]? = nil,
         terminalEnvironment: (@Sendable () async -> [String: String])? = nil,

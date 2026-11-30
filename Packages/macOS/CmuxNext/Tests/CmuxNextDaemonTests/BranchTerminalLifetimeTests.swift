@@ -79,7 +79,7 @@ struct BranchTerminalLifetimeTests {
     /// The owner the app ensures reaps: a closed tab's terminal ends once
     /// the grace elapses (here 1 s), and the tab left open keeps its own.
     @Test func closedTabsTerminalEndsAfterTheReapGrace() async throws {
-        try await BranchDaemonHarness.with(terminalReapGraceSeconds: 1) { h in
+        try await BranchDaemonHarness.with(daemonEnvironment: BranchDaemonHarness.perTerminalHostsEnvironment(), terminalReapGraceSeconds: 1) { h in
             let (key, pane, _) = try await h.workspaceWithTerminal("reap")
             let state = h.root.appendingPathComponent("state")
             let before = TerminalHosts.terminals(daemon: h.identity.pid, state: state)

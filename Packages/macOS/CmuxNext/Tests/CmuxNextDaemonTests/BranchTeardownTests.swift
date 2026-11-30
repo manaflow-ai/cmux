@@ -11,7 +11,7 @@ struct BranchTeardownTests {
     /// A closed tab's terminal has no tab to enumerate, so a teardown that
     /// closes only the terminals it sees leaks its host and PTY.
     @Test func teardownEndsDetachedTerminals() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: BranchDaemonHarness.perTerminalHostsEnvironment())
         let hosts: Set<Int32>
         do {
             let (_, pane, _) = try await h.workspaceWithTerminal("teardown")
@@ -39,10 +39,9 @@ struct BranchTeardownTests {
         let id = UUID().uuidString.prefix(8).lowercased()
         let root = URL(fileURLWithPath: "/tmp/cnd-bt-\(id)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "cnd-bt-\(id)", stateDirectory: root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { BranchDaemonHarness.perTerminalHostsEnvironment() })
         let ensured = try await launcher.ensure()
         // A fixed endpoint: after the daemon exits, reconnecting fails
         // instead of `server ensure` starting a new daemon.
