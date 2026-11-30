@@ -851,6 +851,7 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
+import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
 /// The changes view is its own chunk (bd cx-z9kz0): it carries the diff and file-tree packages a New Tab page never shows.
@@ -1263,9 +1264,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // This Mac's own name (`localMachineName`): `machineName` names a seeded chat's machine instead.
   const [localMachineName, setLocalMachineName] = useState<string | undefined>();
   const [cloudMachineID, setCloudMachineID] = useState<string | undefined>();
-  // Lets the host bridge read the current machine without re-registering native handlers.
-  const cloudMachineIDRef = useRef(cloudMachineID);
-  cloudMachineIDRef.current = cloudMachineID;
   const [cloudRepositoryAvailable, setCloudRepositoryAvailable] = useState(false);
   const [cloudChatIdentity, setCloudChatIdentity] = useState<CloudChatIdentity>();
   // A fresh composer can select a paused Cloud machine before it has a session. Keep only that explicit picker choice; never guess from account inventory. Null records a non-Cloud destination, suppressing the previous identity until the handshake catches up.
@@ -1825,7 +1823,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// turn (`forkSeq`, cmuxterm-hq#9655).
   const tabForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
-  const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
   const rewindInFlight = useRef(false);
   // Prompts drawn with Back to before this turn, each with its rewind checkpoint row
@@ -1837,8 +1834,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Edit and resend (cx-ncc.60): rebuilt when editable prompts change, not per streamed row.
   // A running chat still allows editing an earlier completed prompt: editResend forks through its
   // preceding turn while this branch keeps running. Same served/connected gate as forks, but not
-  // `forkable`, which excludes a working chat (Leo, 2026-10-24).
-  const editsServed = snapshot.canFork && connected;
+  // `forkable`, which excludes a working chat (Leo, 2026-10-24). A chat on another machine forks
+  // only into its own tab (RemoteAcpmuxWire), never in this pane, so it edits nothing.
+  const editsServed = snapshot.canFork && connected && snapshot.origin !== "remote";
   const lastEditTurns = useRef<EditableTurns | undefined>(undefined);
   const rowsForEdits = editsServed ? snapshot.rows : NO_ROWS;
   // acpmux's answer for the chat (a Claude Code profile under any family name edits every turn).
@@ -2472,6 +2470,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [headerBreadcrumbOn, titleCwd, titleWorktree, titleBranch, titleOnCloud],
   );
+  // One stable caller per place for the draw functions' inline callbacks, per chat (pane/paneHeld.ts).
+  const held = usePaneHeld(snapshot.sessionId);
   // Running subagents sit in the tray above the composer; one that ended leaves a line where it
   // ended (subagents/runningTray.ts).
   const trayPlacement = useSubagentTrayPlacement();
@@ -4065,7 +4065,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         stablePromptSeqs,
         forkSeq,
         cloudMachineID,
-        tryAnotherApproachInFlight,
         cloudTurnRewind,
         rewindReady,
         rewindInFlight,
@@ -6865,6 +6864,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A chat switch, a subagent shown in place or back, or a placement change is not the tray
   // leaving: its kept copy goes before the frame paints.
   useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
+  // Tucked, the hat's band over the composer stays whether or not anything runs (Leo, 2026-11-30: "the
+  // composer hat is causing layout shifts when it's tucked in the small only number variation"): the band
+  // came with the first running line and went with the last, so the composer's top and the transcript's
+  // foot moved by it each time. Kept, the count pill coming and going moves nothing (PaneComposer.tsx).
+  const hatBandKept = trayPlacement === "tray" && trayTucked && !quick && !freshView && shownSubagentId === undefined;
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
@@ -8485,7 +8489,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setLocalMachineName,
       setCloudMachineID,
       setAutoCloudStartKey,
-      cloudMachineIDRef,
       setCloudRepositoryAvailable,
       setCloudChatIdentity,
       cloudIdentityBound,
@@ -9336,7 +9339,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnActions,
     });
   // Double-clicking the plain title renames, as ⌘R does; Quick Chat's panel is not a tab.
-  const renameFromTitle = quick ? undefined : () => runHeaderAction(HEADER_ACTIONS.rename);
+  const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
   const showNewTab =
@@ -11119,6 +11122,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
   }, [newTabHybridShown, autoPicked, sandbox.mode]);
   const composer = drawPaneComposer({
+    held,
     markDockEdge,
     composerTurnQueue,
     readOnlySubagent,
@@ -11209,6 +11213,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     hatQuestionActions,
     trayPlacement,
     trayTucked,
+    hatBandKept,
     trayNode,
     trayList,
     waitingAgents,
@@ -11640,6 +11645,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const pane = drawPaneBody({
+    held,
     framesDock,
     knowsWhatItIs,
     headerToolsWait,
