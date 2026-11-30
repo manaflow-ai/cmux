@@ -77,7 +77,7 @@ final class ClosedHistoryRetention {
             guard daemon.store.servesStateResources, case .connected = daemon.store.connectionState else { continue }
             let machine = daemon.machineID
             let items = daemon.store.closedItems
-            let plan = Self.plan(limits, items, nowMs: nowMs)
+            let plan = WindowRules().closedRetentionPlan(limits, items, nowMs: nowMs)
             guard let prune = plan.prune else {
                 // Within the limits: check again when the oldest group gets too old.
                 if let afterMs = plan.afterMs {
@@ -101,16 +101,6 @@ final class ClosedHistoryRetention {
                 try await connection.state.pruneClosed(prune)
             }
         }
-    }
-
-    private struct Facts: Encodable { var maxGroups, maxAgeDays, count: Int, full: Bool, oldestMs: UInt64?, nowMs: UInt64 }
-    private struct Plan: Decodable { var prune: ClosedRetention.Prune?, afterMs: Int64? }
-
-    /// What to delete, or when to look again (cmux-window-rules `closed_retention::plan`).
-    private static func plan(_ limits: ClosedRetention, _ items: [ClosedItem], nowMs: UInt64) -> Plan {
-        let facts = Facts(maxGroups: limits.maxGroups, maxAgeDays: limits.maxAgeDays, count: items.count,
-                          full: items.count >= SessionStateMirror.closedLimit, oldestMs: items.map(\.closedAtMs).min(), nowMs: nowMs)
-        return WindowRules().call("window_closed_retention_plan", facts, as: Plan.self) ?? Plan(prune: nil, afterMs: nil)
     }
 
     private func recheck(_ machine: String, after delay: Duration) {
