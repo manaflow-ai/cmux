@@ -129,6 +129,7 @@ impl Hub {
         class: PromptClass,
         given: bool,
         explicit: Option<&str>,
+        supersede: Option<&str>,
         provenance: Option<&Value>,
         human_authenticated: bool,
         wake_or_fail: bool,
@@ -188,9 +189,11 @@ impl Hub {
             None => thread_key(explicit, &thread_sender, &text),
         };
         let (tx, mut rx) = tokio::sync::watch::channel(None);
-        let mut resent: Option<Option<super::super::queue::Answer>> = None;
+        let mut resent: Option<Option<std::sync::Arc<super::super::queue::Answer>>> = None;
         let mut withdrawn = false;
         let mut from_log = false;
+        // The sender's messages this one replaces under its supersede key (`Item::supersede`).
+        let mut replaced: Vec<Item> = Vec::new();
         let fresh = {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
@@ -260,6 +263,9 @@ impl Hub {
                     }
                     None => {
                         held = strands;
+                        if let Some(key) = supersede {
+                            replaced = take_superseded(&mut inbox, key, sender, prompt_id);
+                        }
                         if let (Some(m), Some(v)) = (page_message.as_ref(), verdict) {
                             page_rule::record(&mut inbox.folds, m, v, now);
                         }
@@ -273,11 +279,12 @@ impl Hub {
                             from: sender.to_owned(),
                             from_session: sender_session.clone(),
                             asker: super::super::question_replies::asker_of(provenance),
-                            sender: sender_identity.clone(),
+                            sender: sender_identity.clone().into(),
                             class,
                             report: is_report(provenance),
                             waited,
                             gather: super::super::cold_wake::requested(provenance),
+                            supersede: supersede.map(str::to_owned),
                             watch_due: super::super::cold_wake::due_wake(provenance),
                             at: now,
                             within: crate::prompt_provenance::within(provenance),
@@ -316,15 +323,27 @@ impl Hub {
         if let Some(answered) = resent {
             // Noticed, carried by no notice now and with no answer: a notice of the daemon before
             // a restart carried it and never ended, as `logged_inbox` answers.
-            let answer = answered.unwrap_or_else(|| Ok(interrupted(prompt_id)));
+            let answer = answered.map_or_else(|| Ok(interrupted(prompt_id)), |a| (*a).clone());
             let answer = answer.map(|mut done| {
                 merge_mux_meta(&mut done, json!({"duplicate": true, "noticed": true}));
                 done
             });
             tx.send_replace(Some(answer));
         }
+        for gone in replaced {
+            let why = json!({"promptId": gone.prompt_id, "threadId": gone.thread,
+                "reason": "superseded", "supersededBy": prompt_id});
+            self.append(session, "mux", "inbox_removed", why);
+            if let Some(answer) = gone.answer {
+                let reply = super::super::queue::withdrawn_reply(&gone.prompt_id, "");
+                answer.send_replace(Some(Ok(reply)));
+            }
+        }
         if fresh {
             let mut msg = json!({"promptId": prompt_id, "threadId": thread, "from": sender, "class": class, "kind": kind_of(class), "client": client, "text": text, "prompt": blocks, "sender": sender_identity});
+            if let Some(key) = supersede {
+                msg.set("supersede", json!(key));
+            }
             if let Some(from) = sender_session {
                 msg.set("fromSession", json!(from));
             }
@@ -431,11 +450,12 @@ impl Hub {
                     from: from.to_owned(),
                     from_session: Some(lane.to_owned()),
                     asker: None,
-                    sender: sender_identity.clone(),
+                    sender: sender_identity.clone().into(),
                     class: PromptClass::Result,
                     report: true,
                     waited: false,
                     gather: false,
+                    supersede: None,
                     watch_due: false,
                     at,
                     within: None,
@@ -790,4 +810,30 @@ fn delivered(prompt_id: &str, held: bool) -> Value {
 /// filed as an FYI by default, still wakes when it waited (#55196): it may be a question.
 pub(super) fn notice_waited(class: PromptClass, given: bool, provenance: Option<&Value>) -> bool {
     crate::prompt_provenance::waited(provenance) && !(given && class == PromptClass::Fyi)
+}
+
+/// Takes `sender`'s messages under supersede `key` that no notice carried yet out of the locked
+/// `inbox`, replaced by `by`: each is marked removed, so a resend of it stays out and a restart
+/// drops it (its `inbox_removed` record). One a notice carried stays, as a queued prompt whose
+/// turn started does (`supersede.rs`).
+pub(super) fn take_superseded(inbox: &mut Inbox, key: &str, sender: &str, by: &str) -> Vec<Item> {
+    let mut gone = Vec::new();
+    let mut kept = Vec::with_capacity(inbox.items.len());
+    for item in std::mem::take(&mut inbox.items) {
+        if !item.noticed
+            && item.prompt_id != by
+            && item.from == sender
+            && item.supersede.as_deref() == Some(key)
+        {
+            inbox.removed.insert(item.prompt_id.clone());
+            gone.push(item);
+        } else {
+            kept.push(item);
+        }
+    }
+    inbox.items = kept;
+    if !gone.is_empty() {
+        inbox.settled.notify_waiters();
+    }
+    gone
 }

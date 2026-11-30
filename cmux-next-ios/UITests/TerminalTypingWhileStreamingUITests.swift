@@ -37,6 +37,21 @@ final class TerminalTypingWhileStreamingUITests: XCTestCase {
         try run(name: "focused-nolog", extra: [])
     }
 
+    /// Caret drift and scroll jumps (Leo, 2026-11-29: "THE TYPING THE BEHAVIOUR ETC"), on the
+    /// session the app builds for a live terminal: the projection over the Mac's (#66206).
+    /// After every key whose echo is drawn the caret sits right after the typed text (as the
+    /// Mac parked it), the following screen does not move, and typing resizes nothing.
+    @MainActor
+    func testTypingKeepsTheCaretAndScrollProjected() throws {
+        try run(name: "caret-projected", extra: ["-CmuxMobileFloodBenchProjecting"], caret: true)
+    }
+
+    /// The same on the Mac's session as it is (Fit to Phone on).
+    @MainActor
+    func testTypingKeepsTheCaretAndScroll() throws {
+        try run(name: "caret", extra: [], caret: true)
+    }
+
     /// The flood bench's own byte-rate workload under this test runner, for a run that draws nothing.
     @MainActor
     func testRateWorkloadUnderTheTestRunner() throws {
@@ -48,7 +63,7 @@ final class TerminalTypingWhileStreamingUITests: XCTestCase {
     @MainActor private static var warmedUp = false
 
     @MainActor
-    private func run(name: String, extra: [String], mode: String = "agent", checks: Bool = true) throws {
+    private func run(name: String, extra: [String], mode: String = "agent", checks: Bool = true, caret: Bool = false) throws {
         if !Self.warmedUp {
             Self.warmedUp = true
             let warm = XCUIApplication()
@@ -76,6 +91,15 @@ final class TerminalTypingWhileStreamingUITests: XCTestCase {
         attach(app, "after-stream-\(name)")
         let flood = try XCTUnwrap(Self.phase("flood", in: result.label), "no flood phase in \(result.label)")
         guard checks else { return app.terminate() }
+        if caret {
+            let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any])
+            let c = try XCTUnwrap(object["caret"] as? [String: Any], "no caret summary in \(result.label)")
+            XCTAssertGreaterThanOrEqual(c["samples"] as? Int ?? 0, 50, "keys whose echo was checked")
+            XCTAssertEqual(c["offSamples"] as? Int ?? -1, 0, "keys after which the caret was off the typed text: \(c)")
+            XCTAssertEqual(c["scrollJumps"] as? Int ?? -1, 0, "keys after which the following screen moved: \(c)")
+            XCTAssertEqual(c["gridChanges"] as? Int ?? -1, 0, "grid changes while typing: \(c)")
+            XCTAssertLessThanOrEqual(c["macResizes"] as? Int ?? 99, 1, "Mac resizes while typing (the attach's claim at most): \(c)")
+        }
         // Every key was echoed and drawn: none waits past the run.
         XCTAssertGreaterThan(flood["keyCount"] as? Int ?? 0, 40, "keys typed while streaming")
         XCTAssertGreaterThan(flood["echoCount"] as? Int ?? 0, 40, "echoes drawn while streaming")

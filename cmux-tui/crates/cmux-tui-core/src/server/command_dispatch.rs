@@ -31,7 +31,7 @@ pub(super) fn handle_command_with_cancellation(
     // `terminal-public-ids-v1` (W5-P): only a client that declared it gets the
     // public ids; a released SDK rejects the unknown fields.
     let public_ids = cmd.names_a_terminal_view()
-        && mux.control_clients.supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
+        && mux.control_clients().supports_capability(client, TERMINAL_PUBLIC_IDS_CAPABILITY);
     let pruned = cmd.prunes_its_own_reply();
     let mut result = dispatch_command(mux, client, cmd, writer, cancellation);
     if public_ids && let Ok(reply) = &mut result {
@@ -119,7 +119,7 @@ fn dispatch_command(
         Command::ServerStats { include, .. } => cmd_server::server_stats(mux, client, include),
         Command::ProcessCensus => cmd_server::process_census(mux, client),
         Command::LiveAuto(crate::live_auto::Params { op, worktree }) => {
-            if !mux.control_clients.is_unix(client) {
+            if !mux.control_clients().is_unix(client) {
                 anyhow::bail!("live-auto requires a trusted local connection");
             }
             crate::live_auto::command(&op, worktree.as_deref())
