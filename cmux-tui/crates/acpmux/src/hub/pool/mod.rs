@@ -264,6 +264,9 @@ pub struct PrewarmRequest {
     pub cwd: Option<PathBuf>,
     /// Answer once the hinted entry is ready or failed (tests, benchmarks).
     pub wait: bool,
+    /// Skip `pool.debounce_ms` and start warming immediately (committed Cloud chat prewarms
+    /// where `agent-session-start` follows within milliseconds and would otherwise miss the pool).
+    pub immediate: bool,
     /// Take the hint back instead (the person cleared a new chat's prompt or
     /// closed it unsent): the entry ends unless another role wants it.
     pub release: bool,
@@ -722,7 +725,11 @@ impl Hub {
             return Ok(json!({"accepted": false, "reason": reason}));
         }
         let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let debounce = Duration::from_millis(self.config.read().await.pool.debounce_ms);
+        let debounce = if req.immediate {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(self.config.read().await.pool.debounce_ms)
+        };
         let hub = self.clone();
         let PrewarmRequest { harness, preset, wait, trust_gate, trust_web, shape, .. } = req;
         let task = tokio::spawn(async move {
