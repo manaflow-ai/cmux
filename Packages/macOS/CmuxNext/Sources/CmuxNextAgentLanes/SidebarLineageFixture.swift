@@ -4,7 +4,8 @@ import CmuxNextSidebar
 /// Captures (`debug.sidebar_rows {lineage_fixture: {child: parent}}`): marks local workspaces as started by an agent, so
 /// a capture slot, which runs no agents, shows how an agent-started row draws with `sidebar.showAgentSessions` off.
 @MainActor
-public enum SidebarLineageFixture {
+public struct SidebarLineageFixture {
+    public init() {}
     /// Pins `pairs` (child to parent, each a workspace's name or id in `workspaces`) over every pass of the tree's feed;
     /// an empty map takes them back. Returns how many it pinned.
     public static func pin(_ pairs: [String: String], in workspaces: [WorkspaceModel]) -> Int {
