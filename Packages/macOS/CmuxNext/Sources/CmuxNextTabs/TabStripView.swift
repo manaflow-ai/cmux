@@ -121,6 +121,8 @@ public final class TabStripView: NSView {
     var rowBackingDrawn: RowBackingKey?
     /// The row is backed: the strip shades its own row and draws its divider over the backing, the window's shade leaves it.
     var rowBacked = false
+    /// The backing last fitted, and to what: a layout with the same theme and window asks nothing.
+    var rowBackingFit: (input: TabRowBacking.Input, backing: TabRowBacking)?
     /// The tabs' pills' bottom in the strip (flipped), from the last layout: the backing fades out below it.
     var rowPillBottom: CGFloat?
     /// The gooey tabs' selection blob (`appearance.gooeyTabs`), made when on; nil under off.

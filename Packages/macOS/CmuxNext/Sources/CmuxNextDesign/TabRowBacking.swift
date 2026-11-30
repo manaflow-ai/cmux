@@ -121,11 +121,11 @@ public nonisolated struct TabRowBacking: Decodable, Hashable, Sendable {
         }
         var coverage = tint
         if !reads(tint) {
-            var index = Int((tint / step).rounded(.down)) + 1
-            while true {
-                coverage = min(1, Double(index) * step)
-                if coverage >= 1 || reads(coverage) { break }
-                index += 1
+            // At most 1/step rungs, up to full coverage.
+            coverage = 1
+            for index in (Int((tint / step).rounded(.down)) + 1)..<Int((1 / step).rounded()) {
+                let rung = Double(index) * step
+                if reads(rung) { coverage = rung; break }
             }
         }
         let before = labelContrasts(input, coverage: tint), after = labelContrasts(input, coverage: coverage)
@@ -134,16 +134,11 @@ public nonisolated struct TabRowBacking: Decodable, Hashable, Sendable {
                              beforeSelected: before.selected, afterSelected: after.selected)
     }
 
-    /// Rust's answer (`tokens.frame_tone_row_backing`), else ``fit(_:)``; kept per distinct input.
-    @MainActor public static func resolve(_ input: Input) -> TabRowBacking {
-        if let kept = cache[input] { return kept }
-        let backing = (try? DesignCore.call("tokens.frame_tone_row_backing", input, as: TabRowBacking.self)) ?? fit(input)
-        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
-        cache[input] = backing
-        return backing
+    /// Rust's answer (`tokens.frame_tone_row_backing`), else ``fit(_:)``. The caller keeps it per input (a strip
+    /// keeps its last, ``TabStripView``), so a layout that changes none of it asks nothing.
+    public static func resolve(_ input: Input) -> TabRowBacking {
+        (try? DesignCore.call("tokens.frame_tone_row_backing", input, as: TabRowBacking.self)) ?? fit(input)
     }
-
-    @MainActor private static var cache: [Input: TabRowBacking] = [:]
 
     /// Whether the variants that own the row's look are on: two-tone (`appearance.titleAreaTone` Subtle Tone) or the
     /// gooey tabs. Off (the defaults), a see-through window's tab row is unchanged.
@@ -151,16 +146,15 @@ public nonisolated struct TabRowBacking: Decodable, Hashable, Sendable {
         DesignSettings.shared.titleAreaTone == .subtleTone || DesignSettings.shared.gooeyTabs.isOn
     }
 
-    /// The backing for a tab row painted with `tokens` in the active scope's window; nil when it draws nothing (the
-    /// variants off, an opaque window, Reduce Transparency, or a tint that already reads).
-    @MainActor public static func current(_ tokens: ThemeTokens) -> TabRowBacking? {
+    /// What a tab row painted with `tokens` in the active scope's window fits its backing to; nil when it has none (the
+    /// variants off, an opaque window, Reduce Transparency). ``resolve(_:)`` answers it (alpha 0: a tint that reads).
+    @MainActor public static func currentInput(_ tokens: ThemeTokens) -> Input? {
         guard variantOn else { return nil }
         let backdrop = WindowBackdrop.current(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled)
         guard !backdrop.isOpaque else { return nil }
         // `Metrics.chromeFrameInk`, as theme colors: the primary text under Subtle Tone's ink frame, else black.
         let ink = Metrics.drawsInkFrame ? tokens.textPrimary.withAlpha(1) : ThemeRGB(red: 0, green: 0, blue: 0)
         let shade = Double(Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens))
-        let backing = resolve(Input(tokens, ink: ink, windowTint: backdrop.tintOpacity, frameShade: shade))
-        return backing.alpha > 0 ? backing : nil
+        return Input(tokens, ink: ink, windowTint: backdrop.tintOpacity, frameShade: shade)
     }
 }

@@ -9,7 +9,11 @@ extension TabStripView {
     /// Backs the row, or clears it, and keeps the backing under every other layer of the row (the in-card tone and
     /// the goo insert theirs at 0 too). O(1); an unchanged row redraws nothing.
     func updateRowBacking() {
-        let backing = isPaneTabRow && !isHidden ? TabRowBacking.current(themeScope.tokens) : nil
+        var backing: TabRowBacking?
+        if isPaneTabRow, !isHidden, let input = TabRowBacking.currentInput(themeScope.tokens) {
+            if rowBackingFit?.input != input { rowBackingFit = (input, TabRowBacking.resolve(input)) }
+            backing = rowBackingFit.flatMap { $0.backing.alpha > 0 ? $0.backing : nil }
+        }
         let backed = backing != nil && (runsIntoCard || tonedInCard)
         if backed != rowBacked {
             rowBacked = backed

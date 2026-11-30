@@ -237,7 +237,13 @@ fn frame_state_fills_pins() {
     assert!(matches!(call("tokens.frame_tone_nope", &json!({})), Err(OpError::Unknown)));
 }
 
-fn backing_input(surface: u32, label: u32, selected: u32, tint: f64, shade: f64) -> RowBackingInput {
+fn backing_input(
+    surface: u32,
+    label: u32,
+    selected: u32,
+    tint: f64,
+    shade: f64,
+) -> RowBackingInput {
     RowBackingInput {
         surface: Rgb::hex(surface).into(),
         ink: Rgb::hex(selected).into(),
@@ -255,7 +261,11 @@ fn reads(input: &RowBackingInput, coverage: f64, b: &RowBacking) -> bool {
     unselected >= b.target && selected >= b.selected_target
 }
 
-const THEMES: [(u32, u32, u32); 3] = [(0x282C34, 0x9DA5B4, 0xFFFFFF), (0xFFFFFF, 0x5C5C5C, 0x1F1F1F), (0x1E1E1E, 0x9D9D9D, 0xD4D4D4)];
+const THEMES: [(u32, u32, u32); 3] = [
+    (0x282C34, 0x9DA5B4, 0xFFFFFF),
+    (0xFFFFFF, 0x5C5C5C, 0x1F1F1F),
+    (0x1E1E1E, 0x9D9D9D, 0xD4D4D4),
+];
 
 #[test]
 fn row_backing_is_zero_in_an_opaque_window() {
@@ -270,7 +280,10 @@ fn row_backing_lifts_a_see_through_window_to_the_minimum_and_no_further() {
         for tint in [0.0, 0.3, 0.6] {
             let input = backing_input(surface, label, selected, tint, 0.02);
             let b = row_backing(&input);
-            assert!(!reads(&input, tint, &b), "{surface:06X} at {tint}: the bare tint already reads ({b:?})");
+            assert!(
+                !reads(&input, tint, &b),
+                "{surface:06X} at {tint}: the bare tint already reads ({b:?})"
+            );
             assert!(reads(&input, b.coverage, &b), "{surface:06X} at {tint}: {b:?}");
             // The least on the 1% grid: one step less no longer reads.
             let less = b.coverage - ROW_BACKING_STEP;
@@ -312,7 +325,10 @@ fn row_backing_op() {
     );
     let alpha = reply["alpha"].as_f64().unwrap();
     assert!(alpha > 0.0 && alpha < 1.0, "{reply}");
-    assert!(reply["after"].as_f64().unwrap() >= 3.0 && reply["afterSelected"].as_f64().unwrap() >= 4.5, "{reply}");
+    assert!(
+        reply["after"].as_f64().unwrap() >= 3.0 && reply["afterSelected"].as_f64().unwrap() >= 4.5,
+        "{reply}"
+    );
 }
 
 #[test]
