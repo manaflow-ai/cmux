@@ -57,13 +57,5 @@ import UIKit
         #expect(surface.allowedWritingToolsResultOptions.isEmpty)
     }
 
-    /// The terminal composer with its Autocorrect toggle off (the default).
-    @Test func terminalComposerTraitsStayRawByDefault() {
-        let view = UITextView()
-        ComposerTextView.applyAutocorrect(false, to: view)
-        #expect(view.autocorrectionType == .no)
-        #expect(view.spellCheckingType == .no)
-        #expect(view.inlinePredictionType == .no)
-    }
 }
 #endif

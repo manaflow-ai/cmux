@@ -493,7 +493,7 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
   const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
-  expect(badge?.getAttribute("data-agent")).toBe("antigravity");
+  expect(badge?.getAttribute("data-agent")).toBe("gemini");
 });
 
 // Lucas 2026-11-25: "resizing seems to move the anchor ... ensure the anchor of the menu is always the
