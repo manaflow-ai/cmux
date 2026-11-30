@@ -29,11 +29,13 @@ use std::time::Duration;
 pub(super) const REAP_EVERY: Duration = Duration::from_secs(60);
 
 /// How long one `launchctl` call may take.
+#[cfg(target_os = "macos")]
 const LAUNCHCTL_BUDGET: Duration = Duration::from_secs(2);
 
 /// Why a job's process runs a superseded build, or `None` when it runs the file its program path
 /// names now. `running`: the executable the kernel says the process runs; `program_now`: the job's
 /// program path resolved now. An unreadable `running` is `None`: never reaped on a guess.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn superseded(running: Option<&Path>, program_now: Option<&Path>) -> Option<String> {
     let running = running?;
     match program_now {
@@ -49,6 +51,7 @@ pub(super) fn superseded(running: Option<&Path>, program_now: Option<&Path>) -> 
 
 /// The value of `KEY = VALUE` at the job's own level of a `launchctl print` (one tab deep), or
 /// `None`.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn field<'a>(print: &'a str, key: &str) -> Option<&'a str> {
     print.lines().find_map(|line| {
         let rest = line.strip_prefix('\t')?;
@@ -60,6 +63,7 @@ pub(super) fn field<'a>(print: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
+#[cfg(target_os = "macos")]
 fn resolved(path: PathBuf) -> PathBuf {
     std::fs::canonicalize(&path).unwrap_or(path)
 }
