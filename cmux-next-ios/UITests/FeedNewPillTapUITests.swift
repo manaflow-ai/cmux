@@ -6,8 +6,7 @@ import XCTest
 /// Feed row under it and opened that row, and a second quick tap (the pill vanished at the first)
 /// landed on a row mid-jump: it opened that row and stopped the jump short of the top.
 ///
-/// The FlowSuite flow `feed-new-pill-lands-at-top` runs this class. The many-unseen test, which fails
-/// on the base too, is in ``FeedNewPillManyUnseenUITests``, outside the flow.
+/// The FlowSuite flow `feed-new-pill-lands-at-top` runs this class and ``FeedNewPillManyUnseenUITests``.
 final class FeedNewPillTapUITests: FeedNewPillCase {
     /// A tap near each edge of the pill, where its glass shows but its label does not.
     @MainActor
@@ -56,9 +55,9 @@ final class FeedNewPillTapUITests: FeedNewPillCase {
     }
 }
 
-/// Many unseen events wait above the reader. Not in the FlowSuite flow, since it fails on the base too:
-/// each long accessibility snapshot of the Feed builds off-screen rows, each web body past the 12 pooled
-/// web views starts its own WebContent process, and the simulator runs out of memory.
+/// Many unseen events wait above the reader. Before #69446 this ran out of memory on a slim simulator:
+/// each long accessibility snapshot of the Feed built off-screen rows, and each web body past the 12
+/// pooled web views started its own WebContent process. The Feed now holds at most 16 web views.
 final class FeedNewPillManyUnseenUITests: FeedNewPillCase {
     /// Many unseen events wait above the reader (the person's suspicion): the jump still lands at the top.
     @MainActor
