@@ -96,6 +96,18 @@ class AutocloudTemplateTest(unittest.TestCase):
         self.assertRegex(line, r"for i in \\\$\(seq 1 \d+\); do test -S .*; sleep 1; done")
 
 
+    def test_moves_the_guest_cmux_tui_to_the_lock_pin(self) -> None:
+        # Run 46373502116: the image's cmux-tui (308bd3696) predated a harness fix, and every clone kept it.
+        lock = json.loads(LOCK.read_text())
+        names = {p["name"] for p in lock["programs"]}
+        self.assertTrue({"cmux-tui", "cmux-tui-hook"} <= names)
+        text = script()
+        self.assertIn('select(.name == "cmux-tui" or .name == "cmux-tui-hook")', text)
+        self.assertIn("sha256sum -c", text)
+        self.assertIn("mv -T /opt/cmux/.current-new /opt/cmux/current", text)
+        self.assertIn("step cmux-tui-pin", text)
+        self.assertLess(text.index("cmux-tui at the lock's pin"), text.index("systemctl restart cmux-host"))
+
 def shell_var_single(name: str) -> str:
     match = re.search(rf"^{name}='([^']*)'", script(), re.M)
     assert match, f"{name} not set in {SCRIPT.name}"

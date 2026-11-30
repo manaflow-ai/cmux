@@ -89,6 +89,9 @@ def run_agent():
 # ------------------------------------------------------------------ fleet gate
 
 
+DRIVE_RPC = None
+
+
 def fleet_refusal():
     host = (subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip() or "").lower()
     if any(host.startswith(m) for m in LEOS_MACS):
@@ -267,14 +270,19 @@ def main():
                 legs = ((-3000, max(1, seconds // 2)), (3000, max(1, seconds // 2))) if drive else ((0, seconds),)
                 for speed, secs in legs:
                     rpc(sock, "perf.frames", {"action": "start"})
-                    d = rpc(sock, "perf.drive.scroll", {"action": "start", "px_per_s": speed, "seconds": secs}) if speed else None
+                    d, keyed = (drive_start(process, app_copy, sock, speed, secs) if speed else (None, None))
                     time.sleep(secs + 0.5)
                     fr = rpc(sock, "perf.frames", {"action": "stop", "raw": True})
                     dr = rpc(sock, "perf.drive.scroll", {"action": "read"}) if speed else None
                     r = fr.get("result") if fr.get("ok") else None
                     refresh = (r or {}).get("refresh_ms")
                     run = {"px_per_s": speed, "refresh_ms": refresh, "drive": (d or {}).get("error") or (dr or {}).get("result"),
-                           **stats((r or {}).get("intervals_ms") or [], refresh)}
+                           **({"make_key": keyed} if keyed else {}), **stats((r or {}).get("intervals_ms") or [], refresh)}
+                    why = drive_unreadable(speed, d, dr)
+                    if why:  # nothing scrolled: these intervals are idle vsync, never a scroll reading
+                        run["idle_frames"] = {k: run.pop(k) for k in ("p50_ms", "p95_ms", "p99_ms", "max_ms", "missed", "over_8_33_ms")}
+                        run.update({"p50_ms": None, "p95_ms": None, "p99_ms": None, "max_ms": None, "missed": None,
+                                    "over_8_33_ms": None, "unreadable": why})
                     if r is None:
                         run["frames_error"] = fr.get("error")
                     if isinstance(r, dict) and r.get("missed_split") is not None:
@@ -282,8 +290,15 @@ def main():
                     row["runs"].append(run)
                 all_iv = [x for x in row["runs"]]
                 row["p99_ms"] = max((x["p99_ms"] for x in all_iv if x["p99_ms"] is not None), default=None)
-                row["missed"] = sum(x["missed"] for x in all_iv)
-                row["over_8_33_ms"] = sum(x["over_8_33_ms"] for x in all_iv)
+                read = [x for x in all_iv if not x.get("unreadable")]
+                row["missed"] = sum(x["missed"] for x in read) if read else None
+                row["over_8_33_ms"] = sum(x["over_8_33_ms"] for x in read) if read else None
+                row["events_in_window"] = [((x.get("drive") or {}) if isinstance(x.get("drive"), dict) else {}).get("events_in_window")
+                                           for x in all_iv]
+                if drive and len(read) < len(all_iv):
+                    row["unreadable"] = "; ".join(sorted({x["unreadable"] for x in all_iv if x.get("unreadable")}))
+                    if not read:
+                        row["p99_ms"] = None
                 row["refresh_ms"] = next((x["refresh_ms"] for x in all_iv if x["refresh_ms"]), None)
                 rows.append(row)
                 log(f"{chat['size']} rows: p99 {row['p99_ms']} ms missed {row['missed']} over8.33 {row['over_8_33_ms']}")
@@ -292,6 +307,8 @@ def main():
             report["smoke_snapshot_ok"] = smoke_report.get("rendered_at") is not None
             return []
 
+        global DRIVE_RPC
+        DRIVE_RPC = rpc
         smoke.PREPARE_HOME = prepare
         smoke.AFTER_RENDER = journey
         out = os.path.join(work, "smoke")
@@ -313,6 +330,54 @@ def main():
     print(json.dumps({"rows": [{k: r.get(k) for k in ("size", "p99_ms", "missed", "over_8_33_ms", "refresh_ms")} for r in report.get("rows", [])],
                       "bounds": report["bounds"], "error": report.get("error")}, indent=1))
     return 0
+
+
+def make_key(process, app_copy):
+    """Bring the fresh-home copy forward so it has a key window: the copy is launched by its executable, so nothing
+    activates it, and perf.drive.scroll needs NSApp.keyWindow. Only a cmux-ci fleet Mac gets here (fleet_refusal), so
+    this never focuses an app on a person's Mac. Targets that copy by path and pid, never by bundle id or name."""
+    tried = []
+    for args in (["osascript", "-e", f'tell application "{app_copy}" to activate'],
+                 ["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose unix id is '
+                  f'{process.pid}) to true'],
+                 ["open", "-a", str(app_copy)]):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=20)
+            tried.append({"cmd": args[0] if args[0] == "open" else args[2][:40], "exit": r.returncode, "stderr": r.stderr[-200:]})
+            if r.returncode == 0:
+                break
+        except (OSError, subprocess.SubprocessError) as e:
+            tried.append({"cmd": args[0], "error": str(e)[:200]})
+    time.sleep(1.5)  # bench: activation settles and a window becomes key
+    return tried
+
+
+def drive_start(process, app_copy, sock, speed, secs, attempts=3, rpc=None):
+    """Start perf.drive.scroll, making the copy key first and retrying up to `attempts` times while the app answers
+    "no key or main window"."""
+    rpc = rpc or DRIVE_RPC
+    keyed, d = [], None
+    for _ in range(attempts):
+        keyed.append(make_key(process, app_copy))
+        d = rpc(sock, "perf.drive.scroll", {"action": "start", "px_per_s": speed, "seconds": secs})
+        if d.get("ok") and not ((d.get("result") or {}).get("error")):
+            break
+    return d, keyed
+
+
+def drive_unreadable(speed, d, dr):
+    """Why a driven run is not a scroll reading, or None. A drive error or no scroll event landing in the measured
+    window means the frames are idle vsync, not a scroll."""
+    if not speed:
+        return None
+    if not (d or {}).get("ok"):
+        return f"drive start failed: {(d or {}).get('error')}"
+    err = ((d or {}).get("result") or {}).get("error") or ((dr or {}).get("result") or {}).get("error")
+    if err:
+        return f"drive error: {err}"
+    if not ((dr or {}).get("result") or {}).get("events_in_window"):
+        return "no scroll event landed in the measured window"
+    return None
 
 
 def request_120hz():
@@ -363,6 +428,7 @@ def bounds(report):
             "reading": r.get("p99_ms"), "missed": r.get("missed"), "over_8_33_ms": r.get("over_8_33_ms"),
             "ratio_to_1k": ratio, "ratio_met": None if ratio is None else ratio <= 1.2,
             "met": bool(panel_120 and absolute),
+            **({"unreadable": r["unreadable"]} if r.get("unreadable") else {}),
             **({} if panel_120 else {"why": f"unmet: {hz} Hz panel" if hz else "unmet: no frame read"})}
     out["jump_to_bottom<100ms"] = {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"}
     out["key_to_glyph_p99<50ms"] = {"reading": None, "unreadable": "nothing types on a fleet Mac and Release drops debug.key"}
