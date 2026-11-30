@@ -41,6 +41,7 @@ fn an_adopted_turn_waits_for_its_holds_and_keeps_its_answer() {
     *session.turn.lock().unwrap() = Some(TurnInfo {
         started_at: started,
         turn_id: "t-adopted".into(),
+        accepted: true,
         ..Default::default()
     });
     let day: u64 = 24 * 3_600_000_000_000;

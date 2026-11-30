@@ -988,7 +988,7 @@ pub(super) struct PendingPermission {
     pub(super) agent_host_incarnation: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TurnInfo {
     /// Admitted Cloud trigger provenance, never client supplied metadata.
     pub trigger: bool,
