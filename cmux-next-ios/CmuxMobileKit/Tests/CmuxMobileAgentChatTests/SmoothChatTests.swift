@@ -421,6 +421,20 @@ import UIKit
         store.apply(.earlierPage((0..<10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
         list.reload()
         scroll.layoutIfNeeded()
+        // The older page's rows are measured (and the first held turn lands) over the next layout
+        // passes, each keeping the reader's row in place: the claim is about where the reader's
+        // row stands once the list is at rest, which a loaded CI runner reaches a few passes later
+        // than an idle one (run 46336558834 read it mid-way, 28 pt off). Bounded at 3 s.
+        var last = list.layout.top(of: anchor.id)
+        var steady = 0
+        let deadline = Date().addingTimeInterval(3)
+        while steady < 3, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            scroll.layoutIfNeeded()
+            let now = list.layout.top(of: anchor.id)
+            steady = now == last ? steady + 1 : 0
+            last = now
+        }
 
         #expect(abs((list.layout.top(of: anchor.id) ?? .greatestFiniteMagnitude) - anchorBefore) < 1,
                 "loading older history moved the row under the reader")

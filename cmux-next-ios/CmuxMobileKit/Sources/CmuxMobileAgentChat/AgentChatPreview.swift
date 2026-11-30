@@ -155,7 +155,7 @@ private struct PreviewRows: View {
         PreviewColumn(rows: rows, category: UIContentSizeCategory(textSize), wrapCode: CmuxMobilePreferences.wrapCode()) {
             ForEach(rows) { row in
                 ChatRowView(row: row, context: context)
-                    .modifier(PreviewRowProbe(id: row.id))
+                    .modifier(PreviewRowProbe(id: row.id, store: context.store))
             }
         }
     }
@@ -229,14 +229,17 @@ struct ChatTextSize: ViewModifier {
 /// the live transcript's row at the same page size). Nothing is attached while no probe is set.
 struct PreviewRowProbe: ViewModifier {
     let id: String
+    /// The store whose card this row is on: row ids repeat across stores (`session-start`), and
+    /// suites draw cards in parallel into the one `report`, so a test keeps only its own store's.
+    let store: AnyObject
     #if DEBUG
-    @MainActor static var report: (@MainActor (String, CGRect) -> Void)?
+    @MainActor static var report: (@MainActor (_ store: AnyObject, _ id: String, _ frame: CGRect) -> Void)?
     #endif
 
     func body(content: Content) -> some View {
         #if DEBUG
         if let report = Self.report {
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(id, $0) }
+            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(store, id, $0) }
         } else {
             content
         }

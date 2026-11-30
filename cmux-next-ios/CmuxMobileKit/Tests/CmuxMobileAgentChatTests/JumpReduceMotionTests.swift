@@ -109,6 +109,20 @@ import UIKit
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         controller.view.layoutIfNeeded()
         CATransaction.flush()
+        // Rows still being measured resize the content under the jump, and the scroll then
+        // follows the new bottom with a bounds animation that is not the jump's motion (run
+        // 46336558834: the bottom moved 553 pt after the jump started on a loaded runner). Rest
+        // first: the content height unchanged for three passes, bounded at 3 s.
+        var height = scroll.contentSize.height
+        var steady = 0
+        let deadline = Date().addingTimeInterval(3)
+        while steady < 3, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            controller.view.layoutIfNeeded()
+            CATransaction.flush()
+            steady = scroll.contentSize.height == height ? steady + 1 : 0
+            height = scroll.contentSize.height
+        }
         #expect(scroll.contentOffset.y < scroll.bounds.height)
         return Transcript(controller: controller, scroll: scroll, window: window)
     }
