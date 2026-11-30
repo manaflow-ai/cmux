@@ -264,8 +264,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var rowsReconfigured = 0
     /// Event cells the cell provider bound to a layout.
     private(set) var cellsConfigured = 0
-    /// A snapshot or a layout batch is still on its way (tests wait for it).
-    var hasPendingWork: Bool { applyScheduled || batchInFlight }
+    /// A snapshot or a layout batch is still on its way, or a change waits for rest (rows, a header
+    /// re-measure, web body heights): the list does not show what it was given yet. Tests wait for it; no
+    /// product code reads it. A change waits for rest while UIKit moves the offset, a finger is down, or
+    /// for `restQuiet` after any scroll callback, a programmatic one too; the rest check then applies it
+    /// (`FeedHeldApplyTests`).
+    var hasPendingWork: Bool { applyScheduled || batchInFlight || heldUntilRest || headerHeld || !webHeightsHeld.isEmpty }
     #if DEBUG
     /// The main thread's CPU time (its own: preemption and waits are not counted), in seconds, in the
     /// list's apply path (applyPending, commit, the background layouts' hop back: the layout passes it
