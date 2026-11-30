@@ -786,27 +786,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "c929d8e6152d3a61233e6b427b552d865806b049",
-      "url": "https://files.cmux.com/cmux-tui/c929d8e6152d3a61233e6b427b552d865806b049/machine/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "b48ae4af65e568f15adec333eb37332d42bc559e2e925a04aaf4e6e07b74c7b7",
-      "size": 232508040,
+      "version": "fb1229538ec9ef12a1c014388f4c4f977869f2b7",
+      "url": "https://files.cmux.com/cmux-tui/fb1229538ec9ef12a1c014388f4c4f977869f2b7/machine/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "102f4177fb48668c9c01c1ac09320fb0c1ad9dd54d4123257588c6a3a0544ffd",
+      "size": 233541000,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/c929d8e6152d3a61233e6b427b552d865806b049/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/fb1229538ec9ef12a1c014388f4c4f977869f2b7/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "c929d8e6152d3a61233e6b427b552d865806b049",
-      "url": "https://files.cmux.com/cmux-tui/c929d8e6152d3a61233e6b427b552d865806b049/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "b31911eedb31472d22620e54114eccea5cf964039844fb8968e397cfb74cafe1",
-      "size": 7272424,
+      "version": "fb1229538ec9ef12a1c014388f4c4f977869f2b7",
+      "url": "https://files.cmux.com/cmux-tui/fb1229538ec9ef12a1c014388f4c4f977869f2b7/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "fbe88e1e3aa03955581f8a90436252eb16e86aa44aab6b786665053f9634ea47",
+      "size": 7282336,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/c929d8e6152d3a61233e6b427b552d865806b049/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/fb1229538ec9ef12a1c014388f4c4f977869f2b7/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
