@@ -88,6 +88,12 @@ pub const PROCESS_CENSUS: &str = "process-census-v1";
 /// Pre-copy for a chat move (`hub/transfer_precopy.rs`).
 pub const TRANSFER_PRECOPY: &str = "transfer-precopy-v1";
 
+/// `_acpmux/transfer_hub` takes `carry` (`acpmux session move --carry-changes` to a machine only
+/// the team hub reaches): the source daemon pages the uncommitted changes to the target, which
+/// applies them in the folder it made (`hub/transfer_pull.rs`). A CLI carries through the hub
+/// only to a daemon that lists it: an older one would drop the field and the changes with it.
+pub const TRANSFER_HUB_CARRY: &str = "transfer-hub-carry-v1";
+
 /// Live migration of a chat move (`hub/transfer_live.rs`): compressed pages, resumable stages,
 /// the source's digest of a prefix, and the client's progress reports.
 pub const TRANSFER_LIVE: &str = "transfer-live-v1";
@@ -336,6 +342,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // bundle's acpmux (`cli/daemon_service.rs` `launchd_program`), which `cmux device setup`
     // checks before it relies on it. CLI-only: no daemon wire method.
     Capability { id: DAEMON_SERVICE_APP, wire: &[] },
+    // `carry` in `_acpmux/transfer_hub` (`hub/transfer_pull.rs`): no method of its own, a field
+    // an older daemon would ignore, so the CLI asks for this id before it sends one.
+    Capability { id: TRANSFER_HUB_CARRY, wire: &[] },
     // `acpmux machine vault pull|status|forget` (crate::vault): the CLI, which
     // asks the daemon to pull or forget when the values live only in its memory.
     Capability {
