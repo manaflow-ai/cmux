@@ -1015,10 +1015,9 @@ request --tree-ready "$pending"
 ! dispatched "$pending" || fail "only the feat-cmux-next tip is requested before its tree:" "$out"
 rm -f "$TMP/gh-runs"
 
-# An older tree (Leo, 2026-11-26: "cant we just accept the nightly using an older tui version"): a commit whose
-# tree is a confirmed 404 and that no run builds is promoted when the newest published tree within 24 h has its
-# daemon-capabilities.json (scripts/cmux-next/older-tree-for-tip.sh, the nightly's resolver asks the same), and
-# its own nightly.yml has the line and the script. No backfill: the request is the answer.
+# No older tree: a commit whose tree is a confirmed 404 and that no run builds is NOT promoted, even when the
+# newest published tree within 24 h has its daemon-capabilities.json (older-tree-for-tip.sh). NIGHTLY
+# 4633054079301 shipped such an older tree, which lacked `cmux carrier supervise-hub`.
 git_q -C "$src" checkout -q -b older-tree "$pending"
 cp "$ROOT/scripts/cmux-next/older-tree-for-tip.sh" "$src/scripts/cmux-next/"
 mkdir -p "$src/plans/cmux-next"; echo '{"capabilities": ["a"]}' > "$src/plans/cmux-next/daemon-capabilities.json"
@@ -1030,10 +1029,9 @@ older=$(git -C "$src" rev-parse HEAD)
 branch "$older"
 olderkey=$(key "$olderbase")
 RUN_ID=140 request --tree-ready "$older"
-[[ "$status" == 0 ]] && dispatched "$older" && ! backfilled \
-  || fail "a commit with an older matching published tree must be promoted:" "$out" "$(cat "$TMP/gh.log")"
-grep -q "older published tree ${olderkey:0:12} of ${olderbase:0:12}, same daemon-capabilities.json" <<<"$out" \
-  || fail "the request must name the older tree and its commit:" "$out"
+[[ "$status" == 0 ]] && ! dispatched "$older" \
+  || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${older:0:12}: the nightly cannot resolve" <<<"$out" || fail "the skip must say why:" "$out"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" <<<"$helper" && grep -qx "key=$olderkey" <<<"$helper" && grep -qx "commit=$olderbase" <<<"$helper" \
