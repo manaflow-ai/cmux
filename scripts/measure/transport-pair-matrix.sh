@@ -40,7 +40,7 @@ for kv in "$@"; do
 done
 [[ "$pairs" =~ ^(ios-mac|ios-linux|mac-mac|mac-linux|rtt)(,(ios-mac|ios-linux|mac-mac|mac-linux|rtt))*$ ]] || { echo "transport-pair-matrix.sh: pairs=ios-mac,ios-linux,mac-mac,mac-linux,rtt (rtt: the round-trip audit bench)" >&2; exit 2; }
 [[ "$paths" =~ ^(direct|relay)(,(direct|relay))?$ ]] || { echo "transport-pair-matrix.sh: paths=direct,relay" >&2; exit 2; }
-[[ "$conditions" =~ ^(loss|latency|handoff|sleep|failover|long|bulk-[a-z0-9-]+)(,(loss|latency|handoff|sleep|failover|long|bulk-[a-z0-9-]+))*$ ]] || { echo "transport-pair-matrix.sh: conditions=loss,latency,handoff,sleep,failover,long (opt-in: bulk-PROFILE, ios-mac only)" >&2; exit 2; }
+[[ "$conditions" =~ ^(loss|latency|handoff|sleep|failover|long|airplane|wifi-cell|cell-wifi|bg-[0-9]+|bulk-[a-z0-9-]+)(,(loss|latency|handoff|sleep|failover|long|airplane|wifi-cell|cell-wifi|bg-[0-9]+|bulk-[a-z0-9-]+))*$ ]] || { echo "transport-pair-matrix.sh: conditions=loss,latency,handoff,sleep,failover,long (opt-in: airplane, wifi-cell, cell-wifi, bg-SECONDS, bulk-PROFILE: ios-mac only)" >&2; exit 2; }
 [[ "$loads" =~ ^(idle|duress)(,(idle|duress))?$ ]] || { echo "transport-pair-matrix.sh: loads=idle,duress" >&2; exit 2; }
 [[ "$n" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "transport-pair-matrix.sh: n is 1-999" >&2; exit 2; }
 [[ "$seed" =~ ^[0-9]{1,9}$ ]] || { echo "transport-pair-matrix.sh: seed is a number" >&2; exit 2; }

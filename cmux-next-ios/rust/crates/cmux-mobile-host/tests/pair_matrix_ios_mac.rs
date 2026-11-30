@@ -93,6 +93,9 @@ const RIG: &str =
 const BOUND: Duration = Duration::from_secs(90);
 /// The sleep condition's silence.
 const SLEEP: Duration = Duration::from_secs(60);
+/// The airplane condition's outage (phase 1 reconnect, ask-65a499bd46: "airplane mode on and off"): the
+/// phone's radio is off both ways, the link is not parked (iOS does not tell the app), then it comes back.
+const AIRPLANE: Duration = Duration::from_secs(30);
 /// The long condition's closing blip.
 const BLIP: Duration = Duration::from_secs(5);
 /// Duress and long: the chat streaming into the measured session, one record this often.
@@ -161,8 +164,16 @@ fn profile_for(condition: &str) -> LinkProfile {
             loss_percent: 0.0,
         },
         "handoff" => LinkProfile::named("5g-lte-handoff"),
+        // Phase 1 reconnect path changes (ask-65a499bd46): Wi-Fi to cellular, and cellular back to Wi-Fi.
+        "wifi-cell" => LinkProfile::named("cell-after-wifi"),
+        "cell-wifi" => LinkProfile::named("good-wifi"),
         _ => LinkProfile::named("lte"),
     }
+}
+
+/// `bg-SECONDS`: the app in the background that long (1-86400 s).
+fn background_seconds(condition: &str) -> Option<u64> {
+    condition.strip_prefix("bg-")?.parse().ok().filter(|seconds| (1..=86_400).contains(seconds))
 }
 
 /// SplitMix64, as cmux-fault's `Rng`.
@@ -1090,10 +1101,31 @@ async fn run_cell(cell: &Cell<'_>) {
             notes = json!({"stall_ms": ms(stall), "sessions_hit": hit});
             end
         }
-        "sleep" => {
+        // A path change with no stall (Leo's target: "a path change with no visible drop"): the old
+        // path's sessions go dark and the phone roams to the new address at once.
+        "wifi-cell" | "cell-wifi" => {
+            let session_id = phone.connected.session_id.clone();
+            let hit = wireguard::simulate_network_loss(Some(session_id.as_str()), true);
+            let end = Instant::now();
+            tokio::spawn(async move { wireguard::roam_session(&session_id, true).await });
+            notes = json!({"stall_ms": 0, "sessions_hit": hit});
+            end
+        }
+        "airplane" => {
+            BLACKOUT.store(true, Ordering::Relaxed);
+            tokio::time::sleep(AIRPLANE).await;
+            BLACKOUT.store(false, Ordering::Relaxed);
+            notes = json!({"outage_ms": ms(AIRPLANE)});
+            Instant::now()
+        }
+        // sleep: the Mac's 60 s sleep; bg-SECONDS (phase 1 reconnect, ask-65a499bd46: "the app returns to
+        // the foreground from the background (5 s, 1 min, 10 min, 1 h)"): iOS suspends the app, which parks
+        // its link, for SECONDS, then it returns.
+        condition if condition == "sleep" || background_seconds(condition).is_some() => {
+            let away = background_seconds(condition).map_or(SLEEP, Duration::from_secs);
             let parked = phone.connected.link.park(Duration::from_secs(600), Duration::from_secs(5)).await;
             BLACKOUT.store(true, Ordering::Relaxed);
-            tokio::time::sleep(SLEEP).await;
+            tokio::time::sleep(away).await;
             BLACKOUT.store(false, Ordering::Relaxed);
             let end = Instant::now();
             let resumed = phone.connected.link.resume();
@@ -1127,7 +1159,7 @@ async fn run_cell(cell: &Cell<'_>) {
     };
     let from_bytes = if cell.condition == "long" { WIRE_BYTES.load(Ordering::Relaxed) } else { changed_from };
     let marker = rig.acpmux.append(0, "assistant", "agent_message", "fresh after the change");
-    if cell.condition == "sleep" {
+    if cell.condition == "sleep" || background_seconds(cell.condition).is_some() {
         // The app's probe right after resume (it ends the Mac's park).
         let probe = phone.connected.link.probe(Duration::from_millis(1500)).await;
         notes["probe"] = json!(format!("{probe:?}"));
