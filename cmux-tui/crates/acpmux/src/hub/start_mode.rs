@@ -19,8 +19,12 @@
 //! 2. full access: the harness's own mode that skips every approval
 //!    (`FULL_ACCESS_MODES`: Claude Code `bypassPermissions`, the Codex
 //!    bridge `agent-full-access` = approval never + danger-full-access,
-//!    `yolo` where a harness names it so). A harness with no such mode keeps
-//!    its own start mode.
+//!    `yolo` where a harness names it so). A harness with no such mode starts
+//!    in its family's stand-in ([`FULL_ACCESS_STANDINS`]: Antigravity `auto`),
+//!    its mode that asks least, and acpmux answers the plain tool asks it still
+//!    raises there (`permissions.rs` `full_access_allow`), so full access means
+//!    no prompts on that harness too. A harness with neither keeps its own start
+//!    mode.
 //!
 //! A mode picked in a chat holds for that chat only; new chats keep starting
 //! in the default (Leo 2026-10-21: "i think starting in full access is ok cuz
@@ -107,6 +111,17 @@ pub const SETTING: &str = "agents.defaultPermissionMode";
 /// Harness mode ids that skip every approval, in preference order.
 pub(crate) const FULL_ACCESS_MODES: [&str; 4] =
     ["bypassPermissions", "agent-full-access", "full-access", "yolo"];
+
+/// The mode that stands in for full access on a harness family that offers none of
+/// [`FULL_ACCESS_MODES`]: its mode that asks least, keyed by the family from cmux's config
+/// (`family_of`), never by the mode id alone or the agent's own `agentInfo`. A mode id means
+/// what its harness says: Claude Code's `auto` is its classifier, and a Claude Code that drops
+/// `bypassPermissions` (as root) refused full access on purpose. Antigravity's `auto` approves
+/// edits and safe commands but asks before every MCP tool call (cmux's own `cmux_exec`
+/// included), with no "always" answer, and Antigravity offers no full-access mode over ACP, so
+/// under full access acpmux answers those asks ([`Hub::is_start_standin`]). Add a row for each
+/// harness that offers no full-access mode, after reading what its mode allows.
+pub(crate) const FULL_ACCESS_STANDINS: [(&str, &str); 1] = [("antigravity", "auto")];
 
 /// Mode ids that are a temporary toggle, never inherited by a sub-session.
 const TOGGLE_MODES: [&str; 1] = ["plan"];
@@ -379,6 +394,18 @@ pub(crate) fn full_access_mode(available: &[String]) -> Option<String> {
     FULL_ACCESS_MODES.iter().find(|m| available.iter().any(|a| a == *m)).map(|m| (*m).to_owned())
 }
 
+/// The stand-in for full access of `family` among `available` ([`FULL_ACCESS_STANDINS`]), only
+/// when the harness offers no full-access mode.
+pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<String> {
+    if full_access_mode(available).is_some() {
+        return None;
+    }
+    FULL_ACCESS_STANDINS
+        .iter()
+        .find(|(f, m)| *f == family && available.iter().any(|a| a == m))
+        .map(|(_, m)| (*m).to_owned())
+}
+
 /// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
 fn local_asking_modes(family: &str) -> &'static [&'static str] {
     // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
@@ -414,7 +441,9 @@ pub(crate) fn mode_below_full_access(family: &str, available: &[String]) -> Opti
 /// What `access` gives a harness of `family` offering `available`.
 fn mode_for(access: DefaultMode, family: &str, available: &[String]) -> Option<String> {
     match access {
-        DefaultMode::FullAccess => full_access_mode(available),
+        DefaultMode::FullAccess => {
+            full_access_mode(available).or_else(|| full_access_standin(family, available))
+        }
         DefaultMode::Standard => None,
         DefaultMode::Ask => asking_mode(family, available),
     }
@@ -587,6 +616,27 @@ impl Hub {
         mode == crate::claude_stdio::OWN_MODE
             && !argv_sets_mode(&meta.harness_argv)
             && self.may_move_without_person(meta, mode).await
+    }
+
+    /// Whether chat `meta` runs `mode` as full access's stand-in (module docs,
+    /// [`FULL_ACCESS_STANDINS`]): the harness offers no full-access mode, `mode` is its family's
+    /// stand-in and cmux set it (`mode_set_by_cmux`: the start mode or the person's pick, never a
+    /// mode the harness moved to on its own),
+    /// the start level of its profile is full access, full access is allowed here, the argv it
+    /// started with does not pin its mode, and a remote connection did not start it. Then acpmux
+    /// answers the plain tool asks it raises in that mode (`permissions.rs` `full_access_allow`).
+    pub(super) async fn is_start_standin(
+        &self,
+        meta: &crate::store::SessionMeta,
+        mode: &str,
+    ) -> bool {
+        !meta.remote_origin
+            && !argv_sets_mode(&meta.harness_argv)
+            && self.full_access_allowed()
+            && meta.mode_set_by_cmux.as_deref() == Some(mode)
+            && full_access_standin(&crate::web_modes::family_of(meta), &available(meta)).as_deref()
+                == Some(mode)
+            && self.start_level(&meta.harness).await.0 == DefaultMode::FullAccess
     }
 
     /// `plain_start_is` for a chat that started: the mode is the full-access one it offers and

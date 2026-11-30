@@ -20,6 +20,14 @@
 # A value with a space is in double quotes. (hw_buy.py parses exactly these fields.)
 # Dependencies are fetched first (`cargo fetch`, untimed); each timed pass starts from an empty
 # target directory, which the script removes when it ends.
+#
+# warm=1 times an incremental rebuild instead (Leo, 2026-11-29: "if the efficiency cores in tandem don't hurt it,
+# i think this could be fine"): one untimed seeding build per mode, then each timed pass appends a comment to
+# acpmux-core's lib.rs (a mid-graph crate: it and every crate above it rebuild) and rebuilds with
+# CARGO_INCREMENTAL=1, release profile. While each pass runs, memory pressure is sampled every second
+# (kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical) with swap in use. One more line per pass:
+#   COMPILE-RATE-MEM mode=pcores|all jobs=N run=I pressure_max=N pressure_warn_s=N swap_used_mib_max=N
+# The touched file is restored when the script ends.
 set -euo pipefail
 export LC_ALL=C
 
@@ -27,15 +35,17 @@ main() {
   # shellcheck source-path=SCRIPTDIR source=../cmux-next/lib/fleet-only.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../cmux-next/lib/fleet-only.sh"
 
-  local runs=2 crate=acpmux arg
+  local runs=2 crate=acpmux warm=0 arg
   for arg in "$@"; do
     case "$arg" in
       runs=*) runs="${arg#runs=}" ;;
       crate=*) crate="${arg#crate=}" ;;
-      *) echo "compile-rate-bench.sh: unknown argument '$arg' (runs=N, crate=NAME)" >&2; exit 2 ;;
+      warm=*) warm="${arg#warm=}" ;;
+      *) echo "compile-rate-bench.sh: unknown argument '$arg' (runs=N, crate=NAME, warm=0|1)" >&2; exit 2 ;;
     esac
   done
   [[ "$runs" =~ ^[1-9]$ ]] || { echo "compile-rate-bench.sh: runs must be 1-9 (got '$runs')" >&2; exit 2; }
+  [[ "$warm" =~ ^[01]$ ]] || { echo "compile-rate-bench.sh: warm must be 0 or 1 (got '$warm')" >&2; exit 2; }
   [[ "$crate" =~ ^[a-z0-9][a-z0-9_-]*$ ]] ||
     { echo "compile-rate-bench.sh: crate must be a cmux-tui package name (got '$crate')" >&2; exit 2; }
 
@@ -62,6 +72,12 @@ main() {
   export PATH
   unset RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER SCCACHE_DIR
   export CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$target"
+  if [[ "$warm" == 1 ]]; then
+    export CARGO_INCREMENTAL=1
+    touched="$root/cmux-tui/crates/acpmux-core/src/lib.rs"
+    [[ -f "$touched" ]] || { echo "compile-rate-bench.sh: no $touched to touch" >&2; exit 2; }
+    cp "$touched" "$touched.compile-rate-bench"
+  fi
 
   local os host model chip ncpu pcores ecores mem_gib
   os="$(uname -s)"
@@ -85,12 +101,21 @@ main() {
     os="$(uname -r)"
   fi
   note "COMPILE-RATE-MACHINE host=$(field "$host") model=$(field "$model") chip=\"$chip\" ncpu=$ncpu pcores=$pcores ecores=$ecores mem_gib=$mem_gib os=$(field "$os")"
-  note "COMPILE-RATE-SOURCE sha=$(git rev-parse --short=11 HEAD) crate=$crate"
+  note "COMPILE-RATE-SOURCE sha=$(git rev-parse --short=11 HEAD) crate=$crate warm=$warm"
 
   cargo fetch --locked >/dev/null
 
   note "COMPILE-RATE-LOAD before $(uptime | sed 's/.*load averages*: //')"
   local run mode jobs
+  if [[ "$warm" == 1 ]]; then
+    for mode in pcores all; do  # one target dir per mode, seeded untimed
+      jobs=$ncpu
+      [[ "$mode" == pcores ]] && jobs=$pcores
+      cargo build --locked --release --offline -p "$crate" -j "$jobs" >/dev/null 2>"$target.log" ||
+        { tail -n 40 "$target.log" >&2; echo "compile-rate-bench.sh: seeding build failed" >&2; exit 1; }
+      mv "$target" "$target-$mode"
+    done
+  fi
   for run in $(seq 1 "$runs"); do
     for mode in pcores all; do
       jobs=$ncpu
@@ -101,14 +126,25 @@ main() {
   note "COMPILE-RATE-LOAD after $(uptime | sed 's/.*load averages*: //')"
 
   local want=$((runs * 2))
+  [[ "$warm" == 0 ]] || [[ "$(grep -c '^COMPILE-RATE-MEM ' "$report")" -eq "$want" ]] ||
+    { echo "compile-rate-bench.sh: expected $want COMPILE-RATE-MEM lines" >&2; exit 1; }
   [[ "$(grep -c '^COMPILE-RATE-BENCH ' "$report")" -eq "$want" ]] ||
     { echo "compile-rate-bench.sh: expected $want COMPILE-RATE-BENCH lines" >&2; exit 1; }
 }
 
-# One clean release build at JOBS, timed by the shell's `time` (real, user, sys in seconds).
+# One clean release build at JOBS (warm=1: an incremental rebuild after one source edit), timed by the
+# shell's `time` (real, user, sys in seconds).
 timed_build() {
-  local jobs=$1 mode=$2 run=$3 times
-  rm -rf "$target"
+  local jobs=$1 mode=$2 run=$3 times sampler=""
+  if [[ "$warm" == 1 ]]; then
+    rm -rf "$target"
+    mv "$target-$mode" "$target"
+    printf '\n// compile-rate-bench warm pass %s %s\n' "$mode" "$run" >>"$touched"
+    mem_sample "$target.mem" &
+    sampler=$!
+  else
+    rm -rf "$target"
+  fi
   local TIMEFORMAT='%R %U %S'
   times="$( { time cargo build --locked --release --offline -p "$crate" -j "$jobs" >/dev/null 2>"$target.log"; } 2>&1 )" || {
     tail -n 40 "$target.log" >&2
@@ -118,6 +154,27 @@ timed_build() {
   local wall user sys
   read -r wall user sys <<<"$times"
   note "COMPILE-RATE-BENCH crate=$crate mode=$mode jobs=$jobs run=$run wall_s=$wall user_s=$user sys_s=$sys"
+  if [[ -n "$sampler" ]]; then
+    kill "$sampler" 2>/dev/null || true
+    wait "$sampler" 2>/dev/null || true
+    note "COMPILE-RATE-MEM mode=$mode jobs=$jobs run=$run $(awk '
+      { if ($1 > p) p = $1; if ($1 >= 2) w++; if ($2 > s) s = $2 }
+      END { printf "pressure_max=%d pressure_warn_s=%d swap_used_mib_max=%d", p, w, s }' "$target.mem")"
+    rm -f "$target.mem"
+    mv "$target" "$target-$mode"
+  fi
+}
+
+# Once a second until killed: the memory pressure level and swap in use (MiB), one "LEVEL SWAP" line each.
+mem_sample() {
+  local out=$1 level swap
+  : >"$out"
+  while :; do
+    level="$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo 0)"
+    swap="$(sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9.]*\)M.*/\1/p')"
+    printf '%s %s\n' "$level" "${swap:-0}" >>"$out"
+    sleep 1
+  done
 }
 
 # A value as KEY=VALUE writes it: bare, or in double quotes when it holds a space.
@@ -132,11 +189,15 @@ note() { printf '%s\n' "$*" | tee -a "$report"; }
 
 # shellcheck disable=SC2317 # run by the EXIT trap
 cleanup() {
+  if [[ -n "${touched:-}" && -f "$touched.compile-rate-bench" ]]; then
+    mv "$touched.compile-rate-bench" "$touched"
+  fi
   [[ -n "${target:-}" ]] || return 0
-  rm -rf "$target" "$target.log"
+  rm -rf "$target" "$target.log" "$target.mem" "$target-pcores" "$target-all"
 }
 
 report=/dev/null
 target=""
+touched=""
 crate=""
 main "$@"; exit $?

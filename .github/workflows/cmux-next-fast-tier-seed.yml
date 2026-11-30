@@ -88,8 +88,10 @@ jobs:
       # drops it, as it drops the root on the minis.
       SEED_POOLS: >-
         [{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
-        {"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]
+        {"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},
+        {"pool": "blacksmith-root3", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
+      THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
     outputs:
       pools: ${{ steps.tried.outputs.cache-hit != 'true' && steps.due.outputs.pools || '[]' }}
@@ -119,7 +121,11 @@ jobs:
           inputs="$(CMUX_FAST_CACHE_XCODE_VERSION=none scripts/cmux-next/fast-tier-cache-key.sh 2>/dev/null | sed -n 's/^inputs=\([0-9a-f]\{16\}\)$/\1/p')" || inputs=""
           pools="$SEED_POOLS"
           if [[ "$SECOND_SEED_ROOT" == 0 ]]; then
-            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root2"]))' "$SEED_POOLS")"
+            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root2"]))' "$pools")"
+          fi
+          # blacksmith-root3 seeds the third seed root (owned_spm_scratch.THIRD_SEED_WORKSPACE); "0" drops it.
+          if [[ "$THIRD_SEED_ROOT" == 0 ]]; then
+            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root3"]))' "$pools")"
           fi
           python3 -I scripts/cmux-next/fast-tier-seed-due.py --minutes "$SEED_INTERVAL_MINUTES" \
             --endpoint-url "$CI_CACHE_R2_ENDPOINT" --bucket "$CI_CACHE_R2_BUCKET" \

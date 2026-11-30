@@ -1191,6 +1191,7 @@ async fn run_control(
             "protocolVersion": 1,
             "clientCapabilities": {},
             "clientInfo": {"name": "acpmux-mesh-control", "version": crate::hub::VERSION},
+            "_meta": crate::abi_hello::meta(),
         }),
     )
     .await;

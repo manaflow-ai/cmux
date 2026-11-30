@@ -24,7 +24,7 @@ post() {  # state, description, target url[, seconds it may wait; POST_BUDGET (6
   while :; do
     tries=$((tries + 1))
     : > "$out"; : > "$hdr"
-    code="$(timeout 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
+    code="$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
       -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
       "$API/statuses/$SHA" -d "$body")" || true
     [[ "${code:=000}" =~ ^2[0-9][0-9]$ ]] && return 0
