@@ -127,6 +127,9 @@ pub(crate) async fn host_health_with(
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
     }
+    // How this daemon's recent first turns ended (`first_turns.rs`): placement sends no starts here
+    // while its new sessions die before they do any work.
+    v.set("firstTurns", crate::first_turns::reading());
     if !origin.web_class() {
         v.set("host", json!(crate::hub::host_label()));
     }

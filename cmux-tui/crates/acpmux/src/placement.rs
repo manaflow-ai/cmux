@@ -900,6 +900,13 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         w.why = unknown(c);
         return w;
     }
+    // Its recent new sessions died at their first turn (`first_turns.rs`): a start sent there now
+    // dies too, as on cherry-chi-1 and -2 on 2026-11-30, while the same brief runs elsewhere.
+    if let Some(why) = crate::first_turns::refusal(h) {
+        w.refused = Some(why);
+        w.load = true;
+        return w;
+    }
     let mut parts = Vec::new();
     let mut rooms = Vec::new();
     if let Some(free) = reading(h, "/ram/freeBytes") {

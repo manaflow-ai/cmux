@@ -1073,3 +1073,30 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     );
     assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }
+
+/// 2026-11-30 09:40Z-10:45Z: every session started on cherry-chi-1 and cherry-chi-2 died at its
+/// first turn (stalledTurnEndMs) while placement kept sending them lanes; the same briefs ran on
+/// ovh-3. A host whose recent first turns died is passed over for one whose did not, even with
+/// more room, and still takes the work when it is the only host (`first_turns.rs`).
+#[test]
+fn a_host_whose_recent_sessions_died_at_their_first_turn_takes_no_new_starts() {
+    let mut dying = health(120.0, 64, 2.0, 900.0, 4);
+    dying["firstTurns"] = json!({"dying": true, "deathsInARow": 6, "lastDeathAgoMs": 120_000});
+    let well = health(16.0, 8, 0.2, 200.0, 0);
+    let v = place(&[c("big", dying.clone()), c("small", well)], Some(&registry()), Work::Agent);
+    assert_eq!(v["pick"], "small", "{v:#}");
+    let why = host(&v, "big")["refused"].as_str().unwrap();
+    assert!(why.starts_with("its last 6 sessions died at their first turn"), "{why}");
+    // Alone, it still takes the work, said as overloaded: placement never refuses a launch.
+    let v = place(&[c("big", dying)], Some(&registry()), Work::Agent);
+    assert_eq!((&v["pick"], &v["overloaded"]), (&json!("big"), &json!(true)), "{v:#}");
+    // A reading that says it recovered, or an older build with no reading, is weighed as before.
+    let mut recovered = health(120.0, 64, 2.0, 900.0, 4);
+    recovered["firstTurns"] = json!({"dying": false, "deathsInARow": 0});
+    let v = place(
+        &[c("big", recovered), c("small", health(16.0, 8, 0.2, 200.0, 0))],
+        Some(&registry()),
+        Work::Agent,
+    );
+    assert_eq!(v["pick"], "big", "{v:#}");
+}
