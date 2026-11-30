@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 883,
+  "count": 889,
   "sections": [
     {
       "id": "general",
@@ -2301,6 +2301,14 @@
           ]
         },
         {
+          "key": "updates.checkExtensions",
+          "title": "Check for Extension Updates",
+          "help": "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Updates"
+        },
+        {
           "key": "updates.daemon",
           "title": "Live Background Updates",
           "help": "Every merge's background services (terminals, agents' daemon) update in place, with no restart. NIGHTLY only.",
@@ -2780,6 +2788,19 @@
           ]
         },
         {
+          "key": "agentPane.display.liveLineTokens",
+          "title": "Tokens on the Working Line",
+          "help": "Show how many tokens a running turn has written so far, after its time.",
+          "kind": "choice",
+          "default": "off",
+          "group": "Agent Chat",
+          "values": [
+            "off",
+            "total",
+            "split"
+          ]
+        },
+        {
           "key": "agentPane.display.minimap",
           "title": "Chat Minimap",
           "help": "What runs down the chat's edge.",
@@ -2799,6 +2820,27 @@
           "kind": "toggle",
           "default": true,
           "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.modelMenu.accountRow",
+          "title": "Account Row in Model Menu",
+          "help": "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.display.modelMenu.searchField",
+          "title": "Model Menu Search Field",
+          "help": "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
+          "kind": "choice",
+          "default": "always",
+          "group": "Agent Chat",
+          "values": [
+            "always",
+            "typed",
+            "long"
+          ]
         },
         {
           "key": "agentPane.display.modelPickerStyle",
@@ -3119,6 +3161,19 @@
             "min": 600,
             "max": 4000,
             "unit": "milliseconds"
+          }
+        },
+        {
+          "key": "agentPane.display.thinking.shimmerSteps",
+          "title": "Shimmer Steps",
+          "help": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
+          "kind": "number",
+          "default": 0,
+          "group": "Agent Chat",
+          "range": {
+            "min": 0,
+            "max": 120,
+            "unit": "count"
           }
         },
         {
@@ -7521,8 +7576,26 @@
           "title": "Site Engines",
           "help": "Sites that always open in chromium or webkit, such as spotify.com.",
           "kind": "string_map",
-          "default": {},
+          "default": {
+            "amazon.com/gp/video": "webkit",
+            "disneyplus.com": "webkit",
+            "hulu.com": "webkit",
+            "max.com": "webkit",
+            "music.apple.com": "webkit",
+            "netflix.com": "webkit",
+            "primevideo.com": "webkit",
+            "spotify.com": "webkit",
+            "tv.apple.com": "webkit"
+          },
           "group": "Engine"
+        },
+        {
+          "key": "browser.siteInfo.agentRows",
+          "title": "Show Agents in Site Info",
+          "help": "Site info lists the agents you lent this site to, with time left and Revoke.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Input"
         },
         {
           "key": "browser.toolbar.back",
@@ -8840,14 +8913,6 @@
           "group": "Developer Tools"
         },
         {
-          "key": "developerTools.overloadNotice",
-          "title": "Overload Warning in Chats",
-          "help": "Shows a banner above the composer when this Mac's load or swap is too high.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Developer Tools"
-        },
-        {
           "key": "experiments.agentBadges",
           "title": "Agent Badges",
           "help": "Agent tabs show a count of unread messages and approvals, and sidebar rows show a status pill: Running, Needs approval or Done.",
@@ -9201,6 +9266,14 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Labs"
+        },
+        {
+          "key": "labs.automations",
+          "title": "Automations",
+          "help": "Show the cloud automations and webhook editor in Settings. Still being shaped.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"
