@@ -44,11 +44,16 @@ import dataclasses
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_deadline  # noqa: E402
 
 
 API = "https://api.github.com"
@@ -257,18 +262,21 @@ class GitHub:
 
     def get(self, path: str) -> Any:
         try:
-            return self._get(path, self.token)
+            return self._get(path, self.token, last=not self.fallback_token)
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
             if error.code not in self.REFUSED or not self.fallback_token:
-                raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
+                # A run with one token names a spent budget too, not only the fallback's read below.
+                marker = quota_marker(path, error.code, error.headers)
+                prefix = f"{marker}\n  " if marker else ""
+                raise DriftCheckError(f"{prefix}GET {path} failed with HTTP {error.code}: {body}") from error
             print(f"GET {path} refused on the read token (HTTP {error.code}); asking again with the workflow token: {body}")
             if error.code == 401:
                 self.token, self.fallback_token = self.fallback_token, None
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
         try:
-            return self._get(path, self.fallback_token or self.token)
+            return self._get(path, self.fallback_token or self.token, last=True)
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
             marker = quota_marker(path, error.code, error.headers)
@@ -278,7 +286,30 @@ class GitHub:
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
 
-    def _get(self, path: str, token: str | None) -> Any:
+    RATE_LIMIT_WAITS = 2  # waits for a named reset per read; the budget refills at the reset, so one usually does
+    RESET_SLACK_S = 5.0  # asked again this long after the named reset, so GitHub's clock has rolled the window
+
+    @classmethod
+    def rate_limit_wait(cls, error: urllib.error.HTTPError, now: float) -> float | None:
+        """Seconds until the rate limit that refused ERROR lifts, or None when ERROR is no rate-limit refusal
+        naming when it lifts (a permission 403 is raised at once, not waited on)."""
+        if error.code not in (403, 429):
+            return None
+        headers = error.headers or {}
+        retry_after = str(headers.get("retry-after") or "").strip()
+        if retry_after.isdigit():
+            return float(retry_after)
+        if str(headers.get("x-ratelimit-remaining") or "").strip() != "0":
+            return None
+        reset = str(headers.get("x-ratelimit-reset") or "").strip()
+        return max(0.0, float(reset) - now) + cls.RESET_SLACK_S if reset.isdigit() else None
+
+    def _get(self, path: str, token: str | None, *, last: bool) -> Any:
+        """One read. On the last token a rate limit that names its end is waited out, inside the job's
+        deadline (JOB_END_EPOCH, scripts/ci/job_deadline.py): run 46302705482 (2026-11-29 19:46Z) went red
+        when both tokens answered "API rate limit exceeded for installation" minutes before their reset.
+        An earlier token raises a limit at once, so the next token reads it. A wait that does not fit
+        before the deadline fails the step at once with a named ::error giving the reset time."""
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -287,8 +318,19 @@ class GitHub:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(API + path, headers=headers, method="GET")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8"))
+        for waits in range(self.RATE_LIMIT_WAITS + 1):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except urllib.error.HTTPError as error:
+                now = time.time()
+                want = self.rate_limit_wait(error, now) if last else None
+                if want is None or waits == self.RATE_LIMIT_WAITS:
+                    raise
+                print(f"GET {path}: rate-limited (HTTP {error.code}); waiting {want:.0f}s for the reset at "
+                      f"{job_deadline.hhmm(now + want)}, not asking again before then.", flush=True)
+                job_deadline.sleep(want, f"GET {path}", reset_at=now + want)
+        raise AssertionError("unreachable")
 
     def branch_rules(self, branch: str) -> Any:
         return self.get(f"/repos/{self.repo}/rules/branches/{urllib.parse.quote(branch)}")
