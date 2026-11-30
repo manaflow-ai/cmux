@@ -256,7 +256,7 @@ export async function roundTrip(
   if (STREAM) {
     const started = (await page.evaluate(
       (seconds) => (window as any).cmuxAcpmuxDebug.loadStreamStart({ seconds }),
-      Math.ceil((HOLD_MS + steps * 2 * 120) / 1000) + 5,
+      Number(process.env.STREAM_SECONDS ?? Math.ceil((HOLD_MS + steps * 2 * 600) / 1000) + 10),
     )) as Record<string, unknown>;
     if (started.error) throw new Error(`loadStreamStart: ${String(started.error)}`);
     await settle(page, 300); // fixed-wait: the turn's first rows land below before the counted window.
