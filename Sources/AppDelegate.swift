@@ -15447,7 +15447,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             requestAgentInbox(preferredWindow: targetWindow, source: "shortcut.agentInbox")
             return true
         }
-        if routeFindTmuxWindowShortcut(event: event, targetWindow: commandPaletteTargetWindow ?? event.window ?? shortcutRoutingActiveWindow) { return true }
 
         // Open Chief: toggles Home, so the same keys return to the workspace.
         // When chief.enabled is off the shortcut is not consumed, so the
@@ -15504,6 +15503,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return false
             }
         }
+        // After the composition check, so a find-window binding without Command (such as
+        // Control-F) leaves the key to an input method that is composing.
+        if routeFindTmuxWindowShortcut(event: event, targetWindow: commandPaletteTargetWindow ?? event.window ?? shortcutRoutingActiveWindow) { return true }
 
         let globalSearchShortcut = globalSearchShortcutForRouting()
         let matchesGlobalSearchShortcut = matchGlobalSearchShortcut(
