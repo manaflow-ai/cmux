@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46330473607",
+  "recorded_at": "2026-11-30T01:01:00Z",
+  "reason": "cmux-tui f02f04ed1d23 changes the image's cmux-tui (pinned 3c18d7a47862)",
+  "dry_run": false,
+  "cmux_tui": "f02f04ed1d23497d7d3cf229d446d465d662beca",
+  "fixes": [
+    {
+      "sha": "8491753c4ac5eaf8b5f15acebb6098b14ec1bd45",
+      "mergedAt": "2026-11-29T23:48:22Z",
+      "subject": "acpmux tests: fix the base-red backlog the time cap hid (4 product regressions + stale tests) (#66980)"
+    },
+    {
+      "sha": "a81c465fcb47f16411ece72a0d1a54c4391d6592",
+      "mergedAt": "2026-11-29T23:46:22Z",
+      "subject": "cmux-tui-core: core's last control_clients() and test server reads go through ClientsPort and ServerHooks; the daemon installs the hooks (RFD 0174 step 5b) (#68642)"
+    },
+    {
+      "sha": "6a7fb3b82ff9b5e1ef8f601e28145dcec4544e58",
+      "mergedAt": "2026-11-29T23:26:52Z",
+      "subject": "cmux-home-rules: Chief card and profile decisions as chief_settings ops (#67682)"
+    },
+    {
+      "sha": "89c515b81ef9c6f0dc35f34925db2a2fd1c6b318",
+      "mergedAt": "2026-11-29T23:25:07Z",
+      "subject": "Hover cards: wrap the model instead of cutting it, no speck bars when idle (#68259)"
+    },
+    {
+      "sha": "399caa75c518bfded618aeba765de4c6e92a865e",
+      "mergedAt": "2026-11-29T23:24:19Z",
+      "subject": "cmux-home-rules: hosted Chief copy and Teleport chip rules as ops (#67705)"
+    },
+    {
+      "sha": "bc14e27368b02a9d6ab9ccd1769c3c50d1e899d7",
+      "mergedAt": "2026-11-29T23:22:34Z",
+      "subject": "swift-out-ffi-mirrors: a one_of target enum; generate the four terminal target requests (#68851)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T01:01:00Z",
+    "snapshot_id": "sh-921d38f7520a480591f82fb7e2be1b5c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46330473607): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2dd382975f3ad5e6fd7ff6973f03d8f9a13e0a58",
+    "image": "cloud-native-auto-f02f04ed-46330473607-1",
+    "revision": "ci-46330473607-1",
+    "at": "2026-11-30T01:01:00Z"
+  },
+  "rolled_back": false
+}
