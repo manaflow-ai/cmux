@@ -1,5 +1,5 @@
 // vdisplay: hold a virtual display at a chosen refresh rate until killed (or HOLD seconds).
-// Usage: VDisplay HZ HOLD_SECONDS [main|-] [WIDTHxHEIGHT] [hidpi|hidpi-points], or VDisplay probe. `hidpi` makes a
+// Usage: VDisplay HZ HOLD_SECONDS [main|mirror|-] [WIDTHxHEIGHT] [hidpi|hidpi-points], or VDisplay probe. `hidpi` makes a
 // backing-scale-2 display of WIDTHxHEIGHT points (twice the pixels): the Liquid Glass Parity matrix's 2x
 // cells on a host whose own screen is 1x (scripts/measure/glass-parity.sh). A copy of cmuxterm-hq's
 // build-fleet/mini-ops/vdisplay.m (`fleet vdisplay`); keep the two in step (this copy adds `main` and
@@ -11,6 +11,10 @@
 // it, keeping its place relative to the others) for this process only (kCGConfigureForAppOnly):
 // the old arrangement comes back when it exits. Without it, a host with any other display keeps
 // that one as main, and apps open there.
+// `mirror` makes every other online display a mirror of the virtual one, also for this process only: windows that
+// are already open (an app this caller did not launch, such as the running NIGHTLY that
+// scripts/measure/chats-felt-nightly.sh reads) move onto the virtual display and tick at its rate, and go back
+// when this process exits. Leo, 2026-11-29, on "fleet has no 120 Hz Mac,": "just give it a virtual screen tho?"
 // Prints "ready DISPLAY_ID p50_ms main=MAIN_ID ... drawn=MS maxfps=N" once CVDisplayLink ticks on it, so callers can
 // check the rate and the main display before measuring anything. Uses the private
 // CGVirtualDisplay API (as BetterDisplay and DeskPad do); the display goes away when this
@@ -66,6 +70,25 @@ static CGError makeMain(CGDirectDisplayID display) {
     if (ids[i] == display) continue;
     CGRect bounds = CGDisplayBounds(ids[i]);
     CGConfigureDisplayOrigin(config, ids[i], (int32_t)(bounds.origin.x - minX + width), (int32_t)bounds.origin.y);
+  }
+  return CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
+}
+
+/// Makes every other online display a mirror of DISPLAY, so open windows sit on DISPLAY (app-only: undone at exit).
+static CGError mirrorOnto(CGDirectDisplayID display) {
+  CGDirectDisplayID ids[32];
+  uint32_t count = 0;
+  CGError error = CGGetOnlineDisplayList(32, ids, &count);
+  if (error != kCGErrorSuccess) return error;
+  CGDisplayConfigRef config;
+  if ((error = CGBeginDisplayConfiguration(&config)) != kCGErrorSuccess) return error;
+  CGConfigureDisplayOrigin(config, display, 0, 0);
+  for (uint32_t i = 0; i < count; i++) {
+    if (ids[i] == display) continue;
+    if ((error = CGConfigureDisplayMirrorOfDisplay(config, ids[i], display)) != kCGErrorSuccess) {
+      CGCancelDisplayConfiguration(config);
+      return error;
+    }
   }
   return CGCompleteDisplayConfiguration(config, kCGConfigureForAppOnly);
 }
@@ -214,7 +237,8 @@ int main(int argc, char **argv) {
     }
     double hz = argc > 1 ? atof(argv[1]) : 120;
     double hold = argc > 2 ? atof(argv[2]) : 1800;
-    BOOL wantMain = argc > 3 && strcmp(argv[3], "main") == 0;
+    BOOL wantMirror = argc > 3 && strcmp(argv[3], "mirror") == 0;
+    BOOL wantMain = argc > 3 && (strcmp(argv[3], "main") == 0 || wantMirror);
     // argv[4] WIDTHxHEIGHT (default 1920x1080). The measure scripts ask for 1920x1200: under the Dock and the
     // menu bar a 1080-pixel display leaves about 965 pt, and AppKit clamps a 1600 x 1000 STRESS window to it.
     unsigned int width = 1920, height = 1080;
@@ -280,6 +304,11 @@ int main(int argc, char **argv) {
       }
       if (picked) CGDisplayModeRelease(picked);
       waitForScreens(display.displayID, NO, 5.0);
+    }
+    if (wantMirror) {
+      CGError error = mirrorOnto(display.displayID);
+      if (error != kCGErrorSuccess) fprintf(stderr, "vdisplay: could not mirror the other displays onto %u (CGError %d)\n", display.displayID, error);
+      else waitForScreens(display.displayID, YES, 5.0);
     }
     if (wantMain && CGMainDisplayID() != display.displayID) {
       CGError error = makeMain(display.displayID);
