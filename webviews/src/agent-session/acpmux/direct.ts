@@ -3271,8 +3271,9 @@ export class AcpmuxDirectClient {
   }
 
   /// Hands the host acpmux's fork of `from` as its tail (forkTail.ts) so its tab opens drawn.
+  /// `forThisPage`: also keep in this page's map, for an in-place fork (`forkTo`) that selects it here.
   /// Only for this page's attached local chat.
-  private handOverForkTail(from: string, reply: Record<string, any>): void {
+  private handOverForkTail(from: string, reply: Record<string, any>, forThisPage = false): void {
     if (from !== this.selectedSessionId || this.replayThrough !== undefined || this.rowsPeer !== undefined) return;
     if (this.attachedGeneration !== this.selectionGeneration) return;
     const tail = forkHistoryTail(
@@ -3284,8 +3285,8 @@ export class AcpmuxDirectClient {
       // `session/fork`: `{sessionId, modes, configOptions}`, summary in `_meta.acpmux`.
       { ...reply?._meta?.acpmux, sessionId: reply.sessionId },
     );
-    // Other page: host copy only.
-    if (tail) rememberTail(String(reply.sessionId), tail, false);
+    // Other page: host copy only. Same page (`forkTo`): page memory too, so `select` draws at once.
+    if (tail) rememberTail(String(reply.sessionId), tail, forThisPage);
   }
 
   /// The kept tail's summary: the listed row, but with only the machine and session the rows
@@ -15833,7 +15834,13 @@ export class AcpmuxDirectClient {
     // l10n-allow: as above.
     if (this.forking) throw new Error("a fork is already running");
     this.forking = true;
+    this.forkCancelled = false;
     const generation = this.selectionGeneration;
+    const cancelToken = crypto.randomUUID();
+    this.forkPendingSince = Date.now();
+    this.forkPendingFrom = sessionId;
+    this.forkCancelToken = cancelToken;
+    this.emit();
     try {
       const result = await this.request(FORK_OP, {
         sessionId,
@@ -15841,7 +15848,13 @@ export class AcpmuxDirectClient {
         harness: target.harness,
         ...(target.model ? { model: target.model } : {}),
         ...this.forkRequestId(),
+        cancelToken,
       });
+      if (this.forkCancelled) {
+        if (result?.sessionId) this.takeBackFork(String(result.sessionId));
+        // l10n-allow: composer's promise only; never shown.
+        throw new Error("fork cancelled");
+      }
       const forked = typeof result?.sessionId === "string" ? result.sessionId : "";
       // l10n-allow: as above.
       if (!forked) throw new Error("the fork made no chat");
@@ -15850,13 +15863,23 @@ export class AcpmuxDirectClient {
         // l10n-allow: as above.
         throw new Error("another chat was opened");
       }
+      this.handOverForkTail(sessionId, result, true);
       this.forking = false;
+      this.forkPendingFrom = undefined;
+      this.forkCancelToken = undefined;
       await this.select(forked);
       // l10n-allow: as above.
       if (this.selectedSessionId !== forked) throw new Error("the fork did not open");
       return forked;
     } finally {
       this.forking = false;
+      this.forkCancelled = false;
+      this.forkPendingFrom = undefined;
+      this.forkCancelToken = undefined;
+      if (this.forkPendingSince !== undefined) {
+        this.forkPendingSince = undefined;
+        this.emit();
+      }
     }
   }
   /// Fork with <model>… or <mode>… on a subagent's composer chips (subagents/SubagentForkChips.tsx;
