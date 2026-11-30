@@ -892,15 +892,17 @@ impl Cloud for Api {
     }
 
     fn launch_credential(&self, agent: &str) -> Option<(String, String)> {
-        let name = match agent {
-            "claude" => "CLAUDE_CODE_OAUTH_TOKEN",
+        let names: &[&str] = match agent {
+            "claude" => &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
             _ => return None,
         };
-        std::env::var(name)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .map(|v| (name.to_owned(), v))
+        names.iter().find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .map(|v| ((*name).to_owned(), v))
+        })
     }
 }
 
@@ -952,5 +954,37 @@ pub(super) fn on_route(
             Ok(mut api) => body(&mut DirectRunner { inner: runner, cloud: &mut api }),
             Err(error) => super::Outcome::Failed { error, exit: 2 },
         },
+    }
+}
+
+/// What a no-app Cloud chat's sign-in failure adds to the agent's own words: a `--cloud-token-file`
+/// (`CMUX_CLOUD_ACCESS_TOKEN`) start has no Mac to send the person's model connection, so the
+/// chat's Claude runs on the Cloud model route alone, which an account with no Claude gateway
+/// does not have. `None` when the failure is not a sign-in one or a login was passed.
+pub(super) fn no_login_hint(message: &str) -> Option<String> {
+    let m = message.to_lowercase();
+    if !(m.contains("not logged in") || m.contains("/login") || m.contains("signed_out")) {
+        return None;
+    }
+    let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
+    if !set("CMUX_CLOUD_ACCESS_TOKEN") || set("CLAUDE_CODE_OAUTH_TOKEN") || set("ANTHROPIC_API_KEY")
+    {
+        return None;
+    }
+    Some(
+        "This chat started with a Cloud token and no cmux app, so no Claude login went with it: \
+         the machine's Claude uses the Cloud model route, and this account has none. Export \
+         CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY in this command's \
+         environment (it goes to the chat's agent only, never to disk), or set up the team's model \
+         gateway with `cmux inference setup`."
+            .to_owned(),
+    )
+}
+
+/// `message` with [`no_login_hint`] after it when it applies.
+pub(super) fn with_login_hint(message: String) -> String {
+    match no_login_hint(&message) {
+        Some(hint) => format!("{message} {hint}"),
+        None => message,
     }
 }
