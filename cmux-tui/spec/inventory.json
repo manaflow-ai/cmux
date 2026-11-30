@@ -2319,8 +2319,8 @@
         "invoke_action",
         "close_machine",
         "lane_vm_create",
-        "lane_vm_resume",
         "lane_vm_suspend",
+        "lane_vm_resume",
         "lane_vm_move",
         "lane_vm_delete"
       ],
