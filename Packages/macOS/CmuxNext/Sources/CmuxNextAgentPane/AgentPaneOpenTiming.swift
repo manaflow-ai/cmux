@@ -13,7 +13,11 @@ import OSLog
 ///
 /// `painted ms=N` is one open's time to content; `not loaded in 10s` is an open still covered at
 /// 10 s, with the last step it reached (none: the page never answered its handshake; handshake: its
-/// acpmux client never connected; connected: acpmux never answered the chat's read).
+/// acpmux client never connected; connected: acpmux never answered the chat's read). `seen` says
+/// whether the pane was on screen when the line was written, and `session=none` marks a page with
+/// no chat yet (a New Tab page or a parked spare): Leo's opens are `seen=true` with a session. The
+/// first NIGHTLY read (air-blue, 2026-11-29) had 10 of its 11 lines from such pages, its one
+/// `not loaded` among them, so a count over every line said nothing about the chats he opened.
 public struct AgentPaneOpenTiming: Sendable {
     public static let notLoadedAfter: Duration = .seconds(10)
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "chat-open")
@@ -45,15 +49,17 @@ public struct AgentPaneOpenTiming: Sendable {
     }
 
     /// The painted line's text (tested).
-    public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?) -> String {
+    public func paintedLine(ms: Int, waits: AgentPaneOpenWaits, keptTail: Bool, engine: String, session: String?,
+                           seen: Bool) -> String {
         "chat-open painted ms=\(ms) kind=\(kind.rawValue) steps=\(waits.steps.map(\.rawValue).joined(separator: ",")) "
-            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none")"
+            + "kept_tail=\(keptTail) late=\(reportedNotLoaded) engine=\(engine) session=\(session ?? "none") seen=\(seen)"
     }
 
     /// The 10 s line's text (tested).
-    public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?) -> String {
+    public func notLoadedLine(waits: AgentPaneOpenWaits, handshake: Bool, documentDrew: Bool?, engine: String, session: String?,
+                              seen: Bool) -> String {
         "chat-open not loaded in 10s kind=\(kind.rawValue) last_step=\(Self.lastStep(waits)) handshake=\(handshake) "
-            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none")"
+            + "document_drew=\(documentDrew.map(String.init) ?? "unknown") engine=\(engine) session=\(session ?? "none") seen=\(seen)"
     }
 
     mutating func markReportedNotLoaded() { reportedNotLoaded = true }
@@ -72,7 +78,8 @@ extension AgentPaneView {
     private func reportOpenNotLoaded() {
         guard var timing = loadingView.openTiming, !model.hasPainted else { return }
         let line = timing.notLoadedLine(waits: model.openWaits, handshake: model.hasHandshake,
-                                        documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId)
+                                        documentDrew: page.map(\.hasPainted), engine: engineName, session: model.sessionId,
+                                        seen: loadingView.paneIsSeen)
         AgentPaneOpenTiming.logger.error("\(line, privacy: .public)")
         timing.markReportedNotLoaded()
         loadingView.openTiming = timing
@@ -84,7 +91,7 @@ extension AgentPaneView {
         guard let timing = loadingView.openTiming else { return }
         loadingView.openTiming = nil
         let line = timing.paintedLine(ms: timing.elapsedMs(), waits: model.openWaits, keptTail: model.paintedFromKeptTail,
-                                      engine: engineName, session: model.sessionId)
+                                      engine: engineName, session: model.sessionId, seen: loadingView.paneIsSeen)
         AgentPaneOpenTiming.logger.notice("\(line, privacy: .public)")
     }
 }
