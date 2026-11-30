@@ -167,6 +167,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `omnibar` | omnibar | n/a | no |
 | `pane-compile` | agent pane web | n/a | no |
 | `pane-resize-drag` | agent chat web | 200-2,000 turns | no |
+| `png-off-main` | Mac main thread (PNG encode on main vs detached, idle and under memory pressure) | n/a | no |
 | `phone-speed` | iOS terminal | echo, stream and rotate at 100 and 10,000 rows of scrollback (Callgrind Ir, #63285) | yes (`phone-speed-icount`, when its inputs change) |
 | `overload-duress` | acpmux daemon (pool outage, daemon kill, VM hibernate; RFD 0205) | throwaway acpmux home per case | no |
 | `persona-walk` | first run | fresh install | no |
@@ -237,6 +238,7 @@ whether it fails on a number.
 | `LargeSessionChiefFacesPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LargeSessionChiefFacesPerfTests.swift` | none | yes: a large-session sidebar flush under `flushBound` |
 | `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
+| `MacScreenHomeManyHostsPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeManyHostsPerfTests.swift` | none | no: prints `MACSCREEN_PERF` lines for 150 hosts |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
 | `MainTaskRecordBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/MainTaskRecordBench.swift` | `CMUX_MAIN_TASK_RECORD_BENCH` | no |
 | `MobileBenchFlowsUITests` | `cmux-next-ios/UITests/MobileBenchFlowsUITests.swift` | `mobile-flows` harness | no |
@@ -375,6 +377,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/people-picker-filter.bench.ts` | PeoplePicker row list (`shownPeople`), up to 20,000 people | no |
 | `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table mount and sample, N processes | no |
 | `webviews/bench/web-connection-shift.bench.ts` | web app layout shift when its link changes state | no |
+| `webviews/bench/reference-scopes.bench.ts` | chat `referenceScopes` per streamed chunk under a running command | no |
 
 ## Scheduled probes used as benches
 
