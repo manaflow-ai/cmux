@@ -271,7 +271,7 @@ jobs:
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
           LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
-          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
+          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
@@ -2465,6 +2465,19 @@ jobs:
         with:
           name: pypi-wheels
           path: dist/pypi-wheels
+
+      # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
+      # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".
+      - name: Register arm64 emulation on an x64 runner
+        if: matrix.architecture == 'arm64' && runner.arch != 'ARM64'
+        run: |
+          set -euo pipefail
+          if ! [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            timeout 300 sudo -n apt-get -o DPkg::Lock::Timeout=120 update -qq
+            timeout 300 sudo -n apt-get -o DPkg::Lock::Timeout=120 install -y -qq qemu-user-static binfmt-support
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          docker run --rm --platform linux/arm64 alpine:3.22 uname -m
 
       - name: Test Linux distributions
         env:
