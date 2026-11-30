@@ -159,14 +159,17 @@ pub struct HopLeg {
 /// sender's next sequence number, so the peer's receiver sees the stream
 /// continue rather than jump to a fresh random base (which it would read as
 /// up to 1024 lost DATA, or drop as old), the receiver's highest sequence
-/// seen, and the smoothed RTT. Unacked DATA kept for NACK repair and queued
-/// records do not travel: the old process flushes its queues before handing
-/// off, and a NACK for a DATA it sent is answered by the app's own repair.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// seen, the smoothed RTT, and the leg's PING clock, so a PONG for a PING the
+/// predecessor sent still measures a true RTT. Unacked DATA kept for NACK
+/// repair, the receiver's missing set and queued records do not travel: the
+/// old process flushes what its rate allows before handing off, and the app's
+/// own repair covers the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LegResume {
     pub next_seq: u32,
     pub highest: Option<u32>,
     pub srtt: Option<f64>,
+    pub clock_ms: u32,
 }
 
 impl HopLeg {
@@ -203,12 +206,20 @@ impl HopLeg {
         leg.next_seq = resume.next_seq;
         leg.highest = resume.highest;
         leg.srtt = resume.srtt;
+        if let Some(epoch) = now.checked_sub(Duration::from_millis(u64::from(resume.clock_ms))) {
+            leg.epoch = epoch;
+        }
         leg
     }
 
     /// This leg's [`LegResume`], for a handoff.
-    pub fn resume_point(&self) -> LegResume {
-        LegResume { next_seq: self.next_seq, highest: self.highest, srtt: self.srtt }
+    pub fn resume_point(&self, now: Instant) -> LegResume {
+        LegResume {
+            next_seq: self.next_seq,
+            highest: self.highest,
+            srtt: self.srtt,
+            clock_ms: self.ms(now),
+        }
     }
 
     fn rtt(&self) -> Duration {

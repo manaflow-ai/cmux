@@ -20,6 +20,8 @@
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
 //! GET    /v1/placement                counted capacity for cross-host placement (place.rs, vmd-capacity/v1)
+//! GET    /v1/leases                   every machine's lease, for the hub's diff (host/lease.rs)
+//! POST   /v1/leases/renew             {ids?: [id], all?: bool}: the hub's heartbeat renews what it knows
 //! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk, draining
 //! POST   /v1/host/drain               {deadline_ms?}: refuse new work, write every machine to disk (reboot prep)
 //! POST   /v1/host/undrain             take work again (the drain outlives a reboot)
@@ -76,6 +78,8 @@ pub fn router_with_forward_bind(
         .route("/v1/host", get(host_capacity))
         .route("/v1/host/drain", post(drain))
         .route("/v1/host/undrain", post(undrain))
+        .route("/v1/leases", get(leases))
+        .route("/v1/leases/renew", post(renew_leases))
         .route("/v1/machines/{id}/pause", post(pause))
         .route("/v1/machines/{id}/resume", post(resume))
         .route("/v1/machines/{id}/snapshot", post(snapshot))
@@ -192,6 +196,31 @@ async fn drain(State(st): State<AppState>, body: Bytes) -> ApiResult {
 
 async fn undrain(State(st): State<AppState>) -> ApiResult {
     Ok(Json(json!({"host": st.host.undrain().await?})).into_response())
+}
+
+async fn leases(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.leases()).into_response())
+}
+
+#[derive(Deserialize)]
+struct RenewBody {
+    #[serde(default)]
+    ids: Option<Vec<String>>,
+    #[serde(default)]
+    all: bool,
+}
+
+async fn renew_leases(State(st): State<AppState>, Json(b): Json<RenewBody>) -> ApiResult {
+    let renewed = match (b.all, b.ids) {
+        (true, None) => st.host.renew_leases(None),
+        (false, Some(ids)) => st.host.renew_leases(Some(&ids)),
+        _ => {
+            return Err(
+                VmdError::InvalidInput("give exactly one of ids or all: true".into()).into()
+            );
+        }
+    };
+    Ok(Json(json!({"renewed": renewed})).into_response())
 }
 
 #[derive(Deserialize)]
