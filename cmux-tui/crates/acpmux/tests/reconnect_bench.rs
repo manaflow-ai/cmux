@@ -11,6 +11,9 @@
 //!   pages restored at launch do before acpmux is up;
 //! - `restart`: the daemon keeps running and every page dials at once, as after an app restart (the
 //!   daemon outlives the app);
+//! - `takeover`: as `update`, by the make-before-break swap the app asks of a daemon whose bundle an
+//!   update replaced (`swapReplaced`, acpmux `daemon/exe_swap.rs`): the new build starts
+//!   `daemon run --take-over` and the old one hands the home over;
 //! - `update`: every page is connected and attached; the app asks the daemon to stop
 //!   (`_acpmux/shutdown`, AcpmuxVersionHandoff.swift `handOffShutdown`) and starts the new build's
 //!   daemon once the old one exited, as after "restart to update"; the pages see their socket close
@@ -31,14 +34,22 @@
 //! `cargo test -p acpmux --release --test reconnect_bench -- --ignored --nocapture`
 //!
 //! Knobs: `PAGES` (default 60), `CHATS` (default 60), `TURNS` (default 1000), `ROUNDS` (default 3),
-//! `CASES` (default `cold,restart,update`), `DEADLINE_S` (default 60).
+//! `CASES` (default `cold,restart,update`), `DEADLINE_S` (default 60), `DAEMON_LOG` (a file for the
+//! daemons' debug logs).
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // Sizes and counts only; no credential.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::deny().keep(&["PAGES", "CHATS", "TURNS", "ROUNDS", "CASES", "DEADLINE_S"]);
+const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
+    "PAGES",
+    "CHATS",
+    "TURNS",
+    "ROUNDS",
+    "CASES",
+    "DEADLINE_S",
+    "DAEMON_LOG",
+]);
 
 use acpmux::god_fixture;
 use serde_json::{Value, json};
@@ -246,13 +257,36 @@ fn spawn_daemon(
     home: &Path,
     socket: &Path,
 ) -> (Child, std::sync::mpsc::Receiver<Instant>) {
+    spawn_daemon_with(scratch, home, socket, &[])
+}
+
+fn spawn_daemon_with(
+    scratch: &Path,
+    home: &Path,
+    socket: &Path,
+    extra: &[&str],
+) -> (Child, std::sync::mpsc::Receiver<Instant>) {
+    // `DAEMON_LOG=path`: every daemon's debug log appended there, to see where a case's time goes.
+    let log = std::env::var_os("DAEMON_LOG")
+        .map(|path| std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap());
     let mut child = daemon_env::acpmux(scratch)
-        .args(["daemon", "run", "--ready-fd", "1", "--log", "warn"])
+        .args([
+            "daemon",
+            "run",
+            "--ready-fd",
+            "1",
+            "--log",
+            if log.is_some() { "debug" } else { "warn" },
+        ])
+        .args(extra)
         .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", socket)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(match &log {
+            Some(file) => Stdio::from(file.try_clone().unwrap()),
+            None => Stdio::null(),
+        })
         .spawn()
         .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -384,7 +418,7 @@ fn chat_pages_reconnect_to_the_agent_service() {
                     stop(&mut child);
                     summarize(case, round, &seen, None)
                 }
-                "update" => {
+                "update" | "takeover" => {
                     let (mut old, ready) = spawn_daemon(&scratch, &home, &socket);
                     ready.recv_timeout(Duration::from_secs(120)).expect("daemon ready");
                     let live = pages_from(&socket, &chats, pages, Instant::now(), deadline, round);
@@ -426,13 +460,25 @@ fn chat_pages_reconnect_to_the_agent_service() {
                             })
                         })
                         .collect();
-                    // The app's handoff: ask the old daemon to stop, wait for it to exit, start the new.
-                    let mut ask = UnixStream::connect(&socket).unwrap();
-                    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "_acpmux/shutdown", "params": {"reason": "reconnect_bench update"}});
-                    ask.write_all(format!("{line}\n").as_bytes()).unwrap();
-                    let _ = old.wait();
-                    let exited_ms = t0.elapsed().as_millis() as u64;
-                    let (mut new, ready) = spawn_daemon(&scratch, &home, &socket);
+                    let (mut new, ready, exited_ms) = if *case == "update" {
+                        // The app's stop-then-start handoff (AcpmuxVersionHandoff `handOffShutdown`):
+                        // ask the old daemon to stop, wait for it to exit, start the new.
+                        let mut ask = UnixStream::connect(&socket).unwrap();
+                        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "_acpmux/shutdown", "params": {"reason": "reconnect_bench update"}});
+                        ask.write_all(format!("{line}\n").as_bytes()).unwrap();
+                        let _ = old.wait();
+                        let exited_ms = t0.elapsed().as_millis() as u64;
+                        let (new, ready) = spawn_daemon(&scratch, &home, &socket);
+                        (new, ready, exited_ms)
+                    } else {
+                        // A replaced bundle's make-before-break swap (`swapReplaced`, acpmux
+                        // `daemon/exe_swap.rs`): the installed build starts `--take-over` and the old
+                        // daemon hands the home over.
+                        let (new, ready) =
+                            spawn_daemon_with(&scratch, &home, &socket, &["--take-over"]);
+                        let _ = old.wait();
+                        (new, ready, t0.elapsed().as_millis() as u64)
+                    };
                     let seen: Vec<Page> = watchers.into_iter().map(|h| h.join().unwrap()).collect();
                     let ready_ms = ready.try_recv().ok().map(|at| (at - t0).as_millis() as u64);
                     stop(&mut new);
