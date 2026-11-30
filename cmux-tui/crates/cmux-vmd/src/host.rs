@@ -123,7 +123,7 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
-    /// Each machine's root drive bandwidth cap in MB/s (Firecracker `rate_limiter`); 0 is off.
+    /// Each machine's root drive bandwidth cap in MB/s (`rate_limiter`, [`jail::io_max`]); 0: off.
     pub disk_mbps: u32,
     /// Each machine's root drive operations-per-second cap; 0 is off.
     pub disk_iops: u32,
@@ -468,27 +468,8 @@ async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 /// A jailed machine's directory Firecracker writes a snapshot into, before it moves out.
 const SNAPSHOT_OUT: &str = "snapshot-out";
 
-async fn copy_out(src: PathBuf, dst: PathBuf) -> Result<()> {
-    Ok(tokio::task::spawn_blocking(move || jail::copy_out(&src, &dst))
-        .await
-        .map_err(anyhow::Error::from)??)
-}
-
-async fn copy_disk(src: &Path, dst: &Path) -> Result<()> {
-    let mut c = cmux_process::Command::new("cp");
-    c.args(["--reflink=auto", "--sparse=always"]).arg(src).arg(dst);
-    let out = cmd::output(c, None).await?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "copy {} -> {}: {}",
-            src.display(),
-            dst.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        )
-        .into());
-    }
-    Ok(())
-}
+mod copy;
+use copy::{copy_disk, copy_out};
 
 impl Host {
     /// Open the root, set up host networking, and reattach to VMs a previous daemon left running.
@@ -919,6 +900,9 @@ impl Host {
                 return Err(anyhow!("firecracker made no API socket in 5 s").into());
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        if let Some(j) = &self.cfg.jail {
+            jail::io_max::apply(j, dir, self.cfg.disk_mbps, self.cfg.disk_iops);
         }
         child.detach(
             "a microVM outlives a daemon restart; its API socket's peer pid finds it again",

@@ -12,7 +12,8 @@
 //!   `/dev/userfaultfd` as devices, and Firecracker's default seccomp filter;
 //! - lives in the cgroup `<cgroup_parent>/<id>` with `memory.max` (guest memory plus
 //!   `mem_overhead_mib`), `cpu.max` (its vcpus plus half a core for the VMM's own threads) and
-//!   `pids.max`, so one machine can't take another's memory or CPU.
+//!   `pids.max`, so one machine can't take another's memory or CPU; with `--disk-mbps` or
+//!   `--disk-iops` set, also `io.max` on the disk that holds it ([`io_max`]).
 //!
 //! Firecracker is given paths relative to the chroot (its working directory is the chroot's
 //! `/`). A file from outside (a kernel, a snapshot's memory and state) is hard-linked in, read
@@ -22,6 +23,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+
+pub mod io_max;
 
 /// Where Firecracker's cgroups live; `--parent-cgroup` is relative to it.
 pub const CGROUP_ROOT: &str = "/sys/fs/cgroup";
