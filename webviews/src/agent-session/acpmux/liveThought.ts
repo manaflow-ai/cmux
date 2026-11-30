@@ -170,6 +170,11 @@ export function thoughtOnly(
     if (drewEmptyFold() && !isQuietThought(after) && !heldAsRead(now, last)) return undefined;
     return { id: now.id, before, after };
   }
+  // A thought the open read found draws nothing while its turn runs, its fold open or shut: the
+  // running turn leaves it out (turns.ts `withoutReadWork`), however it grows. With the fold open
+  // each of its chunks still drew the whole pane: 581 of 1328 pane renders a replay window under load
+  // (bench replay-under-load RENDERS=1 on a fleet Mac, `thought:notdrawn`; goal renderer-main-busy).
+  if (drawnNow === undefined && heldAsRead(now, last)) return { id: now.id, before, after };
   if (pending) {
     if (drawnNow === undefined) return undefined;
     const kept = entries.get(now.id);
