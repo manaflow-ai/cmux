@@ -515,8 +515,9 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
 
     No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
-    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
-    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    to follow it until the worker takes its session (cmux-ci --sign-in) and waits to signed_queue_bound, not this
+    bound (dispatch_step), so its run keeps the others waiting longer than the short flag, but still to
+    IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
     (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
     shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
     next run reuses each step that ran by its key.
@@ -525,6 +526,66 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     if any(sign_in(s) for s in steps if s["name"] not in reused):
         return fallback
     return fallback if flag is None else max(flag, 0)
+
+
+# A signed-in pair-e2e step waited in the fleet queue with no bound: cmux-ci --sign-in needs this client attached
+# until the worker takes its session, so dispatch_step sent it no --queue-timeout, and the job held its gateway Mac
+# runner to its 150 min timeout-minutes. 11-29 20Z to 11-30 01Z every 150 min cancel of this workflow was one: jobs
+# 141488172290 and 141493600213 queued 140+ min and never ran; 141518316374 was taken after 102 min and cut 36 min
+# into its test, so nothing was posted and the step ran on, orphaned, without the session it lost at the cancel.
+# Now a signed step may wait until SIGNED_RUN_S before the job's deadline (JOB_END_EPOCH), which leaves its build
+# and test inside the job; at that bound ios_verify cancels it (a queued signed step that a worker takes with no
+# client attached builds and then fails without its session) and parks the head for the requeue.
+SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 3600)
+
+
+def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | None:
+    """Seconds a signed-in step may wait in the fleet queue: JOB_END_EPOCH less now less SIGNED_RUN_S (0 or less:
+    no time to run it in this job), or None with no deadline set (no bound, as before)."""
+    end = (environ.get("JOB_END_EPOCH") or "").strip()
+    if not end.isdigit():
+        return None
+    return int(end) - int(time.time() if now is None else now) - SIGNED_RUN_S
+
+
+def cancel_step(step_id: str, why: str) -> bool:
+    """`cmux-ci cancel STEP_ID`; True when the controller took it."""
+    try:
+        p = subprocess.run(["cmux-ci", "cancel", step_id], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    print(f"ios verify: cancelled step {step_id} ({why})" if p.returncode == 0 else
+          f"ios verify: could not cancel step {step_id} ({why}): {(p.stderr or p.stdout).strip()[-200:]}",
+          file=sys.stderr, flush=True)
+    return p.returncode == 0
+
+
+def signed_attempt(step: dict, head: str, pr: int, strict: bool, attempt: str) -> str | None:
+    """The attempt a signed-in STEP is sent under, or None when every key is spent.
+
+    The controller answers a key with the step it already has, cancelled or done (main.go existingStep and
+    archivedStep), so a signed step this verify cancelled at its bound, or one orphaned when a job was cancelled,
+    would come back under its old key as a fail. A key whose step finished after the worker took its session
+    (sign_in_taken) is the verdict and is kept. One still queued or running has no client attached (this run is the
+    only verify of this head: the workflow's concurrency group cancels the older one), so it can only build and fail
+    without its session: it is cancelled, and the next key is used. A head whose jobs are unread keeps ATTEMPT."""
+    jobs = head_jobs(head)
+    if jobs is None:
+        return attempt
+    for n in range(RESUBMITS + 1):
+        tries = attempt if n == 0 else f"{attempt}-signed{n}"
+        job = keyed_job(jobs, step_key(step, head, pr, strict, tries))
+        if not job:
+            return tries
+        state = str(job.get("state") or "")
+        if state in DONE_STATES | DEAD_STATES:
+            if job.get("sign_in_taken") and state not in ("cancelled", "canceled", "superseded", "dropped", "expired"):
+                return tries
+            continue
+        if job.get("sign_in_taken"):
+            return tries  # it holds its session: following it again needs none, and its exit is the verdict
+        cancel_step(str(job.get("id")), f"signed step {state or 'open'} with no client attached")
+    return None
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -604,6 +665,18 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         jobs = head_jobs(head)
         if jobs is not None:
             return detached_step(step, head, pr, strict, attempt, jobs)
+    signed_wait = None
+    if sign_in(step) and not detach:
+        signed_wait = signed_queue_bound()
+        tries = signed_attempt(step, head, pr, strict, attempt) if signed_wait is not None else attempt
+        if tries is None or (signed_wait is not None and signed_wait <= 0):
+            why = (f"its keys are spent ({RESUBMITS + 1} sent)" if tries is None else
+                   f"the job's deadline leaves under the {SIGNED_RUN_S} s it runs")
+            if tries is None:
+                return step_result(step, {}, "error", f"signed step not sent: {why}")
+            print(f"ios verify: {step['name']}: not sent, {why}; parked for the next run", file=sys.stderr, flush=True)
+            return step_result(step, {}, "queued", f"signed step not sent: {why}")
+        attempt = tries
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
            "--sim-features", "none", "--artifact", ARTIFACT, "--priority", "agent",
@@ -626,7 +699,11 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     wait = None if detach else queue_timeout() if queue_s is None else max(queue_s, 0)
     if detach:
         cmd += ["--report-check", report_check_name(step), "--detach"]
-    elif wait and not sign_in(step):
+    elif sign_in(step):
+        wait = signed_wait or 0
+        if wait:
+            cmd += ["--queue-timeout", str(wait)]
+    elif wait:
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
@@ -648,6 +725,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
+    if run["result"] == "queued" and sign_in(step) and sid:
+        # cmux-ci keeps a timed-out foreground step's queue place; a signed one taken with this client gone would
+        # build and then fail without its session, so it gives its place back and the next run sends a new key.
+        cancel_step(sid, f"signed step still queued after {wait} s, {SIGNED_RUN_S} s before the job's deadline")
     return run
 
 
