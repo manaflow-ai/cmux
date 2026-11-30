@@ -1,7 +1,7 @@
 //! Wire tests for the ask at the sign-in wall (RFD 0125 D7.3,
 //! server/browser_wall.rs).
 
-use super::*;
+use super::super::*;
 
 fn run_as(mux: &Arc<Mux>, request: Value, verified_app: bool) -> anyhow::Result<Value> {
     let writer = MessageWriter::new(QueuedSink {
@@ -20,7 +20,30 @@ fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
 }
 
 fn wall_mux() -> Arc<Mux> {
-    Mux::new_for_test("browser-wall", crate::SurfaceOptions::default())
+    let mux = Mux::new_for_test("browser-wall", crate::SurfaceOptions::default());
+    set_chip(&mux, true);
+    mux
+}
+
+fn set_chip(mux: &Arc<Mux>, on: bool) {
+    let meta = cmux_config::WriteMeta { origin: cmux_config::Origin::User, ..Default::default() };
+    mux.settings_apply(cmux_config::Op::Set {
+        target: cmux_config::Target::Key(super::WALL_CHIP_SETTING.to_string()),
+        value: json!(on),
+        meta,
+    })
+    .expect("set browser.agents.wallChip");
+}
+
+#[test]
+fn the_chip_is_off_by_default() {
+    let mux = Mux::new_for_test("browser-wall-off", crate::SurfaceOptions::default());
+    let asked = run(&mux, ask("wall-o1", "https://github.com/login")).unwrap();
+    assert!(asked["chip"].is_null(), "{asked}");
+    assert_eq!(asked["off"], true);
+    // Off asks nothing, so turning it on still asks once.
+    set_chip(&mux, true);
+    assert!(!run(&mux, ask("wall-o1", "https://github.com/login")).unwrap()["chip"].is_null());
 }
 
 fn ask(session: &str, url: &str) -> Value {
@@ -61,6 +84,21 @@ fn a_lease_refusal_is_a_wall_and_no_workspace_offers_no_remember() {
     .unwrap();
     assert_eq!(asked["chip"]["site"], "figma.com");
     assert_eq!(asked["chip"]["offers_remember"], false);
+    // The agent's tool error itself: the host's lease refusal names the page.
+    let refusal = "browser.click: https://github.com/settings is blocked: github.com is not lent \
+                   to this session (no live browser grant on the person's profile)";
+    let asked = run(
+        &mux,
+        json!({"cmd":"ask-browser-wall","session":"wall-r1","agent":"Codex","workspace":"w-1",
+               "refusal":refusal}),
+    )
+    .unwrap();
+    assert_eq!(asked["chip"]["site"], "github.com");
+    assert_eq!(asked["chip"]["remember_label"], "Remember for this workspace");
+    // Another refusal is no wall.
+    let other = json!({"cmd":"ask-browser-wall","session":"wall-r1","agent":"Codex",
+                       "refusal":"browser.goto: https://x.test/a is blocked: not a valid URL"});
+    assert!(run(&mux, other).unwrap()["chip"].is_null());
 }
 
 #[test]
@@ -79,6 +117,11 @@ fn one_click_writes_a_session_lease_from_the_chip() {
     assert_eq!(grant["granted_via"], "chip");
     let lasts = grant["expires_at"].as_u64().unwrap() - grant["created_at"].as_u64().unwrap();
     assert_eq!(lasts, cmux_browser_grants::DEFAULT_LEASE_MS);
+    // The session's live leases, ready for the browser host.
+    assert_eq!(
+        answered["leases"],
+        json!([{"site":"github.com","tier":"act","expiresAt":grant["expires_at"]}])
+    );
 }
 
 #[test]
