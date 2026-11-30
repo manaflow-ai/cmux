@@ -8,7 +8,8 @@
 //! with a bound session, carry no command-bearing or session params, prompts
 //! are one text block, and permission answers name only a request acpmux
 //! announced on the attachment.
-use super::agent_session_attach::AGENT_SESSION_ATTACH_CAPABILITY;
+use super::agent_session_attach::{AGENT_SESSION_ATTACH_CAPABILITY, MuxAgentSessionAttachExt};
+use super::remote_relay::{MuxRemoteRelayExt, MuxRemoteRelayTestExt, revocation::MuxRevocationExt};
 use super::*;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
@@ -2528,9 +2529,8 @@ fn a_side_chat_forks_the_pinned_session_tags_it_and_prompts_it() {
 
 /// A phone on the Cloud carrier never gets a side chat with a looser asking policy than its chat:
 /// its channel reaches only hostd's adapter commands (`phone_carrier.rs`, cmux-next-ios/SECURITY.md),
-/// and `agent-session-side` is not one of them (a side chat is a fork, which that channel is
-/// refused). The side chat is refused `remote_denied` and nothing reaches acpmux. Should a phone's
-/// side chat be allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
+/// not `agent-session-side` (a fork). It is refused `remote_denied`; nothing reaches acpmux. If
+/// allowed later, `submit_prompt` already marks its first prompt `via: cloud-mobile`.
 #[test]
 fn a_phones_side_chat_is_refused_on_its_carrier_channel() {
     let fake = FakeAcpmux::start("side-phone");

@@ -2,7 +2,7 @@
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use cmux_link::token::VmKind;
 use serde::Deserialize;
@@ -164,9 +164,9 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::AGENT_SESSION_LOGIN_SETTINGS_CAPABILITY,
     agent_session_attach::AGENT_SESSION_CONTENT_CAPABILITY,
     AGENT_SESSION_START_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
+    AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::AGENT_SESSION_START_SUBSCRIPTION_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY,
     agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY,

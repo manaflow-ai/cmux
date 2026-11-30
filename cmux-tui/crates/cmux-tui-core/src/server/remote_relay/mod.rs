@@ -24,7 +24,7 @@ pub(super) mod conversations;
 pub(super) mod gate;
 pub(super) mod participants;
 pub(super) mod project;
-mod revocation;
+pub(super) mod revocation;
 
 use std::sync::Arc;
 use std::sync::PoisonError;

@@ -11,6 +11,7 @@
 // `real-acpmux-attach {...}` JSON line. Included by agent_session_attach_tests.rs.
 
 /// One request the attach sent through the relay, and the size of its reply.
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 #[derive(Clone, Debug, Default)]
 struct RelayedCall {
     method: String,

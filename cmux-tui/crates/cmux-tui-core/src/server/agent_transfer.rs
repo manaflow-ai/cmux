@@ -102,7 +102,7 @@ use crate::agent_transfer_state::{
 use crate::mux::Mux;
 use crate::resource::TabPublicId;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::agent_transfer::askable::MuxAskableExt;
 use crate::server::agent_transfer::landed::MuxLandedExt;
 use crate::server::native_owner::MuxNativeOwnerExt;
@@ -119,7 +119,7 @@ mod askable;
 /// `chat-folder-add-v1`: a folder put among a running chat's folders.
 pub mod chat_folders;
 mod history_later;
-mod landed;
+pub(super) mod landed;
 pub(super) mod state_file;
 
 pub const AGENT_TRANSFER_CAPABILITY: &str = "agent-transfer-v1";

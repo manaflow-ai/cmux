@@ -27,7 +27,15 @@ import { STARTED_SESSIONS } from "../started/startedSessions";
 import type { LiveWait } from "./liveWait";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
 import { QUESTION_RECORD } from "../question/record";
-import { answerOf, chosenAnswer, decisionIds, decisionOf, nextStepAsk, pickedAnswer, type NextStepAsk } from "./nextStepAsk";
+import {
+  answerOf,
+  chosenAnswer,
+  decisionIds,
+  decisionOf,
+  nextStepAsk,
+  pickedAnswer,
+  type NextStepAsk,
+} from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
@@ -1135,8 +1143,7 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
-      for (const id of decisionIds(said))
-        if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+      for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
     }
   // Newest first, so a card asked again knows its later asking's answer.
   const answered = new Map<string, string | undefined>();
@@ -1484,11 +1491,14 @@ function shapedTurn(
     // The person's in-flight steer draws in place in the body (`sentHere`); its stretch's footer arrives in the frame it is drawn, as for a recorded one.
     const body = sinceAboveWorked(supersededFooters(runs, turn, endedByPerson, user.at, live, stacked));
     // A running turn's line drawn below stays its last row, under held prompts (a waiting steer, a failed send).
-    const liveLine = held.length && body.at(-1)?.below ? body.splice(-1) : [];
+    // Not a compaction's line over prompts waiting for its end: its note takes its place, so they never
+    // move down under it (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
+    const overWaiting = body.at(-1)?.liveState === "compacting" && held.length > 0 && held.every(waitsForCompaction);
+    const liveLine = held.length && body.at(-1)?.below && !overWaiting ? body.splice(-1) : [];
     // A prompt sent after the latest turn ended, not yet written by acpmux (record and turn arrive over the event stream, seconds later on a busy daemon), draws the Thinking line already, like the chat's first prompt (`waiting`): from the send the chat reads as working (Leo, 2026-11-04: "WHY DOES
     // IT LOOK KLIKE YOU'RE NOT RESPONDING HERE???", "this is bad. it looks like you're not working.").
     // The line is the first prompt's (`waiting`), by id, so the opening turn continues with it.
-    const sent = last && liveLine.length === 0 ? sentAfterTurn(held) : undefined;
+    const sent = last && liveLine.length === 0 && !overWaiting ? sentAfterTurn(held) : undefined;
     const sentRow = sent ? sentLine(sent) : undefined;
     const line = sent && sentRow ? [...sentHeader(sent, sentRow, expanded), sentRow] : liveLine;
     // Its date line arrives in the send's frame too, as the turn it opens draws it (`showsTimestamp` against this turn's answer); drawn only after the turn opened, it came a frame late and moved the prompt down.
@@ -1655,7 +1665,7 @@ const repliesOnly = (rows: readonly AcpmuxRow[]) =>
 /// Subagent" under "Worked for 0s": "honestly in these cases should we just... not do our folding
 /// situation? this edge case? cuz otherwise it's so weird"). A failed or stopped turn keeps its line. An unknown time leaves it to the rows.
 export const FOLD_MIN_ROWS = 3;
-export const FOLD_MIN_MS = 5_000;
+export const FOLD_MIN_MS = 5_000; // motion-allow: the work time that folds a turn, not a motion
 export const FLOOR_MS = 1_000; // motion-allow: the shortest turn that folds, not a motion
 
 /// The rows a fold would hide: each tool call and each row another agent wrote (the turn's prompt among them). Thinking counts by time.
@@ -4054,6 +4064,10 @@ function steeredLiveTurn(
       ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
       durationMs: Math.max(0, steer.at - user.at),
     };
+    // The turn itself has not ended: drop the provisional summary and the ended-turn edited-files
+    // card (`editsCard`, `ended: true`) that `shapeTurn` appends after the stretch, so the card
+    // never lands above a steer (or under an earlier steer) mid-turn and only appears once at the
+    // end of the turn.
     ended = shapeTurn(
       user,
       [...before, provisional],
@@ -4069,7 +4083,7 @@ function steeredLiveTurn(
       endedBackground,
       turnStartedAtMs,
       before.some(isFinalAnswer),
-    ).filter((row) => row.id !== provisional.id);
+    ).filter((row) => row.id !== provisional.id && !row.ended);
     // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
     // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
@@ -5517,3 +5531,13 @@ export function turnFooterFrom(rows: readonly AcpmuxRow[], from: number): string
 
 /// A folded copy of an activity row is drawn as tool rows, never as the edited-files card.
 export const isFoldedCopy = (row: AcpmuxRow) => row.id.endsWith(FOLDED);
+
+/// The pane's own row of a prompt the person sent while a compaction runs that waits for its end:
+/// not a steer into the turn (`sentSteer`), so it starts after the compaction's note.
+const waitsForCompaction = (row: AcpmuxRow | undefined) =>
+  row?.kind === "user" &&
+  row.pending === true &&
+  (row.delivery?.state === "sending" || row.delivery?.state === "delivered") &&
+  row.delivery.queued !== true &&
+  sentByPerson(row) &&
+  !row.failed;

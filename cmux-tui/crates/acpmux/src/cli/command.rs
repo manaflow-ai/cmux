@@ -180,7 +180,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -681,6 +681,9 @@ pub enum Command {
         #[arg(required = true)]
         sessions: Vec<String>,
     },
+    /// Export the audit log (approvals, reviews) as JSON lines on stdout, oldest first, for an
+    /// org's bucket or SIEM (RFD 0211); resume with the `next-cursor` it prints on stderr.
+    AuditExport(crate::cli::audit_export::ExportArgs),
     /// Bring archived chats back to the lists. One that is not archived is left as it is.
     Unarchive {
         /// Session names or ids (`host/name` for a peer's).
@@ -1787,15 +1790,15 @@ pub fn flatten(c: Command) -> Command {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_parse_tests.rs"]
 mod parse_tests;
 

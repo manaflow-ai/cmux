@@ -19,6 +19,9 @@ on:
       - cmux-tui/patches/**
       - scripts/ci/cmux-patch-bundle.py
       - .github/workflows/cmux-patch-bundle.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/upload-r2-object.py
+      - scripts/cmux-next/web-ota-pointer.py
   workflow_dispatch:
 
 permissions:
