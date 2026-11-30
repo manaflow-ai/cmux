@@ -126,12 +126,11 @@ fn trim_output(line: &[u8], offset: u64, ready_offset: u64) -> Option<Vec<u8>> {
     let mut value: Value = serde_json::from_slice(trim_newline(line)).ok()?;
     let engine = &base64::engine::general_purpose::STANDARD;
     let data = engine.decode(value.get("data")?.as_str()?).ok()?;
-    let skip = usize::try_from(ready_offset - offset).ok()?;
-    if skip >= data.len() {
-        return None;
-    }
+    let skip = usize::try_from(ready_offset.checked_sub(offset)?).ok()?;
+    let rest = data.get(skip..).filter(|rest| !rest.is_empty())?;
+    let encoded = engine.encode(rest);
     let object = value.as_object_mut()?;
-    object.insert("data".into(), Value::String(engine.encode(&data[skip..])));
+    object.insert("data".into(), Value::String(encoded));
     object.insert("offset".into(), Value::from(ready_offset));
     let mut out = serde_json::to_vec(&value).ok()?;
     if line.ends_with(b"\n") {
