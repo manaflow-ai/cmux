@@ -296,8 +296,8 @@ async fn recovery_session(
     })?;
     let (profile, route) = hub.login_profile(&session, "claude").await?;
     hub.check_claude_recovery(&session, route.as_deref()).await?;
-    if !cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
-        .is_some_and(|cli| cli.store(Agent::Claude) == store)
+    if cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
+        .is_none_or(|cli| cli.store(Agent::Claude) != store)
     {
         return Err(RpcError::invalid_params("this chat uses a different Claude account store"));
     }
