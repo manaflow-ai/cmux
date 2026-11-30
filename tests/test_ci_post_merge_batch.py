@@ -1818,6 +1818,41 @@ class FirstUnknownProbeTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)
 
 
+class KnownWholeSuiteSkipTest(unittest.TestCase):
+    """A whole-suite probe whose red job its own condition skipped is known: the next batch's bisect does not run it again
+    (`web / webviews-test-history` at 872d9a8096b ran the whole web suite three times, ~850 runner-min, 11-29/30)."""
+    sha = "6" * 40
+
+    def known(self, only: str, title_only: str, steps: list, lost: bool = False):
+        probe = pmb.Probe(suite="web", job="web / webviews-test-history", only=only, sha=self.sha, good="1" * 40, bad="9" * 40, origin="1")
+        runs = [{"id": 7, "status": "completed", "display_title": f"{pmb.PROBE} web {title_only} at {self.sha}"}]
+        verdicts = {"web / react-apps-check (5)": ("web", "failure"), "web / webviews-test-history": ("web", "skipped")}
+        failing = pmb.Steps({} if lost else {"web / react-apps-check (5)": frozenset(steps)})
+        return pmb.known_verdict(runs, probe, lambda rid: (verdicts, True), lambda rid: failing)
+
+    def test_a_whole_suite_skip_with_nothing_lost_is_known(self) -> None:
+        self.assertEqual(self.known("", "all", ["Test webviews"])[0], "skipped")
+
+    def test_a_lone_probe_reads_the_whole_suite_run_at_its_commit(self) -> None:
+        self.assertEqual(self.known("lone-webviews-test-history", "all", ["Test webviews"])[0], "skipped")
+
+    def test_a_skip_behind_a_lost_runner_is_not_known(self) -> None:
+        self.assertIsNone(self.known("", "all", [], lost=True))
+
+    def test_a_whole_suite_probe_does_not_read_a_lone_run(self) -> None:
+        self.assertIsNone(self.known("", "lone-webviews-test-history", ["Test webviews"]))
+
+    def test_a_known_whole_suite_skip_starts_no_bisect(self) -> None:
+        commits = [c * 40 for c in "bcdefghi"]
+        start = pmb.stuck_probe("web / webviews-test-history", "web", "lone-webviews-test-history", "a" * 40, "i" * 40, "1", commits)
+        runs = [{"id": 7, "status": "completed", "display_title": f"{pmb.PROBE} web all at {start.sha}"}]
+        verdicts = {"web / react-apps-check (5)": ("web", "failure"), "web / webviews-test-history": ("web", "skipped")}
+        failing = pmb.Steps({"web / react-apps-check (5)": frozenset(["Test webviews"])})
+        probe, notes = pmb.first_unknown_probe(runs, start, commits, lambda rid: (verdicts, True), lambda rid: failing)
+        self.assertIsNone(probe)
+        self.assertEqual(len(notes), 1)
+
+
 class ListRunsLookbackTest(unittest.TestCase):
     """The judge pages past probes until it holds LOOKBACK_BATCHES batch runs older than its own run."""
 
