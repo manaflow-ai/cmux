@@ -955,6 +955,22 @@ os.replace(path + ".part", path)
   }
 
   const PENDING = ".acpmux-composer .acpmux-attachment-pending";
+  const USER_ROW = ".acpmux-row.acpmux-user";
+  /// Whether a sent-prompt bubble past the first `count` showed within `ms`.
+  const bubbleAfter = (page: Page, count: number, ms: number) =>
+    page
+      .waitForFunction(
+        ({ row, count }) => document.querySelectorAll(row).length > count,
+        { row: USER_ROW, count },
+        {
+          polling: 20,
+          timeout: ms,
+        },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
   /// When `session/prompt` number `count` went (the page's clock), or undefined after `ms`.
   const promptAfter = (page: Page, count: number, ms: number) =>
     page
@@ -1110,7 +1126,20 @@ os.replace(path + ".part", path)
       }
       const loading = page.locator(PENDING).first();
       if (!(await loading.count())) {
-        problem("no loading tile left to take away");
+        // The file went with the prompt at Enter (composer/sendBehind.ts): there is no tile left to
+        // take away, and the prompt owns it. It shows as sent, and reaches the agent with the file's
+        // link once the upload ends; the host's stage closes then.
+        row.cancel = "the file went with the prompt at Enter";
+        if (!(await page.locator(USER_ROW).count())) problem("the prompt did not show as sent");
+        await page.evaluate(() => ((window as unknown as BigWindow).__big.chunkMs = 0));
+        const went = await promptAfter(page, before, 240_000);
+        if (went === undefined) problem("the prompt never went once its file was in");
+        else {
+          row.sentBlocks = await promptBlocks(page, before);
+          row.send = `shown at once; went with the file after ${((went - enter) / 1000).toFixed(1)} s`;
+          if (!uploadedLink(row.sentBlocks, name))
+            problem(`the prompt carried no link to its file: ${blocksText(row.sentBlocks)}`);
+        }
         return;
       }
       await step("the tile's ×", loading.locator(".acpmux-attachment-remove").click());
@@ -1443,9 +1472,16 @@ os.replace(path + ".part", path)
       }
       await step("the prompt before Enter", prompt.click());
       const before = await sentPrompts(page);
+      // Read before Enter: a file still loading leaves the strip with the prompt at Enter (it goes
+      // behind the send, composer/sendBehind.ts), so after Enter no loading tile is left to count.
+      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
+      const bubbles = await page.locator(USER_ROW).count();
       const pressed = Date.now();
       await step("pressing Enter", page.keyboard.press("Enter"));
-      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
+      // The prompt shows as sent at once, whether its file is in yet or not (Leo, 2026-11-17: "JUST
+      // MAKE IT LOOK LIKE IT'S SENT OR JUST SEND IT"); it reaches the agent once its file is.
+      if (!(await bubbleAfter(page, bubbles, SEND_MS)))
+        problem(`the prompt did not show as sent within ${SEND_MS / 1000} s of Enter`);
       const early = await promptAfter(page, before, stillLoading ? 1_500 : SEND_MS);
       if (!stillLoading) {
         if (early !== undefined) row.send = `sent in ${Date.now() - pressed} ms`;
@@ -1612,6 +1648,9 @@ os.replace(path + ".part", path)
     chip: number[];
     press: number[];
     sent: number[];
+    /// From Send to its bubble in the transcript, and to the composer empty of it (the sent mark is both).
+    bubble: number[];
+    cleared: number[];
     delivered?: string;
     problems: string[];
   };
@@ -1677,7 +1716,14 @@ os.replace(path + ".part", path)
       const before = await sentPrompts(page);
       const timed = await page.evaluate(
         ({ folder, type, editor, token }) =>
-          new Promise<{ chip?: number; press?: number; sent?: number; failed?: string }>((resolve) => {
+          new Promise<{
+            chip?: number;
+            press?: number;
+            sent?: number;
+            bubble?: number;
+            cleared?: number;
+            failed?: string;
+          }>((resolve) => {
             const data = new DataTransfer();
             if (folder) data.items.add(new File([], folder, { type: "" }));
             else {
@@ -1694,10 +1740,16 @@ os.replace(path + ".part", path)
                   getComputedStyle(chip).visibility !== "hidden" &&
                   chip.getBoundingClientRect().width > 0,
               );
-            const sentRow = () =>
-              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) =>
-                row.textContent?.includes(token),
-              ) && !document.querySelector(editor)?.textContent?.includes(token);
+            const bubbled = () =>
+              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) => row.textContent?.includes(token));
+            const emptied = () => !document.querySelector(editor)?.textContent?.includes(token);
+            let bubble = 0;
+            let cleared = 0;
+            const sentRow = () => {
+              if (!bubble && bubbled()) bubble = performance.now();
+              if (!cleared && emptied()) cleared = performance.now();
+              return Boolean(bubble && cleared);
+            };
             let at = 0;
             let chip = 0;
             let press = 0;
@@ -1707,6 +1759,8 @@ os.replace(path + ".part", path)
               resolve({
                 ...(chip ? { chip: chip - at } : {}),
                 ...(press ? { press: press - at } : {}),
+                ...(press && bubble ? { bubble: bubble - press } : {}),
+                ...(press && cleared ? { cleared: cleared - press } : {}),
                 ...(failed ? { failed } : { sent: performance.now() - at }),
               });
             };
@@ -1746,6 +1800,8 @@ os.replace(path + ".part", path)
       if (timed.chip !== undefined) row.chip.push(timed.chip);
       if (timed.press !== undefined) row.press.push(timed.press);
       if (timed.sent !== undefined) row.sent.push(timed.sent);
+      if (timed.bubble !== undefined) row.bubble.push(timed.bubble);
+      if (timed.cleared !== undefined) row.cleared.push(timed.cleared);
       // A chat on this Mac: the prompt reaches the agent with the file where it is, never without it.
       if (c.mode === "local" && run === 0) {
         const went = await promptAfter(page, before, 30_000);
@@ -1765,7 +1821,15 @@ os.replace(path + ".part", path)
 
   for (const c of DROP_CASES)
     test(`drop-instant: ${c.kind} ${c.mode}`, async () => {
-      const row: DropRow = { id: `${c.kind} ${c.mode}`, chip: [], press: [], sent: [], problems: [] };
+      const row: DropRow = {
+        id: `${c.kind} ${c.mode}`,
+        chip: [],
+        press: [],
+        sent: [],
+        bubble: [],
+        cleared: [],
+        problems: [],
+      };
       dropRows.push(row);
       for (let run = 0; run < DROP_RUNS; run += 1) await dropOnce(c, run, row);
       const chip = median(row.chip);
@@ -1774,7 +1838,8 @@ os.replace(path + ".part", path)
       console.log(
         `DROP-INSTANT ${row.id}: drop→chip ms ${row.chip.map((ms) => ms.toFixed(1)).join("/")} (median ${chip.toFixed(1)}); ` +
           `drop→Send ${row.press.map((ms) => ms.toFixed(1)).join("/")}; drop→sent ${row.sent.map((ms) => ms.toFixed(1)).join("/")} ` +
-          `(median ${sent.toFixed(1)}); delivered ${row.delivered ?? "-"}`,
+          `(median ${sent.toFixed(1)}); Send→bubble ${row.bubble.map((ms) => ms.toFixed(1)).join("/")}; ` +
+          `Send→composer empty ${row.cleared.map((ms) => ms.toFixed(1)).join("/")}; delivered ${row.delivered ?? "-"}`,
       );
       if (!(chip < DROP_FRAME_MS)) row.problems.push(`its chip showed ${chip.toFixed(1)} ms after the drop`);
       if (!(median(row.press) < DROP_FRAME_MS))

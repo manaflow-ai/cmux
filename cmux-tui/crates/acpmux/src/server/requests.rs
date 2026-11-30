@@ -2286,7 +2286,7 @@ async fn dispatch_method(
                 interrupt_turn: None,
                 provenance,
                 // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
-                // machine's client connection is served as Peer too, and its flag proves nothing.
+                // machine's client link is served as Peer too; its flag proves nothing.
                 human_authenticated: person_message
                     && (conn.is_person()
                         || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
@@ -2322,8 +2322,8 @@ async fn dispatch_method(
                 send_now: false,
                 thread,
                 wake_or_fail: flag("wakeOrFail") == Some(true),
-                // Only a caller that waits for the reply and prints it reads it
-                // (`hub/question_replies.rs`); an outbox delivery's open request reads nothing.
+                // Only a caller that waits for and prints the reply reads it
+                // (`hub/question_replies.rs`), not an outbox delivery.
                 reply_reader: reader.as_ref().map(super::prompt_cancel::ReaderGone::subscribe),
                 inbox: inbox_on
                     && crate::hub::inbox::plain_send(
@@ -2331,6 +2331,7 @@ async fn dispatch_method(
                         supersede_set,
                         flag("steerOnly") == Some(true),
                         given_provenance,
+                        notice.is_some(),
                     )
                     && !crate::hub::inbox::watch_wake(&params),
             };
@@ -2352,7 +2353,7 @@ async fn dispatch_method(
                 preserve_owned_uploads_for_retry(&mut owned);
                 return Err(error);
             }
-            // From here the prompt's own uploads go only if the session refuses it.
+            // From here its own uploads go only if the session refuses it.
             let saved = crate::attach::Saved::with_owned(saved, &s.id, owned.take());
             opts.on_accepted = match &saved {
                 Some(saved) => saved.watch(opts.on_accepted.take()),
@@ -2829,8 +2830,9 @@ async fn dispatch_method(
             if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
                 hub.refresh_models().await;
             } else {
-                // An old live list is probed again behind this answer (`hub/live_ages.rs`).
+                // Old or changed-binary/auth lists are probed again behind this answer.
                 hub.revalidate_live_models().await;
+                hub.revalidate_acp_models().await;
             }
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;
