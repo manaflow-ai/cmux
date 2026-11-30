@@ -38,6 +38,8 @@ use crate::proto::{GuestRequest, GuestResponse};
 use crate::{cmd, console, fc, jail, vsock};
 use capacity::contract_capacity;
 
+pub mod lease;
+
 #[derive(Debug)]
 pub enum VmdError {
     MachineNotFound,
@@ -134,6 +136,11 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// MiB the root filesystem keeps free once every sparse disk is full; 0 is off (S6).
+    pub disk_reserve_mib: u64,
+    /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
+    /// is paused to disk and kept. None (the default) is off.
+    pub lease_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -159,6 +166,8 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_reserve_mib: 0,
+            lease_grace: None,
         }
     }
 }
@@ -222,6 +231,7 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 mod paths;
 
+mod disk_reserve;
 mod drain;
 
 /// How long a machine restored from disk has for its guest agent to answer.
@@ -315,6 +325,10 @@ struct State {
     last_active: HashMap<String, Instant>,
     /// Guest calls in flight per machine; idle pause never pauses a machine with one.
     inflight: HashMap<String, u32>,
+    /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
+    lease_renewed: HashMap<String, u64>,
+    /// What the last lease sweep did, for `GET /v1/leases`.
+    lease_last: serde_json::Value,
 }
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
@@ -623,6 +637,16 @@ impl Host {
                 .await;
             }
         });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("leases", async move {
+            loop {
+                tokio::time::sleep(lease::LEASE_SWEEP).await;
+                let Some(host) = weak.upgrade() else { return };
+                if host.leases_wanted() {
+                    host.sweep_leases(now_ms()).await;
+                }
+            }
+        });
         Ok(host)
     }
 
@@ -863,6 +887,7 @@ impl Host {
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "disk_reserve_mib": self.cfg.disk_reserve_mib,
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
             "raw_guest_io": self.cfg.raw_guest_io,
@@ -1052,9 +1077,9 @@ impl Host {
             if shared_base {
                 link_base(&image_dir.join("rootfs.ext4"), &dir.join("base.ext4")).await?;
                 let overlay = overlay_template(&image_dir, self.cfg.overlay_mib).await?;
-                copy_disk(&overlay, &dir.join("rootfs.ext4")).await
+                self.copy_checked(&overlay, &dir).await
             } else {
-                copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await
+                self.copy_checked(&image_dir.join("rootfs.ext4"), &dir).await
             }
         }
         .await;
@@ -1519,7 +1544,7 @@ impl Host {
             if snap.shared_base {
                 link_base(&sdir.join("base.ext4"), &dir.join("base.ext4")).await?;
             }
-            copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await
+            self.copy_checked(&sdir.join("rootfs.ext4"), &dir).await
         }
         .await;
         if let Err(e) = disk {

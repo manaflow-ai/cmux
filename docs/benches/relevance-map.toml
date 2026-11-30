@@ -2795,6 +2795,10 @@ paths = ["Prototypes/UiLayerHost/**"]
 tests = ["swift test --package-path Prototypes/UiLayerHost"]
 
 [[unit]]
+name = "swift:UiActionsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
+
+[[unit]]
 name = "swift:UiAgentPaneHost"
 paths = ["Prototypes/UiLayerHost/Sources/UiAgentPaneHost/**"]
 

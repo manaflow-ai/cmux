@@ -610,6 +610,23 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine working-set",
         &[
+            ("Measure this user's sessions' working set", "acpmux machine working-set"),
+            (
+                "Measure one cgroup in smaller steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            ("Carry ssh to another machine, held across restarts", "acpmux machine pipe my-mac"),
+            ("Another loopback port there", "acpmux machine pipe my-mac --port 2222"),
+        ],
+    ),
+    (
+        "machine working-set",
+        &[
             (
                 "Measure this machine's session working set, on an idle machine",
                 "acpmux machine working-set",
