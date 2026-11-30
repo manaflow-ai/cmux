@@ -866,6 +866,18 @@ export function firstTurnOnward(page: EventRecord[], hasMore: boolean): EventRec
   return sorted.slice(at);
 }
 
+/// Whether an open's first page lies wholly after a turn that ended (cmux#68961): older records remain,
+/// the chat is not running, and the page holds no turn start and no turn end. Records that come after
+/// a turn's end (background tasks, subagent progress, a prompt suggestion) can fill FIRST_PAGE_BYTES
+/// on their own; such a page drew under the turn's opener (`servedTurnOpener`) as a turn still running,
+/// every thought and call in sight, and folded it under "Worked for" a moment later when the backfill
+/// brought its end. The turn's end is read before the first paint instead (`wholeEndedTurn`).
+export function pageAfterEndedTurn(page: readonly EventRecord[], hasMore: boolean, running: boolean): boolean {
+  if (!hasMore || running || page.length === 0) return false;
+  return !page.some((event) => startsTurn(event) || (event.dir === "mux" && TURN_END_KINDS.has(event.kind)));
+}
+const TURN_END_KINDS: ReadonlySet<string> = new Set(["turn_end", "turn_result", "turn_error"]);
+
 /// Reply's opener of the turn the page starts in (`server/requests/turn_opener.rs`): undefined if
 /// unsaid or rows predate the page (`fetchTurnOpener` then); null if none.
 function servedTurnOpener(
@@ -6543,7 +6555,21 @@ export class AcpmuxDirectClient {
       return [];
     }
     // The first page (`FIRST_PAGE_BYTES`) is byte-cut and starts mid-turn; records before its
-    // first whole turn go to the backfill (`firstTurnOnward`).
+    // first whole turn go to the backfill (`firstTurnOnward`). When that page lies wholly after
+    // an ended turn (post-turn background/subagent noise), read the turn's end before first paint
+    // (`wholeEndedTurn`) so it never draws as running and then folds (cmux#68961). Check
+    // synchronously so ordinary attaches add no microtask turn.
+    if (
+      !forward &&
+      pageAfterEndedTurn(
+        records(result?.events),
+        result?.hasMore === true,
+        result?.session?.status === "running" || hostTurnState(result?.session) === "runs",
+      )
+    ) {
+      result = await this.wholeEndedTurn(sessionId, result);
+      if (!current()) return [];
+    }
     const page = forward ? records(result?.events) : firstTurnOnward(records(result?.events), result?.hasMore === true);
     const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
     // A forward page continues held rows only if read as one, same session, log still past them.
@@ -6812,6 +6838,53 @@ export class AcpmuxDirectClient {
     // A reconnect's laid forward page adds to held rows: no first page to backfill.
     if (!forward?.laid && firstPageCut(page)) this.backfillOpen(sessionId, generation);
     return page;
+  }
+
+  /// An open's first page that lies after an ended turn (`pageAfterEndedTurn`) with that turn's end, and
+  /// what came between it and the page, under it, so the first paint draws the turn ended and folded,
+  /// never running and then folded. Two small reads, only for such a page: where the newest turn end
+  /// before the page is (one record), then the records from a little before it (the turn's reply) up to
+  /// the page, within OLDER_PAGE_BYTES. Any miss leaves the page as it came (the backfill brings the end).
+  private async wholeEndedTurn(sessionId: string, result: any): Promise<any> {
+    const page = records(result?.events);
+    if (!pageAfterEndedTurn(page, result?.hasMore === true, result?.session?.status === "running")) return result;
+    const first = Math.min(...page.map((event) => event.seq));
+    try {
+      const ends = await this.typed("_acpmux/events", {
+        sessionId,
+        beforeSeq: first,
+        limit: 1,
+        kinds: [...TURN_END_KINDS],
+      });
+      const end = records(ends?.events).at(-1);
+      const opener = result?.turnOpener as EventRecord | null | undefined;
+      // No end since the page's turn opened: that turn never ended in the log, nothing to read.
+      if (!end || (opener && typeof opener.seq === "number" && end.seq < opener.seq)) return result;
+      const from =
+        opener && typeof opener.seq === "number"
+          ? Math.max(opener.seq - 1, end.seq - FIRST_PAGE_RECORDS)
+          : Math.max(0, end.seq - FIRST_PAGE_RECORDS);
+      const older = await this.typed("_acpmux/events", {
+        sessionId,
+        afterSeq: from,
+        beforeSeq: first,
+        limit: OLDER_PAGE_RECORDS,
+        maxBytes: OLDER_PAGE_BYTES,
+        kinds: ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])],
+      });
+      const read = records(older?.events).filter((event) => event.seq < first && event.seq > from);
+      // Read newest first: a page cut short of the end still meets the first page, and only lacks the end.
+      // A turn start after `end` means `end` closed an earlier turn and the page lies inside a newer, open one.
+      if (
+        read.length === 0 ||
+        !read.some((event) => event.seq === end.seq) ||
+        read.some((event) => event.seq > end.seq && startsTurn(event))
+      )
+        return result;
+      return { ...result, events: mergeEventRecords(read, page), hasMore: from > 0 || older?.hasMore === true };
+    } catch {
+      return result;
+    }
   }
 
   /// Reads the older page under an open's first page (FIRST_PAGE_BYTES) after paint, on an idle main
