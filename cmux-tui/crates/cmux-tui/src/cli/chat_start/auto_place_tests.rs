@@ -31,7 +31,15 @@ fn auto_starts_here_with_room_else_on_a_new_cloud_vm() {
     assert_eq!(pick(Ok(verdict(true)), Account::default, false).0, None);
     let disabled = || Account { cloud_disabled: true, ..signed_in() };
     assert_eq!(pick(Ok(verdict(true)), disabled, false).0, None);
-    assert_eq!(pick(Err("no acpmux".into()), signed_in, false).0, None);
+    // No daemon: Cloud when signed in, else here with both fixes named.
+    let (route, why) = pick(Err("no acpmux daemon".into()), signed_in, false);
+    assert_eq!(route, Some(Route::Cloud(Machine::New)));
+    assert_eq!(why, "no acpmux daemon here, so it starts in Cloud");
+    let (route, why) = pick(Err("no acpmux daemon".into()), Account::default, false);
+    assert_eq!(route, None);
+    assert!(why.contains("acpmux daemon") && why.contains("sign in"), "{why}");
+    let off = || Account { cloud_disabled: true, ..signed_in() };
+    assert_eq!(pick(Err("no acpmux daemon".into()), off, false).0, None);
     let no_hybrid = || Account { flag: Some(false), ..signed_in() };
     let (route, why) = pick(Ok(verdict(true)), no_hybrid, false);
     assert_eq!(route, None);
