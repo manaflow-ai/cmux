@@ -1640,7 +1640,7 @@ jobs:
   post:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
-    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks]
+    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift, compile-swift-tests]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
@@ -1696,6 +1696,12 @@ jobs:
           # The merged tree's Rust compile (compile-rust): skipped when the change touches no cmux-tui input.
           COMPILE: ${{ needs.compile-rust.result }}
           IOS_RUST: ${{ needs.compile-ios-rust.result }}
+          # The build fleet's Swift app and test-target compiles (compile-swift, compile-swift-tests): a `fail` is red;
+          # skipped (no Packages/macOS change, a fork) and no fleet verdict (they end green with a warning) judge nothing.
+          # Before this, a Swift compile red was its own check and the status stayed green (Leo, 2026-11-29: "compile
+          # breaking logic needs to be part of fast-guards absolutely").
+          SWIFT: ${{ needs.compile-swift.result }}
+          SWIFT_TESTS: ${{ needs.compile-swift-tests.result }}
           # The merged tree's lockfile check (cargo-locks): skipped when the change touches no Cargo input.
           LOCKS: ${{ needs.cargo-locks.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
@@ -1725,6 +1731,10 @@ jobs:
           if [[ "$GATES" == success && ( "$RATCHET" == success || "$RATCHET" == skipped ) && ( "${COMPILE:-skipped}" == success || "${COMPILE:-skipped}" == skipped ) && ( "${LOCKS:-skipped}" == success || "${LOCKS:-skipped}" == skipped ) ]]; then state=success; fi
           # The iPhone Rust compile of the merge (compile-ios-rust): red is red; skipped is a change it does not reach.
           if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi
+          if [[ "${SWIFT:-skipped}" == failure || "${SWIFT_TESTS:-skipped}" == failure ]]; then
+            echo "::error title=Swift compile::the pull request does not compile in Swift (compile-swift or compile-swift-tests names the first error)"
+            state=failure
+          fi
           description="base $BASE"
           # Only success and failure are verdicts. A gates job that ended any other way (cancelled or timed
           # out, skipped, abandoned because its placed runner never reported, empty, or a result this step

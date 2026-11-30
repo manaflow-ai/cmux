@@ -776,7 +776,8 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift", "compile-swift-tests"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -2933,6 +2934,20 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "success", "cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "cancelled"), "failure")
 
+    def test_post_folds_the_swift_compiles_into_the_status(self):
+        # Leo, 2026-11-29: "compile breaking logic needs to be part of fast-guards absolutely".
+        post = self.jobs["post"]
+        self.assertIn("compile-swift", post["needs"])
+        self.assertIn("compile-swift-tests", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["SWIFT"], "${{ needs.compile-swift.result }}")
+        self.assertEqual(step["env"]["SWIFT_TESTS"], "${{ needs.compile-swift-tests.result }}")
+        verdict = self._verdict(step["run"])
+        self.assertEqual(verdict("success", "skipped", "skipped", swift="failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "skipped", swift_tests="failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "skipped", swift="success", swift_tests="success"), "success")
+        self.assertEqual(verdict("success", "skipped", "skipped", swift="skipped", swift_tests="skipped"), "success")
+
     @staticmethod
     def _verdict(run: str):
         """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
@@ -2940,10 +2955,12 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped") -> str:
+        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
+                    swift_tests: str = "skipped") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
+                                      "SWIFT": swift, "SWIFT_TESTS": swift_tests,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
