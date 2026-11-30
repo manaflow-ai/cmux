@@ -101,8 +101,21 @@ parser.add_argument("--cache-claude-login", action="store_true",
                     help="store CLAUDE_CODE_OAUTH_TOKEN (environment only) as the signed-in account's cached Claude "
                          "login for this run, the one a start copies to the account's own machine; removed at the end")
 args = parser.parse_args()
-CLAUDE_TOKEN = claude_login_cache.token_from(os.environ) if args.cache_claude_login else ""
-if args.cache_claude_login and not claude_login_cache.valid(CLAUDE_TOKEN):
+
+
+def claude_chat(agent: str) -> bool:
+    """Whether AGENT is a Claude harness by the start's own rule (harness_login.rs `login_provider`): the last `/`
+    segment, up to its first `-`, `_` or space, any case; none named is Claude."""
+    name = (agent or "").rsplit("/", 1)[-1]
+    family = next((part for part in re.split(r"[-_\s]", name) if part), "")
+    return not agent or family.lower() == "claude"
+
+
+# A Claude login serves only a Claude chat: a Codex proof (its login is CODEX_AUTH_JSON) neither checks nor picks one, so
+# a spent Claude pool never fails it (run 46278387862: the codex prod proof stopped at "pick claude login", HTTP 429).
+CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
+CLAUDE_TOKEN = claude_login_cache.token_from(os.environ) if CACHE_CLAUDE_LOGIN else ""
+if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
     parser.error("--empty-folder and --from-folder are two different folders: pick one")
@@ -158,14 +171,6 @@ CACHED_LOGINS: list[str] = []
 ADDED_CONNECTIONS: list[dict] = []
 # The VM token this proof created, removed in finish(). A pre-existing token is never touched.
 VM_TOKEN_CREATED = False
-
-
-def claude_chat(agent: str) -> bool:
-    """Whether AGENT is a Claude harness by the start's own rule (harness_login.rs `login_provider`): the last `/`
-    segment, up to its first `-`, `_` or space, any case; none named is Claude."""
-    name = (agent or "").rsplit("/", 1)[-1]
-    family = next((part for part in re.split(r"[-_\s]", name) if part), "")
-    return not agent or family.lower() == "claude"
 
 
 # A Claude chat's `--login` only: Codex never takes it (`none` would leave it signed out; its login is the Mac's broker).
@@ -297,6 +302,41 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
+def bundle_pids(bundle: str) -> list[int]:
+    """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
+    lines name the bundle's Contents. Never this process."""
+    try:
+        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", str(Path(bundle, "Contents")) + "/"],
+                                 capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return sorted(int(pid) for pid in running.stdout.split() if pid.isdigit() and int(pid) != os.getpid())
+
+
+def stop_bundle(bundle: str, name: str, grace: float = 5.0) -> list[int]:
+    """Stops by exact pid what runs from BUNDLE: SIGTERM, then SIGKILL after GRACE. Recorded as step NAME."""
+    pids = bundle_pids(bundle)
+    if not pids:
+        return []
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + grace
+    left = pids
+    while left and time.monotonic() < deadline:
+        time.sleep(0.2)
+        left = [pid for pid in left if pid in bundle_pids(bundle)]
+    for pid in left:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    record(name, 0, "", "", pids=pids, killed=left)
+    return pids
+
+
 def _remove_cached_logins_on_exit() -> None:
     """The backstop for an exception or a cancelled job: a cached login never outlives the run."""
     while CACHED_LOGINS:
@@ -351,6 +391,11 @@ def finish(result: str) -> None:
             record("app exited", 124, "", "the launched app did not exit within 60s")
             if result == "pass":
                 result = "fail: the launched app did not exit"
+        # An app that never answered (no `app quit` reached it) or did not exit leaves its cmux-tui owner on the
+        # bundle's session socket; the next run's copy of the bundle at the same path is refused by it
+        # (server.different_state, runs 46313183502 and 46320471725 prod). Stop what this run's copy started.
+        if app_launcher.poll() is None or not owned_app:
+            stop_bundle(app_path, "stop the launched app copy")
     if CODEX_IMPORT is not None:
         # After the quit: the imported home (and the route the import wrote) leave the runner.
         left = CODEX_IMPORT.clear()
@@ -863,6 +908,12 @@ if args.cleanup_tag:
     if running.get("pid") and running.get("app_bundle_path") == app_path:
         record("reuse the running app", 0, "", "", pid=running.get("pid"))
         launchable_cleanup = False
+if launchable_cleanup and SHIPPED_APP:
+    # A published app is copied to the same path each run (the NIGHTLY DMG's app under RUNNER_TEMP), and a cut-off
+    # or failed run's copy left its app and cmux-tui owner up: that owner serves the replaced copy's state, refuses
+    # this launch's ensure (server.different_state) and the app never answers (runs 46313183502, 46320471725).
+    # Only an earlier run of this proof started a process from this path; stop those, by exact pid.
+    stop_bundle(app_path, "stop a leftover copy of the app")
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()
@@ -1134,7 +1185,7 @@ for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
 if args.paused_capture:
     paused_capture(args.paused_capture)
 
-if args.cache_claude_login:
+if CACHE_CLAUDE_LOGIN:
     # The first login of the pool whose account still has quota (claude_login_cache.pick), before any machine.
     CLAUDE_TOKEN, rotation = claude_login_cache.pick(os.environ)
     evidence["claude_login"]["rotation"] = rotation

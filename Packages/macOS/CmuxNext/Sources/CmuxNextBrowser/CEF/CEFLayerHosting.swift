@@ -659,7 +659,11 @@ final class CEFLayerHosting {
         }
         guard page != nil, let browser, let call = fork?.setDetachedHosting else { return false }
         forkCalls += 1
-        guard call(browser, on) else { return false }
+        let started = CEFTrackerStats.now()
+        let done = call(browser, on)
+        let seconds = CEFTrackerStats.now() - started
+        if on { CEFHostView.trackerStats.detachSeconds += seconds } else { CEFHostView.trackerStats.attachSeconds += seconds }
+        guard done else { return false }
         isDetached = on
         if on { CEFHostView.trackerStats.detaches += 1 } else { CEFHostView.trackerStats.attaches += 1 }
         return true
