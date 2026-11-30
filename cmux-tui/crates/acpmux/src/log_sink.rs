@@ -111,6 +111,14 @@ impl Sink {
         let _ = INSTALLED.set(self.shared.clone());
     }
 
+    /// Queues one whole line the sink did not format (a summary `log_repeats` says): dropped
+    /// and counted like any line when the queue is full.
+    pub fn write_line(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.queue(bytes);
+        }
+    }
+
     fn queue(&self, bytes: Vec<u8>) {
         let len = bytes.len();
         let before = self.shared.queued_bytes.fetch_add(len, Ordering::AcqRel);
