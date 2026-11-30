@@ -485,6 +485,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fleet_client_fetch.py
 
+      - name: Validate the fast gates static checks route and judge against the base
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_gate_static_checks.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -2159,6 +2163,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_next_closes_issues.py
 
+      - name: Validate feat-cmux-next merges before a green compile are named
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_before_compile.py
+
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_tui_focused_filter_guard.py
@@ -3406,6 +3414,12 @@ jobs:
         run: |
           python3 scripts/lint-hidden-words-keep-retry.py --self-test
           python3 scripts/lint-hidden-words-keep-retry.py
+
+      - name: Validate camera and microphone requests check for a device
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: |
+          python3 scripts/lint-capture-access.py --self-test
+          python3 scripts/lint-capture-access.py
 
       - name: Validate no short fixed gates on Cloud and daemon slow paths
         if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
