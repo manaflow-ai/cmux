@@ -39,18 +39,18 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": MACHINES,
-            "description": "List the machines cmux reaches: this one, the person's paired machines and cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
+            "description": "List the machines cmux reaches (this one, paired ones, Cloud ones), each with its connection state and live sessions. Name one as new's machine.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": MACHINE_START,
-            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers (or says it is still starting); then start chats on it with new. The cmux app may ask the person to confirm.",
+            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers or is still starting; then use new on it. The app may ask the person to confirm.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "machine": {"type": "string", "description": "A Cloud machine to resume, by name or id. Leave out to make a new one."},
                     "name": {"type": "string", "description": "The new machine's name (only without machine)."},
-                    "size": {"type": "string", "pattern": "^(small|medium|large|xlarge|[0-9]{1,2}[xX][0-9]{1,3})$", "description": "The new machine's size (default: the app's): small (2 vCPU, 4 GB), medium (4, 8), large (8, 16), xlarge (12, 24), or any VCPUxGIB such as 6x12 or 32x64 (whole vCPUs and GiB; 1 vCPU is made at the 2 vCPU floor; the plan sets the top, 32x64 on Max)."},
+                    "size": {"type": "string", "pattern": "^(small|medium|large|xlarge|[0-9]{1,2}[xX][0-9]{1,3})$", "description": "Size (default: the app's): small, medium, large, xlarge, or VCPUxGIB like 6x12 (2 vCPU floor; the plan caps it)."},
                     "repo": {"type": "string", "description": "OWNER/NAME[@REF] to clone on the new machine."}
                 }
             }
