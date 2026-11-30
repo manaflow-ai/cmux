@@ -1,6 +1,7 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextMacScreen
+import CmuxNextTabs
 
 extension NewTabPage {
     /// A New Tab page opened from Cloud chat `chat` (``CloudChatFocus/pick(terminal:browser:text:run:keep:picked:)``): true once

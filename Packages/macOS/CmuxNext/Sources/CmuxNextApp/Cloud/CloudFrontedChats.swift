@@ -227,8 +227,7 @@ extension CloudFrontedChats {
         Task { [weak source] in
             guard let page = try? await cache.makeCEFTab(BrowserTabConfiguration(profile: profile.engine, navigationGuard: .noLoopback)) else { return }
             guard let source else { return page.close() }
-            // An open queued behind another beside the chat runs `make` later: only `make` or a refusal now closes the page.
-            var handed = false
+            var handed = false // an open queued behind another beside the chat runs `make` later: only `make` or a refusal closes the page now
             let opened = opener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: .addressBar) { target, placed in
                 handed = true
                 localhost.expectPage(page, machine: id)
