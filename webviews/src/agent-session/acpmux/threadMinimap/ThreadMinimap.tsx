@@ -8,6 +8,7 @@
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { HIDDEN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
+import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { layoutGeometry, type AcpmuxRow, type TranscriptLayout } from "../model";
 import { writeScrollTop } from "../conversation/scrollController";
 import { useCountedRender } from "../perfRender";
@@ -1745,6 +1746,11 @@ function ThreadMinimapView({
             ref={list}
             className="acpmux-minimap__list"
             {...{ [HIDDEN_SCROLLER_ATTRIBUTE]: "" }}
+            // Its offset follows the transcript's band (railScrollTop above), so a reload that keeps the
+            // transcript's place puts it back: a hidden grown chat's rebuild (hiddenRebuild.ts) is not held
+            // by it (pages/shared/webSwap.ts unkeptScrollHold read "scroll" for every rail that overflowed).
+            // Behind `cmux.acpmux.railKeptScroll` = "1" (off by default) until it is tried on a real phone.
+            {...(RAIL_KEPT_SCROLL ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             // Edge fades: 2.5rem, a quarter of a short rail, clear of the band when following the transcript.
             data-fade-top={fades.top || undefined}
             data-fade-bottom={(overflow && fades.bottom) || undefined}
@@ -2047,6 +2053,16 @@ const TickList = memo(function TickList({
 });
 
 /// No rows drawn: a chat's list before first paint (ThreadMinimapView `ticksDrawn`).
+/// The rail's list marked kept for the hidden rebuild (see the list below): off unless `cmux.acpmux.railKeptScroll`
+/// is "1". Read once per document, which is all a rebuild needs (it reloads the page).
+const RAIL_KEPT_SCROLL = (() => {
+  try {
+    return globalThis.localStorage?.getItem("cmux.acpmux.railKeptScroll") === "1";
+  } catch {
+    return false;
+  }
+})();
+
 const NO_RANGES: ReadonlyArray<readonly [number, number]> = [];
 
 /// The rows not drawn, as one block as tall as they are.
