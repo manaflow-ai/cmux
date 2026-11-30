@@ -272,6 +272,60 @@ wire_errors! {
 }
 
 wire_op! {
+    /// Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine).
+    CloudVmMachineKeepWarmOp {
+        name: "cloud.vm.machine.keep_warm",
+        class: Mutation,
+        idempotency: None,
+        owner: "cloud:CloudDO",
+        risk: "execute",
+        principals: [Install],
+        params: CloudVmMachineKeepWarmParams,
+        result: CloudVmMachineKeepWarmResult,
+        error: CloudVmMachineKeepWarmError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudVmMachineKeepWarmParams {
+    pub machine: MachineId,
+    pub hours: WireNumber,
+    pub r#for: String,
+}
+
+wire_enum! {
+    CloudVmMachineKeepWarmResultOutcome {
+        Kept = "kept",
+        Ended = "ended",
+        Refused = "refused",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudVmMachineKeepWarmResult {
+    pub outcome: CloudVmMachineKeepWarmResultOutcome,
+    pub message: String,
+    pub machine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usd_per_hour: Option<WireNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+wire_errors! {
+    /// The error codes cloud.vm.machine.keep_warm declares.
+    CloudVmMachineKeepWarmError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        CloudMachineNotFound = "cloud.machine.not_found",
+        CloudRateLimited = "cloud.rate_limited",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
     /// Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine).
     CloudVmMachineRequestOp {
         name: "cloud.vm.machine.request",
@@ -847,51 +901,4 @@ wire_errors! {
         UnknownConversation = "unknown_conversation",
         ValidationInvalid = "validation.invalid",
     }
-}
-
-wire_op! {
-    /// Change the chief wake policy, agent turn budget or history visibility (conversation owner).
-    ConversationSettingsSetOp {
-        name: "conversation.settings.set",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:ConversationDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: ConversationSettingsSetParams,
-        result: HomeConversationCommit,
-        error: ConversationSettingsSetError,
-    }
-}
-
-wire_enum! {
-    ConversationSettingsSetParamsWakePolicy {
-        Auto = "auto",
-        Mentions = "mentions",
-        All = "all",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ConversationSettingsSetParamsAgentBudget {
-    pub turns: i64,
-    pub gap_ms: i64,
-}
-
-wire_enum! {
-    ConversationSettingsSetParamsHistoryVisible {
-        All = "all",
-        SinceJoin = "since_join",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ConversationSettingsSetParams {
-    pub conversation: ConversationId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wake_policy: Option<ConversationSettingsSetParamsWakePolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_budget: Option<ConversationSettingsSetParamsAgentBudget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_visible: Option<ConversationSettingsSetParamsHistoryVisible>,
 }
