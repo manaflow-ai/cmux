@@ -12,7 +12,8 @@
 //!
 //! Only glibc has arenas: the musl builds and macOS compile this to nothing.
 //! A `MALLOC_ARENA_MAX` or a `glibc.malloc.arena_max` tunable in the
-//! environment wins over the cap, so a measurement can still set its own.
+//! environment wins over the cap, so a measurement can still set its own
+//! (`MALLOC_ARENA_MAX=2` in the chat-size sweep is how the 1 GB peak's arena share is read).
 
 /// Arenas for the cmux-tui daemon and acpmux: many threads, few of them busy at
 /// once (one per client request or agent stream). The slim terminal host
@@ -57,19 +58,5 @@ fn env_leaves_default(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::env_leaves_default;
-    use std::ffi::OsStr;
-
-    #[test]
-    fn an_environment_limit_wins_over_the_cap() {
-        assert!(env_leaves_default(None, None));
-        assert!(env_leaves_default(None, Some(OsStr::new("glibc.malloc.tcache_count=0"))));
-        assert!(!env_leaves_default(Some(OsStr::new("4")), None));
-        assert!(!env_leaves_default(None, Some(OsStr::new("glibc.malloc.arena_max=8"))));
-        assert!(!env_leaves_default(
-            None,
-            Some(OsStr::new("glibc.malloc.tcache_count=0:glibc.malloc.arena_max=1"))
-        ));
-    }
-}
+#[path = "malloc_arenas_tests.rs"]
+mod tests;

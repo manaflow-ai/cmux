@@ -8,11 +8,11 @@ import type {
   CloudEnvironmentsState,
   HarnessesState,
   HostLists,
-  IntegrationRow,
   ProviderAccount,
+  IntegrationRow,
 } from "./ops";
 import { pageDensities, pageDensityPlay } from "../../gallery/pageDensityFixtures";
-import { GALLERY_NOW, minutesAgo } from "../../gallery/clock";
+import { minutesAgo, GALLERY_NOW } from "../../gallery/clock";
 import { categories, categoryOf, defaultCategory, isCategory } from "./categories";
 import { MockTeams } from "./mockTeams";
 import { mockThemeColors } from "./mockThemes";
@@ -45,11 +45,9 @@ const account: AccountsRow = {
   status: "Signed in",
   statusKind: "success",
   busy: false,
-  buttons: [button("reauth", "Re-authenticate"), button("connect", "Connect to CodeRouter")],
-  linked: [{ id: "sample-account", label: "Sample research account", state: "Healthy", healthy: true, busy: false }],
+  buttons: [button("reauth", "Re-authenticate")],
   note: null,
   outcome: null,
-  confirm: null,
   paste: null,
 };
 const cmuxSignedIn: AccountsCmux = {
@@ -71,6 +69,7 @@ const cmuxSignedOut: AccountsCmux = {
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
+  signInBackend: "Signs in to Development backend · dev-abc.cmux.dev",
   error: "Sign-in did not finish: Sign-in timed out. Check your connection and try again. (TIMED_OUT)",
 };
 const cmuxSigningIn: AccountsCmux = {
@@ -87,14 +86,13 @@ const accounts = (patch: Partial<AccountsRow> = {}, state: Partial<AccountsState
   refresh: "Refresh",
   refreshing: false,
   cmux: cmuxSignedIn,
-  removeTitle: "Remove from CodeRouter",
   groups: [{ id: "sample", title: "Sample providers", rows: [{ ...account, ...patch }] }],
   ...state,
 });
 /** The Active Team menu and the Teams group over sample teams, after `edit` (a gesture or a flag). */
 const activeTeamRow = (teams: MockTeams): NonNullable<AccountsState["teams"]> => ({
   title: "Active Team",
-  help: "Cloud machines, CodeRouter and phone access use this team.",
+  help: "Cloud machines and phone access use this team.",
   options: teams.teams.map((team) => ({ id: team.id, name: team.name, active: team.id === teams.active })),
   disabled: false,
   note: null,
@@ -393,12 +391,20 @@ const variants: Record<string, SettingsPageVariant> = {
     note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
   }),
 };
+// A category whose only part is a card behind a Labs setting draws nothing while the lab is off
+// (AutomationsCard returns null without labs.automations, #56635), so its plain state never shows
+// a card and the stage stops on "Gallery control missing: [data-card]". Each such category's plain
+// state turns its lab on; add the next gated category here.
+const categoryLabs: Record<string, Record<string, unknown>> = {
+  automations: { "labs.automations": true },
+};
 for (const category of categories) {
   // The theme studio (every bundled theme) is Appearance's since the Theme page moved there.
   const allThemes = category.id === "appearance";
   // Variant names are lower kebab case: the New Tab category's id is newTab.
   const name = category.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[name] = variant(category.id, { allThemes });
+  const labs = categoryLabs[category.id];
+  variants[name] = variant(category.id, { allThemes, ...(labs && { options: { values: labs } }) });
   variants[`${name}-customized`] = variant(category.id, { allThemes, options: { values: customValues } });
   // Every group gets a scroll/focus target, including controls below the initial viewport.
   for (const [index, group] of category.groups.entries())
@@ -1329,7 +1335,7 @@ Object.assign(variants, {
   "theme-app-separate": variant("theme", {
     allThemes: true,
     options: { values: { "appearance.theme": "Gruvbox Dark", "appearance.appTheme": "Rose Pine" } },
-    note: "An app theme apart from the terminal theme (appearance.appTheme).",
+    note: "An app theme apart from the terminal theme (appearance.appTheme); the one Match System Appearance switch sets both.",
   }),
   "theme-app-light-dark": variant("theme", {
     allThemes: true,
@@ -1340,7 +1346,7 @@ Object.assign(variants, {
         "appearance.accent": "magenta",
       },
     },
-    note: "One Theme card: the terminal and the app theme each with Match System Appearance, then the accent.",
+    note: "One Theme card: one Match System Appearance for the terminal and the app theme together, then the accent.",
   }),
   "theme-long-name": variant("theme", {
     allThemes: true,
@@ -1849,12 +1855,6 @@ Object.assign(variants, {
       statusKind: "attention",
       note: "Reconnect to try again.",
       outcome: { kind: "danger", text: "The account service is unavailable." },
-      linked: [{ id: "sample-account", label: "Sample account", state: "Expired", healthy: false, busy: false }],
-    }),
-  }),
-  "accounts-confirmation": variant("accounts", {
-    accounts: accounts({
-      confirm: { text: "Connect this sample account to CodeRouter?", confirm: "Connect", cancel: "Cancel" },
     }),
   }),
   "accounts-paste": variant("accounts", {
@@ -1955,7 +1955,7 @@ Object.assign(variants, {
       {
         teams: {
           title: "Active Team",
-          help: "Cloud machines, CodeRouter and phone access use this team.",
+          help: "Cloud machines and phone access use this team.",
           options: [
             { id: "sample-team-1", name: "Sample team", active: true },
             { id: "sample-team-2", name: "Another sample team", active: false },

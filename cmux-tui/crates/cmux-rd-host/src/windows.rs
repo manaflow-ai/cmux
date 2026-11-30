@@ -414,6 +414,8 @@ pub fn selftest(opts: &Opts) -> Res<()> {
         preset: "ultrafast",
         profile: "baseline",
         openh264_lib: opts.get("openh264-lib"),
+        // Windows codes OpenH264 in screen usage already.
+        sharp_text: false,
     })?;
     let mut picture = I420::new(width as usize, height as usize);
     let mut access_unit = Vec::new();
@@ -741,6 +743,8 @@ fn serve_connection(mut stream: TcpStream, opts: &Opts) -> Res<HostMetrics> {
         preset: "ultrafast",
         profile: "baseline",
         openh264_lib: opts.get("openh264-lib"),
+        // Windows codes OpenH264 in screen usage already.
+        sharp_text: false,
     })?;
     write_control(
         &mut stream,
@@ -805,11 +809,5 @@ pub fn run(opts: &Opts) -> Res<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scancode_input_is_available_on_windows() {
-        let _ = send_input_scancode as fn(u16, bool) -> Res<()>;
-    }
-}
+#[path = "windows_tests.rs"]
+mod tests;

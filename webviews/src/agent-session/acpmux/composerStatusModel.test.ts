@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test";
 import {
   dedupe,
   hostRecoveryItem,
+  lightsDot,
   nextWake,
   readComposerStatus,
   readStatusItem,
@@ -165,9 +166,9 @@ describe("items", () => {
       "status.agentService.reconnecting",
     ])
       expect(readStatusItem({ kind: "machineLink", level: "info", words, since: 1 })).toBeUndefined();
-    expect(readStatusItem({ kind: "machineLink", level: "attention", words: "status.machineLink.offline" })?.words).toBe(
-      "status.machineLink.offline",
-    );
+    expect(
+      readStatusItem({ kind: "machineLink", level: "attention", words: "status.machineLink.offline" })?.words,
+    ).toBe("status.machineLink.offline");
   });
 
   test("a peer link's status rides along with its link, absent from an older daemon", () => {
@@ -186,4 +187,28 @@ describe("items", () => {
     expect(restoring?.since).toBe(6_000);
     expect(hostRecoveryItem(undefined, 0)).toEqual({});
   });
+});
+
+describe("withPauseReason", () => {
+  test("names the failed turn's error on the paused queue's item only", async () => {
+    const { withPauseReason } = await import("./composerStatusModel");
+    const paused = item({ kind: "queuePaused", level: "attention", words: "status.queuePaused.paused" });
+    const other = item({});
+    expect(withPauseReason([paused, other], "overloaded")).toEqual([
+      { ...paused, words: "status.queuePaused.why", subject: "overloaded" },
+      other,
+    ]);
+    expect(withPauseReason([paused], undefined)).toEqual([paused]);
+    expect(withPauseReason([paused], "")).toEqual([paused]);
+  });
+});
+
+test("a provider's rate limit or capacity does not light the dot; every other item does", () => {
+  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.until" })).toBe(false);
+  expect(lightsDot({ kind: "rateLimited", words: "status.rateLimited.parked" })).toBe(false);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.capacity" })).toBe(false);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.auth" })).toBe(true);
+  expect(lightsDot({ kind: "stuck", words: "status.stuck.spawnFailed" })).toBe(true);
+  expect(lightsDot({ kind: "queuePaused", words: "status.queuePaused.paused" })).toBe(true);
+  expect(lightsDot({ kind: "machineLink", words: "status.machineLink.offline" })).toBe(true);
 });
