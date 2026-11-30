@@ -218,7 +218,7 @@ jobs:
               done
               if (( ${#missing[@]} )); then
                 echo "release $TAG lacks ${#missing[@]} asset(s); uploading them"
-                if ! gh release upload "$TAG" "${missing[@]}"; then
+                if ! gh release upload "$TAG" ${missing[@]+"${missing[@]}"}; then
                   [[ "$create" == 4 ]] && { echo "::error title=Publish by hand::could not upload the missing assets of $TAG. Publish by hand: $HAND_PUBLISH"; exit 1; }
                   wait_s=$(( 30 * create + RANDOM % 30 ))
                   echo "upload $create to release $TAG failed; reading it again in ${wait_s}s"
