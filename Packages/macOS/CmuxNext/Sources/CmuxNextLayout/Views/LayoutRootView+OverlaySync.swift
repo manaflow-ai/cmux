@@ -110,6 +110,7 @@ extension LayoutRootView {
 
     override public func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
+        if fitOwedAfterLiveResize { needsLayout = true }
         for screen in screenViews.values { screen.windowLiveResizeEnded() }
         runStillWork()
     }
