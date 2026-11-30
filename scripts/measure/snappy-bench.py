@@ -216,7 +216,9 @@ class Page:
         self.app, self.browser = app, browser
 
     def devtools(self, method, params, timeout=40):
-        reply = self.app.rpc("debug.cef_page_devtools", {"browser": self.browser, "method": method, "params": params}, timeout)
+        # timeout_ms: the app's own wait (default 5 s) under this call's, so a 90 s seed gets 90 s, not 5.
+        wait_ms = max(1000, int((min(timeout, 120) - 2) * 1000))
+        reply = self.app.rpc("debug.cef_page_devtools", {"browser": self.browser, "method": method, "params": params, "timeout_ms": wait_ms}, timeout)
         if not isinstance(reply, dict) or reply.get("error"):
             raise RuntimeError(f"{method}: {str(reply)[:300]}")
         return json.loads(reply.get("result") or "{}")
