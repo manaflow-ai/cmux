@@ -391,8 +391,19 @@ impl Watch {
         now_ms: u64,
         grace_ms: u64,
     ) -> Option<u64> {
-        let _ = (rows.into_iter().count(), grace_ms);
-        Some(now_ms + 60_000)
+        let due = |since: Option<u64>| {
+            let at = since?.checked_add(grace_ms)?;
+            (at > now_ms).then_some(at)
+        };
+        rows.into_iter()
+            .filter_map(|row| match row["status"].as_str().unwrap_or_default() {
+                // Read dead at once (`dead_why`), or never.
+                "closed" | "disconnected" | "failed" => None,
+                // Down past the grace of this daemon's own life too (`dead_now`).
+                "unreachable" => due(ms(&row["lastSeen"]).map(|since| since.max(self.born_ms))),
+                _ => due(ms(&row["stuckSince"])),
+            })
+            .min()
     }
 
     /// `notice` reached its starter: it is not told again for this death.
