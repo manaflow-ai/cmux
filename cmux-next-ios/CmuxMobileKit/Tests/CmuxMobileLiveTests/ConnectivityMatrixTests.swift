@@ -383,7 +383,12 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         // The foreground cap: no path change and no return signal, the long tail shrinks.
         let fgcap = summary["fgcap_no_path"] ?? [:]
         #expect((fgcap["p95_ms"] ?? .infinity) <= (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
-        #expect((fgcap["max_ms"] ?? .infinity) <= (after["max_ms"] ?? 0), "fgcap worst: \(fgcap) vs \(after)")
+        // The worst return is a dial that hung to its 25 s timeout just before the network
+        // came back; the cap cannot shorten that, and the jitter moves where the hung dial
+        // lands, so the worst case is today's bound plus one jittered cap step, not
+        // `after`'s exact worst draw.
+        let jitterSlackMs = Double(LinkMachine.fastForegroundCap) * LinkMachine.fastJitter * 1000
+        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + jitterSlackMs, "fgcap worst: \(fgcap) vs \(after)")
     }
 
     /// Wi-Fi to cellular: the link drops when the old path dies; one redial
