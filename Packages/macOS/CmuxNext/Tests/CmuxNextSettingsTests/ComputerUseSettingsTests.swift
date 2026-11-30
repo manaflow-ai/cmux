@@ -67,14 +67,16 @@ import Testing
         let engine = try engineList("default_denied_apps")
         #expect(!engine.isEmpty)
         #expect(ComputerUseSettings.defaultDeniedApps == engine)
+        let retired = try engineList("retired_default_denied_apps")
+        #expect(ComputerUseSettings.retiredDefaultDeniedApps == retired)
     }
 
     /// Leo, 2026-11-22, on "Computer Use isn't allowed to act there.": "why not. it should be able
     /// to". Agents act in cmux and in terminals by default; password managers and System Settings
     /// stay denied.
-    @Test func agentsMayActInCmuxAndTerminalsByDefault() throws {
+    @Test func agentsMayActInCmuxAndTerminalsByDefault() {
         let denied = ComputerUseSettings.defaultDeniedApps
-        for id in try engineList("retired_default_denied_apps") { #expect(!denied.contains(id), "\(id) is still denied by default") }
+        for id in ComputerUseSettings.retiredDefaultDeniedApps { #expect(!denied.contains(id), "\(id) is still denied by default") }
         for id in ["com.apple.systempreferences", "com.1password.*", "com.apple.keychainaccess", "com.bitwarden.*"] {
             #expect(denied.contains(id), "\(id) is no longer denied by default")
         }
@@ -88,7 +90,7 @@ import Testing
             let data = try JSONSerialization.data(withJSONObject: ["computerUse": ["deniedApps": list]])
             return String(decoding: data, as: UTF8.self)
         }
-        let earlier = try ComputerUseSettings.defaultDeniedApps + engineList("retired_default_denied_apps")
+        let earlier = ComputerUseSettings.defaultDeniedApps + ComputerUseSettings.retiredDefaultDeniedApps
 
         // A copy of the earlier default, plus one entry the person added.
         let (added, home1) = try controller(json(earlier + ["com.example.mine"]))
