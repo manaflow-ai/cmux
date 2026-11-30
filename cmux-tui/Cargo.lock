@@ -2427,6 +2427,7 @@ dependencies = [
  "base64",
  "cmux-scope",
  "cmux-transport",
+ "cmux-unix-socket",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
@@ -4401,6 +4402,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "uuid",
  "zeroize",
 ]

@@ -1168,12 +1168,10 @@ jobs:
         continue-on-error: true
         run: |
           set -euo pipefail
-          want="$(bash scripts/ci/clippy-base-seed.sh cargo-home)"
           have="${CARGO_HOME:-$HOME/.cargo}"
-          if [[ ! -e "$want" ]]; then
-            mkdir -p "$want" 2>/dev/null || { sudo -n mkdir -p "$want" && sudo -n chown "$(id -u):$(id -g)" "$want"; } || true
-          fi
-          if [[ ! -d "$want" || ! -w "$want" ]]; then echo "$want is not writable here; the seed is skipped"; exit 0; fi
+          # Shared by every runner user on the box (clippy-base-seed.sh prepare_cargo_home): on the Hetzner pool the old
+          # mkdir+chown gave it to the first slot's user and the other 15 slots skipped the seed (job 141573963774).
+          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
           for name in config.toml config credentials.toml; do
             if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
           done
