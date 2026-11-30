@@ -189,6 +189,14 @@ impl FullScreenEcho {
         drawn
     }
 
+    /// The link came back with these keys held: they go out now, so their
+    /// echo is waited for, and measured, from `now`.
+    pub(crate) fn link_resumed(&mut self, now: Duration) {
+        for pending in &mut self.pending {
+            pending.typed_at = pending.typed_at.max(now);
+        }
+    }
+
     /// Withdraws predictions older than `lifetime` (the application never
     /// printed them: it does not echo, or echoes somewhere else), and held
     /// confirmations older than `hold`. Answers whether a drawn glyph went.

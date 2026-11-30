@@ -26,6 +26,10 @@ pub struct PredictionConfiguration {
     /// agent's TUI, an editor), confirming each glyph only when the
     /// application prints it in its cell (`full_screen`). Off by default.
     pub predict_in_full_screen_apps: bool,
+    /// While the link is redialing (`set_link_held`), how long a typed glyph
+    /// keeps drawing: the session's own key hold, after which it drops the
+    /// key and says so. The phone's `DaemonTerminalSession.inputHoldLimit`.
+    pub link_hold: Duration,
 }
 
 impl Default for PredictionConfiguration {
@@ -39,6 +43,7 @@ impl Default for PredictionConfiguration {
             suspension: Duration::from_secs(30),
             maximum_speculative_glyphs: 40,
             predict_in_full_screen_apps: false,
+            link_hold: Duration::from_secs(10),
         }
     }
 }
