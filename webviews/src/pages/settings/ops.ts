@@ -874,6 +874,8 @@ export type ModelsState = {
   deviceTarget?: string | null;
   claudeLogin?: ClaudeLogin;
   cloudClaudeLogin?: ClaudeLogin;
+  cloudAntigravityLogin?: ClaudeLogin;
+  cloudGeminiLogin?: ClaudeLogin;
   /** Connect Claude's one-click run (`connectClaudeToken`): the app runs `claude setup-token`, opens the sign-in page in cmux's browser and saves the printed token, which the page never sees.
    * `attempt`: run in flight; `phase`: where it is; `error`: last failure, host-worded. Older hosts omit it. */
   claudeToken?: ClaudeTokenState;
@@ -935,6 +937,11 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
+  | { action: "checkGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | { action: "connectGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
+  | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
+  | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "cancelChatGPTDevice" }
   | { action: "setCloud"; id: string; instance: string; keyRevision: string; on: boolean }
   | {
