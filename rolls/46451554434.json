@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46451554434",
+  "recorded_at": "2026-11-30T15:56:39Z",
+  "reason": "cmux-tui 1b2c20a93858 changes the image's cmux-tui (pinned 1107b65ab6ec)",
+  "dry_run": false,
+  "cmux_tui": "1b2c20a93858aef60168a1980fe6486ad5fd019d",
+  "fixes": [
+    {
+      "sha": "1b2c20a93858aef60168a1980fe6486ad5fd019d",
+      "mergedAt": "2026-11-30T07:20:34-08:00",
+      "subject": "acpmux: the idle daemon's fleet-thaw task wakes on the hold file's change, with no timer while no hold is on"
+    },
+    {
+      "sha": "5bee8bd6b6df1dfaf6d11380317c1100a8d8df50",
+      "mergedAt": "2026-11-30T07:20:34-08:00",
+      "subject": "acpmux: red tests, the idle daemon's fleet-thaw task reads the hold file again every 60 s"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T15:56:39Z",
+    "snapshot_id": "sh-48d0a93bef894dd890aff85e9b30c648",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46451554434): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0e67bf7ddfac0d9fe1216cc794703221792181ae",
+    "image": "cloud-native-auto-1b2c20a9-46451554434-1",
+    "revision": "ci-46451554434-1",
+    "at": "2026-11-30T15:56:39Z"
+  },
+  "rolled_back": false
+}
