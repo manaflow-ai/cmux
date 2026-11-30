@@ -4,6 +4,7 @@
   "negotiated_in": "initialize: the reply's _meta.acpmux.capabilities (daemon surfaces, by id) and _meta.acpmux.features (feature:<id>, read by peer links and the CLI); the params' _meta.acpmux.<flag>: true (client:<flag>, a client's opt-ins)",
   "legacy": [
     "field:_meta.acpmux#abi",
+    "field:_meta.acpmux#abiMin",
     "field:_meta.acpmux#adopt",
     "field:_meta.acpmux#agentSessionId",
     "field:_meta.acpmux#answeredBy",
@@ -45,6 +46,7 @@
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
     "field:_meta.acpmux#localAppToken",
+    "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
     "field:_meta.acpmux#messageId",
     "field:_meta.acpmux#messageSender",
