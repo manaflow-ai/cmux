@@ -26,6 +26,11 @@ from pathlib import Path
 
 here, out, work, keylat, claude, route, rounds, per_round, gap_ms, turns, duress_list, claude_version, dmg = sys.argv[1:14]
 SAMPLE = len(sys.argv) > 14 and sys.argv[14] == "1"
+# chatperf=1: the chat page's own capture (`agent.chat.perf`, webviews chatPerfCapture.ts) runs while the composer's
+# keys are typed under a streaming duress: each key's Event Timing phases joined to the long animation frames they
+# waited behind and painted in, from inside Chromium, where `sample` sees only stacks (ask-1105ee4cc6 p5).
+CHATPERF = len(sys.argv) > 15 and sys.argv[15] == "1"
+CHATPERF_SECONDS = 60
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
 
@@ -254,6 +259,10 @@ class Cmux:
             say(f"agent.openSessionWorkspace {session}: {json.dumps(opened)[:300]}")
             return None
         shown = action(self.socket, "goToWorkspace", focus=True, workspace=workspace)
+        # The open answers the chat's tab (AgentSessionOpenAnswer `tab`), at the top or in the action's result.
+        answer = opened if isinstance(opened, dict) else {}
+        inner = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        CHAT_TAB["id"] = answer.get("tab") or inner.get("tab") or created(opened, "tab_")
         say(f"cmux chat {session} in {workspace}: {json.dumps(shown)[:200]}")
         return workspace
 
@@ -263,6 +272,8 @@ class Cmux:
 
 
 HISTORY_SESSION: dict = {}
+CHAT_TAB: dict = {}  # the shown chat's tab id (agent.openSessionWorkspace's created tab), for chatperf=1
+SOCKET: dict = {}
 APP_ENV: dict = {}
 
 
@@ -325,14 +336,58 @@ def report_samples(started: list[tuple[str, subprocess.Popen]]):
             print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
 
 
+def start_chatperf(part: str):
+    """`agent.chat.perf` on the shown chat's tab for CHATPERF_SECONDS, in a thread, as the keys start (chatperf=1)."""
+    import threading
+    tab, sock = CHAT_TAB.get("id"), SOCKET.get("path")
+    if not tab or not sock:
+        print(f"KEYLAT-CHATPERF {part}: no chat tab to capture ({tab=})", flush=True)
+        return None
+    got: dict = {}
+
+    def capture():
+        got["report"] = rpc(sock, "agent.chat.perf", {"tab": tab, "seconds": CHATPERF_SECONDS},
+                            timeout=CHATPERF_SECONDS + 30)
+    thread = threading.Thread(target=capture, daemon=True)
+    thread.start()
+    say(f"chat perf {part}: tab {tab} for {CHATPERF_SECONDS} s")
+    return part, thread, got
+
+
+def report_chatperf(started):
+    """Prints the capture's key phases (p50/p95 of each), the stalled-key count each phase explains, and every
+    stalled key with what held it; the whole report goes to chatperf-<part>.json."""
+    if not started:
+        return
+    part, thread, got = started
+    thread.join(timeout=CHATPERF_SECONDS + 40)
+    report = got.get("report") or {"error": "no reply"}
+    (Path(out) / f"chatperf-{part}.json").write_text(json.dumps(report, indent=2, sort_keys=True))
+    if not isinstance(report, dict) or report.get("error"):
+        print(f"KEYLAT-CHATPERF {part}: {json.dumps(report)[:300]}", flush=True)
+        return
+    phases = report.get("key_phases") or {}
+    print(f"KEYLAT-CHATPERF {part} keys {phases.get('count')} stalled(>={phases.get('stalled_ms')}ms) "
+          f"{phases.get('stalled_count')} explains {json.dumps(phases.get('explains'))} "
+          f"keydown {json.dumps(report.get('keydown'))}", flush=True)
+    for phase, got_phase in (phases.get("phases") or {}).items():
+        print(f"KEYLAT-CHATPERF {part} phase {phase} p50 {got_phase.get('p50_ms')} p95 {got_phase.get('p95_ms')}", flush=True)
+    for key in phases.get("stalled") or []:
+        print(f"KEYLAT-CHATPERF {part} stalled {json.dumps(key, sort_keys=True)[:900]}", flush=True)
+    print(f"KEYLAT-CHATPERF {part} long_tasks {json.dumps(report.get('long_tasks'))[:900]}", flush=True)
+
+
 def run_keys(part: str, specs: list[str], duress: str, want_streams: int) -> int:
     before = route_state()
     sampled = []
-    if SAMPLE and duress != "idle" and any(spec.startswith("cmux-composer") for spec in specs):
+    composer_typed = duress != "idle" and any(spec.startswith("cmux-composer") for spec in specs)
+    if SAMPLE and composer_typed:
         sampled = start_samples(part, int(next(s for s in specs if s.startswith("cmux-composer")).split("|")[1]))
+    chatperf = start_chatperf(part) if CHATPERF and composer_typed else None
     done = subprocess.run([keylat, str(Path(out) / f"keylat-{part}.json"), str(Path(out) / "shots"), rounds, per_round,
                            gap_ms, *specs], timeout=1500)
     report_samples(sampled)
+    report_chatperf(chatperf)
     after = route_state()
     live = "n/a" if duress == "idle" else f"{after.get('streams_live')} of {want_streams}"
     print(f"KEYLAT-DURESS {duress} {part} streams {live} chunks {before.get('chunks')} -> {after.get('chunks')}", flush=True)
@@ -346,6 +401,7 @@ def journey(process, socket_path, env, app, run_out, report):
     print(f"KEYLAT version cmux {info.get('CFBundleShortVersionString')} ({info.get('CFBundleVersion')}) "
           f"{info.get('CFBundleIdentifier')}", flush=True)
     cmux = Cmux(process, socket_path, APP_ENV or env, app)
+    SOCKET["path"] = socket_path
     say(f"acpmux {cmux.acpmux}; harnesses {cmux.acp('--json', 'harness', 'ls', timeout=60)[1][:400] if cmux.acpmux else ''}")
     if cmux.acpmux:
         # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
