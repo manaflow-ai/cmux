@@ -33,6 +33,16 @@ no evidence, and the run is retried as before.
 
 usage: cmux_tui_artifacts_retry.py --repo OWNER/NAME --run-id ID [--dry-run]
 Needs GH_TOKEN with actions: write and checks: read.
+
+A refusal for the token's rate limit (403 or 429 with x-ratelimit-remaining 0,
+or a Retry-After) is not sent again at once: every workflow in the repo shares
+the GITHUB_TOKEN budget, and a call made before the reset is refused again
+(11-29: run 46307670379 and the runs around it died on a 403 at the first GET
+with 0 of 5000 left, the reset two minutes off). The call waits until the
+reset the refusal names, when that fits before the job's deadline
+(JOB_END_EPOCH, scripts/ci/job_deadline.py), and is sent once more; when it
+does not fit, the step fails at once with a named "rate-limited until HH:MMZ"
+error.
 """
 from __future__ import annotations
 
@@ -42,7 +52,13 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_deadline  # noqa: E402
 
 MAX_ATTEMPTS = 3
 CONFLICT_TITLE = "immutable-r2-conflict"
@@ -232,6 +248,27 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], newe
     return Decision("rerun-failed-jobs", "failed: " + ", ".join(job["name"] for job in failed))
 
 
+RATE_LIMIT_WAITS = 2  # waits for a named reset per call; the budget refills at the reset, so one usually does
+RESET_SLACK_S = 5.0  # sent this long after the named reset, so GitHub's clock has rolled the window
+
+
+def rate_limit_wait(error: urllib.error.HTTPError, now: float) -> float | None:
+    """Seconds until the rate limit that refused ERROR lifts, or None when ERROR is not a rate-limit refusal
+    naming when it lifts (a permission 403 is raised, not waited on)."""
+    if error.code not in (403, 429):
+        return None
+    headers = error.headers or {}
+    retry_after = str(headers.get("retry-after") or "").strip()
+    if retry_after.isdigit():
+        return float(retry_after)
+    if str(headers.get("x-ratelimit-remaining") or "").strip() != "0":
+        return None
+    reset = str(headers.get("x-ratelimit-reset") or "").strip()
+    if not reset.isdigit():
+        return None
+    return max(0.0, float(reset) - now) + RESET_SLACK_S
+
+
 def _api(method: str, url: str, token: str) -> object:
     request = urllib.request.Request(
         url,
@@ -243,9 +280,26 @@ def _api(method: str, url: str, token: str) -> object:
             "X-GitHub-Api-Version": "2022-11-28",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        body = response.read()
-    return json.loads(body) if body else None
+    for waits in range(RATE_LIMIT_WAITS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                body = response.read()
+            return json.loads(body) if body else None
+        except urllib.error.HTTPError as error:
+            now = time.time()
+            want = rate_limit_wait(error, now)
+            if want is None:
+                raise
+            what = f"{method} {url.removeprefix('https://api.github.com')}"
+            if waits == RATE_LIMIT_WAITS:
+                print(f"::error title=GitHub rate limit::{what}: still rate-limited after {waits} waits for the "
+                      f"reset; rerun after {job_deadline.hhmm(now + want)}.", file=sys.stderr, flush=True)
+                raise SystemExit(1)
+            print(f"{what}: rate-limited (HTTP {error.code}); waiting {want:.0f}s for the reset at "
+                  f"{job_deadline.hhmm(now + want)}, not sending it again before then.", flush=True)
+            # Exits the step with a named ::error when the wait does not fit before JOB_END_EPOCH.
+            job_deadline.sleep(want, what, reset_at=now + want)
+    raise AssertionError("unreachable")
 
 
 def _log_text(url: str, token: str) -> str | None:
