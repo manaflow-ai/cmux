@@ -513,15 +513,24 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // The walk reads each ancestor's size and overflow. Read inside the frame, after that frame's commits had written,
+  // it forced a style and layout pass per pointer move: 82 ms a 4 s rail sweep under 120 streamed events a second
+  // (bench/thread-rail-hover.bench.ts PROFILE=1; Leo 2026-11-30: "me scrolling through teh scroll rail and hovering
+  // shouldnt be lagging so hard"). Read once the frame has drawn, layout is clean and the reads are free.
+  // A window with no MessageChannel (jsdom) reads in the frame.
+  const judge = () => {
+    frame = 0;
+    if (held || !pointer) return;
+    const near = nearScroller(pointer.path, pointer.x, pointer.y);
+    // Hover alone never shows a hidden thumb; a marked one holds.
+    mark(near && (near === marked || thumbShown(near)) ? near : null);
+  };
+  const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+  const channel = Channel ? new Channel() : undefined;
+  if (channel) channel.port1.onmessage = judge;
   const read = () => {
     if (frame || held || !pointer) return;
-    frame = view.requestAnimationFrame(() => {
-      frame = 0;
-      if (held || !pointer) return;
-      const near = nearScroller(pointer.path, pointer.x, pointer.y);
-      // Hover alone never shows a hidden thumb; a marked one holds.
-      mark(near && (near === marked || thumbShown(near)) ? near : null);
-    });
+    frame = view.requestAnimationFrame(() => (channel ? channel.port2.postMessage(null) : judge())) || -1;
   };
   document.addEventListener(
     "pointermove",
