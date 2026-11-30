@@ -113,7 +113,7 @@ pub enum Inbound {
     LinkBroken { agent: u64, lost_lines: bool },
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "agent_idle_tests.rs"]
 mod idle_tests;
 
@@ -2173,12 +2173,12 @@ impl ChildAgent {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod spawn_error_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod fence_tests;
 
 /// Review findings F1 and F4 of #41285 on a cancelled agent request (`request_cancel.rs`).
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod cancel_tests;

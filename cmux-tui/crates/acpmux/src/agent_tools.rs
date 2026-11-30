@@ -2027,6 +2027,6 @@ fn app_daemon_socket_for(
     Some(cmux::raw::default_socket_path(&session))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "agent_tools_app_daemon_socket_tests.rs"]
 mod app_daemon_socket_tests;

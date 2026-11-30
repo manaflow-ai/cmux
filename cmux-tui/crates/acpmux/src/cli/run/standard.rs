@@ -2111,6 +2111,6 @@ pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
     Some(line)
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "standard_tests.rs"]
 mod tests;

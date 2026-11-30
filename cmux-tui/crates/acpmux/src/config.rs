@@ -2187,9 +2187,9 @@ pub fn expand_env_value(
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod save_merge_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
@@ -2218,6 +2218,6 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "config_web_url_tests.rs"]
 mod web_url_tests;
