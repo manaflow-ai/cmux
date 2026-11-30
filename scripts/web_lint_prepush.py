@@ -1294,29 +1294,36 @@ def available_gib(meminfo: str = "/proc/meminfo", cgroup: bool = True) -> float 
     return room if free is None else min(free, room)
 
 
-def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> tuple[str, int] | None:
-    """The cgroup v2 level, over this process's cgroup and its parents, whose memory.max is least, and that limit in
-    bytes: the one kill domain every process under it shares. None when no level sets a limit."""
+def memory_caps(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> list[tuple[str, int]]:
+    """Every cgroup v2 level over this process's cgroup and its parents that sets memory.max, outermost first, with
+    that limit in bytes: each is a kill domain every process under it shares. An acpmux background task has two, its
+    own scope (2.7 GiB) inside the session's tasks slice (7.3 GiB, 2026-11-30), so two tasks share the outer one."""
     try:
         line = next((ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::")), None)
     except OSError:
-        return None
+        return []
     if line is None:
-        return None
-    best = None
+        return []
+    caps = []
     top = Path(root)
     level = top / line[3:].strip().lstrip("/")
     while True:
         try:
             limit = (level / "memory.max").read_text().strip()
-            if limit != "max" and (best is None or int(limit) < best[1]):
-                best = (str(level.relative_to(top)), int(limit))
+            if limit != "max":
+                caps.append((str(level.relative_to(top)), int(limit)))
         except (OSError, ValueError):
             pass
         if level == top or top not in level.parents:
             break
         level = level.parent
-    return best
+    return caps[::-1]
+
+
+def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> tuple[str, int] | None:
+    """The memory_caps() level with the least limit, or None when no level sets one."""
+    caps = memory_caps(proc_cgroup, root)
+    return min(caps, key=lambda cap: cap[1]) if caps else None
 
 
 # The fast gates run their lanes side by side (cmux_next_fast_gates.py's run_gate_batch): web lint and the webviews
@@ -1325,7 +1332,7 @@ def memory_cap(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgro
 # esbuild, and the slice's OOM killer stopped them, on the merge and again on the base (2026-11-30, #68407's push:
 # 7 tsgolint, 2 esbuild kills in 20 min). Two caps that each fit sum past the one they share (hq handbook
 # an-agent-shares-its-memory-cap-with-what-it-starts). Every weighty check under one cgroup limit, from any gate
-# process, now takes one of that limit's pool_slots() first: flock'd files keyed by the limiting cgroup, released by
+# process, now takes one of each limit's pool_slots() first: flock'd files keyed by the limiting cgroup, released by
 # the kernel when the holder exits however it exits.
 HEAVY_POOL_DIR_ENV = "CMUX_HEAVY_POOL_DIR"
 
@@ -1338,12 +1345,20 @@ def pool_slots(limit_bytes: int) -> int:
 
 @contextlib.contextmanager
 def heavy_pool_slot(what: str = "", cap: tuple[str, int] | None | bool = True, poll: float = 0.5):
-    """Hold one of the shared pool's slots (pool_slots()) of the cgroup limit CAP (default: memory_cap()) for the
-    with-block; with no limit there is no pool and it holds nothing. Says once when it waits."""
-    cap = memory_cap() if cap is True else cap
-    if not cap:
+    """Hold one slot (pool_slots()) of every cgroup limit over this process (memory_caps(), outermost first, so two
+    holders never wait on each other in opposite orders) for the with-block; CAP names one limit instead, None none.
+    With no limit there is no pool and it holds nothing."""
+    caps = memory_caps() if cap is True else [cap] if cap else []
+    with contextlib.ExitStack() as stack:
+        for one in caps:
+            stack.enter_context(one_pool_slot(what, one, poll))
         yield
-        return
+
+
+@contextlib.contextmanager
+def one_pool_slot(what: str, cap: tuple[str, int], poll: float):
+    """One of CAP's pool_slots(): flock'd files keyed by the cgroup, released by the kernel when the holder exits
+    however it exits. Says once when it waits."""
     where, limit = cap
     slots = pool_slots(limit)
     directory = (Path(os.environ.get(HEAVY_POOL_DIR_ENV) or tempfile.gettempdir())
