@@ -67,6 +67,32 @@ import Testing
 
     /// A connection to `host` with window 3 holding pane 7, mirrored into `manager`, with
     /// every command its attach sent answered.
+    @Test(.timeLimit(.minutes(1))) func waitingOnAPipeWhoseWriterClosedFailsAtOnce() async throws {
+        // With no writer left, poll reports the pipe ready on every pass and read returns 0.
+        let pipe = Pipe()
+        try pipe.fileHandleForWriting.close()
+        defer { try? pipe.fileHandleForReading.close() }
+
+        // The deadline has already passed, so a wait that ignored the closed pipe would
+        // end as timed out instead.
+        await #expect(throws: PipeWaitFailure.closed(sent: "")) {
+            try await Self.readPipe(pipe.fileHandleForReading.fileDescriptor, until: "query", deadline: .now)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func waitingOnAQuietPipeEndsAtTheDeadline() async throws {
+        let pipe = Pipe()
+        pipe.fileHandleForWriting.write(Data("other".utf8))
+        defer {
+            try? pipe.fileHandleForWriting.close()
+            try? pipe.fileHandleForReading.close()
+        }
+
+        await #expect(throws: PipeWaitFailure.timedOut(sent: "other")) {
+            try await Self.readPipe(pipe.fileHandleForReading.fileDescriptor, until: "query", deadline: .now)
+        }
+    }
+
     private func attach(
         _ host: RemoteTmuxHost,
         sessionName: String,
@@ -109,24 +135,46 @@ import Testing
     /// Reads what the connection wrote to `pipe` until it contains `expected`, failing
     /// the test if that never arrives.
     private func bytesWritten(to pipe: Pipe, until expected: String) async throws -> String {
-        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        do {
+            return try await Self.readPipe(
+                pipe.fileHandleForReading.fileDescriptor,
+                until: expected,
+                deadline: ContinuousClock.now.advanced(by: .seconds(10))
+            )
+        } catch {
+            Issue.record("never wrote \(expected): \(error)")
+            throw error
+        }
+    }
+
+    enum PipeWaitFailure: Error, Equatable {
+        case closed(sent: String)
+        case readFailed(errno: Int32)
+        case timedOut(sent: String)
+    }
+
+    /// Reads `descriptor` until what arrived contains `expected`. Every pass checks the
+    /// deadline and yields, and a closed or failed pipe ends the wait, so the main actor
+    /// never spins.
+    static func readPipe(
+        _ descriptor: Int32,
+        until expected: String,
+        deadline: ContinuousClock.Instant
+    ) async throws -> String {
         var sent = ""
         var buffer = [UInt8](repeating: 0, count: 1 << 16)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while !sent.contains(expected) {
+        while true {
             var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
             if poll(&ready, 1, 0) > 0 {
                 let count = read(descriptor, &buffer, buffer.count)
-                if count > 0 { sent += String(decoding: buffer[..<count], as: UTF8.self) }
-                continue
+                if count == 0 { throw PipeWaitFailure.closed(sent: sent) }
+                if count < 0 { throw PipeWaitFailure.readFailed(errno: errno) }
+                sent += String(decoding: buffer[..<count], as: UTF8.self)
+                if sent.contains(expected) { return sent }
             }
-            guard ContinuousClock.now < deadline else {
-                Issue.record("never wrote \(expected); wrote \(sent)")
-                throw CancellationError()
-            }
+            guard ContinuousClock.now < deadline else { throw PipeWaitFailure.timedOut(sent: sent) }
             await Task.yield()
         }
-        return sent
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
