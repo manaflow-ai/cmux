@@ -82,7 +82,7 @@ public struct AppDoctorControl: Sendable {
         if let bundleID = identity.bundleID { build["bundle_id"] = .string(bundleID) }
         var object: [String: JSONValue] = [
             "schema": JSONValue(Self.schema),
-            "pid": JSONValue(Int(identity.processID)),
+            "pid": JSONValue(Int(truncatingIfNeeded: identity.processID)),
             "build": .object(build),
             "caches": .array(caches().map(Self.json)),
         ]
