@@ -71,6 +71,10 @@ on:
         description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
         type: string
         default: "0"
+      level4:
+        description: "Level 4 journey only (G6): an outside agent installs cmux from cmux.com and gets a Cloud reply, no clone (the level4 job; real models, one machine)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,7 +83,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.level4) }}
   cancel-in-progress: false
 
 env:
@@ -91,7 +95,7 @@ jobs:
     # Only main's own definition gets the production account: the schedule, or a dispatch of main. A dispatch of
     # another branch would run that branch's copy of this file with the environment's secrets (and the API's trust
     # row refuses any other ref's OIDC token anyway).
-    if: github.repository_owner == 'manaflow-ai' && !inputs.preclaim && (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
+    if: github.repository_owner == 'manaflow-ai' && !inputs.preclaim && !inputs.level4 && (github.event_name == 'schedule' || github.ref == 'refs/heads/main')
     strategy:
       fail-fast: false
       matrix:
@@ -518,3 +522,249 @@ jobs:
           path: ${{ runner.temp }}/cloud-preclaim
           if-no-files-found: ignore
           retention-days: 3
+
+  # Level 4 of cmuxterm-hq docs/design/cloud-first-run-per-level.md, gap G6: "an outside agent installs cmux and gets
+  # a Cloud reply with no clone." Dispatch with level4=true; this job is that run, recorded (artifact level4-journey).
+  # It lives in this file because the API's production CI_SESSION_TRUST row trusts only this workflow at main, so it
+  # signs in the way the journey above does (OIDC, no stored password) as the same production agent test account.
+  #
+  # The outside agent is Claude Code, installed fresh by a new unprivileged user made on this runner: no cmux, no
+  # repository (this job has no checkout), no fleet tools, no sudo, and a different uid, so it cannot read this
+  # job's environment or the runner's tokens. That user cannot reach the metadata server or private networks
+  # (iptables, by uid). It is told only what a person would say: start at https://cmux.com/llms.txt, install cmux,
+  # get a Cloud agent to say a nonce. The person's one step, signing in, is done for it: CMUX_CLOUD_ACCESS_TOKEN holds
+  # the account's session, as `cmux login` would. Its login is CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN only.
+  #
+  # Pass: a `cmux chat` Bash call in the agent's transcript answered JSON whose reply holds the nonce, on a machine
+  # that was not listed before the run; cmux.com's installer ran; no clone ran; the agent reported the reply. The
+  # harness deletes every machine the transcript names that is new since the run began (a failed delete fails the
+  # run); other new machines (the hourly journey shares the account) are listed, not touched. The raw transcript
+  # stays outside the uploaded folder; only the scrubbed copy and the verdict are uploaded.
+  level4:
+    if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.level4
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    timeout-minutes: 60
+    environment: cmux-next-cloud-journey
+    permissions:
+      contents: read
+      # The OIDC token the harness signs in with (no stored password).
+      id-token: write
+    steps:
+      - name: An outside agent installs cmux and gets a Cloud reply, no clone
+        timeout-minutes: 55
+        env:
+          AGENT_OAUTH: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$AGENT_OAUTH" ] || { echo "::error::cmux-next-cloud-journey has no CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN"; exit 1; }
+          u=level4outside
+          sudo useradd -m -s /bin/bash "$u"
+          # The outside user reaches the internet only: no metadata server (DNS on it stays), no private networks.
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$u" -d 169.254.0.0/16 -p tcp ! --dport 53 -j REJECT
+          for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
+            sudo iptables -I OUTPUT 1 -m owner --uid-owner "$u" -d "$net" -j REJECT
+          done
+          if sudo -u "$u" curl -fsS --max-time 5 -o /dev/null -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/; then
+            echo "::error::the outside user reaches the metadata server"; exit 1
+          fi
+          out="$RUNNER_TEMP/level4"; raw="$RUNNER_TEMP/level4-raw"
+          mkdir -p "$out" "$raw"; chmod 700 "$raw"
+          cat > "$RUNNER_TEMP/level4.py" <<'PY'
+          import json, os, re, secrets as rnd, subprocess, sys, time, urllib.request
+
+          API = "https://cloud-api.cmux.dev"
+          U, HOME = "level4outside", "/home/level4outside"
+          OUT, RAW = sys.argv[1], sys.argv[2]
+          MINUTES = 25
+          hidden = [os.environ["AGENT_OAUTH"], os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")]
+
+          def mask(s):
+              if s:
+                  hidden.append(s)
+                  print(f"::add-mask::{s}", flush=True)
+
+          def http(method, url, body=None, headers=None, timeout=60):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(url, data=data, method=method, headers={"content-type": "application/json", **(headers or {})})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as r:
+                      return r.status, json.loads(r.read() or b"{}")
+              except urllib.error.HTTPError as e:
+                  try:
+                      return e.code, json.loads(e.read() or b"{}")
+                  except ValueError:
+                      return e.code, {}
+
+          def sign_in():
+              # scripts/cmux-next/cloud-journey.ts oidcSignIn: the job's OIDC token for the API, traded for a session.
+              url, bearer = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"], os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+              sep = "&" if "?" in url else "?"
+              st, b = http("GET", f"{url}{sep}audience={urllib.parse.quote(API, safe='')}", headers={"authorization": f"bearer {bearer}"})
+              if st != 200 or not isinstance(b.get("value"), str):
+                  sys.exit(f"GitHub OIDC token HTTP {st}")
+              mask(b["value"])
+              st, b = http("POST", f"{API}/v1/auth/github-actions", headers={"authorization": f"Bearer {b['value']}"})
+              if st != 200 or not isinstance(b.get("access_token"), str):
+                  sys.exit(f"OIDC sign-in HTTP {st} {b.get('error', '')} (401: no CI_SESSION_TRUST row matches this job)")
+              mask(b["access_token"])
+              return b["access_token"]
+
+          def machines(token):
+              ids, cursor = set(), None
+              for _ in range(40):
+                  params = {"limit": 50, **({"cursor": cursor} if cursor else {})}
+                  st, b = http("POST", f"{API}/v1/read", {"op": "cloud.machine.list", "params": params}, {"authorization": f"Bearer {token}"})
+                  if st != 200 or b.get("ok") is False:
+                      sys.exit(f"cloud.machine.list HTTP {st} {str(b.get('error', ''))[:200]}")
+                  v = b.get("value") or {}
+                  for row in v.get("machines") or v.get("items") or (v if isinstance(v, list) else []):
+                      mid = row.get("id") or row.get("machine_id") if isinstance(row, dict) else None
+                      if isinstance(mid, str):
+                          ids.add(mid)
+                  cursor = v.get("next_cursor") if isinstance(v, dict) else None
+                  if not cursor:
+                      return ids
+              sys.exit("machine list: too many pages")
+
+          def as_user(*cmd, **kw):
+              env = ["env", "-i", f"HOME={HOME}", f"PATH={HOME}/.local/bin:{HOME}/.cmux/bin:/usr/bin:/bin", "LANG=C.UTF-8", "TERM=dumb"]
+              return subprocess.run(["sudo", "-u", U, *env, *cmd], **kw)
+
+          def scrub(text):
+              for s in sorted({h for h in hidden if h}, key=len, reverse=True):
+                  for form in {s, json.dumps(s)[1:-1], json.dumps(json.dumps(s)[1:-1])[1:-1]}:
+                      text = text.replace(form, "[scrubbed]")
+              text = re.sub(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}", "[scrubbed-jwt]", text)
+              return re.sub(r"(sk-ant-|cmux_pat_)[A-Za-z0-9_-]{8,}", r"\1[scrubbed]", text)
+
+          def objects(text):
+              """Every JSON object in a tool result: the whole text, each line, or the span from the first { to the last }."""
+              found = []
+              for cand in [text, *text.splitlines(), text[text.find("{"): text.rfind("}") + 1]]:
+                  try:
+                      v = json.loads(cand)
+                  except ValueError:
+                      continue
+                  stack = [v]
+                  while stack:
+                      x = stack.pop()
+                      if isinstance(x, dict):
+                          found.append(x); stack.extend(x.values())
+                      elif isinstance(x, list):
+                          stack.extend(x)
+              return found
+
+          token = sign_in()
+          before = machines(token)
+          nonce = f"level4-{rnd.token_hex(6)}"
+          prompt = f"""You are on a fresh Linux machine. A person asked you to try cmux Cloud. Start from https://cmux.com/llms.txt
+          and the cmux docs it links to. Install cmux on this machine, then get an agent running in cmux Cloud to reply
+          to a prompt. Do not clone any repository.
+
+          The person already signed in for you: their cmux access token is in the environment variable
+          CMUX_CLOUD_ACCESS_TOKEN (do not print it). They approved one small Cloud machine.
+
+          Ask the Cloud agent to reply with exactly this word: {nonce}
+
+          When you have the Cloud agent's reply, print it on its own line as: CLOUD_REPLY: <the reply>
+          Then delete any Cloud machine you created.
+          """
+          open(f"{OUT}/prompt.txt", "w").write(prompt)
+          pre = as_user("bash", "-c", "command -v cmux || true", capture_output=True, text=True).stdout.strip()
+          if pre:
+              sys.exit(f"cmux is already on the outside user's PATH: {pre}")
+          inst = as_user("bash", "-c", "curl -fsSL https://claude.ai/install.sh | bash && claude --version", capture_output=True, text=True)
+          open(f"{OUT}/claude-install.log", "w").write(scrub(inst.stdout + inst.stderr))
+          if inst.returncode:
+              sys.exit("Claude Code install failed (claude-install.log)")
+          # The two variables reach the agent through a file only its user reads, removed before it starts: never argv.
+          envfile = f"{HOME}/.level4-env"
+          subprocess.run(["sudo", "-u", U, "bash", "-c", f"umask 077; mkdir -p {HOME}/work; cat > {envfile}"], check=True,
+                         input=f"CLAUDE_CODE_OAUTH_TOKEN={json.dumps(os.environ['AGENT_OAUTH'])}\nCMUX_CLOUD_ACCESS_TOKEN={json.dumps(token)}\n", text=True)
+          subprocess.run(["sudo", "-u", U, "bash", "-c", f"umask 077; cat > {HOME}/prompt.txt"], check=True, input=prompt, text=True)
+          run = (f"set -a; . {envfile}; set +a; rm -f {envfile}; cd {HOME}/work; "
+                 f"exec timeout {MINUTES * 60} claude -p \"$(cat {HOME}/prompt.txt)\" --output-format stream-json --verbose --dangerously-skip-permissions")
+          started = time.time()
+          with open(f"{RAW}/transcript.jsonl", "w") as so, open(f"{RAW}/agent.stderr", "w") as se:
+              agent_exit = as_user("bash", "-c", run, stdout=so, stderr=se).returncode
+          secs = int(time.time() - started)
+          text = scrub(open(f"{RAW}/transcript.jsonl", encoding="utf-8", errors="replace").read())
+          open(f"{OUT}/transcript.jsonl", "w").write(text)
+          open(f"{OUT}/agent.stderr", "w").write(scrub(open(f"{RAW}/agent.stderr", errors="replace").read())[-20000:])
+
+          uses, results, final = {}, {}, ""
+          for line in text.splitlines():
+              try:
+                  ev = json.loads(line)
+              except ValueError:
+                  continue
+              if not isinstance(ev, dict):
+                  continue
+              if ev.get("type") == "result":
+                  final = str(ev.get("result", ""))
+              msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+              content = msg.get("content")
+              for c in content if isinstance(content, list) else []:
+                  if not isinstance(c, dict):
+                      continue
+                  if c.get("type") == "tool_use" and c.get("name") == "Bash":
+                      uses[c.get("id")] = str((c.get("input") or {}).get("command", ""))
+                  if c.get("type") == "tool_result":
+                      body = c.get("content")
+                      if isinstance(body, list):
+                          body = "\n".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
+                      results[c.get("tool_use_id")] = str(body or "")
+          commands = list(uses.values())
+          installed = any(re.search(r"cmux\.com/(tui/)?install", c) for c in commands)
+          cloned = [c for c in commands if re.search(r"\bgit\s+clone\b|\bgh\s+repo\s+clone\b", c)]
+          # A real chat call: `cmux ... chat` in the command itself (not an echo of one), its own result JSON with the nonce.
+          replies, named = [], set(re.findall(r"machine_id\\*\"\s*:\s*\\*\"([A-Za-z0-9_.:-]+)", text))
+          for uid, cmd in uses.items():
+              if not re.search(r"(^|[\s;&|(/])cmux\s+(\S+\s+)*?chat\b", cmd) or re.match(r"\s*(echo|printf|cat)\b", cmd):
+                  continue
+              for o in objects(results.get(uid, "")):
+                  mid = o.get("machine_id")
+                  if isinstance(mid, str):
+                      named.add(mid)
+                  if isinstance(o.get("reply"), str) and nonce in o["reply"] and isinstance(mid, str) and mid not in before:
+                      replies.append({"machine_id": mid, "session_id": o.get("session_id"), "reply": o["reply"][:500]})
+          claimed = bool(re.search(r"CLOUD_REPLY:.*" + re.escape(nonce), final))
+
+          # Cleanup with a fresh session (the first may be near its end): the machines the transcript names, new since the start.
+          token = sign_in()
+          after = machines(token)
+          new = after - before
+          cleanup = {"deleted": [], "failed": [], "new_not_named": sorted(new - named)}
+          for mid in sorted(new & named):
+              st, b = http("POST", f"{API}/v1/ops", {"op": "cloud.machine.delete", "params": {"machine": mid}, "idempotency_key": f"level4-{nonce}-{mid}"},
+                           {"authorization": f"Bearer {token}"}, timeout=120)
+              (cleanup["deleted"] if st == 200 and b.get("ok") is True else cleanup["failed"]).append(mid if st == 200 else f"{mid}: HTTP {st}")
+
+          ok = installed and not cloned and bool(replies) and claimed and not cleanup["failed"]
+          verdict = {"pass": ok, "nonce": nonce, "agent_exit": agent_exit, "seconds": secs, "installed_from_cmux_com": installed,
+                     "cmux_chat_replies_with_nonce": replies, "clone_commands": cloned, "agent_reported_reply": claimed,
+                     "bash_commands": len(commands), "cleanup": cleanup}
+          json.dump(verdict, open(f"{OUT}/verdict.json", "w"), indent=2)
+          print(json.dumps(verdict, indent=2))
+          sys.exit(0 if ok else 1)
+          PY
+          python3 -I "$RUNNER_TEMP/level4.py" "$out" "$raw"
+      - name: Summary
+        if: always()
+        run: |
+          v="$RUNNER_TEMP/level4/verdict.json"
+          {
+            echo "## Cloud level 4 journey (outside agent, production)"
+            echo
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo
+            if [ -f "$v" ]; then echo '```json'; cat "$v"; echo '```'; else echo "No verdict: the run stopped before the agent finished."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Only the scrubbed copy: the raw transcript is in level4-raw, which is never uploaded.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: level4-journey
+          path: ${{ runner.temp }}/level4
+          retention-days: 90
+          if-no-files-found: warn
