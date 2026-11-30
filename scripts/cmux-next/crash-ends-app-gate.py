@@ -32,6 +32,8 @@ import argparse, json, os, re, signal, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+from crash_gate_no_socket import no_socket_message  # noqa: E402  (infra vs code when the socket never answers)
+from crash_gate_no_socket import explain  # noqa: E402  (the no-socket cause, named)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIMARY = "SentryCrash Exception Handler (Primary)"
@@ -181,7 +183,8 @@ def run(kind):
             stack = ""
             if process.poll() is None:
                 stack = main_thread(sample(pid, os.path.join(opts.out, f"no-socket-{kind}.txt"), seconds=2))
-            return (f"{kind}: the app's debug socket never answered (a Debug build is required); "
+            alive = process.poll() is None
+            return (explain(kind, alive, stack, os.environ.get("RUNNER_NAME", "")) + "; "
                     f"{sock} is {state}, {moved} is {moved_state}, alive={process.poll() is None}, "
                     f"last reply {last.get('reply')}" + (f"\n  main thread (no-socket-{kind}.txt):\n{stack}" if stack else ""))
         before = sample(pid, os.path.join(opts.out, f"before-{kind}.txt"))
