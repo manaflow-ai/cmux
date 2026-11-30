@@ -25,6 +25,8 @@ mkdir -p "$src/cmux-tui/crates/cmux-tailnet"; cp "$ROOT/cmux-tui/crates/cmux-tai
 echo '[package]' > "$src/cmux-tui/crates/acpmux/Cargo.toml"
 echo '[package]' > "$src/Native/OptChat/optchat-chief/Cargo.toml"
 printf '[toolchain]\nchannel = "1.95.0"\n' > "$src/cmux-tui/rust-toolchain.toml"
+# build-acpmux.sh initializes ghostty-next (libghostty-vt) when its build.zig is missing (#69122).
+mkdir -p "$src/ghostty-next"; : > "$src/ghostty-next/build.zig"
 git_q init "$src"; git_q -C "$src" add -A; git_q -C "$src" commit -m one
 
 # cargo [+toolchain] build ... --target T (--package P | --bin B): writes
