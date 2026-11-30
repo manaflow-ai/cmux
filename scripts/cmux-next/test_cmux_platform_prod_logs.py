@@ -776,6 +776,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
+        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
+        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
+        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
+        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
+        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
+                                                          "search_internal": True, "options_lines": 1})
+        self.assertNotIn("tenant-corp", json.dumps(row))
+        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
+        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
+        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
+
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
         # after every kick; cmux-platform#2293 logs their DNS facts as `guest`, raw text a tenant's lookups can be in.

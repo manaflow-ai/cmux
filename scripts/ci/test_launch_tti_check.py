@@ -267,5 +267,39 @@ class LoadWaitBudget(unittest.TestCase):
         self.assertEqual(M.LOAD_WAIT_TOTAL_S, 300.0)
 
 
+class FrontStillRunning(unittest.TestCase):
+    """Nightly 4632039939901 round 10: `tab focus` passed the CLI's 1999 ms deadline at load 18 with the focus done and
+    its opens closing; the round failed on that reply instead of on whether chat showed in front."""
+    STUCK = ('cmux: {"code":"timeout","data":{"deadline_ms":1999,"method":"action.run","not_run":false,'
+             '"state":"in_progress","waiting_on":["handler@4","work done@615","open now: #1"]},"details":{},'
+             '"message":"action.run did not finish within 1999 ms","retryable":false}')
+
+    def test_an_in_progress_timeout_is_still_running(self):
+        self.assertTrue(M.rr.still_running(self.STUCK))
+
+    def test_a_not_run_timeout_or_a_refusal_fails(self):
+        self.assertFalse(M.rr.still_running(self.STUCK.replace('"not_run":false', '"not_run":true')))
+        self.assertFalse(M.rr.still_running('cmux: {"code":"not_found","message":"no such tab"}'))
+        self.assertFalse(M.rr.still_running("exit 1"))
+
+    def make(self, answer, shown):
+        inst = mock.Mock()
+        inst.cmux.return_value = answer
+        made = {"workspace_b": "ws-b", "chat_tab": "tab-c"}
+        with mock.patch.object(M.rr, "fronted", lambda front, which, made: shown), \
+                mock.patch.object(M.rr, "front", lambda topology: []), \
+                mock.patch.object(M.rr, "wait", lambda pred, timeout, step: pred()):
+            return M.rr.put_front(inst, "chat", made)
+
+    def test_a_slow_focus_that_lands_passes(self):
+        self.assertIsNone(self.make({"error": self.STUCK}, True))
+
+    def test_a_slow_focus_that_never_lands_fails_on_the_front(self):
+        self.assertIn("never showed in the front window", self.make({"error": self.STUCK}, False))
+
+    def test_a_refused_focus_still_fails_at_once(self):
+        self.assertIn("putting chat in front failed", self.make({"error": "cmux: no such tab"}, True))
+
+
 if __name__ == "__main__":
     unittest.main()
