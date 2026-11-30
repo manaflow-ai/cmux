@@ -1005,6 +1005,7 @@ pub mod sidebar_launch_order;
 pub mod sidebar_layout;
 pub mod sidebar_layout_engine;
 pub mod sidebar_layout_fold;
+pub mod sidebar_layout_ops;
 pub mod sidebar_layout_plan;
 pub mod sidebar_list_rules;
 pub mod sidebar_model;
