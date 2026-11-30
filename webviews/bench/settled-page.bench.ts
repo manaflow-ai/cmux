@@ -589,19 +589,30 @@ async function settledCopy(page: Page): Promise<{ body: string; scrollTop: numbe
   });
 }
 
-/** In-page bound: swap the body for the settled copy, restore the offset, time to the next painted frame. */
+/// Bound samples per round. One sample took a GC or a late frame often enough to read 39-110 ms against a usual
+/// 20-45 ms on one build (cron runs 3cb2a2c6, b216c6c6), and a slow bound only lowers the ratio; the median of
+/// several swaps of the same copy in the same page is the draw's own cost.
+const BOUND_SAMPLES = Number(process.env.BOUND_SAMPLES ?? 5);
+if (!Number.isInteger(BOUND_SAMPLES) || BOUND_SAMPLES < 1) throw new Error("BOUND_SAMPLES must be a positive integer");
+
+/** In-page bound: swap the body for the settled copy, restore the offset, time to the next painted frame; the median of BOUND_SAMPLES swaps. */
 async function boundInPage(page: Page, copy: { body: string; scrollTop: number }): Promise<number> {
-  return page.evaluate(
-    ({ body, scrollTop }) =>
-      new Promise<number>((resolve) => {
-        const t0 = performance.now();
-        document.body.innerHTML = body;
-        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
-        if (scroller) scroller.scrollTop = scrollTop;
-        requestAnimationFrame(() => setTimeout(() => resolve(performance.now() - t0), 0));
-      }),
-    copy,
-  );
+  const samples: number[] = [];
+  for (let at = 0; at < BOUND_SAMPLES; at += 1)
+    samples.push(
+      await page.evaluate(
+        ({ body, scrollTop }) =>
+          new Promise<number>((resolve) => {
+            const t0 = performance.now();
+            document.body.innerHTML = body;
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+            if (scroller) scroller.scrollTop = scrollTop;
+            requestAnimationFrame(() => setTimeout(() => resolve(performance.now() - t0), 0));
+          }),
+        copy,
+      ),
+    );
+  return median(samples);
 }
 
 type Round = Judged & { boundMs: number; ratio: number };
