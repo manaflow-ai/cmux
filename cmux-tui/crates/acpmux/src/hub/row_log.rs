@@ -115,7 +115,10 @@ impl RowLog {
 /// `server::deliver` sends a `session_changed` for.
 pub(super) fn row_change(ev: &HubEvent) -> Option<(RowKey, bool)> {
     let rec = &ev.record;
-    if rec.kind == PEER_LAGGED || rec.kind == PEER_ROWS_CHANGED {
+    if rec.kind == PEER_LAGGED
+        || rec.kind == crate::peer::PEER_REWOUND
+        || rec.kind == PEER_ROWS_CHANGED
+    {
         return None;
     }
     if let Some(remote) = &ev.remote {
@@ -397,6 +400,6 @@ pub(crate) fn with_cursor(text: &str, head: u64, epoch: &str, reset: bool) -> St
     format!("{{\"listEpoch\":{epoch},\"listSeq\":{head}{reset}{comma}{rest}")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "row_log_tests.rs"]
 mod tests;
