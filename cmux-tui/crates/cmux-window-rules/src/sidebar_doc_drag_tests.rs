@@ -18,7 +18,7 @@ fn slot(key: &str, parent: Option<&str>, y: f64, height: f64, kind: SlotKind) ->
 }
 
 fn accept(before: bool, into: bool, after: bool, refusal: Option<&str>) -> Acceptance {
-    Acceptance { before, into, after, refusal: refusal.map(String::from) }
+    Acceptance { before, into, after, refusal: refusal.map(String::from), ..Default::default() }
 }
 
 fn t(before: Option<&str>, after: Option<&str>, parent: Option<&str>) -> Target {
