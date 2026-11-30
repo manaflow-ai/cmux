@@ -66,7 +66,7 @@ public nonisolated final class MacScreenHelper: Sendable {
     }
 
     /// The installed apps whose helper a build without one runs Computer Use in, in order (cmux-signed-bundle `INSTALLED_APPS`).
-    static let installedApps = ["/Applications/cmux NIGHTLY.app", "/Applications/cmux.app"]
+    public static let installedApps = ["/Applications/cmux NIGHTLY.app", "/Applications/cmux.app"]
 
     /// The helper Computer Use runs in: this build's, else an installed cmux's, the one the daemon's worker
     /// runs (computer_use_host/macos.rs `find_helper`). Setup reads and asks for that helper's grants, so a
