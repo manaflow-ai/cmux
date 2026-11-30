@@ -54,6 +54,27 @@ final class UnsentKeysWrites {
                 .reduce(into: Data()) { $0.append($1) }
         }
 
+        /// What the Mac got besides focus reports (`ESC [ I`, `ESC [ O`). The
+        /// page coming back focuses the surface, and the app that asked for
+        /// focus reports (1004) is told so: Ghostty's reply comes back on the
+        /// main queue, and on a loaded runner it lands after the reattach
+        /// (run 46346205801: `[27, 91, 73]`). That is the page's state now,
+        /// not a report held from the outage.
+        var sentKeys: Data {
+            let bytes = [UInt8](sent)
+            var out: [UInt8] = []
+            var i = 0
+            while i < bytes.count {
+                if i + 2 < bytes.count, bytes[i] == 0x1B, bytes[i + 1] == 0x5B, bytes[i + 2] == 0x49 || bytes[i + 2] == 0x4F {
+                    i += 3
+                    continue
+                }
+                out.append(bytes[i])
+                i += 1
+            }
+            return Data(out)
+        }
+
         /// The link drops: the session is detached.
         func dropLink() async throws {
             await channels.last?.close(code: "link_closed", reason: "outage")
@@ -159,7 +180,7 @@ final class UnsentKeysWrites {
         // The flick starts on the page.
         Self.fling(surface)
         try await rig.dropLink()
-        let sentBefore = rig.sent
+        let sentBefore = rig.sentKeys
 
         // The page leaves (another tab, the grid, the app in the background):
         // the surface leaves the window (a visibility report), the fling's
@@ -189,12 +210,12 @@ final class UnsentKeysWrites {
         try await rig.reattachAfterTheHold()
 
         #expect(rig.model.composerNotice == nil, "said keys were not sent with nothing typed: \(rig.model.composerNotice ?? "")")
-        #expect(rig.sent == sentBefore, "a scroll or report from the outage reached the app after the reattach")
+        #expect(rig.sentKeys == sentBefore, "a scroll or report from the outage reached the app after the reattach")
 
         // Typing works after the reattach, and goes.
         surface.perform([.text("x")])
-        try await Self.waitUntil { rig.sent.count > sentBefore.count }
-        #expect(rig.sent.suffix(1) == Data("x".utf8))
+        try await Self.waitUntil { rig.sentKeys.count > sentBefore.count }
+        #expect(rig.sentKeys.suffix(1) == Data("x".utf8))
         #expect(rig.model.composerNotice == nil)
     }
 
