@@ -6,7 +6,7 @@ import Testing
 /// allowed, the order the sources win in, that it is kept for later launches, and that a build
 /// without DEBUG reads only its Info.plist.
 @Suite struct CloudBackendOverrideTests {
-    let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850"
+    let stack = "https://dev-backend.example.ts.net:3850"
     let build = "https://cloud-api-staging.cmux.dev"
 
     func defaults() throws -> UserDefaults {
@@ -25,24 +25,24 @@ import Testing
         #expect(CloudBackendOverride.allowed("https://cmux-api-preview-12.debussy.workers.dev")?.absoluteString
             == "https://cmux-api-preview-12.debussy.workers.dev")
         #expect(CloudBackendOverride.allowed(stack)?.absoluteString == stack)
-        #expect(CloudBackendOverride.allowed("https://cmux-dev-backend-1.tail137216.ts.net")?.absoluteString
-            == "https://cmux-dev-backend-1.tail137216.ts.net")
+        #expect(CloudBackendOverride.allowed("https://dev-backend.example.ts.net")?.absoluteString
+            == "https://dev-backend.example.ts.net")
         for refused in [
             "https://attacker.example",
             "https://cloud-api.cmux.dev",
             "prod",
-            "http://cmux-dev-backend-1.tail137216.ts.net:3850",
+            "http://dev-backend.example.ts.net:3850",
             "https://ts.net",
-            "https://tail137216.ts.net",
-            "https://cmux-dev-backend-1.tail137216.ts.net.attacker.example",
-            "https://cmux-dev-backend-1.tail137216.ts.net/v1",
-            "https://cmux-dev-backend-1.tail137216.ts.net?x=1",
-            "https://user@cmux-dev-backend-1.tail137216.ts.net",
-            "https://cmux_dev.tail137216.ts.net",
+            "https://example.ts.net",
+            "https://dev-backend.example.ts.net.attacker.example",
+            "https://dev-backend.example.ts.net/v1",
+            "https://dev-backend.example.ts.net?x=1",
+            "https://user@dev-backend.example.ts.net",
+            "https://cmux_dev.example.ts.net",
             // Another tailnet's machine (a Funnel name is public) or a name under ours that is no machine.
-            "https://cmux-dev-backend-1.tail9999.ts.net:3850",
+            "https://dev-backend.tail9999.ts.net:3850",
             "https://evil.ts.net",
-            "https://a.b.tail137216.ts.net",
+            "https://a.b.example.ts.net",
             // Under cmux.dev but no tag stack's API host.
             "https://mobile.s7.wdev.cmux.dev",
             "https://api.s7.wdev.cmux.dev:8443",
@@ -66,7 +66,7 @@ import Testing
         #expect(service(["CMUX_MOBILE_CLOUD_API_BASE": "https://rig.invalid"], defaults)?.source == .rig)
         // A launch with no variables (a tap on the icon) keeps the hand-off's backend.
         #expect(service([:], defaults) == CloudBackendOverride(url: URL(string: stack)!, source: .stored))
-        #expect(service([:], defaults)?.label == "cmux-dev-backend-1.tail137216.ts.net:3850 (stored)")
+        #expect(service([:], defaults)?.label == "dev-backend.example.ts.net:3850 (stored)")
     }
 
     @Test func anEmptyValueClearsAndARefusedValueChangesNothing() throws {
@@ -87,12 +87,12 @@ import Testing
     @Test func aTagStackNamesItsOwnMobileWorkerAndHubOnTheNextPorts() throws {
         let defaults = try defaults()
         let chosen = try #require(service(["CMUX_NEXT_CLOUD_BACKEND": stack], defaults))
-        #expect(chosen.mobileAPI?.absoluteString == "https://cmux-dev-backend-1.tail137216.ts.net:3851")
-        #expect(chosen.deviceHub?.absoluteString == "https://cmux-dev-backend-1.tail137216.ts.net:3852")
+        #expect(chosen.mobileAPI?.absoluteString == "https://dev-backend.example.ts.net:3851")
+        #expect(chosen.deviceHub?.absoluteString == "https://dev-backend.example.ts.net:3852")
         // Kept for a plain relaunch (no launch variables), with the same services.
         let kept = try #require(CloudBackendOverride.resolve(environment: [:], defaults: defaults))
         #expect(kept.mobileAPI == chosen.mobileAPI && kept.deviceHub == chosen.deviceHub)
-        for shared in ["dev", "preview-12", "https://cmux-dev-backend-1.tail137216.ts.net"] {
+        for shared in ["dev", "preview-12", "https://dev-backend.example.ts.net"] {
             let other = try #require(CloudBackendOverride.allowed(shared))
             let override = CloudBackendOverride(url: other, source: .launch)
             #expect(override.mobileAPI == nil && override.deviceHub == nil, "\(shared) keeps the build's own services")

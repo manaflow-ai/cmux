@@ -20,7 +20,7 @@ import Testing
     /// A dev build's row says which Cloud backend it talks to, signed in or out; with no backend
     /// (release, RC) the row has no such line.
     @Test func aDevBuildsRowNamesItsCloudBackend() {
-        let label = "https://cmux-dev-backend-1.tail137216.ts.net:3850 (this tag's backend.json)"
+        let label = "https://dev-backend.example.ts.net:3850 (this tag's backend.json)"
         let services = MockAccountsServices()
         services.cmuxSignInState = CmuxAccountState(signedIn: false, backend: label)
         #expect(AccountsModel(services: services).pageState.cmux.note == "Cloud backend: \(label)")

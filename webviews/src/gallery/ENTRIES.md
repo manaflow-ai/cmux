@@ -337,7 +337,7 @@ colors and ratio, past the default chat's known pairs (`test/support/contrastKno
 - Static: from `webviews`, `bun run gallery:build` writes `dist/gallery`.
 - Dev: `bun run dev`, then `http://127.0.0.1:4200/gallery/` (`CMUX_WEBVIEWS_DEV_PORT` moves it), or
   `bun run gallery:dev` for the gallery alone at `http://127.0.0.1:4210/gallery/`.
-- Live, with hot reload (tailnet): `https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/live/`
+- Live, with hot reload (tailnet): `https://team-mini.example.ts.net:18796/live/`
   follows `feat-cmux-next` within about 20 s of a push. A save shows in the open page by itself.
 - Shell-generated `frame.html` stages include their gallery source path and load only that entry;
   direct `frame.html?entry=...` links without the optional source hint fall back to the full
@@ -346,7 +346,7 @@ colors and ratio, past the default chat's known pairs (`test/support/contrastKno
   at `.../18796/wt/<name>/` (it prints the URL) and follows its pushes; it stops after 2 h with no
   requests. At most 6 run at once; `scripts/gallery-live.sh down <name>` stops one.
 - Static (the stable fallback): `scripts/gallery-deploy.sh` in hq publishes a build at
-  `https://cmux-lawrences-mac-mini.tail137216.ts.net:18796/latest/`.
+  `https://team-mini.example.ts.net:18796/latest/`.
 - Screenshots: `bun scripts/gallery/manifest.ts --entries <your id>` writes a manifest, and
   `scripts/gallery-matrix/runner.ts --freestyle-vms N` renders it on Freestyle VMs. Never run a
   browser on a developer laptop.

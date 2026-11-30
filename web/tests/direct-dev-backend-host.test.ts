@@ -7,8 +7,8 @@ import middleware from "../proxy";
 function withDirectOrigin(run: () => void) {
   const values = {
     CMUX_DEV_BACKEND_TRANSPORT: "direct",
-    CMUX_DEV_BACKEND_TAILSCALE_HOST: "cmux-dev-backend-1.tail137216.ts.net",
-    CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+    CMUX_DEV_BACKEND_TAILSCALE_HOST: "dev-backend.example.ts.net",
+    CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
   };
   const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
   Object.assign(process.env, values);
@@ -28,7 +28,7 @@ describe("direct dev backend host forwarding", () => {
   test("preserves double-slash paths without treating them as a new host", () => {
     withDirectOrigin(() => {
       const response = responseWithInternalRewrite(
-        NextResponse.rewrite("https://cmux-dev-backend-1.tail137216.ts.net:3916//another.example/page?x=1"),
+        NextResponse.rewrite("https://dev-backend.example.ts.net:3916//another.example/page?x=1"),
         new NextRequest("http://0.0.0.0:3916/"),
       );
       expect(response.headers.get("x-middleware-rewrite"))
@@ -53,7 +53,7 @@ describe("direct dev backend host forwarding", () => {
     withDirectOrigin(() => {
       const response = middleware(new NextRequest("http://0.0.0.0:3916/en"));
       expect(response.status).toBe(307);
-      expect(response.headers.get("location")).toBe("https://cmux-dev-backend-1.tail137216.ts.net:3916/");
+      expect(response.headers.get("location")).toBe("https://dev-backend.example.ts.net:3916/");
     });
   });
 
@@ -61,44 +61,44 @@ describe("direct dev backend host forwarding", () => {
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
-        CMUX_DEV_BACKEND_TAILSCALE_HOST: "cmux-dev-backend-1.tail137216.ts.net",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_DEV_BACKEND_TAILSCALE_HOST: "dev-backend.example.ts.net",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
-    ).toBe("https://cmux-dev-backend-1.tail137216.ts.net:3916");
+    ).toBe("https://dev-backend.example.ts.net:3916");
   });
 
   test("normalizes direct transport values before selecting the configured origin", () => {
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "  DIRECT ",
-        CMUX_DEV_BACKEND_TAILSCALE_HOST: "cmux-dev-backend-1.tail137216.ts.net",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_DEV_BACKEND_TAILSCALE_HOST: "dev-backend.example.ts.net",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
-    ).toBe("https://cmux-dev-backend-1.tail137216.ts.net:3916");
+    ).toBe("https://dev-backend.example.ts.net:3916");
   });
 
   test("accepts the configured origin when it matches the trusted Tailscale host", () => {
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
-        CMUX_DEV_BACKEND_TAILSCALE_HOST: " CMUX-Dev-Backend-1.tail137216.ts.net ",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_DEV_BACKEND_TAILSCALE_HOST: " CMUX-Dev-Backend-1.example.ts.net ",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
-    ).toBe("https://cmux-dev-backend-1.tail137216.ts.net:3916");
+    ).toBe("https://dev-backend.example.ts.net:3916");
   });
 
   test("fails closed when no trusted Tailscale host is declared", () => {
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
     ).toBe("https://0.0.0.0:3916");
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
         CMUX_DEV_BACKEND_TAILSCALE_HOST: "   ",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
     ).toBe("https://0.0.0.0:3916");
   });
@@ -107,8 +107,8 @@ describe("direct dev backend host forwarding", () => {
     expect(
       requestOrigin(request("https://0.0.0.0:3916"), {
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
-        CMUX_DEV_BACKEND_TAILSCALE_HOST: "cmux-dev-backend-1.tail137216.ts.net",
-        CMUX_WWW_ORIGIN: "https://other-node.tail137216.ts.net:3916/",
+        CMUX_DEV_BACKEND_TAILSCALE_HOST: "dev-backend.example.ts.net",
+        CMUX_WWW_ORIGIN: "https://other-node.example.ts.net:3916/",
       }),
     ).toBe("https://0.0.0.0:3916");
   });
@@ -135,9 +135,9 @@ describe("direct dev backend host forwarding", () => {
     expect(
       directDevBackendHost({
         CMUX_DEV_BACKEND_TRANSPORT: "direct",
-        CMUX_DEV_BACKEND_TAILSCALE_HOST: "cmux-dev-backend-1.tail137216.ts.net",
-        CMUX_WWW_ORIGIN: "https://cmux-dev-backend-1.tail137216.ts.net:3916/",
+        CMUX_DEV_BACKEND_TAILSCALE_HOST: "dev-backend.example.ts.net",
+        CMUX_WWW_ORIGIN: "https://dev-backend.example.ts.net:3916/",
       }),
-    ).toBe("cmux-dev-backend-1.tail137216.ts.net");
+    ).toBe("dev-backend.example.ts.net");
   });
 });

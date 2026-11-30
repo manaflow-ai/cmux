@@ -25,7 +25,7 @@
 #                 from the next two ports, or its public origin's slot hosts), and the phone's receipt
 #                 must name the stack's mobile Worker. The Mac takes the tailnet origin; the phone the
 #                 public one (https://api.s<N>.wdev.cmux.dev, off the tailnet too) when the stack has it.
-#   <origin>      https://<machine>.tail137216.ts.net[:port], https://api.s<N>.wdev.cmux.dev,
+#   <origin>      https://<machine>.<tailnet>.ts.net[:port] (CMUX_TEAM_TAILNET_SUFFIX), https://api.s<N>.wdev.cmux.dev,
 #                 `preview-N`, or the dev Workers API origin.
 #                 Anything else is refused before any build (review_mac.py backend-check; the apps
 #                 refuse it too, and Release builds ignore every override).
