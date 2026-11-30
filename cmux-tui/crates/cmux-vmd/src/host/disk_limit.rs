@@ -14,14 +14,14 @@ pub(super) fn rootfs_drive(disk_mbps: u32, disk_iops: u32) -> Value {
         // A token bucket refilled each second: MB/s in bytes.
         limiter.insert(
             "bandwidth".into(),
-            json!({"size": u64::from(disk_mbps) * 1_000_000, "refill_time": 1000}),
+            json!({"size": u64::from(disk_mbps).saturating_mul(1_000_000), "refill_time": 1000}),
         );
     }
     if disk_iops > 0 {
         limiter.insert("ops".into(), json!({"size": u64::from(disk_iops), "refill_time": 1000}));
     }
-    if !limiter.is_empty() {
-        body["rate_limiter"] = Value::Object(limiter);
+    if let (false, Some(obj)) = (limiter.is_empty(), body.as_object_mut()) {
+        obj.insert("rate_limiter".into(), Value::Object(limiter));
     }
     body
 }
