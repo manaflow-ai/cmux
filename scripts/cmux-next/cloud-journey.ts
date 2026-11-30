@@ -8865,7 +8865,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const replaceAt = Date.now();
       let made: string | null = null;
       try {
-        const r = await exec(`cmux machine replace --for "cloud journey" --json 2>&1`, 200_000);
+        const r = await exec(`${GUEST}"$c" machine replace --for "cloud journey" --json 2>&1`, 200_000);
         const v = machineReplaceVerdict(r.stdout.trim());
         made = v.machine;
         J.record({ step: MACHINE_REPLACE_STEP, status: v.status, ms: Date.now() - replaceAt, detail: v.detail });
