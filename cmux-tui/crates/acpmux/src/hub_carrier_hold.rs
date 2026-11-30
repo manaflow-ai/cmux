@@ -247,3 +247,33 @@ impl HubCarrier {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::next_held;
+
+    /// A held name the address book does not list yet is read again until it resolves, and a key
+    /// already held is not held twice; a machine re-keyed later is held under its new key.
+    #[test]
+    fn hub_carrier_held_names_resolve_on_a_later_read() {
+        let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
+        let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
+        let key_b2 = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=".to_owned();
+        let names: Vec<String> = vec!["cp-1".into(), "cp-2".into()];
+        let mut held: Vec<String> = Vec::new();
+        // First read: only cp-1 is listed.
+        let (fresh, unlisted) = next_held(&names, &[(key_a.clone(), "cp-1".into())], &held);
+        assert_eq!((fresh.clone(), unlisted), (vec![key_a.clone()], vec!["cp-2".to_owned()]));
+        held.extend(fresh);
+        // Later read: cp-2 appears; cp-1 is not held again.
+        let book = vec![(key_a.clone(), "cp-1".into()), (key_b.clone(), "cp-2".into())];
+        let (fresh, unlisted) = next_held(&names, &book, &held);
+        assert_eq!((fresh.clone(), unlisted), (vec![key_b.clone()], Vec::<String>::new()));
+        held.extend(fresh);
+        // Steady state: nothing new.
+        assert_eq!(next_held(&names, &book, &held), (Vec::new(), Vec::new()));
+        // cp-2 re-imaged under a new key.
+        let book = vec![(key_a, "cp-1".into()), (key_b2.clone(), "cp-2".into())];
+        assert_eq!(next_held(&names, &book, &held), (vec![key_b2], Vec::new()));
+    }
+}
