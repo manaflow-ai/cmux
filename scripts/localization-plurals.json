@@ -722,6 +722,12 @@
       1
     ]
   },
+  "terminal.copyConfirmation.characters": {
+    "source": "Copied %lld characters",
+    "arguments": [
+      1
+    ]
+  },
   "terminalSharing.chip.hiddenColumns": {
     "source": "%ld cols hidden",
     "arguments": [
