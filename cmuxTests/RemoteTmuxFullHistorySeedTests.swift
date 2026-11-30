@@ -297,6 +297,30 @@ import Testing
         #expect(search.state == .notLoaded)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aReseedPaintedAfterTheLoadsRowsRunsTheSearchOverItsRows() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        // Each rerun notes whether the reconnect's rows were on the surface when it ran.
+        var replacementPainted = false
+        var reruns: [Bool] = []
+        search.rerunSearch = { reruns.append(replacementPainted) }
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+        sessionMirror.routeSeed(paneId: 7, seed: Self.seed(.fullHistory))
+        replacementPainted = true
+
+        #expect(await load.value == false)
+        // The open search covered the load's rows, which are gone, so it runs once more
+        // over the rows the reconnect painted.
+        #expect(reruns == [true])
+    }
+
     @Test(.timeLimit(.minutes(1))) func aReseedPaintedBeforeTheLoadsRowsLeavesTheLoadLoaded() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
