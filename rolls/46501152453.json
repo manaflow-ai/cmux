@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46501152453",
+  "recorded_at": "2026-11-30T20:25:41Z",
+  "reason": "cmux-tui 7fbc9eccf062 changes the image's cmux-tui (pinned 65302146bf5a)",
+  "dry_run": false,
+  "cmux_tui": "7fbc9eccf062709aa1202f79f2eafb1e9ea035e5",
+  "fixes": [
+    {
+      "sha": "cd80fa4e997c7e3803df0a7b54eafd004e62ab95",
+      "mergedAt": "2026-11-30T19:19:44Z",
+      "subject": "acpmux: stalled readers past 64 MB keep 256 KB, so bigchat ls stops swapping (#69795)"
+    },
+    {
+      "sha": "68b9aa4a0f12d89f7e913324f7f0e2ca81cbdd5f",
+      "mergedAt": "2026-11-30T19:18:00Z",
+      "subject": "cmux-mobile-link: dial picks the peer relay from presence (RFD 0142 T-d, flagged off) (#69450)"
+    },
+    {
+      "sha": "2f1be3132c546ff04383ae11b08e840e21afbe79",
+      "mergedAt": "2026-11-30T11:16:58-08:00",
+      "subject": "acpmux tests: the hibernate test moves the clock only after the turn's tool call"
+    },
+    {
+      "sha": "c4ce1001651adb20b42cfb2f090e27dbb2639038",
+      "mergedAt": "2026-11-30T19:14:14Z",
+      "subject": "acpmux: a sandboxed CLI trusts an unmapped root's state path ancestor (#69754)"
+    },
+    {
+      "sha": "3b263b163bd8df4b83b8b59a01060a42bede7d8c",
+      "mergedAt": "2026-11-30T19:02:13Z",
+      "subject": "Remote commands on a Windows PC: its hub carrier serves the session circuit (#67782)"
+    },
+    {
+      "sha": "0d92b06d659dc05518e19e4a93a886d70034b366",
+      "mergedAt": "2026-11-30T18:54:56Z",
+      "subject": "acpmux session route: a host whose link is down is asked over every route before it is dead (#69776)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T20:25:41Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
