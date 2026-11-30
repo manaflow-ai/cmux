@@ -2561,7 +2561,7 @@ pre.cv-math-source {
      so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
      off or reduced motion drops it (below), so the host's clock rules again. */
-  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms))); /* motion-allow: a look's own arrive step, falling back to the scale */
   /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
      subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
      2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when

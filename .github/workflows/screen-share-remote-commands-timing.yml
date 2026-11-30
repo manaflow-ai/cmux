@@ -88,8 +88,17 @@ jobs:
           # A failed read must not read as a fork: run 46359778127's GET was refused by a spent installation
           # budget (HTTP 403), `read < <(...)` swallowed it, and the step said "#67638 is from a fork ()".
           # Retry a rate-limit refusal for up to 5 min, then name it; any other refusal fails as itself.
+          # First over git, which spends no API budget (runs 46513455263 and 46520795790 found the installation's
+          # budget spent for 5 min straight): the PR's head ref, and the same-repository check as "that commit is
+          # the tip of one of this repository's branches" (a fork's head is not). The API is the fallback.
+          pr_row=""
+          refs="$(git ls-remote "https://github.com/$GH_REPO.git" "refs/pull/$PR/head" 'refs/heads/*' 2>/dev/null || true)"
+          head="$(printf '%s\n' "$refs" | awk -v r="refs/pull/$PR/head" '$2 == r {print $1; exit}')"
+          if [ -n "$head" ] && printf '%s\n' "$refs" | awk -v h="$head" '$1 == h && $2 ~ /^refs\/heads\// {f=1} END {exit !f}'; then
+            pr_row="$(printf '%s\t%s' "$head" "$GH_REPO")"
+          fi
           tries=0
-          while :; do
+          while [ -z "$pr_row" ]; do
             if pr_row=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '[.head.sha, .head.repo.full_name] | @tsv' 2>"$RUNNER_TEMP/pr.err"); then
               break
             fi
