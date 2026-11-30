@@ -103,15 +103,68 @@ const GRAPHQL_MERGE_WRITES: [&str; 4] = [
     "enqueuePullRequest",
 ];
 
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("github_content regex {pattern}: {e}"))
+/// A constant pattern; one that does not compile matches nothing (no panic: the crash ratchet),
+/// and `every_pattern_compiles` fails the tests instead.
+pub(crate) struct Re(Option<Regex>);
+
+impl Re {
+    fn is_match(&self, haystack: &str) -> bool {
+        self.0.as_ref().is_some_and(|r| r.is_match(haystack))
+    }
+    fn replace<'h>(&self, haystack: &'h str, with: &str) -> std::borrow::Cow<'h, str> {
+        match &self.0 {
+            Some(r) => r.replace(haystack, with),
+            None => std::borrow::Cow::Borrowed(haystack),
+        }
+    }
+    fn replace_all<'h>(&self, haystack: &'h str, with: &str) -> std::borrow::Cow<'h, str> {
+        match &self.0 {
+            Some(r) => r.replace_all(haystack, with),
+            None => std::borrow::Cow::Borrowed(haystack),
+        }
+    }
+    fn captures_iter<'h>(&self, haystack: &'h str) -> impl Iterator<Item = regex::Captures<'h>> {
+        self.0.iter().flat_map(move |r| r.captures_iter(haystack))
+    }
 }
 
-static API_HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^https?://[^/]+/(api/v3/)?"));
-static GRAPHQL_HOST: LazyLock<Regex> = LazyLock::new(|| re(r"^https?://[^/]+/(api/)?(v3/)?"));
-static SLASHES: LazyLock<Regex> = LazyLock::new(|| re(r"/+"));
+fn re(pattern: &str) -> Re {
+    Re(Regex::new(pattern).ok())
+}
+
+/// Every pattern this module matches with, for `every_pattern_compiles`.
+#[cfg(test)]
+pub(crate) fn patterns() -> Vec<&'static Re> {
+    let mut all = vec![
+        &*API_HOST,
+        &*GRAPHQL_HOST,
+        &*SLASHES,
+        &*CONTENTS,
+        &*PULLS,
+        &*RECEIPT_PATH,
+        &*STATUS_PATH,
+        &*MERGE_PATH,
+        &*ISSUE_PATH,
+        &*MUTATION,
+        &*MUTATION_FIELD,
+        &*MADE_URL,
+    ];
+    all.extend(LANDING_API.iter().map(|(_, r)| r));
+    all
+}
+
+#[cfg(test)]
+impl Re {
+    pub(crate) fn compiled(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+static API_HOST: LazyLock<Re> = LazyLock::new(|| re(r"^https?://[^/]+/(api/v3/)?"));
+static GRAPHQL_HOST: LazyLock<Re> = LazyLock::new(|| re(r"^https?://[^/]+/(api/)?(v3/)?"));
+static SLASHES: LazyLock<Re> = LazyLock::new(|| re(r"/+"));
 /// (method, path) pairs of the landing REST writes (LANDING_API).
-static LANDING_API: LazyLock<[(&str, Regex); 5]> = LazyLock::new(|| {
+static LANDING_API: LazyLock<[(&str, Re); 5]> = LazyLock::new(|| {
     [
         ("POST", re(r"^repos/[^/]+/[^/]+/(pulls|issues)$")),
         ("POST", re(r"^repos/[^/]+/[^/]+/issues/\d+/comments$")),
@@ -120,19 +173,19 @@ static LANDING_API: LazyLock<[(&str, Regex); 5]> = LazyLock::new(|| {
         ("PUT", re(r"^repos/[^/]+/[^/]+/pulls/\d+/(merge|update-branch)$")),
     ]
 });
-static CONTENTS: LazyLock<Regex> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/contents(?:/.*)?$"));
-static PULLS: LazyLock<Regex> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls$"));
-static RECEIPT_PATH: LazyLock<Regex> =
+static CONTENTS: LazyLock<Re> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/contents(?:/.*)?$"));
+static PULLS: LazyLock<Re> = LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls$"));
+static RECEIPT_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls/\d+/(reviews|comments)(/.*)?$"));
-static STATUS_PATH: LazyLock<Regex> =
+static STATUS_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/statuses/[0-9a-fA-F]{7,40}$"));
-static MERGE_PATH: LazyLock<Regex> =
+static MERGE_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/pulls/\d+/(merge|update-branch)$"));
-static ISSUE_PATH: LazyLock<Regex> =
+static ISSUE_PATH: LazyLock<Re> =
     LazyLock::new(|| re(r"^repos/[^/]+/[^/]+/issues(?:/\d+/comments)?$"));
-static MUTATION: LazyLock<Regex> = LazyLock::new(|| re(r"\bmutation\b"));
-static MUTATION_FIELD: LazyLock<Regex> = LazyLock::new(|| re(r"\b([a-z]\w*)\s*\(\s*input\s*:"));
-static MADE_URL: LazyLock<Regex> = LazyLock::new(|| re(r"https://\S+/(issues|pull)/\d+"));
+static MUTATION: LazyLock<Re> = LazyLock::new(|| re(r"\bmutation\b"));
+static MUTATION_FIELD: LazyLock<Re> = LazyLock::new(|| re(r"\b([a-z]\w*)\s*\(\s*input\s*:"));
+static MADE_URL: LazyLock<Re> = LazyLock::new(|| re(r"https://\S+/(issues|pull)/\d+"));
 
 /// One gh call as gh_quota.py's `parse` reads it, as far as these two need.
 #[derive(Debug, Default, PartialEq, Eq)]
