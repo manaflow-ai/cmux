@@ -51,7 +51,7 @@ def evaluate(expression: str, context: dict):
     if text.startswith("${{"):
         text = text[3:].rsplit("}}", 1)[0]
     text = text.replace("!cancelled()", "True")
-    text = re.sub(r"\b(?:github|needs|inputs|vars)\.[A-Za-z0-9_.*-]+",
+    text = re.sub(r"\b(?:github|needs|inputs|vars|runner)\.[A-Za-z0-9_.*-]+",
                   lambda match: f"_ctx[{match.group(0)!r}]", text)
     text = text.replace("&&", " and ").replace("||", " or ")
     text = re.sub(r"!(?!=)", " not ", text)
