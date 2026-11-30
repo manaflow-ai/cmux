@@ -198,6 +198,10 @@ impl LaunchEndpoint {
         }
         Some(Self { kind, base_url: byo_endpoint::check_cloud_base_url(base_url).ok()?, models })
     }
+
+    pub(crate) fn harness(&self) -> &'static str {
+        self.kind.harness()
+    }
 }
 
 // Older daemons deny unknown route and profile keys. A reserved first-line comment keeps
