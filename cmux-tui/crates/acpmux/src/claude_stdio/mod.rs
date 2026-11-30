@@ -314,10 +314,15 @@ mod dedupe_search;
 pub(crate) use dedupe::enabled as dedupe_enabled;
 #[cfg(test)]
 pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
+pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
 mod dir_rules;
+mod hook_bytes;
+#[cfg(test)]
+mod hook_bytes_tests;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
+pub use hook_bytes::unlogged as hook_line_unlogged;
 #[cfg(test)]
 mod dedupe_tests;
 // Harness magic `pathRules`: a repo's rule loads when a session touches its paths.
@@ -421,6 +426,11 @@ const MAX_FAILED_AGENTS: usize = 64;
 /// the task's end arrives as its own event.
 pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
 
+/// The hub's `_meta` key on a steer sent now (`_meta.steerNow`) that is the person's own words
+/// (`hub/steer_end.rs`): its line says nothing after them (`steer_batch.rs` `STEP_STOPPED_NOTE`
+/// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
+pub const PERSON_STEER_NOW: &str = "personSteerNow";
+
 /// The internal ACP request that moves Claude Code's running work to the
 /// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
 /// Claude Code's `background_tasks` control request, for the task the tool
@@ -452,6 +462,17 @@ pub const SIDE_QUESTION: &str = "_acpmux/claude/side_question";
 /// makes its own recap (`away_summary`) only in its terminal UI, from the terminal's focus;
 /// under `-p` it never does.
 pub const RECAP: &str = "_acpmux/claude/recap";
+
+/// The internal ACP request that warms a pooled Claude Code before a chat takes it
+/// (`hub/pool/start.rs`): one tiny `side_question` on the idle process, so its first API
+/// connection and first-call setup happen while it waits, not on the person's first prompt. A
+/// side question adds nothing to the transcript, so the chat that takes it starts empty. On a
+/// lane VM (Claude Code 2.1.332, haiku, n=10) the taken chat's first reply was 2081 ms at p50
+/// against 2495 ms unwarmed (hq#35604).
+pub const WARM: &str = "_acpmux/claude/warm";
+
+/// What [`WARM`] asks: the shortest question with a one-word answer.
+pub(crate) const WARM_QUESTION: &str = "Reply with the single word ok.";
 
 /// The internal ACP request that gives the running Claude Code the session's new name
 /// (`hub/live_name.rs`), `{sessionId, name}`: its `/rename` line between turns (`live_name.rs`).
@@ -501,6 +522,7 @@ pub struct SpawnPlan {
 /// Moves Claude Code's per-machine system prompt sections into the first user message, so
 /// every chat on every folder shares one cached system prompt (`spawn_plan`).
 pub const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
+pub const HOOK_EVENTS_FLAG: &str = "--include-hook-events";
 
 /// Build the claude command line. `resume` reopens an existing Claude
 /// session (or forks it); `fresh_id` pins the id of a brand-new one so acpmux
@@ -567,6 +589,12 @@ pub fn spawn_plan(
     // 2026-11-09: "if we're doing th eproper cutting edge stuff"). A profile may pin it itself.
     if !profile.argv.iter().any(|a| a == EXCLUDE_DYNAMIC_FLAG) {
         args.push(EXCLUDE_DYNAMIC_FLAG.into());
+    }
+    // Each command hook's run as a `system/hook_response` line, so a turn's result can say how
+    // many bytes hooks added to its context (RFD 0179 build 10, hook_bytes.rs); the lines
+    // themselves stay out of the log and the client stream.
+    if !profile.argv.iter().any(|a| a == HOOK_EVENTS_FLAG) {
+        args.push(HOOK_EVENTS_FLAG.into());
     }
     // A later --model wins over one the profile pins in its argv.
     if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
@@ -646,10 +674,14 @@ pub struct Translator {
     gate: policy_gate::PolicyGate,
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
+    /// Harness magic `continue` (`hub/stop_condition.rs`): this turn's stops.
+    stop_continue: Mutex<crate::hub::stop_condition::Continuation>,
     /// Harness magic `pathRules` (path_rules.rs).
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).
     dir_rules: Arc<dir_rules::DirRules>,
+    /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
+    hook_bytes: hook_bytes::HookBytes,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -873,8 +905,10 @@ impl Translator {
             elicitations: Mutex::new(HashMap::new()),
             gate: Default::default(),
             dedupe: Default::default(),
+            stop_continue: Default::default(),
             path_rules: Default::default(),
             dir_rules: Default::default(),
+            hook_bytes: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,
@@ -1048,7 +1082,14 @@ impl Translator {
     }
 
     pub async fn take_stdin_replies(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.stdin_replies.lock().await)
+        let replies = std::mem::take(&mut *self.stdin_replies.lock().await);
+        // What acpmux's own callback hooks add to the context (hook_bytes.rs).
+        for reply in &replies {
+            if let Some(counted) = hook_bytes::reply_bytes(reply) {
+                self.hook_bytes.add(counted);
+            }
+        }
+        replies
     }
 
     /// Fires (keeping a permit when nobody waits) each time an answer worked out off the

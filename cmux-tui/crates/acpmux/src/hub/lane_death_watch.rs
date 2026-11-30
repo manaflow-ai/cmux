@@ -1,7 +1,11 @@
 //! Part of `Hub`; see `hub/mod.rs`. A lane on a peer that died tells the session here that
 //! started it, once per death (`lane_death_watch.rs` has the rules and why).
 //!
-//! On unless `ACPMUX_LANE_DEATH_WATCH=0`. Every [`TICK`] one pass reads this daemon's peer rows
+//! On unless `ACPMUX_LANE_DEATH_WATCH=0`. A pass runs when the peer rows change (a write to
+//! `remote_sessions` wakes it, with passes at most one [`TICK`] apart), when the first row's grace
+//! ends (`Watch::next_due`: a row reads dead with no change of its own only then), and one
+//! [`TICK`] after a pass that left a notice unsent. With no peers it never wakes: a pass every
+//! [`TICK`] woke the idle daemon (daemon_idle, 2026-11-29). One pass reads this daemon's peer rows
 //! (`remote_sessions`, kept live by every peer's list stream, and marked `unreachable` when a
 //! peer's link drops) and this daemon's live sessions. A dead row whose starter tag names a
 //! session here (its id, its name, or `HOST/NAME` with this machine's name) puts one hub-set
@@ -10,12 +14,17 @@
 //! takes next (`death_route::route`) and the command that runs it. Its prompt id is the same
 //! for every try of one death, so a resend never doubles it. Rows of this machine's own
 //! sessions are not read: a dead lane here is the local reports' (`hub/lane_reports.rs`).
+//!
+//! Restart intensity (RFD 0181 B8): a lane's [`MAX_DEATHS`]th death within [`WINDOW_MS`] logs
+//! `restart-intensity` at warn on every daemon. With `ACPMUX_RESTART_INTENSITY=1` its notice
+//! also says to take the work over instead of restarting it; off (the default) the notice is
+//! what it was.
 
 use super::*;
-use crate::lane_death_watch::{GRACE_MS, KIND, Notice, Watch};
+use crate::lane_death_watch::{GRACE_MS, KIND, MAX_DEATHS, Notice, WINDOW_MS, Watch};
 use std::collections::HashMap;
 
-/// How often the watch looks: a pass reads two in-memory lists.
+/// The least time between two passes (a pass reads two in-memory lists), and a retry's wait.
 pub(crate) const TICK: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Notices one pass sends at most; the rest go next pass.
@@ -24,6 +33,12 @@ const MAX_PER_PASS: usize = 20;
 /// Whether the watch is on (`ACPMUX_LANE_DEATH_WATCH=0` turns it off).
 fn enabled() -> bool {
     std::env::var("ACPMUX_LANE_DEATH_WATCH").map_or(true, |v| v.trim() != "0")
+}
+
+/// Whether restart intensity hands a looping lane over (`ACPMUX_RESTART_INTENSITY=1`); off,
+/// it is counted and logged only.
+fn intensity_on() -> bool {
+    std::env::var("ACPMUX_RESTART_INTENSITY").is_ok_and(|v| v.trim() == "1")
 }
 
 /// The local sessions a starter tag can name: id, name and `HOST/NAME` for this machine's
@@ -49,24 +64,53 @@ impl Hub {
             return;
         }
         let weak = Arc::downgrade(self);
+        let changes = self.remote_sessions.changes();
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
-            let mut every = tokio::time::interval(TICK);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut watch = Watch::default();
+            // A machine is down for this daemon from its start, not from a cached `lastSeen`.
+            let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
+                .born_at(crate::store::now_ms());
+            let mut due: Option<u64> = None;
+            let mut last: Option<tokio::time::Instant> = None;
             loop {
-                every.tick().await;
+                if let Some(last) = last {
+                    let wait = due.map(|at| {
+                        tokio::time::Instant::now()
+                            + std::time::Duration::from_millis(
+                                at.saturating_sub(crate::store::now_ms()),
+                            )
+                    });
+                    match wait {
+                        Some(at) => tokio::select! {
+                            () = changes.notified() => {}
+                            () = tokio::time::sleep_until(at) => {}
+                        },
+                        None => changes.notified().await,
+                    }
+                    // A burst of peer writes is one pass a `TICK`, as the timer's passes were;
+                    // the wait is only after a change, so an idle daemon has no deadline.
+                    if last.elapsed() < TICK {
+                        tokio::time::sleep_until(last + TICK).await;
+                    }
+                }
+                last = Some(tokio::time::Instant::now());
                 let Some(hub) = weak.upgrade() else { break };
                 if hub.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                hub.lane_death_pass(&mut watch, crate::store::now_ms()).await;
+                due = hub.lane_death_pass(&mut watch, crate::store::now_ms()).await;
             }
             RUNNING.store(false, Ordering::SeqCst);
         });
     }
 
-    /// One pass: each new death of a lane started here, told to its starter.
-    pub(crate) async fn lane_death_pass(self: &Arc<Self>, watch: &mut Watch, now_ms: u64) {
+    /// One pass: each new death of a lane started here, told to its starter. Answers when the next
+    /// pass is due with no change of the rows (ms since the epoch): the first grace to end, or a
+    /// `TICK` on when a notice is left to send.
+    pub(crate) async fn lane_death_pass(
+        self: &Arc<Self>,
+        watch: &mut Watch,
+        now_ms: u64,
+    ) -> Option<u64> {
         let hosts = {
             let mut h = vec![crate::pairing::machine_name(), crate::pairing::host_label()];
             h.dedup();
@@ -83,6 +127,24 @@ impl Hub {
             |p| local.contains_key(p),
             |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
         );
+        if let Some((down, held)) = watch.outage_began() {
+            tracing::warn!(
+                down,
+                held,
+                min = crate::lane_death_watch::OUTAGE_MIN_HOSTS,
+                "lane-death-outage: {down} of {held} machines read down at once; these are this \
+                 daemon's own links, not that many dead machines, so no lane death is told until \
+                 fewer are"
+            );
+        }
+        for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
+            tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
+                window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),
+                "restart-intensity: a lane died {} times within {} min", n.deaths,
+                WINDOW_MS / 60_000);
+        }
+        let due = watch.next_due(values.iter().map(|(_, _, v)| v), now_ms, GRACE_MS);
+        let mut left = notices.len() > MAX_PER_PASS;
         for n in notices.into_iter().take(MAX_PER_PASS) {
             let Some(parent) = local.get(&n.parent).cloned() else { continue };
             match self.lane_death_to_parent(parent, &n, now_ms).await {
@@ -91,10 +153,15 @@ impl Hub {
                         why = n.dead.why, "lane death told to its starter");
                     watch.told(&n);
                 }
-                Err(e) => tracing::warn!(lane = %n.key, parent = %n.parent,
-                    "lane death notice not sent; next pass tries again: {}", e.message),
+                Err(e) => {
+                    left = true;
+                    tracing::warn!(lane = %n.key, parent = %n.parent,
+                        "lane death notice not sent; next pass tries again: {}", e.message);
+                }
             }
         }
+        let retry = left.then(|| now_ms + TICK.as_millis() as u64);
+        due.into_iter().chain(retry).min()
     }
 
     /// Puts notice `n` in its starter `p`'s chat as a hub-set prompt; done once it is accepted.

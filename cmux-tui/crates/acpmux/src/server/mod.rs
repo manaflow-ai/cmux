@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -26,10 +26,11 @@ use tokio::sync::{Semaphore, broadcast, mpsc};
 /// Windows: the daemon socket is `cmux::local_socket` (AF_UNIX with its
 /// same-user checks), in `windows_socket.rs`.
 #[cfg(windows)]
-pub use windows_socket::{UnixListener, bind_unix, router_admin, serve_unix};
+pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
+mod abi_down;
 mod account_sign_in;
 mod accounts;
 #[cfg(test)]
@@ -93,6 +94,9 @@ mod fanout;
 #[cfg(test)]
 #[path = "fanout_encode_tests.rs"]
 mod fanout_encode_tests;
+#[cfg(test)]
+#[path = "fanout_row_tests.rs"]
+mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
@@ -105,12 +109,14 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
+mod github_write;
+mod github_write_leaks;
+mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
 mod history;
-pub(crate) mod host_notice;
 pub(crate) mod host_power;
 mod http_refusal;
 mod in_flight;
@@ -146,6 +152,8 @@ pub(crate) mod machine_enroll;
 mod machine_files_relay;
 pub(crate) mod machine_health;
 mod machine_join_ssh;
+mod machine_ports_relay;
+mod machine_relays;
 #[cfg(feature = "hub-carrier")]
 mod machine_routes;
 mod machine_tunnel;
@@ -159,6 +167,7 @@ pub mod mesh_relay;
 pub(super) mod mesh_send;
 #[cfg(test)]
 mod message_notice_tests;
+pub(crate) mod methods;
 #[cfg(test)]
 #[path = "mirror_relay_tests.rs"]
 mod mirror_relay_tests;
@@ -174,7 +183,10 @@ mod outbound;
 #[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
+/// A delivery the hub does not list, handed to the send relay that does (`outbox_broker.rs`).
+mod outbox_broker;
 mod pairing;
+mod parked_waits;
 mod paused_files;
 pub mod peer_auth;
 mod peer_demand_wait;
@@ -195,6 +207,7 @@ mod processes;
 mod project_new;
 mod prompt_cancel;
 mod prompt_coach;
+mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
 #[cfg(all(test, target_os = "linux"))]
@@ -230,6 +243,7 @@ pub(crate) mod shutdown_drain;
 #[cfg(test)]
 #[path = "shutdown_drain_tests.rs"]
 mod shutdown_drain_tests;
+mod shutdown_reason;
 mod sign_in_follow;
 #[cfg(test)]
 #[cfg(unix)]
@@ -260,9 +274,11 @@ pub mod tailnet_ingress;
 pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
+mod team_settings;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
+mod wake_move;
 // What one change costs the watchers at 100, 1,000 and 3,000 sessions (manual).
 #[cfg(unix)]
 mod unix_bind;
@@ -276,7 +292,6 @@ mod chunk_fanout_bench;
 pub mod upload_frames;
 mod vault;
 mod view;
-mod vm_host;
 pub(crate) mod wait;
 #[cfg(test)]
 #[cfg(unix)]
@@ -514,6 +529,9 @@ pub struct Conn {
     /// The features its `initialize` listed (`client_features.rs`): a gated notification goes
     /// to it only once it listed the gate.
     client_features: client_features::ClientFeatures,
+    /// The ABI revision its hello named when older than this build's and covered by the compat
+    /// file (`abi_compat.rs`), else 0: its events and replies are written down to it.
+    abi_down: AtomicU32,
     /// Compact text chunks on its event streams (`chunk_deltas.rs`), when its `initialize` asked.
     chunk_deltas: chunk_deltas::ChunkDeltas,
     /// The client asked, in its `initialize` (`_meta.acpmux.sessionChangedDelta`), to hear a chat's
@@ -559,6 +577,9 @@ pub struct Conn {
     caller: std::sync::OnceLock<String>,
     /// The session a first unix `initialize` named with a token that did not prove it.
     pub(super) unproven_caller: std::sync::OnceLock<String>,
+    /// The machine name a peer link's `initialize` declared (`caller_stats::peer_machine`):
+    /// a stats label only, never a proof.
+    pub(super) peer_machine: std::sync::OnceLock<String>,
     /// What a first unix `initialize` declared about its caller (`cli_caller.rs`); unset for a
     /// client that is no acpmux CLI and declared nothing.
     declared: std::sync::OnceLock<crate::cli_caller::Declared>,
@@ -852,6 +873,7 @@ impl Conn {
             pid,
             proven: session.as_ref().is_some_and(|(_, proven)| *proven),
             session: session.map(|(id, _)| id),
+            host: self.peer_machine.get().cloned(),
         }
     }
 
@@ -1043,6 +1065,10 @@ impl Conn {
         if crate::perf_watch::on() {
             self.perf_bytes(|| crate::rpc::method::SESSION_UPDATE.to_owned(), line.len());
         }
+        if let Some(line) = self.written_down_line(line) {
+            self.out.push(line);
+            return;
+        }
         self.out.push(line.to_owned());
     }
 
@@ -1097,6 +1123,8 @@ impl Conn {
         let base = redacted.as_ref().unwrap_or(msg);
         let masked = (!self.raw_text).then(|| peer_text::masked(base)).flatten();
         let msg = masked.as_ref().unwrap_or(base);
+        let down = self.written_down(msg, reply_to);
+        let msg = down.as_ref().unwrap_or(msg);
         // No message larger than one frame (`rpc::MAX_MESSAGE_BYTES`): a reply goes as its error,
         // a notification is left out and the client reads again from its last record.
         match msg.bounded_line_replying(reply_to) {
@@ -1161,6 +1189,7 @@ impl Conn {
         claim: Option<&in_flight::Claim>,
         result: Arc<String>,
     ) -> bool {
+        let result = self.written_down_result(method, result);
         // A result past the cap alone is refused before its line is made: no copy of it.
         let (line, bytes, whole) = if result.len() > crate::rpc::MAX_MESSAGE_BYTES {
             let error = Message::err(id.clone(), RpcError::too_large(result.len())).to_line();
@@ -1213,6 +1242,8 @@ impl Conn {
         self.raise_gate();
         let masked = (!self.raw_text).then(|| peer_text::masked(msg)).flatten();
         let msg = masked.as_ref().unwrap_or(msg);
+        let down = self.written_down(msg, None);
+        let msg = down.as_ref().unwrap_or(msg);
         let line = msg.bounded_line().map_err(RpcError::too_large)?;
         if self.out.is_closed() || !self.out.push(line) {
             return Err(RpcError::internal("the connection that would answer ended"));
@@ -1284,6 +1315,7 @@ impl Conn {
         true
     }
     /// This daemon's own chats this connection is attached to.
+    #[allow(dead_code)]
     fn local_attached_ids(&self) -> Vec<String> {
         let subs = self.subs.lock_or_recover();
         subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
@@ -1345,10 +1377,10 @@ pub async fn listen_unix(hub: Arc<Hub>, path: PathBuf) -> Result<()> {
 pub(crate) use unix_bind::bind_daemon_unix;
 #[cfg(unix)]
 pub use unix_bind::bind_unix;
-#[cfg(unix)]
-pub(crate) use unix_bind::peer_uid_allowed;
 #[cfg(all(test, unix))]
 use unix_bind::tighten_socket_dir;
+#[cfg(unix)]
+pub(crate) use unix_bind::{peer_uid_allowed, stream_peer_uid};
 
 #[cfg_attr(not(any(feature = "tailnet", feature = "hub-carrier")), allow(unused_imports))]
 pub(crate) use crate::accept_errors::accept_ends_listener;
@@ -1365,33 +1397,19 @@ pub async fn serve_unix_with_v2(
     listener: UnixListener,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) -> Result<()> {
-    // The daemon's beat (`daemon/hung_holder.rs`): this loop runs and accepts. A beat window with
-    // failed accepts and none that worked (EMFILE, a broken listener) writes none, so a waiter
-    // replaces a daemon stuck that way; an idle one beats on.
-    let mut beat = tokio::time::interval(crate::daemon::hung_holder::BEAT_EVERY);
-    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let (mut failed, mut accepted) = (0u32, 0u32);
+    // The daemon's beat (`daemon/hung_holder.rs`), written as this loop accepts: no timer on an
+    // idle daemon; a loop not polled, or failing every accept (EMFILE), writes none.
+    let mut beat = crate::daemon::hung_holder::AcceptBeat::start();
     loop {
-        let next = tokio::select! {
-            next = listener.accept() => next,
-            _ = beat.tick() => {
-                if failed == 0 || accepted > 0 {
-                    crate::daemon::hung_holder::beat(crate::daemon::hung_holder::Phase::Serving);
-                }
-                (failed, accepted) = (0, 0);
-                continue;
-            }
-        };
-        let (stream, _) = match next {
+        let (stream, _) = match listener.accept().await {
             Ok(s) => s,
             Err(e) => {
-                failed = failed.saturating_add(1);
                 tracing::warn!("accept failed: {e}");
                 tokio::time::sleep(accept_retry_delay(&e)).await;
                 continue;
             }
         };
-        accepted = accepted.saturating_add(1);
+        beat.accepted();
         serve_accepted(hub.clone(), stream, v2.clone());
     }
 }
@@ -1407,11 +1425,23 @@ pub(crate) fn serve_accepted(
 ) {
     // The socket's mode admits this user only; the peer's uid says so again (one
     // getsockopt, its pid read from the same answer below).
-    let cred = stream.peer_cred().ok();
+    let cred = stream.peer_cred();
+    // On macOS tokio reads the pid (LOCAL_PEERPID) in the same call, so a pid it cannot read lost
+    // the uid too and refused a peer that is this user (a Nightly's customize chat never started:
+    // "refused a socket peer that is not this user uid=None"). The uid alone decides.
+    let uid = match &cred {
+        Ok(c) => Some(c.uid()),
+        Err(_) => {
+            use std::os::fd::AsRawFd;
+            unix_bind::peer_uid(stream.as_raw_fd())
+        }
+    };
+    let cred_err = cred.as_ref().err().map(|e| e.to_string());
+    let cred = cred.ok();
     // SAFETY: geteuid has no preconditions and cannot fail.
     let own = unsafe { libc::geteuid() };
-    if !peer_uid_allowed(cred.map(|c| c.uid()), own) {
-        tracing::warn!(uid = ?cred.map(|c| c.uid()), "refused a socket peer that is not this user");
+    if !peer_uid_allowed(uid, own) {
+        tracing::warn!(uid = ?uid, cred_err = ?cred_err, "refused a socket peer that is not this user");
         return;
     }
     tokio::spawn(async move {
