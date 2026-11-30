@@ -155,8 +155,10 @@ public final class CmuxDialogCenter {
     /// Ends dialog `id` as its cancel answer (tab closed, app quitting,
     /// the asking page navigated away).
     @discardableResult
-    public func dismiss(_ id: Int) -> Bool {
+    public func dismiss(_ id: Int, file: StaticString = #fileID, line: UInt = #line) -> Bool {
         guard let entry = entries[id] else { return false }
+        // Which path cancelled a confirmation (window closed, scope ended, host dropped it, quit): one app.log line.
+        if entry.spec.identifier == "cmux.dialog.confirmation" { FileHandle.standardError.write(Data("dialog \(id) dismissed at \(file):\(line)\n".utf8)) }
         finish(id, .dismissed(entry.spec, values: values(of: entry)))
         return true
     }
