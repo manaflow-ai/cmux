@@ -116,7 +116,7 @@ public final class PerfProbes {
         try gate.requireEnabled(for: name)
         if name == "perf.layout_counters" {
             guard case .object(var report) = layoutCounters(params) else { return .null }
-            report["sources"] = nil // call sites stay out of the reply
+            if params["sources"]?.boolValue != true { report["sources"] = nil } // call sites only on {"sources": true}
             return .object(report)
         }
         guard let probe = recorders[name] else { throw ControlError.invalidParams("\(name) is not a perf probe") }

@@ -54,6 +54,9 @@ import Testing
         let counters = try probes.handle("perf.layout_counters", [:])
         #expect(counters["sources"] == nil) // call sites stay out of the reply
         #expect(counters["count"] == 1)
+        // `cmux app perf doctor` asks for the call sites to name the top callers.
+        let withSources = try probes.handle("perf.layout_counters", ["sources": true])
+        #expect(withSources["sources"] == ["x.swift:1": 1])
         let hangs = try PerfProbes.hangs(gate: probes.gate, watchdog: MainThreadWatchdog())
         #expect(hangs["records"] == nil) // counters only, never stacks
         #expect(hangs["frames_over_8_3ms"] != nil)
