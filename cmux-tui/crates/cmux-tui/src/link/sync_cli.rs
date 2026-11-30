@@ -66,6 +66,7 @@ pub(crate) mod project;
 pub(crate) mod project_back;
 mod project_hot;
 mod project_kept;
+mod project_records;
 pub(crate) mod project_pin;
 mod project_sync;
 pub(crate) mod size_cap;
