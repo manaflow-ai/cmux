@@ -268,13 +268,13 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   "src/agent-session/acpmux/changes/treeMotionDom.ts": { count: 4, what: "the changes tree's rows move and tint" },
   "src/agent-session/acpmux/changes/treeTitles.ts": { count: 2, what: "a long tree title's marquee" },
   "src/agent-session/acpmux/conversation/fold.ts": { count: 2, what: "a transcript block folds" },
-  "src/agent-session/acpmux/conversation/compoundScenarios.tsx": {
-    count: 1,
-    what: "the gallery's compound-motion scenarios grow the composer field",
-  },
   "src/agent-session/acpmux/conversation/motionTransaction.ts": {
     count: 1,
     what: "one motion for the thread when several movers shift its rows at once",
+  },
+  "src/agent-session/acpmux/conversation/rowFlip.ts": {
+    count: 1,
+    what: "the transcript rows under a toggled disclosure play from where they were drawn to their new place; rows, never a menu",
   },
   "src/agent-session/acpmux/conversation/unpopMorph.ts": {
     count: 2,
@@ -355,6 +355,10 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   "src/ui/motion/TextRoll.tsx": {
     count: 1,
     what: "a live one-line label's cell eases its width from the old words' to the new ones' as they roll",
+  },
+  "src/ui/hoverMarquee.ts": {
+    count: 2,
+    what: "a cut name in a row scrolls left on hover and springs back on leave (#66414); a row's text, never a popup",
   },
   "src/ui/noticeMorph.ts": {
     count: 1,

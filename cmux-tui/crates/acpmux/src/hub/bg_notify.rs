@@ -76,7 +76,7 @@ impl Hub {
                 || r.subagent.is_some()
                 || r.exit_code != Some(0)
                 || r.command != record.command
-                || !r.ended_at.is_some_and(|at| at < end)
+                || r.ended_at.is_none_or(|at| at >= end)
             {
                 return false;
             }
@@ -292,7 +292,7 @@ comes to you."
         let ok = notice.get("severity").and_then(Value::as_str) == Some("info");
         // An exit-0 end whose command handed off, in an idle chat, starts no turn
         // (`bg_handoff.rs`).
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         if super::bg_handoff::drops_end(dir, id, ok, idle, &mark) {
             return;
         }
@@ -326,8 +326,8 @@ comes to you."
         // can come, longer only in a loop ([`end_hold`]), then wakes the chat, and counts as
         // sent there. A failed one wakes the chat at once; the lead's own end in a running turn
         // steers in.
-        let listed = self.page_rule_lists(&session.meta().name);
-        let idle = session.turn().is_none() && session.meta().turn_count > 0;
+        let listed = self.page_rule_lists(&session.read_meta(|m| m.name.clone()));
+        let idle = session.turn().is_none() && session.read_meta(|m| m.turn_count) > 0;
         let hold = end_hold(ok, listed, orphan, idle, company, polling);
         if let Some(within) = hold {
             provenance.set(crate::prompt_provenance::WITHIN, json!(within));
@@ -857,7 +857,7 @@ fn unlocked(file: &std::fs::File) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use crate::hub::inbox::Item;
@@ -1145,7 +1145,7 @@ mod tests {
         assert_eq!(alone, Some(window), "nothing can join it");
         // The chat ended its turn to wait for this end: it hears of it about as soon as a
         // terminal agent's own background command would wake it, never 5 minutes on (#65869).
-        assert!(OWN_END_HOLD_MS <= 30_000);
+        const { assert!(OWN_END_HOLD_MS <= 30_000) };
     }
 
     /// A chat not on the list holds its own exit-0 end: an inbox item due within the burst window
@@ -1227,11 +1227,12 @@ mod tests {
         let mut next = ended("p2", &session, 0);
         next.ended_at = Some(now);
         hub.bg_end_to_chat(&session, &dir, &next, None).await;
-        let inbox = session.inbox();
-        let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
-        assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
-        assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
-        drop(inbox);
+        {
+            let inbox = session.inbox();
+            let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
+            assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
+            assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
+        }
         // An earlier end of the same command that was handed off (dropped, never shown) is no
         // loop either.
         std::fs::write(
@@ -1300,7 +1301,7 @@ mod tests {
 /// tasks running, the watcher thread's context switches over 10 idle seconds, then the delay
 /// from each task's end (its lock let go) to its end firing. Touches only `watcher().watch`, so
 /// the same bench runs on a tree without the close watch.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod idle_bench {
     use super::*;
     use std::time::{Duration, Instant};

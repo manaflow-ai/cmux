@@ -38,15 +38,25 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
-mod forum_owner;
-mod lock_rank;
 #[cfg(unix)]
-pub(crate) mod machine_state_push;
+mod forum_owner;
+pub mod live_auto;
+mod lock_rank;
+/// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
+#[cfg(unix)]
+pub mod machine_state_push;
 pub mod remote_host;
+/// `list-workspaces {since}` state that `Mux` holds; the request side is `server::list_workspaces_delta`.
+pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
+mod chat_mark_error;
 pub mod chief_brains;
 mod chief_registry;
+mod client_public_id;
+mod clients_port;
+#[cfg(any(unix, windows))]
+mod clipboard_read_signal;
 mod command_context;
 mod conversation_drafts;
 mod conversation_inbox_once;
@@ -54,6 +64,8 @@ mod conversation_live;
 mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
+mod server_hooks;
+mod thread_qos;
 use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub mod blob_fetch;
@@ -128,6 +140,7 @@ mod resource_tab;
 mod restore_progress;
 pub mod safe_mode_flag;
 mod scripts;
+pub mod scrolled_back_anchor;
 mod serial_lanes;
 mod session_shutdown;
 mod shell_history;
@@ -148,6 +161,7 @@ mod holder_runtime;
 #[cfg(feature = "hotpatch")]
 pub mod hotpatch;
 mod surface;
+mod tab_projection;
 mod tasks_link;
 mod terminal_activity;
 #[cfg(unix)]
@@ -159,6 +173,8 @@ mod terminal_loss_cause;
 mod terminal_loss_log;
 mod terminal_metadata;
 mod terminal_tail;
+mod tree_reply_flight;
+mod tree_reply_text;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;

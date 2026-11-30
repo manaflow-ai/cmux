@@ -3425,6 +3425,40 @@
           },
           "description": "Client ids that acknowledged this notification through notification.ack. Sorted, unique. Per-client read state; the shared unread marker is unaffected."
         },
+        "delivery": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "desktop": {
+                "required": true,
+                "type": {
+                  "kind": "enum",
+                  "values": ["shown", "suppressed"]
+                }
+              },
+              "reason": {
+                "required": true,
+                "type": {
+                  "kind": "nullable",
+                  "value": {
+                    "kind": "primitive",
+                    "name": "string"
+                  }
+                }
+              },
+              "at_ms": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "decimal"
+                }
+              }
+            },
+            "extra": false
+          },
+          "description": "The app's desktop banner receipt, when available from notification.list in the current daemon run. at_ms is Unix epoch milliseconds."
+        },
         "extra": {
           "required": false,
           "type": {
@@ -9577,6 +9611,14 @@
           },
           "description": "Untracked files left out to keep the read bounded."
         },
+        "untracked_uncounted": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "uint32"
+          },
+          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
+        },
         "patch_page": {
           "required": false,
           "type": {
@@ -10860,6 +10902,14 @@
             "name": "uint32"
           },
           "description": "Untracked files left out to keep the read bounded."
+        },
+        "untracked_uncounted": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "uint32"
+          },
+          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
         },
         "patch_page": {
           "required": false,
@@ -41554,6 +41604,14 @@
           "pane": "optional"
         },
         "fields": {
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "selector",
+              "resource": "tab"
+            },
+            "description": "A tab of the target pane the new terminal goes right after, instead of the end of the pane's strip (tab-create-terminal-after-v1). With no pane selector it names a tab of the pane the tab lands in; a tab of another pane is refused. An agent's cmux tab create terminal or MCP tab_create_terminal with no place names its own latest tab in that pane, else the pane's selected tab."
+          },
           "created_by": {
             "required": false,
             "type": {

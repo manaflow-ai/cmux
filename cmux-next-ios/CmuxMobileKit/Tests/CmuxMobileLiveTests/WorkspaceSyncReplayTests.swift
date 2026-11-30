@@ -166,13 +166,13 @@ import Testing
     }
 
     /// The setup's one write carries the Mac's order and pins (`list-personal`,
-    /// `sidebar_layout.get`): the first list is the settled one, read once.
+    /// `sidebar_layout.get`, `sidebar.get`): the first list is the settled one, read once.
     @Test(.timeLimit(.minutes(1))) func setupBatchCarriesArrangement() async throws {
         let channel = ReplayDaemonChannel()
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone")
-        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 2)
+        #expect(await prepared.replies.value.count == WorkspaceSync.setupCount + 3)
         #expect(channel.listPersonalRequests == 1)
         #expect(channel.sidebarLayoutRequests == 1)
         await sync.bind(prepared, macID: "mac")
@@ -311,8 +311,12 @@ import Testing
     }
 
     /// A redial the Mac answers `unchanged` takes the projection back with the order and pins that
-    /// link's setup read (`WorkspaceProjection.adopt` rearranges): a workspace the Mac moved while
-    /// the phone was away is in its new place in the redial's first rows, not one list later.
+    /// link's setup read (`WorkspaceProjection.adopt` rearranges), so its first rows are in the
+    /// Mac's order, not one list later. On a real Mac a move bumps `tree_revision`, so the window is
+    /// narrower than "moved while away": `refresh()` reads the order (`loadArrangementIfStale`)
+    /// before its list, so a move between the two, or an order read that failed, leaves the
+    /// projection with the new revision and the old order. The test stands for that window: one
+    /// revision, held with one order, and a redial whose setup reads the other.
     @Test(.timeLimit(.minutes(1)))
     func anUnchangedRedialShowsTheMacsNewOrder() async throws {
         let mac = "m-\(UUID().uuidString.prefix(8).lowercased())"

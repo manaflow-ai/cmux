@@ -194,7 +194,11 @@ impl Translator {
         // Sent now (`_meta.steerNow`): the current step stops, so it reads the line at once; the
         // turn runs on. Not while a foreground subagent runs (`interrupt_ends_work`).
         let stops_step = now && !self.interrupt_ends_work().await;
-        if stops_step {
+        // The person asked for this stop: their words go alone (`PERSON_STEER_NOW`).
+        let meta = p.get("_meta");
+        let persons = meta.and_then(|m| m.get(super::PERSON_STEER_NOW)).and_then(Value::as_bool)
+            == Some(true);
+        if stops_step && !persons {
             content.push(json!({"type": "text", "text": STEP_STOPPED_NOTE}));
         }
         let from = p.pointer("/_meta/batch/from").and_then(Value::as_str);
