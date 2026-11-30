@@ -106,6 +106,60 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
     }
 
+    /// FEED-15's RestAfterFling motion through the Feed's web rows, under live rows: four fast swipes to place the
+    /// list, then twenty slow flings, each left 3 s to come to rest, the newest finished rows arriving on top. The
+    /// web views alive stay under the bound the whole way. Before the fix, this scroll grew the simulator's
+    /// WebContent processes without bound: FEED-15's diag run c436a380 reached 1,279 in six minutes (aws-m4pro-4,
+    /// 2026-11-30). `liveHz`: FEED-15's feed-live rate (3 a second) and its pressure84 (12).
+    @MainActor
+    func testTwentyFlingsThroughWebRowsHoldBoundedWebViews() { flings(liveHz: 3) }
+
+    @MainActor
+    func testTwentyFlingsThroughWebRowsUnderPressureHoldBoundedWebViews() { flings(liveHz: 12) }
+
+    @MainActor
+    private func flings(liveHz: Int) {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "\(liveHz)"
+        app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launch()
+        _ = feedChipsAfterSetup(app)
+        app.buttons["Finished"].firstMatch.tap()
+        let census = app.descendants(matching: .any)["feed.webCensus"]
+        XCTAssertTrue(census.waitForExistence(timeout: 30), "no web census element (CMUX_MOBILE_WEB_CENSUS)")
+        for _ in 0 ..< 4 { app.swipeUp(velocity: .fast) }
+        var lines: [String] = []
+        let began = Date()
+        for fling in 0 ..< 20 {
+            app.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 3)
+            // Read every fifth fling only: each read is an XCTest query, and the flings, not the queries, are
+            // what this case drives.
+            guard fling % 5 == 4 else { continue }
+            let value = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0)
+            let line = String(format: "WEBCENSUS flings live=%d fling=%d t_s=%.0f %@", liveHz, fling + 1, Date().timeIntervalSince(began), value)
+            print(line)
+            lines.append(line)
+        }
+        let note = XCTAttachment(string: lines.joined(separator: "\n"))
+        note.name = "web-census-flings-\(liveHz)"
+        note.lifetime = .keepAlways
+        add(note)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "feed-after-flings-\(liveHz)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let peak = lines.compactMap { Self.number("peak", in: $0) }.max() ?? -1
+        XCTAssertEqual(lines.count, 4, "a reading is missing:\n\(lines.joined(separator: "\n"))")
+        XCTAssertFalse(lines.contains { !$0.contains("peak=") }, "a reading had no census:\n\(lines.joined(separator: "\n"))")
+        XCTAssertGreaterThan(lines.compactMap { Self.number("created", in: $0) }.max() ?? 0, 0,
+                             "no row ever took a web view:\n\(lines.joined(separator: "\n"))")
+        XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
+    }
+
     /// The census's first reading numbered after `tick` that `accepts`, waiting for it as it comes (a reading every
     /// half second), at most 20 s; the last reading if none did.
     static func reading(_ census: XCUIElement, after tick: Int, accepts: @escaping (String) -> Bool = { _ in true }) -> String {

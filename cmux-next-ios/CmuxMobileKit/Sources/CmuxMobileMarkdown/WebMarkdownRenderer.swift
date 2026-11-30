@@ -1367,12 +1367,14 @@ final class WebMarkdownPlaces {
     /// This frame's takes: when its first came, and how many (a frame can run several passes).
     private var frameTakes: (start: CFTimeInterval, count: Int) = (0, 0)
 
-    /// Applies the demands of hosts whose list is still, up to `settleTakes` hosts taking a web view a frame and
-    /// within `settleBudget` of `began` (at least one change a pass), in this order: each web view a host leaving
-    /// gives back to the pool, taken at once by a host coming on (on screen first, top down); the hosts still
-    /// waiting; then the rest. A host that finds none (every web view held by a body with as much demand) waits for
-    /// the next pass, not for a web view coming free: only a pass lends to these hosts, so only `settleTakes` a
-    /// frame. True when some wait for the next frame.
+    /// Applies the demands of hosts whose list is still. First, without lending: each host coming on waits for a web
+    /// view (the pool keeps one for each), and each host leaving lets go of its own, all in this pass, so a body
+    /// more than a screen away holds none once a pass has seen it there (as when its list moves); what they give back
+    /// waits in the pool. Then, up to `settleTakes` hosts taking a web view a frame and within `settleBudget` of
+    /// `began` (at least one a pass): the hosts coming on (on screen first, top down), then the rest. A host that
+    /// finds none (every web view held by a body with as much demand) waits for the next pass, not for a web view
+    /// coming free: only a pass lends to these hosts, so only `settleTakes` a frame. True when some wait for the
+    /// next frame.
     private func settle(_ still: [(host: WebMarkdownUIView, demand: WebMarkdownRenderer.Demand)], since began: CFTimeInterval) -> Bool {
         typealias Change = (host: WebMarkdownUIView, demand: WebMarkdownRenderer.Demand)
         var losses: [Change] = [], gains: [(change: Change, top: CGFloat)] = [], others: [Change] = []
@@ -1388,15 +1390,24 @@ final class WebMarkdownPlaces {
         }
         guard !(losses.isEmpty && gains.isEmpty && others.isEmpty) else { return false }
         if began - frameTakes.start >= 1.0 / 60 { frameTakes = (began, 0) }
+        let renderer = WebMarkdownRenderer.shared
+        for gain in gains {
+            gain.change.host.mayTake = false
+            gain.change.host.demand = gain.change.demand
+        }
+        for change in losses {
+            // A web view let go goes to the pool, or to a host elsewhere that may take one now: counted as a take.
+            let attaches = renderer.attaches
+            change.host.demand = change.demand
+            frameTakes.count += renderer.attaches &- attaches
+            #if DEBUG
+            cost.settleChanges += 1
+            #endif
+        }
+        guard !(gains.isEmpty && others.isEmpty) else { return false }
         guard frameTakes.count < Self.settleTakes else { return true }
         gains.sort { ($0.change.demand, -$0.top) > ($1.change.demand, -$1.top) }
-        var order: [Change] = []
-        for index in 0..<max(losses.count, gains.count) {
-            if index < losses.count { order.append(losses[index]) }
-            if index < gains.count { order.append(gains[index].change) }
-        }
-        order += others
-        let renderer = WebMarkdownRenderer.shared
+        let order = gains.map(\.change) + others
         for (index, change) in order.enumerated() {
             let attaches = renderer.attaches
             // A host that may not take one is told what it needs first, then that it may take one.
