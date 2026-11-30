@@ -5,7 +5,6 @@ fn style() -> SplitStyle {
         minimum_pane_size: Size { width: 120., height: 80. },
         divider_thickness: 1.,
         divider_hit_thickness: 9.,
-        ..Default::default()
     }
 }
 
@@ -68,7 +67,6 @@ fn ratio_for_pointer_clamps_and_snaps() {
         minimum_b: None,
         snaps: vec![],
         snap_distance: 0.,
-        ..Default::default()
     };
     assert_eq!(ratio_for_pointer(&r), 0.25);
     r.pointer = 10.;
@@ -113,19 +111,17 @@ fn push_resize_widens_the_column() {
             frame: Rect::new(500., 0., 1., 600.),
             container: Rect::new(0., 0., 1001., 600.),
             minimum_a: 120.,
-            ..Default::default()
         }],
         viewport: 2000.,
         gap: 8.,
         divider_thickness: 1.,
-        ..Default::default()
     };
     let push = PushResize::start(&start).unwrap();
     assert_eq!(push.ancestors[0].leading, 500.);
     assert_eq!(push.ancestors[0].available, 1000.);
     let targets = push.targets(100.);
     assert_eq!(targets[1], DragValue::Ratio { split: "s1".into(), ratio: 600. / 1100. });
-    let mut docked = start.clone();
+    let mut docked = start;
     docked.docked = true;
     assert!(PushResize::start(&docked).is_none());
 }

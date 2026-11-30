@@ -461,20 +461,21 @@ impl PushResize {
 pub fn even_shares(total: f64, minimums: &[f64]) -> Vec<f64> {
     let mut held = vec![false; minimums.len()];
     loop {
-        let free: Vec<usize> = (0..minimums.len()).filter(|&i| !held[i]).collect();
-        if free.is_empty() {
+        let free = held.iter().filter(|h| !**h).count();
+        if free == 0 {
             return minimums.to_vec();
         }
-        let taken: f64 = (0..minimums.len()).filter(|&i| held[i]).map(|i| minimums[i]).sum();
-        let share = (total - taken) / free.len() as f64;
-        let raised: Vec<usize> = free.iter().copied().filter(|&i| minimums[i] > share).collect();
-        if raised.is_empty() {
-            return (0..minimums.len())
-                .map(|i| if held[i] { minimums[i] } else { share })
-                .collect();
+        let taken: f64 = minimums.iter().zip(&held).filter(|(_, h)| **h).map(|(m, _)| *m).sum();
+        let share = (total - taken) / free as f64;
+        let mut raised = false;
+        for (h, m) in held.iter_mut().zip(minimums) {
+            if !*h && *m > share {
+                *h = true;
+                raised = true;
+            }
         }
-        for i in raised {
-            held[i] = true;
+        if !raised {
+            return minimums.iter().zip(&held).map(|(m, h)| if *h { *m } else { share }).collect();
         }
     }
 }
@@ -521,15 +522,18 @@ pub fn even_row_heights(
     }
     // Round down, then hand the rest out by the largest remainders (a stable sort, as Swift's).
     let mut values: Vec<i64> = shares.iter().map(|s| s.floor() as i64).collect();
+    let remainders: Vec<f64> = shares.iter().zip(&values).map(|(s, v)| s - *v as f64).collect();
     let mut order: Vec<usize> = (0..shares.len()).collect();
     order.sort_by(|&x, &y| {
-        let rx = shares[x] - values[x] as f64;
-        let ry = shares[y] - values[y] as f64;
+        let rx = remainders.get(x).copied().unwrap_or(0.);
+        let ry = remainders.get(y).copied().unwrap_or(0.);
         ry.partial_cmp(&rx).unwrap_or(std::cmp::Ordering::Equal)
     });
     let rest = swift_max(0., (total - values.iter().sum::<i64>()) as f64) as usize;
     for &i in order.iter().take(rest) {
-        values[i] += 1;
+        if let Some(v) = values.get_mut(i) {
+            *v += 1;
+        }
     }
     Some(rows.iter().map(|r| r.id.clone()).zip(values).collect())
 }
