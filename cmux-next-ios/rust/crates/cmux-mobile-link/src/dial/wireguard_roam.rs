@@ -1832,6 +1832,8 @@ async fn send_message(socket: &WgDatagramSocket, peer: SocketAddr, message: &Roa
         RoamMessage::Ack { .. } | RoamMessage::Metered { .. } | RoamMessage::Reach { .. } => {
             socket.send_liveness(&bytes, peer, true).await
         }
+        // Only a reader makes one; nothing to send.
+        RoamMessage::Unknown => return,
     };
     if let Err(error) = result {
         tracing::debug!(%error, "roam message not sent");
@@ -2119,6 +2121,8 @@ async fn run_control(
                             resend_at = None;
                         }
                     }
+                    // A newer peer's message this build does not know: skipped.
+                    Ok(RoamMessage::Unknown) => {}
                     Err(error) => tracing::debug!(%error, "unreadable roam message"),
                 }
             }
