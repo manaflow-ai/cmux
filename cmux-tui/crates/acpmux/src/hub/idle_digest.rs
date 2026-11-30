@@ -293,7 +293,7 @@ pub(crate) fn write_blocking(
             }
         }
     };
-    std::fs::create_dir_all(path.parent()?).ok()?;
+    crate::home_fs::create_dirs(path.parent()?).ok()?;
     crate::home_fs::write(&path, text.as_bytes()).ok()?;
     Some(text.len())
 }
