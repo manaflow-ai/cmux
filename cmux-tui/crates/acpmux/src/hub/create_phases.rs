@@ -47,13 +47,13 @@ mod tests {
     #[test]
     fn marks_each_phase_since_the_last_and_wires_them_with_the_inner() {
         let mut phases = CreatePhases::start();
-        phases.mark("admit");
+        phases.mark("prepare");
         std::thread::sleep(std::time::Duration::from_millis(20));
         phases.mark("create");
         let wired = phases.wire(&[("claim", 1), ("spawn", 2)]);
         let mut names: Vec<&str> = wired.as_object().unwrap().keys().map(String::as_str).collect();
         names.sort_unstable();
-        assert_eq!(names, ["admit", "claim", "create", "spawn"]);
+        assert_eq!(names, ["claim", "create", "prepare", "spawn"]);
         assert!(wired["create"].as_u64().unwrap() >= 20);
         assert_eq!(wired["spawn"], 2);
         assert_eq!(phases.into_marks().len(), 2);

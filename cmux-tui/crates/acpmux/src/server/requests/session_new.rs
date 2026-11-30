@@ -155,7 +155,7 @@ pub(super) async fn create(
         Some(a) if a.if_live != crate::adopt::IfLive::Fork => None,
         _ => Some(hub.admit_new(ask(conn, &params, &who)).await?),
     };
-    phases.mark("admit");
+    phases.mark("prepare");
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();

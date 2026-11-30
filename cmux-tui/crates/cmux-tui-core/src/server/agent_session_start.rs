@@ -504,6 +504,11 @@ pub(crate) struct StartTimings {
     /// first pool rule it failed (`not_person`, `session_env`, ...), so a Cloud start's row says
     /// what kept it off a warm agent.
     session_new_unshaped: Option<String>,
+    /// acpmux's `startPhasesMs` (`acpmux` `hub/create_phases.rs`): where `session_new` went, as
+    /// `session_new_<phase>` ms, so a Cloud start's 7.5 s `session_new` with a warm agent (the
+    /// 2026-11-29T21:37Z cloud-chat-replies-production row) names its phase. Empty from an
+    /// older acpmux.
+    session_new_phases: Vec<(String, u64)>,
     /// The phase the start was in last ([`StartTimings::at`]): a bare `refused` names it in
     /// `data.step`, so its reader knows which call acpmux refused (the 2026-11-27T20:12Z
     /// notify-banner-click row said only "acpmux refused the request").
@@ -518,6 +523,21 @@ fn session_new_warm(created: &Value) -> Option<bool> {
         _ => None,
     }
 }
+
+/// acpmux's `startPhasesMs` in a `session/new` answer (`StartTimings::session_new_phases`):
+/// its known phases only, in acpmux's order, so nothing the answer adds lands in the row.
+fn session_new_phases(created: &Value) -> Vec<(String, u64)> {
+    let Some(phases) = created.pointer("/_meta/acpmux/startPhasesMs") else { return Vec::new() };
+    SESSION_NEW_PHASES
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), phases.get(*name)?.as_u64()?)))
+        .collect()
+}
+
+/// acpmux's create phases (`acpmux` `hub/create_phases.rs` marks in `requests/session_new.rs`
+/// and `hub/lifecycle.rs`), in the order they run: `create` holds `claim`, `spawn`, `defaults`.
+const SESSION_NEW_PHASES: [&str; 7] =
+    ["prepare", "create", "claim", "spawn", "defaults", "mode", "rest"];
 
 /// acpmux's `startPoolWhy` for an `unshaped` `session/new` (`StartTimings::session_new_unshaped`):
 /// the comma-joined snake_case rule names, else `unknown` (an older acpmux says only `unshaped`).
@@ -594,6 +614,9 @@ impl StartTimings {
         }
         if let Some(why) = &self.session_new_unshaped {
             out.insert("session_new_unshaped".to_owned(), json!(why));
+        }
+        for (phase, ms) in &self.session_new_phases {
+            out.insert(format!("session_new_{phase}"), json!(ms));
         }
         Value::Object(out)
     }
@@ -1451,6 +1474,7 @@ fn start_and_bind(
     let created = created?;
     timings.session_new_warm = session_new_warm(&created);
     timings.session_new_unshaped = session_new_unshaped(&created);
+    timings.session_new_phases = session_new_phases(&created);
     let settle = Instant::now();
     timings.at("settle");
     let session = created
