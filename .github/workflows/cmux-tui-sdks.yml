@@ -229,6 +229,10 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - ".github/actions/cargo-build-r2/**"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/cargo_target_strip.py"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/ci/warnings_policy.py"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -443,6 +447,10 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - ".github/actions/cargo-build-r2/**"
+      # Scripts and actions its steps run (as on push).
+      - "scripts/ci/cargo_target_strip.py"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/ci/warnings_policy.py"
   workflow_dispatch:
 
 concurrency:
