@@ -254,6 +254,7 @@ pub mod listener_record;
 pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
+pub mod lockdown;
 pub mod log_keep;
 pub mod log_sink;
 pub mod login_env;

@@ -126,10 +126,24 @@ fn settle_secs() -> u64 {
     })
 }
 
+/// How many more times, [`SETTLE_RETRY_SECS`] apart, the settle check asks a daemon that gave
+/// no pid before it calls it wedged. a Linux host, 2026-11-29: at load1 64 to 134 on
+/// 32 cores a good build (8a7d8a4ac) was still loading 36 chat logs (13.5 s) when its one
+/// settle ask landed; it missed that one answer, was rolled back and marked, and the host then
+/// refused the channel's build until a newer one. A wedged runtime answers none of these asks.
+const SETTLE_RETRIES: u32 = 4;
+/// Seconds between [`SETTLE_RETRIES`].
+const SETTLE_RETRY_SECS: u64 = 5;
+
 /// Waits `secs`, then prints the daemon's `--json daemon status` (a wedged daemon's CLI gives up
-/// on its hello and prints `"running": false`).
+/// on its hello and prints `"running": false`), asking [`SETTLE_RETRIES`] more times while the
+/// reply has no pid, so one answer missed on a loaded host is not read as a wedge.
 fn settle_script(secs: u64) -> String {
-    format!("sleep {secs}; ~/.local/bin/acpmux --json daemon status 2>/dev/null")
+    format!(
+        "sleep {secs}; i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); \
+         case \"$s\" in *'\"pid\":'*) break;; esac; [ \"$i\" -ge {SETTLE_RETRIES} ] && break; \
+         i=$((i+1)); sleep {SETTLE_RETRY_SECS}; done; printf '%s\\n' \"$s\""
+    )
 }
 
 /// Why the daemon that answered `first` did not answer as the same process `secs` later, in
