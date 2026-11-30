@@ -187,7 +187,7 @@ impl Host {
         }
         {
             let mut st = self.lock_state();
-            let live: HashSet<String> = st.machines.keys().cloned().collect();
+            let live: std::collections::HashSet<String> = st.machines.keys().cloned().collect();
             st.lease_renewed.retain(|id, _| live.contains(id));
             if !done.is_empty() {
                 st.lease_last = json!({"at_ms": now, "done": done.iter().map(|(id, a)| json!({"id": id, "action": a})).collect::<Vec<_>>()});

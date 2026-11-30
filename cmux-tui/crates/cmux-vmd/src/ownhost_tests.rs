@@ -33,7 +33,6 @@ fn snap(id: &str, vcpus: u8, mem_mib: u32) -> SnapshotMeta {
         mem_mib,
         egress: Egress::default(),
         created_unix_ms: 0,
-        last_used_unix_ms: 0,
     }
 }
 
