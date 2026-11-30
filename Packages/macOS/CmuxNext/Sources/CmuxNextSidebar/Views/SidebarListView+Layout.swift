@@ -164,16 +164,6 @@ extension SidebarListViewComponents {
         }
         return o
     }
-    /// Whether `group` sits somewhere under `ancestor`, by the groups' parent links (cycle-safe).
-    static func isNested(_ group: SidebarGroup, under ancestor: GroupID, in groups: [GroupID: SidebarGroup]) -> Bool {
-        var current = group.parent
-        var seen = Set<GroupID>()
-        while let id = current, seen.insert(id).inserted {
-            if id == ancestor { return true }
-            current = groups[id]?.parent
-        }
-        return false
-    }
     func realizationRect() -> NSRect {
         // A space page never scrolls: the rows in its frame, no overscan.
         if enclosingScrollView == nil, let pageViewport { return pageViewport }

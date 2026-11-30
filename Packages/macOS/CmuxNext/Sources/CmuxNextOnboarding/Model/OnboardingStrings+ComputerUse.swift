@@ -15,10 +15,6 @@ extension OnboardingStrings {
         String(localized: "onboarding.computerUse.ready", defaultValue: "Computer Use is ready.", bundle: .localizedModule)
     }
     static var computerUseAllow: String { String(localized: "onboarding.computerUse.allow", defaultValue: "Allow", bundle: .localizedModule) }
-    /// Allow's VoiceOver label, naming the grant ("Allow Accessibility").
-    static func computerUseAllowNamed(_ name: String) -> String {
-        String(format: String(localized: "onboarding.computerUse.allow.named", defaultValue: "Allow %@", bundle: .localizedModule), name)
-    }
     static var computerUseDone: String { String(localized: "onboarding.computerUse.done", defaultValue: "Done", bundle: .localizedModule) }
     static var computerUseNotNow: String { String(localized: "onboarding.computerUse.notNow", defaultValue: "Not Now", bundle: .localizedModule) }
     static func computerUseName(_ pane: ComputerUsePermissionPane) -> String {

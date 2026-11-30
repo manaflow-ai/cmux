@@ -325,11 +325,6 @@ public final class SettingsController {
         try await setSetting(at: BrowserHibernationSetting.neighborRadiusPath, to: value, by: .currentRun())
     }
 
-    /// Writes `ui.animationSpeed` through `setSetting`.
-    public func setAnimationSpeed(_ speed: MotionSpeed) async throws {
-        try await setSetting(at: AnimationSpeedSetting.configPath, to: .string(speed.rawValue), by: .currentRun())
-    }
-
     /// Writes `window.titlebar` through `setSetting`; the default
     /// ("minimal") removes the key, and the `window` object when it empties.
     public func setTitlebar(_ style: TitlebarStyle) async throws {

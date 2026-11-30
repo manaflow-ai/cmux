@@ -64,16 +64,6 @@ enum OnboardingStrings {
                               defaultValue: "Already saved with a different password: %@. cmux kept the saved password.",
                               bundle: .localizedModule), count)
     }
-    /// The finished line's password counts, counts only: skipped (other than conflicts), then
-    /// differing passwords that were kept. Empty when there is neither.
-    static func passwordsSummary(_ reports: [PasswordImportReport]) -> String {
-        let skipped = reports.reduce(0) { $0 + $1.notImportedOtherThanConflicts }
-        let conflicts = reports.reduce(0) { $0 + $1.conflicts }
-        var parts: [String] = []
-        if skipped > 0 { parts.append(passwordsSkipped(skipped.formatted(.number))) }
-        if conflicts > 0 { parts.append(passwordsConflicts(conflicts.formatted(.number))) }
-        return parts.joined(separator: " ")
-    }
     /// "Passwords skipped: 9" (already saved, or not a web sign-in).
     static func passwordsSkipped(_ count: String) -> String {
         String(format: String(localized: "onboarding.import.passwordsSkipped", defaultValue: "Passwords skipped: %@", bundle: .localizedModule), count)

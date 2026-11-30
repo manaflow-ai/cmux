@@ -87,8 +87,4 @@ enum EmailRedaction {
 }
 
 extension String {
-    /// This text with every email-like run shortened (`someone@example.com`
-    /// -> `s…@e…`); see `EmailRedaction`. For callers outside this module
-    /// that pass account data on (for example app operations).
-    public func redactingEmails() -> String { EmailRedaction.redactEmails(in: self) }
 }
