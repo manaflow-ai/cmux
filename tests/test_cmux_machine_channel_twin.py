@@ -161,26 +161,52 @@ class Wait(unittest.TestCase):
         self.assertLessEqual(len(calls), 7)
 
 
+class Carry(unittest.TestCase):
+    # LINE: origin/feat-cmux-next's first parents, newest first; N1..N3 are SHA's descendants.
+    N1, N2, N3 = "1" * 40, "2" * 40, "3" * 40
+
+    def line(self):
+        return [self.N3, self.N2, self.N1, SHA, P1]
+
+    def test_names_the_newest_contiguous_descendant_of_the_key(self):
+        keys = {SHA: "k", self.N1: "k", self.N2: "k", self.N3: "other", P1: "k"}
+        self.assertEqual(twin.carry(SHA, keys.get, self.line()), self.N2)
+
+    def test_a_key_change_ends_the_carry_even_when_it_comes_back(self):
+        keys = {SHA: "k", self.N1: "other", self.N2: "k", self.N3: "k"}
+        self.assertEqual(twin.carry(SHA, keys.get, self.line()), SHA)
+
+    def test_the_tip_is_this_commit(self):
+        self.assertEqual(twin.carry(SHA, {SHA: "k", P1: "k"}.get, [SHA, P1]), SHA)
+
+    def test_off_the_line_or_unreadable_names_this_commit(self):
+        self.assertEqual(twin.carry(SHA, lambda r: "k", [self.N1, P1]), SHA)
+        self.assertEqual(twin.carry(SHA, lambda r: "", self.line()), SHA)
+
+
 class Workflow(unittest.TestCase):
-    def test_the_twin_is_wired_to_the_waiters_and_the_points(self):
+    def test_a_twin_push_runs_no_waiter_and_the_points_carry_its_key(self):
+        # ONCE_PER_TREE: the twin's run points the newest commit of its key, so no job waits for its artifacts.
         text = (ROOT / ".github/workflows/cmux-machine-channel.yml").read_text()
         jobs = yaml.safe_load(text)["jobs"]
         self.assertIn("twin_run", jobs["plan"]["outputs"])
         self.assertIn("cmux_machine_channel_twin.py find", text)
-        for waiter, point in (("twin-x86_64", "point-x86_64"), ("twin-linux", "point-linux")):
-            w = jobs[waiter]
-            self.assertIn("needs.plan.outputs.twin_run != ''", w["if"])
-            self.assertIn("needs.plan.outputs.twin_run", w["concurrency"]["group"])
-            self.assertFalse(w["concurrency"]["cancel-in-progress"])
-            self.assertEqual(w["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("twin-x86_64", jobs)
+        self.assertNotIn("twin-linux", jobs)
+        self.assertNotIn("cmux_machine_channel_twin.py wait", text)
+        self.assertNotIn("twin_run", jobs["machine-channel-journey-baseline"]["if"])
+        for point in ("point-x86_64", "point-linux"):
             p = jobs[point]
-            self.assertIn(waiter, p["needs"])
-            self.assertIn(f"needs.{waiter}.outputs.from_run != ''", p["if"])
-            dl = [s for s in p["steps"] if "download-artifact" in str(s.get("uses", ""))]
-            self.assertTrue(dl and all(f"needs.{waiter}.outputs.from_run" in str(s["with"]["run-id"]) for s in dl))
-        self.assertIn("--target aarch64-unknown-linux-musl", str(jobs["twin-linux"]["steps"]))
-        self.assertNotIn("aarch64", str(jobs["twin-x86_64"]["steps"]))
-        self.assertIn("needs.plan.outputs.twin_run != ''", jobs["machine-channel-journey-baseline"]["if"])
+            self.assertNotIn("twin_run", p["if"])
+            run = "\n".join(str(s.get("run", "")) for s in p["steps"])
+            self.assertIn("cmux_machine_channel_twin.py carry", run)
+            self.assertLess(run.index('export GITHUB_SHA="$carry"'), run.index("cmux-machine-linux-bytes.sh early"))
+            self.assertIn('--committed-at "$(git show -s --format=%ct "$GITHUB_SHA")"', run)
+        self.assertIn("steps.point.outputs.commit", jobs["point-x86_64"]["outputs"]["commit"])
+        self.assertEqual(jobs["machine-channel-journey"]["with"]["commit"], "${{ needs.point-x86_64.outputs.commit }}")
+        journey = (ROOT / ".github/workflows/cloud-machine-channel-journey.yml").read_text()
+        self.assertIn("commit", yaml.safe_load(journey)[True]["workflow_call"]["inputs"])
+        self.assertNotIn("== github.sha", journey)
 
     def test_point_x86_64_needs_its_own_build_not_a_waiter(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
