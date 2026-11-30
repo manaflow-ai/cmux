@@ -1057,14 +1057,14 @@
       "tier": "ui",
       "kitExport": false,
       "status": "ready",
-      "summary": "A text field with suggestions over Base UI Autocomplete (a popup listbox under the field).",
+      "summary": "A text field with suggestions over Base UI Autocomplete (popup listbox under the field).",
       "extends": [],
       "props": [
         {
           "name": "autoHighlight",
           "type": "boolean | \"always\"",
           "optional": true,
-          "doc": "true: the first row highlights while filtering; \"always\": also before any typing."
+          "doc": "true: first row highlights while filtering; \"always\": also before typing."
         },
         {
           "name": "cancelOnBlur",
@@ -1076,13 +1076,13 @@
           "name": "completeOnTab",
           "type": "boolean",
           "optional": true,
-          "doc": "Set false when Tab should move focus to the next control."
+          "doc": "Set false to let Tab move focus on."
         },
         {
           "name": "completionText",
           "type": "((value: string) => string)",
           "optional": true,
-          "doc": "Readable Tab completion for suggestions identified by an opaque key."
+          "doc": "Readable Tab completion for opaque-key suggestions."
         },
         {
           "name": "defaultValue",
@@ -1094,7 +1094,7 @@
           "name": "empty",
           "type": "ReactNode",
           "optional": true,
-          "doc": "The line shown when there are no suggestions (\"No matches\"). It is Base UI's live Empty part (`role=\"status\"`, polite), so a screen reader hears it as the list empties."
+          "doc": "Line shown with no suggestions (\"No matches\"). It is Base UI's live Empty part (`role=\"status\"`, polite), so screen readers hear it as the list empties."
         },
         {
           "name": "emptyClassName",
@@ -1106,7 +1106,7 @@
           "name": "inline",
           "type": "boolean",
           "optional": true,
-          "doc": "Render the suggestions under the field in place (inside a popover) instead of in a popup."
+          "doc": "Render suggestions in place (inside a popover) instead of a popup."
         },
         {
           "name": "inputClassName",
@@ -1130,13 +1130,13 @@
           "name": "isItemCurrent",
           "type": "((value: string) => boolean)",
           "optional": true,
-          "doc": "The committed choice, distinct from the transient keyboard highlight."
+          "doc": "The committed choice, distinct from the keyboard highlight."
         },
         {
           "name": "isItemDisabled",
           "type": "((value: string) => boolean)",
           "optional": true,
-          "doc": "Disabled rows remain visible but cannot be highlighted or submitted."
+          "doc": "Disabled rows stay visible but cannot be highlighted or submitted."
         },
         {
           "name": "itemClassName",
@@ -1148,13 +1148,13 @@
           "name": "itemLabel",
           "type": "((value: string) => string | undefined)",
           "optional": true,
-          "doc": "A rich row's accessible name; its identity remains the stable suggestion string."
+          "doc": "A rich row's accessible name; identity stays the suggestion string."
         },
         {
           "name": "keepHeight",
           "type": "boolean",
           "optional": true,
-          "doc": "With `inline`: the list keeps its tallest height while mounted (until the window resizes), so narrowing it never resizes the popover and a field above it never moves under the caret (cx-6k6cg). For a list with no empty-state message of its own after it."
+          "doc": "With `inline`: the list keeps its tallest height while mounted (until window resize), so narrowing never resizes the popover or moves a field above it under the caret (cx-6k6cg). For lists with no empty-state message after them."
         },
         {
           "name": "label",
@@ -1172,7 +1172,7 @@
           "name": "listEnd",
           "type": "ReactNode",
           "optional": true,
-          "doc": "A line in the list's place (a list's \"nothing here yet\"): with `pinnedSuggestions`, after the scrolling rows and before bottom-pinned actions, so it never lands under them; without, after the list. Not a row: the arrows never reach it. With `pinnedSuggestions` it sits inside the listbox (the pinned actions are options of the same list), in a `role=\"presentation\"` wrapper, so it takes non-interactive text only: no buttons, links or live regions (an action belongs in `pinnedSuggestions`). The native popup (`native`, when the host draws the list) does not draw it."
+          "doc": "A line in the list's place (\"nothing here yet\"): with `pinnedSuggestions`, after the scrolling rows and before bottom-pinned actions; otherwise after the list. Not a row: arrows never reach it. With `pinnedSuggestions` it sits inside the listbox in a `role=\"presentation\"` wrapper, so only non-interactive text (no buttons, links, live regions). The `native` popup does not draw it."
         },
         {
           "name": "native",
@@ -1190,19 +1190,19 @@
           "name": "onCommand",
           "type": "((event: BaseUIKeyEvent) => void)",
           "optional": true,
-          "doc": "Handle a shortcut while the Base UI input owns focus. `preventDefault` skips the Combobox's own handling; `preventBaseUIHandler` also skips Base UI's (Return clicking the highlighted row)."
+          "doc": "Handle a shortcut while the Base UI input has focus. `preventDefault` skips the Combobox's own handling; `preventBaseUIHandler` also skips Base UI's (Return clicking the highlighted row)."
         },
         {
           "name": "onHighlight",
           "type": "((value: string | undefined, by: \"keyboard\" | \"pointer\" | \"none\") => void)",
           "optional": true,
-          "doc": "The highlighted suggestion changed; undefined when none is. `by` says whether the arrow keys (\"keyboard\") or the pointer (\"pointer\") moved it, so a caller can treat a passing pointer as less deliberate than a key press."
+          "doc": "The highlighted suggestion changed (undefined: none). `by` says whether arrow keys (\"keyboard\") or the pointer moved it, so callers can treat a passing pointer as less deliberate."
         },
         {
           "name": "onQuery",
           "type": "(value: string) => void",
           "optional": false,
-          "doc": "The text changed (typing, completion): compute new suggestions."
+          "doc": ""
         },
         {
           "name": "onSubmit",
@@ -1220,7 +1220,7 @@
           "name": "pinnedSuggestions",
           "type": "readonly string[]",
           "optional": true,
-          "doc": "Actions that stay put while the remaining suggestions scroll: below the field, or with `pinnedPlacement: \"bottom\"` under the list (the arrows reach them after the last row either way)."
+          "doc": "Actions that stay put while other suggestions scroll: below the field, or with `pinnedPlacement: \"bottom\"` under the list (arrows reach them after the last row)."
         },
         {
           "name": "placeholder",
@@ -1238,13 +1238,13 @@
           "name": "renderItem",
           "type": "((value: string) => ReactNode)",
           "optional": true,
-          "doc": "A row's content (a name over a path); default: the suggestion text. The row still submits and completes its suggestion string."
+          "doc": "A row's content (e.g. name over path); default: the suggestion text. The row still submits its suggestion string."
         },
         {
           "name": "rootClassName",
           "type": "string",
           "optional": true,
-          "doc": "Class for the Base UI root when the field and list are laid out together."
+          "doc": "Base UI root class when field and list are laid out together."
         },
         {
           "name": "suggestions",
@@ -1256,7 +1256,7 @@
           "name": "virtualRows",
           "type": "{ estimate: number; sizeKey?(item: string): string; }",
           "optional": true,
-          "doc": "Only the scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's scroller), so a list of thousands (the Projects picker, Leo 2026-11-04: \"opening the project picker lags like shit since we have so many\") opens in a frame. With `pinnedSuggestions` this windows at any length; any list windows past COMBOBOX_VIRTUAL_AFTER rows without it. `estimate` is a row's height in pixels before it is measured (default 28). `sizeKey` is a string that differs whenever a row's outer size can differ without its border box changing (a section heading drawn in the row's margin): a row whose `sizeKey` changes remounts and is measured again, and its size for one value is never reused for another."
+          "doc": "Only scrolling rows near the viewport are in the DOM (TanStack Virtual over the list's scroller), so thousands of rows (Projects picker, Leo 2026-11-04: \"opening the project picker lags like shit since we have so many\") open in a frame. With `pinnedSuggestions` it windows at any length; without, past COMBOBOX_VIRTUAL_AFTER rows. `estimate` is a row's pre-measure height in px (default 28). `sizeKey` differs whenever a row's outer size can change without its border box (a heading drawn in the margin): a changed `sizeKey` remounts and re-measures the row, and sizes are never reused across values."
         }
       ],
       "dataAttributes": [
@@ -1575,6 +1575,94 @@
       "doc": "docs/DepthLayer.md"
     },
     {
+      "name": "DeviceGlyph",
+      "file": "ui/DeviceGlyph.tsx",
+      "tier": "ui",
+      "kitExport": false,
+      "status": "ready",
+      "summary": "",
+      "extends": [],
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "kind",
+          "type": "\"cloud\" | \"iphone\" | \"ipad\" | \"macbook\" | \"mac-mini\" | \"imac\" | \"mac-studio\" | \"mac-pro\" | \"linux-desktop\" | \"linux-server\" | \"generic\"",
+          "optional": false,
+          "doc": ""
+        },
+        {
+          "name": "offline",
+          "type": "boolean",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "style",
+          "type": "CSSProperties",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "doc": ""
+        }
+      ],
+      "dataAttributes": [],
+      "galleryEntries": [
+        {
+          "id": "ui.device-glyph",
+          "title": "Device glyphs",
+          "file": "ui/DeviceGlyph.gallery.tsx",
+          "experimental": false,
+          "variants": []
+        }
+      ],
+      "doc": "docs/DeviceGlyph.md"
+    },
+    {
+      "name": "DeviceGlyphShapes",
+      "file": "ui/DeviceGlyph.tsx",
+      "tier": "ui",
+      "kitExport": false,
+      "status": "ready",
+      "summary": "",
+      "extends": [],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"cloud\" | \"iphone\" | \"ipad\" | \"macbook\" | \"mac-mini\" | \"imac\" | \"mac-studio\" | \"mac-pro\" | \"linux-desktop\" | \"linux-server\" | \"generic\"",
+          "optional": false,
+          "doc": ""
+        }
+      ],
+      "dataAttributes": [
+        "data-device"
+      ],
+      "galleryEntries": [
+        {
+          "id": "ui.device-glyph",
+          "title": "Device glyphs",
+          "file": "ui/DeviceGlyph.gallery.tsx",
+          "experimental": false,
+          "variants": []
+        }
+      ],
+      "doc": "docs/DeviceGlyphShapes.md"
+    },
+    {
       "name": "Dialog",
       "file": "ui/Dialog.tsx",
       "tier": "ui",
@@ -1657,6 +1745,7 @@
         }
       ],
       "dataAttributes": [
+        "data-dialog-corner",
         "data-host-glass",
         "data-host-glass-cover",
         "data-host-glass-role",
@@ -1679,6 +1768,16 @@
               "name": "closed",
               "props": "{}",
               "note": null
+            },
+            {
+              "name": "glass",
+              "props": "{ glass: true }",
+              "note": "The shared glass dialog (.ui-glass): today's corner, the button corner plus 24 padding, 32."
+            },
+            {
+              "name": "glass-native-corner",
+              "props": "{ glass: true }",
+              "note": "RFD 0207 Dialog corner, dialog-corner arm native (off by default): 16 padding, a 24 corner, the native dialog's; compare with glass (24 padding, 32)."
             },
             {
               "name": "open",
@@ -1770,6 +1869,16 @@
               "note": null
             },
             {
+              "name": "glass",
+              "props": "{ glass: true }",
+              "note": "The shared glass dialog (.ui-glass): today's corner, the button corner plus 24 padding, 32."
+            },
+            {
+              "name": "glass-native-corner",
+              "props": "{ glass: true }",
+              "note": "RFD 0207 Dialog corner, dialog-corner arm native (off by default): 16 padding, a 24 corner, the native dialog's; compare with glass (24 padding, 32)."
+            },
+            {
               "name": "open",
               "props": "{}",
               "note": null
@@ -1823,6 +1932,16 @@
               "name": "closed",
               "props": "{}",
               "note": null
+            },
+            {
+              "name": "glass",
+              "props": "{ glass: true }",
+              "note": "The shared glass dialog (.ui-glass): today's corner, the button corner plus 24 padding, 32."
+            },
+            {
+              "name": "glass-native-corner",
+              "props": "{ glass: true }",
+              "note": "RFD 0207 Dialog corner, dialog-corner arm native (off by default): 16 padding, a 24 corner, the native dialog's; compare with glass (24 padding, 32)."
             },
             {
               "name": "open",
@@ -2630,6 +2749,12 @@
           "doc": "Cmd-G in the field steps (default); false where a document-level handler already does."
         },
         {
+          "name": "hostGlass",
+          "type": "boolean",
+          "optional": true,
+          "doc": "The pill on the App's own transient glass under the page (glass/hostGlass.ts: level popover, role toast), as the native find pill; false keeps the page's glass. Find in Chat reads the find-glass experiment (`experiments.findGlass`, off by default)."
+        },
+        {
           "name": "icon",
           "type": "(role: FindPillIconRole) => ReactNode",
           "optional": false,
@@ -2740,6 +2865,9 @@
       ],
       "dataAttributes": [
         "data-cmux-command-focus",
+        "data-host-glass",
+        "data-host-glass-cover",
+        "data-host-glass-role",
         "data-none"
       ],
       "galleryEntries": [
@@ -2796,6 +2924,21 @@
               "name": "empty",
               "props": "{ noMatches: true, replace: true }",
               "note": "No matches uses the theme danger ink; disabled actions stay still."
+            },
+            {
+              "name": "glass-host",
+              "props": "{ glass: \"host\" }",
+              "note": "experiments.findGlass (off by default): the App's transient glass under the pill (data-host-glass, role toast)."
+            },
+            {
+              "name": "glass-host-busy",
+              "props": "{ glass: \"host\", busy: true }",
+              "note": "experiments.findGlass over busy transcript text: the glass keeps the pill legible."
+            },
+            {
+              "name": "glass-page",
+              "props": "{ glass: \"page\" }",
+              "note": "Shipped (the default): the page's own glass."
             },
             {
               "name": "matches",
@@ -3977,6 +4120,62 @@
         }
       ],
       "doc": "docs/Listbox.md"
+    },
+    {
+      "name": "MachineGlyph",
+      "file": "ui/DeviceGlyph.tsx",
+      "tier": "ui",
+      "kitExport": false,
+      "status": "ready",
+      "summary": "",
+      "extends": [],
+      "props": [
+        {
+          "name": "className",
+          "type": "string",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "fallback",
+          "type": "\"cloud\" | \"iphone\" | \"ipad\" | \"macbook\" | \"mac-mini\" | \"imac\" | \"mac-studio\" | \"mac-pro\" | \"linux-desktop\" | \"linux-server\" | \"generic\"",
+          "optional": false,
+          "doc": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "machine",
+          "type": "string",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "offline",
+          "type": "boolean",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "style",
+          "type": "CSSProperties",
+          "optional": true,
+          "doc": ""
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "doc": ""
+        }
+      ],
+      "dataAttributes": [],
+      "galleryEntries": [],
+      "doc": "docs/MachineGlyph.md"
     },
     {
       "name": "MediaCompare",
@@ -5597,7 +5796,7 @@
     },
     {
       "name": "MenuWindowRows",
-      "file": "ui/menuWindow.tsx",
+      "file": "ui/MenuWindowRows.tsx",
       "tier": "ui",
       "kitExport": false,
       "status": "ready",
@@ -7300,6 +7499,16 @@
               "name": "cloud-setup-unknown",
               "props": "{ ...cloudPicker, cloud: {} }",
               "note": null
+            },
+            {
+              "name": "codex-app-menu",
+              "props": null,
+              "note": "The codex-app profile: no search field until you type, and no Account row."
+            },
+            {
+              "name": "codex-app-menu-default",
+              "props": null,
+              "note": "Every profile's default list menu on a Codex chat: search field on top and an Account row."
             },
             {
               "name": "curated",
