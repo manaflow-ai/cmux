@@ -316,6 +316,17 @@ fn each_verb_carries_its_arguments() {
     let login = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
         "cwd": "/w", "vmKind": "owner", "login": true}));
     assert_eq!(login.args[11..], ["--interrupt", "--vm-kind", "owner", "--login-stdin"]);
+    // A setting that asks: the turn moves at its tool boundary and the older history follows.
+    let paced = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
+        "cwd": "/w", "vmKind": "owner", "toolWait": 900, "historyLater": 2}));
+    assert_eq!(
+        paced.args[11..],
+        ["--interrupt", "--vm-kind", "owner", "--tool-wait", "900", "--history-later", "2"]
+    );
+    // Zero is off, and an answer without the fields moves as before.
+    let off = call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b",
+        "cwd": "/w", "vmKind": "owner", "toolWait": 0, "historyLater": 0}));
+    assert_eq!(off.args[11..], ["--interrupt", "--vm-kind", "owner"]);
     // Move to Another Machine: a pull from the old machine, then a seed of the new one, in that order.
     let relay =
         call(json!({"verb": "agent-move", "from": "/a", "surface": 3, "to": "/b", "cwd": "/w",
