@@ -5,7 +5,9 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
-use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
+use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -799,6 +801,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                     errors::Code::Runtime,
                     "machine_auth_not_ok",
                     "this machine's agents do not reach models through the Cloud service",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
                 )
                 .with_exit(1);
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
