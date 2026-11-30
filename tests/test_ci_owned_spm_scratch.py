@@ -498,6 +498,25 @@ class Scratch(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.lease()
 
+    def test_a_submodule_gitlinks_empty_directory_stays_in_the_root(self):
+        # The daemon tests' same-tree fetch runs `git status` in the root: a missing gitlink directory
+        # reads ` D ghostty-next` and pin-cmux-tui.sh refuses the tree as dirty.
+        self.checkout()
+        git(self.workspace, "update-index", "--add", "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,ghostty-next")
+        git(self.workspace, "commit", "-qm", "gitlink")
+        (self.workspace / "ghostty-next").mkdir()
+        source = self.lease()
+        self.assertTrue((source / "ghostty-next").is_dir())
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+        status = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--ignore-submodules=dirty",
+                                 "--", "ghostty-next"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(status, "")
+        scratch.release_holders()
+        (source / "ghostty-next/stale.c").write_text("a deinit leaves nothing here")
+        source = self.lease()
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+
     def test_a_directory_the_cleanup_walk_cannot_read_fails_the_mirror(self):
         # os.walk skips a directory it cannot list unless told otherwise: its stale files would stay in the root.
         self.checkout()
@@ -1136,16 +1155,30 @@ class SeedRoot(unittest.TestCase):
 
     def test_the_second_root_is_tried_after_the_first_and_turns_off(self):
         self.assertEqual([root for root, _ in scratch.seed_roots({})],
-                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE])
+                         [scratch.SEED_WORKSPACE, scratch.SECOND_SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
         self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0"})],
+                         [scratch.SEED_WORKSPACE, scratch.THIRD_SEED_WORKSPACE])
+        self.assertEqual([root for root, _ in scratch.seed_roots({"CMUX_FAST_TIER_SECOND_SEED_ROOT": "0",
+                                                                  "CMUX_FAST_TIER_THIRD_SEED_ROOT": "0"})],
                          [scratch.SEED_WORKSPACE])
         self.assertEqual(scratch.SECOND_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertEqual(scratch.THIRD_SEED_WORKSPACE.parent.parent, scratch.SEED_WORKSPACE.parent.parent)
+        self.assertIs(dict(scratch.seed_roots({}))[scratch.THIRD_SEED_WORKSPACE], scratch.second_seed_fits)
+
+    def test_an_unmarked_third_root_is_never_taken(self):
+        """A mini takes the third root only where provisioning marked its parent (hq mini-fleet.json seedRoots)."""
+        third = Path(self.tmp.name) / "runner/_work/cmux-3/cmux"
+        third.parent.mkdir(parents=True)
+        self.assertIsNone(scratch.seed_lease(self.workspace, third, RUNNER, fits=scratch.second_seed_fits))
 
     def test_the_seed_workflow_builds_a_seed_at_the_second_root_behind_the_variable(self):
         text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
         self.assertIn(f'"workspace": "{scratch.SECOND_SEED_WORKSPACE}"', text)
         self.assertIn("SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}", text)
         self.assertIn('if p["pool"] != "blacksmith-root2"', text)
+        self.assertIn(f'"workspace": "{scratch.THIRD_SEED_WORKSPACE}"', text)
+        self.assertIn("THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}", text)
+        self.assertIn('if p["pool"] != "blacksmith-root3"', text)
         self.assertIn("CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}", text)
         for name in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
                      "Check that every build passed"):
@@ -1154,6 +1187,8 @@ class SeedRoot(unittest.TestCase):
             self.assertIn("working-directory: ${{ matrix.workspace }}", block, name)
         self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
             "CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  #"), 2)
+        self.assertEqual(inline_steps(NEXT_WORKFLOW.read_text()).count(
+            "CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  #"), 2)
 
     def test_a_restored_seed_is_reported_seeded(self):
         temp = Path(self.tmp.name) / "runner-temp"
