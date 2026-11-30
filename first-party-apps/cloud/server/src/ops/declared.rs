@@ -12,6 +12,7 @@ const READ: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "selector.not_found",
     "validation.invalid",
@@ -25,6 +26,7 @@ const MUTATION: &[&str] = &[
     "auth.unauthenticated",
     "client.too_old",
     "idempotency.conflict",
+    "owner.timed_out",
     "owner.unreachable",
     "revision.conflict",
     "validation.invalid",
@@ -36,6 +38,7 @@ const LINK_TOKEN: &[&str] = &[
     "auth.sso_required",
     "auth.unauthenticated",
     "client.too_old",
+    "owner.timed_out",
     "owner.unreachable",
     "validation.invalid",
 ];

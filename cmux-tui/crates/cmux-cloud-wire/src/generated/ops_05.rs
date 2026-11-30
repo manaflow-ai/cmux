@@ -4,6 +4,17 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationSettingsSetParams {
+    pub conversation: ConversationId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_policy: Option<ConversationSettingsSetParamsWakePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_budget: Option<ConversationSettingsSetParamsAgentBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_visible: Option<ConversationSettingsSetParamsHistoryVisible>,
+}
+
 wire_errors! {
     /// The error codes conversation.settings.set declares.
     ConversationSettingsSetError {
@@ -887,15 +898,4 @@ pub struct FeedPrefsSetParams {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FeedPrefsSetResult {
     pub prefs: FeedPrefs,
-}
-
-wire_errors! {
-    /// The error codes feed.prefs.set declares.
-    FeedPrefsSetError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
 }

@@ -4,6 +4,17 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes feed.prefs.set declares.
+    FeedPrefsSetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
 wire_op! {
     /// Mark items read (the user opened or acknowledged them): by ids, by a filter, or `all` unread items.
     FeedReadOp {
@@ -889,12 +900,4 @@ pub struct GroupListResult {
     pub team: String,
     pub groups: Vec<CloudGroup>,
     pub next_cursor: Option<String>,
-}
-
-wire_errors! {
-    /// The error codes group.list declares.
-    GroupListError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-    }
 }

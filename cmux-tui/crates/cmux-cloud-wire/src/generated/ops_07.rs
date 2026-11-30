@@ -4,6 +4,14 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes group.list declares.
+    GroupListError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+    }
+}
+
 wire_op! {
     /// A cloud group's members and their roles (any member of the group reads it).
     GroupMembersListOp {
@@ -885,16 +893,4 @@ wire_op! {
 pub struct InstallRenameParams {
     pub install: InstallId,
     pub name: String,
-}
-
-wire_errors! {
-    /// The error codes install.rename declares.
-    InstallRenameError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
 }

@@ -11883,6 +11883,9 @@
     "team.not_member": {
       "retryable": false
     },
+    "owner.timed_out": {
+      "retryable": true
+    },
     "owner.unreachable": {
       "retryable": true
     },
@@ -28215,6 +28218,7 @@
         "auth.unauthenticated",
         "client.too_old",
         "cloud.allotment.off",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -28907,6 +28911,7 @@
         "client.too_old",
         "cloud.allotment.off",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -29124,6 +29129,7 @@
         "client.too_old",
         "cloud.billing.off",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -29274,6 +29280,7 @@
         "cloud.spend_cap.reached",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -29892,6 +29899,7 @@
         "cloud.spend_cap.reached",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -30295,6 +30303,7 @@
         "cloud.environment.not_found",
         "cloud.rate_limited",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -30392,6 +30401,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -30814,6 +30824,7 @@
         "cloud.environment.not_found",
         "cloud.quota.exceeded",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -31272,6 +31283,7 @@
         "cloud.machine.not_found",
         "cloud.machine.not_paused",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -31815,6 +31827,7 @@
         "client.too_old",
         "cloud.machine.not_bound",
         "cloud.machine.not_found",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -32204,6 +32217,7 @@
         "cloud.spend_cap.reached",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -32867,6 +32881,7 @@
         "cloud.rate_limited",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -32962,6 +32977,7 @@
         "auth.unauthenticated",
         "client.too_old",
         "cloud.machine.not_found",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -33518,6 +33534,7 @@
         "client.too_old",
         "cloud.machine.not_found",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -34089,6 +34106,7 @@
         "client.too_old",
         "cloud.machine.not_found",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -34712,6 +34730,7 @@
         "cloud.machine.not_found",
         "cloud.machine.paused",
         "cloud.rate_limited",
+        "owner.timed_out",
         "owner.unreachable",
         "validation.invalid"
       ],
@@ -34925,6 +34944,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -35503,6 +35523,7 @@
         "cloud.rate_limited",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -36070,6 +36091,7 @@
         "client.too_old",
         "cloud.machine.not_found",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -36653,6 +36675,7 @@
         "cloud.size.locked",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -37247,6 +37270,7 @@
         "cloud.spend_cap.reached",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -37809,6 +37833,7 @@
         "cloud.upgrade.failed",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -38363,6 +38388,7 @@
         "client.too_old",
         "cloud.migration.unavailable",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -38467,6 +38493,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -38562,6 +38589,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -39107,6 +39135,7 @@
         "auth.unauthenticated",
         "client.too_old",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -39282,6 +39311,7 @@
         "cloud.provider.unavailable",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -39428,6 +39458,7 @@
         "cloud.rate_limited",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -39667,6 +39698,7 @@
         "cloud.snapshot.not_found",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -39773,6 +39805,7 @@
         "auth.unauthenticated",
         "client.too_old",
         "cloud.machine.not_found",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -40020,6 +40053,7 @@
         "cloud.spend_cap.reached",
         "idempotency.conflict",
         "mutation.indeterminate",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -40583,6 +40617,7 @@
         "cloud.surge.capacity",
         "cloud.surge.unavailable",
         "idempotency.conflict",
+        "owner.timed_out",
         "owner.unreachable",
         "revision.conflict",
         "validation.invalid"
@@ -40759,6 +40794,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"
@@ -40894,6 +40930,7 @@
         "auth.sso_required",
         "auth.unauthenticated",
         "client.too_old",
+        "owner.timed_out",
         "owner.unreachable",
         "selector.not_found",
         "validation.invalid"

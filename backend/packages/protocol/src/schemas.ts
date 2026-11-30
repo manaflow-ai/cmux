@@ -145,6 +145,7 @@ export const ErrorCode = Schema.Literals([
   "auth.unauthenticated",
   "auth.forbidden",
   "team.not_member",
+  "owner.timed_out",
   "owner.unreachable",
   "mutation.indeterminate",
   "policy.invalid",

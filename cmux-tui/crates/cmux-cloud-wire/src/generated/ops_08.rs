@@ -4,6 +4,18 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes install.rename declares.
+    InstallRenameError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        SelectorNotFound = "selector.not_found",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
 wire_op! {
     /// Revoke an install: its tokens stop working within one token lifetime and new tokens are refused.
     InstallRevokeOp {
