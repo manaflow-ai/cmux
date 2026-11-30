@@ -172,7 +172,7 @@ final class ControlSnapshotPublisher {
     /// The home daemon's and each loaded remote session's applied sequence, into `topology`.
     static func applySequences(to topology: inout ControlTopology, _ services: AppServices) {
         topology.daemonSequence = services.daemon.store.appliedSequence
-        for daemon in services.machines.remoteDaemons where daemon.store.isLoaded {
+        services.machines.forEachRemote { daemon in guard daemon.store.isLoaded else { return } // field hang 5a7451ac82
             topology.sessionSequences[ControlSessions.key(daemon)] = daemon.store.appliedSequence
         }
     }
@@ -195,7 +195,7 @@ final class ControlSnapshotPublisher {
         // Remote sessions' workspaces, qualified by session (data-model.md 1.3).
         topology.sessions = ControlSessions.sessions(machines: machines)
         var slots: Set<String> = [ControlWorkspaceInfoCache.homeSlot]
-        for daemon in machines.remoteDaemons where daemon.store.isLoaded {
+        machines.forEachRemote { daemon in guard daemon.store.isLoaded else { return } // field hang 5a7451ac82
             let (session, machine) = (ControlSessions.key(daemon), daemon.machineID)
             if sequences { topology.sessionSequences[session] = daemon.store.appliedSequence }
             let slot = slots.insert("\(session)|\(machine)").memberAfterInsert
@@ -207,7 +207,7 @@ final class ControlSnapshotPublisher {
         cache?.retainLists(slots)
         // With the local daemon down, the remote sessions' workspaces are the
         // whole tree: resolve their public ids instead of passing them through.
-        if !topology.isLoaded, topology.daemonFailure != nil, machines.remoteDaemons.contains(where: { $0.store.isLoaded }) {
+        if !topology.isLoaded, topology.daemonFailure != nil, machines.firstRemote(where: { $0.store.isLoaded }) != nil {
             topology.isLoaded = true
         }
         topology.windows = windows.controllers.map { controller in

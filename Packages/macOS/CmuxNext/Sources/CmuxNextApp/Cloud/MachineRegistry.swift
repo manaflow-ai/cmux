@@ -60,11 +60,11 @@ final class MachineRegistry {
         self.updates = updates
     }
 
-    /// Local first, then Cloud machines, then SSH machines, then servers.
-    var daemons: [DaemonService] { [local] + remoteDaemons }
-
-    /// Every daemon that is not the local one.
-    var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
+    var daemons: [DaemonService] { [local] + remoteDaemons } // local first, then Cloud, SSH, servers
+    /// Every remote daemon, as a new array; a per-publish pass walks ``forEachRemote(_:)`` instead (field hang 5a7451ac82).
+    var remoteDaemons: [DaemonService] { remoteListBuilds &+= 1; var all: [DaemonService] = []; forEachRemote { all.append($0) }; return all }
+    func forEachRemote(_ body: (DaemonService) -> Void) { cloud.forEach { body($0.daemon) }; ssh.forEach { body($0.daemon) }; servers.forEach { body($0.daemon) } }
+    @ObservationIgnored private(set) var remoteListBuilds = 0 // builds of `remoteDaemons`, for a test
 
     func session(_ machineID: String) -> CloudMachineSession? {
         cloud[key: machineID]
