@@ -467,6 +467,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the panic ratchet on the selected packages, writing clippy's JSON here")
     parser.add_argument("--autofixed-ok", default="", metavar="HEAD_SHA",
                         help="the pull request head: a red the PR autofix repairs passes as autofixed")
+    parser.add_argument("--size-out", type=Path, metavar="FILE",
+                        help="write how many packages would be linted (the whole workspace counts every member) and exit "
+                             "without linting: the workflow sizes the compile step's time bound from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
@@ -547,6 +550,9 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
+    if args.size_out:
+        args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.

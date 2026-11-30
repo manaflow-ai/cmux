@@ -114,7 +114,8 @@ done
 [[ "$crate" =~ ^[a-z0-9_-]{1,64}$ ]] || { echo "acpmux-overhead.sh: crate= is a cmux-tui package name" >&2; exit 2; }
 [[ "$bench" != build-turn || "$harness" == claude ]] || { echo "acpmux-overhead.sh: bench=build-turn runs harness=claude only" >&2; exit 2; }
 # Every tool this bench always calls, checked before anything runs, so a worker without one says
-# which at once instead of failing after a build (cmux20-bench had no npm). Build tools are checked
+# which at once instead of failing after a build. npm is not one: a worker without it (cmux20-bench, ultra2) gets
+# a pinned Node from measure_ensure_npm (scripts/measure/pinned-node.sh), which needs curl, shasum and tar. Build tools are checked
 # where a build happens: cargo for the cmux fallback below, cargo and rustup in build-acpmux.sh when
 # no acpmux is cached, so a worker with cached builds is never refused for lacking them.
 need_tools() {  # need_tools WHAT TOOL...: exit 2 naming every TOOL not on PATH.
@@ -129,12 +130,12 @@ if [[ "$bench" == daemon ]]; then
   need_tools "bench=daemon" git sysctl sw_vers cargo
 elif [[ "$bench" == build-turn ]]; then
   # The turn's build runs cargo and perl (its clock); ps reads its shell's priority.
-  need_tools "bench=build-turn" git sysctl sw_vers curl shasum awk python3 npm ps cargo perl
+  need_tools "bench=build-turn" git sysctl sw_vers curl shasum tar awk python3 ps cargo perl
 elif [[ "$bench" == hibernate || "$bench" == procs ]]; then
   # Hibernation counts the agent's processes with ps (acpmux-overhead-bench.py).
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm ps
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3 ps
 else
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
@@ -224,7 +225,9 @@ if [[ -n "$before" ]]; then
   (cd "$work/before-src" && git submodule update --init --depth 1 ghostty-next && scripts/cmux-next/build-acpmux.sh --output "$work/before/acpmux")
 fi
 
-# The harnesses at pinned versions, under the step only.
+# The harnesses at pinned versions, under the step only; a worker without npm gets a pinned Node first.
+. "$root/scripts/measure/pinned-node.sh"
+measure_ensure_npm "$work/node" ACPMUX-OVERHEAD
 npm install --prefix "$work/tools" --no-fund --no-audit \
   "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" \
   "@google/gemini-cli@$gemini_version" "@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version" >/dev/null
