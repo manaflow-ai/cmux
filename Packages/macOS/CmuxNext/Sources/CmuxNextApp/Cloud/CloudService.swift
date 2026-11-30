@@ -461,14 +461,25 @@ final class CloudService {
     @ObservationIgnored private var listGeneration = 0
     /// Each plan read's turn: an older read that lands late does not replace a newer one.
     @ObservationIgnored private var planGeneration = 0
-    /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
-    @ObservationIgnored private var recordReads = 0
-    /// Per machine, the read whose record it holds: an older read's answer that lands later changes nothing.
-    @ObservationIgnored private var recordReadApplied: [String: Int] = [:]
-    /// Only one-record reads protect their own machine from an older list's removal.
-    @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
-    /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
-    @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
+    /// The order of every machine-record read (a list, Machine Status's one record), so an older answer
+    /// that lands late changes nothing (cmux-cloud-machine `reads::Reads`, ops `cloud_machine_reads_*`).
+    @ObservationIgnored private var recordReads: JSONValue = .object([:])
+    /// One-record reads in flight, ticket to machine: only they protect their machine from an older list's removal.
+    var recordReadsOutstanding: [Int: String] {
+        guard case .object(let outstanding)? = recordReads["outstanding"] else { return [:] }
+        return Dictionary(uniqueKeysWithValues: outstanding.compactMap { key, value in Int(key).flatMap { ticket in value.stringValue.map { (ticket, $0) } } })
+    }
+    private struct RecordRead: Encodable { var state: JSONValue = .null, read = 0, machine: String?, machines: [String]?, held: [String]?, disabled = false }
+    private struct RecordReadAnswer: Decodable { var state: JSONValue, read: Int?, admitted: Bool?, add: [String]?, removals: [String]? }
+
+    /// One `cloud_machine_reads_<op>` step over the held order; its answer's state replaces it.
+    @discardableResult
+    private func recordRead(_ op: String, read: Int = 0, machine: String? = nil, machines: [String]? = nil, held: [String]? = nil) -> RecordReadAnswer? {
+        let request = RecordRead(state: recordReads, read: read, machine: machine, machines: machines, held: held, disabled: policyDisabled)
+        guard let answer = CloudMachineRules().call("cloud_machine_reads_" + op, request, as: RecordReadAnswer.self) else { return nil }
+        recordReads = answer.state
+        return answer
+    }
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -577,17 +588,15 @@ final class CloudService {
 
     /// Takes a read ticket before sending. A one-record request names its machine; a list does not.
     func beginRecordRead(machineID: String? = nil) -> Int {
-        recordReads += 1
-        // Lists need ordering only; they must never acquire an outstanding status entry.
-        if let machineID { recordReadsOutstanding[recordReads] = machineID }
-        changes.readIssued(recordReads)
-        return recordReads
+        let read = recordRead("begin", machine: machineID)?.read ?? 0
+        changes.readIssued(read)
+        return read
     }
 
-    /// Retires a completed or superseded status read; an ordering-only list ticket is a no-op.
+    /// Retires a completed or superseded status read (a list ticket is a no-op), removing the
+    /// omitted machines it no longer holds back.
     func finishRecordRead(_ read: Int) {
-        guard recordReadsOutstanding.removeValue(forKey: read) != nil else { return }
-        processDeferredRecordRemovals()
+        removeOmitted(recordRead("finish", read: read)?.removals)
     }
 
     /// `connectsAtRead` fences a list against a connection begun after that list was requested.
@@ -595,47 +604,27 @@ final class CloudService {
         // A list that arrives after Cloud was turned off connects nothing.
         guard !policyDisabled else { return }
         let visible = list.filter { $0.status != .destroyed }
-        for machine in visible {
-            if let session = machines.session(machine.id) {
-                apply(machine, to: session, read: read, connectsAtRead: connectsAtRead[machine.id])
-            } else {
-                // Do not resurrect a machine removed by a newer detail/list response.
-                guard read > recordReadApplied[machine.id, default: 0] else { continue }
-                // The machine's record now comes from this list: older reads land behind it.
-                recordReadApplied[machine.id] = read
-                addSession(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read))
-            }
+        let held = machines.cloud.map(\.machineID)
+        for machine in visible { if let session = machines.session(machine.id) { apply(machine, to: session, read: read, connectsAtRead: connectsAtRead[machine.id]) } }
+        // New machines this list is newer for (never one a newer read removed), and the held ones it omits.
+        let listed = recordRead("listed", read: read, machines: visible.map(\.id), held: held)
+        for machine in visible where listed?.add?.contains(machine.id) == true {
+            addSession(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read))
         }
-        let ids = Set(visible.map(\.id))
-        for session in machines.cloud where !ids.contains(session.machineID) {
-            deferredRecordRemovals[session.machineID] = max(read, deferredRecordRemovals[session.machineID, default: 0])
-        }
-        processDeferredRecordRemovals()
+        removeOmitted(listed?.removals)
     }
 
-    private func processDeferredRecordRemovals() {
-        guard !policyDisabled else { return }
-        for (machineID, read) in deferredRecordRemovals {
-            // A later successful read saw this machine, superseding the omission.
-            if recordReadApplied[machineID, default: 0] >= read {
-                deferredRecordRemovals[machineID] = nil
-                continue
-            }
-            // A status request for another machine cannot delay this removal.
-            guard !recordReadsOutstanding.contains(where: { $0.key > read && $0.value == machineID }) else { continue }
-            deferredRecordRemovals[machineID] = nil
-            recordReadApplied[machineID] = max(read, recordReadApplied[machineID, default: 0])
-            // A list omission is not proof that the provider VM was destroyed: retired
-            // provider rows can be filtered while the VM still exists. Revoke delivered
-            // access, but retain the broker target/auth mode unless destruction is explicit.
-            removeConfirmedMachine(machineID, destructionConfirmed: false)
-        }
+    /// A list omission is not proof that the provider VM was destroyed: retired provider rows can be
+    /// filtered while the VM still exists. Revoke delivered access, but retain the broker target/auth
+    /// mode unless destruction is explicit.
+    private func removeOmitted(_ machineIDs: [String]?) {
+        for machineID in machineIDs ?? [] { removeConfirmedMachine(machineID, destructionConfirmed: false) }
     }
 
     /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
     /// filtered retired-provider row while the VM survives.
     private func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil
+        recordRead("removed", machine: machineID)
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
@@ -649,9 +638,8 @@ final class CloudService {
     func apply(_ machine: CloudMachine, to session: CloudMachineSession, read: Int, connectsAtRead: Int? = nil) {
         // Apply the newer record before releasing any removal it was protecting.
         defer { finishRecordRead(read) }
-        guard !policyDisabled, machine.id == session.machineID,
-              read > recordReadApplied[machine.id, default: 0], machines.session(machine.id) === session else { return }
-        recordReadApplied[machine.id] = read
+        guard !policyDisabled, machine.id == session.machineID, machines.session(machine.id) === session,
+              recordRead("admit", read: read, machine: machine.id)?.admitted == true else { return }
         if machine.status == .destroyed {
             session.machine = machine
             removeConfirmedMachine(machine.id, destructionConfirmed: true)
@@ -696,9 +684,7 @@ final class CloudService {
         listGeneration += 1
         for creation in creations.all { creations.end(creation) }
         for session in machines.cloud { machines.remove(session.machineID)?.disconnect() }
-        recordReadApplied = [:]
-        recordReadsOutstanding = [:]
-        deferredRecordRemovals = [:]
+        recordReads = .object(["issued": recordReads["issued"] ?? .number(0)]) // tickets keep counting
         machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
