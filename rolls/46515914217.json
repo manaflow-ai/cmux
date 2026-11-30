@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46515914217",
+  "recorded_at": "2026-11-30T21:43:13Z",
+  "reason": "cmux-tui 008f4df5f51c changes the image's cmux-tui (pinned 0d747f3fcc05)",
+  "dry_run": false,
+  "cmux_tui": "008f4df5f51c5be34fc6a7c07e9f20a9a910acef",
+  "fixes": [
+    {
+      "sha": "008f4df5f51c5be34fc6a7c07e9f20a9a910acef",
+      "mergedAt": "2026-11-30T20:45:22Z",
+      "subject": "carrier: keep the ssh key's pre-warm asking until it holds; drill waits for it (#69790)"
+    },
+    {
+      "sha": "358e75c1efcd3c110a7b86157ea89a4d7e55810c",
+      "mergedAt": "2026-11-30T20:44:56Z",
+      "subject": "cmux-tui (core): move inline tests into sibling _tests.rs files (no code change) (#70037)"
+    },
+    {
+      "sha": "08ef5a2b98ceb94391f7b0a117f1758dfe1e7ef8",
+      "mergedAt": "2026-11-30T20:40:44Z",
+      "subject": "acpmux: never list a hub row to a connection that cannot open it (#70189)"
+    },
+    {
+      "sha": "e051b0f539ef29f508ff55d9e80d2c3a2d66708f",
+      "mergedAt": "2026-11-30T20:40:03Z",
+      "subject": "relay bench at 1,100 daemons and 2,000 circuits, on PRs by path (RFD 0225 gap 8) (#69233)"
+    },
+    {
+      "sha": "70f5c5d713f32613a3ee02f27cbdb58ab5f3a4b4",
+      "mergedAt": "2026-11-30T20:38:14Z",
+      "subject": "carrier: sync-github-login op runs the RFD 0241 lifecycle per machine (flagged off) (#69836)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T21:43:13Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
