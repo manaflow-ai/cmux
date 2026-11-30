@@ -18,7 +18,7 @@ def load(*names):
     return [scope[name] for name in names]
 
 
-(owner_spellings,) = load("owner_spellings")
+owner_spellings, hosts_by_owner = load("owner_spellings", "hosts_by_owner")
 
 
 class OwnerSpellings(unittest.TestCase):
@@ -36,6 +36,23 @@ class OwnerSpellings(unittest.TestCase):
     def test_no_bundle_id(self):
         self.assertEqual(owner_spellings(None, self.BUNDLE + "/"), ["--owner cmux_DEV_rshift:"])
         self.assertEqual(owner_spellings(None, None), [])
+
+
+class HostsByOwner(unittest.TestCase):
+    # Rows from step 421741d6's exit tree: the holder carries the owner but no `--bootstrap-stdio`.
+    LISTING = "\n".join([
+        "43160 43154 /x/cmux DEV rshift.app/Contents/Resources/bin/cmux-tui daemon",
+        "44050 43160 cmux-holder --socket /tmp/cmux-hd-502/ceb0fecb1d3c1d5d.sock "
+        "--owner com.cmuxterm.app.debug.rshift:rshift@43160",
+        "44051 43160 cmux-tui __terminal-host --bootstrap-stdio --owner cmux_DEV_rshift:rshift@43160",
+        "44064 44050 -zsh",
+        "50000 1 cmux-holder --socket /tmp/other.sock --owner com.cmuxterm.app.nightly:n@1",
+    ])
+
+    def test_the_holder_and_the_host_are_counted(self):
+        owners = owner_spellings("com.cmuxterm.app.debug.rshift", OwnerSpellings.BUNDLE)
+        self.assertEqual(hosts_by_owner(self.LISTING, owners),
+                         {"--owner com.cmuxterm.app.debug.rshift:": [44050], "--owner cmux_DEV_rshift:": [44051]})
 
 
 if __name__ == "__main__":

@@ -2634,19 +2634,28 @@ def owner_spellings(bundle_id, bundle):
     return [f"--owner {part(name)}:" for name in names if name]
 
 
-def helper_pids():
-    """{"daemon": [...], "hosts": [...], "hosts_by_owner": {...}, "tree": {...}}: this app's daemon and its terminal
-    hosts (`--bootstrap-stdio`, owned by its bundle id or, when the daemon had no CMUX_BUNDLE_ID, by its bundle
-    name), as `ps` lists them now, and the exit tree (`exit_tree`)."""
-    out = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
-    owners = owner_spellings(getattr(APP, "bundle_id", None), getattr(APP, "bundle", None))
+def hosts_by_owner(listing, owners):
+    """{owner: [pid, ...]}: every process in a `ps axo pid=,ppid=,args=` listing that carries one of `owners` — a
+    terminal host (`__terminal-host --bootstrap-stdio --owner ...`) or the holder that keeps its PTY
+    (`cmux-holder --socket ... --owner ...`, no `--bootstrap-stdio`). Counting only `--bootstrap-stdio` read 0 under
+    both spellings while holder 44050 lived (step 421741d6, ask-f9684bc5a1)."""
     by_owner = {owner: [] for owner in owners}
-    for line in out.splitlines():
+    for line in listing.splitlines():
         parts = line.split(None, 2)
-        if len(parts) == 3 and parts[0].isdigit() and "--bootstrap-stdio" in parts[2]:
+        if len(parts) == 3 and parts[0].isdigit():
             for owner in owners:
                 if owner in parts[2]:
                     by_owner[owner].append(int(parts[0]))
+    return by_owner
+
+
+def helper_pids():
+    """{"daemon": [...], "hosts": [...], "hosts_by_owner": {...}, "tree": {...}}: this app's daemon and its terminal
+    hosts and holders (`hosts_by_owner`, owned by its bundle id or, when the daemon had no CMUX_BUNDLE_ID, by its
+    bundle name), as `ps` lists them now, and the exit tree (`exit_tree`)."""
+    out = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    owners = owner_spellings(getattr(APP, "bundle_id", None), getattr(APP, "bundle", None))
+    by_owner = hosts_by_owner(out, owners)
     hosts = sorted({pid for pids in by_owner.values() for pid in pids})
     return {"daemon": APP.daemon_pids(), "hosts": hosts, "hosts_by_owner": by_owner, "tree": exit_tree(out)}
 
