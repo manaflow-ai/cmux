@@ -26,12 +26,16 @@ cmux-hop-relay: hop/1 UDP relay PoP (docs/cmux-next/relay-pop-hop.md)
 
   cmux-hop-relay serve --bind ADDR (--secret-file F | --open) [--public-ip IP]
                        [--leg-rate-kbit N] [--lifetime-s N] [--health ADDR] [--stats-every-ms N]
-                       [--relay-bind-ip IP]
+                       [--relay-bind-ip IP] [--handoff-socket PATH] [--take-over PATH]
       BIND allocations on ADDR; each gets a relayed UDP port on --public-ip (default ADDR's IP).
       [--relay-bind-ip IP] binds relayed ports on IP and still reports --public-ip (1:1 NAT).
       --open takes any ticket (netlab only). --leg-rate-kbit drains the phone leg at N kbit/s
       (0: unlimited) so R5 coalescing engages under congestion. --health serves per-leg stats
       as JSON; --stats-every-ms logs one `hop-relay stats {json}` line per allocation.
+      Zero-downtime upgrade (RFD 0142 M3, off unless set): --handoff-socket PATH listens for a
+      successor there; a new build started with --take-over PATH takes the running PoP's UDP
+      sockets and every allocation's leg state from it (SCM_RIGHTS), and the old one exits.
+      --take-over ignores --bind: the socket is the old PoP's.
   cmux-hop-relay ticket --secret-file F --session S [--ttl-s N]
   cmux-hop-relay forward --phone ADDR --mac ADDR
       Plain UDP forwarder (today's TURN data plane), the bench's BEFORE.
@@ -85,7 +89,17 @@ async fn main() -> anyhow::Result<()> {
                 lifetime: Duration::from_secs(parse(&args, "--lifetime-s", 600)?),
                 max_allocations: parse(&args, "--max-allocations", 4096)?,
                 stats_every: Duration::from_millis(parse(&args, "--stats-every-ms", 0)?),
+                #[cfg(unix)]
+                handoff_socket: flag(&args, "--handoff-socket").map(std::path::PathBuf::from),
             };
+            #[cfg(unix)]
+            let pop = match flag(&args, "--take-over") {
+                Some(from) => Pop::take_over(config.clone(), std::path::Path::new(from))
+                    .await
+                    .with_context(|| format!("take over from {from}"))?,
+                None => Pop::bind(config.clone()).await.with_context(|| format!("bind {bind}"))?,
+            };
+            #[cfg(not(unix))]
             let pop = Pop::bind(config.clone()).await.with_context(|| format!("bind {bind}"))?;
             let health_scope = cmux_scope::Scope::new("cmux-hop-relay main");
             if let Some(health) = flag(&args, "--health") {
