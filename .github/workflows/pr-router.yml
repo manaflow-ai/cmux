@@ -154,6 +154,7 @@ jobs:
             ci/steps.d/
             .github/workflows/
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
@@ -257,6 +258,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Spares for a spent job-token hour (head_tier.read_with_spares): the App read token, then the pool tokens.
           CI_ROUTER_READ_TOKENS: ${{ steps.route-read-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
+          CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
       # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
       # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
