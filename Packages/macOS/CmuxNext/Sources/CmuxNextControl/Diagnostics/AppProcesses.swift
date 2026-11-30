@@ -5,7 +5,8 @@ import Foundation
 /// This app, its Chromium helpers, and the bundled cmux-tui (daemon and
 /// terminal hosts). Every function here makes system calls: call them off the
 /// main thread (``BackgroundWork``, the busy watchdog's sampling queue).
-public nonisolated enum AppProcesses {
+public nonisolated struct AppProcesses {
+    public nonisolated init() {}
     public struct Sample: Sendable {
         public var kind: String
         public var usage: ProcessUsage
