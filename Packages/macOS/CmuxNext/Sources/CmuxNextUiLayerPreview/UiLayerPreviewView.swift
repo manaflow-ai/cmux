@@ -115,7 +115,7 @@ public struct UiLayerPreviewView: View {
             Text(data.composerPlaceholder).foregroundStyle(.tertiary)
             Spacer()
             CmuxDialogActionButton("Send", hint: .return) {}
-                .buttonStyle(.cmuxPressFill)
+                .buttonStyle(.borderless)
                 .disabled(true)
         }
         .padding(Metrics.space3)

@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 const T1: &str = "01a1bf30-e092-7232-aca1-16444234c40f";
 const T2: &str = "01a1bf2f-23da-7010-9b8c-6c20c052be11";
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_send_is_the_thread_whose_codex_started_a_process_of_its_tree() {
     // acpmux (50) < bash (45) < codex-linux-sandbox (44, thread env) < codex app-server (40).
@@ -21,7 +20,6 @@ fn a_send_is_the_thread_whose_codex_started_a_process_of_its_tree() {
     assert_eq!(thread_in(&[50, 45, 44, 40], sandboxed, codex).as_deref(), Some(T1));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_thread_named_by_a_process_of_another_thread_is_not_taken() {
     // Thread T2's shell (45) runs `env CODEX_THREAD_ID=T1 acpmux send` (50): its parent is no
@@ -37,7 +35,6 @@ fn a_thread_named_by_a_process_of_another_thread_is_not_taken() {
     assert_eq!(thread_in(&[50, 40, 1], inherited, |pid| pid == 40), None);
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn codex_binaries_are_known_by_name() {
     assert!(is_codex_binary("codex"));
@@ -49,7 +46,6 @@ fn codex_binaries_are_known_by_name() {
     assert!(!is_thread_id("../x"));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn an_answer_is_found_among_notifications_and_server_requests() {
     let note = json!({"method": "thread/queue/changed", "params": {}});
@@ -62,10 +58,9 @@ fn an_answer_is_found_among_notifications_and_server_requests() {
     assert_eq!(answer_to(2, &err), Some(Err("thread not found".to_owned())));
 }
 
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn the_queue_call_is_codex_queues() {
-    let add = queue_add(2, T1, "hi", &[], "u-1");
+    let add = queue_add(2, T1, "hi", "u-1");
     assert_eq!(add["method"], "thread/queue/add");
     assert_eq!(add["params"]["threadId"], T1);
     assert_eq!(add["params"]["clientUserMessageId"], "u-1");
@@ -109,7 +104,6 @@ pub(crate) fn hold(home: &Path, id: &str) -> std::fs::File {
 }
 
 #[cfg(unix)]
-#[cfg(acpmux_tests_rest)]
 #[test]
 fn live_threads_are_the_held_ones_a_listed_client_started() {
     let dir = home();
@@ -186,12 +180,11 @@ pub(crate) fn fake_daemon(
 }
 
 #[cfg(unix)]
-#[cfg(acpmux_tests_rest)]
 #[tokio::test]
 async fn a_message_is_queued_through_the_daemons_control_socket() {
     let dir = home();
     let added = fake_daemon(dir.path(), |_| {});
-    let queued = deliver(dir.path(), T1, "ping", &[], "u-7").await.unwrap();
+    let queued = deliver(dir.path(), T1, "ping", "u-7").await.unwrap();
     assert_eq!(queued, "q-1");
     let added = added.lock().unwrap().clone();
     assert_eq!(added.len(), 1);

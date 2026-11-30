@@ -439,7 +439,6 @@ pub(super) fn audit(
         prompt,
         permission = text("permissionId"),
         option = text("optionId"),
-        choice = text("choiceId"),
         refused = reason,
         "carrier request"
     );
@@ -505,20 +504,20 @@ pub async fn start(hub: &Arc<Hub>, home: &Path) -> Option<PathBuf> {
 #[cfg(unix)]
 pub async fn bind(path: &Path) -> anyhow::Result<tokio::net::UnixListener> {
     use anyhow::Context;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     cmux_unix_socket::check_path(path)?;
     if let Some(parent) = path.parent() {
-        crate::home_fs::create_dir_all(parent, 0o700)?;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
     }
     if path.exists() {
         if tokio::net::UnixStream::connect(path).await.is_ok() {
             anyhow::bail!("another acpmux daemon serves the carrier socket {}", path.display());
         }
-        crate::home_fs::remove_file(path)?;
+        std::fs::remove_file(path)?;
     }
     let listener =
         tokio::net::UnixListener::bind(path).with_context(|| format!("bind {}", path.display()))?;
-    crate::home_fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     tracing::info!("carrier socket listening on {}", path.display());
     Ok(listener)
 }
@@ -538,7 +537,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::UnixListener) -> anyhow:
         // The socket's mode admits this user only; the peer's uid says so again.
         // SAFETY: geteuid has no preconditions and cannot fail.
         let own = unsafe { libc::geteuid() };
-        if crate::server::stream_peer_uid(&stream) != Some(own) {
+        if stream.peer_cred().map(|c| c.uid()).ok() != Some(own) {
             tracing::warn!("carrier socket: refused a connection from another user");
             continue;
         }
@@ -585,34 +584,23 @@ where
     let Some(who) = attested.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return;
     };
-    let (mut sink, source) = ws.split();
+    let (mut sink, mut source) = ws.split();
     let (in_tx, in_rx) = tokio::sync::mpsc::channel::<String>(256);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<String>(4096);
-    // The owner's link may carry the v2 list stream: its frames wait here, never in `out_tx`.
-    let slot = hub.link_v2.slot();
-    let writer_slot = slot.clone();
-    let reader_end = crate::link_v2::ReaderEnd::new(slot.clone());
     let reader = tokio::spawn(async move {
-        let _reader_end = reader_end;
-        // Pings are answered while a frame waits to be taken (`ws_read_ahead.rs`).
-        super::ws_read_ahead::read_ahead(source, |frame| {
-            let in_tx = in_tx.clone();
-            async move {
-                match frame {
-                    Frame::Text(t) => in_tx.send(t.to_string()).await.is_ok(),
-                    Frame::Close(_) => false,
-                    _ => true,
-                }
+        while let Some(Ok(frame)) = source.next().await {
+            match frame {
+                Frame::Text(t) if in_tx.send(t.to_string()).await.is_err() => break,
+                Frame::Close(_) => break,
+                _ => {}
             }
-        })
-        .await;
+        }
     });
     let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
     let writer = tokio::spawn(async move {
-        let mut streak = 0;
         loop {
             let line = tokio::select! {
-                line = crate::link_v2::next_line(&mut out_rx, writer_slot.as_deref(), &mut streak) => line,
+                line = out_rx.recv() => line,
                 _ = &mut stopped => None,
             };
             let Some(line) = line else { break };
@@ -623,7 +611,7 @@ where
         }
         let _ = sink.close().await;
     });
-    serve_attested_link(hub, in_rx, out_tx, who, slot).await;
+    serve_attested(hub, in_rx, out_tx, who).await;
     let _ = stop.send(());
     reader.abort();
     let _ = writer.await;
@@ -635,18 +623,6 @@ pub async fn serve_attested(
     inbound: tokio::sync::mpsc::Receiver<String>,
     out: tokio::sync::mpsc::Sender<String>,
     who: Attested,
-) {
-    serve_attested_link(hub, inbound, out, who, None).await;
-}
-
-/// [`serve_attested`] whose writer drains `link`, the slot of the v2 list stream on an owner's
-/// link (`link_v2.rs`).
-pub async fn serve_attested_link(
-    hub: Arc<Hub>,
-    inbound: tokio::sync::mpsc::Receiver<String>,
-    out: tokio::sync::mpsc::Sender<String>,
-    who: Attested,
-    link: Option<Arc<crate::link_v2::Slot>>,
 ) {
     let (origin, auth) = who.served_as();
     tracing::info!(
@@ -663,18 +639,15 @@ pub async fn serve_attested_link(
         origin,
         auth,
         None,
-        super::Transport::Messages,
+        false,
         crate::sender_harness::SocketPeer::Unknown,
         None,
         None,
         Some(who),
-        None,
-        link,
-        None,
     )
     .await
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "carrier_tests.rs"]
 mod tests;

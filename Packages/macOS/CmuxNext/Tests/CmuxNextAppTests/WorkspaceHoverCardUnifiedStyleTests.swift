@@ -44,8 +44,7 @@ struct WorkspaceHoverCardUnifiedStyleTests {
         card.configureTabs(title: "neko", tabs: Self.tabs, now: Self.now)
         card.applyColors()
         #expect(card.layer?.backgroundColor == nil, "the card paints a veil over the hover card glass")
-        // Concentric around its tab rows, which round like a sidebar row (Lawrence 2026-11-09, `WorkspaceHoverCardEvenInsetTests`).
-        #expect(card.layer?.cornerRadius == WorkspaceHoverCardView.cardCornerRadius)
+        #expect(card.layer?.cornerRadius == HoverCardPanel.cornerRadius)
     }
 
     /// Every hover card's title-to-row and row-to-row gaps are the shared style's (`HoverCardStyle`): `space2`,

@@ -196,9 +196,7 @@ async fn replay_during_handshake(late_attach: bool, rollback: bool) {
     }
     let event = |seq| json!({"sessionId": "s", "seq": seq, "at": 1, "dir": "mux", "kind": "turn_end", "msg": {}});
     let (tx, mut notices) = mpsc::channel(64);
-    let mut peer = Peer::new("box", "ws://127.0.0.1:9", None, None, tx);
-    // The refusal itself is what this checks: no wait for the handshake to finish.
-    Arc::get_mut(&mut peer).unwrap().timings.reconnect_wait = Duration::ZERO;
+    let peer = Peer::new("box", "ws://127.0.0.1:9", None, None, tx);
     let cursor = if rollback { 0 } else { 10 };
     let remembered = if rollback { 1000 } else { cursor };
     if !late_attach {
@@ -283,17 +281,12 @@ async fn replay_during_handshake(late_attach: bool, rollback: bool) {
     assert!(!peer.connected.load(Ordering::SeqCst), "all bounded pages must finish");
     reply(&mut server, &next, json!({"events": [event(cursor + 3)], "hasMore": false})).await;
     let mut seqs = Vec::new();
-    let mut rewinds = Vec::new();
     loop {
         let (_, _, notice) =
             tokio::time::timeout(Duration::from_secs(2), notices.recv()).await.unwrap().unwrap();
         match notice {
             PeerNotice::Notification { method: m, params, .. } if m == method::MUX_EVENT => {
                 seqs.push(params["seq"].as_u64().unwrap())
-            }
-            PeerNotice::Notification { method: m, params, .. } if m == method::MUX_REWOUND => {
-                assert!(seqs.is_empty(), "the rewind notice goes ahead of the replay");
-                rewinds.push(params);
             }
             PeerNotice::Connected => break,
             _ => {}
@@ -304,12 +297,6 @@ async fn replay_during_handshake(late_attach: bool, rollback: bool) {
         vec![cursor + 1, cursor + 2, cursor + 3],
         "subscribers receive each gap event once, before readiness"
     );
-    // A machine back from a hard stop on a log that ends at 3, where this daemon relayed up to
-    // 1000: its clients are told where its journal ends now, once. A replay that only goes on
-    // from its cursor tells nothing.
-    let told: Vec<Value> =
-        if rollback { vec![json!({"sessionId": "s", "lastSeq": 3})] } else { vec![] };
-    assert_eq!(rewinds, told);
     assert!(peer.connected.load(Ordering::SeqCst));
     if rollback {
         server

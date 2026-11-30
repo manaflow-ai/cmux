@@ -255,13 +255,7 @@ impl Hub {
             // active turn. An idle process uses the read-only emulation below.
             // The translator enforces its own active-turn check at dispatch,
             // including when it lives in a separate agent-host process.
-            // The callback takes only the question's words, so a question that names an `@` tool
-            // goes to the side session below, which adds the tools note (`tool_mentions.rs`).
-            if target_harness.is_none()
-                && is_claude
-                && session.turn().is_some()
-                && crate::tool_mentions::mentioned(question).is_empty()
-            {
+            if target_harness.is_none() && is_claude && session.turn().is_some() {
                 match with_inline_deadline(
                     inline_deadline,
                     Box::pin(self.btw_inline_claude(session, question)),
@@ -385,7 +379,6 @@ impl Hub {
                     harness: Some(target_harness.clone().unwrap_or_else(|| meta.harness.clone())),
                     preset: if target_harness.is_some() { None } else { meta.preset.clone() },
                     name: Some(name.clone()),
-                    suffix_taken_name: false,
                     cwd: Some(meta.cwd.clone()),
                     policy: Some(side_policy(self.btw_chat_policy(session).await, inline)),
                     model: model.clone(),
@@ -393,8 +386,7 @@ impl Hub {
                     adopt: None,
                     remote: meta.remote_origin,
                     vm_boundary: meta.vm_boundary,
-                    // The answer of the Mac that started its chat (`cmux_tools_answer.rs`).
-                    env: super::cmux_tools_answer::inherited(Default::default(), &meta.session_env),
+                    env: Default::default(),
                     // The side chat works in its chat's workspace (agent_displays.rs).
                     workspace_id: meta.workspace_id.clone(),
                     // Never the start mode (it may be full access): read-only is set below.
@@ -408,26 +400,10 @@ impl Hub {
                     checked_cwd: None,
                     // It sees what its chat sees.
                     additional_directories: meta.additional_directories.clone(),
-                    // A side chat answers and stops: never its chat's stop condition.
-                    stop_condition: None,
-                    // A restricted chat's side chat runs restricted too (`restricted.rs`):
-                    // the same folder's config stays off.
-                    restricted: meta.restricted,
                     // The person's side chat, as its chat is.
                     person: session.person.load(Ordering::SeqCst),
                     wait_start: false,
-                    throwaway: false,
                     require_asking: false,
-                    // A side chat never runs on its chat's Cloud credential.
-                    credential: None,
-                    create_key: None,
-                    placed_by: None,
-                    // Its chat's class (a Cloud chat the person started: `interactive`).
-                    // fleet-only-ok: every user's Cloud chat hits the gateway's class split.
-                    priority: meta
-                        .tags
-                        .get(crate::subrouter_priority::TAG) // fleet-only-ok: as above
-                        .map(|t| t.value.clone()),
                 };
                 let side = match with_inline_creation(
                     self.clone(),
@@ -539,8 +515,6 @@ impl Hub {
                 json!({"type": "text", "text": text, "_meta": {"acpmux": {"context": true}}}),
             );
         }
-        // An `@computer-use` / `@browser-use` in the question gets its note (`tool_mentions.rs`).
-        crate::tool_mentions::add_note(&mut blocks);
         // Answer once the prompt is recorded; the turn runs on.
         let (accepted_tx, accepted) = oneshot::channel();
         let mut opts = opts;
@@ -804,34 +778,6 @@ impl Hub {
         }
     }
 
-    /// `_acpmux/side`: tags `side` the side chat of `chat` (only the `side` tag). `side` must be
-    /// a fork of `chat` (its recorded parent, `hub/fork.rs`), or a session with no parent that
-    /// the calling connection itself created with `session/new` (`own`: the repo tour's task).
-    /// Tagging hides a chat from the lists and files it under `chat`, so a session someone else
-    /// made, or a fork of another chat, is refused, as is the chat itself.
-    pub(crate) fn mark_side(
-        &self,
-        side: &Session,
-        chat: &Session,
-        own: bool,
-    ) -> Result<(), RpcError> {
-        if chat.id == side.id {
-            return Err(RpcError::invalid_params("a chat is not its own side chat"));
-        }
-        let parent = side.read_meta(|m| m.parent_id.clone());
-        let fork = parent.as_deref() == Some(chat.id.as_str());
-        if !(fork || own && parent.is_none()) {
-            return Err(RpcError::invalid_params(
-                "side.not_fork: a side chat is a fork of its chat",
-            )
-            .with_data(json!({"reason": "side.not_fork"})));
-        }
-        let mut tag = serde_json::Map::new();
-        tag.insert(SIDE_TAG.into(), Value::String(chat.id.clone()));
-        self.set_tags(side, Some(&tag), &[], None);
-        Ok(())
-    }
-
     /// Tag, title, policy, rules and `mode` of a new side session, the mode
     /// confirmed in what the session reports. Returns `read_only`. An error
     /// leaves the caller to discard the side session.
@@ -884,7 +830,7 @@ impl Hub {
     fn btw_transcript(&self, session: &Session) -> String {
         // The two kinds it reads, parsed one record at a time (never the whole log).
         let mut lines: Vec<(&str, String)> = Vec::new();
-        let _ = self.scan_kinds_off(
+        let _ = self.store.scan_kinds(
             &session.id,
             &["user_message", "agent_message_chunk"],
             &mut |e: EventRecord| {
@@ -1046,6 +992,212 @@ fn newest(text: &str, max: usize) -> (bool, &str) {
     (true, &text[start..])
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "btw_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn inline_transcript_cleanup_targets_only_requested_session() {
+        let root = std::env::temp_dir().join(format!("acpmux-btw-cancel-{}", uuid::Uuid::now_v7()));
+        let projects = root.join("projects").join("p");
+        std::fs::create_dir_all(&projects).unwrap();
+        let transcript = projects.join("temporary.jsonl");
+        let concurrent = projects.join("concurrent.jsonl");
+        let env = std::collections::BTreeMap::from([(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            root.to_string_lossy().into_owned(),
+        )]);
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        std::fs::write(&transcript, "temporary").unwrap();
+        std::fs::write(&concurrent, "concurrent").unwrap();
+        assert!(transcript.exists());
+        remove_transcript("claude", &env, "temporary");
+        assert!(!transcript.exists(), "inline cleanup leaves no temporary transcript");
+        assert!(concurrent.exists(), "cleanup must preserve a concurrent transcript");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn claude_profile(env: &[(&str, &str)]) -> crate::config::HarnessProfile {
+        serde_json::from_value(json!({
+            "kind": "claude-stdio",
+            "argv": ["claude"],
+            "family": "claude",
+            "env": env.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
+        }))
+        .unwrap()
+    }
+
+    fn side_meta(harness: &str, cwd: &std::path::Path) -> SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "side",
+            "name": "side",
+            "harness": harness,
+            "family": "claude",
+            "cwd": cwd,
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+        }))
+        .unwrap()
+    }
+
+    /// A profile's `${home}` store is expanded as at spawn; the parent's raw env
+    /// (what cleanup used before) leaves the template, which `HarnessHomes` skips.
+    #[tokio::test]
+    async fn inline_cleanup_store_expands_profile_home_template() {
+        let mut cfg = Config::default();
+        cfg.harnesses.insert(
+            "claude-iso".into(),
+            claude_profile(&[("CLAUDE_CONFIG_DIR", "${home}/isolated-claude")]),
+        );
+        let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+        let meta = side_meta("claude-iso", &std::env::temp_dir());
+        let raw = std::collections::BTreeMap::from([(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            "${home}/isolated-claude".to_owned(),
+        )]);
+        let env = hub.btw_store_env(&meta, &raw).await;
+        let home = dirs::home_dir().unwrap_or_default();
+        assert_eq!(
+            env.get("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from),
+            Some(home.join("isolated-claude")),
+        );
+        let homes = crate::adopt::HarnessHomes::from_env();
+        assert_eq!(homes.with_env(&[&env]).claude, home.join("isolated-claude"));
+        assert_ne!(homes.with_env(&[&raw]).claude, home.join("isolated-claude"));
+        hub.shutdown_all().await;
+    }
+
+    /// A creation that fails after its harness wrote a transcript is discarded inside
+    /// `new_session`/`fork`, out of the request's sight: an inline /btw's session takes its
+    /// transcript with it, and any other discarded session keeps its harness's files.
+    #[tokio::test]
+    async fn discarded_inline_creation_removes_its_transcript_and_only_its_own() {
+        let root =
+            std::env::temp_dir().join(format!("acpmux-btw-discard-{}", uuid::Uuid::now_v7()));
+        let projects = root.join("projects").join("p");
+        std::fs::create_dir_all(&projects).unwrap();
+        let mut cfg = Config::default();
+        cfg.harnesses.insert(
+            "claude-iso".into(),
+            claude_profile(&[("CLAUDE_CONFIG_DIR", &root.to_string_lossy())]),
+        );
+        let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+        let env = std::collections::BTreeMap::from([(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            root.to_string_lossy().into_owned(),
+        )]);
+        let publish = |name: &str, sid: &str| {
+            let mut meta = side_meta("claude-iso", &root);
+            meta.id = format!("id-{name}");
+            meta.name = name.to_owned();
+            meta.agent_session_id = Some(sid.to_owned());
+            std::fs::write(projects.join(format!("{sid}.jsonl")), sid).unwrap();
+            let session = hub.make_session(meta);
+            hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+            session
+        };
+        let inline = publish("chat-btw-1", "inline-transcript");
+        let other = publish("chat", "other-transcript");
+        let owned = InlineOwned::new(&hub, "chat-btw-1", "claude", &env);
+        hub.discard_failed_creation(&inline, 0).await;
+        hub.discard_failed_creation(&other, 0).await;
+        drop(owned);
+        assert!(hub.resolve(&inline.id).is_err(), "the inline session is discarded");
+        assert!(hub.resolve(&other.id).is_err(), "the other session is discarded");
+        assert!(
+            !projects.join("inline-transcript.jsonl").exists(),
+            "the inline session's transcript goes with it"
+        );
+        assert!(
+            projects.join("other-transcript.jsonl").exists(),
+            "a session no inline request owns keeps its transcript"
+        );
+        assert!(hub.inline_btw.lock().unwrap().is_empty(), "the request's mark is gone");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A creation cancelled at its deadline is purged by its CreationGuard on a spawned task,
+    /// which can run after the request (and its mark) is gone: the guard keeps the owner it
+    /// read when it was made, so the transcript still goes.
+    #[tokio::test]
+    async fn a_creation_guard_cleans_the_inline_transcript_after_the_request_ended() {
+        let root = std::env::temp_dir().join(format!("acpmux-btw-guard-{}", uuid::Uuid::now_v7()));
+        let projects = root.join("projects").join("p");
+        std::fs::create_dir_all(&projects).unwrap();
+        let mut cfg = Config::default();
+        cfg.harnesses.insert(
+            "claude-iso".into(),
+            claude_profile(&[("CLAUDE_CONFIG_DIR", &root.to_string_lossy())]),
+        );
+        let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+        let env = std::collections::BTreeMap::from([(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            root.to_string_lossy().into_owned(),
+        )]);
+        let mut meta = side_meta("claude-iso", &root);
+        meta.id = "id-guarded".into();
+        meta.name = "chat-btw-2".into();
+        meta.agent_session_id = Some("guarded-transcript".into());
+        let transcript = projects.join("guarded-transcript.jsonl");
+        std::fs::write(&transcript, "guarded").unwrap();
+        let session = hub.make_session(meta);
+        hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+        let owned = InlineOwned::new(&hub, "chat-btw-2", "claude", &env);
+        let guard = super::super::lifecycle::CreationGuard::new(hub.clone(), session.clone(), 0);
+        // The request ends first (its deadline passed), then the cancelled creation drops.
+        drop(owned);
+        drop(guard);
+        for _ in 0..200 {
+            if !transcript.exists() && hub.resolve(&session.id).is_err() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(hub.resolve(&session.id).is_err(), "the guard discards the session");
+        assert!(!transcript.exists(), "and its transcript, though the request's mark is gone");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A family default's store (here `${cwd}`-relative) is where cleanup looks,
+    /// and the temporary transcript in it is removed.
+    #[tokio::test]
+    async fn inline_cleanup_removes_transcript_from_family_default_store() {
+        let root = std::env::temp_dir().join(format!("acpmux-btw-family-{}", uuid::Uuid::now_v7()));
+        let projects = root.join("family-store").join("projects").join("p");
+        std::fs::create_dir_all(&projects).unwrap();
+        let transcript = projects.join("temporary.jsonl");
+        std::fs::write(&transcript, "temporary").unwrap();
+        let mut cfg = Config::default();
+        cfg.harnesses.insert("claude-fam".into(), claude_profile(&[]));
+        cfg.defaults.insert(
+            "claude".into(),
+            crate::config::SessionDefaults {
+                env: std::collections::BTreeMap::from([(
+                    "CLAUDE_CONFIG_DIR".to_owned(),
+                    "${cwd}/family-store".to_owned(),
+                )]),
+                ..Default::default()
+            },
+        );
+        let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+        let meta = side_meta("claude-fam", &root);
+        // The parent's env carries no family defaults at all.
+        let env = hub.btw_store_env(&meta, &Default::default()).await;
+        assert_eq!(
+            env.get("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from),
+            Some(root.join("family-store")),
+        );
+        remove_transcript("claude", &env, "temporary");
+        assert!(
+            !transcript.exists(),
+            "cleanup removes the transcript from the family default store"
+        );
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

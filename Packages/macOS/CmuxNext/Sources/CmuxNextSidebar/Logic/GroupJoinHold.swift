@@ -12,8 +12,14 @@ public import Observation
 /// Leaned on: Nielsen's error prevention (https://www.nngroup.com/articles/ten-usability-heuristics/): the row is
 /// placed in its group when it is first listed, instead of a timer hiding a second write.
 public struct GroupJoinHold: Sendable, Equatable {
-    /// The held workspaces by id; the join rules are Rust's (`sidebar_rules` `join_pass`, `join_claim`).
-    private var held: [String: RustSidebarRules.JoinEntry] = [:]
+    struct Entry: Sendable, Equatable {
+        /// The group name the workspace joins.
+        var group: String
+        /// Its join was sent (by this hold's pass, or by the create's placement first).
+        var joined = false
+    }
+
+    private var held: [String: Entry] = [:]
 
     public init() {}
 
@@ -22,7 +28,7 @@ public struct GroupJoinHold: Sendable, Equatable {
     public func holds(_ id: String) -> Bool { held[id] != nil }
 
     /// Holds new workspace `id` until it lists in group `group`.
-    public mutating func hold(_ id: String, group: String) { held[id] = .init(group: group) }
+    public mutating func hold(_ id: String, group: String) { held[id] = Entry(group: group) }
 
     /// Its create ended without the workspace (or was taken back): nothing to hold.
     public mutating func release(_ id: String) { held[id] = nil }
@@ -30,13 +36,11 @@ public struct GroupJoinHold: Sendable, Equatable {
     /// Whether the caller should send `id`'s join now: true once per held workspace (and for one not held, which joins
     /// as before); false when its join was sent already.
     public mutating func claim(_ id: String) -> Bool {
-        guard held[id] != nil else { return true }
-        var request = RustSidebarRules.Request("join_claim")
-        request.held = held
-        request.id = id
-        guard let reply = RustSidebarRules.call(request), let next = reply.held, let claimed = reply.claimed else { return false }
-        held = next
-        return claimed
+        guard var entry = held[id] else { return true }
+        if entry.joined { return false }
+        entry.joined = true
+        held[id] = entry
+        return true
     }
 
     /// One pass over `sections`: the held workspaces to leave out of it, and the joins to send in it (workspace and
@@ -46,19 +50,30 @@ public struct GroupJoinHold: Sendable, Equatable {
     /// the move did not take, and it is released to show where it lists.
     public mutating func pass(over sections: [SidebarSection], catchingUp: Bool) -> (hidden: Set<String>, due: [(id: String, group: String)]) {
         guard !held.isEmpty else { return ([], []) }
-        var request = RustSidebarRules.Request("join_pass")
-        request.held = held
-        request.catching_up = catchingUp
-        request.nodes = sections.flatMap(\.nodes).map { node in
-            switch node {
-            case let .workspace(workspace): .init(kind: "workspace", id: workspace.id.rawValue)
-            case let .group(group): .init(kind: "group", members: group.workspaces.map(\.id.rawValue))
-            case .item: .init(kind: "item")
+        var hidden: Set<String> = []
+        var due: [(id: String, group: String)] = []
+        for section in sections {
+            for node in section.nodes {
+                switch node {
+                case let .workspace(workspace):
+                    let id = workspace.id.rawValue
+                    guard let entry = held[id] else { continue }
+                    if !entry.joined {
+                        hidden.insert(id)
+                        due.append((id, entry.group))
+                    } else if catchingUp {
+                        hidden.insert(id)
+                    } else {
+                        held[id] = nil
+                    }
+                case let .group(group):
+                    for workspace in group.workspaces { held[workspace.id.rawValue] = nil }
+                case .item:
+                    continue
+                }
             }
         }
-        guard let reply = RustSidebarRules.call(request), let next = reply.held else { return ([], []) }
-        held = next
-        return (Set(reply.hidden ?? []), (reply.due ?? []).map { ($0.id, $0.group) })
+        return (hidden, due)
     }
 }
 
