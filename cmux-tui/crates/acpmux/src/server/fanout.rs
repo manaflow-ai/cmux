@@ -123,6 +123,7 @@ pub(super) fn start(
     tokio::spawn(async move {
         loop {
             let rows_due = conn.held_rows.due();
+            let frame_due = conn.frame_rows.due();
             let ev = tokio::select! {
                 ev = rx.recv() => ev,
                 changed = live_off.changed() => {
@@ -140,6 +141,11 @@ pub(super) fn start(
                     super::held_rows::flush(&hub, &conn);
                     continue;
                 }
+                // A watcher's rows go once a frame (`frame_rows.rs`).
+                () = super::held_rows::wait(frame_due), if frame_due.is_some() => {
+                    super::frame_rows::flush_due(&conn);
+                    continue;
+                }
                 // A turn's answer waits for the events queued before it (`Flush`).
                 Some(ask) = flushes.asked() => {
                     loop {
@@ -152,6 +158,7 @@ pub(super) fn start(
                         }
                     }
                     super::held_rows::flush(&hub, &conn);
+                    super::frame_rows::flush(&hub, &conn);
                     flushes.served(ask);
                     continue;
                 }
