@@ -170,6 +170,28 @@ import Testing
         #expect(script.commands.filter { $0.contains(" -S ") }.count == 1)
     }
 
+    @Test(arguments: [(5_000, true), (4_000, false), (2_600, false)])
+    func historyThatGrewPastTheOldestChunkMarksTheTextTruncated(historyAfter: Int, truncated: Bool) async throws {
+        // Planned at 2,500 rows on a 200-column pane, the oldest chunk reads -4000...-2001.
+        // By the time it is read, tmux may hold more history than that chunk reaches.
+        var shapes = ["2500 200 0", "\(historyAfter) 200 0"]
+        let script = ScriptedTmux(replies: [
+            "capture-pane -p -J -t": .lines(["$ prompt"]),
+            "capture-pane -p -J -S": .lines(["history"]),
+        ])
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.hasPrefix("display-message") {
+                return .lines([shapes.count > 1 ? shapes.removeFirst() : shapes[0]])
+            }
+            return await script.query(command)
+        })
+
+        let text = try #require(await reader.read(paneId: 7, budget: Self.unbounded))
+
+        #expect(script.commands.contains("capture-pane -p -J -S -4000 -E -2001 -t %7"))
+        #expect(text.isTruncated == truncated)
+    }
+
     @Test func historyPastTheCapIsMarkedTruncated() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["900 80 0"]),
