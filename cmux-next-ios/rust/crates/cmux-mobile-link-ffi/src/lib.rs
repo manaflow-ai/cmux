@@ -2117,6 +2117,21 @@ pub fn set_cellular_path(cellular: bool) {
     cmux_mobile_link::dial::wireguard::set_cellular_path(cellular);
 }
 
+/// Where this process's link bytes went, as text for Copy Logs: bytes and messages per channel
+/// service, split by stream frames, datagrams and media RTP, and by cellular path or not
+/// (`cmux_mobile_link::byte_meter`). Cellular data audit, Leo 2026-11-30: "my cellular data had
+/// like 40gb of the cmux internal thing".
+#[uniffi::export]
+pub fn link_byte_report() -> String {
+    cmux_mobile_link::byte_meter::report()
+}
+
+/// Zero the link byte table (`link_byte_report`), so a measurement starts from a clean count.
+#[uniffi::export]
+pub fn reset_link_bytes() {
+    cmux_mobile_link::byte_meter::reset();
+}
+
 /// Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the
 /// file at `path` (an Application Support file of this build's own), so a dial after a relaunch
 /// with DNS down still reaches them (`cmux_mobile_link::route_literals`). Without a call they

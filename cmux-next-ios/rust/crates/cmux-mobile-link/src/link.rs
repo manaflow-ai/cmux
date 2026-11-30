@@ -325,6 +325,17 @@ pub(crate) fn is_liveness_answer(datagram: &[u8]) -> bool {
     datagram.first() == Some(&DATAGRAM_PONG)
 }
 
+/// The channel a class, screen or screen-ack datagram is for (`None`: liveness), for the byte meter.
+fn datagram_channel(datagram: &[u8]) -> Option<u32> {
+    if let Some((channel, _)) = crate::classes::parse_screen_ack(datagram) {
+        return Some(channel);
+    }
+    if matches!(datagram.first(), Some(&crate::classes::DATAGRAM_CLASS | &crate::classes::DATAGRAM_SCREEN)) {
+        return datagram.get(1..5).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    }
+    None
+}
+
 fn parse_liveness_datagram(datagram: &[u8]) -> Option<(u8, u64, u8)> {
     if datagram.len() != DATAGRAM_LEN || !matches!(datagram[0], DATAGRAM_PING | DATAGRAM_PONG) {
         return None;
@@ -1030,6 +1041,8 @@ pub(crate) struct Inner {
     ping_stats: Mutex<PingStats>,
     /// How long the writers sat on frames since the last [`Link::take_outbox_wait`].
     outbox_wait: Mutex<crate::outbox_wait::OutboxWait>,
+    /// Channel names for the byte meter ([`crate::byte_meter`]).
+    meter: crate::byte_meter::ChannelNames,
     closed: watch::Sender<Option<String>>,
     incoming: tokio::sync::Mutex<mpsc::Receiver<IncomingChannel>>,
     /// A sender for the input lane's reader; dropped when the link closes so
@@ -1302,6 +1315,7 @@ impl Inner {
             }
         }
         for frame in frames {
+            self.meter.replayed(frame.channel, &frame.payload);
             sink.feed(frame).await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
         }
         sink.flush().await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
@@ -1387,7 +1401,12 @@ impl Inner {
 
     fn enqueue_datagram(&self, kind: u8, nonce: u64, attempt: u8) -> bool {
         let sender = self.datagrams.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        sender.is_some_and(|sender| sender.try_send(liveness_datagram(kind, nonce, attempt)).is_ok())
+        let sent =
+            sender.is_some_and(|sender| sender.try_send(liveness_datagram(kind, nonce, attempt)).is_ok());
+        if sent {
+            self.meter.datagram(crate::byte_meter::Dir::Sent, None, DATAGRAM_LEN);
+        }
+        sent
     }
 
     fn datagram_pings(&self) -> bool {
@@ -1414,7 +1433,13 @@ impl Inner {
         };
         for _ in 0..copies {
             for datagram in &datagrams {
-                let _ = sender.try_send(datagram.clone());
+                if sender.try_send(datagram.clone()).is_ok() {
+                    self.meter.datagram(
+                        crate::byte_meter::Dir::Sent,
+                        datagram_channel(datagram),
+                        datagram.len(),
+                    );
+                }
             }
         }
     }
@@ -1728,6 +1753,7 @@ impl Link {
             ping_sent: Mutex::new(None),
             ping_stats: Mutex::new(PingStats::default()),
             outbox_wait: Mutex::new(crate::outbox_wait::OutboxWait::default()),
+            meter: crate::byte_meter::ChannelNames::new(),
             closed: watch::channel(None).0,
             incoming: tokio::sync::Mutex::new(incoming_rx),
             incoming_tx: Mutex::new(Some(incoming_tx)),
@@ -2778,6 +2804,7 @@ async fn write_loop<W>(
         let carrier = tag.as_ref().map(|(_, generation)| *generation);
         let mut take = |frame: Frame| match inner.seal(frame, carrier) {
             Sealed::Send(mut frame) => {
+                inner.meter.frame(crate::byte_meter::Dir::Sent, frame.channel, frame.kind, &frame.payload);
                 marks.extend(frame.flushed.take());
                 queued.extend(frame.queued_at.take());
                 traffic |= expects_answer(frame.kind);
@@ -3185,6 +3212,7 @@ async fn aligned_keepalive(link: Link, interval: Duration, timeout: Duration) {
 /// first one says the peer listens, so this side's pings switch over.
 async fn read_datagrams(inner: Arc<Inner>, mut incoming: mpsc::Receiver<Vec<u8>>) {
     while let Some(datagram) = incoming.recv().await {
+        inner.meter.datagram(crate::byte_meter::Dir::Received, datagram_channel(&datagram), datagram.len());
         if let Some((channel, seq)) = crate::classes::parse_screen_ack(&datagram) {
             if inner.closed_reason().is_some() {
                 return;
@@ -3260,6 +3288,7 @@ async fn read_loop<R>(
             Some(Err(error)) => break format!("read failed: {error}"),
             None => break "peer closed the link".to_owned(),
         };
+        inner.meter.frame(crate::byte_meter::Dir::Received, frame.channel, frame.kind, &frame.payload);
         inner.received();
         if !matches!(frame.kind, FrameType::Ping | FrameType::Pong) {
             inner.received_traffic();

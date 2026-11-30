@@ -20,6 +20,7 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use webrtc::rtp::packet::Packet;
+use webrtc::util::MarshalSize as _;
 
 use super::{InInner, MediaCarrier, ReceiverStats, RtcpPackets, h264};
 
@@ -421,6 +422,7 @@ pub(crate) async fn run(
             () = super::link_closed(&mut closed) => break,
             packet = carrier.recv_rtp() => {
                 let Some(packet) = packet else { break };
+                crate::byte_meter::media(crate::byte_meter::Dir::Received, packet.header.marshal_size() + packet.payload.len());
                 core.push(packet, super::micros_since(epoch));
             }
             request = keyframes.recv() => {

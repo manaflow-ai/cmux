@@ -27,6 +27,7 @@
 pub mod api;
 pub mod build_space;
 pub mod bundle_link;
+pub mod byte_meter;
 pub mod chat_open;
 pub mod class_queue;
 pub mod classes;
