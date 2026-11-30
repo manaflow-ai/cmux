@@ -2559,9 +2559,10 @@ pre.cv-math-source {
   overflow-anchor: none;
   /* Its scrollbar stays shown (scrollers.ts SHOWN_SCROLLER_ATTRIBUTE); under the opt-in fade it
      paces with the pane's other fades, the host's durations after ui.animationSpeed and Reduce
-     Motion (0 with animations off). */
-  --cmux-scroller-fade-in: var(--agent-motion-in, 120ms);
-  --cmux-scroller-fade-out: var(--agent-motion-move, 180ms);
+     Motion (0 with animations off), as the root holds them: the chat's minimal motion under load
+     leaves the thumb's fade alone (composerStates.css --agent-motion-in-root). */
+  --cmux-scroller-fade-in: var(--agent-motion-in-root, 120ms);
+  --cmux-scroller-fade-out: var(--agent-motion-move-root, 180ms);
   /* Transcript arrivals follow Claude Code's softer standard step. Reuse the host-scaled move token
      so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
@@ -4428,10 +4429,10 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 .acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] {
   align-items: flex-start;
 }
-.acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] > :is(.cv-tool__icon, .cv-tool__meta, .cv-tool__trail) {
+.acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] > :is(.cv-tool__icon, .cv-tool__meta, .cv-command__meta, .cv-tool__trail) {
   height: var(--cv-tool-row-height);
 }
-.acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] > .cv-tool__text {
+.acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] > :is(.cv-tool__text, .cv-tool__failed:not(.cv-tool__icon), .cv-command__failed) {
   padding-block: calc((var(--cv-tool-row-height) - 1lh) / 2);
 }
 .acpmux-row .cv-tool.is-whole-open[aria-expanded="true"] > .cv-tool__chevron {
@@ -6128,7 +6129,7 @@ a.cv-sha:focus-visible {
   margin: 0 0 var(--grid-half-step) var(--grid-half-step);
   color: var(--cv-text-muted);
   font-size: var(--text-caption);
-  line-height: 14px;
+  line-height: var(--text-caption--line-height);
   letter-spacing: var(--text-caption--letter-spacing);
 }
 .cv-tool-detail__head > .cv-tool-detail__copy {
@@ -6147,7 +6148,7 @@ a.cv-sha:focus-visible {
 }
 .cv-tool-detail__field {
   display: grid;
-  gap: var(--grid-half-step);
+  gap: var(--ds-space-1);
   min-width: 0;
   padding: var(--ds-space-2) var(--ds-space-3);
 }
@@ -6158,7 +6159,7 @@ a.cv-sha:focus-visible {
   color: var(--cv-text-muted);
   font-family: var(--cv-mono);
   font-size: var(--text-caption);
-  line-height: 14px;
+  line-height: var(--text-caption--line-height);
   overflow-wrap: anywhere;
 }
 .cv-tool-detail__value {
@@ -6166,14 +6167,14 @@ a.cv-sha:focus-visible {
   overflow: auto;
   color: var(--cv-text);
   font-size: var(--text-detail);
-  line-height: 18px;
+  line-height: calc(18px * var(--cv-text-scale, 1));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .cv-tool-detail__value.is-value,
 .cv-tool-detail__value.is-tree {
   font-family: var(--cv-mono);
-  line-height: 17px;
+  line-height: calc(17px * var(--cv-text-scale, 1));
 }
 .cv-tool-detail__value.is-markdown {
   white-space: normal;
