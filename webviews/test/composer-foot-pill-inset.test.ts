@@ -12,8 +12,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gridLength } from "../src/agent-session/acpmux/transcriptGrid";
+import { withFixedSpacing } from "./support/gridTokens";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8").replace(
+const css = withFixedSpacing(readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/composerLocation.css"), "utf8")).replace(
   /\/\*[\s\S]*?\*\//g,
   "",
 );
