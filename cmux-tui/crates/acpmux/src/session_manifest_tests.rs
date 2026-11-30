@@ -170,9 +170,9 @@ fn the_mark_holds_only_for_its_folder_and_replaces_a_profiles_own() {
     // The recorded answer wins without reading settings.
     assert!(!claude_all_tools(&env, || panic!("derived although marked")));
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/elsewhere"));
-    assert!(env.get(RECORDED_ENV).is_none());
+    assert!(!env.contains_key(RECORDED_ENV));
     mark_with(false, &mut env, Some(&m), std::path::Path::new("/repo"));
-    assert!(env.get(RECORDED_ENV).is_none());
+    assert!(!env.contains_key(RECORDED_ENV));
 }
 
 /// A Codex chat's folder and its fake Codex (`agent_tools_tests.rs`), with its own `CODEX_HOME`.
@@ -525,4 +525,43 @@ fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
     );
     assert_eq!(tools_shown_with(false, Some(&m)), None, "off: nothing shown");
     assert_eq!(tools_shown_with(true, None), None);
+}
+
+#[test]
+fn a_fresh_record_counts_and_one_that_holds_does_not() {
+    let before = recorded();
+    let first = to_record(true, None, Path::new("/w/r"), true, None).expect("records anew");
+    assert!(recorded() > before, "a fresh record counts");
+    // A moved chat's manifest, rebound to its folder there, records nothing (the counter is the
+    // process's, shared with tests running at once, so the live checks assert its delta).
+    assert_eq!(to_record(true, Some(&first), Path::new("/w/r"), true, None), None);
+    // Off: nothing recorded, nothing counted for this call.
+    assert_eq!(to_record(false, None, Path::new("/w/r"), true, None), None);
+    // Shown: counts only, and none while the switch is off.
+    let shown = derives_shown_with(true).unwrap();
+    for k in ["toolListing", "codexAsked", "folderRecorded"] {
+        assert!(shown[k].is_u64(), "{k}: {shown}");
+    }
+    assert_eq!(shown.as_object().unwrap().len(), 3, "{shown}");
+    assert_eq!(derives_shown_with(false), None);
+}
+
+/// `manifestPorts` (step 17): how many ports the manifest holds and how many starts found one
+/// taken, counts only, never a port number; none while the switch is off.
+#[test]
+fn ports_shown_are_counts_never_ports() {
+    let derives = Cell::new(0);
+    let mut chat = meta("/repo");
+    start(true, &mut chat, &derives);
+    let cwd = std::path::PathBuf::from(&chat.cwd);
+    keep_port(true, &mut chat.manifest, &cwd, 5173);
+    keep_port(true, &mut chat.manifest, &cwd, 3000);
+    let shown = ports_shown_with(true, chat.manifest.as_ref()).unwrap();
+    assert_eq!(shown["recorded"], 2, "{shown}");
+    assert!(shown["takenAtStart"].is_u64(), "{shown}");
+    assert_eq!(shown.as_object().unwrap().len(), 2, "{shown}");
+    let text = shown.to_string();
+    assert!(!text.contains("5173") && !text.contains("3000"), "no port number: {text}");
+    assert_eq!(ports_shown_with(true, None).unwrap()["recorded"], 0);
+    assert_eq!(ports_shown_with(false, chat.manifest.as_ref()), None, "off: nothing shown");
 }
