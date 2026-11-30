@@ -335,6 +335,10 @@ path = "tests/test_ci_fixit_lint.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
 lane = "linux-guard"
 

@@ -1864,29 +1864,34 @@ export function paneSnapshotEffect({
         const started = client.startedSession;
         // The agent this send starts, read before another chat can be selected.
         const startHarness = client.shownSession()?.harness ?? client.startHarness;
-        const sessionId = await untilHostAnswers(() => client.ensureSession(), {
-          stop: () => movedOn() || !ownsSession(),
-          waiting: () => {
-            unhold ??= sendsHeldForHost.hold();
-          },
-        })
-          .finally(() => unhold?.())
-          .catch((error: unknown) => {
-            // A folder harness waiting for Enable or Trust says so on its own card.
-            const block = harnessBlock(error);
-            setBlockedHarness(block);
-            // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
-            // host's localized typed refusal under "Not sent".
-            if (isStartRefusal(error)) client.notice(failedSendText(error, false));
-            // Any other failed start says why too, and its cause goes to the log (#44964). Not when
-            // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
-            // it was out (`superseded`): the notice would land in that chat.
-            else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
-              const line = startFailureNotice(translate, startHarness, error);
-              if (line) client.notice(line);
-            }
-            return refused(error, Boolean(accepted));
-          });
+        // A chat already open answers now: no await stands between the click and the prompt's row,
+        // so the frame that clears the composer draws the sent message too. An await here let
+        // React's render of the click (the composer clearing, ~50 ms) run before the row was drawn.
+        const sessionId =
+          started ??
+          (await untilHostAnswers(() => client.ensureSession(), {
+            stop: () => movedOn() || !ownsSession(),
+            waiting: () => {
+              unhold ??= sendsHeldForHost.hold();
+            },
+          })
+            .finally(() => unhold?.())
+            .catch((error: unknown) => {
+              // A folder harness waiting for Enable or Trust says so on its own card.
+              const block = harnessBlock(error);
+              setBlockedHarness(block);
+              // A refused start (a chat on another machine, cx-k21v) says why in this page's view: the
+              // host's localized typed refusal under "Not sent".
+              if (isStartRefusal(error)) client.notice(failedSendText(error, false));
+              // Any other failed start says why too, and its cause goes to the log (#44964). Not when
+              // its card says it (Enable, Trust), it was cancelled, or another chat was selected while
+              // it was out (`superseded`): the notice would land in that chat.
+              else if (!block && !isTrustRefusal(error) && !isStartCancelled(error) && !isStartSuperseded(error)) {
+                const line = startFailureNotice(translate, startHarness, error);
+                if (line) client.notice(line);
+              }
+              return refused(error, Boolean(accepted));
+            }));
 
         // ensureSession may create/select the New Tab's first chat. Transfer the send owner only
         // after that handoff; a later navigation must not rewrite it.
