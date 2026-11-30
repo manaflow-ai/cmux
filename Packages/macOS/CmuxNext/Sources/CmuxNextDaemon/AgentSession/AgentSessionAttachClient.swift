@@ -959,8 +959,12 @@ public actor AgentSessionAttachClient {
     }
 
     public static func isClaudeSignedIn(endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
+        await isAgentSignedIn("claude", endpoint: endpoint, ownerLink: ownerLink)
+    }
+
+    public static func isAgentSignedIn(_ agent: String, endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
-        let data = try? await client.settingsClaudeLogin("status", ["agent": "claude"], ownerLink: ownerLink)
+        let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
         await client.close()
         guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true

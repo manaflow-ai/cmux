@@ -304,6 +304,7 @@ appearance.statusIndicator.animation
 appearance.statusIndicator.color
 appearance.statusIndicator.honorStatusStyle
 appearance.statusIndicator.iconSet
+appearance.statusIndicator.pulse
 appearance.statusIndicator.showAgentWorkingOnTabs
 appearance.statusIndicator.showPageLoading
 appearance.statusIndicator.size
@@ -561,6 +562,7 @@ experiments.menuStyleV2
 experiments.palettePreview
 experiments.paletteV2
 experiments.quietConnect
+experiments.quietToasts
 experiments.seeThroughDock
 experiments.setupShelf
 experiments.startedTaskTitleChip
