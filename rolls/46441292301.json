@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46441292301",
+  "recorded_at": "2026-11-30T14:49:17Z",
+  "reason": "cmux-tui c54afd5026b2 changes the image's cmux-tui (pinned 8aa38cbe08f1)",
+  "dry_run": false,
+  "cmux_tui": "c54afd5026b25dc95226f86ba65150e731fd548c",
+  "fixes": [
+    {
+      "sha": "c54afd5026b25dc95226f86ba65150e731fd548c",
+      "mergedAt": "2026-11-30T14:08:31Z",
+      "subject": "cmux-hop-relay deploy: slot units, upgrade and rollback that hand sessions to the new PoP (RFD 0142 M3, opt-in) (#69641)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T14:49:17Z",
+    "snapshot_id": "sh-42fea7a8dcd447afac6ea204b9445244",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46441292301): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2f1bf0edcbfabd54ceaedfad6886fd69b2dfa9c0",
+    "image": "cloud-native-auto-c54afd50-46441292301-1",
+    "revision": "ci-46441292301-1",
+    "at": "2026-11-30T14:49:17Z"
+  },
+  "rolled_back": false
+}
