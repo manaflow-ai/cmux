@@ -10,6 +10,7 @@ import type { Root } from "react-dom/client";
 import type { FeedReport } from "../src/pages/feed/types";
 import { settleReact } from "./support/domTeardown";
 import { installVirtualSizes } from "./support/virtualSizes";
+import { importWithDom } from "./support/importWithDom";
 
 const scope = globalThis as Record<string, unknown>;
 const names = [
@@ -69,14 +70,14 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { createStrings } = await import("../src/pages/shared/i18n");
+const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
 const table = (await import("../src/pages/feed/generated/strings.json")).default as Record<
   string,
   Record<string, string>
 >;
-const { MockFeedProvider, sampleFeed } = await import("../src/pages/feed/mockProvider");
-const { FeedStore } = await import("../src/pages/feed/store");
-const { ReportsView } = await import("../src/pages/feed/ReportsView");
+const { MockFeedProvider, sampleFeed } = await importWithDom(() => import("../src/pages/feed/mockProvider"));
+const { FeedStore } = await importWithDom(() => import("../src/pages/feed/store"));
+const { ReportsView } = await importWithDom(() => import("../src/pages/feed/ReportsView"));
 
 const reports = (n: number): FeedReport[] =>
   Array.from({ length: n }, (_, index) => ({

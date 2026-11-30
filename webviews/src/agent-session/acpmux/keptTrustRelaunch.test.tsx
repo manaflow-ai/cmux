@@ -3,8 +3,12 @@ import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { TrustSource } from "./folderTrust";
-import { keptTrustFrom, keptTrustText, relaunchKeptTrust, useFolderTrustAsk } from "./useFolderTrustAsk";
 import { settleReact } from "../../../test/support/domTeardown";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { keptTrustFrom, keptTrustText, relaunchKeptTrust, useFolderTrustAsk } = await importWithDom(
+  () => import("./useFolderTrustAsk"),
+);
 
 // Leo, 2026-11-11: the loading after restarting is really bad. relaunch-shift round 3: the relaunch
 // copy drew the folder's trust question (the old page's kept answer said the next launch would draw

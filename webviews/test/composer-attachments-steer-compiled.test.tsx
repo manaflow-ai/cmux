@@ -6,16 +6,19 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import { withoutInlineTokens, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import { teardownDom } from "./support/domTeardown";
-import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 import { transformAsync } from "@babel/core";
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { withoutInlineTokens } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { COMPOSER_EDITOR } = await importWithDom(() => import("../src/agent-session/acpmux/composerSelectors"));
 
 // Composer.tsx loads as the app ships it: through the React Compiler (scripts/agent-pane/bundle.mjs,
 // reactCompiler.mjs), which memoizes what the frame computes. Without it this file would pass on the
