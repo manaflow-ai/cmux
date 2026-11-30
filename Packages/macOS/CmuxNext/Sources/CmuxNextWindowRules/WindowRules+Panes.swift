@@ -2,21 +2,12 @@
 /// (cmux-window-rules `tabs::panes`). Directions are `left`, `right`, `up`, `down`; edges
 /// `left`, `right`, `top`, `bottom`.
 extension WindowRules {
-    public func split(_ facts: SplitFacts) -> SplitPlan? {
-        call("window_panes_split", facts, as: SplitPlan.self)
-    }
-
     /// Auto Layout's direction for a new pane: the longer side, and the side that has room (nil: neither).
     public func autoDirection(width: Double, height: Double, roomRight: Bool, roomDown: Bool) -> (preferred: String, fitting: String?)? {
         struct Request: Encodable { var width: Double, height: Double, roomRight: Bool, roomDown: Bool }
         struct Reply: Decodable { var preferred: String, fitting: String? }
         return call("window_panes_auto_direction", Request(width: width, height: height, roomRight: roomRight, roomDown: roomDown), as: Reply.self)
             .map { ($0.preferred, $0.fitting) }
-    }
-
-    public func tabBar(appPane: Bool, pinnedDock: Bool, pinnedDockHidesTabBar: Bool) -> TabBar? {
-        struct Request: Encodable { var appPane: Bool, pinnedDock: Bool, pinnedDockHidesTabBar: Bool }
-        return call("window_panes_tab_bar", Request(appPane: appPane, pinnedDock: pinnedDock, pinnedDockHidesTabBar: pinnedDockHidesTabBar), as: TabBar.self)
     }
 
     /// The terminal actions that run one Ghostty binding action: (action id, binding).

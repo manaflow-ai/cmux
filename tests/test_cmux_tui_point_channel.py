@@ -69,6 +69,14 @@ name = url.rsplit("/", 1)[1]
 if name == "daemon-tests.json":
     sys.exit(0 if os.environ.get("FAKE_MARKER", "1") == "1" else 22)
 if name == "completion.json":
+    # FAKE_PUBLISHED=0: the tree is daemon-tested but not published yet (404, curl exit 0 without -f);
+    # FAKE_PUBLISHED=fail: the read itself fails.
+    published = os.environ.get("FAKE_PUBLISHED", "1")
+    if published == "fail":
+        sys.exit(28)
+    if published == "0":
+        sys.stdout.write("404")
+        sys.exit(0 if "-f" not in args and "-fsSL" not in args else 22)
     key = url.split("/tree/")[1].split("/")[0]
     body = json.dumps({"key": key, "binaries": {
         "cmux-tui-acpmux-x86_64-unknown-linux-musl": "1" * 64,
@@ -78,6 +86,8 @@ if name == "completion.json":
         "cmux-tui-rd-notices-x86_64-unknown-linux-gnu.md": "7" * 64,
     }})
     open(out, "w").write(body)
+    if "-w" in args:
+        sys.stdout.write("200")
     sys.exit(0)
 if name == "completion-windows.json":
     windows = os.environ.get("FAKE_WINDOWS", "1")
@@ -286,6 +296,14 @@ def main():
     # A tree that is not daemon-tested is not pointed at.
     result, after, uploads = run(pointer(OLD), FAKE_MARKER="0")
     _check(result.returncode == 0 and commit_of(after) == OLD and not uploads, "an untested tree is not pointed at")
+    # A daemon-tested tree that is not published yet (the marker is written on a pass, published or not):
+    # the channel stays and the job stays green; a read that fails is still an error.
+    result, after, uploads = run(pointer(OLD), FAKE_PUBLISHED="0")
+    _check(result.returncode == 0 and commit_of(after) == OLD and not uploads and "not published yet" in result.stdout,
+           f"a tested, unpublished tree is not pointed at and the job stays green: {uploads} {result.stdout}{result.stderr}")
+    result, after, uploads = run(pointer(OLD), FAKE_PUBLISHED="fail")
+    _check(result.returncode != 0 and commit_of(after) == OLD and not uploads,
+           f"a failed completion.json read is an error, not a pass: {uploads} {result.stdout}{result.stderr}")
 
     # The Windows channel: the tree's Windows acpmux, from completion-windows.json.
     result, after, uploads = run(channel="windows-feat-cmux-next")

@@ -22,6 +22,7 @@ import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm, ClaudeTokenForm } from "./ClaudeSetupTokenForm";
+import { GoogleLoginForm } from "./GoogleLoginForm";
 import { ConnectionError, ConnectionFooter, ConnectionRegion, SignInWaiting } from "./ModelConnectionFields";
 import { ModelEndpointForm } from "./ModelEndpointForm";
 import { ModelKeyForm } from "./ModelKeyForm";
@@ -50,6 +51,7 @@ export function ModelConnectionDialog({
   setSaving,
   onClose,
   onDismiss,
+  onPickProvider,
   target,
   edit,
   onKeyReplaced,
@@ -74,6 +76,7 @@ export function ModelConnectionDialog({
   setSaving(saving: boolean): void;
   onClose(): void;
   onDismiss(): void;
+  onPickProvider?(id: string): void;
   target?: string;
   edit?: ModelConnection;
   onKeyReplaced?(): void;
@@ -318,7 +321,18 @@ export function ModelConnectionDialog({
             provider?.kind === "subscription" &&
             !directClaude &&
             !browserPending &&
-            (isDeviceSignIn(provider.signIn) ? (
+            (cloud && (provider.id === "antigravity" || provider.id === "gemini") ? (
+              <GoogleLoginForm
+                agent={provider.id}
+                models={models}
+                busy={busy}
+                run={run}
+                onClose={onClose}
+                onCancel={onDismiss}
+                onUseApiKey={onPickProvider ? () => onPickProvider("google") : undefined}
+                error={error}
+              />
+            ) : isDeviceSignIn(provider.signIn) ? (
               <ChatGPTDeviceForm
                 signIn={provider.signIn}
                 models={models}

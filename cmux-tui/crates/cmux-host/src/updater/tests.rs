@@ -790,7 +790,7 @@ fn a_pause_the_watch_found_starts_the_connect_hold() {
     watch.looked(at(65 + 2400).0, true);
     let resumed = at(65 + 2401);
     assert!(role::hold_if_paused(&paths, &watch, &handled, resumed));
-    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
     // Handled: the next look, with the watch fresh, holds no more.
     watch.looked(at(65 + 2404).0, false);
     assert!(!role::hold_if_paused(&paths, &watch, &handled, at(65 + 2405)));
@@ -874,7 +874,7 @@ fn a_three_minute_pause_during_a_check_that_returns_early_holds() {
         role::Outcome::Busy(vec!["acpmux: timed out".to_owned()])
     });
     assert!(matches!(outcome, role::Outcome::Busy(_)), "{outcome:?}");
-    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 
     // A quick check that returns early holds nothing.
     let dir = tempfile::tempdir().unwrap();
@@ -900,7 +900,7 @@ fn a_three_minute_pause_during_a_check_holds_its_flip() {
     let mut last = Some(0);
     assert!(role::flip_look(&paths, &watch, &handled, None, &mut last, 0, at(182)));
     let gate = gate::Gate::new(&paths);
-    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
     // The flip runs inside the gate, which refuses it while the hold is on.
     assert!(gate.run(at(182).1, gate::Honor::All, |_| ()).is_err(), "the flip ran under the hold");
 }
@@ -987,7 +987,7 @@ fn a_pause_found_between_two_steps_holds() {
     // The check starts after that and returns early; its look still holds.
     let clock = || at(255);
     role::check_step(&paths, &watch, &handled, &clock, || role::Outcome::Current("abc".to_owned()));
-    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 }
 
 /// Review F1 of #39049: where a restore stops the boot clock, the pause watch
@@ -1793,7 +1793,7 @@ fn a_pause_published_during_the_read_still_holds() {
         role::hold_if_paused(&paths, &watch, &handled, at(181)),
         "a pause published during the read was missed"
     );
-    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(role::CONNECT_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
 }
 
 /// A spare paused 40 minutes in its pool (its watch's last look at `B0`),
@@ -2763,7 +2763,9 @@ fn a_restored_machine_whose_updater_stopped_does_not_flip() {
     assert!(load_pending(&paths).is_none());
     assert_eq!(io.disarmed, 1, "the guard it armed is disarmed");
     assert!(io.restarted.is_empty());
-    assert_eq!(load_state(&paths).first_ready.unwrap().outcome, "on_image");
+    let first_ready = load_state(&paths).first_ready.unwrap();
+    assert_eq!(first_ready.outcome, "on_image");
+    assert_eq!(first_ready.reason.as_deref(), Some("stopped"), "the step it stopped at");
 }
 
 /// The restore's step holds the gate's flock, which a bind waits on, no longer
@@ -2802,6 +2804,7 @@ fn a_restored_machine_does_not_flip_past_the_bound() {
 /// Every systemctl and systemd-run in the restore's step ends by its deadline
 /// (`role::commands_within`): each gets what is left, at most 60 s, never `0`
 /// (no timeout at all), and none runs past it.
+#[cfg(target_os = "linux")]
 #[test]
 fn commands_in_the_restore_step_end_by_its_deadline() {
     use std::time::{Duration, Instant};
@@ -2901,6 +2904,7 @@ fn first_ready_failed_channel_is_unknown_not_current() {
     assert_eq!(timing["update_ms"], serde_json::Value::Null);
     assert_eq!(timing["to_version"], serde_json::Value::Null);
     assert_eq!(timing["outcome"], "on_image");
+    assert_eq!(timing["reason"], "channel-read");
 }
 
 /// Once the step flipped, nothing flips after the ready on this path: the exec'd
