@@ -79,7 +79,7 @@ fn a_kept_peers_every_chat_is_read_a_capped_round_at_a_time() {
 #[test]
 fn a_copy_is_read_past_what_it_covers_or_replaced_when_too_far_behind_or_of_another_session() {
     let now = Instant::now();
-    let rows = [row("a", 500, 0), row("b", 900, 1)];
+    let rows = [row("a", 500, 0), row("b", 900, 1), row("c", 5_000, 2)];
     let caught_up = Covers::kept(HashMap::from([("a".to_owned(), (Some(42), 500))]));
     let (asks, planned, _) =
         plan(PEER, false, &rows[..1], &caught_up, &HashMap::new(), (NOW_MS, now));
@@ -89,12 +89,19 @@ fn a_copy_is_read_past_what_it_covers_or_replaced_when_too_far_behind_or_of_anot
     let covers = Covers::kept(HashMap::from([
         ("a".to_owned(), (Some(42), 450)),
         ("b".to_owned(), (Some(42), 100)),
+        ("c".to_owned(), (Some(42), 100)),
     ]));
     let (asks, ..) = plan(PEER, false, &rows, &covers, &HashMap::new(), (NOW_MS, now));
-    assert_eq!(muxes(&asks), ["a", "b"]);
+    assert_eq!(muxes(&asks), ["a", "b"], "two a round in tests (WARM_PER_PEER)");
     assert_eq!(asks[0].params["afterSeq"], json!(450), "within a page: only what is new");
     assert!(asks[0].params.get("beforeSeq").is_none());
-    assert_eq!(asks[1].params["beforeSeq"], json!(NEWEST), "800 behind: the newest page");
+    // A live chat's turn appends more than a page between rounds: it is read past its copy,
+    // page after page, not as the newest page sent whole each round (cosmic-gray 11-29: peers'
+    // `_acpmux/events` ~500 ms each).
+    assert_eq!(asks[1].params["afterSeq"], json!(100), "800 behind: still only what is new");
+    assert!(asks[1].params.get("beforeSeq").is_none());
+    let (asks, ..) = plan(PEER, false, &rows[2..], &covers, &HashMap::new(), (NOW_MS, now));
+    assert_eq!(asks[0].params["beforeSeq"], json!(NEWEST), "4,900 behind: the newest page");
 
     // Review of #28626 at 112a7bf: a copy past the row (a peer back on an older disk with the same
     // session) is read again from the newest page, which replaces it.
@@ -723,4 +730,20 @@ fn peer_copies_follow_bench() {
         follow_records <= follow_reads * per_round,
         "a read past a copy takes only new records"
     );
+}
+
+/// A read past a copy that stopped short goes on from where its page held through, and only
+/// forward: a page that held nothing new, or a newest page, has no next.
+#[test]
+fn a_page_past_the_copy_goes_on_from_where_it_stopped() {
+    let after = json!({"sessionId": "m1", "afterSeq": 10, "limit": 400});
+    let page = json!({"events": [{"seq": 11}, {"seq": 30}], "hasMore": true, "pageThrough": 30});
+    assert!(cut_short(&after, &page));
+    assert_eq!(next_after(&after, &page), Some(30));
+    let no_through = json!({"events": [{"seq": 11}, {"seq": 25}], "hasMore": true});
+    assert_eq!(next_after(&after, &no_through), Some(25));
+    let nothing = json!({"events": [], "hasMore": true, "pageThrough": 10});
+    assert_eq!(next_after(&after, &nothing), None);
+    let newest = json!({"sessionId": "m1", "beforeSeq": NEWEST});
+    assert_eq!(next_after(&newest, &page), None);
 }
