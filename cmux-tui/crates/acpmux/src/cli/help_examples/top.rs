@@ -53,6 +53,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine-logout",
+        &[
+            (
+                "Break glass: sign this machine out of every provider and check none stays",
+                "acpmux machine-logout",
+            ),
+            ("Only Codex, as JSON", "acpmux --json machine-logout --provider codex"),
+        ],
+    ),
+    (
         "pr-wait",
         &[
             (
@@ -123,7 +133,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "care paused-clean",
         &[
-            ("Print what a paused machine's clean would remove", "acpmux care paused-clean ~/src/app"),
+            (
+                "Print what a paused machine's clean would remove",
+                "acpmux care paused-clean ~/src/app",
+            ),
             (
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
