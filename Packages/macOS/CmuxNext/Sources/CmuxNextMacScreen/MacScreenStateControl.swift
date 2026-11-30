@@ -70,7 +70,7 @@ extension MacScreenPages {
                     cache.store(answer)
                     return answer
                 }
-                return Self.stateReply(fresh ?? cache.cached(), tab: call.params["tab"]?.stringValue, fresh: fresh != nil)
+                return Self.stateReply(fresh.map { ($0, nil) } ?? cache.cached(), tab: call.params["tab"]?.stringValue, fresh: fresh != nil)
             },
             .async(Self.releaseMethods[1]) { [weak self] call in
                 guard let self else { return .null }
@@ -447,8 +447,8 @@ extension MacScreenPages {
 }
 
 /// `mac_screen.state`'s last full answer and when the main actor gave it (``MacScreenPages/answerWithin(_:_:)``).
-final class MacScreenStateCache: Sendable {
-    private struct Entry: Sendable { var answer: JSONValue; var at: ContinuousClock.Instant }
+nonisolated final class MacScreenStateCache: Sendable {
+    private nonisolated struct Entry: Sendable { var answer: JSONValue; var at: ContinuousClock.Instant }
     private let entry = Mutex<Entry?>(nil)
 
     func store(_ answer: JSONValue) { entry.withLock { $0 = Entry(answer: answer, at: .now) } }
@@ -462,7 +462,7 @@ final class MacScreenStateCache: Sendable {
 }
 
 /// The first of {an answer, the bound} resumes the waiter; the other is dropped.
-private final class FirstAnswer: Sendable {
+private nonisolated final class FirstAnswer: Sendable {
     private let state = Mutex<CheckedContinuation<JSONValue?, Never>?>(nil)
 
     func begin(_ continuation: CheckedContinuation<JSONValue?, Never>) { state.withLock { $0 = continuation } }
