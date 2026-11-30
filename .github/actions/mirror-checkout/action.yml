@@ -42,7 +42,8 @@ inputs:
   keep-git:
     description: >-
       With sparse, keep a .git (borrowing the mirror's objects, like the no-sparse mode) and check out only the
-      listed paths, like actions/checkout's cone-mode sparse-checkout: for a job whose later steps run git (a
+      listed paths, like actions/checkout's cone-mode sparse-checkout (non-cone when a line is a `!` negation or
+      a glob, as checkout-lean's `/*` list with sparse-checkout-cone-mode: false): for a job whose later steps run git (a
       fetch, a diff) on a sparse tree. The caller's always() drop step removes that .git.
     required: false
     default: "false"
@@ -122,7 +123,12 @@ runs:
           # Branch and tag names, for later rev-parse and merge-base calls, read from the mirror (no fetch).
           g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
             | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$dest/.git/packed-refs" || fail "refs"
-          if [ -n "$MC_SPARSE" ]; then
+          if [ -n "$MC_SPARSE" ] && grep -qE '^[[:space:]]*!|[*?[]' <<<"$MC_SPARSE"; then
+            # A negation or a glob (checkout-lean's `/*` and `!/cmux-next-ios/verify/`): non-cone patterns, as
+            # actions/checkout's sparse-checkout-cone-mode: false. Cone mode would read `*` as a directory name.
+            sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
+              | git -C "$dest" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
+          elif [ -n "$MC_SPARSE" ]; then
             # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
             sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
               | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"

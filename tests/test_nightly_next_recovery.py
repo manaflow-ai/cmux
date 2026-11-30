@@ -730,8 +730,9 @@ class RecheckTests(unittest.TestCase):
         self.assertEqual(steps[recheck].get("id"), "recheck")
         for later in steps[recheck + 1:]:
             if later.get("name") in ("Release the nightly-next publish lease",
-                                     "Wipe this job's credentials and files from the owned Mac"):
-                continue  # the lease taken before the recheck, and the owned Mac's wipe, run whatever it found
+                                     "Wipe this job's credentials and files from the owned Mac",
+                                     "Drop the mirror-borrowing git store"):
+                continue  # the lease taken before the recheck, the owned Mac's wipe and the mirror .git drop run whatever it found
             self.assertIn("steps.recheck.outputs.already_published != 'true'", later.get("if", ""), later.get("name"))
 
     def test_an_already_published_build_republishes_no_deltas(self):

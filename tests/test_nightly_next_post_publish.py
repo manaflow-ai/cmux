@@ -239,6 +239,13 @@ else:
     archive_if = next((str(step.get("if", "")) for step in steps
                        if step.get("name") == "Publish the cmux-next source archive"), None)
     checkout_if = next((str(step.get("if", "")) for step in steps if step.get("name") == "Checkout publish ref"), "")
+    # Mirror-first: the host-mirror copy and the actions/checkout fallback both carry the archive gate.
+    mirror_if = next((str(step.get("if", "")) for step in steps
+                      if step.get("name") == "Checkout publish ref (host git mirror)"), None)
+    if mirror_if is not None:
+        if mirror_if != f"{archive_if} && steps.mirror-action.outputs.ready == 'true'":
+            failures.append("Checkout publish ref (host git mirror) must run only when the source archive step runs")
+        checkout_if = checkout_if.removesuffix(" && steps.mirror-1.outputs.served != 'true'")
     if not archive_if or checkout_if != archive_if:
         failures.append("Checkout publish ref must run only when the source archive step runs")
 
