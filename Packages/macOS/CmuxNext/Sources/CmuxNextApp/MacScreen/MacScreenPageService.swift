@@ -169,7 +169,7 @@ final class MacScreenPageService: InternalPageProvider {
 
 extension AppServices {
     static func makeMacScreenPages(_ services: AppServices) -> MacScreenPages {
-        let pages = MacScreenPages(store: .forApplication(bundleIdentifier: services.environment.launch.bundleID, loginKeychain: services.loginKeychain), work: services.work)
+        let pages = MacScreenPages(store: .forApplication(bundleIdentifier: services.environment.launch.bundleID, loginKeychain: services.loginKeychain), work: services.work, sessionReports: .init { [reporter = services.crashReporting.reporter] in reporter.reportScreenShareSession(json: $0) })
         pages.useActions(of: services.registry, isPersonEvent: services.personInput.isPerson)
         // SECURITY: a joined Mac serves only what its person allowed here (with the model gone, nothing),
         // and a session stops once that no longer allows it.
@@ -260,7 +260,7 @@ extension AppServices {
         // cmux Remote (its hub is made with its device identity), then the acpmux daemon's share host, which owns this Mac's device.
         startCmuxRemote(settings)
         ShareHostDevice.prefer(in: deviceHub, build: environment.build, bundleID: environment.launch.bundleID, loginKeychain: loginKeychain) { [auth = cloud.auth] in try await auth.tokens().access }
-        deviceHub.start(settings: settings)
+        deviceHub.start(settings: settings, deviceKind: { [weak daemon = self.daemon] in daemon?.identity?.machineDevice })
         cloud.willSignOut.append { [weak self] in self?.deviceHub.willSignOut() }
     }
 

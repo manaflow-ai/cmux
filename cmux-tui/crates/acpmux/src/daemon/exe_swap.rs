@@ -135,19 +135,32 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                 tracing::info!("update: {why}; waiting for a build at {}", installed.display());
                 continue;
             }
+            // Who asked for the update, in this line and the host's restart ledger file.
+            let asked = dirs::home_dir().map_or_else(
+                || crate::update_caller::UNKNOWN.to_owned(),
+                |home| {
+                    caller_of_swap(
+                        &home,
+                        &crate::config::home(),
+                        &why,
+                        &installed,
+                        std::time::SystemTime::now(),
+                    )
+                },
+            );
             match wake {
                 Wake::Changed => {
                     tracing::warn!(
-                        "update: {why}; swapping to the build at {}",
+                        "update: {why}; swapping to the build at {} ({asked})",
                         installed.display()
                     )
                 }
                 Wake::Asked => tracing::warn!(
-                    "update: {why}; a client asked for the swap; swapping to the build at {}",
+                    "update: {why}; a client asked for the swap; swapping to the build at {} ({asked})",
                     installed.display()
                 ),
                 Wake::Retry => tracing::warn!(
-                    "update: {why}; trying the swap again (attempt {}) to the build at {}",
+                    "update: {why}; trying the swap again (attempt {}) to the build at {} ({asked})",
                     failed + 1,
                     installed.display()
                 ),
@@ -214,6 +227,22 @@ fn start() -> Option<Started> {
         return None;
     };
     Some((installed, owned, watcher, rx))
+}
+
+/// The swap's caller as its log line names it ("asked by host-a host update, from B1 to B2", or
+/// "caller unknown" when the updater left no fresh record: an older one), after appending the
+/// swap's row to the ledger under `home`; the record is read in `acpmux`, the daemon's acpmux home.
+pub(super) fn caller_of_swap(
+    home: &Path,
+    acpmux: &Path,
+    why: &str,
+    installed: &Path,
+    now: std::time::SystemTime,
+) -> String {
+    let caller = crate::update_caller::read(acpmux, now);
+    let row_why = format!("{why}; swapping to the build at {}", installed.display());
+    crate::update_caller::record(home, "exe swap", caller.as_ref(), &row_why, now);
+    crate::update_caller::swap_note(caller.as_ref())
 }
 
 /// A regular file this user may run.
@@ -288,6 +317,15 @@ impl Swap for ExeSwap {
         // successor drops them (`STARTER_SESSION_MARKS`).
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
+        }
+        // It follows the owner this daemon follows now (a relaunched app adopted after an update,
+        // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
+        // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
+        if let Some(pid) = crate::owner_exit::current_pid() {
+            successor.env(crate::owner_exit::OWNER_APP_PID_ENV, pid.to_string());
+        }
+        if let Some(exe) = crate::owner_exit::current_exe() {
+            successor.env(crate::owner_exit::OWNER_APP_EXE_ENV, exe);
         }
         // The unmanaged path must not inherit a launchd marker from the daemon that spawned it.
         successor.env_remove("XPC_SERVICE_NAME");

@@ -23,7 +23,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead as _};
-use std::os::fd::{AsRawFd, FromRawFd as _, OwnedFd, RawFd};
+use std::os::fd::{AsFd as _, AsRawFd, FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -79,7 +79,6 @@ fn kind_name(kind: &[u8; 4]) -> &'static str {
 }
 
 fn start_keeper(home: &Path, held: &[(&'static [u8; 4], OwnedFd)]) -> io::Result<()> {
-    use std::os::unix::process::CommandExt as _;
     let exe = keeper_exe()?;
     let mut args: Vec<OsString> = vec![HOLD_ARG.into(), home.as_os_str().to_owned()];
     for (kind, fd) in held {
@@ -88,44 +87,37 @@ fn start_keeper(home: &Path, held: &[(&'static [u8; 4], OwnedFd)]) -> io::Result
     let prefix = scope_prefix();
     let mut cmd = match prefix.as_deref().and_then(<[_]>::split_first) {
         Some((program, rest)) => {
-            let mut cmd = std::process::Command::new(program);
+            let mut cmd = cmux_process::Command::new(program);
             cmd.args(rest).arg(&exe);
             cmd
         }
-        None => std::process::Command::new(&exe),
+        None => cmux_process::Command::new(&exe),
     };
     cmd.args(&args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let fds: Vec<RawFd> = held.iter().map(|(_, fd)| fd.as_raw_fd()).collect();
-    // SAFETY: between fork and exec only async-signal-safe calls (setsid, fcntl) on descriptors
-    // this process owns. The copies stay close-on-exec here, so no other child inherits them.
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::setsid();
-            for &fd in &fds {
-                if libc::fcntl(fd, libc::F_SETFD, 0) != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            Ok(())
-        });
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
+        .new_session();
+    // Each held descriptor reaches the keeper at the number its argument names.
+    for (_, fd) in held {
+        cmd.inherit_fd(fd.as_fd(), fd.as_raw_fd())?;
     }
     let mut child = cmd.spawn()?;
-    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no keeper stdout"))?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let _ = io::BufReader::new(stdout).read_line(&mut line);
-        let _ = tx.send(line);
-    });
     // The keeper (or `systemd-run`, which execs it) is reaped by whoever outlives this daemon.
-    drop(child);
-    match rx.recv_timeout(READY_WITHIN) {
-        Ok(line) if line.trim() == READY => Ok(()),
-        Ok(line) => Err(io::Error::other(format!("the keeper said {:?}", line.trim()))),
-        Err(_) => Err(io::Error::other("the keeper did not hold in time")),
+    child.detach("the keeper holds the listeners across this daemon's stop");
+    let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no keeper stdout"))?;
+    let mut pfd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let ms = i32::try_from(READY_WITHIN.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one valid pollfd on a descriptor `stdout` keeps open for the call.
+    let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+    if ready <= 0 {
+        return Err(io::Error::other("the keeper did not hold in time"));
+    }
+    let mut line = String::new();
+    let _ = io::BufReader::new(stdout).read_line(&mut line);
+    match line.trim() {
+        READY => Ok(()),
+        said => Err(io::Error::other(format!("the keeper said {said:?}"))),
     }
 }
 
@@ -274,92 +266,5 @@ fn serve(listener: &UnixListener, held: &[(&'static [u8; 4], OwnedFd)], within: 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::fd::AsFd as _;
-
-    /// Connects to `port` every few ms while `gap` runs: how many were refused, of how many.
-    fn connect_through(port: u16, gap: impl FnOnce()) -> (usize, usize, Vec<std::net::TcpStream>) {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let dialer = {
-            let stop = stop.clone();
-            std::thread::spawn(move || {
-                let (mut refused, mut total, mut open) = (0, 0, Vec::new());
-                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    total += 1;
-                    match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                        Ok(s) => open.push(s),
-                        Err(_) => refused += 1,
-                    }
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                (refused, total, open)
-            })
-        };
-        std::thread::sleep(Duration::from_millis(30));
-        gap();
-        std::thread::sleep(Duration::from_millis(30));
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        dialer.join().unwrap()
-    }
-
-    /// The restart as a service manager runs it: the old daemon's listener closes, 300 ms pass,
-    /// the next daemon serves the port. Before this every connect in between was refused (the
-    /// control below); with a keeper holding a copy none is, and the next daemon accepts each one
-    /// that queued.
-    #[test]
-    fn connects_across_a_restart_are_never_refused() {
-        // Control: the old code's restart, close then bind again.
-        let old = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = old.local_addr().unwrap().port();
-        let mut slot = Some(old);
-        let mut next = None;
-        let (refused, total, _) = connect_through(port, || {
-            drop(slot.take());
-            std::thread::sleep(Duration::from_millis(300));
-            next = Some(std::net::TcpListener::bind(("127.0.0.1", port)).unwrap());
-        });
-        assert!(
-            refused > 0,
-            "the control restart refused none of {total}: the gap is not measured"
-        );
-        drop(next);
-
-        // With a keeper.
-        let dir = cmux_unix_socket::short_test_dir("lkp");
-        let home = dir.path().to_path_buf();
-        let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = daemon.local_addr().unwrap().port();
-        let copy = daemon.as_fd().try_clone_to_owned().unwrap();
-        widen_backlog(&copy);
-        let socket = bind_held(&held_path(&home)).unwrap();
-        let keeper = std::thread::spawn(move || {
-            let held: [(&'static [u8; 4], OwnedFd); 1] = [(b"egrs", copy)];
-            serve(&socket, &held, Duration::from_secs(10))
-        });
-        let mut taken = None;
-        let (refused, total, open) = connect_through(port, || {
-            drop(daemon);
-            std::thread::sleep(Duration::from_millis(300));
-            taken = take_held(&home).egress;
-        });
-        assert!(keeper.join().unwrap(), "the keeper handed its listener on");
-        assert_eq!(refused, 0, "{refused} of {total} connects refused across the restart");
-        let taken = taken.expect("the next daemon took the egress listener");
-        assert_eq!(taken.local_addr().unwrap().port(), port);
-        taken.set_nonblocking(true).unwrap();
-        let mut accepted = 0;
-        while taken.accept().is_ok() {
-            accepted += 1;
-        }
-        assert_eq!(accepted, open.len(), "every connect is served by the next daemon");
-    }
-
-    /// A home with no keeper gives nothing, at once.
-    #[test]
-    fn no_keeper_takes_nothing() {
-        let dir = cmux_unix_socket::short_test_dir("lkn");
-        let got = take_held(dir.path());
-        assert!(got.ws.is_none() && got.egress.is_none());
-    }
-}
+#[path = "listener_keeper_tests.rs"]
+mod tests;

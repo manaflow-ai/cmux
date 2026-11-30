@@ -95,7 +95,7 @@ impl crate::mux::Mux {
         meta: Value,
         require_local: bool,
     ) -> Handover {
-        let Some(socket) = self.control_clients.agent_sessions.socket() else {
+        let Some(socket) = self.control_clients().agent_sessions.socket() else {
             return Handover::Unreachable;
         };
         let (heard, hearing) = sync_channel::<Heard>(4);
@@ -173,7 +173,7 @@ impl crate::mux::Mux {
         message_id: &str,
     ) -> Result<Withdrawn, WithdrawError> {
         let socket =
-            self.control_clients.agent_sessions.socket().ok_or(WithdrawError::Unavailable)?;
+            self.control_clients().agent_sessions.socket().ok_or(WithdrawError::Unavailable)?;
         let link = AcpmuxLink::connect(&socket, |_| {}).map_err(|_| WithdrawError::Unavailable)?;
         let answer = link.call(
             "_acpmux/prompt_withdraw",

@@ -57,6 +57,10 @@ fn spawn_mac(
                 };
                 slot.lock().unwrap().push(connected.path.clone());
                 while let Some(mut incoming) = connected.link.accept().await {
+                    if incoming.service == "stream" {
+                        tokio::spawn(stream_to(incoming.channel));
+                        continue;
+                    }
                     tokio::spawn(async move {
                         while let Some(ChannelEvent::Data(bytes)) = incoming.channel.recv().await {
                             if incoming.channel.send(bytes).await.is_err() {
@@ -718,6 +722,130 @@ async fn a_slow_turn_allocation_on_the_mac_gets_its_window_before_the_relay() {
     connected.link.close("done");
 }
 
+/// The Mac's side of a `stream` channel: a sequence number in 512 bytes every
+/// 5 ms (100 KB/s, a busy terminal), until the channel ends.
+async fn stream_to(channel: cmux_mobile_link::Channel) {
+    let mut seq: u64 = 0;
+    let mut tick = tokio::time::interval(Duration::from_millis(5));
+    loop {
+        tick.tick().await;
+        let mut chunk = vec![0u8; 512];
+        chunk[..8].copy_from_slice(&seq.to_be_bytes());
+        if channel.send(Bytes::from(chunk)).await.is_err() {
+            return;
+        }
+        seq += 1;
+    }
+}
+
+/// What one relay socket swap did to a running Mac-to-phone stream.
+#[derive(Debug, Clone, Copy)]
+struct Swap {
+    /// The longest time the phone received nothing, around the swap.
+    stall: Duration,
+    /// From the phone's new join to the first stream byte after it.
+    first_byte_after_rejoin: Duration,
+    /// Frames the relay sent again from its tail on the join.
+    replayed: u64,
+}
+
+/// A link forced onto cmux's relay, a stream running from the Mac, then the
+/// phone's relay socket swapped as on a roam: its network dies for `dark`
+/// (what the relay sends it is lost), then a new join replaces the old socket.
+/// `tail`: the relay keeps its one-second tail (the Worker's default since
+/// cmux#55758; off is `LINK_RELAY_TAIL=off`).
+async fn swap_under_stream(tail: bool, dark: Duration) -> Swap {
+    let fake = FakeOptions { relay_tail: tail, ..FakeOptions::default() };
+    let rig = rig(fake, DialOptions { force_relay: true, ..options() }, true).await;
+    let phone = DialOptions { force_relay: true, relay: relay(&rig.server, &rig.phone_id), ..options() };
+    let connected =
+        dial::connect(&rig.phone, &rig.mac_id, TransportKind::WireGuard, &phone, LinkConfig::default())
+            .await
+            .expect("dial");
+    assert_eq!(*connected.path.borrow(), LinkPath::HttpsRelay);
+    let mut channel = connected.link.open("stream", serde_json::json!({})).await.unwrap();
+    let arrivals = std::sync::Arc::new(std::sync::Mutex::new(Vec::<std::time::Instant>::new()));
+    let sink = std::sync::Arc::clone(&arrivals);
+    let reader = tokio::spawn(async move {
+        while let Some(ChannelEvent::Data(_)) = channel.recv().await {
+            sink.lock().unwrap().push(std::time::Instant::now());
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let joins_before = rig.server.relay_joins_of(&rig.phone_id).len();
+    let replayed_before = rig.server.relay_replayed();
+    let dark_at = std::time::Instant::now();
+    rig.server.blackhole_relay(&rig.phone_id);
+    tokio::time::sleep(dark).await;
+    rig.server.kick_relay(&rig.phone_id);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let joins = rig.server.relay_joins_of(&rig.phone_id);
+    assert!(joins.len() > joins_before, "the phone joined again");
+    let rejoined = joins[joins_before];
+    let arrivals = arrivals.lock().unwrap().clone();
+    reader.abort();
+    let window: Vec<_> =
+        arrivals.iter().copied().filter(|at| *at + Duration::from_millis(100) >= dark_at).collect();
+    let stall = window.windows(2).map(|w| w[1] - w[0]).max().unwrap_or_default();
+    let first_byte_after_rejoin = arrivals
+        .iter()
+        .find(|at| **at >= rejoined)
+        .map(|at| *at - rejoined)
+        .expect("the stream went on after the rejoin");
+    let replayed = rig.server.relay_replayed() - replayed_before;
+    connected.link.close("done");
+    Swap { stall, first_byte_after_rejoin, replayed }
+}
+
+/// RFD 0142 R3: a relay with its tail sends what went into the phone's dead
+/// socket again on its new join, and the stream goes on; without it nothing
+/// is sent again and the stream goes on too (the tunnel's TCP resends).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_relay_tail_resends_what_a_dead_socket_lost_on_the_new_join() {
+    let on = swap_under_stream(true, Duration::from_millis(300)).await;
+    assert!(on.replayed > 0, "the tail went again: {on:?}");
+    let off = swap_under_stream(false, Duration::from_millis(300)).await;
+    assert_eq!(off.replayed, 0, "no tail, nothing again: {off:?}");
+}
+
+/// The before/after of the relay tail (RFD 0142 R3, cmux#55758): a stream's
+/// stall across a relay socket swap, tail off and on, `n` each. Run with
+/// `cargo test --test https_relay relay_tail_measure -- --ignored --nocapture`
+/// (`RELAY_TAIL_N`, `RELAY_TAIL_DARK_MS`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "measurement: prints before/after numbers"]
+async fn relay_tail_measure() {
+    let n: usize = std::env::var("RELAY_TAIL_N").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
+    let dark = Duration::from_millis(
+        std::env::var("RELAY_TAIL_DARK_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(300),
+    );
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    for tail in [false, true] {
+        let mut runs = Vec::new();
+        for _ in 0..n {
+            runs.push(swap_under_stream(tail, dark).await);
+        }
+        let mut stalls: Vec<f64> = runs.iter().map(|r| ms(r.stall)).collect();
+        let mut firsts: Vec<f64> = runs.iter().map(|r| ms(r.first_byte_after_rejoin)).collect();
+        stalls.sort_by(f64::total_cmp);
+        firsts.sort_by(f64::total_cmp);
+        let p50 = |v: &[f64]| v[v.len() / 2];
+        let p95 = |v: &[f64]| v[((v.len() * 95).div_ceil(100)).saturating_sub(1)];
+        eprintln!(
+            "RELAY TAIL {}: n={n} dark={}ms stall p50={:.0}ms p95={:.0}ms max={:.0}ms | first byte after rejoin p50={:.0}ms max={:.0}ms | replayed {:?} | stalls {:?}",
+            if tail { "on " } else { "off" },
+            dark.as_millis(),
+            p50(&stalls),
+            p95(&stalls),
+            stalls.last().unwrap(),
+            p50(&firsts),
+            firsts.last().unwrap(),
+            runs.iter().map(|r| r.replayed).collect::<Vec<_>>(),
+            stalls.iter().map(|s| s.round() as u64).collect::<Vec<_>>(),
+        );
+    }
+}
+
 /// Plain UDP to the peer goes nowhere (both NATs map per destination, as
 /// symmetric NAT and CGNAT do, so no punch lands).
 fn udp_to_the_peer_lost(_: &std::net::SocketAddr) -> bool {
@@ -944,6 +1072,8 @@ async fn dial_with_a_slow_gather(
         relay: relay(&rig.server, &rig.phone_id),
         relay_first: phone_first,
         ice_servers: vec![unreachable_turn],
+        // These cover `early wg-relay` while the gather still holds `wg-init`;
+        // relay first otherwise sends `wg-init` before the gather (#59649).
         init_after_gather: true,
         ..options()
     };
@@ -1428,6 +1558,22 @@ async fn relay_first_dial_with_a_slow_gather(
     stun: Duration,
     join: Duration,
 ) -> (Duration, Duration) {
+    let (up, init, _) =
+        relay_first_dial_with_a_slow_gather_by(after_gather, early_cue, true, mac_first, stun, join).await;
+    (up, init)
+}
+
+/// [`relay_first_dial_with_a_slow_gather`]; `tunnel_after_gather`: the
+/// tunnel waits for the gather once `wg-resp` is in (the baseline before
+/// the tunnel went first). Also returns the phone's timeline.
+async fn relay_first_dial_with_a_slow_gather_by(
+    after_gather: bool,
+    early_cue: bool,
+    tunnel_after_gather: bool,
+    mac_first: bool,
+    stun: Duration,
+    join: Duration,
+) -> (Duration, Duration, cmux_mobile_link::Timeline) {
     let fake =
         FakeOptions { relay_join_delay: join, drop_early_wg_relay: !early_cue, ..FakeOptions::default() };
     let mac_options =
@@ -1444,8 +1590,10 @@ async fn relay_first_dial_with_a_slow_gather(
         ice_servers: vec![stun_server],
         init_after_gather: after_gather,
         relay_join_early: early_cue,
+        tunnel_after_gather,
         ..options()
     };
+    let timeline = phone.timeline.clone();
     let started = std::time::Instant::now();
     let connected =
         dial::connect(&rig.phone, &rig.mac_id, TransportKind::WireGuard, &phone, LinkConfig::default())
@@ -1456,8 +1604,18 @@ async fn relay_first_dial_with_a_slow_gather(
     assert_eq!(*connected.path.borrow(), LinkPath::HttpsRelay);
     let session = rig.server.sessions_with("wg-init").remove(0);
     let init = rig.server.forwarded_at(&session, "wg-init").expect("wg-init forwarded");
+    if !tunnel_after_gather && !after_gather {
+        // The trickle can land after link up: give it its STUN round trip
+        // before closing the link, or it stops with the session.
+        for _ in 0..150 {
+            if timeline.get("endpoints_trickled").is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     connected.link.close("done");
-    (up, init.duration_since(started))
+    (up, init.duration_since(started), timeline)
 }
 
 /// RFD 0142 R1, disco over the relay: in relay first the phone sends
@@ -1474,7 +1632,9 @@ async fn relay_first_dial_with_a_slow_gather(
 /// The baseline is that whole older dial: `wg-init` after the gather and no
 /// early cue. The early cue alone (#54966) already starts both joins during
 /// the gather, so against it the offer first saves only the signal round trip
-/// after the gather (about 50 ms on loopback); that row is printed, not judged.
+/// after the gather (about 50 ms on loopback); that row is printed, not judged. Here the tunnel still waits for the
+/// gather; [`relay_first_starts_the_tunnel_before_the_gather_ends`] measures
+/// starting it on `wg-resp`.
 /// `CMUX_RELAY_TICKET_RUNS=8` prints medians over 8 dials of each.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn relay_first_sends_its_offer_before_the_gather_and_trickles_the_rest() {
@@ -1508,6 +1668,42 @@ async fn relay_first_sends_its_offer_before_the_gather_and_trickles_the_rest() {
     let (before, after) = (rows[0].2, rows[2].2);
     assert!(after + Duration::from_millis(150) < before, "link up {after:?} vs {before:?} before");
     assert!(after < stun + join, "link up {after:?}: the gather and the join overlap");
+}
+
+/// RFD 0142 R1: in relay first the phone's tunnel starts on `wg-resp`
+/// instead of waiting for its gather too. The STUN gather runs again on the
+/// tunnel's socket and its answer, with the TURN allocation, follows as the
+/// trickle, so link up drops from the longer of the gather and the join to
+/// the join: with a 400 ms gather and 200 ms joins, about 200 ms sooner.
+/// The phone still learns its reflexive address (`reflexive_learned`).
+/// `CMUX_RELAY_TICKET_RUNS=8` prints medians over 8 dials of each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn relay_first_starts_the_tunnel_before_the_gather_ends() {
+    let (stun, join) = (Duration::from_millis(400), Duration::from_millis(200));
+    let runs: usize = std::env::var("CMUX_RELAY_TICKET_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let mut rows = Vec::new();
+    for tunnel_after_gather in [true, false] {
+        let mut ups = Vec::new();
+        for _ in 0..runs {
+            let (up, _, timeline) =
+                relay_first_dial_with_a_slow_gather_by(false, true, tunnel_after_gather, true, stun, join)
+                    .await;
+            if !tunnel_after_gather {
+                assert!(timeline.get("tunnel_before_gather").is_some(), "{}", timeline.summary());
+                assert!(timeline.get("reflexive_learned").is_some(), "{}", timeline.summary());
+            }
+            ups.push(up);
+        }
+        rows.push((tunnel_after_gather, median(ups)));
+    }
+    for (after, up) in &rows {
+        let label = if *after { "tunnel after gather (before)" } else { "tunnel on wg-resp (after)" };
+        eprintln!("{label}: link up {up:?} (median of {runs}; gather {stun:?}, join {join:?})");
+    }
+    let (before, after) = (rows[0].1, rows[1].1);
+    assert!(before >= stun, "the baseline waits for the gather ({before:?})");
+    assert!(after < stun, "link up {after:?}: the gather is off the critical path");
+    assert!(after + Duration::from_millis(100) < before, "link up {after:?} vs {before:?} before");
 }
 
 /// The offer before the gather against a Mac before relay first (it
@@ -1572,4 +1768,84 @@ async fn a_direct_path_that_opens_just_after_the_relay_takes_over_within_a_spray
     );
     assert!(direct_after < Duration::from_millis(1500), "direct {direct_after:?} after UDP opened");
     connected.link.close("done");
+}
+
+/// Plain UDP for the warm relay test below, one switch per run (cold, warm).
+static UDP_CUT_COLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_cut_cold(_: &std::net::SocketAddr) -> bool {
+    UDP_CUT_COLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+static UDP_CUT_WARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_cut_warm(_: &std::net::SocketAddr) -> bool {
+    UDP_CUT_WARM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// One run of the warm relay test: a direct link that held the relay past the
+/// leave time (2 s here), then loses every plain UDP datagram. Returns whether
+/// both sides still held the relay at the cut, the relay joins after the
+/// dial, and how long the first echo after the cut took.
+async fn direct_path_dies(
+    warm: bool,
+    cut: fn(&std::net::SocketAddr) -> bool,
+    switch: &std::sync::atomic::AtomicBool,
+) -> (bool, u64, Duration) {
+    let leave = Some(Duration::from_secs(2));
+    let mac_options =
+        DialOptions { drop_udp_to: Some(cut), relay_leave_after: leave, warm_relay: warm, ..options() };
+    let rig = rig(FakeOptions::default(), mac_options, true).await;
+    let phone = DialOptions {
+        drop_udp_to: Some(cut),
+        relay: relay(&rig.server, &rig.phone_id),
+        relay_leave_after: leave,
+        warm_relay: warm,
+        ..options()
+    };
+    let connected =
+        dial::connect(&rig.phone, &rig.mac_id, TransportKind::WireGuard, &phone, LinkConfig::default())
+            .await
+            .expect("dial");
+    echo(&connected.link, 1).await;
+    assert_eq!(*connected.path.borrow(), LinkPath::Direct);
+    let session = connected.session_id.clone();
+    // Past the leave time, with the link busy.
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < until {
+        echo(&connected.link, 1).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(*connected.path.borrow(), LinkPath::Direct);
+    let held = cmux_mobile_link::dial::wireguard::relay_held(&session, true) == Some(true)
+        && cmux_mobile_link::dial::wireguard::relay_held(&session, false) == Some(true);
+    let joins = rig.server.relay_joins();
+    let mut channel = connected.link.open("echo", serde_json::json!({})).await.unwrap();
+    switch.store(true, std::sync::atomic::Ordering::Relaxed);
+    let cut_at = std::time::Instant::now();
+    channel.send(Bytes::from_static(b"key")).await.unwrap();
+    match tokio::time::timeout(Duration::from_secs(30), channel.recv()).await.expect("echo after the cut") {
+        Some(ChannelEvent::Data(_)) => {}
+        other => panic!("unexpected {other:?}"),
+    }
+    let took = cut_at.elapsed();
+    let rejoins = rig.server.relay_joins() - joins;
+    connected.link.close("done");
+    (held, rejoins, took)
+}
+
+/// RFD 0229 Next 4: with `warm_relay` the relay stays joined beside a direct
+/// path that has no other fallback (no TURN here), so when the direct path
+/// dies the next keystroke rides the relay already joined, no new join; off,
+/// the leave rule let it go and the session must join it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_relay_carries_the_keystroke_after_the_direct_path_dies_without_a_new_join() {
+    let (cold_held, cold_rejoins, cold_took) = direct_path_dies(false, udp_cut_cold, &UDP_CUT_COLD).await;
+    let (warm_held, warm_rejoins, warm_took) = direct_path_dies(true, udp_cut_warm, &UDP_CUT_WARM).await;
+    eprintln!(
+        "WARM_RELAY direct_cut cold: held={cold_held} rejoins={cold_rejoins} first_echo_ms={} warm: held={warm_held} rejoins={warm_rejoins} first_echo_ms={}",
+        cold_took.as_millis(),
+        warm_took.as_millis()
+    );
+    assert!(!cold_held, "off, the leave rule lets the relay go");
+    assert!(warm_held, "on, both sides keep the relay warm past the leave time");
+    assert_eq!(warm_rejoins, 0, "the warm relay carried the session without a new join");
+    assert!(warm_took < cold_took, "warm {warm_took:?} vs cold {cold_took:?}");
 }

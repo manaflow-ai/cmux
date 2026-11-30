@@ -90,12 +90,18 @@ class Reach(unittest.TestCase):
         self.assertEqual(reach.reach(["cmux-tui/README.md"])["listed"], "")
 
     def test_extra_inputs_reach_the_kit_row_and_group(self):
+        matrix = reach.matrix_groups(reach.ROOT)
         for pkg, prefixes in reach.EXTRA_INPUTS.items():
+            # The matrix groups that test the package (the kit's is ios-kit; CmuxTheme's is mobile-core).
+            own = [g for g, dirs in matrix.items() if g != "listed" and pkg in (d.rstrip("/") for d in dirs)]
+            self.assertTrue(own, f"{pkg} is in no matrix group")
             for prefix in prefixes:
                 f = prefix + "x.json" if prefix.endswith("/") else prefix
                 out = reach.reach([f])
-                self.assertIn(pkg, out["listed"].split(), f)
-                self.assertIn("ios-kit", out["groups"], f)
+                if pkg == "cmux-next-ios/CmuxMobileKit":
+                    self.assertIn(pkg, out["listed"].split(), f)
+                for group in own:
+                    self.assertIn(group, out["groups"], f)
         self.assertEqual(reach.reach(["cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs"])["groups"], [])
 
     def test_every_file_a_listed_kit_test_reads_outside_the_kit_is_an_extra_input(self):

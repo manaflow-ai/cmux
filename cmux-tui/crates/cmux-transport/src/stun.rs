@@ -26,6 +26,19 @@ pub fn binding_request(transaction: TransactionId) -> Vec<u8> {
     bytes
 }
 
+/// The transaction id of a binding request, for a server answering it
+/// (the relay PoP's reflexive-address answer, RFD 0223 regional broker).
+/// Attributes a client adds (SOFTWARE, FINGERPRINT) are ignored; anything
+/// that is not a binding request is `None`.
+pub fn parse_binding_request(datagram: &[u8]) -> Option<TransactionId> {
+    if crate::classify::classify(datagram) != crate::classify::DatagramClass::Stun {
+        return None;
+    }
+    let (header, _) = datagram.split_first_chunk::<STUN_HEADER_LEN>()?;
+    let [type0, type1, _, _, _, _, _, _, transaction @ ..] = header;
+    (u16::from_be_bytes([*type0, *type1]) == BINDING_REQUEST).then_some(*transaction)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StunError {
     NotStun,
@@ -114,8 +127,9 @@ fn decode_address(value: &[u8], xor: Option<&TransactionId>) -> Result<SocketAdd
     Ok(SocketAddr::new(ip, port))
 }
 
-/// Builds a binding success response. Test support and the reference for
-/// other implementations; an endpoint never answers STUN itself.
+/// Builds a binding success response: what the relay PoP answers a binding
+/// request with (`cmux-hop-relay`), and test support. An endpoint never
+/// answers STUN itself.
 pub fn binding_success(transaction: TransactionId, reflexive: SocketAddr) -> Vec<u8> {
     let cookie = STUN_MAGIC_COOKIE.to_be_bytes();
     let port = reflexive.port() ^ u16::from_be_bytes([cookie[0], cookie[1]]);

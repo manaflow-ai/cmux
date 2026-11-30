@@ -29,8 +29,6 @@ import {
   type AccountsCmux,
   type AccountsRow,
   type AccountsRun,
-  type AllotmentSet,
-  type AllotmentView,
   type AgentsRun,
   type AgentsState,
   type ChannelsProgress,
@@ -41,8 +39,6 @@ import {
   type DevicesRelay,
   type CloudEnvironmentsRun,
   type CloudEnvironmentsState,
-  type LibraryListing,
-  type LibraryRun,
   type SharesState,
   type TailnetState,
   type DevicesRun,
@@ -65,33 +61,36 @@ import {
   type ThemeOverride,
   type WorkspaceBackground,
   type CustomizeTryOn,
-  type KeysState,
-  type ModelsAccessResult,
-  type ModelsRun,
-  type ModelsState,
   type ComputerUseApproval,
+  type LooksGallery,
+  type LooksRun,
+  type KeysState,
   type AgentToolsCardRun,
   type AgentToolsCardState,
   type McpServersRun,
   type McpServersState,
-  type HubRun,
-  type HubState,
-  type AgentSkillsRun,
-  type AgentSkillsState,
+  type LibraryListing,
+  type LibraryRun,
+  type ModelsRun,
+  type ModelsState,
   type AgentMcpRun,
   type AgentMcpState,
+  type AllotmentSet,
+  type AllotmentView,
+  type AgentSkillsRun,
+  type AgentSkillsState,
   type AgentHooksRun,
   type AgentHooksState,
   type AgentConfigAgent,
   type AgentConfigRun,
   type AgentConfigState,
   type AccountsRunReply,
+  type AgentSkillRow,
+  type HubRun,
+  type HubState,
   type DoctorReport,
   type DoctorRun,
   type LibraryAnswer,
-  type AgentSkillRow,
-  type LooksGallery,
-  type LooksRun,
   type AutocloudAction,
   type AutocloudState,
   type ConnectionsRun,
@@ -103,6 +102,7 @@ import {
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type ModelsAccessResult,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -837,6 +837,38 @@ export class MockSettingsProvider {
           node: { dnsName: `${vm}.ts.net`, ips: ["100.64.0.7"], tags: ["tag:cmux"], online: true },
         };
       },
+      "cmux.settings.tailnet.connectVM": (params) => {
+        const vm = String((params as { vm?: unknown }).vm ?? "");
+        this.tailnetSteps.push(`connectVM:${vm}`);
+        if (String((params as { key?: unknown }).key ?? "").includes("KEPT")) {
+          return {
+            ok: false,
+            vm,
+            error:
+              "your vault already keeps your node mock-cmux; `cmux vm tailnet adopt " +
+              vm +
+              "` brings it up there (same name and addresses, no key), or `cmux vm tailnet leave` the VM that holds it first",
+          };
+        }
+        const name = String((params as { hostname?: unknown }).hostname ?? "") || "you-cmux";
+        return {
+          ok: true,
+          vm,
+          node: { dnsName: `${name}.tail1234.ts.net`, ips: ["100.64.0.2"], tags: ["tag:cmux"], online: true },
+        };
+      },
+      "cmux.settings.tailnet.acl": (params) => {
+        const tag = String((params as { tag?: unknown }).tag ?? "") || "tag:cmux";
+        return {
+          ok: true,
+          tag,
+          acl: [
+            `"tagOwners": {"${tag}": ["autogroup:admin"]},`,
+            `"grants": [{"src": ["autogroup:member"], "dst": ["${tag}"], "ip": ["*"]}],`,
+            `"ssh": [{"action": "accept", "src": ["autogroup:member"], "dst": ["${tag}"], "users": ["root", "autogroup:nonroot"]}],`,
+          ].join("\n"),
+        };
+      },
       "cmux.settings.tailnet.leaveVM": (params) => {
         const vm = String((params as { vm?: unknown }).vm ?? "");
         this.tailnetSteps.push(`leaveVM:${vm}`);
@@ -1293,6 +1325,8 @@ export class MockSettingsProvider {
       "cmux.settings.tailnet.login",
       "cmux.settings.tailnet.logout",
       "cmux.settings.tailnet.joinVM",
+      "cmux.settings.tailnet.connectVM",
+      "cmux.settings.tailnet.acl",
       "cmux.settings.tailnet.leaveVM",
       "cmux.settings.integrations.state",
       "cmux.settings.integrations.run",
@@ -1758,6 +1792,8 @@ export class MockSettingsProvider {
       },
     ],
   };
+  /** Gallery: the first READS refreshes leave `environments` as it is (the list not read yet); the next serves THEN. */
+  environmentsLate: { reads: number; then: CloudEnvironmentsState } | null = null;
   /** Every Cloud Environments gesture the page sent, in order (tests). */
   environmentRuns: CloudEnvironmentsRun[] = [];
 
@@ -1766,6 +1802,10 @@ export class MockSettingsProvider {
     const rows = this.environments.environments;
     switch (run.action) {
       case "refresh":
+        if (this.environmentsLate && this.environmentsLate.reads-- <= 0) {
+          this.environments = this.environmentsLate.then;
+          this.environmentsLate = null;
+        }
         return {};
       case "save":
         if (run.name !== undefined ? !run.name.trim() : !run.id) return { error: "Name must be 1-80 characters." };
@@ -3191,6 +3231,7 @@ export function mockDevicesState(): DevicesState {
         body: "This Mac leaves your devices. You can sign in again later.",
         confirm: "Remove",
       },
+      kind: "mac-studio",
     },
     others: [
       {
@@ -3205,6 +3246,7 @@ export function mockDevicesState(): DevicesState {
         sharesText: null,
         access: "full",
         removeConfirm: removeConfirm("Aziz's iPhone"),
+        kind: "iphone",
       },
       {
         id: "dev-macbook",
@@ -3219,6 +3261,7 @@ export function mockDevicesState(): DevicesState {
         access: "ask",
         screenAction: { kind: "view", title: "View screen", disabled: true },
         removeConfirm: removeConfirm("MacBook Pro"),
+        kind: "macbook",
       },
     ],
     sharing: {

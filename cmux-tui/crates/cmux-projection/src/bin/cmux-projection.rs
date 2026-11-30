@@ -19,8 +19,8 @@
 //! stat data as the mount serves it, so `git status` over the lower finds every file clean
 //! without reading (fetching) it. No `.git`, no worktree, no build output links: each checkout on
 //! top keeps its own. `--sparse FILE` (a sparse-checkout pattern file, cone or not) leaves the
-//! rest out of the tree and the index. `--trees DIR` (default `KEEP/trees`) holds each commit's
-//! listing: lowers of one mirror that share it list a new commit from the last one's sizes. Blobs come as `git-mount`'s do, on first read.
+//! rest out of the tree and the index. `--trees DIR` (default `MIRROR/cmux-projection-trees`, one per mirror) holds each commit's
+//! listing: every mount of one mirror lists a new commit from the last one's sizes. Blobs come as `git-mount`'s do, on first read.
 //! `--allow-other` lets other users in, root among them: a kernel overlay mounted with `sudo`
 //! reads its lower as root (it needs `user_allow_other` in `/etc/fuse.conf`).
 //!
@@ -263,9 +263,7 @@ mod cli {
                 .extend(locks.split(':').filter(|lock| !lock.is_empty()).map(PathBuf::from));
         }
         let git_dir = git_dir.canonicalize()?;
-        if let Some(url) =
-            args.heartbeat.clone().or_else(|| env("CMUX_PROJECTION_SEED_HEARTBEAT_URL"))
-        {
+        if let Some(url) = heartbeat_url(args.heartbeat.clone(), env) {
             let repo =
                 args.repo.clone().or_else(|| env("CMUX_PROJECTION_SEED_REPO")).ok_or_else(
                     || anyhow::anyhow!("--heartbeat needs --repo OWNER/NAME\n{USAGE}"),
@@ -609,6 +607,33 @@ mod cli {
         fetch_oids(git_dir, &git::absent(git_dir, &links)?)
     }
 
+    /// The seed heartbeat URL: `--heartbeat`, else `CMUX_PROJECTION_SEED_HEARTBEAT_URL`.
+    fn heartbeat_url(flag: Option<String>, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let url = flag.or_else(|| env("CMUX_PROJECTION_SEED_HEARTBEAT_URL"))?;
+        // The person named this host (--heartbeat); a redirect off it is still checked.
+        let _ = peers::named(&url);
+        Some(url)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn a_named_heartbeat_url_passes_the_gate_and_others_do_not() {
+        cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+        let env = |name: &str| {
+            (name == "CMUX_PROJECTION_SEED_HEARTBEAT_URL")
+                .then(|| "https://seed-heartbeat-named-test.org/v1/seeds".to_owned())
+        };
+        assert_eq!(
+            heartbeat_url(None, env).as_deref(),
+            Some("https://seed-heartbeat-named-test.org/v1/seeds")
+        );
+        let flag = Some("https://seed-heartbeat-flag-named-test.org/b".to_owned());
+        assert!(heartbeat_url(flag, env).is_some());
+        assert!(cmux_egress::check("seed-heartbeat-named-test.org", "test").is_ok());
+        assert!(cmux_egress::check("seed-heartbeat-flag-named-test.org", "test").is_ok());
+        assert!(cmux_egress::check("unrelated-seed-heartbeat-test.org", "test").is_err());
+    }
+
     #[cfg(test)]
     #[test]
     fn sparse_rules_decide_as_git_does() -> anyhow::Result<()> {
@@ -667,7 +692,7 @@ mod cli {
         let listing = args
             .trees
             .clone()
-            .unwrap_or_else(|| keep.join("trees"))
+            .unwrap_or_else(|| git::shared_trees(&git_dir))
             .join(git::tree_of(&git_dir, &commit)?);
         let missing = 0;
         let fetch_ms = ms(phase);
@@ -801,7 +826,7 @@ mod cli {
         let listing = args
             .trees
             .clone()
-            .unwrap_or_else(|| keep.join("trees"))
+            .unwrap_or_else(|| git::shared_trees(&git_dir))
             .join(git::tree_of(&git_dir, &commit)?);
         let missing = 0;
         let fetch_ms = ms(phase);
