@@ -955,6 +955,18 @@ os.replace(path + ".part", path)
   }
 
   const PENDING = ".acpmux-composer .acpmux-attachment-pending";
+  const USER_ROW = ".acpmux-row.acpmux-user";
+  /// Whether a sent-prompt bubble past the first `count` showed within `ms`.
+  const bubbleAfter = (page: Page, count: number, ms: number) =>
+    page
+      .waitForFunction(({ row, count }) => document.querySelectorAll(row).length > count, { row: USER_ROW, count }, {
+        polling: 20,
+        timeout: ms,
+      })
+      .then(
+        () => true,
+        () => false,
+      );
   /// When `session/prompt` number `count` went (the page's clock), or undefined after `ms`.
   const promptAfter = (page: Page, count: number, ms: number) =>
     page
@@ -1110,7 +1122,19 @@ os.replace(path + ".part", path)
       }
       const loading = page.locator(PENDING).first();
       if (!(await loading.count())) {
-        problem("no loading tile left to take away");
+        // The file went with the prompt at Enter (composer/sendBehind.ts): there is no tile left to
+        // take away, and the prompt owns it. It shows as sent, and reaches the agent with the file's
+        // link once the upload ends; the host's stage closes then.
+        row.cancel = "the file went with the prompt at Enter";
+        if (!(await page.locator(USER_ROW).count())) problem("the prompt did not show as sent");
+        await page.evaluate(() => ((window as unknown as BigWindow).__big.chunkMs = 0));
+        const went = await promptAfter(page, before, 240_000);
+        if (went === undefined) problem("the prompt never went once its file was in");
+        else {
+          row.sentBlocks = await promptBlocks(page, before);
+          row.send = `shown at once; went with the file after ${((went - enter) / 1000).toFixed(1)} s`;
+          if (!uploadedLink(row.sentBlocks, name)) problem(`the prompt carried no link to its file: ${blocksText(row.sentBlocks)}`);
+        }
         return;
       }
       await step("the tile's ×", loading.locator(".acpmux-attachment-remove").click());
@@ -1443,9 +1467,15 @@ os.replace(path + ".part", path)
       }
       await step("the prompt before Enter", prompt.click());
       const before = await sentPrompts(page);
+      // Read before Enter: a file still loading leaves the strip with the prompt at Enter (it goes
+      // behind the send, composer/sendBehind.ts), so after Enter no loading tile is left to count.
+      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
+      const bubbles = await page.locator(USER_ROW).count();
       const pressed = Date.now();
       await step("pressing Enter", page.keyboard.press("Enter"));
-      const stillLoading = attaching && (await page.locator(PENDING).count()) > 0;
+      // The prompt shows as sent at once, whether its file is in yet or not (Leo, 2026-11-17: "JUST
+      // MAKE IT LOOK LIKE IT'S SENT OR JUST SEND IT"); it reaches the agent once its file is.
+      if (!(await bubbleAfter(page, bubbles, SEND_MS))) problem(`the prompt did not show as sent within ${SEND_MS / 1000} s of Enter`);
       const early = await promptAfter(page, before, stillLoading ? 1_500 : SEND_MS);
       if (!stillLoading) {
         if (early !== undefined) row.send = `sent in ${Date.now() - pressed} ms`;
