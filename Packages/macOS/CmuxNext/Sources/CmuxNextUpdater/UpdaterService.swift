@@ -666,11 +666,12 @@ public final class UpdaterService {
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
         // A command would start the download that asks for the password on the main thread, with maybe nobody at
-        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already.
+        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already; any
+        // other phase (installing included) runs a fresh attempt below. The live phase: ``flow`` syncs later.
         if !byPerson, installNeedsPassword() {
-            switch flow.phase {
-            case .ready, .downloading, .installing: break
-            case .hidden, .checking, .available, .note:
+            switch indicatorPhase {
+            case .ready, .downloading: break
+            case .hidden, .checking, .available, .installing, .note:
                 log.append("install command refused: installing needs an administrator's password; it waits for a click")
                 throw UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)
             }
