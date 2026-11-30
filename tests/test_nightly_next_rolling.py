@@ -278,7 +278,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         self.assertIn("started 4 of 10 min ago", reason)
 
     def test_a_window_old_start_still_waits_while_it_builds(self):
-        start = run(31, 12, head_sha=HEAD)
+        start = run(31, 4, head_sha=HEAD)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[start], jobs_of=lambda r: BUILDING, promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[start])
         self.assertFalse(go, reason)
@@ -286,7 +286,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done])
         self.assertFalse(go, "a finish inside the even cadence waits for the start that is due")
-        self.assertIn("due in 8 min", reason)
+        self.assertIn("due in 6 min", reason)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done],
                                     cadence_minutes=0)
@@ -432,18 +432,18 @@ class EvenCadenceTests(unittest.TestCase):
                               oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)) if waiting else None,
                               starts=starts, slots=slots, cadence_minutes=cadence)
 
-    def test_the_default_cadence_is_twenty_minutes(self):
-        self.assertEqual(rolling.CADENCE_MINUTES, 20.0)
+    def test_the_default_cadence_is_ten_minutes(self):
+        self.assertEqual(rolling.CADENCE_MINUTES, 10.0)
 
     def test_nothing_building_inside_the_cadence_waits_and_says_when(self):
         """2026-11-25 01:03/01:04Z: a build that left its slot at once let a second start a minute later."""
         go, reason = self.decide([run(50, 6, status="completed", head_sha=HEAD)])
         self.assertFalse(go, reason)
-        self.assertIn("started 6 of 20 min ago (even cadence)", reason)
-        self.assertIn("due in 14 min", reason)
+        self.assertIn("started 6 of 10 min ago (even cadence)", reason)
+        self.assertIn("due in 4 min", reason)
 
     def test_a_gap_longer_than_the_cadence_promotes_at_once(self):
-        go, reason = self.decide([run(51, 21, status="completed", head_sha=HEAD)])
+        go, reason = self.decide([run(51, 11, status="completed", head_sha=HEAD)])
         self.assertTrue(go, reason)
         self.assertIn("nothing is building", reason)
 
@@ -460,20 +460,20 @@ class EvenCadenceTests(unittest.TestCase):
         self.assertFalse(go, reason)
 
     def test_a_free_second_slot_waits_for_the_cadence_too(self):
-        go, reason = self.decide([run(55, 18, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
+        go, reason = self.decide([run(55, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
         self.assertFalse(go, reason)
-        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 18 of 20", reason)
+        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 8 of", reason)
         self.assertTrue(self.decide([run(56, 22, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)[0])
 
     def test_zero_is_the_rule_before_it(self):
         self.assertTrue(self.decide([run(57, 6, status="completed", head_sha=HEAD)], cadence=0)[0])
 
     def test_a_failed_read_inside_the_cadence_waits(self):
-        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 12, status="completed", head_sha=HEAD)])
+        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 7, status="completed", head_sha=HEAD)])
         api.routes["event=workflow_dispatch"] = OSError("502")
         go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api)
         self.assertFalse(go, reason)
-        self.assertIn("even cadence", reason)
+        self.assertIn("started 7 of 10 min ago", reason)
 
     def test_main_reads_the_cadence_from_the_variable(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -526,7 +526,7 @@ class EvenCadenceTests(unittest.TestCase):
             nxt = [t for t in landings if t > now]
             now = min([now + dt.timedelta(minutes=5)] + nxt[:1])
         gaps = [(b[0] - a[0]).total_seconds() / 60 for a, b in zip(started, started[1:])]
-        self.assertGreaterEqual(min(gaps), 20.0)
+        self.assertGreaterEqual(min(gaps), rolling.CADENCE_MINUTES)
         self.assertEqual(started[-1][1], landings[-1], "the newest push wins")
         measured_gaps = [(b - a).total_seconds() / 60 for a, b in zip(landings, landings[1:])]
         self.assertEqual(sum(g < 10 for g in measured_gaps), 2, "measured: 01:03/01:04 and 04:03/04:04")
