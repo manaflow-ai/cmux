@@ -100,6 +100,9 @@ function readView(node: HTMLElement): View & { clip?: HTMLElement } {
 
 /// The transcript row a list is drawn in (the list itself outside a transcript).
 const rowOf = (node: HTMLElement) => node.closest<HTMLElement>(".acpmux-row") ?? node;
+/// What a list's change of height shows as in its row: its run's box (capped at its own height), else
+/// the list.
+const boxOf = (node: HTMLElement) => node.closest<HTMLElement>(".cv-run-scroll") ?? node;
 
 /// Whether a list whose view's top is `top` px into it (past its start) is this view's to hold: in the
 /// run's own box, always; in the transcript's scroller, when its row, `drawn` px high as its last
@@ -110,6 +113,30 @@ const rowOf = (node: HTMLElement) => node.closest<HTMLElement>(".acpmux-row") ??
 function heldByView(node: HTMLElement, top: number, clip: HTMLElement | undefined, drawn: number): boolean {
   if (clip?.classList.contains("cv-run-scroll")) return true;
   return rowOf(node).getBoundingClientRect().top + drawn > node.getBoundingClientRect().top + top;
+}
+
+/// How far the view's offset moves for `moved` px of change above its top, `top` px into the list
+/// (#63367, over `heldByView`). In the run's own box, all of it. In the transcript's scroller, only
+/// while the list's row held the view's top before the change, the gap under it included (the
+/// transcript counts the gap as the row's, so a change while parked in it was corrected by nobody).
+/// The move stops just inside the row's old end: past it the offset is in the next row of that
+/// layout, which the transcript moves by the row's growth a second time. `boxDrawn` is the list's box
+/// as its last draw left it (`boxOf`), so the row's old end leaves out only the list's own change,
+/// not a sibling in the row that opened since. Reads boxes after the steps' own reads and before any
+/// write, so it lays nothing out.
+function viewShift(
+  node: HTMLElement,
+  top: number,
+  clip: HTMLElement | undefined,
+  boxDrawn: number,
+  moved: number,
+): number {
+  if (clip?.classList.contains("cv-run-scroll")) return moved;
+  const row = rowOf(node);
+  const gap = row.querySelector<HTMLElement>(":scope > .acpmux-row__gap")?.getBoundingClientRect().height ?? 0;
+  const oldEnd = row.getBoundingClientRect().bottom - (boxOf(node).getBoundingClientRect().height - boxDrawn) + gap;
+  const room = oldEnd - (node.getBoundingClientRect().top + top);
+  return room <= 0 ? 0 : Math.min(moved, room - 1);
 }
 
 /// The first and last step a view mounts: itself and a view's height over and under it.
@@ -215,6 +242,8 @@ export function useStepWindow({
   /// placed), undefined before the list has drawn: its first draw shows the steps at their real
   /// heights, never at the guess (STEP_PX), so what that measure corrects moved nothing on screen.
   const rowDrawn = useRef<number | undefined>(undefined);
+  /// The list's box height (`boxOf`) as that same draw left it: `viewShift`'s row's old end.
+  const boxDrawn = useRef<number | undefined>(undefined);
 
   /// Reads the drawn steps' heights; a change above the view's top moves its offset the same distance,
   /// so what the reader sees stays where it is. Returns whether a height changed.
@@ -231,6 +260,7 @@ export function useStepWindow({
     const { top, clip } = readView(node);
     // The step at the view's top and the list's height, as the last paint drew them.
     const drawnRow = rowDrawn.current;
+    const drawnBox = boxDrawn.current;
     const anchor = drawnRow !== undefined && top > 0 ? now.heights.at(top) : -1;
     const was = anchor >= 0 ? now.heights.before(anchor) : 0;
     const total = now.heights.total();
@@ -266,6 +296,7 @@ export function useStepWindow({
     }
     if (!changed) {
       rowDrawn.current = rowOf(node).getBoundingClientRect().height;
+      boxDrawn.current = boxOf(node).getBoundingClientRect().height;
       return false;
     }
     const heights = built.current!.heights;
@@ -276,7 +307,11 @@ export function useStepWindow({
         : top >= total
           ? heights.total() - total
           : heights.before(anchor) - was;
-    if (clip && Math.abs(moved) >= 0.5) writeScrollBy(clip, moved, "steps");
+    // The change above the view's top whether or not `heldByView` holds it: `viewShift` decides how
+    // much of it this list corrects, the gap under its row included, stopping inside the row's old end.
+    const above = anchor < 0 ? 0 : top >= total ? heights.total() - total : heights.before(anchor) - was;
+    const shift = drawnBox === undefined || Math.abs(above) < 0.5 ? moved : viewShift(node, top, clip, drawnBox, above);
+    if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
     // The transcript places the rows under this one before paint while its height settles.
     markHeightFold(node, SETTLE_MS);
     return true;
