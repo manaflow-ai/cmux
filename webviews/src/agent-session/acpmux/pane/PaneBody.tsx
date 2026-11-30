@@ -152,6 +152,7 @@ import type { WorkflowDetailRequest } from "../summary/foldWorkflows";
 import type { BackgroundCommand } from "../session-info/processes";
 import type { ChatImage } from "../conversation/chatImages";
 import type { WorkflowSummary, WorkflowAgent } from "../summary/workflow";
+import type { Held } from "./paneHeld";
 
 /** Saves the inspector's export through the host's save panel (`pane.saveLog`): true is saved, false a cancelled panel. A host without it, or one that refuses the log, leaves the inspector to copy it. */
 async function saveLogNatively(text: string, suggestedName: string): Promise<ExportOutcome> {
