@@ -116,6 +116,8 @@ jobs:
       statuses: write
       issues: read
       pull-requests: read
+      # The post names the fast gate that failed from this run's jobs.
+      actions: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -138,6 +140,7 @@ jobs:
           SHA: ${{ inputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PIPELINE: ${{ needs.pipeline.result }}
+          FAST_GATES: ''
           RUN: ${{ needs.pipeline.outputs.ios_fast_run }}
           VERDICT: ${{ needs.pipeline.outputs.ios_fast_verdict }}
           SUMMARY: ${{ needs.pipeline.outputs.ios_fast_summary }}
@@ -146,7 +149,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEED_PROOF: ${{ format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
         run: |
-          if [ "$PIPELINE" = skipped ]; then
+          if [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
+            # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
+            # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
+            gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
+            gate="${gate:-unnamed}"; gate="${gate:0:60}"
+            state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
+          elif [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then
             # A head that already passed on the same iOS inputs (scripts/ci/ios_fast_verdict.py reuse) says so.
