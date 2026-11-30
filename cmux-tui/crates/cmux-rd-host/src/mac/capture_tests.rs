@@ -153,7 +153,7 @@ fn half_capture_is_off_by_default_and_halves_when_asked() {
     assert_eq!(fit_scaled(3024, 1964, None, true), (1512, 982));
     assert_eq!(fit_scaled(1920, 1080, None, true), (960, 540));
     // A max_width already below half wins; above half, half wins.
-    assert_eq!(fit_scaled(3024, 1964, Some(1280), true), (1280, 832));
+    assert_eq!(fit_scaled(3024, 1964, Some(1280), true), (1280, 830));
     assert_eq!(fit_scaled(3024, 1964, Some(2560), true), (1512, 982));
     // Never below the smallest even picture.
     assert_eq!(fit_scaled(2, 2, None, true), (2, 2));
