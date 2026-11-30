@@ -136,6 +136,7 @@ mod baseline {
                 )
                 .hit;
                 laid.dividers.push(Divider {
+                    // struct-literal-ok: baseline builds the same Divider the tree does; tests compare field for field
                     id: split.clone(),
                     axis: *axis,
                     frame: line,
