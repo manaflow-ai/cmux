@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// Rows held now, over every event (a gauge for the tests).
+fn held_rows() -> usize {
+    HELD_ROWS.load(Ordering::Acquire)
+}
+
 #[test]
 fn watchers_share_a_row_while_one_sends_it() {
     let row = SharedRow::default();

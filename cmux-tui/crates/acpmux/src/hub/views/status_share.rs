@@ -42,6 +42,11 @@ impl StatusShare {
 }
 
 impl Hub {
+    /// The `_acpmux/status` request: shared unless its params say `{"fresh": true}`.
+    pub async fn status_ask(&self, params: &Value) -> Value {
+        self.status_shared(params.get(FRESH) == Some(&Value::Bool(true))).await
+    }
+
     /// `_acpmux/status`: the build of the last [`STATUS_REUSE`] unless `fresh`, else a new one.
     pub async fn status_shared(&self, fresh: bool) -> Value {
         let share = &self.status_share;
@@ -56,7 +61,7 @@ impl Hub {
             return v;
         }
         let start = Instant::now();
-        let built = Arc::new(self.status().await);
+        let built = Arc::new(crate::update_pending::with(self.status().await).await);
         share.builds.fetch_add(1, Ordering::Relaxed);
         share.last_build_us.store(start.elapsed().as_micros() as u64, Ordering::Relaxed);
         *last = Some((start, built.clone()));
