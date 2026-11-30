@@ -552,8 +552,8 @@ export const ROW_LEVELS: {
     ],
     chat: [
       {
-        into: "chat.1",
-        from: ["chat.4"],
+        into: "chat.2",
+        from: ["chat.5"],
         title: "Layout and Text",
       },
     ],

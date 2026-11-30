@@ -28,14 +28,14 @@ pub(super) fn server_stats(
     client: u64,
     include: Option<Vec<String>>,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("server stats requires a trusted local connection");
     }
     Ok(serde_json::to_value(server_stats::server_stats(mux, include.as_deref()))?)
 }
 
 pub(super) fn process_census(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("process census requires a trusted local connection");
     }
     #[cfg(any(unix, windows))]
@@ -104,6 +104,9 @@ fn insert_revision_fields(identity: &mut Value) {
     let channel = crate::release::InstallChannel::current();
     identity.insert("api_revision", json!(current));
     identity.insert("min_api_revision", json!(base));
+    // The oldest client protocol served: a client below it updates itself.
+    identity
+        .insert("min_protocol", json!(super::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION));
     let (version, oldest) = super::api_revision_wire::identify_versions();
     identity.insert("api_version", json!(version));
     identity.insert("min_api_version", json!(oldest));
@@ -140,7 +143,7 @@ pub(super) fn shutdown_daemon(
         mux.cancel_daemon_handoff(client);
         return Err(busy);
     }
-    mux.control_clients.set_daemon_handoff_restart(client, restart);
+    mux.control_clients().set_daemon_handoff_restart(client, restart);
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.
@@ -236,7 +239,7 @@ pub(super) fn set_client_info(
     // Refuse an unsupported revision before changing anything else; the
     // refusal names the client's own update command.
     if let Some(revision) = api_revision {
-        mux.control_clients.set_api_revision(client, revision).map_err(|error| {
+        mux.control_clients().set_api_revision(client, revision).map_err(|error| {
             anyhow::anyhow!(
                 "{}",
                 super::api_revision_wire::too_old_text(
@@ -250,9 +253,9 @@ pub(super) fn set_client_info(
     let identity =
         ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
     let identity_changed = !identity.is_empty();
-    let (name, kind) = mux.control_clients.set_info(client, name, kind, capabilities)?;
+    let (name, kind) = mux.control_clients().set_info(client, name, kind, capabilities)?;
     if identity_changed {
-        mux.control_clients.set_sizing_identity(client, identity);
+        mux.control_clients().set_sizing_identity(client, identity);
     }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
@@ -263,7 +266,7 @@ pub(super) fn set_client_info(
     #[cfg(not(unix))]
     let phone = false;
     if remote || phone {
-        mux.control_clients.mark_remote_device(client);
+        mux.control_clients().mark_remote_device(client);
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
@@ -288,7 +291,7 @@ pub(super) fn pairing_response(
     request: u64,
     approve: bool,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("pairing decisions require a trusted local connection");
     } else if approve && !origin_gate::may_approve_pairing(mux, client) {
         anyhow::bail!(origin_gate::PAIRING_APPROVAL_NEEDS_HUMAN);
