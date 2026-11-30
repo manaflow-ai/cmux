@@ -87,7 +87,6 @@ fn peer_relay_offer() -> cmux_mobile_link::peer_relay::PeerRelayOffer {
         user_id: "user".into(),
         url: "https://mac.example/v1/relay".into(),
         at_ms: 1,
-        ..Default::default()
     }
 }
 
