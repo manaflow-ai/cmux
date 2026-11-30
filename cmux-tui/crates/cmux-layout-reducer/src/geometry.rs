@@ -28,6 +28,8 @@ pub mod wire;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod split_tests;
 
 pub use crate::scroll::{swift_max, swift_min};
 use serde::{Deserialize, Serialize};
