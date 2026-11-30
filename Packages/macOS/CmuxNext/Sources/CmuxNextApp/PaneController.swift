@@ -352,7 +352,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
 
     /// Pushes daemon truth (a New Tab page's replacement in its slot: NewTabSuccession) into the strip. `force` resets optimistic strip state after a rejected command.
     func apply(_ reported: Snapshot, force: Bool = false) {
-        let snapshot = NewTabSuccession.order(reported, in: self)
+        let snapshot = BenchSpans.measure("strip.order") { NewTabSuccession.order(reported, in: self) }
         let was = appliedRecordTabs; appliedRecordTabs = pane.tabs.map(\.id)
         if force { view.stripView.discardPendingReorder() }
         snapshotHidesStrip = snapshot.hidesStrip
@@ -361,28 +361,28 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if presentsPage, stripModel.zoomsSelected != snapshot.zoomed { stripModel.zoomsSelected = snapshot.zoomed; view.needsLayout = true } // only under a page's fullscreen (TabStripModel.zoomsSelected)
         if stripModel.groups != snapshot.groups { stripModel.groups = snapshot.groups }
         if stripModel.tabs != snapshot.items {
-            stripModel.take(snapshot.items) { id in was.contains(id.rawValue) && daemon.store.tab(id: id.rawValue).flatMap(daemon.store.pane(holding:)).map { $0.id != pane.id } ?? false }
-            noteNeighbors()  // a reorder, close or new tab moves the neighbors
+            BenchSpans.measure("strip.take") { stripModel.take(snapshot.items) { id in was.contains(id.rawValue) && daemon.store.tab(id: id.rawValue).flatMap(daemon.store.pane(holding:)).map { $0.id != pane.id } ?? false } }
+            BenchSpans.measure("strip.neighbors") { noteNeighbors() }  // a reorder, close or new tab moves the neighbors
         }
         if stripModel.showsNewTabButton != snapshot.takesNewTabs { stripModel.showsNewTabButton = snapshot.takesNewTabs }
         if !snapshot.items.isEmpty { LaunchReveal.shared.markReady(.tabs) }
-        let selectNew = pendingSelect.take(shown: snapshot.tabs, record: pane.tabs, selected: state?.selection.selection(in: paneKey), listed: { id in snapshot.items.contains { $0.id.rawValue == id } }, fate: { daemon.store.creations.fate(ofStandIn: $0, in: pane) }) // once listed (OutboundTab); else the tab of the selected stand-in
+        let selectNew = BenchSpans.measure("strip.pendingTake") { pendingSelect.take(shown: snapshot.tabs, record: pane.tabs, selected: state?.selection.selection(in: paneKey), listed: { id in snapshot.items.contains { $0.id.rawValue == id } }, fate: { daemon.store.creations.fate(ofStandIn: $0, in: pane) }) } // once listed (OutboundTab); else the tab of the selected stand-in
         if let selectNew { state?.selection.selectMade(selectNew, in: paneKey, inPlaceOf: stripModel.successors[StripTabID(selectNew)]?.rawValue, tabs: snapshot.items.map(\.id.rawValue), standIn: { daemon.store.creations.fate(ofStandIn: $0, in: pane) }) }
         // Members of a collapsed group are hidden (`hiddenTabs`): a closed selected tab's successor skips them while a shown tab survives (close-focus.md).
-        let selected = state?.selection.resolve(pane: paneKey, tabs: snapshot.items.map(\.id.rawValue), defaultIndex: snapshot.defaultIndex, hidden: stripModel.hiddenTabs, groups: stripModel.tabGroups, replaced: stripModel.successors, closing: { daemon.store.closingTabIDs }, standIn: { daemon.store.creations.fate(ofStandIn: $0, in: pane) })
+        let selected = BenchSpans.measure("strip.resolve") { state?.selection.resolve(pane: paneKey, tabs: snapshot.items.map(\.id.rawValue), defaultIndex: snapshot.defaultIndex, hidden: stripModel.hiddenTabs, groups: stripModel.tabGroups, replaced: stripModel.successors, closing: { daemon.store.closingTabIDs }, standIn: { daemon.store.creations.fate(ofStandIn: $0, in: pane) }) }
         setStripSelection(selected.map { StripTabID($0) })
         let selectedID = stripModel.selectedID
-        sendTopologyIfChanged() // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
+        BenchSpans.measure("strip.topology") { sendTopologyIfChanged() } // focus learns the selection before the show: the keyboard leaves the old tab first (showSelected)
         if selectNew != nil {
             // A tab this window created: show it now (focus is the coordinator's expectation, not decided here). A New Tab page with no view yet goes by the frame rule (decision 2026-11-16): its view is made at the next frame, for the tab selected then, so a run of New Tab keys makes no page for a tab that no frame shows.
-            if let selectedID, services.agentTabs.isNewTabPage(selectedID.rawValue), !selectedContentIsAlive { presentSelection() } else { showSelected() }
+            if let selectedID, services.agentTabs.isNewTabPage(selectedID.rawValue), !selectedContentIsAlive { BenchSpans.measure("strip.present") { presentSelection() } } else { BenchSpans.measure("strip.show") { showSelected() } }
         } else if let selectedID, selectedID.rawValue != currentTabKey {
             presentSelection() // a close selected the neighbor
         } else {
             // Model-driven: show on the next frame, coalescing transient selections.
             services.presentation.setNeedsShowSelected(self)
         }
-        view.dropClosedParked { snapshot.items.compactMap { existingContent(for: $0.id.rawValue) } }
+        BenchSpans.measure("strip.dropParked") { view.dropClosedParked { snapshot.items.compactMap { existingContent(for: $0.id.rawValue) } } }
         remapViewedTab()
     }
 
@@ -421,7 +421,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         if let successor { return successor.selectWhenReported(surface: surface) }
         guard ActionRunScope.viewChangeAllowed() else { return apply(snapshot()) }
         pendingSelect.surface = surface
-        apply(snapshot())
+        BenchSpans.measure("strip.apply") { apply(BenchSpans.measure("strip.snapshot") { snapshot() }) }
     }
 
     /// Same, for a tab named by its resource id (a reopened tab).
