@@ -72,7 +72,7 @@ mod managed_unit;
 mod launchd_standby;
 // A take-over start yields to a successor of its own build (`daemon/take_over_yield.rs`).
 mod take_over_yield;
-use managed_unit::managed_unit_connect_with;
+use managed_unit::{managed_unit_connect_with, managed_unit_restart_wait};
 mod take_over;
 use take_over::{acquire_daemon_lock, managed_by_acpmux_unit};
 mod token_rotation;
@@ -81,7 +81,7 @@ use token_rotation::{random_token, rotate_saved_token_once};
 mod detached_spawn;
 #[cfg_attr(not(unix), allow(unused_imports))]
 pub(crate) use detached_spawn::STARTER_SESSION_MARKS;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 pub(crate) use detached_spawn::log_start_choice;
 #[cfg(unix)]
 use detached_spawn::{open_daemon_log, spawn_detached};
@@ -116,7 +116,7 @@ mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
 #[cfg(unix)]
-mod term_backstop;
+pub(crate) mod term_backstop;
 pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]
@@ -925,7 +925,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         if !cloned {
             crate::server::outbox::resume(&hub, pending);
         }
-        hub.watches.open(&home().join("watches.json"));
+        hub.watches_and_lane_links_open(&home());
     }
     hub.start_watches();
     // A fleet hold that lifts thaws its chats (`hub/session_hold.rs`).
@@ -1143,6 +1143,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let local_app_file = local_app.as_ref().map(|a| a.path().to_owned());
     let peer_file = peer.as_ref().map(|a| a.path().to_owned());
     let carrier_file = crate::server::carrier::start(&hub, &home()).await;
+    #[cfg(unix)]
+    hung_holder::step("carrier");
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
@@ -1226,6 +1228,21 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let prune_scope = cmux_scope::Scope::new("daemon prune");
     #[cfg(unix)]
     prune_scope.spawn_until_cancelled("daemon prune", prune::every_while_running());
+    // Sockets of masters that died without unlinking them (`ssh_master_sockets.rs`): removed
+    // when they refuse a connect, at start and every `EVERY`, off the workers.
+    #[cfg(unix)]
+    prune_scope.spawn_until_cancelled("ssh master sockets", {
+        let dir = home().join("run").join("ssh");
+        async move {
+            loop {
+                let pass = dir.clone();
+                let _ =
+                    tokio::task::spawn_blocking(move || crate::ssh_master_sockets::sweep(&pass))
+                        .await;
+                tokio::time::sleep(crate::ssh_master_sockets::EVERY).await;
+            }
+        }
+    });
     // Its home and lock, re-read during the shutdown too.
     #[cfg(unix)]
     let held_home = owned_home.clone();
@@ -1348,6 +1365,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
                     drop(_phase);
                     let _phase = gauges.phase("settle unadopted");
                     hub.settle_unadopted().await;
+                    // The turns the restart before this start cut, counted now that every agent
+                    // that outlived it is adopted (`update_turns.rs`).
+                    let _ = crate::update_turns::settle(
+                        &home(),
+                        crate::build_info::build(),
+                        &hub.update_turn_rows(),
+                    );
                 }
                 {
                     let _phase = gauges.phase("recover workflows");
@@ -1662,6 +1686,21 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     if home_lost {
         let _ = hub.end_agents_at_shutdown(Default::default());
     }
+    // A stop that is a restart (a client's restart or handover, an update's swap, a service
+    // manager's SIGTERM) notes its sessions mid-turn before anything ends, so the next daemon
+    // counts the turns it kept and the ones it cut (`update_turns.rs`).
+    if !home_lost
+        && (hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
+            || supervision::handing_over())
+    {
+        let cause = supervision::cause_label().unwrap_or_else(|| "restart".into());
+        crate::update_turns::note_at_stop(
+            &home(),
+            crate::build_info::build(),
+            &cause,
+            &hub.update_turn_rows(),
+        );
+    }
     // Fence automatic continuations before any transport or metadata drain can yield to them.
     hub.begin_shutdown();
     // The plan is fixed now: a shutdown that ends its agents gets the time their ends take.
@@ -1912,6 +1951,15 @@ pub async fn wait_for_exit() -> bool {
     // timeout: shutdown cleanup must return even if a crashed supervisor leaves
     // a lock held forever; ordinary client handover waits on lock liveness.
     wait_for_lock_release_with_budget(home().join("daemon.lock"), Some(EXIT_BUDGET)).await
+}
+
+pub(crate) use lock::Exited;
+
+/// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
+/// exit: the lock freed, or that process gone with a successor holding the lock already
+/// (`lock::wait_for_exit_of`).
+pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+    lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
 #[cfg(all(test, unix))]
