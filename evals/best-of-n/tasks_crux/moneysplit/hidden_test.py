@@ -83,3 +83,38 @@ def test_dict_weights_keep_keys_and_order():
     assert split(100, {"a": 1, "b": 1, "c": 1}, unit=5) == {"a": 35, "b": 35, "c": 30}
     raises(ValueError, split, 10, {})
     raises(ValueError, split, 10, {"a": 0})
+
+
+def test_float_weights_are_decimal():
+    # 2 over 0.1 : 0.3 -> exact 0.5 and 1.5: a tie on paper, so the larger weight takes the leftover
+    assert split(2, [0.1, 0.3]) == [0, 2]
+    assert split(4, [0.1, 0.7]) == [0, 4]
+    assert split(-6, [0.2, 0.6]) == [-1, -5]
+    assert split(2, {"a": 0.1, "b": 0.3}) == {"a": 0, "b": 2}
+    assert split(10, [0.5, 1, 1.5]) == [2, 3, 5]
+
+
+def test_cap_resplits_exactly_before_rounding():
+    # exact 70, 20, 10 -> 70 held at 40; 60 re-split 2:1 -> 40, 20: exactly at the cap, no more holding
+    assert split(100, [7, 2, 1], cap=40) == [40, 40, 20]
+    # held, then a second round: 100 over [10, 5, 3, 2] cap 30: 50 -> 30; 70 over 5:3:2 -> 35 -> 30; 40 over 3:2
+    assert split(100, [10, 5, 3, 2], cap=30) == [30, 30, 24, 16]
+    # rounding after holding: 10 over [5, 1, 1] cap 4: 7.14 -> 4; 6 over 1:1 -> 3, 3
+    assert split(10, [5, 1, 1], cap=4) == [4, 3, 3]
+    # leftover never lands on a held part: 11 over [9, 1, 1] cap 5 -> 5, then 6 over 1:1 -> 3, 3
+    assert split(11, [9, 1, 1], cap=5) == [5, 3, 3]
+    # 10 over [1, 1, 1] cap 4: exact 3.33 each, none held; usual leftover
+    assert split(10, [1, 1, 1], cap=4) == [4, 3, 3]
+
+
+def test_cap_with_sign_unit_zero_and_dict():
+    assert split(-100, [7, 2, 1], cap=40) == [-40, -40, -20]
+    assert split(100, [7, 2, 1], unit=5, cap=45) == [45, 35, 20]
+    assert split(30, [0, 5, 1], cap=20) == [0, 20, 10]
+    assert split(30, {"a": 5, "b": 0, "c": 1}, cap=20) == {"a": 20, "b": 0, "c": 10}
+    assert split_even(10, 3, cap=4) == [4, 3, 3]
+    raises(ValueError, split, 100, [1, 1], 1, 49)
+    raises(ValueError, split, 100, [1, 0, 1], 1, 40)  # the 0-weight part cannot hold any of it
+    raises(ValueError, split, 100, [1, 1], 5, 52)
+    raises(ValueError, split, 0, [1, 1], 1, -1)
+    assert split(0, [1, 1], cap=0) == [0, 0]

@@ -226,7 +226,7 @@ def test_rejected_put_keeps_hits_and_resize_uses_hot_order():
     assert c.put("a", "A", 25) is False
     assert c.peek("a") == "a"
     c.resize(20)
-    assert ev == ["b"] and c.keys() == ["a", "c"]
+    assert ev == ["b"] and c.keys() == ["c", "a"]
     c.unpin("c")
     c.resize(10)
     assert ev == ["b", "c"]

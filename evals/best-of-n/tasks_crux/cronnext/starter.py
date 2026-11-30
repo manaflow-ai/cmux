@@ -4,7 +4,11 @@ Fields: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7 (
 Each field is a comma-separated list of items: `*`, `a`, `a-b`, or any of those with a step `/n` (`*/n` from the
 field's lowest, `a-b/n` = a, a+n, ... <= b, `a/n` = a, a+n, ... <= the field's highest). Month names jan-dec
 and day names sun-sat (any case) may stand wherever a month or day-of-week number may, ranges included
-(`mon-fri`, `jun-aug/2`); a step is always a number.
+(`mon-fri`, `jun-aug/2`); a step is always a number. In day of month, an item may also be `L` (the month's last
+day) or `L-n` (n days before it, n 0-30; a day before the 1st never matches); these take no step or range, and
+mix with other items (`1,15,L`). In day of week, `D#n` is the n-th such weekday of the month (n 1-5; `fri#2`,
+`5#2`, `7#1` = first Sunday) and `DL` is the month's last such weekday (`1L`, `sunL`); these too take no step or
+range, and they count as a restriction for the day rule.
 
 Day rule: if both day of month and day of week are restricted (neither is `*`), a day matches when either does;
 otherwise it must match both.

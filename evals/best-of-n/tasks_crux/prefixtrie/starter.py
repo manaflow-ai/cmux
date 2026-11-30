@@ -4,17 +4,20 @@ Keys are strings ("" included). Each node keeps `count`, the number of held keys
 `count_prefix(p)` is O(len(p)). `delete` removes one key, `delete_prefix(p)` every key starting with p; neither leaves
 a node that leads to no key, so `node_count()` matches a fresh trie of the remaining keys. `complete(p, limit)` lists
 held keys starting with p, highest weight first, then alphabetically. Re-inserting a key replaces its weight.
+Each node also caches `best`, the top completion below it, so `best(p)` answers without walking the subtree; every
+method that changes keys or weights keeps every cached `best` exact.
 """
 from __future__ import annotations
 
 
 class _Node:
-    __slots__ = ("kids", "count", "weight")
+    __slots__ = ("kids", "count", "weight", "best")
 
     def __init__(self):
         self.kids = {}
         self.count = 0
         self.weight = None  # None: no key ends here
+        self.best = None  # (-weight, key) of the top key at or below, or None
 
 
 class PrefixTrie:
@@ -34,16 +37,21 @@ class PrefixTrie:
 
     def insert(self, key, weight=0):
         """Hold KEY with WEIGHT. Inserting a held key replaces its weight; `len` and every count stay as they were."""
+        cand = (-weight, key)
         node = self._root
         node.count += 1
+        if node.best is None or cand < node.best:
+            node.best = cand
         for ch in key:
             node = node.kids.setdefault(ch, _Node())
             node.count += 1
+            if node.best is None or cand < node.best:
+                node.best = cand
         node.weight = (node.weight or 0) + weight
 
     def get(self, key, default=None):
         node = self._find(key)
-        return default if node is None or node.weight is None else node.weight
+        return node.weight or default if node is not None else default
 
     def __contains__(self, key):
         node = self._find(key)
@@ -109,6 +117,14 @@ class PrefixTrie:
                 stack.append((s + ch, kid))
         found.sort(key=lambda kw: -kw[1])
         return [k for k, _ in found[:limit]]
+
+    def best(self, prefix):
+        """The held key starting with PREFIX that `complete(PREFIX, 1)` would give (None if there is none), read from
+        the cached `best` of PREFIX's node: O(len(PREFIX) + len(answer)), no subtree walk."""
+        node = self._find(prefix)
+        if node is None or node.best is None:
+            return None
+        return node.best[1]
 
     def node_count(self):
         """Nodes in the trie, the root included."""

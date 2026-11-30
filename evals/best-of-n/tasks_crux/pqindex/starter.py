@@ -46,7 +46,7 @@ class PQIndex:
             left, right, small = 2 * i + 1, 2 * i + 2, i
             if left < n and self._less(left, small):
                 small = left
-            if right < n and self._less(right, small):
+            if right < n and self._less(right, left):
                 small = right
             if small == i:
                 return
@@ -128,4 +128,4 @@ class PQIndex:
 
     def items(self):
         """(key, priority) pairs in pop order, without changing the queue."""
-        return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: (e[0], e[1]))]
+        return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: e[0])]

@@ -4,17 +4,20 @@ Keys are strings ("" included). Each node keeps `count`, the number of held keys
 `count_prefix(p)` is O(len(p)). `delete` removes one key, `delete_prefix(p)` every key starting with p; neither leaves
 a node that leads to no key, so `node_count()` matches a fresh trie of the remaining keys. `complete(p, limit)` lists
 held keys starting with p, highest weight first, then alphabetically. Re-inserting a key replaces its weight.
+Each node also caches `best`, the top completion below it, so `best(p)` answers without walking the subtree; every
+method that changes keys or weights keeps every cached `best` exact.
 """
 from __future__ import annotations
 
 
 class _Node:
-    __slots__ = ("kids", "count", "weight")
+    __slots__ = ("kids", "count", "weight", "best")
 
     def __init__(self):
         self.kids = {}
         self.count = 0
         self.weight = None  # None: no key ends here
+        self.best = None  # (-weight, key) of the top key at or below, or None
 
 
 class PrefixTrie:
@@ -23,6 +26,22 @@ class PrefixTrie:
 
     def __len__(self):
         return self._root.count
+
+    def _refresh(self, key):
+        """Recompute `best` bottom-up on the existing path toward KEY."""
+        path, node = [self._root], self._root
+        for ch in key:
+            node = node.kids.get(ch)
+            if node is None:
+                break
+            path.append(node)
+        for depth in range(len(path) - 1, -1, -1):
+            n = path[depth]
+            b = (-n.weight, key[:depth]) if n.weight is not None else None
+            for kid in n.kids.values():
+                if kid.best is not None and (b is None or kid.best < b):
+                    b = kid.best
+            n.best = b
 
     def _find(self, s):
         node = self._root
@@ -37,6 +56,7 @@ class PrefixTrie:
         node = self._find(key)
         if node is not None and node.weight is not None:
             node.weight = weight
+            self._refresh(key)
             return
         node = self._root
         node.count += 1
@@ -44,6 +64,7 @@ class PrefixTrie:
             node = node.kids.setdefault(ch, _Node())
             node.count += 1
         node.weight = weight
+        self._refresh(key)
 
     def get(self, key, default=None):
         node = self._find(key)
@@ -67,11 +88,13 @@ class PrefixTrie:
             child.count -= gone
             if child.count == 0:
                 del node.kids[ch]
-                return
+                break
             node = child
-        if cut_subtree:
-            node.kids.clear()
-        node.weight = None
+        else:
+            if cut_subtree:
+                node.kids.clear()
+            node.weight = None
+        self._refresh(path_key)
 
     def delete(self, key):
         """Remove exactly KEY; return whether it was held. No other key changes."""
@@ -128,6 +151,14 @@ class PrefixTrie:
                 stack.append((s + ch, kid))
         found.sort(key=lambda kw: (-kw[1], kw[0]))
         return [k for k, _ in found[:limit]]
+
+    def best(self, prefix):
+        """The held key starting with PREFIX that `complete(PREFIX, 1)` would give (None if there is none), read from
+        the cached `best` of PREFIX's node: O(len(PREFIX) + len(answer)), no subtree walk."""
+        node = self._find(prefix)
+        if node is None or node.best is None:
+            return None
+        return node.best[1]
 
     def node_count(self):
         """Nodes in the trie, the root included."""
