@@ -1,7 +1,7 @@
 use super::*;
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
-    Rect { x, y, width, height }
+    Rect { x, y, width, height, ..Default::default() }
 }
 
 #[test]
@@ -91,6 +91,7 @@ fn morph_step_scales_the_grab_point_and_steps_into_a_group() {
             .unwrap();
     assert_eq!(
         step,
+        // struct-literal-ok: the expected step names every field it asserts
         MorphStep {
             frame: rect(30.0, 80.0, 100.0, 60.0),
             grab_offset_x: 20.0,
