@@ -205,6 +205,21 @@ function analyze(file: string) {
   const layouts = on.filter((e) => (e.name === "Layout" || e.name === "UpdateLayoutTree") && inside(e));
   let forcedMs = 0;
   let forcedCount = 0;
+  // Who forced each one: the layout's own JS stack (with the timeline.stack trace category, on by default
+  // here) or else the script event around it, so a regression names the read that caused it.
+  const forcedBy = new Map<string, number>();
+  const scripts = on.filter((e) => SCRIPTING.has(e.name) && inside(e));
+  const who = (e: TraceEvent) => {
+    const frames = (e.args?.beginData?.stackTrace ?? e.args?.data?.stackTrace) as { functionName?: string; url?: string; lineNumber?: number }[] | undefined; // prettier-ignore
+    if (frames?.length) return frames.slice(0, 3).map((f) => `${f.functionName || "(anon)"}@${(f.url ?? "").split("/").pop()}:${f.lineNumber}`).join(" < "); // prettier-ignore
+    const around = scripts
+      .filter((x) => x.ts <= e.ts && x.ts + x.dur! >= e.ts + e.dur!)
+      .sort((a, b) => a.dur! - b.dur!)[0];
+    const d = around?.args?.data ?? {};
+    return around
+      ? `${around.name} ${d.type ?? d.functionName ?? ""} ${(d.url ?? "").split("/").pop()}:${d.lineNumber ?? ""}`
+      : "?";
+  };
   let layoutMs = 0;
   let styleMs = 0;
   for (const e of layouts) {
@@ -215,6 +230,8 @@ function analyze(file: string) {
     if (forced > (s[1] - s[0]) / 2) {
       forcedMs += s[1] - s[0];
       forcedCount++;
+      const key = `${e.name} ${who(e)}`;
+      forcedBy.set(key, (forcedBy.get(key) ?? 0) + (s[1] - s[0]));
     }
   }
   const paintMs = sum(pick((e) => e.name === "Paint" || e.name === "PaintImage" || e.name === "PrePaint").map(([a, b]) => b - a)); // prettier-ignore
@@ -235,6 +252,7 @@ function analyze(file: string) {
     longTasks,
     forcedMs,
     forcedCount,
+    forcedBy,
     layoutMs,
     styleMs,
     paintMs,
@@ -431,7 +449,13 @@ try {
       const file = path.join(tmp, `${label}-${round}.json`);
       await browser.startTracing(page, {
         path: file,
-        categories: ["devtools.timeline", "toplevel", "blink.console", ...(process.env.TRACE_CATS?.split(",") ?? [])],
+        categories: [
+          "devtools.timeline",
+          "disabled-by-default-devtools.timeline.stack",
+          "toplevel",
+          "blink.console",
+          ...(process.env.TRACE_CATS?.split(",") ?? []),
+        ],
       });
       const cdp = PROFILE ? await page.context().newCDPSession(page) : undefined;
       if (cdp) {
@@ -485,6 +509,13 @@ for (const [arm, runs] of Object.entries(results)) {
   console.log(
     `${arm.padEnd(11)} rows ${m((r) => r.rows)} reached ${m((r) => r.reached)} p50 ${fmt(m((r) => r.p50))} p95 ${fmt(m((r) => r.p95))} max ${fmt(m((r) => r.max))} | pointerover ${m((r) => r.enters)}, event timing >=16ms: ${m((r) => r.slowEnters)} p95 ${fmt(m((r) => r.enterP95))} max ${fmt(m((r) => r.enterMax))}`,
   );
+}
+for (const [arm, runs] of Object.entries(results)) {
+  const by = new Map<string, number>();
+  for (const r of runs) for (const [k, ms] of r.trace.forcedBy) by.set(k, (by.get(k) ?? 0) + ms / runs.length);
+  console.log(`forced layout by source, ${arm} (mean ms per sweep):`);
+  for (const [k, ms] of [...by].sort((a, b) => b[1] - a[1]).slice(0, 12))
+    console.log(`  ${ms.toFixed(1).padStart(7)}  ${k}`);
 }
 for (const [arm, times] of Object.entries(profiles)) {
   const total = sum([...times.values()]);
