@@ -52,7 +52,10 @@ fn a_pull_that_is_not_merged_has_no_line() {
     let no_oid = json!({"merged": true, "merge_commit_sha": null});
     assert_eq!(line_from_pull("o/r", 7, &no_oid), None);
     let no_head = json!({"merged": true, "merge_commit_sha": "a".repeat(40)});
-    assert_eq!(line_from_pull("o/r", 7, &no_head), Some(format!("merged o/r#7 at {}", "a".repeat(40))));
+    assert_eq!(
+        line_from_pull("o/r", 7, &no_head),
+        Some(format!("merged o/r#7 at {}", "a".repeat(40)))
+    );
 }
 
 #[test]
@@ -65,8 +68,10 @@ fn origin_urls_name_their_repo() {
 #[test]
 fn a_pin_is_a_full_sha_only() {
     let p = "C".repeat(40);
-    let args: Vec<String> = ["pr", "merge", "1", "--match-head-commit", p.as_str()].map(String::from).into();
+    let args: Vec<String> =
+        ["pr", "merge", "1", "--match-head-commit", p.as_str()].map(String::from).into();
     assert_eq!(merge_pin(&args), Some("c".repeat(40)));
-    let short: Vec<String> = ["pr", "merge", "1", "--match-head-commit", "abc"].map(String::from).into();
+    let short: Vec<String> =
+        ["pr", "merge", "1", "--match-head-commit", "abc"].map(String::from).into();
     assert_eq!(merge_pin(&short), None);
 }

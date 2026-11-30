@@ -24,7 +24,8 @@ pub struct GhMergedArgs {
 }
 
 fn cwd_repo() -> Option<String> {
-    let out = std::process::Command::new("git").args(["remote", "get-url", "origin"]).output().ok()?;
+    let out =
+        std::process::Command::new("git").args(["remote", "get-url", "origin"]).output().ok()?;
     repo_of_origin(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -33,7 +34,9 @@ pub async fn run(args: GhMergedArgs) -> Result<()> {
         Some((first, rest)) if first == "--" => rest.to_vec(),
         _ => args.args.clone(),
     };
-    let out = std::fs::read(&args.out).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let out = std::fs::read(&args.out)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
     let line = match plan(&args_words, &out, cwd_repo) {
         Plan::Nothing => None,
         Plan::Line(line) => Some(line),

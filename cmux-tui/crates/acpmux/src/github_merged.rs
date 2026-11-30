@@ -115,7 +115,9 @@ pub fn plan(args: &[String], out: &str, cwd_repo: impl FnOnce() -> Option<String
     }
     let call = parse(args, None);
     if call.words.first().map(String::as_str) == Some("api") && call.method == "PUT" {
-        let Some(c) = REST_MERGE_PATH.as_ref().and_then(|r| r.captures(&call.path)) else { return Plan::Nothing };
+        let Some(c) = REST_MERGE_PATH.as_ref().and_then(|r| r.captures(&call.path)) else {
+            return Plan::Nothing;
+        };
         let (Some(repo), Some(number)) = (c.get(1), c.get(2)) else { return Plan::Nothing };
         // A --jq or --silent answer is not JSON: the caller chose what it prints.
         let Ok(answer) = serde_json::from_str::<Value>(out) else { return Plan::Nothing };
