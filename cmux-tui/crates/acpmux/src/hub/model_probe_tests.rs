@@ -343,3 +343,162 @@ async fn without_a_daemon_start_a_kept_lists_probe_never_waits() {
     let short = std::time::Duration::from_millis(50);
     assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
 }
+
+fn hub_with_harnesses(harnesses: Value) -> Arc<Hub> {
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": harnesses,
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    Hub::new(cfg, store)
+}
+
+/// Upgrading an ACP harness binary (e.g. `agy` 1.5.16 -> 1.5.20) under a running daemon marks its
+/// cached model list stale (still served while revalidating) and claims it for one re-probe.
+#[tokio::test]
+async fn an_upgraded_acp_binary_turns_its_model_list_stale_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.16").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": [bin, "acp"]},
+    }));
+    let read_from = crate::live_models::CacheKey::of(&bin).unwrap();
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp_with(
+        "antigravity",
+        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+        Some(read_from),
+        None,
+        stamp,
+    );
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "unchanged binary");
+
+    std::fs::write(&bin, b"agy-1.5.20-with-new-models").unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+    assert_eq!(hub.model_lists.acp_freshness("antigravity"), Freshness::Stale);
+    assert_eq!(
+        hub.model_lists.acp("antigravity"),
+        Some(vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())]),
+        "stale list stays served while revalidating"
+    );
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per upgrade");
+}
+
+/// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)
+/// turns its cached model list stale immediately and claims it for one re-probe.
+#[tokio::test]
+async fn a_new_acp_sign_in_file_turns_its_model_list_stale_once() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.20").unwrap();
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {
+            "argv": [bin, "acp"],
+            "env": {"HOME": home.path()},
+        },
+    }));
+    let env = hub.config.read().await.harnesses["antigravity"].env.clone();
+    let read_auth = crate::harness_health::agent_files::auth_fingerprint("antigravity", &env);
+    assert!(read_auth.is_some());
+    let read_binary = crate::live_models::CacheKey::of(&bin);
+    let stamp = hub.model_lists.stamp();
+    hub.model_lists.put_acp_with(
+        "antigravity",
+        vec![("gemini-4-hydrogen".into(), "Gemini 4 Hydrogen".into())],
+        read_binary,
+        read_auth,
+        stamp,
+    );
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "no sign-in change yet");
+
+    // User signs in: auth token file appears.
+    let cli_dir = home.path().join(".gemini/antigravity-cli");
+    std::fs::create_dir_all(&cli_dir).unwrap();
+    let token = cli_dir.join("antigravity-oauth-token");
+    std::fs::write(&token, b"account-one-token").unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+    assert_eq!(hub.model_lists.acp_freshness("antigravity"), Freshness::Stale);
+    assert!(hub.changed_acp_fingerprints().await.is_empty(), "one probe per sign-in state");
+
+    // User switches accounts: auth token file changes.
+    std::fs::write(&token, b"account-two-ultra-token-longer").unwrap();
+    let changed = hub.changed_acp_fingerprints().await;
+    assert_eq!(changed, std::collections::BTreeSet::from(["antigravity".to_owned()]));
+}
+
+/// An ACP model list older than `LIVE_MAX_AGE` is due for a background re-probe (catching
+/// keychain-only sign-ins and server-side rollouts), while Codex ACP harnesses are left to
+/// `revalidate_live_models`.
+#[tokio::test]
+async fn an_old_acp_list_is_due_after_max_age_and_skips_live_cli_harnesses() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "codex": {"argv": ["codex-acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    assert!(hub.stale_acp_probes(t0).await.is_empty());
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("codex", t0);
+    assert!(hub.stale_acp_probes(t0 + std::time::Duration::from_secs(60)).await.is_empty());
+    let later = t0 + super::super::live_ages::LIVE_MAX_AGE;
+    assert_eq!(
+        hub.stale_acp_probes(later).await,
+        std::collections::BTreeSet::from(["antigravity".to_owned()])
+    );
+    assert!(hub.stale_acp_probes(later).await.is_empty(), "one probe per old list");
+}
+
+/// `AcpCache` persists reasoning efforts and binary identity across daemon restarts, so the picker
+/// keeps reasoning levels before the deferred background probe finishes and detects offline upgrades.
+#[tokio::test]
+async fn acp_disk_cache_restores_efforts_and_binary_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("agy");
+    std::fs::write(&bin, b"agy-1.5.20").unwrap();
+    let binary_key = crate::live_models::CacheKey::of(&bin).unwrap();
+    let first = hub_with_harnesses(json!({
+        "antigravity": {"argv": [bin, "acp"]},
+    }));
+    let options = json!([{
+        "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+        "options": [{"value": "gemini-4-neon", "name": "Gemini 4 Neon"}],
+    }]);
+    let available = listed(&[
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ]);
+    let now = first.model_lists.stamp();
+    assert!(first.remember_models_from_with(
+        "antigravity",
+        Some(&options),
+        Some(&available),
+        Some(binary_key.clone()),
+        None,
+        now,
+    ));
+    let profile = first.config.read().await.harnesses["antigravity"].clone();
+    first.keep_probed_models_in(dir.path().to_path_buf(), "antigravity", &profile, true).await;
+
+    // Fresh hub (daemon restart) loads the disk cache.
+    let next = hub_with_harnesses(json!({
+        "antigravity": {"argv": [bin, "acp"]},
+    }));
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    assert_eq!(next.model_lists.acp_fingerprint("antigravity"), Some((Some(binary_key), None)));
+    let catalog = next.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "antigravity")
+        .unwrap();
+    let neon =
+        row["models"].as_array().unwrap().iter().find(|m| m["id"] == "gemini-4-neon").unwrap();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+}
