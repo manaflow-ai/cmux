@@ -233,7 +233,7 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
+import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -1124,10 +1124,18 @@ function TranscriptView({
   /// mounted as that frame began (`ids`, every commit in it measures what enters against them, so the
   /// fold's own follow-up commits in one task take no more), and the rows the last commit mounted.
   const [aboveFrame, setAboveFrame] = useState(0);
-  const mountedForAbove = useRef<{ frame: number; ids: ReadonlySet<string>; next: ReadonlySet<string> }>({
+  const mountedForAbove = useRef<{
+    frame: number;
+    ids: ReadonlySet<string>;
+    next: ReadonlySet<string>;
+    /// The last commit let the history above the view in (`history`), so it came in before. The first history (the commit after
+    /// `deferHistory`) mounts in full, as that wait promises; only rows entering over history are clipped.
+    above: boolean;
+  }>({
     frame: 0,
     ids: new Set(),
     next: new Set(),
+    above: false,
   });
   /// The frame guard (conversation/frameGuard.ts, `armFrameGuard` below) and the offset it last read and
   /// the one it handled. Made in the first render (one guard for the transcript's life), before the rows'
@@ -1798,6 +1806,9 @@ function TranscriptView({
   /// own height as of the last pass, which tells a pass whose rows grew.
   const foldBase = useRef(0);
   const rowsSeen = useRef(0);
+  /// The running turn's tail as the last pass drew it, and the room held for what it gave back
+  /// (conversation/roomUnder.ts `tailHoldFor`).
+  const tailBase = useRef<TailBase | undefined>(undefined);
   /// A queued prompt left the bottom stack this frame: a sent one is about to come in as the latest
   /// row; a withdrawn one (deleted from the queue) never does.
   const queueLeft = useRef(false);
@@ -4436,8 +4447,10 @@ function TranscriptView({
   // change since the room last took it). The room takes it once the rows move anyway: the next pass
   // whose rows grow (a reply streaming on, a send) gives it all (what opened) or as far as they grew
   // (what folded, whose room the rows fill), and Jump to latest or the reader's wheel past the end
-  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins or leaves the tray, and the
-  // tray coming or going, make room as before; scrolled up the room is held anyway.
+  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins the tray, and the tray coming,
+  // make room as before; a line that leaves on its own, and the tray going, keep their room under the
+  // last row until the rows move anyway, so a background command that ends and the next that runs move
+  // no row (issue 66758); scrolled up the room is held anyway.
   // The rows' own growth: room taken or given above them for older history is none.
   // Never over the running turn's live line, though: while it is the last row, what the reader opens
   // lies over at most half the line's rest gap, and the rows make room for the rest at once, so the
@@ -4546,6 +4559,8 @@ function TranscriptView({
       cardRest: cardRest.current,
       notice: noticeBase,
     },
+    running: working === true,
+    tailBase: tailBase.current,
   });
   const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
   rowsEndRef.current = rowsEnd;
@@ -4748,11 +4763,12 @@ function TranscriptView({
   const aboveBase =
     mountedForAbove.current.frame === aboveFrame ? mountedForAbove.current.ids : mountedForAbove.current.next;
   const enteringAbove =
-    renderFollowing && !sessionSwitched && !sessionChanged
+    renderFollowing && !sessionSwitched && !sessionChanged && mountedForAbove.current.above
       ? clipEnteringAbove(rangesWanted, onScreen.first, (index) => rows[index]?.id, aboveBase)
       : undefined;
   const scrolledRanges = enteringAbove ?? rangesWanted;
   const aboveWaiting = enteringAbove !== undefined;
+  const historyOpen = history !== undefined;
   useEffect(() => {
     if (!aboveWaiting) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4825,14 +4841,15 @@ function TranscriptView({
         if (id !== undefined) ids.add(id);
       }
     }
+    const above = historyOpen;
     const kept = mountedForAbove.current;
     mountedForAbove.current = !aboveWaiting
-      ? { frame: aboveFrame, ids, next: ids }
+      ? { frame: aboveFrame, ids, next: ids, above }
       : kept.frame !== aboveFrame
-        ? { frame: aboveFrame, ids: aboveBase, next: ids }
-        : { ...kept, next: ids };
+        ? { frame: aboveFrame, ids: aboveBase, next: ids, above }
+        : { ...kept, next: ids, above };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents (mountedRangeKey).
-  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase]);
+  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase, historyOpen]);
   // The live line is mounted: a call's row entering beside it waits the line's roll out (conversation.css
   // `data-live-line`). A mark the render writes, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: a
   // `:has()` on the scroller over its whole subtree is checked again for every node a commit inserts into
@@ -5370,7 +5387,14 @@ function TranscriptView({
             // pixel or two there (a resting finger, the trackpad's settle) is no leaving, or it turned
             // following off and the reply streamed away below (Leo, 2026-11-29: "it is too much of a
             // cue condition instead of just being a thing"; agent-pane-bottom-plain-state D).
-            !(followingRef.current && live >= end - FOLLOW_BOTTOM_DEADBAND_PX)));
+            !(
+              followingRef.current &&
+              (live >= end - FOLLOW_BOTTOM_DEADBAND_PX ||
+                // Measured from the offset it followed at, not the end a chunk just grew: a nudge that
+                // came as a streamed row landed sat tens of pixels from the new end and let go, and the
+                // reply ran 2,000 px away below the view (agent-pane-bottom-plain-state D).
+                (endNudge.current.up <= NUDGE_AT_END_PX && scrolledTo.current.top - live <= NUDGE_AT_END_PX + 0.5))
+            )));
       if (readerLeft) follow(false);
       if (readerUpPending.current && readerLeft) readerUpPending.current = false;
       // A real wheel can move the live offset before its scroll event reaches React. Keep that
@@ -5848,7 +5872,11 @@ function TranscriptView({
       Boolean(lastRow.below) &&
       turnEndCapture.current === undefined &&
       !thread.current?.hasAttribute(TURN_END_ATTR) &&
-      !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
+      // Only while the send's own motion plays (its rows rise with the line): the reply's first
+      // words landing after it, still inside the 1 s window `sendRiseUntil` keeps for late rows,
+      // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
+      // chromium latest message).
+      !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
     // The glide reads where the rows lie from this placement (each frame's `top` is set from it), not
     // from every mounted row's box. Rows that flow (a live resize) lie where the page puts them: read.
@@ -6026,6 +6054,7 @@ function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose (it stores what this pass gave the room); its one setState call is guarded by the compare with noticeBase.
   useLayoutEffect(() => {
     const next = under.next.bases;
+    tailBase.current = under.next.tail;
     foldBase.current = next.tray;
     cardBase.current = next.card;
     if (following || dockSpace <= 0) {
@@ -6913,9 +6942,13 @@ function TranscriptView({
     // stays inside it (`nudgeAtEnd`), is still at the latest row: the bottom is a state, not a cue that
     // a pixel's settle turns off and on (Leo, 2026-11-29: "it is too much of a cue condition instead
     // of just being a thing. it should rarely cue up events"; agent-pane-bottom-plain-state D).
+    // Measured from the offset it followed at (`was`), not from the scroller's end: a streamed chunk
+    // that landed before the follow write put the end tens of pixels below, so the same nudge read as
+    // the reader leaving, and the reply ran 2,000 px away below the view (agent-pane-bottom-plain-state D).
     const nudgedAtEnd =
       followingRef.current &&
-      next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX &&
+      (next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX ||
+        was.top - next <= NUDGE_AT_END_PX + 0.5) &&
       endNudge.current.up <= NUDGE_AT_END_PX &&
       performance.now() - endNudge.current.at <= READER_SCROLL_MS;
     const movedUp = !sprangBack && !nudgedAtEnd && next < was.top - 0.5;
@@ -7233,8 +7266,10 @@ function TranscriptView({
       nudge.at = now;
       nudge.up += Math.max(0, -wheel.deltaY);
       if (!followingRef.current || jumpTarget.current !== undefined || wheel.deltaMode !== 0) return false;
-      const fromEnd = Math.max(0, node.scrollHeight - node.clientHeight - node.scrollTop);
-      return nudge.up <= NUDGE_AT_END_PX && fromEnd + nudge.up <= FOLLOW_BOTTOM_DEADBAND_PX;
+      // A followed view is at its end even when a chunk just grew the scroller below the offset it
+      // followed at and the follow write has not come yet: the gesture's own travel decides, not the
+      // distance a chunk opened (agent-pane-bottom-plain-state D).
+      return nudge.up <= NUDGE_AT_END_PX;
     };
     /// The input behind a downward scroll of the transcript itself, or undefined for any other.
     const readerDownInput = (event: Event | undefined, pointer?: PointerEvent, touch?: Touch) => {
