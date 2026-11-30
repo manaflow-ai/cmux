@@ -496,6 +496,9 @@ impl JournalStore {
         let marker = frozen_marker(home);
         let (journal, report, mut replay) =
             open_journal(storage, &home.join(JOURNAL_DIR), journal_config, from)?;
+        // Where a big home's store open goes, in `daemon status` (`gauges.rs`): the journal's
+        // read and replay, then its apply to the chats' logs below.
+        crate::gauges::global().mark("journal replayed");
         for damage in &report.damage {
             match damage {
                 // The checkpoint is never past the journal's durable end, so only a journal that
@@ -571,6 +574,7 @@ impl JournalStore {
         // The lines of chats whose repair failed at an earlier open, journaled again first.
         inner.take_repairs(&mut replay);
         inner.apply(replay)?;
+        crate::gauges::global().mark("journal applied");
         // The checkpoint after replay runs on the checkpointer's thread at once, not here: its
         // syncs must not hold up store open and request handling (6.1 s for 300 chats on a loaded
         // Mac, fleet 59175d6b). The daemon already bound its socket before opening this store.
