@@ -54,7 +54,7 @@ impl ReplySource {
                 libc::IPPROTO_IP,
                 libc::IP_PKTINFO,
                 (&raw const on).cast(),
-                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+                size_of::<libc::c_int>() as libc::socklen_t,
             )
         };
         (result == 0).then(Self::default)
@@ -113,7 +113,7 @@ pub(super) fn recv(
         let mut control = Control([0; 128]);
         let mut message: libc::msghdr = std::mem::zeroed();
         message.msg_name = (&raw mut source).cast();
-        message.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        message.msg_namelen = size_of::<libc::sockaddr_in>() as libc::socklen_t;
         message.msg_iov = &raw mut iov;
         message.msg_iovlen = 1;
         message.msg_control = control.0.as_mut_ptr().cast();
@@ -163,10 +163,10 @@ pub(super) fn send_from(
         }
         let mut iov = libc::iovec { iov_base: datagram.as_ptr().cast_mut().cast(), iov_len: datagram.len() };
         let mut control = Control([0; 128]);
-        let space = libc::CMSG_SPACE(std::mem::size_of::<libc::in_pktinfo>() as u32) as usize;
+        let space = libc::CMSG_SPACE(size_of::<libc::in_pktinfo>() as u32) as usize;
         let mut message: libc::msghdr = std::mem::zeroed();
         message.msg_name = (&raw mut destination).cast();
-        message.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        message.msg_namelen = size_of::<libc::sockaddr_in>() as libc::socklen_t;
         message.msg_iov = &raw mut iov;
         message.msg_iovlen = 1;
         message.msg_control = control.0.as_mut_ptr().cast();
@@ -174,7 +174,7 @@ pub(super) fn send_from(
         let header = libc::CMSG_FIRSTHDR(&raw const message);
         (*header).cmsg_level = libc::IPPROTO_IP;
         (*header).cmsg_type = libc::IP_PKTINFO;
-        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::in_pktinfo>() as u32) as _;
+        (*header).cmsg_len = libc::CMSG_LEN(size_of::<libc::in_pktinfo>() as u32) as _;
         let mut info: libc::in_pktinfo = std::mem::zeroed();
         info.ipi_spec_dst.s_addr = u32::from(local).to_be();
         std::ptr::write_unaligned(libc::CMSG_DATA(header).cast(), info);
