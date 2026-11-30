@@ -78,9 +78,7 @@ test("an open Share dialog reads its chat's shares again on each change the daem
     return { shares: [] };
   };
   const draw = (open: boolean) =>
-    root!.render(
-      <ShareDialogHost sessionId="acp_1" chat="Chat" open={open} onOpenChange={() => {}} call={call} />,
-    );
+    root!.render(<ShareDialogHost sessionId="acp_1" chat="Chat" open={open} onOpenChange={() => {}} call={call} />);
   root = createRoot(host);
   await act(async () => draw(true));
   await settle();
