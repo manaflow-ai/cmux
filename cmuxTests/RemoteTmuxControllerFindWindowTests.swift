@@ -49,8 +49,8 @@ import Testing
         }
         try await waitUntil { beta.connection.pendingCommandKindsForTesting.contains(where: Self.isRawQuery) }
         #expect(!alpha.connection.pendingCommandKindsForTesting.contains(where: Self.isRawQuery))
-        let sent = String(decoding: beta.pipe.fileHandleForReading.availableData, as: UTF8.self)
-        #expect(sent.contains("display-message -p -t %7"))
+        // The writer sends on its own queue, so read what reaches the pipe until the query is there.
+        _ = try await bytesWritten(to: beta.pipe, until: "display-message -p -t %7")
 
         // Replies go to commands in the order they were sent; an error for the query ends the read.
         for (offset, kind) in beta.connection.pendingCommandKindsForTesting.enumerated() {
@@ -104,6 +104,29 @@ import Testing
         }
         _ = pipe.fileHandleForReading.availableData
         return Fixture(host: host, sessionName: sessionName, connection: connection, writer: writer, pipe: pipe)
+    }
+
+    /// Reads what the connection wrote to `pipe` until it contains `expected`, failing
+    /// the test if that never arrives.
+    private func bytesWritten(to pipe: Pipe, until expected: String) async throws -> String {
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        var sent = ""
+        var buffer = [UInt8](repeating: 0, count: 1 << 16)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !sent.contains(expected) {
+            var ready = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            if poll(&ready, 1, 0) > 0 {
+                let count = read(descriptor, &buffer, buffer.count)
+                if count > 0 { sent += String(decoding: buffer[..<count], as: UTF8.self) }
+                continue
+            }
+            guard ContinuousClock.now < deadline else {
+                Issue.record("never wrote \(expected); wrote \(sent)")
+                throw CancellationError()
+            }
+            await Task.yield()
+        }
+        return sent
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
