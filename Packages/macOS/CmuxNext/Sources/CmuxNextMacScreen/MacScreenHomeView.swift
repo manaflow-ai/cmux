@@ -268,7 +268,9 @@ final class MacScreenHomeView: MacScreenThemedView {
                 }
             } else {
                 column.insertArrangedSubview(entry.view, at: index)
-                entry.view.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+                entry.view.widthAnchor.constraint(
+                    equalTo: column.widthAnchor, constant: -(column.edgeInsets.left + column.edgeInsets.right)
+                ).isActive = true
                 paint(entry.view)
             }
         }
