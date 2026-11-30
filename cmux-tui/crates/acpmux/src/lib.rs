@@ -397,6 +397,7 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
+mod prompt_stamp_pool;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;
