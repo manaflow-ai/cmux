@@ -104,7 +104,15 @@ test("a turn's fold builds no row above the view that the commit before it had n
     new Set([...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")].map((node) => node.dataset.rowId!));
   try {
     await render([...history, prompt, ...steps], true);
-    await until(() => mounted().has("note-39"), actTurn);
+    // Settled: the mount has stopped growing for a few turns (the history a frame lets in, 8 a frame).
+    let last = -1;
+    let quiet = 0;
+    await until(() => {
+      const size = mounted().size;
+      quiet = size === last && mounted().has("note-39") ? quiet + 1 : 0;
+      last = size;
+      return quiet >= 5;
+    }, actTurn);
     const before = mounted();
     expect(before.has("note-39")).toBe(true);
     // The fold: the turn's notes go, its summary comes.
