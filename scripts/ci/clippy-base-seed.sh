@@ -110,6 +110,14 @@ restore() {
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
   overlay="$(mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
+  # The overlay is 11-13 GiB; cargo-target-delta.sh apply removes it only when it runs to its end. A cancel
+  # (SIGTERM/SIGINT) or a failure before then leaked it into the runner's pool /tmp: a runner host 2026-11-30, its pool tmp
+  # held clippy-seed-ws.SAATsB (13 GiB) and clippy-seed-ws.tCWU7e (11 GiB) and the disk sat at 1.1 GiB free.
+  # So the overlay and its stamp go on any exit of this process.
+  # shellcheck disable=SC2064  # expand now: overlay is a local, gone by the time EXIT fires
+  trap "rm -rf -- $(printf '%q' "$overlay") $(printf '%q' "$overlay.stamp") $(printf '%q' "$overlay.stamp.list")" EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   stamp="$overlay.stamp"
   mkdir -p "$target"
   bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
