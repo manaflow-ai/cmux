@@ -112,6 +112,29 @@ import UIKit
         #expect(rig.below > 100, "the jump stopped \(Int(rig.below)) pt below the top, not where the last push left it")
     }
 
+    /// A finger resting on the list since before the tap, and a top that does not hold: the landing's
+    /// next check finds the finger down and stops the jump where it is, the pill still counting. Left
+    /// armed, the jump waited for the next commit, and the person's next tap on a row only stopped it.
+    @Test func aFingerRestingOnTheListStopsAJumpWhoseTopDidNotHold() async throws {
+        let rig = try await Rig.deepWithNewAbove()
+        defer { rig.close() }
+        let table = rig.table, control = rig.list.control, top = rig.top
+        rig.list.fingerOnList = { _ in true }
+        let push = table.observe(\.contentOffset, options: [.new]) { table, _ in
+            MainActor.assumeIsolated {
+                if abs(table.contentOffset.y - top) <= 0.25 { table.contentOffset.y = top + 300 }
+            }
+        }
+        rig.list.scrollToTop(animated: false)
+        let deadline = Date().addingTimeInterval(2)
+        while control.jumpingToTop, Date() < deadline { try? await Task.sleep(for: .milliseconds(16)) }
+        let stillJumping = control.jumpingToTop
+        push.invalidate()
+        #expect(!stillJumping, "the jump stayed armed under the resting finger")
+        #expect(control.newAbove == 3, "the pill counts \(control.newAbove) with the list \(Int(rig.below)) pt below the top")
+        #expect(rig.below > 100, "the jump moved the list to \(Int(rig.below)) pt below the top under the finger")
+    }
+
     /// The estimate's cost (review round 2, L6): microseconds a call, best of 5 sweeps over every row,
     /// and how many estimates one batch update asks and how long it takes. Prints `FEEDEST` lines.
     @Test(arguments: [80, 400, 1000]) func theEstimateIsALookup(rows: Int) async throws {
