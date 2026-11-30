@@ -1726,10 +1726,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(len(runs_on), 1, runs_on)
                 if not LITERAL_EPHEMERAL_LINE.match(runs_on[0]):
                     self.assertRegex(runs_on[0], TRUSTED_RUNNER_LINE)
-                if workflow in {"cla.yml", "cla-policy-guard.yml"}:
-                    self.assertIn(runs_on[0].strip(), ("runs-on: " + CLA_TRUSTED_RUNNER_EXPRESSION,
-                                                       "runs-on: " + GATE_CLA_TRUSTED_RUNNER_EXPRESSION))
-                if workflow == "backend-migrations.yml":
+                if workflow in {"cla.yml", "cla-policy-guard.yml", "backend-migrations.yml"}:
                     # The required gates' reserved label leads (test_ci_required_gate_label.py).
                     # Written out as a literal, the label the gate switch and trusted selector resolved to.
                     self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
