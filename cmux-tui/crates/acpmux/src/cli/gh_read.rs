@@ -64,12 +64,21 @@ pub struct GhReadArgs {
 }
 
 pub async fn run(args: GhReadArgs, json_out: bool) -> Result<()> {
-    if let Some(why) = answer(args, json_out).await? {
-        eprintln!("gh-read: {why}");
-        // crash-allow: --strict's caller (a gh wrapper) reads this code as "no answer, read your own way"; nothing is left to drop
-        std::process::exit(NOT_AN_ANSWER);
-    }
-    Ok(())
+    let strict = args.strict;
+    let refused = match answer(args, json_out).await {
+        Ok(None) => return Ok(()),
+        Ok(Some(why)) => why,
+        Err(e) if strict => e.to_string(),
+        Err(e) => return Err(e),
+    };
+    // The CLI's exit path for a status of its own: the reason on stderr, stdout empty.
+    let refusal = crate::cli::errors::AppError::new(
+        crate::cli::errors::Code::Timeout,
+        "gh_read_not_an_answer",
+        format!("gh-read: {refused}"),
+    )
+    .with_exit(NOT_AN_ANSWER);
+    crate::cli::errors::exit_with(&refusal.into(), json_out)
 }
 
 /// Prints and logs the answer; `Some(why)` is `--strict`'s refusal, with nothing printed.
@@ -88,11 +97,7 @@ async fn answer(args: GhReadArgs, json_out: bool) -> Result<Option<String>> {
     if let (Some(fresh), Some(p)) = (fresh, params.as_object_mut()) {
         p.insert("freshSecs".to_owned(), json!(fresh));
     }
-    let reply = match client.request(method::MUX_GITHUB_READ, params).await {
-        Ok(reply) => reply,
-        Err(e) if args.strict => return Ok(Some(e.to_string())),
-        Err(e) => return Err(e),
-    };
+    let reply = client.request(method::MUX_GITHUB_READ, params).await?;
     let poller = reply.get("poller").cloned().unwrap_or(Value::Null);
     let data = reply.get("data").unwrap_or(&Value::Null);
     let stale = poller.get("source").and_then(Value::as_str) == Some("stale");
