@@ -729,7 +729,7 @@ impl MediaSession {
                 match item {
                     Incoming::Control(control) => match *control {
                         Control::Stop => return "stopped by viewer".into(),
-                        Control::Clipboard { seq, text, offset, total } => {
+                        Control::Clipboard { seq, text, offset, total, kind } => {
                             // Applied only in a control session; without the cap, ignored.
                             let may_control = table.may_inject_input(session, viewer);
                             if let Some(clipboard) = self.clipboard.as_mut() {
@@ -738,6 +738,7 @@ impl MediaSession {
                                     text,
                                     offset,
                                     total,
+                                    kind,
                                 };
                                 clipboard.on_part(part, may_control);
                             }

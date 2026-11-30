@@ -1820,7 +1820,8 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
         # now and never land on a mini.
-        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile", "fast-tier", "fast-tier-fleet-mac", "generated-files",
+        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "daemon-test-fleet", "dev-landing-compile",
+                                           "dev-release-fleet", "fast-tier", "fast-tier-fleet-mac", "generated-files",
                                            "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
 
 
@@ -3399,6 +3400,41 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         fork["needs.compile-status.outputs.state"] = "pass"
         self.assertTrue(self.runs(fork))
 
+    def test_a_cef_shim_change_takes_the_mac_after_a_fleet_pass(self):
+        """docs/ci/cmux-next-workflow-notes/2026-11-29-cef-shim-pr-compile.md: no Swift compile reads the CEF shim's
+        sources, so the fleet's pass says nothing about them (#66874) and the Mac job's shim steps still run."""
+        shim = "Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm"
+        for changed in ([shim], ["Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"],
+                        [shim, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/WorkspaceSpawn.swift"]):
+            with self.subTest(changed=changed):
+                context = self.context(changed)
+                context["github.event.pull_request.base.ref"] = "feat-cmux-next"
+                self.assertTrue(self.runs(context))  # the fleet said pass
+                context["needs.compile-status.outputs.state"] = "pass"
+                self.assertTrue(self.runs(context))
+                labeled = self.context(changed, labels=("full-ci",))
+                labeled.update({"github.event.pull_request.base.ref": "feat-cmux-next",
+                                "needs.app-compile-fleet.outputs.verdict": "",
+                                "needs.compile-status.outputs.state": "pass"})
+                self.assertTrue(self.runs(labeled))
+                # Already red, or not handed to land yet: no Mac.
+                for verdict in ("fail", "awaiting_land"):
+                    context["needs.app-compile-fleet.outputs.verdict"] = verdict
+                    self.assertFalse(self.runs(context))
+        # A Swift-only head the fleet compiled still takes no Mac.
+        swift = self.context(["Packages/macOS/CmuxNext/Package.swift"])
+        swift["github.event.pull_request.base.ref"] = "feat-cmux-next"
+        self.assertFalse(self.runs(swift))
+        # The engine is fetched on whichever Mac took the job, and an unreadable engine is red, not a notice.
+        fetch = next(step for step in self.job()["steps"] if step.get("id") == "cef")
+        self.assertIn("needs.path_route.outputs.cef_shim == 'true'", fetch["if"])
+        self.assertEqual(fetch["env"]["CEF_SHIM_CHANGED"], "${{ needs.path_route.outputs.cef_shim }}")
+        script = (ROOT / "scripts/ci/cmux-next-steps/release-compile-fetch-the-chromium-engine.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, r'(?s)CEF_SHIM_CHANGED:-\}" == true \]\]; then.*::error.*exit 1\nelse')
+        outputs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["path_route"]["outputs"]
+        self.assertEqual(outputs["cef_shim"], "${{ steps.route.outputs.cef_shim }}")
+
     def test_fast_gate_is_the_first_compile_path_and_has_no_single_host_reservation(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         fast = jobs["release-compile-fast"]
@@ -4551,10 +4587,13 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's.
-    # #67656: a Linux waiter by default (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'); '0' is the gateway Mac this
-    # suite guards (2026-11-29-fast-tier-fleet-mac-linux.md).
-    LINUX_WAITER = "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'"
-    CLIENT_RUNS_ON = ("${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
+    # #67656: a Linux waiter when vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX is set to anything but '0'; unset or '0' is
+    # the gateway Mac this suite guards (2026-11-29-fast-tier-fleet-mac-linux.md). GitHub reads an unset variable as
+    # null, and null != '0' is false (both coerce to 0), so the bare read #67656 wrote was already the gateway Mac when
+    # unset; #68654 wrote that out as (vars.X || '0') and changed no behavior. Unset is modeled as an absent key here,
+    # never '', which GitHub does not pass.
+    LINUX_WAITER = "(vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0'"
+    CLIENT_RUNS_ON = ("${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
                       "|| needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
                       "&& needs.fast-tier-rerun-placement.outputs.gateway_runner "
                       "|| needs.macos-placement.outputs.gateway_runner }}")
@@ -4769,8 +4808,10 @@ esac
         push = self.context(event="push")
         self.assertTrue(evaluate(job["if"], push))
         self.assertEqual(evaluate(one_runs_on(job), push), "glaeda-gateway-xcode-26.6")
-        # #67656: by default the client is a Linux waiter, never the gateway Mac.
-        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": ""}
+        # #67656: with the switch set, the client is a Linux waiter, never the gateway Mac.
+        unset = {k: v for k, v in push.items() if k != "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX"}
+        self.assertEqual(evaluate(one_runs_on(job), unset), "glaeda-gateway-xcode-26.6", "unset is the gateway Mac")
+        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "1"}
         self.assertTrue(evaluate(job["if"], linux))
         self.assertEqual(evaluate(one_runs_on(job), linux), "cmux-linux")
         self.assertEqual(evaluate(one_runs_on(job), {**linux, "vars.CI_EVAL_STEP_GATEWAY": "cmux-eval"}), "cmux-eval")
@@ -4929,9 +4970,9 @@ esac
         jobs = self.jobs()
         client, tier = jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
         self.assertIn('--queue-timeout "${QUEUE_WAIT:-1200}" ', self.client_step()["run"])
-        # The gateway Mac waits 1200 s; the default Linux waiter holds no Mac and waits 2400 s (#67656).
-        for value, wait in (("0", 1200), ("", 2400)):
-            context = {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
+        # The gateway Mac (switch unset or '0') waits 1200 s; the Linux waiter holds no Mac and waits 2400 s (#67656).
+        for value, wait in ((None, 1200), ("0", 1200), ("1", 2400)):
+            context = {} if value is None else {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
             with self.subTest(on_linux=value):
                 self.assertEqual(int(evaluate(self.client_step()["env"]["QUEUE_WAIT"], context)), wait)
                 self.assertGreaterEqual(int(evaluate(client["timeout-minutes"], context)) * 60, wait + 1500 + 300)

@@ -738,7 +738,10 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
 # Reads are the small Git-data and directory listings (a compare of a base merge 246 commits back is over 2 MB).
 # Anything unread or past the caps carries nothing: the head waits for its own look, as before. land-judge's iOS
 # carry (leo-workspace tools/land_judge/engine.py ios_proven_carry) holds the same two conditions for a SHIP.
-CARRY_MAX_MERGES = 6
+# One small Git-data read per merge, and the two compares read only the first and last merged base, so the walk costs
+# nothing per merge beyond its own read. 6 was too few (cmux#39685, 2026-11-29: looked at e6768a42, then 7 base merges
+# in 11 h, "not within 6 first-parent merges", and the head waited in the look queue again).
+CARRY_MAX_MERGES = 40
 CARRY_MAX_DIRS = 25
 CARRIED = "carried from {sha} (base merges only)"
 _RECORD_SHA = re.compile(r"<!--\s*" + re.escape(proof_record.KIND) + r"\s+\S+\s+([0-9a-f]{40})\s*-->")
