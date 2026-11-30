@@ -109,7 +109,7 @@ jobs:
       post: ${{ steps.resolve.outputs.post }}
       head_tree: ${{ steps.resolve.outputs.head_tree }}
       merge_tree: ${{ steps.resolve.outputs.merge_tree }}
-      fast_gates: ${{ steps.route.outputs.fast_gates }}
+      fast_gates: ${{ steps.resolve.outputs.gone == 'true' && 'false' || steps.route.outputs.fast_gates }}
       # A dispatch's Rust compile route (Route the compile on the merged tree): compile-rust runs on the merge.
       rust: ${{ steps.compile-route.outputs.rust }}
       # and its lockfile route: cargo-locks runs on the merge too.
@@ -293,6 +293,15 @@ jobs:
               echo "::error::#$PR comes from $head_repo; dispatch gates only pull requests from $GITHUB_REPOSITORY"
               exit 1
             fi
+            if [[ "$base_ref" == "$BRANCH" && "$state" != open ]]; then
+              # A dispatch queued before the pull request merged or closed (the post-merge batch, a merger's late
+              # retry) has nothing to gate and no status to post: a notice and a green job, every later step and
+              # job skipped through `gone` (fast_gates reads false). It failed 10 of 10 resolve jobs in 24 h on
+              # 2026-11-30 and, as the first job of fast gates, hid every other gate.
+              echo "::notice title=nothing to gate::#$PR is $state into $base_ref; a dispatch gates only open pull requests into $BRANCH"
+              echo "gone=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [[ "$base_ref" != "$BRANCH" || "$state" != open ]]; then
               echo "::error::#$PR is $state into $base_ref; dispatch gates only open pull requests into $BRANCH"
               exit 1
@@ -361,7 +370,7 @@ jobs:
       # A dispatch's router (Route the pull request) and a lane dispatch's verifier (Verify the local test receipt) come
       # out of git at the base: only their files, never the pull request's.
       - name: Checkout the base for the router and the receipt verifier (dispatch)
-        if: ${{ github.event_name == 'workflow_dispatch' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && !startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -386,7 +395,7 @@ jobs:
             /scripts/ci/fast-check-inputs.json
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
-        if: ${{ github.event_name == 'workflow_dispatch' && startsWith(runner.name, 'cmux-runner-pool-') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -416,7 +425,7 @@ jobs:
       # empty, and the gates run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true' }}
         continue-on-error: true
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -462,7 +471,7 @@ jobs:
       # ref as old as the last push, and the landing verdict compiled nothing (cmux#67401, 2026-11-29).
       - name: Route the compile on the merged tree (dispatch)
         id: compile-route
-        if: ${{ github.event_name == 'workflow_dispatch' && format('{0}', vars.CI_FAST_COMPILE) != '0' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && format('{0}', vars.CI_FAST_COMPILE) != '0' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -505,7 +514,7 @@ jobs:
       # the verifier adds only its own directory.
       - name: Verify the local test receipt
         id: receipt-verify
-        if: ${{ ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+        if: ${{ steps.resolve.outputs.gone != 'true' && ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
         continue-on-error: true
         timeout-minutes: 5  # OIDC 20 s + lookup 60 s + head-tree and base git reads 60 s each
         env:
@@ -1493,6 +1502,9 @@ jobs:
           # memory's 6 GiB a job (cargo-mem-jobs.sh default, at most 4); when a rustc was killed (cmux-tui-clippy-changed.py
           # prints "the compiler was killed"), the same command runs again at -j1, where cargo finds every unit the
           # first pass finished fresh and builds only the rest. CMUX_TUI_COMPILE_GIB_PER_RUSTC sizes the first pass.
+          # The -j1 pass is the next step, with its own bound: inline, it shared this step's, and the kill lands late
+          # (16-56 min into the first pass), so 15 of 34 timed-out compiles in 6 h (08-14Z 2026-11-30, jobs 141856847619,
+          # 141864169478) were killed by the step bound mid -j1 pass, with no compile error, 3-5 units from done.
           CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-${{ steps.compile-size.outputs.gib || 6 }}}" --max 4)"
           export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
@@ -1508,16 +1520,37 @@ jobs:
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
-            echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
+            echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1 in the next step" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
-            CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines; rc=$?
+            echo "killed=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
           echo "- cmux-tui compile (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      # The rest of a first pass a memory kill ended, at -j1, where cargo finds every unit that pass finished fresh:
+      # 3-5 units (acpmux, cmux-tui-lib, cmux-tui and their lib tests), 3-10 min in the jobs above. The bound is the
+      # sized one again (25 min floor), not what the first pass left.
+      - name: Finish the compile at -j1 after a memory kill
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile.outputs.killed == 'true' }}
+        id: compile-serial
+        timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          set -uo pipefail
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
+          start=$SECONDS
+          set +e
+          export CMUX_CLIPPY_SEED_MARKER_KEEP=1
+          CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --lints-on-changed-lines; rc=$?
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
+          echo "- cmux-tui compile at -j1 (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
       - name: Record this merged tree's green compile
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.compile.outcome == 'success' && github.event_name == 'pull_request' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.compile.outcome == 'success' && steps.compile-serial.outcome != 'failure' && steps.compile-serial.outcome != 'cancelled' && github.event_name == 'pull_request' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/tree-result

@@ -4691,6 +4691,7 @@ dependencies = [
  "cmux-tui-machine-protocol",
  "cmux-vault-egress",
  "futures-util",
+ "hex",
  "http",
  "http-body-util",
  "hyper",
@@ -4707,6 +4708,7 @@ dependencies = [
  "tokio-tungstenite",
  "uuid",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
