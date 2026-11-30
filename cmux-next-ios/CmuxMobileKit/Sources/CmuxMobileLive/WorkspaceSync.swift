@@ -106,11 +106,6 @@ public final class WorkspaceSync {
     /// The live client (nil while unbound), for Chief and other daemon users.
     public var daemon: DaemonClient? { client }
 
-    /// A channel is bound and its setup answered, so what the Mac is asked now reaches a list it
-    /// serves. Edits wait for it (`LiveWorkspaceCreationBackend.canCreate`): a channel whose setup
-    /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
-    public var isBound: Bool { client != nil && !initializing }
-
     /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
     /// what the list shows for the Mac before this answer (the launch
     /// snapshot): the first live list keeps those rows' known activity times,
