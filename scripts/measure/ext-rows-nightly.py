@@ -286,26 +286,55 @@ def row_opener(ctx: Ctx) -> dict:
 
 
 def row_composer(ctx: Ctx) -> dict:
-    """Composer slash commands (#43032) and `@` mentions (#49239): a `cmux.composer.command/1` command is in `apps.composer.list` (the
-    `/` menu's source) and a `cmux.composer.mention/1` item answers `apps.composer.mentions`."""
+    """Composer slash commands (#43032), `@` mentions (#49239) and context chips (#51056, drawn since #57313): a
+    `cmux.composer.command/1` command is in `apps.composer.list` (the `/` menu's source), a `cmux.composer.mention/1`
+    item answers `apps.composer.mentions`, a `cmux.composer.chip/1` chip is in the list's `chips`, and with the Mac
+    app the chip's label is drawn in an open agent chat's composer (same-window capture, `composer_chip_drawn`)."""
     name = f"rows{ctx.token[-6:]}"
+    chip_label = f"CHIP{ctx.token[-6:]}"
     install = install_customize(ctx, {"name": "Rows composer", "description": "A slash command and a mention.",
         "implements": {
             "cmux.composer.command/1": {"options": {"commands": [
                 {"name": name, "description": "Rows probe", "insert": f"{ctx.token} slash"}]}},
             "cmux.composer.mention/1": {"options": {"prefix": "rowsprobe", "items": [
-                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}}}}, {})
+                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}},
+            "cmux.composer.chip/1": {"options": {"chips": [
+                {"id": "rows-chip", "label": chip_label, "insert": f"{ctx.token} chip"}]}}}}, {})
     listed = wait_for(lambda: (r := store_op(ctx, "apps.composer.list")) and
                       any(c.get("name") == name for c in (r.get("data") or {}).get("commands") or []) and r, wait=15) \
         or store_op(ctx, "apps.composer.list")
     mentions = store_op(ctx, "apps.composer.mentions", {"query": "r-1", "prefix": "rowsprobe"})
     commands = [c for c in (listed.get("data") or {}).get("commands") or [] if c.get("app") == CUSTOMIZE_APP]
     found = [m for m in (mentions.get("data") or {}).get("mentions") or [] if m.get("app") == CUSTOMIZE_APP]
-    return {"checks": {"installed": install["installed"],
-                       "slash_command_listed": any(c.get("name") == name for c in commands),
-                       "mention_answered": any(m.get("id") == "R-1" for m in found)},
-            "install": install, "commands": commands, "mentions": found,
-            "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
+    chips = [c for c in (listed.get("data") or {}).get("chips") or [] if c.get("app") == CUSTOMIZE_APP]
+    out = {"checks": {"installed": install["installed"],
+                      "slash_command_listed": any(c.get("name") == name for c in commands),
+                      "mention_answered": any(m.get("id") == "R-1" for m in found),
+                      "chip_listed": any(c.get("id") == "rows-chip" and c.get("label") == chip_label for c in chips)},
+           "install": install, "commands": commands, "mentions": found, "chips": chips,
+           "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
+    if not ctx.control:
+        # A headless daemon draws no composer: CLI mode checks the listing only, as ext_new skips its save shot.
+        out["skipped_checks"] = {"chip_drawn": "needs the Mac app: a headless daemon draws no composer"}
+        return out
+    drawing = out["drawing"] = composer_chip_drawn(ctx, chip_label)
+    if drawing.get("skipped"):
+        # Not captured on this Mac (unattended, no screen-capture alert bypass): unproven, never passed or failed.
+        out.update(unproven=True, skipped_checks={"chip_drawn": drawing["skipped"]})
+    else:
+        out["checks"]["chip_drawn"] = drawing.get("drawn") is True
+    return out
+
+
+def composer_chip_drawn(ctx: Ctx, label: str) -> dict:
+    """Opens an agent chat in the NIGHTLY copy (the chat-widget fixture's scripted ACP agent, so no model or key)
+    and reads the chip's label off a same-window capture of its composer."""
+    fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
+    chat = fixture._start_transcript(ctx)
+    if not chat.get("workspace"):
+        return {"drawn": False, "error": "no agent chat opened", "chat": chat}
+    capture = capture_marker(ctx, "composer-chip", label)
+    return {"drawn": capture.get("drawn"), "skipped": capture.get("skipped"), "chat": chat, "capture": capture}
 
 
 def row_chat_widget_routes(ctx: Ctx) -> dict:

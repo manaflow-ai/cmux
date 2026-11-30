@@ -55,7 +55,7 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     }
 
     /// The toast's fixed numbers, from cmux-design-core (`toast.metrics`).
-    private struct Metrics: Decodable {
+    private nonisolated struct Metrics: Decodable, Sendable {
         let overlayLift: CGFloat
         let stackGap: CGFloat
     }
@@ -70,18 +70,18 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
 
     // MARK: Layout math (cmux-design-core `toast.anchor`, `toast.anchors`)
 
-    private struct AnchorRequest: Encodable {
-        let height: Double
+    private nonisolated struct AnchorRequest: Encodable {
+        let height: CGFloat
         let bounds: WireRect
-        let floor: Double?
-        let below: [Double]
+        let floor: CGFloat?
+        let below: [CGFloat]
     }
 
-    private struct AnchorsRequest: Encodable {
+    private nonisolated struct AnchorsRequest: Encodable {
         let sizes: [WireSize]
         let placements: [CmuxToastPlacement]
         let bounds: WireRect
-        let floors: [Double]
+        let floors: [CGFloat]
     }
 
     /// The anchor (window coordinates) of a toast of `height` whose lower neighbors are `below`

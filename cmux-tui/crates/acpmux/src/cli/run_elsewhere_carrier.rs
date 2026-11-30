@@ -167,6 +167,6 @@ pub async fn run(args: RunElsewhereCarrierArgs) -> Result<i32> {
 }
 
 // Unix only: the tests set file modes and the process umask.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "run_elsewhere_carrier_tests.rs"]
 mod tests;
