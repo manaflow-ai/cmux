@@ -76,8 +76,7 @@ final class ClosedHistoryRetention {
         for daemon in services?.machines.daemons ?? [] where machines.contains(daemon.machineID) {
             guard daemon.store.servesStateResources, case .connected = daemon.store.connectionState else { continue }
             let machine = daemon.machineID
-            let items = daemon.store.closedItems
-            let plan = WindowRules().closedRetentionPlan(limits, items, nowMs: nowMs)
+            let items = daemon.store.closedItems, plan = WindowRules().closedRetentionPlan(limits, items, nowMs: nowMs)
             guard let prune = plan.prune else {
                 // Within the limits: check again when the oldest group gets too old.
                 if let afterMs = plan.afterMs {
