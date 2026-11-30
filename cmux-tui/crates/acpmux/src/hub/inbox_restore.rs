@@ -48,8 +48,13 @@ impl Hub {
         // read it.
         let mut removed: std::collections::HashSet<String> =
             point.as_ref().map(|p| p.removed.iter().cloned().collect()).unwrap_or_default();
-        let mut answered: std::collections::HashMap<String, super::super::queue::Answer> =
-            Default::default();
+        let mut answered: std::collections::HashMap<
+            String,
+            std::sync::Arc<super::super::queue::Answer>,
+        > = Default::default();
+        // The senders read so far, each held once: a chat's messages come from a few senders,
+        // and a copy per message held 169 MB of a 709 MB start (heap sample, 2,020 chats).
+        let mut senders: Vec<std::sync::Arc<Value>> = Vec::new();
         let kinds = Self::INBOX_KINDS;
         let mut visit = |e: EventRecord| {
             counts.restore(&e);
@@ -66,13 +71,15 @@ impl Hub {
                     let from_session =
                         e.msg.get("fromSession").and_then(Value::as_str).map(str::to_owned);
                     let stored_sender = e.msg.get("sender");
-                    let sender = stored_sender.cloned().unwrap_or_else(|| {
-                        crate::prompt_provenance::sender_record(
+                    let sender = match stored_sender {
+                        Some(s) => intern_sender(&mut senders, s),
+                        None => crate::prompt_provenance::sender_record(
                             provenance.as_ref(),
                             from_session.as_deref(),
                             None,
                         )
-                    });
+                        .into(),
+                    };
                     let thread = field("threadId").to_owned();
                     let thread = if stored_sender.is_none() {
                         legacy_thread_key(provenance.as_ref(), field("from"), thread)
@@ -97,6 +104,7 @@ impl Hub {
                         waited: e.msg.get(crate::prompt_provenance::WAITED)
                             == Some(&Value::Bool(true)),
                         gather: super::super::cold_wake::requested(provenance.as_ref()),
+                        watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),
                         text: field("text").to_owned(),
@@ -137,7 +145,7 @@ impl Hub {
                 }
                 "inbox_answered" => {
                     if let Some((notice, answer)) = answered_record(&e.msg) {
-                        answered.insert(notice, answer);
+                        answered.insert(notice, std::sync::Arc::new(answer));
                     }
                 }
                 "inbox_read" => read.extend(ids()),
@@ -542,5 +550,50 @@ impl Hub {
             self.surge_after_read(session, Some(thread));
         }
         json!({"sessionId": session.id, "threadId": thread, "label": label(&label_key), "messages": messages})
+    }
+}
+
+/// How many distinct senders a restore keeps to share; past it, the oldest is let go (a later
+/// message from it gets its own copy, as every message did before).
+const SENDERS_SHARED: usize = 32;
+
+/// `sender` held once across a restore's messages: the one already read when it is equal, else
+/// a new one kept for the messages after it.
+fn intern_sender(
+    senders: &mut Vec<std::sync::Arc<Value>>,
+    sender: &Value,
+) -> std::sync::Arc<Value> {
+    if let Some(at) = senders.iter().position(|s| **s == *sender) {
+        let shared = senders.remove(at);
+        senders.push(shared.clone());
+        return shared;
+    }
+    if senders.len() == SENDERS_SHARED {
+        senders.remove(0);
+    }
+    let shared = std::sync::Arc::new(sender.clone());
+    senders.push(shared.clone());
+    shared
+}
+
+#[cfg(test)]
+mod intern_sender_tests {
+    use super::*;
+
+    #[test]
+    fn equal_senders_share_one_value() {
+        let mut senders = Vec::new();
+        let a = json!({"label": "lane-1", "relay": {"by": "mesh-hub"}});
+        let b = json!({"label": "lane-2"});
+        let first = intern_sender(&mut senders, &a);
+        let other = intern_sender(&mut senders, &b);
+        let again = intern_sender(&mut senders, &a.clone());
+        assert!(std::sync::Arc::ptr_eq(&first, &again));
+        assert!(!std::sync::Arc::ptr_eq(&first, &other));
+        assert_eq!(senders.len(), 2);
+        for i in 0..SENDERS_SHARED + 4 {
+            intern_sender(&mut senders, &json!({ "label": i }));
+        }
+        assert_eq!(senders.len(), SENDERS_SHARED);
     }
 }
