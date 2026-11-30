@@ -766,6 +766,45 @@ def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -
     return "\n".join(rows) + "\n"
 
 
+# One job's steps across N machines (`--shard I/N`, CI_RUN_SHARD): the post-merge linux batch ran about 84 steps at
+# once on one 16-vCPU pool VM, then its 24 alone steps one after another. In job 141446000189 (11-29 18:21-20:22Z) 11
+# steps ran past their bounds in the first 15 minutes, among them tooling-tests-1..5, egress-scan-guards 600 s,
+# diff-sidecar-check 300 s and cmux-next-daemon-crates 360 s (contention, not the steps). The alone cargo steps were
+# SIGKILLed at CARGO_BUILD_JOBS=1, and the job before it ran out of disk (141198680755). Each shard takes a disjoint
+# part of the job's steps, balanced by bound (longest first onto the lightest shard, parallel, alone and remote steps
+# each balanced on their own). The split reads the job's whole table, not the route, so a step stays on its shard
+# whatever a commit routes, and a bisect probe of one shard (`only` linux-I) runs the step that went red.
+SHARD_RE = re.compile(r"^(\d+)/(\d+)$")
+
+
+def parse_shard(text: str | None) -> tuple[int, int] | None:
+    """`I/N` (1 <= I <= N) as (I, N); empty or `1/1` is no shard. Anything else is refused."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    m = SHARD_RE.match(text)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise ValueError(f"shard {text!r} is not I/N with 1 <= I <= N")
+    index, count = int(m.group(1)), int(m.group(2))
+    return None if count == 1 else (index, count)
+
+
+def shard_of(table: Table, job: str, count: int) -> dict[str, int]:
+    """Each of job's steps to its shard, 1..count: longest bound first onto the shard with the least bound so far
+    (ties: the lower shard), parallel, alone and remote steps each balanced on their own. Deterministic."""
+    steps = [s for s in table.steps.values() if s.job == job]
+    out: dict[str, int] = {}
+    for kind in ("parallel", "alone", "remote"):
+        group = [s for s in steps if (s.remote and kind == "remote") or (not s.remote and s.alone and kind == "alone")
+                 or (not s.remote and not s.alone and kind == "parallel")]
+        load_s = [0] * count
+        for s in sorted(group, key=lambda s: (-s.timeout, s.name)):
+            i = min(range(count), key=lambda k: (load_s[k], k))
+            load_s[i] += s.timeout
+            out[s.name] = i + 1
+    return out
+
+
 def parse_only(text: str | None) -> list[str]:
     """`--only`'s names, comma or space separated, in order; empty means no filter."""
     return [name for name in re.split(r"[\s,]+", text or "") if name]
@@ -819,8 +858,13 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False) -> int:
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
     names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
+    if shard is not None:
+        index, count = shard
+        owner = shard_of(table, job, count)
+        names = [n for n in names if owner.get(n) == index]
+        print(f"Shard {index}/{count}: {len(names)} routed step(s) of job {job} are this shard's.", file=out)
     if pr_scope:
         deferred = [n for n in route(table, paths, label, tier=tier).get(job, []) if n not in names]
         if deferred:
@@ -1103,6 +1147,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--fail-fast", action="store_true", default=os.environ.get("CI_RUN_FAIL_FAST") == "1",
                    help="after a blocking step fails, start no further step (running ones finish); "
                         "CI_RUN_FAIL_FAST=1 says the same")
+    x.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""),
+                   help="I/N: run only shard I of the job's steps split N ways by bound (CI_RUN_SHARD; see shard_of)")
     args = parser.parse_args(argv)
     table = load(Path(args.table))
     paths = read_paths(getattr(args, "paths_file", None))
@@ -1113,12 +1159,20 @@ def main(argv: list[str] | None = None) -> int:
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
     if args.job not in table.jobs:
         parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
+    try:
+        shard = parse_shard(args.shard)
+    except ValueError as err:
+        parser.error(str(err))
+    # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
+    # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
+    os.environ.pop("CI_RUN_SHARD", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
                    only=parse_only(args.only), store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
                    tools_only=args.tools_only, alone_on_red=args.alone_on_red,
-                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast)
+                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast,
+                   shard=shard)
 
 
 if __name__ == "__main__":
