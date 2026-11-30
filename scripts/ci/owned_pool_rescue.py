@@ -390,6 +390,10 @@ UNRESCUED_WORKFLOW_PATHS = {
         "its own gate is one small Linux job; it only calls ci.yml (and the other docs-only workflows) in the pull "
         "request's context when none started, and the rescue already watches each of those workflows' own runs; a "
         "called job stuck on a mini ends at its timeout and a person's re-run takes the declared fallback",
+    ".github/workflows/punch-pair-staging.yml":
+        "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on it): its "
+        "pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off and the declared macos_26 pool "
+        "otherwise, so a stuck or refused job ends at its 75-minute timeout and the person re-dispatches it",
     ".github/workflows/measure-swift-typecheck.yml":
         "a path-filtered 15-minute type-check of scripts/measure/*.swift: attempt 1 takes the light mini when "
         "CI_PR_POOL_OWNED allows and a re-run (attempt 2 on) takes the declared macos_15 pool, so a stuck or "
