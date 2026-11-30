@@ -62,6 +62,54 @@ fn a_sweep_removes_folders_with_no_app_and_keeps_the_rest() {
 }
 
 #[test]
+fn a_seal_covers_every_item_and_moves_with_any_change() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let root = scratch("seal");
+    let app = root.join("cmux.app");
+    fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    fs::write(app.join("Contents/Info.plist"), b"plist").unwrap();
+    fs::write(app.join("Contents/MacOS/cmux"), b"exe").unwrap();
+    symlink("MacOS/cmux", app.join("Contents/link")).unwrap();
+    let first = seal(&app).unwrap();
+    // The bundle, Contents, MacOS, the plist, the executable and the link.
+    assert_eq!(first.items, 6);
+    assert_eq!(first.digest.len(), 64);
+    assert_eq!(seal(&app), Some(first.clone()));
+
+    // The digest is the Swift seal's lines, hashed in path order.
+    let line = |path: &str| {
+        let full = if path.is_empty() { app.clone() } else { app.join(path) };
+        let m = fs::symlink_metadata(&full).unwrap();
+        let mut l = format!(
+            "{path}\0{}\0{}\0{}\0{}.{}",
+            m.mode(),
+            m.size(),
+            m.ino(),
+            m.ctime(),
+            m.ctime_nsec()
+        );
+        if m.file_type().is_symlink() {
+            l.push_str("\0MacOS/cmux");
+        }
+        l + "\n"
+    };
+    let text: String = ["", "Contents", "Contents/Info.plist", "Contents/MacOS", "Contents/MacOS/cmux", "Contents/link"]
+        .into_iter()
+        .map(line)
+        .collect();
+    let expected: String =
+        Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(first.digest, expected);
+
+    fs::write(app.join("Contents/Resources.js"), b"added").unwrap();
+    let added = seal(&app).unwrap();
+    assert_eq!(added.items, 7);
+    assert_ne!(added.digest, first.digest);
+    assert_eq!(seal(&root.join("missing.app")), None);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn ops_run_through_call() {
     assert_eq!(
         super::super::call("kept.newest_first", &json!({"builds": ["1", "3", "2"]})),
@@ -74,6 +122,10 @@ fn ops_run_through_call() {
     assert_eq!(
         super::super::call("kept.sweep", &json!({"root": "/nonexistent-cmux-kept"})),
         Ok(json!([]))
+    );
+    assert_eq!(
+        super::super::call("kept.seal", &json!({"bundle": "/nonexistent-cmux-kept.app"})),
+        Ok(Value::Null)
     );
     assert_eq!(super::super::call("kept.bogus", &json!({})), Err(OpError::Unknown));
     assert!(matches!(super::super::call("kept.prune", &json!({})), Err(OpError::Invalid(_))));

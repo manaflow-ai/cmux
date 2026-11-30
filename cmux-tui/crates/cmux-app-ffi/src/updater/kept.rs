@@ -8,13 +8,20 @@
 //!   kept) always among them; a build with no `keptAt` counts as kept long ago, newest build first.
 //! - `kept.sweep` `{root}` → the builds removed: every folder under `root` (not a dot name) with no
 //!   app in it, which a keep or a swap cut short left behind. Blocking: reads and removes folders.
+//! - `kept.seal` `{bundle}` → `{digest, items}` (`KeptSeal`): SHA-256, hex, of every item in the
+//!   bundle by its relative path, lstat mode, size, inode and change time (a symlink's target too),
+//!   or null when an item cannot be read. Blocking: a stat per file. The line format is the Swift
+//!   seal's, so a seal sealed before the port still matches.
 
 use super::rollback::is_newer;
 use super::{OpError, de};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
@@ -26,6 +33,10 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     struct Root {
         root: PathBuf,
     }
+    #[derive(Deserialize)]
+    struct Bundle {
+        bundle: PathBuf,
+    }
     match op {
         "kept.newest_first" => {
             let Builds { builds } = de(request)?;
@@ -35,6 +46,10 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "kept.sweep" => {
             let Root { root } = de(request)?;
             Ok(json!(sweep(&root)))
+        }
+        "kept.seal" => {
+            let Bundle { bundle } = de(request)?;
+            Ok(json!(seal(&bundle)))
         }
         _ => Err(OpError::Unknown),
     }
@@ -126,6 +141,64 @@ pub fn sweep(root: &Path) -> Vec<String> {
         }
     }
     removed
+}
+
+/// What a kept bundle's full signature check covered (`KeptSeal`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Seal {
+    /// SHA-256 of the walk, hex.
+    pub digest: String,
+    /// How many items it covered, the bundle itself among them.
+    pub items: usize,
+}
+
+/// `root` joined with the relative `path` ("" is `root` itself), as the Swift seal spelled it.
+fn item(root: &Path, path: &str) -> PathBuf {
+    if path.is_empty() { root.to_path_buf() } else { root.join(path) }
+}
+
+/// The seal of `bundle` now; None when an item cannot be read. Every item by its path relative to
+/// the bundle, walked by name with lstat (a symlink is an item, never followed), sorted, one line
+/// each: `path NUL mode NUL size NUL inode NUL ctime.nsec [NUL link target]` and a newline.
+pub fn seal(bundle: &Path) -> Option<Seal> {
+    let mut paths = vec![String::new()];
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(item(bundle, &folder)).ok()? {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let path = if folder.is_empty() { name } else { format!("{folder}/{name}") };
+            if fs::symlink_metadata(bundle.join(&path)).ok()?.is_dir() {
+                folders.push(path.clone());
+            }
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut hash = Sha256::new();
+    for path in &paths {
+        let full = item(bundle, path);
+        let info = fs::symlink_metadata(&full).ok()?;
+        let mut line = format!(
+            "{path}\0{}\0{}\0{}\0{}.{}",
+            info.mode(),
+            info.size(),
+            info.ino(),
+            info.ctime(),
+            info.ctime_nsec()
+        );
+        if info.file_type().is_symlink() {
+            let target = fs::read_link(&full).ok();
+            line.push('\0');
+            line.push_str(target.as_deref().and_then(Path::to_str).unwrap_or("?"));
+        }
+        line.push('\n');
+        hash.update(line.as_bytes());
+    }
+    let digest = hash.finalize().iter().fold(String::with_capacity(64), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    });
+    Some(Seal { digest, items: paths.len() })
 }
 
 #[cfg(test)]
