@@ -100,6 +100,18 @@ fn quote(s: &str) -> String {
 /// [`crate::machine_route::GUEST`] does. A shape `warm-home` would refuse is left out, so one odd
 /// entry never costs the warm; it prints nothing when the machine's cmux-tui predates the verb.
 pub fn warm_home_command(shapes: &[Shape]) -> String {
+    warm_home_command_with(shapes, &[])
+}
+
+/// [`warm_home_command`], first writing the person's `setup` files
+/// ([`crate::spare_setup::read`]) as the same user, so the agents it warms start with them.
+pub fn warm_home_command_with(shapes: &[Shape], setup: &[crate::spare_setup::SetupFile]) -> String {
+    let lines = crate::spare_setup::write_lines(setup);
+    let write = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\"$@\" sh -c {} 2>/dev/null; ", quote(&format!("{lines}true")))
+    };
     let args: String = shapes
         .iter()
         .filter(|s| harness_ok(&s.harness) && s.model.as_deref().is_none_or(model_ok))
@@ -113,7 +125,7 @@ pub fn warm_home_command(shapes: &[Shape]) -> String {
         "c=/home/cmux/.cmux/bin/cmux-tui; [ -x \"$c\" ] || c=cmux-tui; \
 if [ \"$(id -u)\" = 0 ] && id cmux >/dev/null 2>&1; then \
 set -- setpriv --reuid=cmux --regid=cmux --init-groups env HOME=/home/cmux USER=cmux LOGNAME=cmux; \
-else set --; fi; \"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null; true"
+else set --; fi; {write}\"$@\" \"$c\" acp --json warm-home --wait{args} 2>/dev/null; true"
     )
 }
 
@@ -167,6 +179,30 @@ mod tests {
         let off = warm_home_command(&read(&dir, now, Some("0")));
         assert!(off.contains("warm-home --wait 2>/dev/null"), "{off}");
         assert!(read(&dir.join("missing"), now, None).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_warm_writes_the_persons_setup_before_its_agents_start() {
+        use crate::spare_setup::SetupFile;
+        let none = warm_home_command_with(&[], &[]);
+        assert_eq!(none, warm_home_command(&[]));
+        let cmd = warm_home_command_with(
+            &[],
+            &[SetupFile { path: ".claude/CLAUDE.md".into(), text: "Use tabs.\n".into() }],
+        );
+        let write = cmd.find(" sh -c ").expect("writes");
+        assert!(write < cmd.find("warm-home").unwrap(), "{cmd}");
+        let dir = std::env::temp_dir().join(format!("warm-with-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Runs the whole command with the machine home pointed at a temp folder; no cmux-tui
+        // there, so the warm itself prints nothing and the command still ends 0.
+        let run = cmd.replace("/home/cmux/.claude", &format!("{}/.claude", dir.display()));
+        let ok = std::process::Command::new("sh").arg("-c").arg(&run).status().unwrap();
+        assert!(ok.success());
+        assert_eq!(std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).unwrap(), "Use tabs.\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
