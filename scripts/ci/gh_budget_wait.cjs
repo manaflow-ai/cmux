@@ -7,7 +7,11 @@
 // and paginate included, then waits through what a scheduled step must survive:
 //
 //   - a rate-limit refusal (403 or 429 saying so, or x-ratelimit-remaining 0):
-//     waits for the budget's own reset (retry-after, else x-ratelimit-reset),
+//     waits GitHub's retry-after as sent (a secondary limit on one token's
+//     burst: nothing else waits on that token's clock, so no spread), else an
+//     exhausted budget's x-ratelimit-reset plus a random 0 to
+//     GH_BUDGET_WAIT_SPREAD_SECONDS (default 300), so a reset does not release
+//     every waiter at once,
 //     else backs off 60, 120, 240, then 300 s (GitHub's secondary limit sends
 //     no reset), at most GH_BUDGET_WAIT_ATTEMPTS tries (default 6);
 //   - a GitHub server error (5xx): waits 10, 20, then 40 s, at most
@@ -41,6 +45,66 @@ function header(error, name) {
   return headers[name] ?? headers[name.toLowerCase()];
 }
 
+// The API call log (scripts/ci/api_call_log/env.sh) names bash, gh, curl and Python calls, but a
+// github-script step runs none of them, so its octokit calls went unnamed. Like env.sh, which stays on
+// (#67375) unless the repository variable API_CALL_LOG is `off`, each request this client sends writes
+// one `gh-call` line in sitecustomize.py's format: time, workflow, job,
+// X-RateLimit-Resource/Used/Remaining/Reset, then "METHOD /folded/path STATUS [js tok=FP]".
+// FP is 8 hex digits of the token's SHA-256, never the token.
+function logOn(env = process.env) {
+  return String(env.API_CALL_LOG || '').toLowerCase() !== 'off';
+}
+
+function fingerprint(token) {
+  if (!token) return 'none';
+  return require('crypto').createHash('sha256').update(String(token)).digest('hex').slice(0, 8);
+}
+
+function foldPath(url) {
+  let p = String(url || '').split('?', 1)[0].split('#', 1)[0];
+  if (p.includes('://')) p = '/' + p.split('://', 2)[1].split('/').slice(1).join('/');
+  return '/' + p.split('/').filter(Boolean).map((part) => {
+    if (/^\d+$/.test(part)) return '{n}';
+    if (/^[0-9a-f]{40}$/.test(part)) return '{sha}';
+    if (/^\{[a-z_]+\}$/.test(part) || /^[A-Za-z0-9._-]{1,64}$/.test(part)) return part;
+    return '{x}';
+  }).join('/');
+}
+
+function clean(value) {
+  return String(value ?? '').replace(/[\t\r\n]/g, ' ');
+}
+
+function stamp(date = new Date()) {
+  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+// octokit hands the hook a route template (`/repos/{owner}/{repo}/pulls/{pull_number}`) plus its
+// values; fill them in first, so github-script lines fold to the same path as gh's, curl's and Python's.
+function expandRoute(url, options = {}) {
+  return String(url || '').replace(/\{([a-z_]+)\}/g, (whole, name) => (options[name] === undefined ? whole : encodeURIComponent(String(options[name]))));
+}
+
+function callLine({ env, method, url, status, headers = {}, tok, date, options }) {
+  const h = (name) => headers[name] ?? headers[name.toLowerCase()] ?? '';
+  const path = foldPath(options ? expandRoute(url, options) : url);
+  const meth = path === '/graphql' ? 'GRAPHQL' : String(method || '').toUpperCase();
+  return ['gh-call', stamp(date), env.GITHUB_WORKFLOW || '', env.GITHUB_JOB || '',
+    h('x-ratelimit-resource'), h('x-ratelimit-used'), h('x-ratelimit-remaining'), h('x-ratelimit-reset'),
+    `${meth} ${path} ${status ?? ''} [js tok=${tok}]`].map(clean).join('\t');
+}
+
+// One `gh-refused` line per rate-limit refusal, always on (gh_budget_wait.sh writes the same):
+// time, workflow, job, status, primary (an exhausted hour) or secondary (a burst limit with calls
+// left, or a retry-after), the call. Refused calls an hour were only inferred on 2026-11-29.
+function refusedLine({ env, method, url, error, tok, date, options }) {
+  const remaining = header(error, 'x-ratelimit-remaining');
+  const secondary = header(error, 'retry-after') !== undefined || /secondary|abuse/i.test(String(error && error.message))
+    || (remaining !== undefined && String(remaining) !== '0');
+  return ['gh-refused', stamp(date), env.GITHUB_WORKFLOW || '', env.GITHUB_JOB || '', error && error.status,
+    secondary ? 'secondary' : 'primary', `${String(method || '').toUpperCase()} ${foldPath(options ? expandRoute(url, options) : url)} [js tok=${tok}]`].map(clean).join('\t');
+}
+
 // 'rate', 'server' or null for any other failure (never retried).
 function classify(error) {
   const status = Number(error && error.status);
@@ -53,15 +117,19 @@ function classify(error) {
   return null;
 }
 
-// Seconds to wait before rate-limit try `tryNumber` + 1, and whether it is a known reset.
+// Seconds to wait before rate-limit try `tryNumber` + 1, whether it is a known reset, and whether
+// waiters on it should wake spread out. Only an exhausted hourly budget's reset is spread: every job
+// on that installation wakes at the same second. A retry-after is GitHub's own per-token wait (a
+// secondary limit): Nightly decide-main run 46244380985 (2026-11-29 08:49:17Z) got one on cmux-bot
+// with 11,191 core calls left, and the spread stretched its 61 s into 172 s.
 function rateLimitWait(error, tryNumber, nowSeconds) {
   const retryAfter = Number.parseInt(header(error, 'retry-after') || '', 10);
-  if (Number.isFinite(retryAfter) && retryAfter >= 0) return { seconds: retryAfter + 1, reset: true };
+  if (Number.isFinite(retryAfter) && retryAfter >= 0) return { seconds: retryAfter + 1, reset: true, spread: false };
   const reset = Number.parseInt(header(error, 'x-ratelimit-reset') || '', 10);
   if (String(header(error, 'x-ratelimit-remaining')) === '0' && Number.isFinite(reset) && reset > nowSeconds) {
-    return { seconds: reset - nowSeconds + 5, reset: true };
+    return { seconds: reset - nowSeconds + 5, reset: true, spread: true };
   }
-  return { seconds: Math.min(60 * 2 ** (tryNumber - 1), 300), reset: false };
+  return { seconds: Math.min(60 * 2 ** (tryNumber - 1), 300), reset: false, spread: false };
 }
 
 // The job's waited total, shared with gh_budget_wait.sh. Missing is 0; unreadable is all of it.
@@ -94,7 +162,7 @@ function ledger(env, maxTotal) {
   };
 }
 
-function install({ github, core, env = process.env, sleep, now, spare } = {}) {
+function install({ github, core, env = process.env, sleep, now, spare, random = Math.random, logOpen, write } = {}) {
   if (!github || !github.hook) throw new Error('gh_budget_wait.cjs: install needs the github-script `github` client');
   const log = core || { notice: console.log, error: console.error };
   const pause = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -102,7 +170,18 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
   const maxTotal = intEnv(env, 'GH_BUDGET_WAIT_MAX_SECONDS', 3600);
   const rateAttempts = intEnv(env, 'GH_BUDGET_WAIT_ATTEMPTS', 6);
   const serverAttempts = intEnv(env, 'GH_BUDGET_WAIT_5XX_ATTEMPTS', 4);
+  // Waiters released at one reset wake over this many seconds, as gh_budget_wait.sh's do: on 2026-11-29
+  // the hour from 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657).
+  const spread = intEnv(env, 'GH_BUDGET_WAIT_SPREAD_SECONDS', 300);
   const book = ledger(env, maxTotal);
+  const named = logOpen === undefined ? logOn(env) : logOpen;
+  const line = write || ((text) => process.stdout.write(`${text}\n`));
+  // github-script's own token is its github-token input (default: the job's GITHUB_TOKEN).
+  const tok = fingerprint(env['INPUT_GITHUB-TOKEN'] || env.GITHUB_TOKEN);
+  const spareTok = fingerprint(env.SPARE_READ_TOKEN);
+  // Takes a builder, not a string: a throw while building a line stays here and never reaches the
+  // request's catch below, which would take it for a failed call and send the request again.
+  const emit = (build) => { try { line(build()); } catch (_) { /* logging only */ } };
 
   github.hook.wrap('request', async (request, options) => {
     const what = `${options.method} ${options.url}`;
@@ -111,9 +190,13 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
     let spareTried = !spare || options.method !== 'GET';
     for (;;) {
       try {
-        return await request(options);
+        const answer = await request(options);
+        if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok, options }));
+        return answer;
       } catch (error) {
+        if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok, options }));
         const kind = classify(error);
+        if (kind === 'rate') emit(() => refusedLine({ env, method: options.method, url: options.url, error, tok, options }));
         if (!kind) throw error;
         let want;
         let note;
@@ -123,9 +206,12 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
           const { request: _ownHook, ...route } = options;
           try {
             const answer = await spare.request(route);
+            if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok: spareTok, options }));
             log.notice(`GitHub API budget: ${what} was refused for the API rate limit; read it on the spare token instead of waiting`);
             return answer;
           } catch (spareError) {
+            if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: spareError && spareError.status, headers: (spareError && spareError.response && spareError.response.headers) || {}, tok: spareTok, options }));
+            if (classify(spareError) === 'rate') emit(() => refusedLine({ env, method: options.method, url: options.url, error: spareError, tok: spareTok, options }));
             log.notice(`GitHub API budget: ${what} was refused for the API rate limit, and on the spare token too (${spareError.status || spareError.message})`);
           }
         }
@@ -142,7 +228,7 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
             log.error(`GitHub API: ${what} ${note}; the budget resets in ${wait.seconds}s, past this job's ${left}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=${maxTotal}); failing: ${error.message}`);
             throw error;
           }
-          want = wait.seconds;
+          want = wait.spread ? wait.seconds + Math.floor(random() * (spread + 1)) : wait.seconds;
         } else {
           serverTries += 1;
           note = `got a GitHub server error ${error.status} (try ${serverTries} of ${serverAttempts})`;
@@ -171,4 +257,4 @@ function install({ github, core, env = process.env, sleep, now, spare } = {}) {
   return github;
 }
 
-module.exports = { install, classify, rateLimitWait };
+module.exports = { install, classify, rateLimitWait, logOn, callLine, refusedLine, foldPath, expandRoute };
