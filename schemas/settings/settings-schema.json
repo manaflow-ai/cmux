@@ -1913,6 +1913,48 @@
 
         ],
         "groups" : [
+          {
+            "key" : "settings.group.cloudWorkspaces",
+            "rows" : [
+              "cloud.newWorkspacesInCloud",
+              "cloud.newWorkspaceFolder",
+              "cloud.useMyGitHubLogin",
+              "cloud.defaultImage",
+              "cloud.agentsStartWithoutAsking",
+              "cloud.turnCheckpoints",
+              "cloud.addFolderLive",
+              "cloud.autoCloud",
+              "cloud.agentMemory.follow"
+            ],
+            "title" : {
+              "key" : "settings.group.cloudWorkspaces",
+              "text" : "Cloud Workspaces"
+            }
+          }
+        ],
+        "id" : "cloud",
+        "lead" : [
+          "cloudModels",
+          "cloudEnvironments",
+          "cloudCompute"
+        ],
+        "symbol" : "cloud",
+        "title" : {
+          "key" : "settings.category.cloud",
+          "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
 
         ],
         "id" : "automations",
@@ -2457,48 +2499,6 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.cloudWorkspaces",
-            "rows" : [
-              "cloud.newWorkspacesInCloud",
-              "cloud.newWorkspaceFolder",
-              "cloud.useMyGitHubLogin",
-              "cloud.defaultImage",
-              "cloud.agentsStartWithoutAsking",
-              "cloud.turnCheckpoints",
-              "cloud.addFolderLive",
-              "cloud.autoCloud",
-              "cloud.agentMemory.follow"
-            ],
-            "title" : {
-              "key" : "settings.group.cloudWorkspaces",
-              "text" : "Cloud Workspaces"
-            }
-          }
-        ],
-        "id" : "cloud",
-        "lead" : [
-          "cloudModels",
-          "cloudEnvironments",
-          "cloudCompute"
-        ],
-        "symbol" : "cloud",
-        "title" : {
-          "key" : "settings.category.cloud",
-          "text" : "Cloud"
-        },
-        "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-
-        ],
-        "groups" : [
 
         ],
         "id" : "keys",
@@ -2940,6 +2940,7 @@
           "agents",
           "chief",
           "models",
+          "cloud",
           "automations"
         ],
         "id" : "ai",
@@ -2978,7 +2979,6 @@
           "computerUse",
           "mcpServers",
           "extensions",
-          "cloud",
           "keys",
           "integrations",
           "developer",
