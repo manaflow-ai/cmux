@@ -685,13 +685,6 @@ extension LiveCoordinator {
             // on this link; pairing re-arms the deadline once it passes, and a refusal or
             // timeout fails the channel itself.
             if session.pairingState.isWaiting { return }
-            // A rebind owns the list now: its try under way ends here and counts as failed, and its
-            // last try says so (review M1, L4).
-            if let rebind = session.workspacesRebind {
-                log.error("workspaces: a try to bind them again got no answer in time")
-                rebind.attempt?.cancel()
-                return
-            }
             log.error("workspaces did not arrive in time")
             session.daemonError = Self.workspacesLate
             self.updateDiagnostics(session)
