@@ -151,14 +151,35 @@ class Run:
                     text = handle.read(400_000).decode("utf-8", "replace")
             except OSError:
                 continue
-            out += [f"{os.path.basename(path)}: {line[:300]}" for line in text.splitlines() if line.strip()]
-        return out[-lines:]
+            out += [f"{os.path.basename(path)}: {line}" for line in text.splitlines() if line.strip()]
+        # Every line about the daemon's own life whole (who stopped it, what it kept), then the tail.
+        life = [line[:1500] for line in out if LIFE.search(line)]
+        return life[-80:] + ["(tail)"] + [line[:300] for line in out[-lines:]]
+
+    def processes(self) -> list[str]:
+        """This run's bundle processes now (pid, parent, command): who is who when a log names a pid."""
+        return [f"{pid} {ppid} {cmd[:260]}" for pid, ppid, cmd in bm.process_table() if bm.in_bundle(cmd, self.bundle) is not None]
+
+    def app_log(self, seconds: int) -> list[str]:
+        """What the app logged about its acpmux daemon in the last `seconds` (the unified log)."""
+        try:
+            got = subprocess.run(
+                ["/usr/bin/log", "show", "--last", f"{seconds}s", "--style", "compact", "--info", "--predicate",
+                 'subsystem == "com.cmuxterm.app.next" AND category == "agent-pane.acpmux"'],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return [f"log show: {error}"]
+        return [line[:700] for line in got.stdout.splitlines() if line.strip()][-120:]
 
     def close(self):
         bm.end_bundle(self.bundle)
         if self.scratch:
             shutil.rmtree(self.scratch, ignore_errors=True)
         shutil.rmtree(self.root, ignore_errors=True)
+
+
+LIFE = re.compile(r"stopping|stopped|SIGTERM|SIGKILL|owner app|orphan|restart|handoff|hand(ed|ing) |adopt|cut \d+ turn|kept|acpmux ready|"
+                  r"agent stopped .*hosted|agent host|exec in place", re.I)
 
 
 class Watch(threading.Thread):
@@ -372,6 +393,7 @@ def run_case(run: Run, case: str) -> dict:
     ping = f"chaos-ping: {nonce}"
     result: dict = {"case": case, "bound_s": BOUND[case], "failures": []}
     logged = run.daemon_log_size()
+    before_processes, app_pid_before, case_started = run.processes(), run.pid, time.monotonic()
     session = load.new_session(run.app.cli_path, run.cli_env, f"chaos {case}")
     if not session or not load.open_workspace(run.app, session):
         result["failures"].append("could not open a chat on the test agent")
@@ -456,6 +478,10 @@ def run_case(run: Run, case: str) -> dict:
     result["samples"] = len(watch.samples)
     if result["failures"]:
         result["daemon_log"] = run.daemon_log_since(logged)
+        result["processes_before"] = before_processes
+        result["processes_after"] = run.processes()
+        result["app_pid_before"] = app_pid_before
+        result["app_log"] = run.app_log(int(time.monotonic() - case_started) + 5)
         result["agent_log"] = [e for e in entries if e.get("tag") == tag or tag in str(e.get("text", "")) or e.get("text") == ping]
     return result
 
