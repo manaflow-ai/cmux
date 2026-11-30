@@ -1,7 +1,7 @@
 import {
   hostedGatewayBaseURL,
 } from "@/services/gateway/constants";
-import { GATEWAY_API_PREFIX, GATEWAY_ENV } from "@/services/gateway/wireNames";
+import { GATEWAY_API_PREFIX, GATEWAY_CODE, GATEWAY_ENV } from "@/services/gateway/wireNames";
 
 
 const DEFAULT_STACK_API_URL = "https://api.stack-auth.com/api/v1";
@@ -78,7 +78,8 @@ export function GET(request: Request): Response {
       },
       // Hosted account gateway is opt-in. Do not advertise the retired default
       // origin to released sr clients when the deployment has no hosted URL.
-      ...(hostedGateway ? { subrouter: hostedGateway } : {}),
+      // fleet-only-ok: unchanged behavior from base (rename only); present only when the server configures a hosted gateway.
+      ...(hostedGateway ? { [GATEWAY_CODE.cliConfigKey]: hostedGateway } : {}),
     },
     {
       headers: {
