@@ -502,12 +502,6 @@ fn english_catalog_equals_the_swift_dump() {
     object.remove("locale");
     // The dump is a Debug build's, which has every Debug-only entry; the list of them is new.
     object.remove("debug_build_only");
-    let shape = key_shape_differences(&rust, &swift);
-    assert!(
-        shape.is_empty(),
-        "the Rust catalog and the Swift dump disagree on which keys an action or argument has:\n- {}",
-        shape.join("\n- ")
-    );
     // `members/<name>`: a top-level catalog member this crate added that the pinned app FFI,
     // and so the dump, does not have yet.
     for member in marked("members") {
@@ -549,6 +543,13 @@ fn english_catalog_equals_the_swift_dump() {
             action["defaultShortcut"] = Value::Null;
         }
     }
+    // After every awaiting-repin adjustment, so a marked field is not named missing.
+    let shape = key_shape_differences(&rust, &swift);
+    assert!(
+        shape.is_empty(),
+        "the Rust catalog and the Swift dump disagree on which keys an action or argument has:\n- {}",
+        shape.join("\n- ")
+    );
     if let Some(difference) = first_difference("$", &rust, &swift) {
         panic!(
             "the Rust catalog differs from the Swift dump: {difference}. A change the pinned app \
