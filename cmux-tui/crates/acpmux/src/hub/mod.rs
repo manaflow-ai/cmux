@@ -304,8 +304,11 @@ mod permission_groups;
 pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
+pub(crate) mod reply_slot;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
+#[cfg(any(test, feature = "test-support"))]
+mod test_sessions;
 mod wait_edges;
 // The person's prompts to a held chat wait to go in together (`person_hold.rs`).
 mod person_hold;
@@ -765,14 +768,8 @@ pub(crate) fn is_question(request: &Value) -> bool {
     questions::needs_person(request)
 }
 
-/// The first prompt of an agent's question: the normalized copy, else Claude Code's own input.
-pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
-    questions::question(request)
-        .and_then(|q| q.pointer("/items/0/prompt"))
-        .or_else(|| request.pointer("/toolCall/rawInput/questions/0/question"))
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty())
-}
+pub(crate) use questions::question_prompt;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -865,6 +862,7 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
+#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
@@ -1427,7 +1425,7 @@ pub struct Hub {
     /// start: by harness, the profile key it was probed under and the list. Each fills
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
-    pub(super) acp_cached: StdMutex<HashMap<String, (String, Vec<(String, String)>)>>,
+    pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
@@ -1442,6 +1440,10 @@ pub struct Hub {
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
+    /// When each ACP list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
+    pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
+    /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
+    pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1451,6 +1453,8 @@ pub struct Hub {
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
     /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
+    /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
+    pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -2047,9 +2051,12 @@ impl Hub {
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
+            acp_ages: StdMutex::new(live_ages::LiveAges::default()),
+            acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
+            kept_list_probe_bound: StdMutex::new(None),
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
@@ -2593,6 +2600,12 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat saved before synthetic full access existed (e.g. an older or hibernated
+        // Antigravity session) still gets its synthetic Full access row on restore.
+        let family = crate::web_modes::family_of(&meta);
+        if let Some(modes) = meta.modes.as_mut() {
+            start_mode::augment_standin_modes(&family, modes);
+        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
@@ -2631,6 +2644,7 @@ impl Hub {
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
+            reply_slot: Default::default(),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -2706,6 +2720,7 @@ impl Hub {
             codex_answer_asked: StdMutex::default(),
             launch_env: StdMutex::new(None),
             credential: StdMutex::new(None),
+            credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),
@@ -2825,25 +2840,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
-        self.restore_kept_credential(&session, hibernated_at);
-        session
-    }
-
-    /// Changes a session's metadata in place, with no record or save (tests outside the hub).
-    #[cfg(test)]
-    pub(crate) fn edit_test_meta(&self, session: &Session, edit: impl FnOnce(&mut SessionMeta)) {
-        edit(&mut session.meta.lock_or_recover());
-        // A change no record carries, as any direct metadata write is (`list_order.rs`).
-        self.events.row_changed(session);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
-        let id = meta.id.clone();
-        let session = self.make_session(meta);
-        self.sessions.lock_or_recover().insert(id, session.clone());
-        self.update_live_session_index(&session);
-        self.session_came(&session);
+        self.restore_kept_credential(&session);
         session
     }
 
@@ -3528,6 +3525,8 @@ impl Hub {
                 m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
             }
         }
+        // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
+        reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.

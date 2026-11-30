@@ -145,14 +145,6 @@ impl Kind {
         }
     }
 
-    /// The machine harness that speaks this endpoint protocol.
-    pub(crate) fn harness(self) -> &'static str {
-        match self {
-            Self::Anthropic => "claude",
-            Self::OpenAi => "opencode",
-        }
-    }
-
     /// The env key that holds the key (what `secret set` takes).
     pub fn secret_key(self) -> &'static str {
         match self {
@@ -230,6 +222,8 @@ pub fn check_base_url(url: &str) -> Result<String, UrlError> {
     if parsed.fragment().is_some() {
         return bad("baseUrl may not have a #fragment");
     }
+    // The person named this host (a BYO endpoint's baseUrl); a redirect off it is still checked.
+    cmux_egress::allow_named(host);
     Ok(if parsed.query().is_some() { url } else { url.trim_end_matches('/') }.to_owned())
 }
 
@@ -752,7 +746,7 @@ pub(crate) async fn fetch_model_list(
     timeout: std::time::Duration,
 ) -> Result<Vec<String>, String> {
     // The person typed this endpoint: the gate lets it through (docs/privacy.md "hosts you name").
-    cmux_egress::allow_named(&url);
+    cmux_egress::allow_named(url);
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .timeout(timeout)

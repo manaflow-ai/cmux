@@ -1432,6 +1432,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/last_replies",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/paused_files",
       "params": true,
       "result": true
@@ -3015,12 +3021,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/host_overload",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/vm_host",
       "params": true,
       "result": true
@@ -3244,6 +3244,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_route_probe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_echo",
       "params": true,
       "result": true
     },
@@ -3675,6 +3681,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,

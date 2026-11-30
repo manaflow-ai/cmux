@@ -164,6 +164,23 @@ class TickTest(unittest.TestCase):
         probe = [run(10, "b" * 40, "2026-11-21T01:00:00Z", status="in_progress", title="probe web all at x")]
         self.assertEqual(pmb.stalled_batches(probe, NOW, 200, none_judging), [])
 
+    def test_a_slow_batch_whose_jobs_all_run_is_not_stalled(self) -> None:
+        # Run 46231028589 (11-29 05:52Z, the first batch after cmux#66170): cancelled at 207 min with 128 of 129
+        # jobs done and pr-pipeline-linux running, so its judge never ran. Linux took 151 to 207+ min that night.
+        live = [run(9, "b" * 40, ago(207), status="in_progress")]
+        none_judging = lambda rid: False  # noqa: E731
+        running = [{"name": "pr-pipeline-linux / linux", "status": "in_progress", "created_at": ago(206)}]
+        now = datetime.now(timezone.utc)
+        self.assertFalse(pmb.waiting_on_runner(running, now))
+        self.assertEqual(pmb.stalled_batches(live, now, 200, none_judging, waiting=lambda rid: False), [])
+        # A job queued for a runner 30+ min past the bound is stalled (run 46164328032's Mac job); a job just queued is not.
+        queued = [{"name": "pr-pipeline-mac / mac", "status": "queued", "created_at": ago(45)}]
+        self.assertTrue(pmb.waiting_on_runner(queued, now))
+        self.assertFalse(pmb.waiting_on_runner([{**queued[0], "created_at": ago(5)}], now))
+        # Every job running but past RUNNING_STALL_MINUTES: a hung job under a long timeout is still superseded.
+        old = [run(9, "b" * 40, ago(pmb.RUNNING_STALL_MINUTES + 5), status="in_progress")]
+        self.assertEqual([r["id"] for r in pmb.stalled_batches(old, now, 200, none_judging, waiting=lambda rid: False)], [9])
+
     def test_stall_value(self) -> None:
         self.assertEqual(pmb.stall_minutes(None), pmb.DEFAULT_STALL_MINUTES)
         self.assertEqual(pmb.stall_minutes("bad"), pmb.DEFAULT_STALL_MINUTES)
@@ -222,7 +239,7 @@ class WebTickTest(unittest.TestCase):
     def test_a_tick_cancels_a_stalled_batch_and_starts_the_next(self) -> None:
         # Detector for a batch that holds the base: run 46164328032's shape, 200+ min live with no judge job.
         posts = []
-        jobs = {9: [{"name": "pr-pipeline-mac / mac", "status": "in_progress"}],
+        jobs = {9: [{"name": "pr-pipeline-mac / mac", "status": "queued", "created_at": ago(120)}],
                 8: [{"name": "judge", "status": "completed", "conclusion": "success"}]}
 
         def api(path, method="GET", fields=None, **_):
@@ -254,6 +271,14 @@ class WebTickTest(unittest.TestCase):
         jobs[9].append({"name": "judge", "status": "in_progress"})
         tick([run(9, "b" * 40, ago(210), status="in_progress"), run(8, "c" * 40, ago(390))])
         self.assertEqual(posts, [])
+        # Every job running (none waiting on a runner): slow, not stalled, until RUNNING_STALL_MINUTES; then cancel,
+        # and an hour past that, force-cancel.
+        jobs[9] = [{"name": "pr-pipeline-linux / linux", "status": "in_progress", "created_at": ago(209)}]
+        tick([run(9, "b" * 40, ago(210), status="in_progress"), run(8, "c" * 40, ago(390))])
+        self.assertEqual(posts, [])
+        for age, how in ((pmb.RUNNING_STALL_MINUTES + 5, "cancel"), (pmb.RUNNING_STALL_MINUTES + 65, "force-cancel")):
+            tick([run(9, "b" * 40, ago(age), status="in_progress"), run(8, "c" * 40, ago(age + 180))])
+            self.assertEqual(posts, [f"repos/o/r/actions/runs/9/{how}", dispatch])
 
 
 class PlanAndJudgeTest(unittest.TestCase):

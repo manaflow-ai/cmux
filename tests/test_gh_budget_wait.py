@@ -171,8 +171,28 @@ class WrapperTests(unittest.TestCase):
         result = h.gh("api", "x")
         self.assertNotEqual(result.returncode, 0, result)
         self.assertFalse((h.state / "slept").exists())
-        self.assertIn("time limit is too close", result.stderr)
+        self.assertIn("::error title=GitHub rate limit::", result.stderr)
+        self.assertIn("rate-limited until", result.stderr)
         self.assertEqual(h.waited(), 0)
+
+    def test_gh_http_deadline_bounds_the_wait_too(self) -> None:
+        # One job deadline: gh_http.py's GH_HTTP_DEADLINE_AT counts the same as JOB_END_EPOCH.
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
+        self.fake_sleep(h)
+        h.env["GH_HTTP_DEADLINE_AT"] = str(int(time.time()) + 30)
+        result = h.gh("api", "x")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertFalse((h.state / "slept").exists())
+
+    def test_install_with_job_minutes_shares_job_end_epoch(self) -> None:
+        h = self.harness()
+        github_env = h.runner_temp / "github_env"
+        h.env["GITHUB_ENV"] = str(github_env)
+        subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
+                       capture_output=True, text=True, check=True)
+        line = [l for l in github_env.read_text().splitlines() if l.startswith("JOB_END_EPOCH=")]
+        self.assertEqual(len(line), 1, github_env.read_text())
+        self.assertEqual(line[0].split("=", 1)[1], (h.runner_temp / "gh-budget-wait" / "deadline").read_text().strip())
 
     def test_every_workflow_install_names_its_job_time_limit(self) -> None:
         # A wait with no idea of the job's timeout-minutes runs into it. nightly.yml's installs are shared
@@ -332,6 +352,20 @@ class WrapperTests(unittest.TestCase):
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", GH_TOKEN="workflow", GH_TOKEN_SPARE="")
         self.assertEqual(h.gh("api", "x").returncode, 0)
         self.assertEqual(h.calls(), ["call api x", "rate_limit", "call api x"])
+
+    def test_every_rate_refusal_writes_one_counted_line(self) -> None:
+        # 2026-11-29: refused calls an hour were only inferred; one gh-refused line per refused try counts them.
+        h = self.harness(refusals=2, GH_BUDGET_WAIT_MAX_SECONDS="3", GH_TOKEN="ghs_example",
+                         GITHUB_WORKFLOW="Risk tier", GITHUB_JOB="label",
+                         FAKE_ERROR="gh: You have exceeded a secondary rate limit (HTTP 403)")
+        result = h.gh("api", "repos/o/r/pulls/1/files")  # refused twice; the job's 3 s of waiting is spent by then
+        lines = [line.split("\t") for line in result.stderr.splitlines() if line.startswith("gh-refused\t")]
+        self.assertEqual(len(lines), 2, result.stderr)
+        self.assertEqual([f[2:6] for f in lines], [["Risk tier", "label", "403", "secondary"]] * 2)
+        self.assertTrue(lines[0][6].startswith("gh api repos/o/r/pulls/1/files [gh tok="), lines[0])
+        self.assertNotIn("ghs_example", result.stderr)
+        self.assertEqual(len((h.runner_temp / "gh-budget-wait" / "refused.log").read_text().splitlines()), 2)
+
 
     def test_a_429_counts(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", FAKE_ERROR="HTTP 429: Too Many Requests")
