@@ -9,6 +9,10 @@ use super::drop_zones::{
     self, Bars, CLASSIC_PANE_PADDING, DropGeometry, DropStyle, DropTarget, PaneDropZone,
 };
 use super::pane_chrome::{self, ChromeStyle};
+use super::row_stack::{self, RowInput};
+use super::split_tree::{self, PointerRatio, SplitStyle};
+use super::column_strip;
+use crate::screen_layout::Node;
 use super::{DockEdge, Point, Rect, Size, SplitAxis};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -263,6 +267,130 @@ pub fn call(operation: &str, request: Value) -> Result<Value, String> {
                 "roundedRect": rounded,
                 "cornerRadius": rounded.map(|rect| pane_chrome::corner_radius(rect, r.style.pane_corner_radius)),
                 "hairlineWidth": pane_chrome::hairline_width(r.scale.unwrap_or(2.)),
+            }))
+        }
+        "split_layout" => {
+            #[derive(Deserialize)]
+            struct Req {
+                node: Node,
+                rect: Rect,
+                #[serde(default)]
+                style: SplitStyle,
+                scale: Option<f64>,
+            }
+            let r: Req = parse(request)?;
+            to_value(split_tree::layout(&r.node, r.rect, &r.style, r.scale.unwrap_or(2.)))
+        }
+        "split_minimum_size" => {
+            #[derive(Deserialize)]
+            struct Req {
+                node: Node,
+                #[serde(default)]
+                style: SplitStyle,
+            }
+            let r: Req = parse(request)?;
+            to_value(split_tree::minimum_size(&r.node, &r.style))
+        }
+        "split_first_extent" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Req {
+                ratio: f64,
+                available: f64,
+                minimum_a: f64,
+                minimum_b: f64,
+                scale: Option<f64>,
+            }
+            let r: Req = parse(request)?;
+            to_value(split_tree::first_extent(r.ratio, r.available, r.minimum_a, r.minimum_b, r.scale.unwrap_or(2.)))
+        }
+        "split_ratio" => {
+            let r: PointerRatio = parse(request)?;
+            to_value(split_tree::ratio_for_pointer(&r))
+        }
+        "column_frames" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Req {
+                widths: Vec<f64>,
+                viewport: Size,
+                gap: f64,
+                scale: Option<f64>,
+                #[serde(default)]
+                minimum_widths: Vec<f64>,
+                offset: Option<f64>,
+            }
+            let r: Req = parse(request)?;
+            let strip = column_strip::frames(&r.widths, r.viewport, r.gap, r.scale.unwrap_or(2.), &r.minimum_widths);
+            let vw = r.viewport.width;
+            Ok(json!({
+                "frames": strip.frames,
+                "contentWidth": strip.content_width,
+                "maxOffset": column_strip::max_offset(strip.content_width, vw),
+                "snapOffsets": column_strip::snap_offsets(&strip.frames, strip.content_width, vw, r.gap),
+                "leadingColumnIndex": r.offset.and_then(|offset| column_strip::leading_column_index(&strip.frames, offset, r.gap)),
+            }))
+        }
+        "column_width" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Req {
+                fraction: Option<f64>,
+                pixel_width: Option<f64>,
+                viewport_width: f64,
+                gap: f64,
+            }
+            let r: Req = parse(request)?;
+            Ok(json!({
+                "pixelWidth": r.fraction.map(|f| column_strip::pixel_width(f, r.viewport_width, r.gap)),
+                "fraction": r.pixel_width.map(|w| column_strip::fraction(w, r.viewport_width, r.gap)),
+            }))
+        }
+        "row_stack" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Req {
+                rows: Vec<RowInput>,
+                #[serde(default)]
+                minimum_heights: Vec<f64>,
+                frame: Rect,
+                gap: f64,
+                #[serde(default)]
+                fits: bool,
+                scale: Option<f64>,
+                line_thickness: Option<f64>,
+                hit_thickness: Option<f64>,
+            }
+            let r: Req = parse(request)?;
+            let scale = r.scale.unwrap_or(2.);
+            let stack = row_stack::compute(&r.rows, &r.minimum_heights, r.frame, r.gap, r.fits, scale);
+            let edges = match (r.line_thickness, r.hit_thickness) {
+                (Some(line), Some(hit)) => Some(stack.edges(line, hit, scale)),
+                _ => None,
+            };
+            Ok(json!({
+                "frame": stack.frame,
+                "rows": stack.rows,
+                "contentHeight": stack.content_height,
+                "gap": stack.gap,
+                "scrolls": stack.scrolls(),
+                "maxOffset": stack.max_offset(),
+                "edges": edges,
+            }))
+        }
+        "row_height" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Req {
+                permille: Option<f64>,
+                pixel_height: Option<f64>,
+                column_height: f64,
+                gap: f64,
+            }
+            let r: Req = parse(request)?;
+            Ok(json!({
+                "pixelHeight": r.permille.map(|p| row_stack::pixel_height(p, r.column_height, r.gap)),
+                "permille": r.pixel_height.map(|h| row_stack::permille(h, r.column_height, r.gap)),
             }))
         }
         _ => Err(format!("unknown operation {operation}")),

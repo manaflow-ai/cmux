@@ -11,11 +11,19 @@
 //! - [`wire`]: the `layout_geometry_*` JSON operations the app calls over the FFI.
 //! - [`pane_chrome`]: a pane's content rect inside its cell (`PaneChromeGeometry`, its `LayoutStyle`
 //!   metrics).
+//! - [`split_tree`]: pane and divider frames of a split tree, its minimum size and drag ratios
+//!   (`SplitGeometry`).
+//! - [`column_strip`]: a column strip's frames, widths, snap offsets and leading column
+//!   (`ColumnStripGeometry`).
+//! - [`row_stack`]: the rows of one column and the handles between them (`RowStackGeometry`).
 
 pub mod divider_band;
 pub mod dock_strip;
 pub mod drop_zones;
+pub mod column_strip;
 pub mod pane_chrome;
+pub mod row_stack;
+pub mod split_tree;
 pub mod wire;
 
 #[cfg(test)]
