@@ -3,7 +3,9 @@ import Foundation
 
 /// The `sidebar_model` op of `cmux_layout_reducer_json` (cmux-layout-reducer sidebar_model.rs): Toggle Sidebar's next
 /// state, the selection in drawn order, the selection after a close, and the machine marks and status labels the list
-/// draws. `SidebarModel` keeps its observation, caches and callbacks and the localized text; Rust decides.
+/// draws, plus the selection gestures (click, Cmd-click, Shift-click, arrow keys), a row verb's targets, the sections a
+/// reveal opens, whether a selection change re-projects, and whether loose row edits splice (sidebar_model_selection.rs).
+/// `SidebarModel` keeps its observation, caches and callbacks and the localized text; Rust decides.
 nonisolated enum RustSidebarModel {
     struct View: Codable, Equatable {
         var presentation: String
@@ -50,6 +52,110 @@ nonisolated enum RustSidebarModel {
     private struct Ordered: Decodable { var ordered: [String] }
     private struct DropClosed: Encodable { let rule = "dropClosed"; var selection: [String]; var active: String?; var closed: [String]; var successor: String? }
     private struct ListMachines: Encodable { let rule = "listMachines"; var machines: [Machine]; var groupsByComputer: Bool; var showsLocalMachine: Bool }
+
+    /// The selection state a gesture reads (`SelectionState`, sidebar_model_selection.rs). `pending`: the rows the
+    /// gesture reads that are still being made (placeholders), never selected or stepped onto.
+    struct SelectionState: Encodable {
+        var selection: [String]
+        var anchor: String?
+        var extent: String?
+        var shown: String?
+        var pending: [String]
+    }
+
+    /// A gesture's answer: the state after it, the active workspace to set first, and the `.select` it sends (with
+    /// `preserve`, the answered selection is put back over the intent's singular echo).
+    struct Selected: Decodable {
+        var selection: [String]
+        var anchor: String?
+        var extent: String?
+        var setActive: String?
+        var select: String?
+        var preserve: Bool
+    }
+
+    /// One place a workspace is listed, as a reveal reads it (`Listing`).
+    struct Listing: Encodable {
+        var section: String
+        var sectionCollapsed: Bool
+        var layoutSection: String?
+        var layoutCollapsed: Bool
+    }
+
+    struct Opened: Decodable {
+        var sections: [String]
+        var layoutSections: [String]
+    }
+
+    /// One node a loose edit takes out or adds: its workspace when a loose workspace row, and how many places the
+    /// stored list lists that workspace.
+    struct EditNode: Encodable { var workspace: String?; var listed: Int }
+    struct SectionEdit: Encodable { var removed: [EditNode]; var inserted: [EditNode] }
+
+    private struct Click: Encodable { let rule = "click"; var state: SelectionState; var id: String }
+    private struct ToggleSelection: Encodable {
+        let rule = "toggleSelection"; var state: SelectionState; var id: String; var listed: [String]; var drawn: [String]
+    }
+    private struct ExtendSelection: Encodable {
+        let rule = "extendSelection"; var state: SelectionState; var id: String; var visibleOrder: [String]; var adding: Bool
+    }
+    private struct MoveActive: Encodable {
+        let rule = "moveActive"; var state: SelectionState; var delta: Int; var extending: Bool; var visibleOrder: [String]
+    }
+    private struct ActionTargets: Encodable {
+        let rule = "actionTargets"; var selection: [String]; var id: String; var listed: [String]; var drawn: [String]
+    }
+    private struct Targets: Decodable { var targets: [String] }
+    private struct ExpandSections: Encodable { let rule = "expandSections"; var listings: [Listing] }
+    private struct SelectionReprojects: Encodable {
+        let rule = "selectionReprojects"; var spared: Bool; var workspace: String?; var hiddenByRule: Bool
+        var hidesSections: Bool; var listed: Bool
+    }
+    private struct Reprojects: Decodable { var reprojects: Bool }
+    private struct LooseEdits: Encodable { let rule = "looseEdits"; var edits: [SectionEdit] }
+    private struct Splices: Decodable { var splices: Bool }
+
+    /// A gesture's answer; nil when it changes nothing (a row still being made, the only selected row, a clamped
+    /// Shift step) or the reducer refuses it.
+    private static func gesture<Request: Encodable>(_ request: Request) -> Selected? {
+        call(request, as: Selected?.self) ?? nil
+    }
+
+    static func click(_ state: SelectionState, id: WorkspaceID) -> Selected? {
+        gesture(Click(state: state, id: id.rawValue))
+    }
+
+    static func toggleSelection(_ state: SelectionState, id: WorkspaceID, listed: [WorkspaceID], drawn: [WorkspaceID]) -> Selected? {
+        gesture(ToggleSelection(state: state, id: id.rawValue, listed: listed.map(\.rawValue), drawn: drawn.map(\.rawValue)))
+    }
+
+    static func extendSelection(_ state: SelectionState, to id: WorkspaceID, visibleOrder: [WorkspaceID], adding: Bool) -> Selected? {
+        gesture(ExtendSelection(state: state, id: id.rawValue, visibleOrder: visibleOrder.map(\.rawValue), adding: adding))
+    }
+
+    static func moveActive(_ state: SelectionState, by delta: Int, extending: Bool, visibleOrder: [WorkspaceID]) -> Selected? {
+        gesture(MoveActive(state: state, delta: delta, extending: extending, visibleOrder: visibleOrder.map(\.rawValue)))
+    }
+
+    static func actionTargets(_ selection: Set<WorkspaceID>, id: WorkspaceID, listed: [WorkspaceID], drawn: [WorkspaceID])
+        -> [WorkspaceID]? {
+        call(ActionTargets(selection: selection.map(\.rawValue), id: id.rawValue, listed: listed.map(\.rawValue),
+                           drawn: drawn.map(\.rawValue)), as: Targets.self)?.targets.map { WorkspaceID($0) }
+    }
+
+    static func expandSections(_ listings: [Listing]) -> Opened? {
+        call(ExpandSections(listings: listings), as: Opened.self)
+    }
+
+    static func selectionReprojects(spared: Bool, workspace: WorkspaceID?, hiddenByRule: Bool, hidesSections: Bool, listed: Bool)
+        -> Bool? {
+        call(SelectionReprojects(spared: spared, workspace: workspace?.rawValue, hiddenByRule: hiddenByRule,
+                                 hidesSections: hidesSections, listed: listed), as: Reprojects.self)?.reprojects
+    }
+
+    static func splicesLooseEdits(_ edits: [SectionEdit]) -> Bool? {
+        call(LooseEdits(edits: edits), as: Splices.self)?.splices
+    }
 
     private static func call<Request: Encodable, Response: Decodable>(_ request: Request, as: Response.Type) -> Response? {
         RustSidebarClient.call("sidebar_model", request, as: Response.self)

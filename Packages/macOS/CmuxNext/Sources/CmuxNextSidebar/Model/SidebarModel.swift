@@ -473,16 +473,6 @@ public final class SidebarModel {
         return RustSidebarModel.orderedSelection(selection, listed: listed, drawn: drawnSelectionOrder()) ?? listed
     }
 
-    /// What a row verb on `id` (Close, Pin, Duplicate, Move Up/Down, from its menu or a key) acts
-    /// on: the whole selection, in row order, when `id` is one of two or more selected rows;
-    /// otherwise `id` alone.
-    public func actionTargets(for id: WorkspaceID) -> [WorkspaceID] {
-        selection.count > 1 && selection.contains(id) ? orderedSelection : [id]
-    }
-
-    /// What a close of `id` from its menu or a key closes (``actionTargets(for:)``).
-    public func closeTargets(for id: WorkspaceID) -> [WorkspaceID] { actionTargets(for: id) }
-
     // MARK: Intents
 
     /// Emits an intent to `onIntent`, or applies it locally when unset.
@@ -660,24 +650,22 @@ public final class SidebarModel {
     private func looseEdits(to next: [SidebarSection]) -> [SidebarLooseEdits.Section]? {
         let old = storedSections
         guard let edits = SidebarSection.looseEdits(from: old, to: next) else { return nil }
-        var gone: Set<WorkspaceID> = [], added: Set<WorkspaceID> = []
-        var sections: [SidebarLooseEdits.Section] = []
-        for edit in edits {
-            var removed: [SidebarWorkspace] = []
-            for k in edit.removed {
-                guard case let .workspace(ws) = old[edit.section].nodes[k], listedPaths(of: ws.id).count == 1,
-                      gone.insert(ws.id).inserted else { return nil }
-                removed.append(ws)
-            }
-            for k in edit.inserted {
-                guard case let .workspace(ws) = next[edit.section].nodes[k], added.insert(ws.id).inserted else { return nil }
-            }
-            sections.append(SidebarLooseEdits.Section(section: next[edit.section], removedNodes: edit.removed, removed: removed,
-                                                    insertedNodes: edit.inserted))
+        func node(_ node: SidebarNode) -> RustSidebarModel.EditNode {
+            guard case let .workspace(ws) = node else { return RustSidebarModel.EditNode(workspace: nil, listed: 0) }
+            return RustSidebarModel.EditNode(workspace: ws.id.rawValue, listed: listedPaths(of: ws.id).count)
         }
-        // An added workspace is new to the list, or one this set takes out of its other place (a move).
-        for id in added where !gone.contains(id) { guard listedPaths(of: id).isEmpty else { return nil } }
-        return sections
+        let request = edits.map { edit in
+            RustSidebarModel.SectionEdit(removed: edit.removed.map { node(old[edit.section].nodes[$0]) },
+                                         inserted: edit.inserted.map { node(next[edit.section].nodes[$0]) })
+        }
+        guard RustSidebarModel.splicesLooseEdits(request) == true else { return nil }
+        return edits.map { edit in
+            let removed = edit.removed.compactMap { k -> SidebarWorkspace? in
+                if case let .workspace(ws) = old[edit.section].nodes[k] { ws } else { nil }
+            }
+            return SidebarLooseEdits.Section(section: next[edit.section], removedNodes: edit.removed, removed: removed,
+                                             insertedNodes: edit.inserted)
+        }
     }
 
     /// Writes `next` when it changes only listed rows' content, every row in its place (a create's stand-in row
@@ -761,10 +749,13 @@ public final class SidebarModel {
     /// window does not list). O(1): a click between shown rows costs the same at 50 workspaces and 5,000, where it
     /// used to send the whole sidebar through the planner whenever any hide rule was set.
     private func selectionReprojects(to item: SidebarItem?) -> Bool {
-        if selectionSpared { return true }
-        guard case let .workspace(id)? = item else { return false }
-        if sectionCustomization.workspaces[id.rawValue]?.hidden == true { return true }
-        return !sectionCustomization.hiddenSections.isEmpty && !lists(id)
+        let id: WorkspaceID? = if case let .workspace(id)? = item { id } else { nil }
+        let hidesSections = !sectionCustomization.hiddenSections.isEmpty
+        // `listed` matters only while a section is hidden: no row index read otherwise.
+        return RustSidebarModel.selectionReprojects(
+            spared: selectionSpared, workspace: id,
+            hiddenByRule: id.map { sectionCustomization.workspaces[$0.rawValue]?.hidden == true } ?? false,
+            hidesSections: hidesSections, listed: hidesSections && (id.map(lists) ?? false)) ?? true
     }
 
     /// Whether `id` sits in a collapsed group: the list draws its row only while it is active or revealed.
@@ -774,26 +765,6 @@ public final class SidebarModel {
             if case let .group(group) = storedSections[path.section].nodes[path.node], group.isCollapsed { return group.id }
         }
         return nil
-    }
-
-    /// Opens the collapsed sections that hide workspace `id` (a machine or
-    /// Pinned section, a document section), so the focused workspace has a
-    /// row. A collapsed group stays closed: it draws its active member as its
-    /// one row (`SidebarLayout.make`). Called on a selection change only, so
-    /// the user can still collapse the section the focused workspace is in.
-    func expandSections(hiding id: WorkspaceID) {
-        var sectionIDs: Set<SectionID> = [], layoutIDs: Set<LayoutSectionID> = []
-        for path in listedPaths(of: id) {
-            let section = storedSections[path.section]
-            if collapsedSections.contains(section.id) || section.isCollapsed { sectionIDs.insert(section.id) }
-            if case let .custom(custom) = section.kind, collapsedLayoutSections.contains(LayoutSectionID(custom.id)) {
-                layoutIDs.insert(LayoutSectionID(custom.id))
-            }
-        }
-        if !layoutIDs.isEmpty { collapsedLayoutSections.subtract(layoutIDs) }
-        guard !sectionIDs.isEmpty else { return }
-        collapsedSections.subtract(sectionIDs)
-        setDisplayedSections(Self.folding(sections, collapsedSections))
     }
 
     /// A membership test for each list that lists `id` (a section's loose rows, or one group's members), O(1) per
