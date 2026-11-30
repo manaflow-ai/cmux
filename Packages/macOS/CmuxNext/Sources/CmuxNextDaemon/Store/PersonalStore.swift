@@ -64,6 +64,9 @@ public final class PersonalStore {
                     : $0.index < $1.index
             }
             workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
+            var positions: [String: [Int]] = [:]
+            for (position, row) in workspaceOrder.enumerated() { positions[row.sessionID, default: []].append(position) }
+            workspacePositionsBySession = positions
             orderMemos = [:]
         }
     }
@@ -88,6 +91,9 @@ public final class PersonalStore {
     /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
     /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
     @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
+    /// Each session's rows' positions in `workspaceOrder`, parallel to `workspaceOrderBySession`: the mixed sidebar
+    /// places groups by those positions without walking every session's rows once per machine.
+    @ObservationIgnored private var workspacePositionsBySession: [String: [Int]] = [:]
     /// Each session's last ``ordered(_:session:)`` answer, cleared when the list is set (PersonalStore+Order.swift).
     @ObservationIgnored var orderMemos: [String: PersonalOrderMemo] = [:]
     /// How many times ``ordered(_:session:)`` walked a list instead of answering from its memo (tests read it).
@@ -209,6 +215,14 @@ public final class PersonalStore {
     public func workspacesInOrder(session: String) -> [PersonalWorkspace] {
         _ = workspaces
         return workspaceOrderBySession[session] ?? []
+    }
+
+    /// `session`'s rows by personal position, each with its position in ``workspacesInOrder`` (the index a group's
+    /// `top_index` counts in), without walking the other sessions' rows.
+    public func positionedWorkspacesInOrder(session: String) -> [(position: Int, row: PersonalWorkspace)] {
+        _ = workspaces
+        let rows = workspaceOrderBySession[session] ?? [], positions = workspacePositionsBySession[session] ?? []
+        return Array(zip(positions, rows)).map { (position: $0.0, row: $0.1) }
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of
