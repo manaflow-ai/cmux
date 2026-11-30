@@ -422,7 +422,10 @@ jobs:
           # Every tick waits out a spent rate limit (it resets within the hour) and then reads the state: a tick that
           # gave up met the same spent limit at the next tick, all hour (2026-11-27: five ticks in a row). The
           # dispatcher starts no tick while one is in progress, so a waiting tick holds no other back. A result run
-          # waits the same way instead of dropping its result.
+          # waits the same way for the rate limit. It does not survive the concurrency group: GitHub keeps one pending
+          # run per group, so a newer dispatch cancels a pending result run (46297049374, 2026-11-29, queued behind a
+          # 2 h Linux part). The build controller covers that: it sends a batch's results again, at most every
+          # perfCronResendEvery (build-fleet perf_cron.go), and result_refusal drops a copy stored already.
           wait=(--wait-limit 3600)
           python3 -I scripts/cmux-next/perf-cron.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$dir" ${wait[@]+"${wait[@]}"}
           # The plan itself takes about a minute. Run 44731310755 (2026-11-20) printed nothing for 74 minutes after
@@ -742,7 +745,9 @@ jobs:
         run: python3 -I scripts/cmux-next/perf-cron.py fetch-result --each --result "$PERF_RESULT" --out "$RUNNER_TEMP/perf-cron-result"
 
       # Each part's artifact into its own directory, perf-cron-linux/perf-cron-linux-<run id>-<part>; a part whose
-      # runner uploaded nothing has none, and the report fails it with why.
+      # runner uploaded nothing has none, and the report fails it with why. A tick with one Linux part gets its
+      # files straight in perf-cron-linux/ (the action does not make a directory for a lone match), and the report
+      # reads them there (perf-cron.py linux_result_dir).
       - name: Download the Linux parts' results
         id: linux-download
         if: ${{ needs.linux.result != 'skipped' }}
