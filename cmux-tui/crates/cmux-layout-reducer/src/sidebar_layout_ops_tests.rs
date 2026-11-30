@@ -57,6 +57,7 @@ fn request(ops: Vec<LayoutOp>, records: Records) -> Request {
         records,
         shown: None,
         room: None,
+        item_rooms: BTreeMap::new(),
     }
 }
 
