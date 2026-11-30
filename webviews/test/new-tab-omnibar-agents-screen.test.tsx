@@ -1,18 +1,20 @@
 // The New Tab field's agent rows in the rendered screen (launchRows.ts): "codex cmux" lists Codex in
-// the cmux folders under a header-free lead, Return starts Codex there with no prompt, a chat row
-// opens its chat, a typed path asks the host for its folder once the field stays still and Tab
-// fills the folder in, and the sections carry their headers.
+// the cmux folders, Return starts Codex there with no prompt, a chat's title finds no row (the field
+// starts things; Lucas 2026-11-18), a typed path asks the host for its folder once the field stays still and Tab
+// fills the folder in.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
-import { EMPTY_OMNIBAR } from "../src/agent-session/acpmux/omnibar";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -89,7 +91,12 @@ async function render(
       <NewTabScreen
         template="default"
         snapshot={noChat(SESSIONS)}
-        omnibar={{ ...EMPTY_OMNIBAR, workspaces: [{ id: "ws", name: "cmux-scratch" }] }}
+        omnibar={{
+          ...EMPTY_OMNIBAR,
+          workspaces: [{ id: "ws", name: "cmux-scratch" }],
+          tabs: [{ id: "docs", kind: "browser", title: "Omnibar docs", detail: "docs.example.com" }],
+          actions: [{ id: "split.right", title: "Split Right", detail: "Panes", keywords: ["panes", "omnibar"] }],
+        }}
         home="/Users/me"
         lastAgent="claude"
         projects={[
@@ -124,7 +131,6 @@ async function type(text: string) {
 
 const options = () => [...window.document.querySelectorAll<HTMLElement>('.nt-rows [role="option"]')];
 const label = (row: HTMLElement) => row.querySelector(".nt-row-title")?.textContent ?? "";
-const headers = () => [...window.document.querySelectorAll<HTMLElement>(".nt-section")].map((h) => h.textContent);
 const key = (field: Element, name: string) =>
   act(async () => {
     field.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
@@ -146,15 +152,31 @@ test('"codex cmux" leads with Codex in the cmux folder, and Return starts it the
   expect(calls[0]!.slice(0, 4)).toEqual(["ask", "codex", "", "/Users/me/fun/cmux"]);
 });
 
-test("a chat's title finds it under the Chats header, and a press opens it", async () => {
-  const calls: unknown[][] = [];
-  await render(calls);
+test.each(["omnibar", "release", "cmux", "notes"])('a chat\'s title or folder finds no row for "%s"', async (query) => {
+  await render([]);
+  await type(query);
+  expect(options().length).toBeGreaterThan(0);
+  expect(options().map((row) => row.dataset.type)).not.toContain("chat");
+  expect(options().map(label)).not.toEqual(expect.arrayContaining(["Omnibar ranking"]));
+  expect(options().map(label)).not.toEqual(expect.arrayContaining(["Release notes"]));
+});
+
+test("commands omit their group while Ask keeps its model and pages their host", async () => {
+  await render([]);
   await type("omnibar");
-  expect(headers()).toContain("Chats");
-  const chat = options().find((row) => label(row) === "Omnibar ranking")!;
-  expect(chat).toBeDefined();
-  await act(async () => chat.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 })));
-  expect(calls).toEqual([["session", "s1"]]);
+  const row = (type: string) => options().find((option) => option.dataset.type === type)!;
+  expect(row("action").querySelector(".nt-row-title")?.textContent).toBe("Split Right");
+  expect(row("action").querySelector(".nt-row-detail")).toBeNull();
+  expect(row("ask").querySelector(".nt-row-detail")?.textContent).toBe("Opus 5.5");
+  expect(row("tab").querySelector(".nt-row-detail")?.textContent).toBe("docs.example.com");
+});
+
+test("commands still match their group keyword without displaying it", async () => {
+  await render([]);
+  await type("panes");
+  const command = options().find((row) => row.dataset.type === "action")!;
+  expect(label(command)).toBe("Split Right");
+  expect(command.querySelector(".nt-row-detail")).toBeNull();
 });
 
 test("a typed path lists its folder's subfolders once the host answers, and Tab fills the folder", async () => {
@@ -212,7 +234,9 @@ test("a folder listed once is read again when the path comes back, so a new fold
   await until(() => options().map(label).includes("Codex in ~/fun/gallery"));
 });
 
-test("a press on a start row starts an empty chat there; the staged files stay for the prompt", async () => {
+// A staged file goes to an agent, so with one the rows are its Ask rows only (#60565, screenModel.ts
+// `attachedRows`): a start row would open an empty chat and leave the file behind.
+test("with a staged file a start row is not offered; the file stays for the prompt", async () => {
   const calls: unknown[][] = [];
   const file: ComposerAttachment = {
     id: "f1",
@@ -227,11 +251,8 @@ test("a press on a start row starts an empty chat there; the staged files stay f
   await render(calls, undefined, () => ({ text: "", attachments: [file] }));
   await type("codex cmux");
   await until(() => host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length === 1);
-  const start = options().find((row) => label(row) === "Codex in ~/fun/cmux")!;
-  await act(async () => start.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, button: 0 })));
-  expect(calls).toHaveLength(1);
-  expect(calls[0]!.slice(0, 4)).toEqual(["ask", "codex", "", "/Users/me/fun/cmux"]);
-  const sent = calls[0]![6] as ComposerAttachment[] | undefined;
-  expect(sent ?? []).toEqual([]);
-  setComposerSettings({ attachmentView: "inline" });
+  await until(() => options().length > 0);
+  expect(options().map(label)).not.toContain("Codex in ~/fun/cmux");
+  expect(calls).toHaveLength(0);
+  expect(host.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(1);
 });
