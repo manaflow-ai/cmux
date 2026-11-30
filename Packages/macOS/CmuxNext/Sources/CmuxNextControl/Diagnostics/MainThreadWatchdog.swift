@@ -207,6 +207,7 @@ public final class MainThreadWatchdog: Sendable {
     /// thread past the end of a stall. Debug builds only: release builds
     /// carry no test seam.
     let afterSampleForTesting = Mutex<(@Sendable () -> Void)?>(nil)
+    let whileEndingStallForTesting = Mutex<(@Sendable () -> Void)?>(nil)
     /// Tests: runs on the watchdog thread right before each wait (its limit in ns, nil for none),
     /// so a test can make a wake land between the thread's read of the board and its wait.
     let beforeWaitForTesting = Mutex<(@Sendable (UInt64?) -> Void)?>(nil)
@@ -377,6 +378,9 @@ public final class MainThreadWatchdog: Sendable {
         // (https://github.com/manaflow-ai/cmux/issues/50992).
         var stall: EndedStall?
         if !wasAsleep, now > previous, now - previous >= thresholdNanos {
+            #if DEBUG
+            whileEndingStallForTesting.load()?()
+            #endif
             let previousCPU = beatCPUNanos.load(ordering: .acquiring)
             stall = endStall(start: previous, nanos: now - previous, cpuNanos: cpu > previousCPU ? cpu - previousCPU : 0, beat: beat)
         }
