@@ -100,5 +100,5 @@ jobs:
         if: ${{ always() && !cancelled() }}
         with:
           name: shotdiff-self-check
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/shotdiff-*
