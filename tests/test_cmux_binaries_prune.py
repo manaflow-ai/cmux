@@ -131,8 +131,11 @@ class Prune(unittest.TestCase):
             summary = run(bucket)
         finally:
             prune.MAX_DELETES = limit
-        self.assertEqual([key.split("/")[1] for key in bucket.deleted], [sha(2)] * 2 + [sha(3)] * 2)
+        # Prefixes are deleted PARALLEL at a time, so only which prefixes went is fixed, not their order.
+        self.assertEqual(sorted(key.split("/")[1] for key in bucket.deleted), [sha(2)] * 2 + [sha(3)] * 2)
         self.assertTrue(summary["capped"])
+        self.assertEqual(summary["deleted_objects"], 4)
+        self.assertEqual(summary["deleted_bytes"], 40)
 
     def test_it_refuses_on_a_shallow_trunk_an_incomplete_listing_or_an_unreadable_latest(self):
         bucket = FakeBucket(complete=False)
@@ -234,13 +237,113 @@ class Main(unittest.TestCase):
                             "--pin-file", str(pins)])
 
 
+class Parallel(unittest.TestCase):
+    """Run 46123449617 (2026-11-28) and most daily runs since 2026-10-17 hit the 75-minute timeout
+    with every R2 request one at a time; runs 44262972486 and 44483583581 stopped on one 500 or
+    read timeout among ~20,000 requests."""
+
+    def test_many_prefixes_delete_metadata_first_each_and_all_of_them(self):
+        bucket = FakeBucket()
+        for n in range(1, 41):
+            bucket.add_build("cmux-relay", sha(n), 20 + n)
+        summary = run(bucket)
+        self.assertEqual(summary["deleted_objects"], 80)
+        self.assertEqual(len(bucket.deleted), 80)
+        for n in range(1, 41):
+            mine = [key for key in bucket.deleted if key.split("/")[1] == sha(n)]
+            self.assertEqual(mine, [f"cmux-relay/{sha(n)}/manifest.json",
+                                    f"cmux-relay/{sha(n)}/cmux-tui-x86_64-unknown-linux-musl"])
+
+    def test_tree_metadata_read_in_parallel_still_keeps_every_named_commit(self):
+        bodies = {}
+        for n in range(1, 31):
+            bodies[f"cmux-tui/tree/v2-{n}/source.json"] = json.dumps({"commit": sha(n), "family": "branch"})
+        bucket = FakeBucket(bodies=bodies)
+        for n in range(1, 31):
+            bucket.add_build("cmux-tui", sha(n), 90)
+        bucket.add_build("cmux-tui", sha(99), 90)
+        run(bucket)
+        self.assertEqual({key.split("/")[1] for key in bucket.deleted}, {sha(99)})
+
+    def test_a_failed_delete_stops_the_run(self):
+        bucket = FakeBucket()
+        for n in range(1, 41):
+            bucket.add_build("cmux-relay", sha(n), 20 + n)
+
+        def delete(key):
+            raise urllib.error.HTTPError(key, 403, "Forbidden", {}, None)
+
+        bucket.delete = delete
+        with self.assertRaises(urllib.error.HTTPError):
+            run(bucket)
+
+    def test_in_parallel_keeps_order_and_raises_the_failure(self):
+        self.assertEqual(prune.in_parallel(lambda n: n * n, list(range(50))), [n * n for n in range(50)])
+
+        def boom(n):
+            if n == 7:
+                raise ValueError("unreadable")
+            return n
+
+        with self.assertRaises(ValueError):
+            prune.in_parallel(boom, list(range(50)))
+
+
+class Retrying(unittest.TestCase):
+    def flaky(self, *errors):
+        calls = []
+
+        def fn(arg):
+            calls.append(arg)
+            if len(calls) <= len(errors):
+                raise errors[len(calls) - 1]
+            return f"ok {arg}"
+        return fn, calls
+
+    def test_a_transient_failure_is_tried_again(self):
+        for error in (urllib.error.HTTPError("k", 500, "Internal Server Error", {}, None),
+                      urllib.error.HTTPError("k", 429, "Too Many Requests", {}, None),
+                      TimeoutError("The read operation timed out"),
+                      urllib.error.URLError("connection reset"),
+                      ConnectionResetError("reset by peer")):
+            fn, calls = self.flaky(error)
+            slept = []
+            self.assertEqual(prune.retrying(fn, "k", sleep=slept.append), "ok k")
+            self.assertEqual(calls, ["k", "k"])
+            self.assertEqual(slept, [prune.R2_BACKOFF_SECONDS])
+
+    def test_an_answer_such_as_a_404_is_raised_at_once(self):
+        fn, calls = self.flaky(urllib.error.HTTPError("k", 404, "Not Found", {}, None))
+        with self.assertRaises(urllib.error.HTTPError):
+            prune.retrying(fn, "k", sleep=lambda _: None)
+        self.assertEqual(calls, ["k"])
+
+    def test_a_failure_that_outlasts_every_try_is_raised(self):
+        error = urllib.error.HTTPError("k", 503, "Service Unavailable", {}, None)
+        fn, calls = self.flaky(*[error] * prune.R2_TRIES)
+        slept = []
+        with self.assertRaises(urllib.error.HTTPError):
+            prune.retrying(fn, "k", sleep=slept.append)
+        self.assertEqual(len(calls), prune.R2_TRIES)
+        self.assertEqual(slept, [prune.R2_BACKOFF_SECONDS * 2 ** n for n in range(prune.R2_TRIES - 1)])
+
+    def test_the_real_bucket_retries_every_request(self):
+        bucket = prune.Bucket("https://r2.example", "cmux-binaries")
+        error = urllib.error.HTTPError("k", 500, "Internal Server Error", {}, None)
+        with mock.patch.object(prune.time, "sleep"), \
+                mock.patch.object(prune.r2_cache_prune, "signed", side_effect=[error, b"body", error, b""]) as signed:
+            self.assertEqual(bucket.read_bytes("a/manifest.json"), b"body")
+            bucket.delete("a/manifest.json")
+        self.assertEqual([call.args[0] for call in signed.call_args_list], ["GET", "GET", "DELETE", "DELETE"])
+
+
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/r2-binaries-prune.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(workflow["permissions"], {})
-        job = workflow["jobs"]["prune"]
+        job = workflow["jobs"]["r2-binaries"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertEqual(job["environment"], "artifacts")
         run_step = next(step for step in job["steps"] if "cmux_binaries_prune.py" in str(step.get("run", "")))
@@ -255,6 +358,12 @@ class Workflow(unittest.TestCase):
         # Linux SSH payloads at runtime, so its builds get the same window.
         self.assertIn("for release in nightly-next nightly", pins_step["run"])
         self.assertIn("cmux-nightly(-next)?-macos-", pins_step["run"])
+        # The step's gh calls run before its git fetch and log, which took 14 minutes on a runner
+        # without a mirror while the shared API budget ran out (run 46240257631).
+        script = pins_step["run"]
+        last_gh = max(script.rindex("gh release view"), script.rindex("gh api"))
+        self.assertLess(last_gh, script.index("git fetch --quiet"))
+        self.assertLess(last_gh, script.index("git log -p --format="))
         # The presigned deletes leave the runner only encrypted to the host's certificate.
         publish = next(step for step in job["steps"] if step.get("name") == "Publish the cold queue")
         script = publish["run"]
