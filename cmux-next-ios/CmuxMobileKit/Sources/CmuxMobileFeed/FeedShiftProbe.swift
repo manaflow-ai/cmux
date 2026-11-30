@@ -5,6 +5,7 @@ import CoreFoundation
 import OSLog
 import QuartzCore
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// Measures whether rows arriving while the Feed is read move the row being read
 /// (`CMUX_MOBILE_FEED_SHIFT_PROBE=1`). Every display frame it reads the read row (the first event
@@ -163,6 +164,10 @@ final class FeedShiftProbe {
     func attach(_ table: UITableView) {
         guard Self.enabled, self.table == nil else { return }
         self.table = table
+        // Diag: the finger's own path, from where it came down (the pan reports nothing before it begins).
+        let watch = FeedShiftTouchWatch(target: nil, action: nil)
+        watch.onTouch = { [weak self] phase, point in self?.touched(phase, at: point) }
+        table.addGestureRecognizer(watch)
         lastOffset = table.contentOffset.y
         // A Darwin notification, which a UI test can post across processes. The callback may come
         // on any thread; it hops to the main actor. The probe is a process-long singleton, so the
@@ -258,7 +263,19 @@ final class FeedShiftProbe {
     private var dragDumps = 0
     private func motionLine(_ line: String) {
         motion.append(String(format: "%.3f ", CACurrentMediaTime() - startedAt) + line)
-        if motion.count > 24 { motion.removeFirst(motion.count - 24) }
+        if motion.count > 48 { motion.removeFirst(motion.count - 48) }
+    }
+
+    /// Diag: where the finger came down (window points) and its pan then.
+    private var touchDownY: CGFloat?
+    private var dumpAfterFrames = 0
+    private func touched(_ phase: String, at point: CGPoint) {
+        guard measuring, let table else { return }
+        if phase == "down" { touchDownY = point.y }
+        let pan = table.panGestureRecognizer
+        motionLine(String(format: "touch %@ y %.1f from down %+.1f pan %ld tr %.1f offset %.1f %@", phase, point.y,
+                          point.y - (touchDownY ?? point.y), pan.state.rawValue, pan.translation(in: table).y, table.contentOffset.y,
+                          table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"))
     }
 
     /// The offset moved (`scrollViewDidScroll`).
@@ -269,10 +286,10 @@ final class FeedShiftProbe {
         do {
             let pan = scrollView.panGestureRecognizer
             let touchY = pan.numberOfTouches > 0 ? pan.location(in: scrollView.window).y : .nan
-            motionLine(String(format: "scroll %+.1f to %.1f %@%@%@ pan %ld tr %.1f touch %.1f size %+.1f",
+            motionLine(String(format: "scroll %+.1f to %.1f %@%@%@ pan %ld tr %.1f touch %.1f from down %+.1f size %+.1f",
                               offset - lastOffset, offset, scrollView.isTracking ? "tracking" : scrollView.isDecelerating ? "decel" : "rest",
                               isCorrecting ? " correcting" : "", inTableLayout ? " layout" : "", pan.state.rawValue,
-                              pan.translation(in: scrollView).y, touchY, height - lastContentHeight))
+                              pan.translation(in: scrollView).y, touchY, touchY - (touchDownY ?? touchY), height - lastContentHeight))
         }
         defer {
             lastOffset = offset
@@ -306,6 +323,8 @@ final class FeedShiftProbe {
                     dragDumps += 1
                     frameStacks.append(String(format: "%.2f DRAG-UNEXPLAINED move %+.1f finger %+.1f", CACurrentMediaTime() - startedAt, move, part))
                     for line in motion { frameStacks.append("  motion " + line) }
+                    // And the frames after it: did the read row move on screen?
+                    dumpAfterFrames = 3
                 }
                 let pan = scrollView.panGestureRecognizer
                 capture("drag", String(format: "drag offset %+.1f (finger %+.1f) to %.1f pan %ld translation %.1f was %@ touches %ld decel %@ dragging %@",
@@ -379,8 +398,17 @@ final class FeedShiftProbe {
         } else {
             lastAbove = [:]
         }
-        motionLine(String(format: "frame explained %+.1f unexplained %+.1f %@", explained, unexplained,
-                          table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"))
+        motionLine(String(format: "frame explained %+.1f unexplained %+.1f %@ read %@ y %.1f", explained, unexplained,
+                          table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest",
+                          read.map { String($0.0.dropFirst("feed.row.".count)) } ?? "-", read.map { $0.1 - table.contentOffset.y } ?? .nan))
+        if dumpAfterFrames > 0 {
+            dumpAfterFrames -= 1
+            if dumpAfterFrames == 0 {
+                frameStacks.append(String(format: "%.2f DRAG-AFTER", CACurrentMediaTime() - startedAt))
+                for line in motion.suffix(16) { frameStacks.append("  motion " + line) }
+                publishStacks()
+            }
+        }
         let wasExplained = explained
         let wasUnexplained = unexplained
         let offsetMove = table.contentOffset.y - frameOffset
@@ -630,5 +658,43 @@ final class FeedShiftProbe {
                              samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls)
         table?.accessibilityLabel = notes.isEmpty ? reading : reading + " | " + notes.joined(separator: " ; ")
     }
+}
+/// Diag: reads where a finger comes down and each move after, beside the list's pan. It never
+/// recognizes and cancels nothing, so the list and its rows see every touch as before.
+final class FeedShiftTouchWatch: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    var onTouch: (@MainActor (String, CGPoint) -> Void)?
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        delegate = self
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if let touch = touches.first { onTouch?("down", touch.location(in: nil)) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        if let touch = touches.first { onTouch?("move", touch.location(in: nil)) }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if let touch = touches.first { onTouch?("up", touch.location(in: nil)) }
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        if let touch = touches.first { onTouch?("cancel", touch.location(in: nil)) }
+        state = .failed
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 #endif
