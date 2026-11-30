@@ -967,6 +967,8 @@ pub(super) fn verb_help(name: &str, japanese: bool) -> Option<String> {
     if name == KEEP {
         return Some(KEEP_USAGE.to_owned());
     }
+    // vm_usage is unix-only (cli.rs); Windows has no `usage` verb to describe.
+    #[cfg(unix)]
     if name == "usage" {
         return Some(super::vm_usage::USAGE.to_owned());
     }
