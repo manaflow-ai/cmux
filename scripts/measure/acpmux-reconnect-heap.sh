@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
-# The acpmux daemon's heap under the agent pane's call mix (cmux-session-cost-constant p7d): reconnect +
-# initialize + status + an events page in a loop on 6 clients, 2 status pollers. Builds acpmux (gate profile,
-# opt-level 3, no LTO) at HEAD, runs scripts/measure/acpmux-reconnect-heap.py for secs= seconds with the sampled
-# heap profile on (rate=), and prints RSS lines, a RESULT line (RSS growth MB/h by a fit after the first minute,
-# calls, daemon CPU) and the heap profile's top sites (HEAP lines).
-# usage: acpmux-reconnect-heap.sh [secs=600] [rate=65536]
+# The acpmux daemon's heap under the agent pane's load, one dimension added at a time (cmux-session-cost-constant
+# p7d). Builds acpmux (gate profile, opt-level 3, no LTO) at HEAD, then runs scripts/measure/acpmux-reconnect-heap.py
+# once per configuration in parallel, each its own daemon(s): RSS lines, a RESULT line (RSS growth MB/h by a fit
+# after the first minute, calls, daemon CPU) and the sampled heap profile's top stacks (HEAP lines).
+# usage: acpmux-reconnect-heap.sh [secs=600] [rate=65536] [configs="base,live base,live,tail base,live,peer base,live,slow"]
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"; cd "$root"
-secs=600; rate=65536
-for arg in "$@"; do case "$arg" in secs=*) secs="${arg#secs=}" ;; rate=*) rate="${arg#rate=}" ;; esac; done
+secs=600; rate=65536; configs="base,live base,live,tail base,live,peer base,live,slow"
+for arg in "$@"; do case "$arg" in secs=*) secs="${arg#secs=}" ;; rate=*) rate="${arg#rate=}" ;; configs=*) configs="${arg#configs=}" ;; esac; done
 command -v cargo >/dev/null || ./scripts/install-rust-ci.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 (cd cmux-tui && CARGO_PROFILE_GATE_DEBUG=line-tables-only cargo build --locked --profile gate -p acpmux --bin acpmux 2>&1 | tail -n 2)
 target="$(cd cmux-tui && cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-work="$(mktemp -d /tmp/acpmux-heap.XXXXXX)"
-python3 -I scripts/measure/acpmux-reconnect-heap.py "$target/gate/acpmux" "$work" "$secs" "$rate"
-python3 -I - "$work/heap.json" <<'PY' || cat "$work/heap.json" | head -c 4000
-import json, sys
-d = json.load(open(sys.argv[1]))
-for s in (d.get("stacks") or d.get("sites") or [])[:25]:
-    print("HEAP", json.dumps(s)[:1500])
-print("HEAP-META", json.dumps({k: v for k, v in d.items() if k not in ("stacks", "sites")})[:2000])
-PY
+fake="$root/cmux-tui/crates/acpmux/tests/fake_agent.py"
+base="$(mktemp -d /tmp/acpmux-heap.XXXXXX)"
+pids=()
+for c in $configs; do
+  w="$base/${c//,/-}"; mkdir -m 700 "$w"
+  python3 -I scripts/measure/acpmux-reconnect-heap.py "$target/gate/acpmux" "$fake" "$w" "$secs" "$rate" "$c" >"$w/out.log" 2>&1 &
+  pids+=($!)
+done
+for p in "${pids[@]}"; do wait "$p" || true; done
+for c in $configs; do
+  w="$base/${c//,/-}"
+  echo "=== $c"
+  grep -E '^(LIVE|PEER)' "$w/out.log" || true
+  grep '^RSS' "$w/out.log" | awk 'NR%6==1' || true
+  grep -E '^(RESULT|HEAP)' "$w/out.log" || tail -n 30 "$w/out.log"
+  tail -n 5 "$w/main/daemon.err" 2>/dev/null || true
+done
