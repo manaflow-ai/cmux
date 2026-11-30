@@ -1016,8 +1016,11 @@ pub fn place_demoting(
     // The cell in one pass (`router_score::Cell`): each candidate's lanes, tier and rent, and its
     // equivalence class, read from the registry by name once, not once per host.
     let cell = router_score::Cell::build(candidates, registry);
-    let mut weighed: Vec<Weighed> =
-        cell.members.iter().filter_map(|m| Some(weigh(candidates.get(m.at)?, m.lanes.clone(), work))).collect();
+    let mut weighed: Vec<Weighed> = cell
+        .members
+        .iter()
+        .filter_map(|m| Some(weigh(candidates.get(m.at)?, m.lanes.clone(), work)))
+        .collect();
     for w in weighed.iter_mut() {
         let name = canonical(&w.name);
         w.demoted = demoted.iter().find(|(n, _)| canonical(n) == name).map(|(_, l)| l.clone());
