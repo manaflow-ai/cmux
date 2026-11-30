@@ -589,6 +589,21 @@ def fronted(shown: list[dict], which: str, made: dict) -> bool:
     return False
 
 
+def still_running(error) -> bool:
+    """The CLI's own deadline passed while the app was still doing the action ("state": "in_progress", not_run false):
+    the focus is under way, not refused, so the front check after it decides (pure). Nightly 4632039939901 round 10
+    failed here at load 18: `tab focus` past its 1999 ms deadline with the work done and its opens still closing."""
+    text = error if isinstance(error, str) else json.dumps(error, default=str)
+    start = text.find("{")
+    try:
+        answer = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return False
+    data = answer.get("data") if isinstance(answer, dict) else None
+    return (isinstance(data, dict) and answer.get("code") == "timeout" and data.get("state") == "in_progress"
+            and data.get("not_run") is False)
+
+
 def put_front(inst: Instance, which: str, made: dict) -> str | None:
     """Puts the round's front in the front window before the quit, as a person leaves it; None, or why it failed."""
     if which == "first-run":
@@ -602,7 +617,7 @@ def put_front(inst: Instance, which: str, made: dict) -> str | None:
         steps = [lambda: inst.cmux("workspace", ws, "focus"), lambda: inst.cmux("tab", tab, "focus")]
     for step in steps:
         answer = step()
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not still_running(answer["error"]):
             return f"putting {which} in front failed: {answer['error']}"
     if not wait(lambda: fronted(front(inst.topology()), which, made), 0 if which == "first-run" else 10, 0.1):
         return f"{which} never showed in the front window: {json.dumps(front(inst.topology()))[:300]}"

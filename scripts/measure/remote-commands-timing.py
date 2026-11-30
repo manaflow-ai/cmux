@@ -319,17 +319,28 @@ while time.monotonic() < deadline:
             if isinstance(value, list):
                 rows += [r for r in value if isinstance(r, dict)]
     match = [r for r in rows if r.get("name") == ARGS.target]
-    if match and any(r.get("online", r.get("found") is not None) for r in match):
+    # `devices` rows carry state "connected" (run 46318785749 listed the target so for 30 min while an
+    # "online" key the rows never have read as missing); older shapes had online or found.
+    if any(r.get("state") == "connected" or r.get("online") is True or r.get("found") is not None for r in match):
         online = True
         break
     time.sleep(10)
-step("target online", online)
+step("target online", online, **({} if online else {"why": f"{ARGS.target} not listed connected in {ARGS.wait_online_s} s",
+                                                    "last_rows": [{k: r.get(k) for k in ("name", "state", "os")} for r in match]}))
 if not online:
     finish(3)
 
 # 3. Viewing in Full Control.
 t_view = time.monotonic()
-code, _, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
+# Run 46332943024 opened 2 s before the target's share host was set up ("offers no screen: Screen Sharing
+# does not list it yet"): listed connected is not yet shared, so the open is retried until it is (5 min).
+open_deadline = time.monotonic() + 300
+while True:
+    code, said, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
+    if code == 0 or "offers no screen" not in said + err or time.monotonic() > open_deadline:
+        break
+    time.sleep(5)
+t_view = time.monotonic()
 code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
