@@ -1,5 +1,4 @@
 import CmuxNextAgentPane
-import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSessionTransfer
@@ -65,16 +64,16 @@ extension SessionTransferService {
         var environment = ProcessInfo.processInfo.environment
         environment["ACPMUX_SOCKET"] = socket
         if let home = item.acpmuxHome { environment["ACPMUX_HOME"] = home }
-        struct Chat: Encodable { var session: String, to: String, interrupt: Bool, cwd: String? }
-        struct Arguments: Decodable { var arguments: [String] }
-        guard let arguments = CloudMoveCore().call("transfer_chat", Chat(session: session, to: own.socketPath, interrupt: interrupt, cwd: cwd),
-                                                   as: Arguments.self)?.arguments else { throw Failure.unavailable }
+        let arguments = ["--json", "transfer", session, "--to", own.socketPath] + (interrupt ? ["--interrupt"] : [])
+            + (cwd.map { ["--cwd", $0] } ?? [])
         // A pull past its deadline starts no move nobody waits for.
         try Task.checkCancellation()
         guard let result = try await Self.runToEnd(own.executable, arguments, environment: environment, limit: Self.chatMoveLimit) else {
             throw Failure.chatInChats
         }
-        return try Self.chatResult(session, result)
+        guard result.status == 0 else { throw Self.acpmuxFailure(result.stderr, status: result.status) }
+        let moved = try? JSONSerialization.jsonObject(with: result.stdout) as? [String: Any]
+        return moved?["sessionId"] as? String ?? session
     }
 
     /// Shows `session` of this build's acpmux in a new workspace of the active window (the tab
@@ -104,19 +103,18 @@ extension SessionTransferService {
         return info["status"] as? String != "closed"
     }
 
-    /// The moved chat's session here (acpmux's `sessionId`, else `session`), or its failure as acpmux's `--json`
-    /// error line tells it: a refusal the app words itself by its `detail`, else acpmux's message, else the text.
-    /// cmux-cloud-start-core `moves::session_transfer` (op `cloud_move_transfer_chat_result`).
-    private nonisolated static func chatResult(_ session: String, _ result: (status: Int32, stdout: Data, stderr: Data)) throws -> String {
-        struct Request: Encodable { var session: String, status: Int32, stdout: String, stderr: String }
-        struct ChatFailure: Decodable { var kind: String, folder: String?, reason: String? }
-        struct Reply: Decodable { var session: String?, failure: ChatFailure? }
-        let request = Request(session: session, status: result.status, stdout: String(decoding: result.stdout, as: UTF8.self),
-                              stderr: String(decoding: result.stderr, as: UTF8.self))
-        guard let reply = CloudMoveCore().call("transfer_chat_result", request, as: Reply.self) else { throw Failure.chatNotMoved("acpmux exited with \(result.status)") }
-        if let session = reply.session { return session }
-        if reply.failure?.kind == "folderMissing", let folder = reply.failure?.folder { throw Failure.chatFolderMissing(folder) }
-        throw Failure.chatNotMoved(reply.failure?.reason ?? "acpmux exited with \(result.status)")
+    /// The failed move as acpmux's `--json` error line (the last line of `stderr`) tells it: a
+    /// refusal the app words itself by its `detail`, else acpmux's message, else the text.
+    private nonisolated static func acpmuxFailure(_ stderr: Data, status: Int32) -> Failure {
+        let text = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let last = text.split(separator: "\n").last.map(String.init) ?? ""
+        let line = try? JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any]
+        let error = line?["error"] as? [String: Any]
+        if error?["detail"] as? String == "cwd_missing", let folder = (error?["data"] as? [String: Any])?["cwd"] as? String {
+            return .chatFolderMissing(folder)
+        }
+        if let message = error?["message"] as? String ?? line?["error"] as? String { return .chatNotMoved(message) }
+        return .chatNotMoved(text.isEmpty ? "acpmux exited with \(status)" : text)
     }
 
     /// Whether two paths name one file (a socket reached as `/tmp/…` and `/private/tmp/…`).

@@ -1,8 +1,6 @@
 import type { Env } from "./env.ts"
 import { handStub, indexStub, mintPairCode } from "./hand-api.ts"
-import { HAND_PROVIDERS } from "./providers/index.ts"
-import { sandboxProvider, withProviderKey, type SandboxProvider } from "./hand-providers.ts"
-import { resolveTeamProviderKey } from "./team-provider-keys.ts"
+import { sandboxProvider } from "./hand-providers.ts"
 import { randomB32, type HandCaller, type HandReply } from "./hand-wire.ts"
 
 /**
@@ -13,11 +11,6 @@ import { randomB32, type HandCaller, type HandReply } from "./hand-wire.ts"
  * provider is ready, the deployment names its own public origin (CLOUD_API_ORIGIN) and its machine
  * prefix (CLOUD_NAME_PREFIX). An owner has at most HAND_SANDBOX_MAX (default 3) live sandboxes.
  * A sandbox hand runs at level `full` by default: no classifier and no approvals (hand-levels.ts).
- *
- * Bring your own key: when the caller's team has its own key for a provider (team-provider-keys.ts),
- * the sandbox is made, run and deleted on that key (the team's account and credits); with no provider
- * named, a provider the team has a key for goes first. The hand row keeps the team, so the delete uses
- * the same account later (hand-do.ts dropSandbox).
  */
 
 const SANDBOX_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
@@ -41,25 +34,9 @@ export interface Sandbox {
   readonly online: boolean
 }
 
-/** The provider and the env to drive it with: the team's own key first (module docs), else the deployment's. */
-export const pickSandboxProvider = async (env: Env, caller: HandCaller, wanted: string | undefined, team: string | undefined): Promise<{ provider: SandboxProvider; env: Env; keyTeam: string | null } | null> => {
-  if (team) {
-    for (const id of wanted ? [wanted] : HAND_PROVIDERS.map((p) => p.id)) {
-      const key = await resolveTeamProviderKey(env, team, id, { user: caller.user }).catch(() => null)
-      if (!key) continue
-      const keyed = withProviderKey(env, id, key)
-      const provider = sandboxProvider(keyed, id)
-      if (provider) return { provider, env: keyed, keyTeam: team }
-    }
-  }
+export const createSandbox = async (env: Env, caller: HandCaller, name: string, wanted?: string): Promise<HandReply<Sandbox>> => {
   const provider = sandboxProvider(env, wanted)
-  return provider ? { provider, env, keyTeam: null } : null
-}
-
-export const createSandbox = async (env: Env, caller: HandCaller, name: string, wanted?: string, team?: string): Promise<HandReply<Sandbox>> => {
-  const picked = await pickSandboxProvider(env, caller, wanted, team)
-  const provider = picked?.provider
-  if (!picked || !provider) return unavailable(wanted ? `the sandbox provider ${wanted} is not set up on this deployment (no key configured)` : "sandboxes are off on this deployment")
+  if (!provider) return unavailable(wanted ? `the sandbox provider ${wanted} is not set up on this deployment (no key configured)` : "sandboxes are off on this deployment")
   // The deployment's own origin only (never a fallback to another environment): the sandbox pairs with it.
   const origin = (env.CLOUD_API_ORIGIN ?? "").replace(/\/$/, "")
   if (!/^https:\/\/[A-Za-z0-9.-]+$/.test(origin)) return unavailable("this deployment names no public https origin; a sandbox cannot reach it")
@@ -76,17 +53,17 @@ export const createSandbox = async (env: Env, caller: HandCaller, name: string, 
   if (!minted.ok) return minted
   const { hand, code } = minted.value
   const stub = handStub(env, hand)
-  const made = await provider.create(picked.env, { name: `${prefix}hand-${randomB32(12)}`, hand, owner: caller.user, deployment: origin })
+  const made = await provider.create(env, { name: `${prefix}hand-${randomB32(12)}`, hand, owner: caller.user, deployment: origin })
   if (!made) {
     // No id came back: the code is dropped now; a machine the provider made anyway carries this
     // deployment's tags, and the hourly sweep deletes it (hand-sweep.ts).
     await stub.discard()
     return { ok: false, error: { code: "hand.sandbox_failed", message: `the ${provider.id} sandbox was not created` } }
   }
-  await stub.setSandbox(made.id, provider.id, picked.keyTeam)
+  await stub.setSandbox(made.id, provider.id)
   // The code and name are checked shapes (PAIR_CODE, SANDBOX_NAME); a login shell gives the
   // image's tools (node, claude, opencode) on the PATH the hand's service keeps.
-  const exit = await provider.exec(picked.env, made.id, `bash -lc 'curl -fsSL ${origin}/hand/install.sh | sh -s -- --pair ${code} --name ${name}'`, INSTALL_TIMEOUT_MS)
+  const exit = await provider.exec(env, made.id, `bash -lc 'curl -fsSL ${origin}/hand/install.sh | sh -s -- --pair ${code} --name ${name}'`, INSTALL_TIMEOUT_MS)
   if (exit !== 0) {
     // The machine's output stays there: it may hold anything; the answer names only the exit.
     await stub.discard()

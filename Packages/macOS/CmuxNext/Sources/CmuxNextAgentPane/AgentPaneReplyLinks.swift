@@ -1,7 +1,6 @@
 public import AppKit
 public import CmuxNextSettings
 public import Foundation
-public import CmuxNextWakeups
 import CmuxNextCompat
 
 /// What cmux already knows about a web page a reply links to: its site's favicon (PNG) and the
@@ -13,29 +12,6 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
     public init(iconPNG: Data? = nil, title: String? = nil) {
         self.iconPNG = iconPNG
         self.title = title
-    }
-
-    /// Encodes a favicon already held by the host, without fetching another image.
-    @MainActor public static func png(_ image: NSImage) -> Data? {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
-    }
-}
-
-/// Favicon PNGs, each `NSImage` encoded once. The favicon loader hands back the same image for a
-/// cached icon, and every reply chip of that site asked for it again on the main actor (one PNG
-/// encode per link per request). Images are held weakly, so an icon the loader drops frees its
-/// PNG too. The App owns one per pane's reply links (AgentReplySites).
-@MainActor public final class AgentPaneFaviconPNGs {
-    private let encoded = NSMapTable<NSImage, NSData>.weakToStrongObjects()
-
-    public init() {}
-
-    public func png(_ image: NSImage) -> Data? {
-        if let cached = encoded.object(forKey: image) { return cached as Data }
-        guard let data = AgentPaneReplySite.png(image) else { return nil }
-        encoded.setObject(data as NSData, forKey: image)
-        return data
     }
 }
 
@@ -59,10 +35,6 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
     /// The composer's Copy and Cut (`composer.copy`): replaces the general pasteboard's contents
     /// with the items, in order; tests record them instead.
     public var copyItems: @MainActor ([NSPasteboardItem]) -> Bool = { AgentPaneImageCopies.writeGeneral($0) }
-    /// The app's file lane for bounded local clipboard staging.
-    public var copyWork: BackgroundWork?
-    let composerStaging = AgentPaneComposerStaging()
-    var composerCopyRevision = UUID()
     /// Save Image As…: asks where to save the file under the name (the system save panel).
     public var saveFile: @MainActor (_ file: URL, _ name: String) -> Void = { AgentPaneImageCopies.askToSave($0, name: $1) }
     /// A path menu's Save As…: the save panel, whose answer copies `file` only while `allowed()`
@@ -96,8 +68,6 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
     public var imageFolder = AgentPaneImageCopies.defaultFolder()
     /// Where a video's private copies are read and played from (``AgentPaneVideoInfo/snapshot(_:in:into:)``).
     var videoFolder = AgentPaneImageCopies.defaultFolder().deletingLastPathComponent().appendingPathComponent("Agent Videos", isDirectory: true)
-    /// The copies of ``videoFolder`` a video's reads share (``AgentPaneVideoCopies``).
-    let videoCopies = AgentPaneVideoCopies()
     public var browsers: any AgentPaneBrowserApps = AgentPaneWorkspaceBrowsers()
     /// What the host already has about a pull request (`pr.inspect`), with the age of it; it never
     /// waits on GitHub, and a stale link's refresh runs in the background at most once a minute
@@ -154,8 +124,8 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
             guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
             browsers.open(url, withApplicationAt: app)
             return AgentPaneReply.success()
-        case .inspect, .openPath, .loadImage, .loadMedia, .videoInfo, .videoProbes, .videoTranscript, .videoFrames, .quickLookVideo, .revealImage, .openImageInPane, .copyImage, .saveImage,
-             .quickLookImage, .dragImage, .dragFile, .previewPath, .copyComposer, .stageComposer, .copyStagedComposer:
+        case .inspect, .openPath, .loadImage, .loadMedia, .videoInfo, .videoTranscript, .videoFrames, .quickLookVideo, .revealImage, .openImageInPane, .copyImage, .saveImage,
+             .quickLookImage, .dragImage, .dragFile, .previewPath, .copyComposer:
             return AgentPaneModel.replyFailure(.openFailed)
         }
     }
@@ -239,20 +209,17 @@ extension AgentPaneModel {
                 "paths": places, "sites": sites,
                 "policy": [
                     "outsideRoots": setting.outsideRoots.rawValue, "remoteImages": setting.remoteImages.rawValue,
-                    "supportsFileLine": true,
                     "clickFreeImageHosts": AgentPaneSafeFetch.clickFreeImageHosts.sorted(),
                 ],
             ])
-        case .openPath(let path, let line):
-            return Self.replyResult(await openReplyPath(path, line: line))
+        case .openPath(let path):
+            return Self.replyResult(await openReplyPath(path))
         case .loadImage(let src, let auto):
             return await loadReplyImage(src, auto: auto)
         case .loadMedia(let src):
             return await loadReplyMedia(src)
         case .videoInfo(let src):
             return await videoInfo(src)
-        case .videoProbes(let src):
-            return await videoProbes(src)
         case .videoTranscript(let src):
             return await videoTranscript(src)
         case .videoFrames(let src, let times):
@@ -274,7 +241,7 @@ extension AgentPaneModel {
             return replyLinks.respond(toCard: request, consumeGesture: {
                 signInPage.map(transport.takeSignInPage) == true || transport.gestures.consume()
             }, openInCmux: onOpenPreview)
-        case .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .dragImage, .dragFile, .copyComposer, .stageComposer, .copyStagedComposer:
+        case .revealImage, .openImageInPane, .copyImage, .saveImage, .quickLookImage, .dragImage, .dragFile, .copyComposer:
             return await AgentPaneImageCopies.respond(to: request, in: self)
         case .previewPath(let path): return await previewReplyPath(path)
         }
@@ -282,7 +249,7 @@ extension AgentPaneModel {
 
     /// Opens a path chip (D4): the deny list first, then a gesture; inside a root it opens in
     /// cmux's file pages (a folder in Finder); outside, `agentPane.links.outsideRoots` decides.
-    func openReplyPath(_ text: String, line: Int? = nil) async -> Result<Void, AgentPaneReplyError> {
+    func openReplyPath(_ text: String) async -> Result<Void, AgentPaneReplyError> {
         // A chat on another machine never opens this Mac's files (cx-k21v), whatever
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
@@ -300,11 +267,11 @@ extension AgentPaneModel {
             case .confirm:
                 guard transport.gestures.consume() else { return .failure(.gestureRequired) }
                 guard await confirmOutside(resolved.path) else { return .failure(.notConfirmed) }
-                return await openResolved(resolved.path, line: line)
+                return await openResolved(resolved.path)
             }
         }
         guard transport.gestures.consume() else { return .failure(.gestureRequired) }
-        return await openResolved(resolved.path, line: line)
+        return await openResolved(resolved.path)
     }
 
     /// A Cloud chat's path chip (Leo, 2026-11-08: everything a local chat does): the file on the
@@ -337,7 +304,7 @@ extension AgentPaneModel {
     }
 
     /// Opens `path` after every check: a folder in Finder, a file in the pane's file pages.
-    private func openResolved(_ path: String, line: Int?) async -> Result<Void, AgentPaneReplyError> {
+    private func openResolved(_ path: String) async -> Result<Void, AgentPaneReplyError> {
         // Checked again here, after any confirmation: the chat may have turned remote while the
         // sheet was up (cx-k21v).
         guard !chatIsElsewhere else { return .failure(.pathOutsideRoots) }
@@ -349,11 +316,8 @@ extension AgentPaneModel {
             return .success(())
         }
         guard let url = AgentPaneFileOpen.resolve(canonical), let onOpenFile else { return .failure(.pathInvalid) }
-        if let line, replyLinks.settings().openCitationsInEditor {
-            return await onOpenFile(url, .editor, line) ? .success(()) : .failure(.openFailed)
-        }
         // A tab is cmux's file pages, which show any file as text and never run it.
-        return await onOpenFile(url, .tab, nil) ? .success(()) : .failure(.openFailed)
+        return await onOpenFile(url, .tab) ? .success(()) : .failure(.openFailed)
     }
 
     private func confirmOutside(_ path: String) async -> Bool {
@@ -447,6 +411,6 @@ extension AgentPaneModel {
     }
 
     static var replyFailedMessage: String {
-        String(localized: "agentPane.error.replyLink", defaultValue: "The app refused this link.", bundle: .localizedModule)
+        String(localized: "agentPane.error.replyLink", defaultValue: "The app refused this link.", bundle: .module)
     }
 }
