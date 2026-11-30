@@ -70,6 +70,10 @@ struct RemoteTmuxPaneTextReader {
             taken += Self.byteCount(of: rows)
             newestFirst.append(rows)
         }
+        // A cancel during the last capture (the screen of a pane with no history, or the
+        // oldest chunk) has no later check to meet. The caller drops a cancelled read's
+        // text, so return nothing and let its bytes go back.
+        guard !Task.isCancelled else { return nil }
         let lines = newestFirst.reversed().flatMap { $0 } + screenRows
         return RemoteTmuxPaneText(lines: lines, paneWidth: shape.paneWidth, isTruncated: plan.isTruncated || isCut)
     }
