@@ -2,6 +2,7 @@
 import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
+import { timedStep } from "./timing.ts";
 import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
@@ -372,7 +373,11 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       yield* journal.checkSend();
       // The slot is taken before the send begins, so a refusal sent nothing and the same key's retry starts clean,
       // like a failed image read above. beginSend still decides in the ledger's transaction (a race since checkSend).
-      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
+      // The slot wait is named on the answer too (`server-timing: admit`), as a start's is: cmux-platform's start trace
+      // puts it on the create's provider_create span, so a slow create says whether this queue or the provider held it
+      // (cmuxterm-hq goals/rfd0135-first-reply-30s.md: provider_create 46755 ms in stub run 46316599007, unsplit).
+      const admit = admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
+      const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
       const token = yield* journal.beginSend().pipe(Effect.onError(() => release));
       // Staging, 2026-11-27 05:51-06:01Z: in a burst of creates the provider held POST /v5/vms past the 120 s cut, 13
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a

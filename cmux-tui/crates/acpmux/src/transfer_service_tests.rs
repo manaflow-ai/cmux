@@ -77,4 +77,49 @@ fn only_the_relay_capacity_codes_count_as_capacity() {
     assert!(capacity_refusal("relay allocation is temporarily unavailable (relay code slot-busy)"));
     assert!(!capacity_refusal("relay allocation is temporarily unavailable (relay code other)"));
     assert!(!capacity_refusal("credential-unavailable: the machine's relay ticket expired"));
+    // The self-hosted relay's codes (2026-11-30 13:14Z session-move-gcp run).
+    assert!(capacity_refusal(
+        "link transport failed: relay allocation is temporarily unavailable \
+         (relay code slot-allocation-rate-limit): relay allocation rate limit for this slot was reached"
+    ));
+    assert!(!capacity_refusal(
+        "relay allocation is temporarily unavailable (relay code slot-offline)"
+    ));
+}
+
+/// Every code either relay sends as a capacity refusal counts as one here: the self-hosted relay's
+/// `RelayError::capacity("CODE", ...)` and the Cloudflare relay's `capacity(socket, "CODE", ...)`.
+#[test]
+fn every_relay_capacity_code_counts() {
+    let sources = [
+        include_str!("../../cmux-relay/src/relay.rs"),
+        include_str!("../../cmux-relay/src/relay_inline.rs"),
+        include_str!("../../../relays/cloudflare-do/src/slot.rs"),
+    ];
+    let mut found = Vec::new();
+    for source in sources {
+        for marker in ["RelayError::capacity(", "capacity(socket,"] {
+            for (at, _) in source.match_indices(marker) {
+                // A literal code only: the Cloudflare relay's named ones (`standby-capacity` refuses a
+                // daemon's standby socket, `daemon-offline` a machine that is gone) are not a dial's
+                // passing capacity.
+                let Some(code) = source[at + marker.len()..].trim_start().strip_prefix('"') else {
+                    continue;
+                };
+                let code = &code[..code.find('"').unwrap()];
+                if code.starts_with("slot-") {
+                    found.push(code.to_string());
+                }
+            }
+        }
+    }
+    assert!(found.len() >= 5, "the relay sources moved; found {found:?}");
+    for code in found {
+        assert!(
+            capacity_refusal(&format!(
+                "relay allocation is temporarily unavailable (relay code {code})"
+            )),
+            "relay capacity code {code} is not in CAPACITY_CODES (hub_carrier_capacity.rs)"
+        );
+    }
 }
