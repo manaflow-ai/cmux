@@ -1292,11 +1292,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard chrome == .embedded, insets != embeddedInsets else { return }
         embeddedInsets = insets
         tuiTop.constant = insets.top
-        // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset: row 0 at rest is at full brightness, and only rows scrolled
-        // up under the status bar fade (R1-5).
+        // Solid down to the top inset (`TerminalStatusScrim`): row 0 at rest is
+        // at full brightness and no row above it shows between it and the bar.
         statusScrimHeight?.constant = insets.top
-        if insets.top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((insets.top - 18) / insets.top)), 1] }
+        statusScrim.gradient.locations = TerminalStatusScrim.locations.map { NSNumber(value: $0) }
+        if groundInstalled { scrimGround.setFade(alphas: [1, 1, 0], locations: statusScrim.gradient.locations) }
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
