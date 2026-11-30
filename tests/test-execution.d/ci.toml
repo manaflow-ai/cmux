@@ -339,6 +339,10 @@ path = "tests/test_ci_sparse_checkout_runs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_rust_target_slots.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
@@ -1224,6 +1228,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_runs_on_fallback.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_runs_on_live_set.py"
 lane = "linux-guard"
 
 [[test]]

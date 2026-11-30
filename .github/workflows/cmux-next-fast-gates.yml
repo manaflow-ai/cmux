@@ -76,8 +76,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve:
@@ -650,6 +650,9 @@ jobs:
             # tests/test_outbound_hosts.py reads the host list; the Bun cache keys hash these lockfiles.
             /docs/privacy.md
             /agent-chat/bun.lock
+            # check:motion-scale (gen-motion-scale.py) writes the chat's spinner period here; without it the check
+            # crashed on every run, the base's too (tests/test_fast_gates_sparse_covers_check_inputs.py).
+            /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
             *.xcstrings
@@ -839,7 +842,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # Compile breaks, on every pull request head the router starts this workflow for, in minutes. Leo, 2026-11-29: "you
   # guys absolutely need to be rushing to fix compile breaks man and compile breaking logic needs to be part of
@@ -1110,7 +1113,9 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       - name: Link the pool warm clippy target
@@ -1197,8 +1202,31 @@ jobs:
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
           } >> "$GITHUB_OUTPUT"
 
+      # The R2 cmux-tui/target entry (below) is dependencies only (cargo_target_strip.py), so every run still rebuilt the workspace
+      # crates: 14.7-18.1 min median compile step per hour 15-18Z 2026-11-29 after #68260 (timing feed, ~100 jobs an
+      # hour, 19.5 runner-min per merged PR 13-17Z). cmux-tui-clippy-seed.yml writes the base's whole-workspace clippy
+      # build (dependencies plus the workspace delta with source mtimes) on feat-cmux-next, as cmux-tui-spec.yml's
+      # clippy job and the fleet's clippy-changed step read it: cargo then rechecks only what the change touched and
+      # its dependents. A miss leaves the compile on cmux-tui/target as before.
+      - name: Seed the compile target from the base's clippy build
+        id: clippy-seed
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
+      # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
       - name: Restore the cargo build from R2
-        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' }}
+        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1223,27 +1251,6 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      # The R2 entry above is dependencies only (cargo_target_strip.py), so every run still rebuilt the workspace
-      # crates: 14.7-18.1 min median compile step per hour 15-18Z 2026-11-29 after #68260 (timing feed, ~100 jobs an
-      # hour, 19.5 runner-min per merged PR 13-17Z). cmux-tui-clippy-seed.yml writes the base's whole-workspace clippy
-      # build (dependencies plus the workspace delta with source mtimes) on feat-cmux-next, as cmux-tui-spec.yml's
-      # clippy job and the fleet's clippy-changed step read it: cargo then rechecks only what the change touched and
-      # its dependents. A miss leaves the compile on cmux-tui/target as before.
-      - name: Seed the compile target from the base's clippy build
-        id: clippy-seed
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
-          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
-            echo "dir=$dir" >> "$GITHUB_OUTPUT"
-          else
-            echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-
       - name: Compile the changed cmux-tui crates and their dependents
         timeout-minutes: 25
         env:
@@ -1251,15 +1258,29 @@ jobs:
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
-          # A change to a crate acpmux and cmux-tui-lib both depend on (cmux-config) compiles their lib tests side by
-          # side; at the default 6 GiB a job (-j4 in a 25 GiB pool slot) the kernel SIGKILLed both rustc on three
-          # attempts (PR #67096, jobs 141444866162, 141460166575, 141495539350). Sized like the daemon tests
-          # (cmux-next-member-tests.sh), which hit the same pair at -j2: 1 job in a 25 GiB slot, up to 4 on bigger ones.
-          export CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-16}" --max 4)"
+          # Parallel first, serial only after a kill. A change to a crate acpmux and cmux-tui-lib both depend on
+          # (cmux-config) compiles their lib tests side by side, and at -j4 in a 25 GiB pool slot the kernel SIGKILLed
+          # both rustc (PR #67096, jobs 141444866162, 141460166575, 141495539350). #68707 then ran every PR at one rustc
+          # per 16 GiB: -j1 in a 25 GiB slot, so the compile step median went 17.6 to 27 min and the step's 25-min cap
+          # failed heads with no compile error (job 141520495789, 23Z 2026-11-29). Now the first pass runs at the
+          # memory's 6 GiB a job (cargo-mem-jobs.sh default, at most 4); when a rustc was killed (cmux-tui-clippy-changed.py
+          # prints "the compiler was killed"), the same command runs again at -j1, where cargo finds every unit the
+          # first pass finished fresh and builds only the rest. CMUX_TUI_COMPILE_GIB_PER_RUSTC sizes the first pass.
+          export CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-6}" --max 4)"
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
+          log="$RUNNER_TEMP/cmux-tui-compile.log"
+          # The step shell is `bash -e`: with pipefail, a first pass that fails ended the step right here, so the -j1
+          # pass below never ran after a SIGKILL (jobs 141558656932, 141560402586, 141565158228, 01Z 2026-11-30).
+          # Each pass's status is read into rc instead.
+          set +e
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
+            echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
+            CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
+          fi
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
@@ -1475,7 +1496,9 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       - name: Rust panic ratchet on the merge, against the tip
