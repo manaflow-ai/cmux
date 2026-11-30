@@ -160,6 +160,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -361,6 +368,7 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
