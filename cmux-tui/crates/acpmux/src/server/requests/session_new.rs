@@ -19,6 +19,9 @@ pub(super) async fn create(
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
     let mut phases = crate::create_phases::CreatePhases::start();
+    // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let _start = crate::daemon::exe_swap::start_in_flight();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
     // The local app starts a preset by its id only: anything that
