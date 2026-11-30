@@ -1,0 +1,10 @@
+ci-step recap-exports-69706: scripts/cmux-next/regenerate-action-exports.sh .build/exports at c404a3b4503a2267622f99856e0e8524ac92dc14: exit 1
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+error: SwiftCompile normal arm64 /Volumes/ephemeral0/cmux-build-fleet/step-warm/slot-3/wsrc/Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/CloudSetup.swift failed with a nonzero exit code. Command line:     cd /Volumes/ephemeral0/cmux-build-fleet/step-warm/slot-3/wsrc/Packages/macOS
+error: Build failed
+ci-step recap-exports-69706 exited 1
