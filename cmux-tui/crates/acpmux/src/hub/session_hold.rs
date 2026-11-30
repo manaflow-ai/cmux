@@ -122,6 +122,18 @@ fn entry_matches(entry: &str, name: &str, id: &str) -> bool {
 /// another tool, or a hold the host slept through, thaws within this.
 pub const THAW_POLL_MS: u64 = 60_000;
 
+/// How long the thaw task sleeps before it reads the fleet hold again, at `now` (ms since the
+/// epoch): to the active hold's lift, within [`THAW_POLL_MS`]. `None`: no timer, until a wake.
+/// `file_watched`: a change of the hold's file wakes the task.
+pub(crate) fn thaw_sleep_ms(hold: &FleetHold, now: u64, file_watched: bool) -> Option<u64> {
+    let _ = file_watched;
+    if hold.active(now) {
+        Some(hold.lifts_at().saturating_sub(now).min(THAW_POLL_MS))
+    } else {
+        Some(THAW_POLL_MS)
+    }
+}
+
 /// The fleet hold a daemon read last, by the file's modification time.
 #[derive(Default)]
 pub(crate) struct FleetHoldCache {
@@ -373,16 +385,18 @@ impl Hub {
                     let rearm = hub.fleet_thaw.notified();
                     // The hold as it was: its thaw order is the one that lifts.
                     let hold = hub.fleet_hold();
-                    let now = now_ms();
-                    let ms = if hold.active(now) {
-                        hold.lifts_at().saturating_sub(now).min(THAW_POLL_MS)
-                    } else {
-                        THAW_POLL_MS
+                    let sleep = async {
+                        match thaw_sleep_ms(&hold, now_ms(), false) {
+                            Some(ms) => {
+                                tokio::time::sleep(std::time::Duration::from_millis(ms)).await
+                            }
+                            None => std::future::pending().await,
+                        }
                     };
                     tokio::select! {
                         () = hub.shutdown.notified() => break,
                         () = rearm => {}
-                        () = tokio::time::sleep(std::time::Duration::from_millis(ms)) => {}
+                        () = sleep => {}
                     }
                     let thawed = hub.thaw_fleet(&was, &hold);
                     if !thawed.is_empty() {
