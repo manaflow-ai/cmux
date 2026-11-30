@@ -1125,6 +1125,26 @@ fn a_relay_label_is_left_out_of_a_preview_and_nothing_else_is() {
     assert_eq!(relay_body("plain words"), "plain words");
 }
 
+/// A program with no session of its own, labelled by `send_label` with where answers go. Leo,
+/// 2026-11-30: "but why isn't this simply rendered properly if we can see the format".
+#[test]
+fn a_programs_relay_label_is_left_out_of_a_preview_too() {
+    let program = |reply_a: &str, reply_b: &str| {
+        format!(
+            "[message 36f58d24a1b2 from gcp-agent-lane-2/asks-reconciler (a program with no \
+             session, not Leo; answer {reply_a} with `cmux agent send {reply_b} ...`), relayed by \
+             the lane-gh broker; its text ends at \"[end of message 36f58d24a1b2]\"]\n\n\
+             asks: 3 done\nmore\n\n[end of message 36f58d24a1b2]"
+        )
+    };
+    let text = program("gcp-agent-lane-2/coord", "gcp-agent-lane-2/coord");
+    assert_eq!(relay_body(&text), "asks: 3 done\nmore");
+    assert_eq!(preview(&text), "asks: 3 done");
+    // An answer address the label does not repeat is no label.
+    let odd = program("gcp-agent-lane-2/coord", "someone/else");
+    assert_eq!(relay_body(&odd), odd);
+}
+
 /// Leo, 2026-11-07, on "Received 4 messages" (three of them "NAME (self-declared,
 /// unauthenticated)" with the broker's label as their text): "Why does it say it's self-declared
 /// if we can just detect the thing?" A relayed sender reads as the relay vouched for it, the

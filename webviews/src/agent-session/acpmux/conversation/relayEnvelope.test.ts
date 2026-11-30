@@ -163,3 +163,43 @@ test("a whole message that only starts like a head keeps its body; a cut preview
   // A thread's preview cut inside a real head holds none of the message.
   expect(withoutRelayHead(relayed(body).slice(0, 120))).toBe("");
 });
+
+/// A program with no session of its own, as the broker labels it (leo-workspace tools/lane-gh-broker
+/// `send_label`, REPLY set), from Leo's screenshot of 2026-11-30 05:57Z.
+function programRelayed(
+  body: string,
+  { id = "36f58d24a1b2", from = "gcp-agent-lane-2/asks-reconciler", reply = "gcp-agent-lane-2/coord" } = {},
+) {
+  return [
+    `[message ${id} from ${from} (a program with no session, not Leo; answer ${reply} with \`cmux agent send ${reply} ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
+    "",
+    body,
+    "",
+    `[end of message ${id}]`,
+  ].join("\n");
+}
+
+test("a program's label is read too, with where answers go", () => {
+  // Leo, 2026-11-30: "but why isn't this simply rendered properly if we can see the format".
+  expect(relayEnvelope(programRelayed(body))).toEqual({
+    id: "36f58d24a1b2",
+    sender: "gcp-agent-lane-2/asks-reconciler",
+    relay: "the lane-gh broker",
+    replyTo: "gcp-agent-lane-2/coord",
+    body,
+  });
+  // The answer address must be the one the label names twice; a mismatch is no label.
+  const mismatched = programRelayed(body).replace("send gcp-agent-lane-2/coord", "send someone/else");
+  expect(relayEnvelope(mismatched)).toBeUndefined();
+  // A preview cut after the head reads from the message's first words.
+  const head = programRelayed(body).split("\n")[0]!;
+  expect(withoutRelayHead(`${head} **#36125** is green`)).toBe("**#36125** is green");
+});
+
+test("a program's relayed message is its sender's card, the label left out", () => {
+  const text = programRelayed(body);
+  expect(incomingPrompt(text, { client: "acpmux-cli#1@gcp-agent-lane-2" })).toEqual({
+    kind: "message",
+    message: { name: "gcp-agent-lane-2/asks-reconciler", text: body, raw: text },
+  });
+});

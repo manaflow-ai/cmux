@@ -848,6 +848,24 @@ fn preview(text: &str) -> String {
     if cut.len() < line.len() { format!("{cut}…") } else { cut }
 }
 
+/// Whether a broker head names its sender as an agent (`(an agent, not Leo)`) or as a program with
+/// no session of its own (`(a program with no session, not Leo; answer REPLY with `cmux agent send
+/// REPLY ...`)`, leo-workspace tools/lane-gh-broker `send_label`), the same REPLY both times. Leo,
+/// 2026-11-30, on a program's label drawn raw: "but why isn't this simply rendered properly if we
+/// can see the format".
+fn relay_sender_marked(head: &str) -> bool {
+    if head.contains(" (an agent, not Leo), relayed by ") {
+        return true;
+    }
+    let Some((_, rest)) = head.split_once(" (a program with no session, not Leo; answer ") else {
+        return false;
+    };
+    let Some((reply, rest)) = rest.split_once(" with `cmux agent send ") else { return false };
+    !reply.is_empty()
+        && !reply.contains(char::is_whitespace)
+        && rest.starts_with(&format!("{reply} ...`), relayed by "))
+}
+
 /// The message inside the lane-gh broker's label (`[message N from VM/LANE (an agent, not Leo),
 /// relayed by the lane-gh broker; its text ends at "[end of message N]"]`, the text, then
 /// `[end of message N]`), else `text` as written. The agent still gets the label (it keeps a lane's
@@ -863,7 +881,7 @@ pub(crate) fn relay_body(text: &str) -> &str {
     let nonce_ok = (4..=64).contains(&nonce.len())
         && nonce.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let ends = format!("; its text ends at \"[end of message {nonce}]\"]");
-    if !nonce_ok || !head.contains(" (an agent, not Leo), relayed by ") || !head.ends_with(&ends) {
+    if !nonce_ok || !relay_sender_marked(head) || !head.ends_with(&ends) {
         return text;
     }
     // The closing marker is the last line, a line of its own; one inside the text never ends it.

@@ -395,6 +395,20 @@ struct RelayEnvelope: Hashable, Sendable {
     var body: String
 
     private static let notLeo = " (an agent, not Leo), relayed by "
+    private static let program = " (a program with no session, not Leo; answer "
+
+    /// Where the head's sender label sits: an agent's, or a program's with no session that names
+    /// where answers go twice, the same REPLY (leo-workspace tools/lane-gh-broker `send_label`). Leo,
+    /// 2026-11-30: "but why isn't this simply rendered properly if we can see the format".
+    private static func senderLabel(_ line: String) -> Range<String.Index>? {
+        if let agent = line.range(of: notLeo) { return agent }
+        guard let start = line.range(of: program), let with = line.range(of: " with `cmux agent send ", range: start.upperBound..<line.endIndex)
+        else { return nil }
+        let reply = line[start.upperBound..<with.lowerBound]
+        let tail = "\(reply) ...`), relayed by "
+        guard !reply.isEmpty, !reply.contains(where: \.isWhitespace), line[with.upperBound...].hasPrefix(tail) else { return nil }
+        return start.lowerBound..<line.index(with.upperBound, offsetBy: tail.count)
+    }
 
     init(id: String, sender: String, body: String) {
         self.id = id
@@ -419,7 +433,7 @@ struct RelayEnvelope: Hashable, Sendable {
 
     /// The nonce and sender of a whole head line.
     private static func head(_ line: String) -> (id: String, sender: String)? {
-        guard line.hasPrefix("[message "), let from = line.range(of: " from "), let label = line.range(of: notLeo),
+        guard line.hasPrefix("[message "), let from = line.range(of: " from "), let label = senderLabel(line),
               from.upperBound <= label.lowerBound else { return nil }
         let id = String(line[line.index(line.startIndex, offsetBy: 9)..<from.lowerBound])
         guard (4...64).contains(id.count), id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }

@@ -5,7 +5,11 @@
 // Leo's; the transcript draws the message as its sender's card and leaves the label out (Leo,
 // 2026-11-05: "It probably shouldn't be displaying it in that kind of raw way. Like we don't need to
 // render it like this, in either here nor the iOS thing."). The prompt the agent got is unchanged
-// (`raw`). The iOS chat reads the same form (CmuxMobileAgentChat RelayEnvelope.swift).
+// (`raw`). The iOS chat reads the same form (CmuxMobileAgentChat RelayEnvelope.swift), and acpmux
+// its previews (hub/inbox.rs `relay_body`). A program with no session of its own is labelled
+// `(a program with no session, not Leo; answer REPLY with `cmux agent send REPLY ...`)` instead
+// (leo-workspace tools/lane-gh-broker `send_label`); Leo, 2026-11-30, on one drawn raw: "but why
+// isn't this simply rendered properly if we can see the format".
 
 import { bareSender } from "./senderIdentity";
 
@@ -18,6 +22,8 @@ export type RelayEnvelope = {
   declared?: true;
   /// Who relayed it (`the lane-gh broker`).
   relay: string;
+  /// A program with no session sent it; answers go to this address instead (the label's `answer REPLY`).
+  replyTo?: string;
   /// The message as the lane wrote it.
   body: string;
 };
@@ -25,10 +31,10 @@ export type RelayEnvelope = {
 // The sender may carry the suffix an older acpmux wrote into a name it could not verify
 // (senderIdentity.ts): " (self-declared, unauthenticated)".
 const HEAD =
-  /^\[message ([A-Za-z0-9_-]{4,64}) from ([^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))?) \(an agent, not Leo\), relayed by ([^\n;[\]]{1,80}); its text ends at "\[end of message \1\]"\]$/;
+  /^\[message ([A-Za-z0-9_-]{4,64}) from ([^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))?) \((?:an agent, not Leo|a program with no session, not Leo; answer ([^\s`()[\]]{1,160}) with `cmux agent send \3 \.\.\.`)\), relayed by ([^\n;[\]]{1,80}); its text ends at "\[end of message \1\]"\]$/;
 /// The head alone, at the start of a one-line preview (an inbox thread's).
 const HEAD_PREFIX =
-  /^\[message ([A-Za-z0-9_-]{4,64}) from [^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))? \(an agent, not Leo\), relayed by [^\n;[\]]{1,80}; its text ends at "\[end of message \1\]"\]\s*/;
+  /^\[message ([A-Za-z0-9_-]{4,64}) from [^\n()[\]]{1,160}?(?: \(self-declared, unauthenticated\))? \((?:an agent, not Leo|a program with no session, not Leo; answer ([^\s`()[\]]{1,160}) with `cmux agent send \2 \.\.\.`)\), relayed by [^\n;[\]]{1,80}; its text ends at "\[end of message \1\]"\]\s*/;
 
 /// The message in `text` when the whole of it is one broker label, closed by its own nonce on the
 /// last line; undefined for anything else, which then reads as written. A closing line inside the
@@ -50,7 +56,8 @@ export function relayEnvelope(text: string): RelayEnvelope | undefined {
     id,
     sender: sender.name,
     ...(sender.declared && { declared: true as const }),
-    relay: head[3]!.trim(),
+    relay: head[4]!.trim(),
+    ...(head[3] && { replyTo: head[3] }),
     body: trimmed.slice(headEnd + 1, bodyEnd).trim(),
   };
 }
