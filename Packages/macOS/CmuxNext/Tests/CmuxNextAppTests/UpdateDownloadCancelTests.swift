@@ -60,7 +60,7 @@ import Testing
             return true
         }
         var downloads = 0
-        updater.acceptAvailable = { downloads += 1 }
+        updater.acceptAvailable = { _ in downloads += 1; return false }
         updater.send(.attemptRequested)
         for phase: UpdateIndicatorPhase in [.checking, .downloading(.starting), Self.downloading] {
             updater.debugIndicatorPhase = phase
@@ -138,7 +138,7 @@ import Testing
             return true
         }
         var downloads = 0
-        updater.acceptAvailable = { downloads += 1 }
+        updater.acceptAvailable = { _ in downloads += 1; return false }
         updater.send(.attemptRequested)
         updater.debugIndicatorPhase = Self.downloading
         updater.syncFlowPhase()
