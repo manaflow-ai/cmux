@@ -58,7 +58,31 @@ The JSON (`phone-mac-reconnect/v1`) is what the NOW metric reads.
 
 ## Results
 
-Pending: the n=16 fleet run on this PR's head (cmux#70069) fills this in.
+Link leg, n=16 per cell, 0/16 failures in every cell, fleet run
+[46490787243](https://github.com/manaflow-ai/cmux/actions/runs/46490787243) on e18e4d534aaa (8-core runner).
+Time to live (first fresh record after the condition ends), p50/p95 in ms. Bold misses the target.
+30 of 32 cells meet it. First content p50 is ~345-418 ms for background/outage cells and 66-274 ms for path cells.
+
+| cell | target | direct idle | direct duress | relay idle | relay duress |
+|---|---|---|---|---|---|
+| bg-5 | 2,000 | 85/86 | 265/403 | 158/160 | 251/326 |
+| bg-60 | 2,000 | 73/74 | 1,354/1,878 | 147/149 | 1,223/1,292 |
+| wifi-cell | 1,000 | 23/23 | 45/46 | 45/46 | 45/46 |
+| cell-wifi | 1,000 | 3/3 | 3/3 | 5/5 | 5/6 |
+| handoff | 1,000 | 37/37 | 391/965 | 74/75 | 329/482 |
+| airplane | 2,000 | 109/111 | 966/1,236 | 110/112 | 957/1,218 |
+| sleep | 2,000 | 72/74 | 1,360/1,956 | 147/149 | 1,220/1,310 |
+| failover | 2,000 | 36/38 | 37/38 | **9,788/9,792** | **2,624/9,603** |
+
+Findings:
+
+- Relay failover misses: ~9.8 s matches the 10 s keepalive `BEAT`
+  (`cmux-next-ios/rust/crates/cmux-mobile-link/src/keepalive.rs`). A dead relay seems to be noticed only when a beat
+  goes unanswered, not when the socket closes. This is the fix candidate for part 3 ("recovers").
+- Under duress, bg-60, sleep and the handoff p95 are close to their bounds (1.9 s of 2 s; 965 ms of 1 s).
+- Path changes (wifi-cell, cell-wifi) stay under 50 ms to live, so they cause no visible drop at the link layer.
+- Pending: bg-600 and bg-3600 (split by seed across fleet jobs) and the simulator foreground leg
+  (`ResumeFromSwitchUITests`); this section gets them when they land.
 
 Earlier p50s from the first part 1 lane (LTE profile, n=16, 0/16 failures), in ms direct/relay: handoff idle 46/79,
 handoff duress 678/336, sleep idle 76/151, sleep duress 1335/1254; first content ~384-450.
