@@ -154,6 +154,30 @@ class GalleryHealthBaseReds(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertLess(int(judge["timeout-minutes"]), int(workflow["jobs"]["health"]["timeout-minutes"]))
 
+    def test_a_shard_counts_only_live_jobs_on_its_host(self) -> None:
+        # Batch 46515698998: a name-only pgrep said 13 jobs on a one-runner pool VM, so the shard took 2 of 8
+        # CPUs and timed out. Only a Runner.Worker under a live Runner.Listener is a job.
+        run = step("Render the gallery and judge it")["run"]
+        self.assertNotIn("pgrep -c -f 'Runner\\.Worker'", run)
+        self.assertIn("ps -eo pid=,ppid=,args= 2>/dev/null | awk -f runner-jobs.awk", run)
+        self.assertLess(run.index('cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"'), run.index("runner-jobs.awk"))
+        awk = ROOT / "scripts" / "gallery-matrix" / "runner-jobs.awk"
+        listener = "/home/runner/actions-runner/bin/Runner.Listener run --startuptype service"
+        worker = "/home/runner/actions-runner/bin/Runner.Worker spawnclient 101 102"
+
+        def count(ps: str) -> str:
+            return subprocess.run(["awk", "-f", str(awk)], input=ps, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+
+        # One runner, its job, eleven orphaned workers and a shell whose arguments name the worker.
+        strays = "".join(f"{300 + n} 1 {worker}\n" for n in range(11))
+        self.assertEqual(count(f"10 1 {listener}\n11 10 {worker}\n{strays}12 11 bash -c pgrep Runner.Worker\n"),
+                         "1 11")
+        # Two runners on one VM (runner, runner2), both busy.
+        self.assertEqual(count(f"10 1 {listener}\n11 10 {worker}\n20 1 {listener}\n21 20 {worker}\n"), "2 0")
+        # No listener in sight (a container job): 0, which the step floors to the whole host.
+        self.assertEqual(count("1 0 /sbin/init\n"), "0 0")
+
     def test_the_shard_count_matches_the_matrix(self) -> None:
         # The plan job sizes the matrix; health.ts splits the cases over exactly the shards that started.
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
