@@ -76,11 +76,16 @@ impl Hub {
         self.catch_up(session);
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
-        if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
+        let (checkpoint, read) = self.fold_checkpoint_reading(session, incarnation, settled);
+        if let Some(checkpoint) = checkpoint {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
-        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
-        if settled > crate::hub::processes::FOLD_WINDOW {
+        // A fold of a long stretch freed what it read; its pages go back once, not kept for
+        // reuse. A turn-end save resumes the last checkpoint and reads a minute of records: it
+        // trimmed every arena under each arena's lock all the same, as the chat's sends ran. A
+        // 100M chat's send p95 read 1.38x the 1M chat's (median of three ladders) while a 1G
+        // chat's, whose bigger checkpoint spaces its saves past the sends, read 1.0x.
+        if read > crate::hub::processes::FOLD_WINDOW {
             crate::heap_return::return_freed();
         }
     }
@@ -385,8 +390,10 @@ impl Hub {
         // The last record a checkpoint may hold.
         let bound = settled.map(|settled| settled.min(turn_bound));
         let mut folded = from.saturating_sub(1);
+        // Where the line of `folded` is, when the scan read it in place.
+        let mut folded_at = None;
         let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
-        let scanned = self.store.scan_heads_from(&session.id, from, next, &mut |head, at| {
+        let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
@@ -397,21 +404,37 @@ impl Hub {
             if let Some(unstarted) = unstarted.as_mut() {
                 unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
             }
-            folded = folded.max(head.seq);
+            if head.seq >= folded {
+                (folded, folded_at) = (head.seq, at);
+            }
             true
-        });
+        };
+        // A host not started yet, from the log's start (no checkpoint yet: a daemon's first load
+        // of a long chat, `checkpoint_after_load`): no record is its own, so a fold steps only
+        // its starts, turns, permissions and subagents (`open_work_reads`, `seed_step`), and
+        // every record of the open last turn. The rest is passed as it is, so the closed
+        // segments are read from their kind copies, which hold those. Read whole, the first
+        // start of a 1 GB god chat read 1.08 GB more in the background (`stress::god_chat`).
+        let scanned = if resume && incarnation == UNSTARTED && from == 0 {
+            let raw_from = if last_turn_starts { last_turn } else { u64::MAX };
+            self.store.scan_adoption_heads(&session.id, raw_from, &mut visit)
+        } else {
+            self.store.scan_heads_from(&session.id, from, next, &mut visit)
+        };
         // Kept at the end (the usual adoption: no record past the settled one): the folds move
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
-        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
+        // its own last line, so the next fold starts past it (`scan_heads_from`).
         let work_fold = if bound.is_some() && kept.is_none() {
             let work_fold = folds.work.clone();
-            kept = Some((folded, None, folds, unstarted));
+            kept = Some((folded, folded_at, folds, unstarted));
             work_fold
         } else {
             folds.work
         };
         let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
+        work.read_from = from;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
             && !self.logs_host_seq(session, seq, work.last_host_seq)
@@ -441,9 +464,21 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> Option<Checkpoint> {
+        self.fold_checkpoint_reading(session, incarnation, settled).0
+    }
+
+    /// [`Self::fold_checkpoint`] and how many records the fold read: past the checkpoint it
+    /// resumed, only those since.
+    pub(super) fn fold_checkpoint_reading(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        settled: u64,
+    ) -> (Option<Checkpoint>, u64) {
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        self.keep_processes(session, &mut work, checkpoint)
+        let read = settled.saturating_add(1).saturating_sub(work.read_from);
+        (self.keep_processes(session, &mut work, checkpoint), read)
     }
 
     /// The checkpoint of an incarnation not started yet through `settled`.
