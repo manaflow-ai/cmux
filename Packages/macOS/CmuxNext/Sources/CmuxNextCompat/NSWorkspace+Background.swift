@@ -15,16 +15,19 @@ extension NSWorkspace {
     /// OK, and one with an app starts that app (cmux17 and cmuxs-mac-mini-6, `vscode://auth?code=1`,
     /// 2026-11-30). Opens here are refused, said on stderr, and reported as not opened;
     /// a test injects its own opener and asserts on the URL instead.
+    /// A harness-driven app (`CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS=1`, any build) refuses too: the
+    /// mini-6 alert came from a cmux app a live auth-flows run drove (browser-auth-flows-live.py c10).
     /// Detector: scripts/lint-test-workspace-opens.py (no test target calls NSWorkspace's opens).
     public static let refusesOpensInTestProcess: Bool = {
         let process = ProcessInfo.processInfo
         return ["swiftpm-testing-helper", "xctest"].contains(process.processName)
+            || process.environment["CMUX_NEXT_TEST_RECORD_EXTERNAL_OPENS"] == "1"
             || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains { process.environment[$0] != nil }
     }()
 
     private func refusedInTest(_ url: URL) -> Bool {
         guard Self.refusesOpensInTestProcess else { return false }
-        FileHandle.standardError.write(Data("NSWorkspace: a test process does not open \(url.absoluteString) (inject an opener)\n".utf8))
+        FileHandle.standardError.write(Data("NSWorkspace: a test or harness-driven process does not open \(url.absoluteString) (inject an opener)\n".utf8))
         return true
     }
 

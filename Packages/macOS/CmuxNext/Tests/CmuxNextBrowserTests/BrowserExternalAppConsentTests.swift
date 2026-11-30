@@ -234,7 +234,8 @@ struct BrowserExternalAppNoAppTests {
         #expect(opened.isEmpty, "asking opens nothing")
         // Open goes through the injected opener, never Launch Services (a test that reached the real open
         // left an alert on every CI Mac's screen, 2026-11-30).
-        try #require(answer)(.allowOnce)
+        let reply = try #require(answer)
+        reply(.allowOnce)
         #expect(opened == [back])
     }
 }
