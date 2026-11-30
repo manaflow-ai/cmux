@@ -3391,6 +3391,7 @@ async fn handle_frame(
         FrameType::Ping => {
             let _ = inner.push(stream, Class::Control, Frame::new(0, FrameType::Pong, frame.payload));
             if mac_parked {
+                tracing::debug!(stream, "DBG unpark by ping");
                 // Queue the answer before waking either backlog writer.
                 inner.unpark();
             }
@@ -3425,6 +3426,7 @@ async fn handle_frame(
             }
             // Any other new channel is an app request: the phone is awake.
             if inner.role == Role::Mac {
+                if mac_parked { tracing::debug!(service = %request.service, "DBG unpark by open"); }
                 inner.unpark();
             }
             // Replies go back on the stream the open came on, at the
@@ -3456,6 +3458,7 @@ async fn handle_frame(
         FrameType::Data | FrameType::DeflatedData => {
             if mac_parked && frame.kind == FrameType::Data {
                 // Channel data from a parked phone: it is awake.
+                tracing::debug!(channel = frame.channel, len = frame.payload.len(), "DBG unpark by data");
                 inner.unpark();
             }
             let channel = frame.channel;
