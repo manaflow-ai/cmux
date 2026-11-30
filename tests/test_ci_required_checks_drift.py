@@ -206,6 +206,71 @@ class QuotaOutcome(unittest.TestCase):
             self.assertEqual(checks.main(), 1)
 
 
+class Reads(unittest.TestCase):
+    """Run 46302705482 (2026-11-29 19:46Z) went red on an installation rate-limit 403 on both tokens that reset
+    minutes later. The last token's read waits out a named reset inside JOB_END_EPOCH; the first token's limit
+    goes to the fallback at once; a permission 403 and a limit that outlasts the waits still fail closed."""
+
+    LIMIT = b'{"message": "API rate limit exceeded for installation"}'
+
+    @staticmethod
+    def refused(code=403, body=LIMIT, **headers):
+        import email.message
+        import io
+        import urllib.error
+        message = email.message.Message()
+        for name, value in headers.items():
+            message[name.replace("_", "-")] = value
+        return urllib.error.HTTPError("https://api.github.com/x", code, "refused", message, io.BytesIO(body))
+
+    @staticmethod
+    def ok(payload=b"[]"):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = payload
+        return response
+
+    def limit(self):
+        return self.refused(x_ratelimit_remaining="0", x_ratelimit_reset="1000")
+
+    def read(self, client, answers):
+        slept = []
+        with mock.patch.object(checks.urllib.request, "urlopen", side_effect=answers) as urlopen, \
+                mock.patch.object(checks.time, "time", return_value=900.0), \
+                mock.patch.object(checks.time, "sleep", side_effect=slept.append):
+            try:
+                return client.get("/repos/example/repo/pulls"), slept, urlopen.call_count
+            except checks.DriftCheckError as error:
+                return error, slept, urlopen.call_count
+
+    def test_the_last_token_waits_out_a_named_reset_and_reads_again(self) -> None:
+        got, slept, calls = self.read(checks.GitHub("example/repo", "token"), [self.limit(), self.ok()])
+        self.assertEqual((got, slept, calls), ([], [100.0 + checks.GitHub.RESET_SLACK_S], 2))
+
+    def test_the_first_token_hands_a_limit_to_the_fallback_without_waiting(self) -> None:
+        got, slept, calls = self.read(checks.GitHub("example/repo", "bot", "workflow"), [self.limit(), self.ok()])
+        self.assertEqual((got, slept, calls), ([], [], 2))
+
+    def test_both_tokens_limited_waits_on_the_fallback(self) -> None:
+        got, slept, calls = self.read(checks.GitHub("example/repo", "bot", "workflow"),
+                                      [self.limit(), self.limit(), self.ok()])
+        self.assertEqual((got, len(slept), calls), ([], 1, 3))
+
+    def test_a_permission_refusal_is_never_waited_on(self) -> None:
+        got, slept, calls = self.read(checks.GitHub("example/repo", "token"),
+                                      [self.refused(body=b'{"message": "Resource not accessible"}')])
+        self.assertIsInstance(got, checks.DriftCheckError)
+        self.assertEqual((slept, calls), ([], 1))
+
+    def test_a_limit_that_outlasts_the_waits_still_fails_closed(self) -> None:
+        got, slept, calls = self.read(checks.GitHub("example/repo", "token"), [self.limit()] * 3)
+        self.assertRegex(str(got), "HTTP 403: .*rate limit")
+        self.assertTrue(str(got).startswith("required-checks.rate-limited "), got)  # #69132's marker still names it
+        self.assertEqual((len(slept), calls), (checks.GitHub.RATE_LIMIT_WAITS, 3))
+
+    def test_the_job_records_its_deadline_inside_its_timeout(self) -> None:
+        self.assertIn('JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))', WORKFLOW.read_text())
+
+
 class Findings(unittest.TestCase):
     sample = {"aaa": frozenset({"ci-status", "web-validation"})}
 
