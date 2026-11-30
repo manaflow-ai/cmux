@@ -551,7 +551,7 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -593,6 +593,14 @@ def main() -> int:
                 if line.startswith("LAB-FAIL"):
                     print(line)
         return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
+    if args.command == "build":
+        # The daemon and chat parts' test builds and nothing run: cmux-next-degenerate-lab-seed.yml saves what this
+        # builds to R2 (.github/actions/cargo-build-r2) and every lab run restores it, so its dependencies are not
+        # compiled cold again. The same command and environment as prebuild, so the lab finds those units fresh.
+        failed = [f for part in ("daemon", "chat") if (f := prebuild(args, part, out_root))]
+        for f in failed:
+            print_result(f)
+        return 1 if failed else 0
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
