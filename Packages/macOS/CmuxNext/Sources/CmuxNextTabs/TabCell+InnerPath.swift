@@ -11,6 +11,8 @@ extension TabCell {
     struct InnerPath {
         var end: CFTimeInterval
         var layers: [CALayer]
+        /// The path opens the tab (it grows from nothing): its parts hold their rest form and the pill reveals them.
+        var opens = false
     }
 
     /// One part's geometry at one sample.
@@ -37,14 +39,30 @@ extension TabCell {
         let keys = times.indices.map { index in
             Int(((index == times.count - 1 ? modelWidth : max(0, path.value(at: times[index]).x)) * scale).rounded())
         }
+        func resolved(_ width: CGFloat) -> TabChromeVisibility {
+            TabChromeVisibility.resolve(width: width, isPinned: item.isPinned, isSelected: isSelected, isHovered: isHovered,
+                                        isClosable: item.isClosable, hasStatus: hasStatusMark, style: style, metrics: metrics)
+        }
+        // An opening tab (growing from nothing, or retimed while it still does: a selection after the insert, a
+        // move over the open) shows its rest form from its first visible frame, laid out at rest and revealed by
+        // its growing pill (`openClip`): no part it lacks at rest, none that changes. Before, it took each
+        // sample's form: its icon alone, then its icon and the x where the title belongs (a narrow selected
+        // tab's x) for a frame, then its title (Leo 2026-11-23, ask-3fda3b3a7e: "the animations are weird").
+        let restForm = resolved(modelWidth)
+        let opens = closingVisibility == nil && !restForm.isHidden
+            && (innerPath?.opens == true || resolved(CGFloat(keys[0]) / scale).isHidden)
         // The form of every sample, chosen for the whole path before any is laid out: each part
         // changes at most once between what shows now and the rest form at the end.
-        let forms: [TabChromeVisibility?] = closingVisibility != nil ? keys.map { _ in nil } : TabChromeVisibility.path(
+        let forms: [TabChromeVisibility?] = closingVisibility != nil ? keys.map { _ in nil }
+            : opens ? keys.map { _ in restForm } : TabChromeVisibility.path(
             widths: keys.map { CGFloat($0) / scale },
             from: shownForm(shownNow),
             isPinned: item.isPinned, isSelected: isSelected, isHovered: isHovered, isClosable: item.isClosable,
             hasStatus: hasStatusMark, style: style, metrics: metrics
         )
+        // The parts that draw the tab's shape follow its width; an opening tab's content holds its rest layout.
+        let shapeParts = Set([backgroundLayer, separatorLayer, cornerFeetLayer, needsYouGlowLayer].compactMap { $0.map(ObjectIdentifier.init) })
+        var pills: [CGRect] = [], separators: [CGRect] = []
         // Samples memoized by device pixel and form: a tab that shrinks a few points lays out a few times.
         struct SampleKey: Hashable { var pixel: Int; var form: TabChromeVisibility? }
         var byPixel: [SampleKey: (parts: [ObjectIdentifier: Part], title: TitleFade.Sample?, form: TabChromeVisibility)] = [:]
@@ -67,9 +85,18 @@ extension TabCell {
             let key = SampleKey(pixel: pixel, form: form)
             if let sample = byPixel[key] {
                 samples.append(sample)
+                if opens {
+                    pills.append(pills[samples.count - 2 < 0 ? 0 : pillIndex[key] ?? 0])
+                    separators.append(separators[pillIndex[key] ?? 0])
+                }
                 continue
             }
+            pillIndex[key] = pills.count
             layoutParts(slotWidth: CGFloat(pixel) / scale, onPath: true, form: form)
+            if opens {
+                pills.append(backgroundLayer.frame)
+                separators.append(separatorLayer.frame)
+            }
             let sample = record()
             byPixel[key] = sample
             samples.append(sample)
