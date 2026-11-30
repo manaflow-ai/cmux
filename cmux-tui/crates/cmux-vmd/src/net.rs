@@ -399,7 +399,9 @@ fn shape_rule(slot: &Slot, limits: &Limits) -> Option<String> {
 /// Let guests open TCP connections to the host on `port` (the credential proxy), from their own
 /// veth only: the input chain otherwise drops every new connection a guest makes to the host.
 pub async fn allow_guest_port(port: u16) -> Result<()> {
-    nft(&guest_port_rule(port), None).await
+    nft(&guest_port_rule(port), None).await?;
+    open_foreign_input(port).await;
+    Ok(())
 }
 
 fn guest_port_rule(port: u16) -> String {
@@ -525,7 +527,7 @@ pub async fn apply_edge(slot: &Slot) -> Result<()> {
         None,
     )
     .await?;
-    open_foreign_input().await;
+    open_foreign_input(crate::edge::EDGE_PORT).await;
     Ok(())
 }
 
@@ -538,19 +540,22 @@ pub async fn clear_edge(slot: &Slot) {
 }
 
 /// As [`open_foreign_forward`], for iptables' INPUT: a co-resident firewall whose INPUT policy
-/// is DROP would cut every guest off its edge listener. Only the edge port from slot veths; our
-/// own input chain still admits each slot to its own address only.
-async fn open_foreign_input() {
-    let port = crate::edge::EDGE_PORT.to_string();
+/// is DROP (ufw, firewalld) cuts every guest off a host listener even when our own input chain
+/// accepts, since a drop in any table is final. Only `port` from slot veths, v4 and v6 (guests
+/// reach the credential proxy on either); our own input chain still admits each slot to its own
+/// address only. Hosts without iptables or ip6tables skip that family.
+async fn open_foreign_input(port: u16) {
+    let port = port.to_string();
     let rule = ["-i", "vmdh+", "-p", "tcp", "--dport", port.as_str(), "-j", "ACCEPT"];
-    let check: Vec<&str> = ["iptables", "-w", "-C", "INPUT"].into_iter().chain(rule).collect();
-    if run(&check).await.is_ok() {
-        return;
-    }
-    let insert: Vec<&str> =
-        ["iptables", "-w", "-I", "INPUT", "1"].into_iter().chain(rule).collect();
-    if let Err(e) = run(&insert).await {
-        eprintln!("cmux-vmd: iptables INPUT accept for the edge port not added: {e:#}");
+    for tool in ["iptables", "ip6tables"] {
+        let check: Vec<&str> = [tool, "-w", "-C", "INPUT"].into_iter().chain(rule).collect();
+        if run(&check).await.is_ok() {
+            continue;
+        }
+        let insert: Vec<&str> = [tool, "-w", "-I", "INPUT", "1"].into_iter().chain(rule).collect();
+        if let Err(e) = run(&insert).await {
+            eprintln!("cmux-vmd: {tool} INPUT accept for guest port {port} not added: {e:#}");
+        }
     }
 }
 
