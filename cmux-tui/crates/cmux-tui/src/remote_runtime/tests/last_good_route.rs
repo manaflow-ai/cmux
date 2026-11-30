@@ -570,6 +570,8 @@ async fn the_stagger_follows_the_remembered_connect_time() {
     let routes = vec![test_route("wss://a.example/v1/link"), test_route("wss://b.example/v1/link")];
     let memory = LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap();
     memory.connected_in(&routes[1].endpoint, ms(400));
+    // The write runs behind (F2); shadowing keeps this memory alive, so let it land first.
+    assert!(memory.flush(Duration::from_secs(10)));
     let memory = LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap();
     assert_eq!(memory.first(&routes, false), Some(1));
     assert_eq!(memory.connect_time(), Some(ms(400)));
@@ -577,6 +579,7 @@ async fn the_stagger_follows_the_remembered_connect_time() {
     memory.connected_in(&routes[1].endpoint, ms(450));
     assert_eq!(memory.connect_time(), Some(ms(400)));
     memory.connected_in(&routes[1].endpoint, ms(100));
+    assert!(memory.flush(Duration::from_secs(10)));
     assert_eq!(
         LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap().connect_time(),
         Some(ms(100))
@@ -1080,6 +1083,7 @@ async fn a_cancelled_ssh_bootstrap_keeps_the_remembered_route() {
             );
         }
         assert_eq!(memory.first(&options.routes, false), remembered, "{case}: in memory");
+        assert!(memory.flush(Duration::from_secs(10)), "{case}: the write runs behind; it ends");
         assert_eq!(
             LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap().first(&options.routes, false),
             remembered,

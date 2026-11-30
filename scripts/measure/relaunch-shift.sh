@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # A step's checkout has empty submodules: reload.sh needs Ghostty's headers and ghostty-next for the bundled cmux-tui.
 git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
-tag="rshift"
+tag="${RELAUNCH_SHIFT_TAG:-rshift}"  # relaunch-shift-ab.sh gives each arm its own tag
 out="$(pwd)/artifacts/relaunch-shift"
 mkdir -p "$out"
 reload_config=() bench_args=() frames=0
