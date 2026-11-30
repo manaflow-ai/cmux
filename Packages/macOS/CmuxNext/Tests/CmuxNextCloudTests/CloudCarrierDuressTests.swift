@@ -18,7 +18,8 @@ import Testing
         let hub = CloudCarrierHub(cli: rig.cli, arguments: [])
         let (supervisors, ms, cpu) = try rig.open(hub: hub)
         let live = try await rig.settledLive(expect: 1)
-        print("DURESS carrier hub machines=\(Self.machines) processes=\(live) spawn_ms=\(ms) cpu_ms=\(cpu)")
+        let childFDs = rig.livePIDs().map(Rig.openFiles).reduce(0, +)
+        print("DURESS carrier hub machines=\(Self.machines) processes=\(live) spawn_ms=\(ms) cpu_ms=\(cpu) child_fds=\(childFDs) app_fds=\(Rig.ownFDs())")
         #expect(live == 1, "one supervise-hub for every machine, not one process per machine")
         for supervisor in supervisors { supervisor.closeInput() }
         if let pid = hub.processID { kill(pid, SIGTERM) }
@@ -29,7 +30,8 @@ import Testing
         defer { rig.remove() }
         let (supervisors, ms, cpu) = try rig.open(hub: nil)
         let live = try await rig.settledLive(expect: Self.machines)
-        print("DURESS carrier per-machine machines=\(Self.machines) processes=\(live) spawn_ms=\(ms) cpu_ms=\(cpu)")
+        let childFDs = rig.livePIDs().map(Rig.openFiles).reduce(0, +)
+        print("DURESS carrier per-machine machines=\(Self.machines) processes=\(live) spawn_ms=\(ms) cpu_ms=\(cpu) child_fds=\(childFDs) app_fds=\(Rig.ownFDs())")
         #expect(live == Self.machines, "the old path: one carrier supervise per machine")
         for supervisor in supervisors { supervisor.closeInput() }
         _ = try await rig.settledLive(expect: 0)
@@ -63,12 +65,36 @@ import Testing
             return (supervisors, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000), Self.cpuMs() - cpu0)
         }
 
+        /// The pids of the stand-ins alive now.
+        func livePIDs() -> [Int32] {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("pids").path)) ?? []
+            return names.compactMap(Int32.init).filter { kill($0, 0) == 0 }
+        }
+
+        /// The open files and sockets of `pid` as `lsof -p` lists them (its header line left out).
+        static func openFiles(_ pid: Int32) -> Int {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+            process.arguments = ["-n", "-P", "-p", String(pid)]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return -1 }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return max(0, String(decoding: data, as: UTF8.self).split(separator: "\n").count - 1)
+        }
+
+        /// This process's open descriptors (the app side: a pipe trio per child it spawned).
+        static func ownFDs() -> Int {
+            ((try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? []).count
+        }
+
         /// The stand-ins alive once the count reached `expect` (or after 10 s).
         func settledLive(expect: Int) async throws -> Int {
             var live = -1
             for _ in 0..<100 {
-                let names = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("pids").path)
-                live = names.compactMap(Int32.init).filter { kill($0, 0) == 0 }.count
+                live = livePIDs().count
                 if live == expect { return live }
                 try await Task.sleep(for: .milliseconds(100))
             }
