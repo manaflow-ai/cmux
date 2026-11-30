@@ -323,6 +323,50 @@ struct FocusHistoryScopeTests {
         #expect(manager.selectedTabId == third.id)
     }
 
+    /// `workspace.focus_history.back` / `.forward` (CLI `focus-back` /
+    /// `focus-forward`) take the same steps as Focus Back / Focus Forward and
+    /// report `not_found` once there is nothing further in that direction.
+    @Test func focusHistorySocketCommandsStepLikeFocusBackAndForward() throws {
+        let suiteName = "FocusHistoryScopeTests.focusHistoryStep.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let manager = TabManager(settings: UserDefaultsSettingsClient(defaults: defaults))
+        let previousManager = TerminalController.shared.activeTabManagerForCallerNotification()
+        TerminalController.shared.setActiveTabManager(manager)
+        defer { TerminalController.shared.setActiveTabManager(previousManager) }
+
+        let first = try #require(manager.selectedWorkspace)
+        let second = manager.addWorkspace(select: true)
+        let third = manager.addWorkspace(select: true)
+        settleFocusBroadcasts()
+        #expect(manager.selectedTabId == third.id)
+
+        let coordinator = ControlCommandCoordinator(context: TerminalController.shared)
+        func step(_ method: String, _ id: Int64) -> ControlCallResult? {
+            let result = coordinator.handle(ControlRequest(id: .int(id), method: method, params: [:]))
+            settleFocusBroadcasts()
+            return result
+        }
+        func landed(_ result: ControlCallResult?) -> JSONValue? {
+            guard case .ok(.object(let payload)) = result else { return nil }
+            return payload["workspace_id"]
+        }
+        func notFound(_ result: ControlCallResult?) -> Bool {
+            guard case .err(let code, _, _) = result else { return false }
+            return code == "not_found"
+        }
+
+        #expect(landed(step("workspace.focus_history.back", 1)) == .string(second.id.uuidString))
+        #expect(landed(step("workspace.focus_history.back", 2)) == .string(first.id.uuidString))
+        #expect(manager.selectedTabId == first.id)
+        #expect(notFound(step("workspace.focus_history.back", 3)))
+        #expect(manager.selectedTabId == first.id)
+        #expect(landed(step("workspace.focus_history.forward", 4)) == .string(second.id.uuidString))
+        #expect(landed(step("workspace.focus_history.forward", 5)) == .string(third.id.uuidString))
+        #expect(notFound(step("workspace.focus_history.forward", 6)))
+        #expect(manager.selectedTabId == third.id)
+    }
+
     @Test func restoredWorkspaceDockUsesInjectedSetting() throws {
         let suiteName = "FocusHistoryScopeTests.restoredWorkspace.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

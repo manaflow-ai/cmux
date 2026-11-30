@@ -62,6 +62,39 @@ struct ControlCommandCoordinatorWorkspaceTests {
         #expect(row["has_custom_title"] == .bool(true))
     }
 
+    private nonisolated static let focusHistoryMethods = ["workspace.focus_history.back", "workspace.focus_history.forward"]
+
+    @Test("Focus history back/forward take one history step and report where focus landed",
+          arguments: zip(focusHistoryMethods, [false, true]))
+    func focusHistoryStepReportsTheSelection(method: String, forward: Bool) {
+        let (coordinator, context) = coordinator()
+        let workspaceID = UUID()
+        let windowID = UUID()
+        context.focusHistoryResolution = .resolved(workspaceID: workspaceID, windowID: windowID)
+
+        guard case .ok(.object(let payload)) = coordinator.handle(request(method)) else {
+            Issue.record("unexpected \(method) result")
+            return
+        }
+
+        #expect(context.focusHistoryDirections == [forward])
+        #expect(payload["workspace_id"] == .string(workspaceID.uuidString))
+        #expect(payload["window_id"] == .string(windowID.uuidString))
+    }
+
+    @Test("Focus history at either end reports that focus did not move", arguments: focusHistoryMethods)
+    func focusHistoryAtTheEndReportsNotFound(method: String) {
+        let (coordinator, context) = coordinator()
+        context.focusHistoryResolution = .notFound
+
+        guard case .err(let code, _, _) = coordinator.handle(request(method)) else {
+            Issue.record("unexpected \(method) result")
+            return
+        }
+
+        #expect(code == "not_found")
+    }
+
     @Test func asyncFeedJumpUsesTheAsyncResolutionSeam() async throws {
         let context = FakeWorkspaceControlCommandContext(feedJumpMatch: true)
         let result = await ControlCommandCoordinator().handleSocketWorkerFeedAsync(
