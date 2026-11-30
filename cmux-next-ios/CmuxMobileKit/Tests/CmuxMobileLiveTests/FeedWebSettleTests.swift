@@ -157,7 +157,9 @@ extension FeedWebEngineBoundTests {
                 inPhase += 1
                 let moving: Bool
                 if phase % 2 == 0 {
-                    moving = inPhase <= burst
+                    // A burst: 20 frames, and until a measured height has waited for the Feed once, up to 80 (on a
+                    // loaded host a web view can take longer than a burst to draw, and its height would come while still).
+                    moving = inPhase <= burst || (heldWhileMoving == 0 && inPhase <= burst * 4)
                     if !moving { phase += 1; inPhase = 0 }
                 } else {
                     // Still until the rows on screen take web views, then on at once.
