@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46456113486",
+  "recorded_at": "2026-11-30T16:08:12Z",
+  "reason": "cmux-tui 359fe8905bce changes the image's cmux-tui (pinned 1b2c20a93858)",
+  "dry_run": false,
+  "cmux_tui": "359fe8905bce38a5287ce0bcf174e88eb377ea2d",
+  "fixes": [
+    {
+      "sha": "359fe8905bce38a5287ce0bcf174e88eb377ea2d",
+      "mergedAt": "2026-11-30T15:21:53Z",
+      "subject": "cloud: name why a carried GitHub login fails (rejected, SSO) and add cmux github login check (#68634)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T16:08:12Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
