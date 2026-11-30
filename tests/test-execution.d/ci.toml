@@ -309,6 +309,14 @@ path = "tests/test_ci_fast_checks_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_compile_affected.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_tier_current_base.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_current_base.py"
@@ -332,10 +340,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fixit_lint.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_fast_gate_static_checks.py"
 lane = "linux-guard"
 
 [[test]]
