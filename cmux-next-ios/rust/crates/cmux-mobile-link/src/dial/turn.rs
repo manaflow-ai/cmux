@@ -532,8 +532,43 @@ pub struct TurnCarrier {
     duplicates: Arc<Duplicates>,
 }
 
-/// When the connection to a TURN server last received anything.
-type ServerHeard = Arc<Mutex<Option<tokio::time::Instant>>>;
+/// What the connection to a TURN server heard during a [`TurnCarrier::check_server`]
+/// that says the server is there now: an answer to one of the check's own Binding
+/// requests, or relayed data. Not any datagram: an answer the server sent before it
+/// went silent (a duplicate Allocate answer to a retransmit), read late by a busy
+/// runtime, says nothing about now, and it kept a gone server's allocation alive
+/// with nothing to check it again (cmux run 46275497941, a 9 s red).
+#[derive(Default)]
+struct Heard {
+    /// Transaction IDs of the Binding requests of the check under way; empty
+    /// when no check is.
+    probes: HashSet<[u8; 12]>,
+    /// The check under way heard the server.
+    answered: bool,
+}
+
+impl Heard {
+    /// A datagram from the server: `message` is it decoded, when it is STUN.
+    fn note(&mut self, stun: bool, message: Option<&stun_message::Message>) {
+        if self.probes.is_empty() {
+            return;
+        }
+        let answers = match message {
+            // ChannelData: relayed data comes through the server.
+            None => !stun,
+            Some(message) => {
+                let typ = message.typ;
+                (typ.method == stun_message::METHOD_DATA && typ.class == stun_message::CLASS_INDICATION)
+                    || ((typ.class == stun_message::CLASS_SUCCESS_RESPONSE
+                        || typ.class == stun_message::CLASS_ERROR_RESPONSE)
+                        && self.probes.contains(&message.transaction_id.0))
+            }
+        };
+        self.answered |= answers;
+    }
+}
+
+type ServerHeard = Arc<Mutex<Heard>>;
 
 impl TurnCarrier {
     /// Allocate on the servers `options` offer: UDP first (unless UDP is
