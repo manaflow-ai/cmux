@@ -187,7 +187,8 @@
     "pr-pipeline-linux": {
       "workflow": "cmux-next-pr-pipeline-linux-batch.yml",
       "paths": [],
-      "jobs": {"linux": "linux"}
+      "jobs": {"linux": "linux"},
+      "leg_probes": ["linux"]
     },
     "pr-pipeline-mac": {
       "workflow": "cmux-next-pr-pipeline-mac-batch.yml",
