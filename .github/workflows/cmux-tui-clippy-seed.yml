@@ -80,6 +80,13 @@ jobs:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CARGO_TARGET_DIR: ${{ github.workspace }}/.build/cmux-tui-clippy-target
+      # Fixed build stamps (acpmux-build-id's ACPMUX_BUILD_OVERRIDE, cmux-build-identity's CMUX_TUI_BUILD_COMMIT and
+      # _TIME): with git's, both build scripts reran on every commit, so every PR compile job rechecked acpmux and the crates
+      # stamping cmux-tui-build-identity over a seed holding them fresh (job 141746468213: two leaf crates selected,
+      # 10.5 min in acpmux). cmux-next-fast-gates.yml's compile job sets the same values, so it finds these units fresh.
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
     steps:
       - name: Record the job's deadline
         run: echo "JOB_END_EPOCH=$(( $(date +%s) + 55 * 60 ))" >> "$GITHUB_ENV"
