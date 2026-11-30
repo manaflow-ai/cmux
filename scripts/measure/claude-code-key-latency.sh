@@ -19,6 +19,8 @@
 #                 are typed), long-stream (the turns= history open, a reply streaming under it)
 #   claude=V      the Claude Code release, checked against its release manifest
 #   dmg=          the cmux NEXT DMG: nightly (the NIGHTLY feed's newest, default) or one https URL
+#   sample=1      under stream and long-stream, `sample` the app and its WebContent processes while the composer's
+#                 keys are typed (report.tgz keeps each report; KEYLAT-SAMPLE lines print each one's top of stack)
 # The reply comes from scripts/measure/claude_code_key_latency_route.py: the Messages API on loopback with no model
 # behind it, so no credential reaches the worker and both sides get the same text at the same pace. The history is
 # scripts/measure/claude_code_key_latency_history.py: one conversation file, written once per home, that Claude
@@ -53,7 +55,7 @@ cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
 out="$here/.build/claude-code-key-latency"
 rm -rf "$out" && mkdir -p "$out/shots" && chmod -R 0777 "$out"
-rounds=4 per_round=10 gap_ms=100 dmg=nightly turns=2000 rate=20 duress=idle,stream,long-stream claude_version=2.1.332
+rounds=4 per_round=10 gap_ms=100 dmg=nightly turns=2000 rate=20 duress=idle,stream,long-stream claude_version=2.1.332 sample=0
 for arg in "$@"; do
   case "$arg" in
     rounds=*) rounds="${arg#rounds=}" ;;
@@ -63,6 +65,7 @@ for arg in "$@"; do
     rate=*) rate="${arg#rate=}" ;;
     duress=*) duress="${arg#duress=}" ;;
     claude=*) claude_version="${arg#claude=}" ;;
+    sample=0|sample=1) sample="${arg#sample=}" ;;
     dmg=nightly|dmg=https://*) dmg="${arg#dmg=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -141,7 +144,7 @@ source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 
 printf '%s\n' "$here" "$out" "$work" "$work/bin/keylat" "$work/bin/claude" "$route" "$rounds" "$per_round" "$gap_ms" "$turns" \
-  "$duress" "$claude_version" "$work/dl/cmux.dmg" >"$work/driver.args"
+  "$duress" "$claude_version" "$work/dl/cmux.dmg" "$sample" >"$work/driver.args"
 GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/screen-stream-eval.sh \
   granted-step=claude-code-key-latency "granted-args=$work/driver.args" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
