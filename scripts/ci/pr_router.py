@@ -577,7 +577,12 @@ def nightly_gates(config: dict, files: list[str] | None, table: Path | None = No
         return []
     try:
         return ci_steps.nightly_gate_steps(ci_steps.load(table or ci_steps.TABLE), files, jobs)
-    except Exception:  # noqa: BLE001
+    except Exception as err:  # noqa: BLE001
+        # Said out loud: from #67120 (09:06Z 2026-11-29) to this fix the router's sparse checkout lacked the table's
+        # `inputs_from` file, every load raised TableError here, and every landing head ran phone-speed-icount alone,
+        # never a land_gate step (#68328 landed red on python-tests-reading-changes this way).
+        print(f"::warning::pr_router: the step table is unreadable here ({type(err).__name__}: {err}); the "
+              f"landing head runs no nightly or land_gate step", file=sys.stderr)
         return []
 
 
