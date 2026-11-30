@@ -1439,11 +1439,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setComputerUseAsked(place);
       if (toast) notices.transient(translate(computerUseHoldText(gate).title), "computerUseSetup");
     };
-    if (!opensSetup || !holdOpensSetup(gate)) say();
-    else {
-      setComputerUseAsked(undefined);
-      void callNative("action.run", { id: "palette.computerUse.setup" }).catch(say);
-    }
+    // Always say why the send waits, also when setup opens: a window that opens behind another app, or
+    // that the person closes without setting up, otherwise leaves a Return that seems to do nothing.
+    say();
+    if (opensSetup && holdOpensSetup(gate))
+      void callNative("action.run", { id: "palette.computerUse.setup" }).catch(() => {});
     return true;
   };
   /// Where the shown chat runs for `@computer-use`: the route-aware check of the Session Info row (chatMachine.ts), so a chat on another daemon over the app's wire is that machine's.
