@@ -98,7 +98,7 @@ INSTALLED="" FAIL_ADDS=0 \
 
 # ensure_rust_toolchain: an installed toolchain makes no install call (no network); a missing one is
 # installed with a bounded retry; a listed toolchain whose asked-for components are all installed makes
-# no install call either (run 46427683224: clippy,rustfmt sent 1.98.1 to the network on ultra1); one
+# no install call either (run 46427683224: clippy,rustfmt sent 1.98.1 to the network); one
 # missing component installs (rustup adds it).
 HELPER_FN=ensure_rust_toolchain TOOLCHAINS="1.95.0 stable" FAIL_ADDS=0 \
   check toolchain-installed 0 "rustup toolchain list" 1.95.0 --profile minimal

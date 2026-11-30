@@ -25,7 +25,7 @@
 # retry. A listed toolchain is skipped when every component asked for with
 # -c/--component is in `rustup component list --installed` (local too); one
 # that lacks a component is still installed (rustup adds the component). The
-# nightly-next-one failed on 2026-11-30 (ultra1) because
+# nightly-next-one failed on 2026-11-30 because
 # install-rust-ci.sh called rustup with clippy,rustfmt directly (run
 # 46427683224: channel-rust-1.98.1.toml.sha256 "Operation timed out").
 #
