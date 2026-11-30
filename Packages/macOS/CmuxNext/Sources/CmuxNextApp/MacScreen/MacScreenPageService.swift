@@ -60,6 +60,10 @@ final class MacScreenPageService: InternalPageProvider {
             guard let services = self?.services else { return }
             CmuxSignInOffer(registry: services.registry, isSignedIn: { services.cloud.isSignedIn }).signIn()
         }
+        events.openTerminal = { [weak self] target, command in
+            guard let services = self?.services else { return }; let machines = services.machines
+            Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
+        }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
                   let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
@@ -247,11 +251,7 @@ extension AppServices {
         cmuxRemote.followComputerUse { [weak self, weak settings] in
             guard let self, let settings else { return nil }
             _ = daemon.identity?.capabilities.count // a reconnected daemon gets the policy again
-            let snapshot = settings.snapshot
-            let speed = snapshot.animationSpeed
-            let animates = snapshot.motionCategories.enabled && !snapshot.motionCategories.disabled.contains(.cursor) && speed != .off
-            return CmuxRemoteComputerUsePolicy(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates,
-                                               cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
+            return CmuxRemoteComputerUsePolicy(settings: settings.snapshot)
         }
     }
 
