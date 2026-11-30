@@ -130,6 +130,6 @@ impl DeviceReads {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_read_tests.rs"]
 mod tests;

@@ -104,6 +104,6 @@ fn notice_body(end: &HarnessEnd) -> String {
     body
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "harness_end_wake_tests.rs"]
 mod tests;
