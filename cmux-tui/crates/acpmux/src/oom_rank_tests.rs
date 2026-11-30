@@ -69,7 +69,7 @@ async fn agents_rank_above_the_daemon_for_the_oom_killer() {
     assert!(daemon <= start, "the daemon went up: {start} -> {daemon}");
     let agent = child_adj(|| {
         imp::protect_daemon();
-        imp::raise_agent();
+        imp::raise_to(AGENT, b"500");
     })
     .await;
     assert!(agent >= AGENT, "an agent of the daemon kept {agent}");
@@ -79,4 +79,25 @@ async fn agents_rank_above_the_daemon_for_the_oom_killer() {
     agent_at_exec(&mut cmd);
     let harness = parse(&cmd.output().await.unwrap().stdout).unwrap();
     assert!(harness >= AGENT, "a harness kept {harness}");
+}
+
+/// A background task's runner ranks above its session's harness: when the tasks slice and Claude
+/// Code's tool cgroup fill the session slice together, the kernel ends the task, not the agent.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_background_task_ranks_above_the_harness_for_the_oom_killer() {
+    assert!(TASK > AGENT);
+    let task = child_adj(|| {
+        imp::protect_daemon();
+        imp::raise_to(TASK, b"800");
+    })
+    .await;
+    assert!(task >= TASK, "a task runner kept {task}");
+    // Already above: never lowered.
+    let high = child_adj(|| {
+        imp::raise_to(TASK, b"800");
+        imp::raise_to(AGENT, b"500");
+    })
+    .await;
+    assert!(high >= TASK, "a task runner went down to {high}");
 }
