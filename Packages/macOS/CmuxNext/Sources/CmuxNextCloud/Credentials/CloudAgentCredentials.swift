@@ -78,53 +78,7 @@ public struct CloudAgentCredential: Sendable, Equatable, CustomStringConvertible
 /// over the machine session, and dropped.
 @MainActor
 public final class CloudAgentCredentials {
-    public enum Failure: Error, Equatable {
-        /// This Mac's acpmux did not give the connection's credential (not running, not the person,
-        /// no such connection, or a connection that does not serve Cloud). `source` is a short code naming
-        /// which read failed (``Source``): a start's error names it, since a Cloud probe's runner cannot read
-        /// this Mac's unified log and the person's text is the same for every one (goal cloud-errors-self-recover).
-        case unavailable(connection: String, source: String = Source.unknown)
-        case refused(reason: String)
-
-        /// Which read answered `.unavailable`, as a code a start's error carries (`credential.unavailable: CODE`).
-        public enum Source {
-            public static let unknown = "unknown"
-            /// This Mac's acpmux line did not open or enroll (``AcpmuxPersonLine/connectEnrolling(_:)``).
-            public static let lineClosed = "line_closed"
-            /// The line opened but not as the person.
-            public static let notPerson = "not_person"
-            /// `_acpmux/connections/credential` gave no reply and no refusal reason.
-            public static let noReply = "no_reply"
-            /// The reply was not a credential.
-            public static let badReply = "bad_reply"
-            /// Nothing reads credentials yet (no acpmux wired, or the app's services are gone).
-            public static let noReader = "no_reader"
-            /// The connection read now is another instance than the one the start picked: a retry gives the same.
-            public static let instanceMismatch = "instance_mismatch"
-            /// A move's API key or token has no binding to withdraw it by.
-            public static let noBinding = "no_binding"
-        }
-
-        /// The code of the read that failed, for an `.unavailable`; nil for a refusal.
-        public var unavailableSource: String? {
-            guard case .unavailable(_, let source) = self else { return nil }
-            return source
-        }
-
-        /// Equal by connection and reason: `source` is diagnostic, so a caller that names only the connection still matches.
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            switch (lhs, rhs) {
-            case (.unavailable(let a, _), .unavailable(let b, _)): a == b
-            case (.refused(let a), .refused(let b)): a == b
-            default: false
-            }
-        }
-
-        public var requiresSignIn: Bool {
-            guard case .refused(let reason) = self else { return false }
-            return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
-        }
-    }
+    // `Failure` (and the source code a `.unavailable` names) is in CloudAgentCredentials+Failure.swift.
 
     /// One `_acpmux/connections/credential {id}` on this Mac's acpmux, as the person: its result.
     public typealias Read = @MainActor (_ connectionID: String) async throws -> Data
