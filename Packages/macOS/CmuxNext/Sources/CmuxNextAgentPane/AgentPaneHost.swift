@@ -766,7 +766,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         defer { if handedOff { daemons.mark(home: environment.home, restarting: false) } }
         do {
             let waiter: (@Sendable () -> Void)? = owned && !environment.isAttached
-                ? { Self.standWaiter(environment, adoption: adoption) } : nil
+                ? { @Sendable in Self.standWaiter(environment, adoption: adoption) } : nil
             let status = try await Self.lookupStatus(socketPath: environment.socketPath, until: deadline, unanswered: waiter)
             Self.markLookup("status_answered", owned: owned)
             // A daemon of another acpmux home answers on this socket: it is another app's or
