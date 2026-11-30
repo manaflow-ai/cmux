@@ -31,10 +31,10 @@
 //! - Once its prompt's turn ends well (`end_turn`) with the subagent still failed, the agent
 //!   read it and left the subagent stopped (one it dismissed on purpose): its automatic attempts
 //!   end (`declined`, still `retryable` for a person), so a helper a chat ended on purpose is
-//!   asked about once, not every few minutes for an outage's 6 h (one chat, 2026-11-30: 11
-//!   prompts for one dismissed helper). A turn that failed, was cut or cancelled did not answer
-//!   it: as when the subagent fails again, the next attempt waits; after the configured attempts it is given up
-//!   (`exhausted`). An outage (capacity, a refused connection) is waited out instead, as a cut
+//!   asked about once, not every few minutes for an outage's 6 h (one chat, 2026-11-30: 14
+//!   prompts for each of two dismissed helpers). A turn that failed, was cut or cancelled did
+//!   not answer it: as when the subagent fails again, the next attempt waits; after the
+//!   configured attempts it is given up (`exhausted`). An outage (capacity, a refused connection) is waited out instead, as a cut
 //!   turn's is: capped, jittered waits until `outage::OUTAGE_HORIZON_MS` after the failure
 //!   (`subagent_retry_outage.rs`). A person's retry (`_acpmux/retry {sessionId, subagentId}`) fires a waiting
 //!   attempt now, or sends one more (`subagent_retry/manual.rs`).
