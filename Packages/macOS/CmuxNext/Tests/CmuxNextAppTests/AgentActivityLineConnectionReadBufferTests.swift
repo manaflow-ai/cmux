@@ -41,7 +41,7 @@ struct AgentActivityLineConnectionReadBufferTests {
     }
 }
 
-private final class Collected<Value: Sendable>: @unchecked Sendable {
+private nonisolated final class Collected<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Value] = []
     func add(_ value: Value) { lock.withLock { values.append(value) } }
@@ -50,7 +50,7 @@ private final class Collected<Value: Sendable>: @unchecked Sendable {
 
 /// A unix socket that accepts one connection, sends each chunk as its own write a moment apart
 /// (so they arrive as separate reads), then closes it.
-private final class WritingServer: @unchecked Sendable {
+private nonisolated final class WritingServer: @unchecked Sendable {
     let path: String
     private let descriptor: Int32
 

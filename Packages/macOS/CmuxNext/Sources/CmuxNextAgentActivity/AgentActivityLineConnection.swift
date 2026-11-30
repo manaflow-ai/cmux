@@ -27,7 +27,7 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
 
     /// (receive buffers made, reads taken), read on the connection's queue.
     func readBufferStats() -> (made: Int, reads: Int) {
-        queue.sync { (readBuffersMade, reads) }
+        queue.blockingSync { (readBuffersMade, reads) }
     }
     private var onLine: (@Sendable (Data) -> Void)?
     private var onBytes: (@Sendable (Data) -> Void)?
