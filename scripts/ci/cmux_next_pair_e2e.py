@@ -61,7 +61,7 @@ phone from its DEBUG launch environment (CMUX_MOBILE_STACK_REFRESH_TOKEN, adopte
 session), the Mac from its own token store file, written before its launch. The refresh token is
 never printed, and is in no argv and no artifact.
 """
-import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
+import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, random, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
@@ -501,6 +501,9 @@ def main():
     # The reconnect leg (flows.json reconnect-after-drop, cmux-next-ios-sim.sh's reconnect-drops=10,60): the Mac's
     # link drops for each of these seconds; the phone must reattach by itself.
     ap.add_argument("--reconnect-drops", default="")
+    ap.add_argument("--flaps", type=flap_spec, default=None,
+                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
+                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
     # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
     # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
     ap.add_argument("--screens", action="store_true")
@@ -658,6 +661,7 @@ def main():
     open_live_runs = int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
     live_ok = not open_live_runs
     reconnect_ok = not drops
+    flaps_ok = not a.flaps
     # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
     # word allowlist are reviewed-only, so a trailer runs it with neither changed).
     a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
@@ -829,6 +833,20 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
                     reconnect_ok = False
                     note(f"- reconnect after drop: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            if a.flaps and paired and not connect_runs and not a.web_pane:
+                def phone_link_launch(path):
+                    """The phone again, its link library logging handshakes to PATH (CMUX_MOBILE_LOG, stderr)."""
+                    subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
+                    subprocess.run(simctl + ["launch", f"--stderr={path}", a.udid, a.bundle_id,
+                                             "-cmux-mobile-settings-page", "devices"],
+                                   env=dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_LOG=FLAP_LINK_LOG),
+                                   check=True, capture_output=True)
+                try:
+                    flaps_ok = flap_leg(app, a.flaps, simctl, a.udid, a.bundle_id, a.out, status, phone_log,
+                                        phone_shot, note, phone_link_launch)
+                except Exception as error:  # noqa: BLE001  the leg fails; the restart leg still runs
+                    flaps_ok = False
+                    note(f"- flaps: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             if open_live_runs and paired:
                 try:
                     live_ok = open_live_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc, a.out,
@@ -880,7 +898,7 @@ def main():
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
-    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok else 1
+    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok and flaps_ok else 1
 
 
 # The connect-timeline leg (RFD 0049's connect rows): the paired phone's own ConnectTimeline marks
@@ -1560,6 +1578,324 @@ def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone
             rec.kill()
     note(f"- reconnect recording: {os.path.basename(video) if os.path.exists(video) else 'none (recordVideo failed)'}")
     return ok_all
+
+
+FLAP_ANCHOR = "com.apple/cmuxflap"  # the stock /etc/pf.conf evaluates anchor "com.apple/*"
+FLAP_DWELL = {"udp": 10, "dark": 8}  # seconds each flip keeps the link blocked
+FLAP_MODES = {"udp": "UDP blocked (Wi-Fi gone, TCP relay up)", "dark": "all blocked (short outage)"}
+# The phone's link library logs each handshake initiation it sends (new, repeated, resent) and each one
+# answered at debug (cmux-mobile-link dial/wireguard.rs); answers lost = sent - answered, #63296's terms.
+FLAP_LINK_LOG = "info,cmux_mobile_link::dial=debug"
+HS_SENT = re.compile(r"WireGuard (sends a handshake initiation|repeats an unanswered handshake initiation"
+                     r"|resends its handshake initiation)")
+HS_NEW = re.compile(r"WireGuard sends a handshake initiation")
+HS_ANSWERED = re.compile(r"WireGuard hears its handshake initiation answered")
+HS_TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z")
+
+
+def flap_spec(text):
+    """`--flaps`: N (1-99) flips, or duration:S,every:A-B (S s of flips, each block and gap A..B s)."""
+    if re.fullmatch(r"[1-9][0-9]?", text):
+        return {"count": int(text)}
+    m = re.fullmatch(r"duration:([1-9][0-9]{1,3}),every:([1-9][0-9]?)-([1-9][0-9]?)", text)
+    if not m or int(m.group(2)) > int(m.group(3)):
+        raise argparse.ArgumentTypeError(f"--flaps wants N or duration:S,every:A-B, got {text!r}")
+    return {"duration_s": int(m.group(1)), "every_s": [int(m.group(2)), int(m.group(3))],
+            "seed": secrets.randbelow(1 << 31)}
+
+
+def handshake_events(path):
+    """(wall time, "sent" | "new" | "answered") from the phone's link log, in order."""
+    events = []
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                m = HS_TIME.search(line[:40])
+                if not m:
+                    continue
+                at = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + float(m.group(2) or 0)
+                if HS_SENT.search(line):
+                    events.append((at, "sent"))
+                    if HS_NEW.search(line):
+                        events.append((at, "new"))
+                elif HS_ANSWERED.search(line):
+                    events.append((at, "answered"))
+    except OSError:
+        pass
+    return events
+
+
+def handshake_count(events, start, end):
+    sent = sum(1 for at, k in events if start <= at < end and k == "sent")
+    answered = sum(1 for at, k in events if start <= at < end and k == "answered")
+    return {"sent": sent, "answered": answered, "lost": max(0, sent - answered)}
+
+
+def pf(*args, stdin=None):
+    """`sudo -n pfctl ARGS`: (exit code, stdout + stderr). Never prompts: no sudo is a NOT RUN, not a hang."""
+    try:
+        done = subprocess.run(["/usr/bin/sudo", "-n", "/sbin/pfctl", *args], input=stdin, capture_output=True,
+                              text=True, timeout=30, **({} if stdin is not None else {"stdin": subprocess.DEVNULL}))
+        return done.returncode, (done.stdout + done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, f"{type(error).__name__}: {error}"
+
+
+def phone_pid(simctl, udid, bundle_id):
+    """The simulator app's host pid (simulator processes are host processes), from the sim's launchctl."""
+    rows = subprocess.run(simctl + ["spawn", udid, "launchctl", "list"], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
+    for row in rows:
+        parts = row.split()
+        if len(parts) >= 3 and f"UIKitApplication:{bundle_id}[" in parts[2] and parts[0].isdigit():
+            return int(parts[0])
+    return None
+
+
+def sockets(pids):
+    """lsof's internet sockets of PIDS: [(proto, local "ip:port", remote "ip:port" or "", state)]."""
+    if not pids:
+        return []
+    rows = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", ",".join(map(str, pids)), "-i"],
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30).stdout.splitlines()
+    found = []
+    for row in rows[1:]:
+        parts = row.split()
+        if len(parts) < 9 or parts[7] not in ("TCP", "UDP"):
+            continue
+        name = parts[8]
+        local, _, remote = name.partition("->")
+        state = parts[9].strip("()") if len(parts) > 9 else ""
+        found.append((parts[7].lower(), local, remote, state))
+    return found
+
+
+def split_host(addr):
+    host, _, port = addr.rpartition(":")
+    return host.strip("[]"), port
+
+
+def flap_targets(phone, hostd_pids):
+    """What one flip blocks: the phone's remote peers (relay, signaling, LAN; not loopback, not the tailnet,
+    which also carries this Mac's own fleet link) and the ports hostd listens on or sends UDP from (the
+    phone's direct path to the Mac, loopback included)."""
+    peers, ports = set(), set()
+    for proto, local, remote, state in sockets([phone] if phone else []):
+        if remote:
+            host, _ = split_host(remote)
+            first = host.split(".")
+            if host in ("127.0.0.1", "::1") or host.startswith("fe80") or (
+                    len(first) == 4 and first[0] == "100" and 64 <= int(first[1]) < 128):
+                continue
+            peers.add(host)
+    for proto, local, remote, state in sockets(hostd_pids):
+        _, port = split_host(local)
+        if port.isdigit() and (state == "LISTEN" or proto == "udp"):
+            ports.add((proto, int(port)))
+    return sorted(peers), sorted(ports)
+
+
+def flap_rules(mode, peers, ports):
+    """The anchor's rules for MODE: "udp" drops UDP to and from the peers and hostd's ports (DNS stays up),
+    "dark" drops TCP and UDP both."""
+    protos = "udp" if mode == "udp" else "{ tcp udp }"
+    rules = []
+    for host in peers:
+        fam = "inet6" if ":" in host else "inet"
+        rules.append(f"block drop quick {fam} proto {protos} from any to {host} port != 53")
+        rules.append(f"block drop quick {fam} proto {protos} from {host} port != 53 to any")
+    for port in sorted({p for _, p in ports}):
+        rules.append(f"block drop quick proto {protos} from any to any port {port}")
+        rules.append(f"block drop quick proto {protos} from any port {port} to any")
+    return "\n".join(rules) + "\n"
+
+
+def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_shot, note, relaunch):
+    """Leo's flapping Wi-Fi/cellular path, on the real client path (ask-7a463b923d): FLAPS flips, alternating
+    "udp" (UDP to the phone's peers and hostd's ports dropped: Wi-Fi gone, the TCP relay is what is left) and
+    "dark" (TCP and UDP dropped: a short outage), each held FLAP_DWELL s through the pf anchor FLAP_ANCHOR,
+    then lifted. Each row times lift -> the phone attached again, the reconnect leg's test (the Mac lists it
+    connected and any dial begun since the block reached a CONNECT_FRESH mark). The pf drop is real packet
+    loss on this host; the interface change is not (the simulator shares the Mac's network stack and never
+    sees a Wi-Fi -> cellular path change). Writes flaps.json; teardown always flushes the anchor and releases
+    the pf enable token. Without `sudo -n pfctl` it is NOT RUN, never a pass.
+
+    SPEC is {"count": N} (block FLAP_DWELL by mode, then wait for a settled link) or {"duration_s": S,
+    "every_s": [A, B]} (Leo's flapping path for S s: each block and each gap after it jittered in A..B s,
+    seeded; a reattach slower than its gap is still timed in full, the next block waits for it). Each row
+    also counts the phone's WireGuard handshake initiations sent and answered from block to reattach (the
+    phone relaunched with its link log on: RELAUNCH(path)); "N of M handshake answers lost" sums them."""
+    count, duration = spec.get("count"), spec.get("duration_s")
+    lo, hi = spec.get("every_s") or (0, 0)
+    rng = random.Random(spec.get("seed"))
+    report = {"flaps": spec, "anchor": FLAP_ANCHOR, "fault": "real: pf drops this host's packets; simulated: "
+              "the Wi-Fi -> cellular interface change (none in the simulator)", "rows": []}
+    path = os.path.join(out, "flaps.json")
+
+    def save():
+        with open(path, "w") as f:
+            json.dump(report, f, indent=2)
+
+    code, info = pf("-s", "info")
+    if code != 0:
+        report["not_run"] = f"sudo -n pfctl -s info exited {code}: {info[-300:]}"
+        save()
+        note(f"- flaps: NOT RUN (no root pf on this host: {redact(info)[-200:]})")
+        return False
+    code, main_rules = pf("-s", "rules")
+    if 'anchor "com.apple/*"' not in main_rules:
+        report["not_run"] = "the main pf ruleset does not evaluate com.apple/*: " + main_rules[-300:]
+        save()
+        note("- flaps: NOT RUN (pf's main ruleset has no com.apple/* anchor, a rule there would not apply)")
+        return False
+    link_log = os.path.join(out, "phone-link.log")
+    relaunch(link_log)
+    linked = wait_for(lambda: status().get("connectedPhones", 0) >= 1, 90, every=1)
+    note(f"- flaps: phone relaunched with its link log ({FLAP_LINK_LOG}), "
+         f"{'attached again' if linked else 'NOT attached in 90 s'}")
+    code, enabled = pf("-E")
+    token = next((line.split(":", 1)[1].strip() for line in enabled.splitlines() if line.startswith("Token")), None)
+    video = os.path.join(out, "flaps.mp4")
+    rec = None
+    if not duration:  # 30 min of video would outgrow the evidence zip
+        rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+    note(f"| flip | mode | dwell s | Mac saw phone drop | phone redials (transport) | escaped to | reattach s | "
+         f"handshake answers lost/sent | result |")
+    note("|---|---|---|---|---|---|---|---|---|")
+    leg_start = time.time()
+    end_at = time.monotonic() + duration if duration else None
+    i = 0
+    try:
+        while (time.monotonic() < end_at) if duration else (i < count):
+            i += 1
+            mode = "udp" if i % 2 == 1 else "dark"
+            if duration:
+                dwell, gap = round(rng.uniform(lo, hi), 2), round(rng.uniform(lo, hi), 2)
+                before = status().get("connectedPhones", 0) >= 1
+            else:
+                dwell, gap = FLAP_DWELL[mode], None
+                before = wait_for(lambda: status().get("connectedPhones", 0) >= 1, 30, every=1)
+                time.sleep(3)  # a settled link, not one still finishing the last flip's dial
+            hostd = app_tree(app.pid)[1:]
+            phone = phone_pid(simctl, udid, bundle_id)
+            peers, ports = flap_targets(phone, hostd)
+            rules = flap_rules(mode, peers, ports)
+            row = {"flip": i, "mode": mode, "dwell_s": dwell, "gap_s": gap, "connected_before": bool(before),
+                   "phone_pid": phone, "peers": peers, "hostd_ports": [f"{p}/{n}" for p, n in ports]}
+            if not peers and not ports:
+                row.update(result="NOT RUN", why="no phone peers and no hostd ports to block")
+                report["rows"].append(row)
+                note(f"| {i} | {mode} | - | - | - | - | - | - | NOT RUN (nothing to block) |")
+                time.sleep(1)
+                continue
+            code, loaded = pf("-a", FLAP_ANCHOR, "-f", "-", stdin=rules)
+            _, listed = pf("-a", FLAP_ANCHOR, "-s", "rules")
+            if code != 0 or "block drop" not in listed:
+                row.update(result="NOT RUN", why=f"anchor load exited {code}: {loaded[-200:]}")
+                report["rows"].append(row)
+                note(f"| {i} | {mode} | - | - | - | - | - | - | NOT RUN (anchor did not load) |")
+                time.sleep(1)
+                continue
+            for host in peers:  # pf keeps established states past a new rule; drop theirs
+                pf("-k", "0.0.0.0/0" if ":" not in host else "::/0", "-k", host)
+                pf("-k", host)
+            if ports:
+                pf("-k", "127.0.0.1", "-k", "127.0.0.1")
+            t_block, w_block = time.monotonic(), time.time()
+            seen_low = False
+            while time.monotonic() - t_block < dwell:
+                if status().get("connectedPhones", 0) < 1:
+                    seen_low = True
+                time.sleep(0.5)
+            pf("-a", FLAP_ANCHOR, "-F", "all")
+            t_back = time.monotonic()
+
+            def marks(step):
+                return [(m.group(1), m.group(4)) for at, line in zip(list(phone_log.times), list(phone_log.lines))
+                        if at >= t_block and (m := TIMING.search(line.rstrip())) and m.group(2) == step]
+
+            def reattached():
+                if status().get("connectedPhones", 0) < 1:
+                    return False
+                fresh = {a for step in CONNECT_FRESH for a, _ in marks(step)}
+                started = {a for a, _ in marks("dial_start")}
+                return not started or bool(started & fresh)
+
+            back = wait_for(reattached, RECONNECT_BOUND, every=0.25)
+            took = time.monotonic() - t_back
+            w_back = time.time()
+            if gap is not None and (rest := gap - took) > 0:
+                time.sleep(rest)  # the link stays up for its jittered gap; a slower reattach ate it
+            time.sleep(0.5)  # the log line of an answer at reattach reaches the file
+            hs = handshake_count(handshake_events(link_log), w_block, w_back)
+            dials = marks("dial_start")
+            after_peers, _ = flap_targets(phone_pid(simctl, udid, bundle_id), app_tree(app.pid)[1:])
+            escaped = sorted(set(after_peers) - set(peers))
+            held = not dials and not seen_low
+            ok = bool(back)
+            row.update(mac_saw_drop=seen_low, dials=[f"{a} {d}".strip() for a, d in dials], escaped_to=escaped,
+                       reattach_s=round(took, 2) if ok else None, held=held, handshakes=hs,
+                       gap_overrun=gap is not None and took > gap, result="PASS" if ok else "FAIL")
+            report["rows"].append(row)
+            save()
+            note(f"| {i} | {mode} | {dwell} | {'yes' if seen_low else 'no'} | "
+                 f"{'; '.join(f'{a} {d}'.strip()[:60] for a, d in dials) or 'none (link held)'} | "
+                 f"{', '.join(escaped) or '-'} | {'%.2f' % took if ok else '>%d' % RECONNECT_BOUND} | "
+                 f"{hs['lost']}/{hs['sent']} | "
+                 f"{'PASS' if ok else 'FAIL'}{' (held)' if held and ok else ''} |")
+    finally:
+        pf("-a", FLAP_ANCHOR, "-F", "all")
+        if token:
+            pf("-X", token)
+        if rec:
+            rec.send_signal(signal.SIGINT)
+            try:
+                rec.wait(30)
+            except subprocess.TimeoutExpired:
+                rec.kill()
+        _, left = pf("-a", FLAP_ANCHOR, "-s", "rules")
+        report["teardown"] = {"anchor_rules_left": left, "token_released": bool(token)}
+        save()
+    timed = [r["reattach_s"] for r in report["rows"] if r.get("reattach_s") is not None]
+    ran = [r for r in report["rows"] if r.get("result") in ("PASS", "FAIL")]
+    for scope, rows in (("all", ran), ("udp", [r for r in ran if r["mode"] == "udp"]),
+                        ("dark", [r for r in ran if r["mode"] == "dark"]),
+                        ("redialed", [r for r in ran if not r.get("held")])):
+        vals = [r["reattach_s"] for r in rows if r.get("reattach_s") is not None]
+        if vals:
+            report.setdefault("summary", {})[scope] = {"n": len(vals), "p50": round(percentile(vals, 0.5), 2),
+                                                        "p95": round(percentile(vals, 0.95), 2), "max": round(max(vals), 2),
+                                                        "fails": sum(1 for r in rows if r["result"] == "FAIL")}
+        if rows:
+            sent = sum(r["handshakes"]["sent"] for r in rows)
+            lost = sum(r["handshakes"]["lost"] for r in rows)
+            report.setdefault("summary", {}).setdefault(scope, {"n": 0}).update(
+                handshakes_sent=sent, handshake_answers_lost=lost)
+    events = handshake_events(link_log)
+    report["handshakes_leg"] = handshake_count(events, leg_start, time.time())
+    report["handshake_log"] = ("counted" if any(k == "new" for _, k in events) else
+                               "NOT MEASURED: no 'sends a handshake initiation' line in phone-link.log "
+                               "(a build before the counter, or the link log did not start)")
+    save()
+    hs_ok = report["handshake_log"] == "counted"
+    for scope, s in (report.get("summary") or {}).items():
+        lost = (f"; {s['handshake_answers_lost']} of {s['handshakes_sent']} handshake answers lost"
+                if hs_ok and "handshakes_sent" in s else "")
+        if "p50" in s:
+            note(f"- flaps {scope}: n {s['n']}, reattach p50 {s['p50']} s, p95 {s['p95']} s, max {s['max']} s, "
+                 f"fails {s['fails']}{lost}")
+        elif lost:
+            note(f"- flaps {scope}: none reattached{lost}")
+    leg = report["handshakes_leg"]
+    note("- flaps handshakes over the whole leg: " + (f"{leg['lost']} of {leg['sent']} handshake answers lost"
+         if hs_ok else report["handshake_log"]))
+    note(f"- flaps: {len(ran)}/{count or i} ran" + (f" over {duration} s, blocks and gaps {lo}-{hi} s "
+         f"(seed {spec['seed']}), {sum(1 for r in ran if r.get('gap_overrun'))} reattached past their gap"
+         if duration else "") + f", {len(timed)} reattached; flaps.json, "
+         f"{os.path.basename(video) if os.path.exists(video) else 'no recording'}")
+    return len(ran) == (count or len(ran)) and bool(ran) and all(r["result"] == "PASS" for r in ran)
 
 
 def random_file(path, size):

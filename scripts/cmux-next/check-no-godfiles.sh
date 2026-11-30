@@ -398,7 +398,7 @@ prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless cl
       fi
     } | sed -n 's/^?//p' | LC_ALL=C sort -u)"
   [[ -n "$ids" ]] || return 0
-  GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags \
+  GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
     --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
     <<<"$ids" 2>/dev/null || true
 }
