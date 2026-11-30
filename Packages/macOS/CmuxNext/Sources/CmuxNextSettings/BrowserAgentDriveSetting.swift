@@ -6,7 +6,7 @@ public nonisolated struct BrowserAgentDriveSetting: Sendable {
     public init() {}
 
     /// Absent is off; a value that is not one of the choices is off plus a diagnostic.
-    static func parse(_ root: JSONValue) -> (BrowserAgentDriveIndicator, SettingsDiagnostic?) {
+    public static func parse(_ root: JSONValue) -> (BrowserAgentDriveIndicator, SettingsDiagnostic?) {
         guard let value = root.value(at: configPath) else { return (fallback, nil) }
         guard let text = value.stringValue, let style = BrowserAgentDriveIndicator(rawValue: text) else {
             let choices = BrowserAgentDriveIndicator.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: " or ")
@@ -14,4 +14,8 @@ public nonisolated struct BrowserAgentDriveSetting: Sendable {
         }
         return (style, nil)
     }
+
+    /// The value in `snapshot` (read from its root, so CmuxConfigSnapshot, at its size budget, keeps no
+    /// field for it); a bad value reads as off, and the schema row's validation reports it.
+    public static func value(in snapshot: CmuxConfigSnapshot) -> BrowserAgentDriveIndicator { parse(snapshot.root).0 }
 }

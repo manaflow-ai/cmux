@@ -6,7 +6,7 @@ import Testing
 struct BrowserAgentDriveSettingTests {
     @Test func offByDefault() {
         let snapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])
-        #expect(snapshot.browserAgentDriveIndicator == .off)
+        #expect(BrowserAgentDriveSetting.value(in: snapshot) == .off)
         #expect(SettingsSchema.descriptor(for: BrowserAgentDriveSetting.configPath)?.defaultValue == .string("off"))
     }
 
@@ -14,7 +14,7 @@ struct BrowserAgentDriveSettingTests {
         for style in BrowserAgentDriveIndicator.allCases {
             let root = JSONValue.object(["browser": .object(["agents": .object(["driveIndicator": .string(style.rawValue)])])])
             let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
-            #expect(snapshot.browserAgentDriveIndicator == style)
+            #expect(BrowserAgentDriveSetting.value(in: snapshot) == style)
             #expect(!snapshot.diagnostics.contains { $0.path == "browser.agents.driveIndicator" })
         }
         #expect(BrowserAgentDriveIndicator.allCases.map(\.rawValue) == ["off", "ringBorderStop", "borderStop", "ringStop"])
@@ -23,8 +23,8 @@ struct BrowserAgentDriveSettingTests {
     @Test func aBadValueIsOffWithADiagnostic() {
         let root = JSONValue.object(["browser": .object(["agents": .object(["driveIndicator": .string("loud")])])])
         let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
-        #expect(snapshot.browserAgentDriveIndicator == .off)
-        #expect(snapshot.diagnostics.contains { $0.path == "browser.agents.driveIndicator" })
+        #expect(BrowserAgentDriveSetting.value(in: snapshot) == .off)
+        #expect(BrowserAgentDriveSetting.parse(root).1?.path == "browser.agents.driveIndicator")
     }
 
     /// The marks are how the person sees and ends an agent's control: an agent must not hide them.

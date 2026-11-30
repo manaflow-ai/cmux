@@ -48,6 +48,19 @@ fn refuse(method: &str, url: &str, reason: &str) -> DriverError {
 }
 
 impl Gate {
+    /// A person's Stop (RFD 0125 D7.5): the session keeps no borrowed
+    /// sign-in. A session that held leases now holds none, so it reaches no
+    /// leased site; a session that never held any is left as it was.
+    pub fn revoke_leases(&self) {
+        let revoked = {
+            let mut policy = self.policy.lock().unwrap_or_else(PoisonError::into_inner);
+            policy.revoke_leases()
+        };
+        if revoked {
+            let _ = self.sync_request_filter();
+        }
+    }
+
     fn holds_leases(&self) -> bool {
         self.policy.lock().unwrap_or_else(PoisonError::into_inner).leases().is_some()
     }

@@ -54,44 +54,63 @@ final class BrowserAgentStopButton: ChromeTextButton {
     @objc private func stop() { onStop?(session) }
 }
 
-extension BrowserChromeView {
+/// The agent-drive marks of one BrowserChromeView (RFD 0125 D7.5): the agent driving its tab, the ring,
+/// border and Stop that show for it, and what Stop calls. Its own type, so BrowserChromeView (at its
+/// size budget) holds one line for it: `chrome.agentMarks`.
+@MainActor
+public final class BrowserAgentMarks {
+    private weak var chrome: BrowserChromeView?
+
+    init(chrome: BrowserChromeView) { self.chrome = chrome }
+
+    /// The agent driving this tab, or nil: its ring on the profile button, a 2 pt page border in its
+    /// color and a Stop control, as its marks say.
+    public var drive: BrowserAgentDrive? {
+        didSet { if drive != oldValue { apply() } }
+    }
+
+    /// Stop pressed: the host ends that session's control of the tab and revokes its live leases.
+    public var onStop: ((String) -> Void)?
+
     /// The page's outline: the agent's border in its color wins over focus mode's gray one.
     func updatePageBorder() {
-        let agentBorder = agentDrive?.marks.showsBorder ?? false
-        contentContainer.layer?.borderWidth = Metrics.lineWidth(agentBorder || showsFocusModeIndicator ? 2 : 0)
-        updateColors()
+        guard let chrome else { return }
+        let agentBorder = drive?.marks.showsBorder ?? false
+        chrome.contentContainer.layer?.borderWidth = Metrics.lineWidth(agentBorder || chrome.showsFocusModeIndicator ? 2 : 0)
+        chrome.updateColors()
     }
 
     /// The agent's border color while it shows, else nil (the separator gray).
-    var agentBorderColor: CGColor? {
-        guard let drive = agentDrive, drive.marks.showsBorder else { return nil }
+    var borderColor: CGColor? {
+        guard let drive, drive.marks.showsBorder else { return nil }
         return drive.color.cgColor
     }
 
-    func applyAgentDrive() {
+    /// The Stop control shown now (tests, diagnostics).
+    var stopButton: BrowserAgentStopButton? {
+        chrome?.pageOverlays.views.lazy.compactMap { $0 as? BrowserAgentStopButton }.first
+    }
+
+    private func apply() {
+        guard let chrome else { return }
         updatePageBorder()
-        toolbarButtons.agentRingColor = agentDrive.flatMap { $0.marks.showsRing ? $0.color : nil }
-        if let drive = agentDrive {
-            let stop = agentStopButton ?? makeAgentStopButton()
+        chrome.toolbarButtons.agentRingColor = drive.flatMap { $0.marks.showsRing ? $0.color : nil }
+        if let drive {
+            let stop = stopButton ?? makeStopButton(on: chrome)
             stop.session = drive.session
-            stop.onStop = { [weak self] session in self?.onAgentStop?(session) }
+            stop.onStop = { [weak self] session in self?.onStop?(session) }
             stop.toolTip = Strings.agentDriveStopHelp(drive.label)
             stop.setAccessibilityHelp(stop.toolTip)
-        } else if let stop = agentStopButton {
-            pageOverlays.remove(stop)
+        } else if let stop = stopButton {
+            chrome.pageOverlays.remove(stop)
         }
-        syncPageOverlays()
+        chrome.syncPageOverlays()
     }
 
-    /// The Stop control shown now (tests, diagnostics).
-    var agentStopButton: BrowserAgentStopButton? {
-        pageOverlays.views.lazy.compactMap { $0 as? BrowserAgentStopButton }.first
-    }
-
-    private func makeAgentStopButton() -> BrowserAgentStopButton {
+    private func makeStopButton(on chrome: BrowserChromeView) -> BrowserAgentStopButton {
         let stop = BrowserAgentStopButton()
         // A far x pins it to the top trailing corner: an anchored x is clamped inside the page.
-        pageOverlays.add(stop, placement: .anchored(topLeft: CGPoint(x: 100_000, y: BrowserMetrics.overlayInset)))
+        chrome.pageOverlays.add(stop, placement: .anchored(topLeft: CGPoint(x: 100_000, y: BrowserMetrics.overlayInset)))
         return stop
     }
 }

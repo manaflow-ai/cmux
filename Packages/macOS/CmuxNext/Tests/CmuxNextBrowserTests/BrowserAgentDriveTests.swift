@@ -34,17 +34,17 @@ import Testing
         defer { window.close() }
         let pink = Self.pink.cgColor
         for marks in BrowserAgentDrive.Marks.allCases {
-            chrome.agentDrive = drive(marks)
+            chrome.agentMarks.drive = drive(marks)
             #expect(((chrome.contentContainer.layer?.borderWidth ?? 0) > 0) == marks.showsBorder, "\(marks)")
             if marks.showsBorder { #expect(chrome.contentContainer.layer?.borderColor == pink) }
             #expect((chrome.toolbarButtons.shownAgentRing != nil) == marks.showsRing, "\(marks)")
-            #expect(chrome.agentStopButton != nil, "\(marks): Stop shows in every variant")
-            #expect(chrome.agentStopButton?.toolTip == Strings.agentDriveStopHelp("Codex"))
+            #expect(chrome.agentMarks.stopButton != nil, "\(marks): Stop shows in every variant")
+            #expect(chrome.agentMarks.stopButton?.toolTip == Strings.agentDriveStopHelp("Codex"))
         }
-        chrome.agentDrive = nil
+        chrome.agentMarks.drive = nil
         #expect(chrome.contentContainer.layer?.borderWidth == 0)
         #expect(chrome.toolbarButtons.shownAgentRing == nil)
-        #expect(chrome.agentStopButton == nil)
+        #expect(chrome.agentMarks.stopButton == nil)
     }
 
     /// The agent's border wins over focus mode's gray; when the agent goes, focus mode's outline stays.
@@ -52,9 +52,9 @@ import Testing
         let (chrome, window) = chrome()
         defer { window.close() }
         chrome.showsFocusModeIndicator = true
-        chrome.agentDrive = drive(.ringBorderStop)
+        chrome.agentMarks.drive = drive(.ringBorderStop)
         #expect(chrome.contentContainer.layer?.borderColor == Self.pink.cgColor)
-        chrome.agentDrive = nil
+        chrome.agentMarks.drive = nil
         #expect((chrome.contentContainer.layer?.borderWidth ?? 0) > 0)
         #expect(chrome.contentContainer.layer?.borderColor != Self.pink.cgColor)
     }
@@ -63,9 +63,9 @@ import Testing
         let (chrome, window) = chrome()
         defer { window.close() }
         var stopped: [String] = []
-        chrome.onAgentStop = { stopped.append($0) }
-        chrome.agentDrive = drive(.borderStop)
-        chrome.agentStopButton?.performClick(nil)
+        chrome.agentMarks.onStop = { stopped.append($0) }
+        chrome.agentMarks.drive = drive(.borderStop)
+        chrome.agentMarks.stopButton?.performClick(nil)
         #expect(stopped == ["s-1"])
     }
 
