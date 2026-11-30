@@ -256,6 +256,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             /scripts/cmux-next/base-autofix-push-preflight.sh
             .gitmodules
           sparse-checkout-cone-mode: false
