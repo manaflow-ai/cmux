@@ -68,6 +68,7 @@ CHECKS = (
     "check:status-outside-dot",
     "check:bundle-matrix",
     "check:refresh-exports",
+    "check:stable-ref-reads",
     # Generated-block drift (GENERATED_DRIFT): the generator rewrites its block from its schema on every build.
     "check:design-scale",
     "check:motion-scale",
@@ -100,6 +101,7 @@ CHECK_CLASSES = {
     "check:status-outside-dot": LINT,
     "check:bundle-matrix": ("blocks", "two pull requests each imported layoutGeometry into VirtualTranscript.tsx: green alone, red merged, 2026-11-27"),
     "check:refresh-exports": LINT,
+    "check:stable-ref-reads": LINT,
     **{check: ("blocks", "#66644 hand-edited desktop.css's design-scale block; every web bundle publish failed 13:20-18:35Z, 2026-11-29") for check in GENERATED_DRIFT},
 }
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
@@ -110,6 +112,7 @@ NEW_CHECK_SCRIPTS = {
     "check:status-outside-dot": "scripts/check-status-outside-dot.ts",
     "check:bundle-matrix": "../scripts/ci/web-bundle-matrix.sh",
     "check:refresh-exports": "scripts/check-refresh-exports.mjs",
+    "check:stable-ref-reads": "scripts/check-stable-ref-reads.mjs",
 }
 ADVISORY_EXCERPT = 40  # findings per check in the advisory report; the run log holds them all
 # A typecheck red only in files the app never ships (benches, tests, galleries, the dev server, scripts) says
