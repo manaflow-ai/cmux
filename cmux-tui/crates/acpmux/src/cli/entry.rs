@@ -812,7 +812,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(message) => {
                     let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
                         .with_exit(2);
-                    return errors::exit_with(&anyhow::Error::new(app), cli.json);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
                 }
             };
             let report = crate::cli::machine_logout::report(&agents).await;
