@@ -101,13 +101,21 @@ RUST_SWIFT_MARK = re.compile(r'uniffi|extern\s+"C"|no_mangle|target_os\s*=\s*"(?
 RUST_SWIFT_MARK_ERE = 'uniffi|extern[[:space:]]+"C"|no_mangle|target_os[[:space:]]*=[[:space:]]*"(ios|macos)"|target_vendor[[:space:]]*=[[:space:]]*"apple"'
 
 
+def rust_test_data(path: str) -> bool:
+    """Whether PATH is a fixture under a crate's tests/ folder in RUST_ROOTS (a .json vector, a .bin capture): only
+    `cargo test` reads it, never the iOS build. 2026-11-29: cmux#67773's cmux-rd-proto/tests/vectors/control.json
+    planned a kit build on its own."""
+    return path.startswith(RUST_ROOTS) and "/tests/" in path and not path.endswith(".rs")
+
+
 def rust_inner(path: str) -> bool:
     """Whether PATH is Rust the Swift surface can only see through RUST_SWIFT_MARK: a .rs (not a build.rs), a
-    Cargo.toml or a Cargo.lock under RUST_ROOTS."""
+    Cargo.toml or a Cargo.lock under RUST_ROOTS, or a crate's test fixture (rust_test_data)."""
     if not path.startswith(RUST_ROOTS):
         return False
     name = path.rsplit("/", 1)[-1]
-    return name in ("Cargo.toml", "Cargo.lock") or (path.endswith(".rs") and name != "build.rs")
+    return (name in ("Cargo.toml", "Cargo.lock") or (path.endswith(".rs") and name != "build.rs")
+            or rust_test_data(path))
 
 
 def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] = frozenset()) -> bool:
@@ -119,7 +127,7 @@ def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] =
     leaves cmux-tui/ out (pr-router.yml's route job, pr-pipeline.yml's ios-fast-runner), so a disk read failed for
     every Rust path and each one took the Mac. 2026-11-28 01:58-07:35Z: cmux#61886, a cloud server change whose only
     routed files were generated cmux-cloud-wire .rs with no FFI mark, ran the ios fast verdict on 5 heads."""
-    if path.rsplit("/", 1)[-1] == "Cargo.lock":
+    if path.rsplit("/", 1)[-1] == "Cargo.lock" or rust_test_data(path):
         return False
     if path in base_marked:
         return True
@@ -152,7 +160,7 @@ def head_blob(path: str, root: Path, rev: str = "HEAD") -> str | None:
 def base_marked_paths(paths: list[str], base: str = "HEAD^1") -> set[str]:
     """The rust_inner PATHS whose BASE text names RUST_SWIFT_MARK (one `git grep`): a removed uniffi export changes
     the bindings though the head no longer names it. Unreadable is every one of them."""
-    rust = [p for p in paths if rust_inner(p) and not p.endswith("Cargo.lock")]
+    rust = [p for p in paths if rust_inner(p) and not p.endswith("Cargo.lock") and not rust_test_data(p)]
     if not rust:
         return set()
     try:
