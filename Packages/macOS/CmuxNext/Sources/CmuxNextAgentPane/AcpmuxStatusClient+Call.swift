@@ -2,7 +2,7 @@ import CmuxEgress
 import Foundation
 import Network
 
-extension AcpmuxStatusClient {
+nonisolated extension AcpmuxStatusClient {
     /// `method` to the daemon on `socketPath`: a request on its held line (``AcpmuxHeldLine``, one
     /// connection and one `initialize` for all calls), or `initialize` and `method` on a connection
     /// of its own when the line is full or the method ends the daemon. `detailed` replies
