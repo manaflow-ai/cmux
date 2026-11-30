@@ -891,6 +891,7 @@ struct TerminalLinkOpenCoordinatorTests {
                 externallyOpened.append(openedURL)
                 return false
             },
+            reportsOutsideOpenResult: true,
             deferOperation: { operation in operation() }
         )
 
