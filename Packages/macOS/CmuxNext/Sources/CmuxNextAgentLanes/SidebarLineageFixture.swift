@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import CmuxNextSidebar
 
 /// Captures (`debug.sidebar_rows {lineage_fixture: {child: parent}}`): marks local workspaces as started by an agent, so
