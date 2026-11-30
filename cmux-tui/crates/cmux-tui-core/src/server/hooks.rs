@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::ClientRegistry;
 use crate::clients_port::ClientsPort;
 use crate::mux::Mux;
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 use crate::server_hooks::ServerHooks;
 
 pub(crate) fn hooks() -> ServerHooks {

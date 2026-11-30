@@ -1744,19 +1744,11 @@ pub(crate) trait MuxAgentSessionStartExt {
     /// connections retain the caller API answer (only exact `owner`). Any other
     /// word says the caller knows this machine is a Cloud VM it does not own:
     /// refused on any host, as a guest's root can remove every Cloud sign here.
-    fn agent_host_gate(
-        &self,
-        client: u64,
-        vm_kind: Option<&str>,
-    ) -> Result<(), Refusal>;
+    fn agent_host_gate(&self, client: u64, vm_kind: Option<&str>) -> Result<(), Refusal>;
 }
 
 impl MuxAgentSessionStartExt for Mux {
-    fn agent_host_gate(
-        &self,
-        client: u64,
-        vm_kind: Option<&str>,
-    ) -> Result<(), Refusal> {
+    fn agent_host_gate(&self, client: u64, vm_kind: Option<&str>) -> Result<(), Refusal> {
         let signed = {
             let state = self.control_clients().state.lock().map_err(|_| Refusal::HostUnverified)?;
             state.clients.get(&client).ok_or(Refusal::HostUnverified)?.native_vm_kind

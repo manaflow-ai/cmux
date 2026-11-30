@@ -19,6 +19,7 @@
 //! Unknown and unowned ids give the same `remote_denied`, so a peer cannot
 //! probe which objects exist.
 
+use crate::server::native_owner::MuxNativeOwnerExt;
 pub(super) mod conversations;
 pub(super) mod gate;
 pub(super) mod participants;
