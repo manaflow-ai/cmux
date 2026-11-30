@@ -422,7 +422,11 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
+     # 2026-11-29 run 46295522453: the cold musl build (cargo-zigbuild, #63776) passed the default 1800 s cap
+     # ("build: exit timeout (1800 s)"), so its suite timed out building too and the product rows NOW reads stayed
+     # at 2026-11-28 21:53Z. Each of the five runs gets an hour; the job (10 + 5 x 60 = 310 min) stays under 360.
+     "run_seconds": 3600},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
