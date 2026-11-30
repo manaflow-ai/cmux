@@ -551,6 +551,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size-out", type=Path, metavar="FILE",
                         help="write how many packages would be linted (the whole workspace counts every member) and exit "
                              "without linting: the workflow sizes the compile step's time bound from it")
+    parser.add_argument("--selected-out", type=Path, metavar="FILE",
+                        help="with --size-out: also write the member names that would be linted, one a line (the whole "
+                             "workspace lists every member): the workflow sizes the first pass's jobs from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
@@ -637,7 +640,10 @@ def main(argv: list[str] | None = None) -> int:
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded), *args_for_lint]
         scope = ", ".join(selected)
     if args.size_out:
+        names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        if args.selected_out:
+            args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)

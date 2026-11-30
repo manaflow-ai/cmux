@@ -767,6 +767,16 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(out.read_text().strip(), "1")
         self.assertEqual(self.calls(), [])
 
+    def test_selected_out_names_the_members_the_compile_would_lint(self) -> None:
+        # The workflow runs the first pass at 10 GiB a rustc when acpmux is among them (its clippy peaks at 9.2 GiB).
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        size, names = self.tmp / "size", self.tmp / "names"
+        result = self.run_check("--base", self.base, "--size-out", str(size), "--selected-out", str(names))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(size.read_text().strip(), "3")
+        self.assertEqual(names.read_text().split(), ["pkg-a", "pkg-c", "pkg-d"])
+        self.assertEqual(self.calls(), [])
+
     def test_a_members_own_lock_entry_reaches_it_and_its_dependents(self) -> None:
         # pkg-a gained serde (its Cargo.toml changed too, so it is selected either way); pkg-c and pkg-d use pkg-a.
         text = lock().replace('name = "pkg-a"\nversion = "0.1.0"\n', 'name = "pkg-a"\nversion = "0.1.0"\ndependencies = ["serde"]\n')
