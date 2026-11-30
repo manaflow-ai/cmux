@@ -260,10 +260,15 @@ pub(crate) struct SignInput<'a> {
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
     const BLOCK: usize = 64;
     let mut k = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        k[..32].copy_from_slice(&Sha256::digest(key));
+    let hashed;
+    let key = if key.len() > BLOCK {
+        hashed = Sha256::digest(key);
+        hashed.as_slice()
     } else {
-        k[..key.len()].copy_from_slice(key);
+        key
+    };
+    for (slot, b) in k.iter_mut().zip(key) {
+        *slot = *b;
     }
     let pad = |b: u8| k.iter().map(|x| x ^ b).collect::<Vec<u8>>();
     let inner = Sha256::new().chain_update(pad(0x36)).chain_update(data).finalize();
@@ -275,7 +280,7 @@ fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
 pub(crate) fn sign_v4(i: &SignInput<'_>) -> Vec<(&'static str, String)> {
     let dt: chrono::DateTime<chrono::Utc> = i.now.into();
     let amz_date = dt.format("%Y%m%dT%H%M%SZ").to_string();
-    let day = &amz_date[..8];
+    let day = dt.format("%Y%m%d").to_string();
     let signed = "host;x-amz-content-sha256;x-amz-date";
     let canonical = format!(
         "{}\n{}\n\nhost:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n\n{}\n{}",
