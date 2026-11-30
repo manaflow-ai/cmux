@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
 /// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
@@ -39,7 +40,18 @@ export type ChatAccounts = {
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
   set(sessionId: string, routeId: string | null): Promise<void>;
+  /// The daemon's in-place sign-in (`_acpmux/account/sign_in`) on this Mac: a new Claude or ChatGPT
+  /// account is added only once it signed in (cmux#68911: Add account wrote a route nobody had
+  /// signed in to, and nothing happened).
+  signIn?: AccountSignInTransport;
+  /// Runs `family`'s own login in a terminal tab (the command acpmux names in its harness health),
+  /// for a CLI that keeps one login (Antigravity, Gemini CLI, Copilot, OpenCode, …): "opened", the
+  /// host refused the tab ("refused"), or acpmux names no login for it ("none").
+  logIn?(family: string): Promise<LoginOpened>;
 };
+
+/// What a terminal sign-in did: never nothing without saying so (cmux#68911).
+export type LoginOpened = "opened" | "refused" | "none";
 
 export const ChatAccountsContext = createContext<ChatAccounts | undefined>(undefined);
 
