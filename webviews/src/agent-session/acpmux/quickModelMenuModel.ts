@@ -316,6 +316,10 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     tab.routes.find(listsModels) ??
     tab.routes.find((route) => route.id === running) ??
     tab.routes.find((route) => !route.launch && !route.note) ??
+    // None ready (none installed): the route the tab is named for, so the Antigravity tab's
+    // "Antigravity not installed" Install… installs Antigravity, not Gemini CLI, its first route
+    // (Leo 2026-11-30: "it says gemini cli instead of antigravity cli").
+    tab.routes.find((route) => tabOfAgent(route.id) === tab.key) ??
     tab.routes[0]!
   );
 }

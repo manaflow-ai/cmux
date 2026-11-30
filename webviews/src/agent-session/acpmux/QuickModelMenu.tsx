@@ -1,5 +1,16 @@
 import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
-import React, { Fragment, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { onHarnessesPageOpen } from "./harnesses/harnessesPage";
+import React, {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { AgentMark } from "../shared/AgentMark";
 import { signInName, type ChatAccountList } from "./chatAccounts";
 import { AddAccountDialog } from "./AddAccountDialog";
@@ -97,6 +108,8 @@ export function QuickModelMenu({
   // Side is chosen once for the menu's maximum height so shorter tabs stay on the same chip edge; the surface still fits its content.
   const { open: sideOpen, setOpen: setSideOpen, side } = useOpenSide(trigger, newTab ? "bottom" : "top", 320);
   if (sideOpen !== open) setSideOpen(open);
+  // The Harnesses page opening (an Install… that has no in-place setup) closes the menu over it.
+  useEffect(() => (open ? onHarnessesPageOpen(() => onOpenChange(false)) : undefined), [open, onOpenChange]);
   const { models, current, effort, auth, fast, ownModel } = menu;
   const account = ownModel ? undefined : menu.account;
   const families = menu.families;
