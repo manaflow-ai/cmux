@@ -42,8 +42,14 @@ fn first_extent_rounds_and_keeps_minimums() {
 fn layout_places_panes_and_divider() {
     let tree = split("s1", Axis::Horizontal, 0.5, leaf("a"), leaf("b"));
     let out = layout(&tree, Rect::new(0., 0., 1001., 600.), &style(), 2.);
-    assert_eq!(out.panes[0], ("a".into(), Rect::new(0., 0., 500., 600.)));
-    assert_eq!(out.panes[1], ("b".into(), Rect::new(501., 0., 500., 600.)));
+    assert_eq!(
+        (out.panes[0].pane.as_str(), out.panes[0].frame),
+        ("a", Rect::new(0., 0., 500., 600.))
+    );
+    assert_eq!(
+        (out.panes[1].pane.as_str(), out.panes[1].frame),
+        ("b", Rect::new(501., 0., 500., 600.))
+    );
     let d = &out.dividers[0];
     assert_eq!(d.frame, Rect::new(500., 0., 1., 600.));
     assert_eq!(d.hit_frame, Rect::new(496., 0., 9., 600.));
@@ -122,4 +128,33 @@ fn push_resize_widens_the_column() {
     let mut docked = start.clone();
     docked.docked = true;
     assert!(PushResize::start(&docked).is_none());
+}
+
+#[test]
+fn wire_serves_split_ops() {
+    use crate::geometry::wire::call;
+    use serde_json::json;
+    let style = json!({"minimumPaneSize": {"width": 120., "height": 80.}, "dividerThickness": 1., "dividerHitThickness": 9.});
+    let tree = json!({"split": "s1", "axis": "horizontal", "ratio": 0.5, "a": {"pane": "a"}, "b": {"pane": "b"}});
+    let out = call(
+        "layout_geometry_split_layout",
+        json!({"node": tree, "rect": {"x": 0., "y": 0., "w": 1001., "h": 600.}, "style": style}),
+    )
+    .unwrap();
+    assert_eq!(out["panes"][1]["frame"]["x"], json!(501.));
+    assert_eq!(out["dividers"][0]["hitFrame"]["w"], json!(9.));
+    let min = call("layout_geometry_split_minimum", json!({"node": tree, "style": style})).unwrap();
+    assert_eq!(min, json!({"width": 241., "height": 80.}));
+    let ratio = call(
+        "layout_geometry_split_ratio",
+        json!({"pointer": 250., "container": {"x": 0., "y": 0., "w": 1001., "h": 600.}, "axis": "horizontal", "style": style}),
+    )
+    .unwrap();
+    assert_eq!(ratio, json!(0.25));
+    let rows = call(
+        "layout_geometry_even_row_heights",
+        json!({"rows": [{"id": "r1", "root": {"pane": "a"}}, {"id": "r2", "root": {"pane": "b"}}], "stack": null, "style": style}),
+    )
+    .unwrap();
+    assert_eq!(rows, json!([["r1", 500], ["r2", 500]]));
 }

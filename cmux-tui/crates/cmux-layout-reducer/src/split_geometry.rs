@@ -44,10 +44,17 @@ pub struct Divider {
     pub minimum_b: f64,
 }
 
+/// One pane's frame.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PaneFrame {
+    pub pane: String,
+    pub frame: Rect,
+}
+
 /// `SplitLayoutResult`, panes in tree order (leading first).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SplitLayout {
-    pub panes: Vec<(String, Rect)>,
+    pub panes: Vec<PaneFrame>,
     pub dividers: Vec<Divider>,
 }
 
@@ -153,10 +160,10 @@ fn place(
 ) {
     match node {
         Node::Leaf { pane } => {
-            if let Some(entry) = result.panes.iter_mut().find(|(id, _)| id == pane) {
-                entry.1 = rect;
+            if let Some(entry) = result.panes.iter_mut().find(|p| &p.pane == pane) {
+                entry.frame = rect;
             } else {
-                result.panes.push((pane.clone(), rect));
+                result.panes.push(PaneFrame { pane: pane.clone(), frame: rect });
             }
         }
         Node::Split { split, axis, ratio, a, b } => {
