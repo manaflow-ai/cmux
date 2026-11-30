@@ -773,9 +773,15 @@ mod activity_tests {
     use super::{pids_named, process_activity};
 
     #[test]
-    fn this_process_has_activity_and_launchd_is_found_by_name() {
-        assert!(process_activity(std::process::id()).is_some());
-        assert!(pids_named(&["launchd"]).iter().any(|(pid, name)| *pid == 1 && name == "launchd"));
+    fn a_child_is_found_by_name_and_has_activity() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let found = pids_named(&["sleep"]);
+        let activity = process_activity(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(found.iter().any(|(pid, name)| *pid == child.id() && name == "sleep"), "{found:?}");
+        assert!(activity.is_some());
+        assert!(process_activity(std::process::id()).is_some_and(|a| a.wakeups > 0));
         assert!(pids_named(&["no-such-process-name"]).is_empty());
     }
 }
