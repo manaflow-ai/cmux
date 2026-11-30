@@ -133,33 +133,44 @@ impl Route {
     }
 
     fn args(&self, machine: &str) -> Vec<String> {
+        self.exec(machine, GUEST, "60000")
+    }
+
+    /// The `cmux` words that run the shell command `guest` on `machine` this way.
+    pub(super) fn exec(&self, machine: &str, guest: &str, timeout_ms: &str) -> Vec<String> {
         let target = format!("machine:{machine}");
-        match self {
+        let mut args: Vec<String> = match self {
             Self::App => {
-                ["cloud", "exec", "--target", target.as_str(), "--command", GUEST, "--json"]
-                    .map(str::to_owned)
-                    .to_vec()
-            }
-            Self::Direct { team } => {
-                let mut args: Vec<String> = [
-                    "--json",
-                    "machine",
-                    "access",
+                return [
+                    "cloud",
                     "exec",
                     "--target",
                     target.as_str(),
-                    "--timeout-ms",
-                    "60000",
+                    "--command",
+                    guest,
+                    "--json",
                 ]
                 .map(str::to_owned)
                 .to_vec();
-                if let Some(team) = team {
-                    args.extend(["--team".to_owned(), team.clone()]);
-                }
-                args.extend(["--".to_owned(), GUEST.to_owned()]);
-                args
             }
+            Self::Direct { .. } => [
+                "--json",
+                "machine",
+                "access",
+                "exec",
+                "--target",
+                target.as_str(),
+                "--timeout-ms",
+                timeout_ms,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        };
+        if let Self::Direct { team: Some(team) } = self {
+            args.extend(["--team".to_owned(), team.clone()]);
         }
+        args.extend(["--".to_owned(), guest.to_owned()]);
+        args
     }
 }
 
