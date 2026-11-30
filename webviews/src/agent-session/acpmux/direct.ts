@@ -130,7 +130,7 @@ import {
   plainAttach,
   settledAttachFailed,
 } from "./attachParams";
-import { initializeParams, FRAME_CODEC } from "./initializeParams";
+import { initializeParams } from "./initializeParams";
 export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
