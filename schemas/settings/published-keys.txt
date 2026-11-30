@@ -548,12 +548,14 @@ experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
 experiments.feed
+experiments.findGlass
 experiments.foldSummaryCounts
 experiments.forum
 experiments.forumCallCard
 experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
+experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2
 experiments.palettePreview
@@ -762,6 +764,9 @@ sessions.allowFullAccess
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
+sessions.lockdown
+sessions.lockdownHarnesses
+sessions.lockdownModels
 sessions.promptSuggestions
 sessions.resumeAgents
 shortcuts.showModifierHoldHints
