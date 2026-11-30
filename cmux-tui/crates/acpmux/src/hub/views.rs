@@ -802,7 +802,8 @@ impl Hub {
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
-        let m = session.meta();
+        // Shared, not cloned: the clone was over a third of a row build (`meta_cell.rs`).
+        let m = session.meta_shared();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
@@ -1189,7 +1190,7 @@ impl Hub {
         // Session Info/attach is the explicit opt-in for the journal-backed chart. It restores the
         // saved fold in the background, never reads the whole journal: this read answers without it.
         self.start_time_breakdown_seed(session);
-        let m = session.meta();
+        let m = session.meta_shared();
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
@@ -1311,7 +1312,7 @@ impl Hub {
         let stuck: Vec<Value> = sessions
             .iter()
             .filter_map(|s| {
-                let m = s.meta();
+                let m = s.meta_shared();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)
                     .then(|| m.harness_failures.stuck())
                     .flatten()?;
