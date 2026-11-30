@@ -6,8 +6,8 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
-mod update_turns;
 pub(crate) mod status_share;
+mod update_turns;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
