@@ -476,6 +476,13 @@ impl Hub {
         *self.agent_pairs.guard.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// How many messages the paused pairs hold, for tests.
+    #[cfg(test)]
+    pub(super) fn pair_holds(&self) -> usize {
+        let state = self.pairs_state();
+        state.pairs.values().filter_map(|p| p.paused.as_ref()).map(|p| p.held.len()).sum()
+    }
+
     fn pairs_state(&self) -> std::sync::MutexGuard<'_, PairsState> {
         self.agent_pairs.state.lock().unwrap_or_else(|e| e.into_inner())
     }

@@ -363,20 +363,12 @@ fn a_chat_with_a_held_pair_message_gets_a_point_that_carries_it() {
     hub.load_session_log(&s);
     let point = hub.read_restore_point(&s).expect("a held pair message blocked the point");
     assert_eq!(point.queue.pairs.len(), 2, "{:?}", point.queue.pairs);
-    let held_after = |hub: &Arc<Hub>| {
-        hub.pairs_state()
-            .pairs
-            .values()
-            .filter_map(|p| p.paused.as_ref())
-            .map(|p| p.held.len())
-            .sum::<usize>()
-    };
-    assert_eq!(held_after(&hub), 1);
+    assert_eq!(hub.pair_holds(), 1);
 
     // The next start folds nothing before the point and holds the message all the same.
     store.from.lock().unwrap().clear();
     let (hub, s) = store.start();
     hub.load_session_log(&s);
-    assert_eq!(held_after(&hub), 1, "a load from the point lost the held message");
+    assert_eq!(hub.pair_holds(), 1, "a load from the point lost the held message");
     assert!(store.from.lock().unwrap().contains(&point.seq), "{:?}", store.from.lock().unwrap());
 }
