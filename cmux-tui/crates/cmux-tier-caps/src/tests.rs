@@ -42,10 +42,19 @@ fn plan_ids_map_to_tiers() {
 }
 
 #[test]
-fn table_matches_the_decided_starting_points() {
-    assert_eq!(caps(Tier::Plus).active_ram_mb, 16 * G);
-    assert_eq!(caps(Tier::Pro).active_ram_mb, 48 * G);
-    assert_eq!(caps(Tier::Max).active_ram_mb, 128 * G);
+fn table_matches_the_rfd() {
+    assert_eq!(
+        caps(Tier::Plus),
+        Caps { active_ram_mb: 128 * G, burst_ram_mb: 32 * G, machines: 10, disk_mb: 200 * G }
+    );
+    assert_eq!(
+        (caps(Tier::Pro).active_ram_mb, caps(Tier::Pro).machines, caps(Tier::Pro).disk_mb),
+        (512 * G, 40, 500 * G)
+    );
+    assert_eq!(
+        (caps(Tier::Max).active_ram_mb, caps(Tier::Max).machines, caps(Tier::Max).disk_mb),
+        (1024 * G, 100, 2048 * G)
+    );
     for w in TABLE.windows(2) {
         let (a, b) = (w[0].1, w[1].1);
         assert!(
@@ -67,7 +76,7 @@ fn paused_to_disk_counts_zero_and_paused_in_memory_counts() {
     assert_eq!(u.active_ram_mb, 24 * G);
     assert_eq!(u.active_agents, 3);
     assert_eq!(u.disk_mb, 5 * 16 * G, "disk counts every saved machine");
-    // Pro: 48 GB. 24 active + 16 fits; the paused-to-disk ones do not block it.
+    // Pro: 512 GB. 24 active + 16 fits; the paused-to-disk ones do not block it.
     assert_eq!(
         decide(&req("a", "6", Tier::Pro, Kind::Agent, 16), &ms, big_pool()),
         Decision::Admit
@@ -76,12 +85,12 @@ fn paused_to_disk_counts_zero_and_paused_in_memory_counts() {
 
 #[test]
 fn over_the_cap_queues_with_a_reason_not_a_failure() {
-    let ms = vec![agent("a", "1", 16, State::Running)];
-    let d = decide(&req("a", "2", Tier::Plus, Kind::Agent, 8), &ms, Pool::new(64 * G));
-    // 24 GB > 16 GB cap; burst is 4 GB, so 8 over is past it.
+    let ms: Vec<Machine> = (0..8).map(|i| agent("a", &i.to_string(), 16, State::Running)).collect();
+    // Plus: 128 GB, all used; 64 more is past the 32 GB burst.
+    let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 64), &ms, big_pool());
     match d {
         Decision::Queue { axis: Axis::Ram, reason } => {
-            assert!(reason.contains("16 GB"), "{reason}");
+            assert!(reason.contains("128 GB"), "{reason}");
             assert!(reason.contains("pro plan allows more"), "{reason}");
         }
         other => panic!("{other:?}"),
@@ -90,21 +99,19 @@ fn over_the_cap_queues_with_a_reason_not_a_failure() {
 
 #[test]
 fn burst_is_allowed_only_with_pool_slack() {
-    let ms = vec![agent("a", "1", 12, State::Running)];
-    let r = req("a", "2", Tier::Plus, Kind::Agent, 8); // 20 GB: 4 over the 16 GB cap
-    assert_eq!(decide(&r, &ms, big_pool()), Decision::Burst { over_mb: 4 * G });
-    // A 24 GB pool would have 4 GB left after this start, under its 20% (4.8 GB) reserve: queue.
-    let tight = Pool::new(24 * G);
-    assert!(matches!(decide(&r, &ms, tight), Decision::Queue { axis: Axis::Ram, .. }));
-    // Past the burst allowance even with slack: queue.
-    let r2 = req("a", "3", Tier::Plus, Kind::Agent, 12);
-    let ms2 = vec![agent("a", "1", 12, State::Running)];
-    assert!(matches!(decide(&r2, &ms2, big_pool()), Decision::Queue { axis: Axis::Ram, .. }));
+    let ms: Vec<Machine> = (0..7).map(|i| agent("a", &i.to_string(), 16, State::Running)).collect();
+    let r = req("a", "x", Tier::Plus, Kind::Agent, 32); // 144 GB: 16 over the 128 GB cap
+    assert_eq!(decide(&r, &ms, big_pool()), Decision::Burst { over_mb: 16 * G });
+    // A 160 GB pool fits it, but would be 90% used after it (past 70%): queue.
+    assert!(matches!(decide(&r, &ms, Pool::new(160 * G)), Decision::Queue { axis: Axis::Ram, .. }));
+    // Past the 32 GB burst allowance even with slack: queue.
+    let r2 = req("a", "y", Tier::Plus, Kind::Agent, 64);
+    assert!(matches!(decide(&r2, &ms, big_pool()), Decision::Queue { axis: Axis::Ram, .. }));
 }
 
 #[test]
 fn machine_cap_queues() {
-    let ms: Vec<Machine> = (0..4).map(|i| agent("a", &i.to_string(), 2, State::Running)).collect();
+    let ms: Vec<Machine> = (0..10).map(|i| agent("a", &i.to_string(), 2, State::Running)).collect();
     let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 2), &ms, big_pool());
     assert!(matches!(d, Decision::Queue { axis: Axis::Machines, .. }), "{d:?}");
     // A paused-to-disk machine frees a machine slot.
@@ -118,19 +125,16 @@ fn machine_cap_queues() {
 
 #[test]
 fn disk_cap_queues_and_counts_paused_machines() {
-    let mut ms: Vec<Machine> =
-        (0..8).map(|i| agent("a", &i.to_string(), 2, State::PausedToDisk)).collect();
-    for m in &mut ms {
-        m.disk_mb = 16 * G;
-    }
-    // Plus: 128 GB of disk; 8 x 16 = 128 already.
+    let ms: Vec<Machine> =
+        (0..12).map(|i| agent("a", &i.to_string(), 2, State::PausedToDisk)).collect();
+    // Plus: 200 GB of disk; 12 x 16 = 192 kept, one more 16 GB is past it.
     let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 2), &ms, big_pool());
     assert!(matches!(d, Decision::Queue { axis: Axis::Disk, .. }), "{d:?}");
 }
 
 #[test]
 fn a_machine_bigger_than_the_plan_is_refused_naming_the_upgrade() {
-    let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 32), &[], big_pool());
+    let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 256), &[], big_pool());
     match d {
         Decision::Refuse { reason } => assert!(reason.contains("pro"), "{reason}"),
         other => panic!("{other:?}"),
@@ -143,14 +147,16 @@ fn a_machine_bigger_than_the_plan_is_refused_naming_the_upgrade() {
 
 #[test]
 fn the_interactive_share_is_held_back_from_agents_even_when_paused() {
-    let mut me = agent("a", "me", 8, State::PausedToDisk);
+    let mut me = agent("a", "me", 64, State::PausedToDisk);
     me.kind = Kind::Interactive;
-    let ms = vec![me, agent("a", "1", 8, State::Running)];
-    // Plus: 16 GB; 8 for the person, 8 used by agents; another 8 is past the cap and past burst.
-    let d = decide(&req("a", "2", Tier::Plus, Kind::Agent, 8), &ms, big_pool());
+    let mut ms: Vec<Machine> =
+        (0..4).map(|i| agent("a", &i.to_string(), 16, State::Running)).collect();
+    ms.push(me);
+    // Plus: 128 GB; 64 kept for the person, 64 used by agents; 48 more is past cap and burst.
+    let d = decide(&req("a", "x", Tier::Plus, Kind::Agent, 48), &ms, big_pool());
     assert!(matches!(d, Decision::Queue { axis: Axis::Ram, .. }), "{d:?}");
     // And the interactive VM itself resumes even with agents at the cap.
-    let r = req("a", "me", Tier::Plus, Kind::Interactive, 8);
+    let r = req("a", "me", Tier::Plus, Kind::Interactive, 64);
     assert_eq!(decide(&r, &ms, big_pool()), Decision::Admit);
 }
 
@@ -175,40 +181,51 @@ fn interactive_reclaims_a_fan_out_in_a_full_pool() {
 
 #[test]
 fn runaway_fan_out_of_50_cannot_starve_another_user() {
-    // A pool that would hold the hog's whole fan-out only if nobody else used it.
-    let pool = Pool::new(400 * G);
+    // The $20 plan: 50 starts, 10 machines at once; the rest queue and user b still starts.
+    let pool = Pool::new(4096 * G);
     let mut machines = Vec::new();
     let mut q = Queue::default();
     for i in 0..50 {
-        q.push(req("hog", &format!("h{i}"), Tier::Max, Kind::Agent, 8));
+        q.push(req("hog", &format!("h{i}"), Tier::Plus, Kind::Agent, 8));
     }
     q.push(req("b", "b1", Tier::Plus, Kind::Agent, 4));
     q.push(req("b", "b2", Tier::Plus, Kind::Agent, 4));
     q.push(req("b", "b-me", Tier::Plus, Kind::Interactive, 8));
     let admitted = q.drain(&mut machines, pool);
-
     let ids: Vec<&str> = admitted.iter().map(|(r, _)| r.id.as_str()).collect();
     assert_eq!(ids[0], "b-me", "the person's machine is served first");
-    assert!(ids.contains(&"b1") && ids.contains(&"b2"), "{ids:?}");
-    // b's second start is served in round 2, not behind 50 of the hog's.
     let pos_b2 = ids.iter().position(|i| *i == "b2").unwrap();
     assert!(pos_b2 <= 4, "b2 at {pos_b2}: {ids:?}");
-
-    // The hog: Max is 128 GB + 32 GB burst over 8 GB machines = 20 at most, and 32 machines.
-    let hog = usage("hog", &machines);
-    assert!(hog.agent_ram_mb <= (128 + 32) * G, "{}", hog.agent_ram_mb / G);
-    assert_eq!(hog.active_agents, 20);
-    assert_eq!(q.queued_for("hog"), 30, "the rest wait, nothing fails");
+    assert_eq!(usage("hog", &machines).active_agents, 10);
+    assert_eq!(q.queued_for("hog"), 40, "the rest wait, nothing fails");
     assert_eq!(q.queued_for("b"), 0);
-    assert!(pool_used(&machines) <= pool.capacity_ram_mb);
+    // Five of the hog's finish and are deleted (a stopped one keeps its disk, which counts).
+    let done: Vec<String> =
+        machines.iter().filter(|m| m.user == "hog").take(5).map(|m| m.id.clone()).collect();
+    machines.retain(|m| !done.contains(&m.id));
+    assert_eq!(q.drain(&mut machines, pool).len(), 5);
+    assert_eq!(q.queued_for("hog"), 35);
+}
 
-    // As the hog's machines finish, the queue drains in order.
-    for m in machines.iter_mut().filter(|m| m.user == "hog").take(5) {
-        m.state = State::Stopped;
+#[test]
+fn runaway_fan_out_on_max_is_held_to_cap_plus_burst() {
+    // Max: 1 TB + 256 GB burst over 32 GB machines = 40 machines, in a pool b also uses.
+    let pool = Pool::new(2000 * G);
+    let mut machines = Vec::new();
+    let mut q = Queue::default();
+    for i in 0..50 {
+        q.push(req("hog", &format!("h{i}"), Tier::Max, Kind::Agent, 32));
     }
-    let more = q.drain(&mut machines, pool);
-    assert_eq!(more.len(), 5);
-    assert_eq!(q.queued_for("hog"), 25);
+    q.push(req("b", "b1", Tier::Plus, Kind::Agent, 4));
+    q.push(req("b", "b-me", Tier::Plus, Kind::Interactive, 8));
+    let ids: Vec<String> = q.drain(&mut machines, pool).into_iter().map(|(r, _)| r.id).collect();
+    assert_eq!(ids[0], "b-me");
+    assert!(ids.iter().any(|i| i == "b1"), "{ids:?}");
+    let hog = usage("hog", &machines);
+    assert!(hog.agent_ram_mb <= (1024 + 256) * G, "{}", hog.agent_ram_mb / G);
+    assert_eq!(hog.active_agents, 40);
+    assert_eq!(q.queued_for("hog"), 10);
+    assert!(pool_used(&machines) <= pool.capacity_ram_mb);
 }
 
 #[test]
@@ -243,7 +260,7 @@ fn usage_view_shows_active_against_cap() {
     q.push(req("a", "3", Tier::Pro, Kind::Agent, 4));
     let v = usage_view("a", Tier::Pro, &ms, &q);
     assert_eq!(v["activeRamMb"], 12 * G);
-    assert_eq!(v["capRamMb"], 48 * G);
+    assert_eq!(v["capRamMb"], 512 * G);
     assert_eq!(v["activeAgentMachines"], 1);
     assert_eq!(v["diskMb"], 48 * G);
     assert_eq!(v["queued"], 1);

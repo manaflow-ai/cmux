@@ -10,7 +10,7 @@
 //!
 //! [`decide`] answers one start:
 //! - under the cap: admit;
-//! - over it, by at most the plan's burst, while the pool keeps its slack reserve: admit as a
+//! - over it, by at most the plan's burst, while the pool stays under 70% used: admit as a
 //!   burst (a burst machine is the first one reclaimed when the pool runs short);
 //! - otherwise: queue, never fail, with a reason the agent is told;
 //! - a start that can never fit the plan (bigger than the cap itself, or a plan with no
@@ -97,29 +97,37 @@ pub struct Caps {
     pub disk_mb: u64,
 }
 
-/// The table. Starting points from the coordinator's decision of 2026-11-30 ($20-class plan
-/// 16 GB, $50 plan 48 GB, $200 plan 128 GB), to be tuned from data and the market table in
-/// RFD 0172. Change the numbers here only.
+/// The table: RFD 0172's decided caps (hq#43539, set at or above the market at each price
+/// point). Plus is the $20-class row, Pro $50, Max $200. Burst is a quarter of the RAM cap, and
+/// only while the pool stays under [`BURST_POOL_PCT`]. Change the numbers here only.
 pub const TABLE: [(Tier, Caps); 4] = [
     (Tier::Free, Caps { active_ram_mb: 0, burst_ram_mb: 0, machines: 0, disk_mb: 0 }),
     (
         Tier::Plus,
-        Caps { active_ram_mb: 16 * GIB, burst_ram_mb: 4 * GIB, machines: 4, disk_mb: 128 * GIB },
+        Caps { active_ram_mb: 128 * GIB, burst_ram_mb: 32 * GIB, machines: 10, disk_mb: 200 * GIB },
     ),
     (
         Tier::Pro,
-        Caps { active_ram_mb: 48 * GIB, burst_ram_mb: 16 * GIB, machines: 12, disk_mb: 512 * GIB },
+        Caps {
+            active_ram_mb: 512 * GIB,
+            burst_ram_mb: 128 * GIB,
+            machines: 40,
+            disk_mb: 500 * GIB,
+        },
     ),
     (
         Tier::Max,
         Caps {
-            active_ram_mb: 128 * GIB,
-            burst_ram_mb: 32 * GIB,
-            machines: 32,
+            active_ram_mb: 1024 * GIB,
+            burst_ram_mb: 256 * GIB,
+            machines: 100,
             disk_mb: 2048 * GIB,
         },
     ),
 ];
+
+/// A burst is allowed only while the pool, this start included, stays under this percent used.
+pub const BURST_POOL_PCT: u64 = 70;
 
 /// A tier's caps from [`TABLE`].
 pub fn caps(tier: Tier) -> Caps {
@@ -181,17 +189,16 @@ pub struct Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pool {
     pub capacity_ram_mb: u64,
-    /// Percent of the pool a burst must leave free.
-    pub slack_reserve_pct: u8,
 }
 
 impl Pool {
     pub fn new(capacity_ram_mb: u64) -> Self {
-        Self { capacity_ram_mb, slack_reserve_pct: 20 }
+        Self { capacity_ram_mb }
     }
 
-    fn reserve_mb(&self) -> u64 {
-        self.capacity_ram_mb * u64::from(self.slack_reserve_pct) / 100
+    /// Whether `used_mb` after a start keeps the pool under [`BURST_POOL_PCT`].
+    fn burst_room(&self, used_mb: u64) -> bool {
+        used_mb * 100 < self.capacity_ram_mb * BURST_POOL_PCT
     }
 }
 
@@ -377,7 +384,8 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
         };
     }
     let over = after - agent_limit;
-    if over <= c.burst_ram_mb && pool_free - req.ram_mb >= pool.reserve_mb() {
+    let used_after = pool.capacity_ram_mb - pool_free + req.ram_mb;
+    if over <= c.burst_ram_mb && pool.burst_room(used_after) {
         return Decision::Burst { over_mb: over };
     }
     Decision::Queue {
@@ -461,9 +469,10 @@ impl Queue {
             if self.items[i].kind == Kind::Interactive {
                 let d = decide(&self.items[i], machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
-                    let req = self.items.remove(i).expect("index in range");
-                    self.apply(&req, &d, machines);
-                    out.push((req, d));
+                    if let Some(req) = self.items.remove(i) {
+                        self.apply(&req, &d, machines);
+                        out.push((req, d));
+                    }
                     continue;
                 }
             }
@@ -483,9 +492,10 @@ impl Queue {
                 seen.push(user);
                 let d = decide(&self.items[i], machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
-                    let req = self.items.remove(i).expect("index in range");
-                    self.apply(&req, &d, machines);
-                    out.push((req, d));
+                    if let Some(req) = self.items.remove(i) {
+                        self.apply(&req, &d, machines);
+                        out.push((req, d));
+                    }
                     progressed = true;
                 } else {
                     i += 1;
