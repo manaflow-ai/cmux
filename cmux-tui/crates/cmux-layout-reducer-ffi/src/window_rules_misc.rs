@@ -18,6 +18,7 @@
 //! - `window_sidebar_group_drag_*`
 //! - `window_sidebar_list_drag_*`
 //! - `window_tab_drag_session_*`
+//! - `window_tab_moves_*`
 //! - `window_tab_strip_drag_*`
 //! - `window_update_*`
 
@@ -49,6 +50,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
+
+#[path = "window_rules_misc/tab_moves_ops.rs"]
+mod tab_moves_ops;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
@@ -275,6 +279,7 @@ const DOMAINS: &[&[u8]] = &[
     b"window_sidebar_group_drag_",
     b"window_sidebar_list_drag_",
     b"window_tab_drag_session_",
+    b"window_tab_moves_",
     b"window_tab_strip_drag_",
     b"window_update_",
 ];
@@ -1226,6 +1231,9 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
+        }
+        operation if operation.starts_with(b"window_tab_moves_") => {
+            tab_moves_ops::respond(operation, request)?
         }
         _ => return Err(ERR_INVALID),
     };

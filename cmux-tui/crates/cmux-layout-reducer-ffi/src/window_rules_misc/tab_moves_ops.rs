@@ -53,9 +53,7 @@ pub(super) fn respond(operation: &[u8], request: &[u8]) -> Result<Value, i32> {
             json!({ "respawn": tab_moves::respawn(&facts) })
         }
         // How a tab moves into another workspace.
-        b"window_tab_moves_workspace_route" => {
-            value(tab_moves::workspace_route(read(request)?))?
-        }
+        b"window_tab_moves_workspace_route" => value(tab_moves::workspace_route(read(request)?))?,
         // Which name a workspace made from a tab takes.
         b"window_tab_moves_name_kind" => {
             #[derive(Deserialize, Default)]
@@ -86,10 +84,8 @@ pub(super) fn respond(operation: &[u8], request: &[u8]) -> Result<Value, i32> {
                 .title
                 .as_deref()
                 .and_then(|title| tab_moves::home_own_name(title, &facts.generic));
-            json!({
-                "source": tab_moves::own_name_source(facts.agent_session, facts.app_tab, facts.page),
-                "home": home,
-            })
+            let source = tab_moves::own_name_source(facts.agent_session, facts.app_tab, facts.page);
+            json!({ "source": source, "home": home })
         }
         // What a whole pane dropped on a target does.
         b"window_tab_moves_pane_move" => {
