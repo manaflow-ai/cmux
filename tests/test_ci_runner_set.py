@@ -399,7 +399,7 @@ class WorkflowTests(unittest.TestCase):
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertIn("cmux-linux", runs_on)
+        self.assertIn("blacksmith-8vcpu-ubuntu-2404", runs_on)
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}

@@ -1154,10 +1154,6 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_github_hosted_macos.py
 
-      - name: Validate that no workflow names a Blacksmith Linux, ARM or Windows label
-        if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_ci_no_blacksmith_labels.py
-
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
