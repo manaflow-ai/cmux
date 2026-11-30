@@ -7,8 +7,11 @@
 //! - `over_cap`: it was admitted on this host at or past its `max_lanes` (a pinned
 //!   `--host H` or a create here on a full host), by an agent or a script (the person's own
 //!   start is the person's call, not a workaround); or
-//! - `unrouted`: a script from an ssh login on this host (`ssh HOST acpmux new`), told by its
-//!   process chain (`sender_program::launcher`), not a request value.
+//! - `unrouted`: no placement decision attached, by an agent or a script on this host's own
+//!   socket: either it came from an ssh login (`ssh HOST acpmux new`: the login chose the host,
+//!   told by its process chain, `sender_program::launcher`), or its client never offered the
+//!   create to placement (no `placeRedirect`: an MCP or raw-protocol `new` that took this host by
+//!   default). An aside (ephemeral) is its parent's, not a placement.
 //!
 //! Each row says who (`createdBy`: the launching session, or `script` with its program and
 //! `via: ssh`), from where (`createdBy.host`), which host started it, live/max then, and why: the
@@ -71,7 +74,11 @@ pub fn bypass(
         return None;
     }
     let ssh = by.via.as_deref() == Some(super::created_by::VIA_SSH);
-    if local && by.kind == CreatorKind::Script && ssh {
+    let offered = meta(params)
+        .and_then(|m| m.get(super::admission_redirect::FIELD))
+        .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
+    let aside = meta(params).and_then(|m| m.get("ephemeral")).and_then(Value::as_bool) == Some(true);
+    if local && by.kind != CreatorKind::Person && !aside && (ssh || !offered) {
         return Some(Reason::Unrouted);
     }
     (over.is_some() && by.kind != CreatorKind::Person).then_some(Reason::OverCap)
