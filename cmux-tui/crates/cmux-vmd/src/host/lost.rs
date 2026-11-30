@@ -114,7 +114,7 @@ impl Host {
         self.delete(id).await?;
         let (meta, timing) = match snapshot {
             Some(sid) => self.fork(&sid, req).await?,
-            None => self.create(req).await?,
+            None => self.create_cold(req).await?,
         };
         Ok((meta, old.lost, timing))
     }
