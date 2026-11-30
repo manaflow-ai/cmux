@@ -54,6 +54,9 @@ pub struct CmuxLaunchShellPlan {
     pub uses_default_frame: bool,
     /// The bare launch's content (Home); otherwise the plain shell when there is no image.
     pub shows_bare: bool,
+    /// The real window takes `frame_*` before its first commit even with no stage-0 window
+    /// (`Reason::pins_frame`, and the record names a window).
+    pub pins_frame: bool,
     pub window_id: [c_char; 129],
     /// Absolute; empty unless `reason` is 0.
     pub image_path: [c_char; 1025],
@@ -73,6 +76,7 @@ impl Default for CmuxLaunchShellPlan {
             shows_window: false,
             uses_default_frame: false,
             shows_bare: false,
+            pins_frame: false,
             window_id: [0; 129],
             image_path: [0; 1025],
         }
@@ -188,6 +192,7 @@ fn fill(
     o.shows_window = reason.shows_window();
     o.uses_default_frame = reason.uses_default_frame();
     o.shows_bare = reason.shows_bare();
+    o.pins_frame = plan.window.is_some() && reason.pins_frame();
 }
 
 /// What the stage-0 window does with an event of `kind` (`InputKind`) when `held` events are held:

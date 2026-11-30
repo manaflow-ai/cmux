@@ -49,6 +49,7 @@ typedef struct CmuxLaunchShellPlan {
     bool uses_default_frame;
     /* The bare launch's content (Home); otherwise the plain shell when there is no image. */
     bool shows_bare;
+    bool pins_frame;
     char window_id[129];
     /* Absolute; empty unless reason is 0. */
     char image_path[1025];
