@@ -506,6 +506,7 @@
         "git-mirror-bundle.yml",
         "helm-chart.yml",
         "ios-asc-subscription-records.yml",
+        "leo-ask-images-bucket.yml",
         "leo-session-archive-bucket.yml",
         "pinned-files-mirror.yml",
         "repo-archive-store.yml",
@@ -1828,6 +1829,12 @@
     {
       "path": ".github/workflows/language-boundaries.yml",
       "area": "pr-routing-guards",
+      "disposition": "consolidate-or-retire-after-proof",
+      "telemetry_30d": "not established by this plan"
+    },
+    {
+      "path": ".github/workflows/leo-ask-images-bucket.yml",
+      "area": "infrastructure-operations",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
