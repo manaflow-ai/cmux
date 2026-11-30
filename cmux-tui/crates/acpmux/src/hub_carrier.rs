@@ -3206,9 +3206,7 @@ mod placed_hold;
 
 #[path = "hub_carrier_hold.rs"]
 mod hold;
-pub use hold::{
-    HOLD_ALL, HOLD_BOOK_WAIT, HOLD_CIRCUITS_ENV, held_machines, is_daemon_id, resolve_held,
-};
+pub use hold::{HOLD_BOOK_WAIT, HOLD_CIRCUITS_ENV, held_machines, is_daemon_id, resolve_held};
 
 #[path = "hub_carrier_placed.rs"]
 pub mod placed;

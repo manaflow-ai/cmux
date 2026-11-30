@@ -3586,12 +3586,12 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
 /// `*` holds every machine the address book lists, each once, beside any named one.
 #[test]
 fn hub_carrier_held_star_is_every_machine_the_book_lists() {
-    use acpmux::hub_carrier::{HOLD_ALL, held_machines, resolve_held};
+    use acpmux::hub_carrier::{held_machines, resolve_held};
     let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
     let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
     let book = vec![(key_a.clone(), "lane-1".to_owned()), (key_b.clone(), "lane-2".to_owned())];
     let entries = held_machines(Some("lane-1, *"));
-    assert!(entries.iter().any(|e| e == HOLD_ALL));
+    assert!(entries.iter().any(|e| e == "*"));
     let (keys, unlisted) = resolve_held(&entries, &book);
     assert_eq!((keys, unlisted), (vec![key_a, key_b], Vec::<String>::new()));
 }
