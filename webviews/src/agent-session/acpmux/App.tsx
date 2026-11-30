@@ -6775,9 +6775,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudUnavailable = snapshot.openRefusal
     ? { reason: "refused" as const, refusal: snapshot.openRefusal }
     : cloudRecoveryShows &&
-    (cloudRecoveryState === "paused" ||
-      cloudRecoveryState === "deleted" ||
-      (cloudRecovery.resuming && cloudRecoveryState === "live"))
+        (cloudRecoveryState === "paused" ||
+          cloudRecoveryState === "deleted" ||
+          (cloudRecovery.resuming && cloudRecoveryState === "live"))
       ? cloudChatUnavailable(
           snapshot.unavailable ?? { reason: "offline" },
           cloudRecoveryState,
@@ -7558,7 +7558,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // or refused `newTab.context` without a New Tab says nothing (ask-acaf57cddd).
   const knowsWhatItIs =
     refusedChat ||
-    (optsIntoChat || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat;
+    ((optsIntoChat || newTab !== undefined || handshaken || hostError !== undefined) && !waitsForNamedChat);
   useEffect(() => {
     if (knowsWhatItIs && namedChat !== undefined && !namedChatViewShown) setNamedChatViewShown(true);
   }, [knowsWhatItIs, namedChat, namedChatViewShown]);
