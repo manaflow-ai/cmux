@@ -4,8 +4,8 @@
 //! later and moves the composer (Leo, 2026-11-29: "when you press enter, the stuff should just
 //! start playing").
 
-use super::queue::Slot;
-use super::*;
+use super::super::*;
+use super::Slot;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
@@ -16,7 +16,7 @@ mod after_compaction_tests;
 /// Whether `p` is the person's prompt sent while the running turn is a `/compact` that still
 /// compacts: the turn ends with the compaction, so the prompt starts then
 /// (`enqueue_admitted`'s `afterCompaction`).
-pub(super) fn after_compaction(session: &Session, p: &Slot<'_>) -> bool {
+pub(in super::super) fn after_compaction(session: &Session, p: &Slot<'_>) -> bool {
     p.agent.is_none()
         && !p.after_turn
         && super::queue_origin::of(p.provenance, None) == super::queue_origin::QueueOrigin::Person
@@ -30,7 +30,7 @@ pub(super) fn after_compaction(session: &Session, p: &Slot<'_>) -> bool {
 }
 
 /// Marks the `queued` record of the prompt at `position` `afterCompaction` when it waits on one.
-pub(super) fn mark(queued: &mut Value, behind_compact: bool, position: u64) {
+pub(in super::super) fn mark(queued: &mut Value, behind_compact: bool, position: u64) {
     if behind_compact && position == 1 {
         queued.set("afterCompaction", json!(true));
     }

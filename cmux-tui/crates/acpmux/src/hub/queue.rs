@@ -6,14 +6,17 @@
 //! relaunch, a quit and a reboot.
 
 use super::queue_admission::QueueLimits;
-use super::queue_closing::refuses_closing;
-pub(super) use super::queue_closing::{
-    closing, closing_error, is_lane_report, refuses_closing_run,
-};
 use super::subsession_runs::{ClaimedTurn, TurnGuard, WaitMark};
 use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
+
+#[path = "queue_after_compaction.rs"]
+mod queue_after_compaction;
+#[path = "queue_closing.rs"]
+mod queue_closing;
+use queue_closing::refuses_closing;
+pub(super) use queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
@@ -965,7 +968,7 @@ impl Hub {
             return Err(super::prompt_admission::restore_deadline());
         }
         // Read before the queue's lock, as every other reader of the turn takes it.
-        let behind_compact = super::queue_after_compaction::after_compaction(session, p);
+        let behind_compact = queue_after_compaction::after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -1024,7 +1027,7 @@ impl Hub {
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
-        super::queue_after_compaction::mark(&mut queued, behind_compact, position);
+        queue_after_compaction::mark(&mut queued, behind_compact, position);
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
