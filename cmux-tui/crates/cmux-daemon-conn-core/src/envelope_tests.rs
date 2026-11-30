@@ -10,12 +10,16 @@ fn reads_an_event_line() {
     let line = r#"{"event":"workspace-changed","workspace":"a1b2","surface":"c3d4","nested":{"x":[1,2,{"y":"z"}]}}"#;
     let e = scan(line.as_bytes()).expect("routed");
     assert_eq!(text(line, &e.event), Some("workspace-changed"));
-    assert_eq!((e.id, e.ok, e.line_type, e.lines_written_before_read), (None, None, LineType::None, None));
+    assert_eq!(
+        (e.id, e.ok, e.line_type, e.lines_written_before_read),
+        (None, None, LineType::None, None)
+    );
 }
 
 #[test]
 fn reads_a_reply_and_its_read_barrier() {
-    let line = r#"{"id":42,"ok":true,"data":{"workspaces":[{"id":"w"}],"lines_written_before_read":17}}"#;
+    let line =
+        r#"{"id":42,"ok":true,"data":{"workspaces":[{"id":"w"}],"lines_written_before_read":17}}"#;
     let e = scan(line.as_bytes()).expect("routed");
     assert_eq!((e.id, e.ok, e.lines_written_before_read), (Some(42), Some(true), Some(17)));
     // The barrier is read whichever order `ok` and `data` come in.
@@ -45,8 +49,14 @@ fn reads_stream_lines_and_their_type() {
     let line = r#"{"type":"stream_item","stream_id":"s-1","item":{"a":1}}"#;
     let e = scan(line.as_bytes()).expect("routed");
     assert_eq!((e.line_type, text(line, &e.stream_id)), (LineType::StreamItem, Some("s-1")));
-    assert_eq!(scan(br#"{"type":"stream_end","stream_id":"s"}"#).unwrap().line_type, LineType::StreamEnd);
-    assert_eq!(scan(br#"{"type":"refused","code":"server.busy"}"#).unwrap().line_type, LineType::Refused);
+    assert_eq!(
+        scan(br#"{"type":"stream_end","stream_id":"s"}"#).unwrap().line_type,
+        LineType::StreamEnd
+    );
+    assert_eq!(
+        scan(br#"{"type":"refused","code":"server.busy"}"#).unwrap().line_type,
+        LineType::Refused
+    );
     assert_eq!(scan(br#"{"type":"other"}"#).unwrap().line_type, LineType::Other);
     assert_eq!(scan(br#"{"type":3}"#).unwrap().line_type, LineType::None);
     // An escaped type is only compared, so it is read.
@@ -61,7 +71,16 @@ fn ids_as_the_app_reads_them() {
         let line = format!(r#"{{"id":{absent},"ok":true}}"#);
         assert_eq!(scan(line.as_bytes()).unwrap().id, None, "{line}");
     }
-    for refused in ["-1", "1.5", "1e3", r#""""#, r#""+5""#, r#""x""#, r#""99999999999999999999""#, "18446744073709551616"] {
+    for refused in [
+        "-1",
+        "1.5",
+        "1e3",
+        r#""""#,
+        r#""+5""#,
+        r#""x""#,
+        r#""99999999999999999999""#,
+        "18446744073709551616",
+    ] {
         let line = format!(r#"{{"id":{refused},"ok":true}}"#);
         assert_eq!(scan(line.as_bytes()), None, "{line}");
     }
@@ -105,7 +124,9 @@ fn hands_the_general_decoder_every_line_it_cannot_read_exactly() {
 #[test]
 fn skips_a_large_payload() {
     let payload = "A".repeat(5 << 20);
-    let line = format!(r#"{{"id":3,"ok":true,"data":{{"vt":"{payload}","rows":[[1,2],[3]],"lines_written_before_read":4}}}}"#);
+    let line = format!(
+        r#"{{"id":3,"ok":true,"data":{{"vt":"{payload}","rows":[[1,2],[3]],"lines_written_before_read":4}}}}"#
+    );
     let e = scan(line.as_bytes()).expect("routed");
     assert_eq!((e.id, e.lines_written_before_read), (Some(3), Some(4)));
     let event = format!(r#"{{"event":"output","surface":1,"data":"{payload}"}}"#);
@@ -126,6 +147,7 @@ fn a_megabyte_reply_scans_in_well_under_a_millisecond_per_hundred_kilobytes() {
 }
 
 #[test]
+#[allow(clippy::needless_update)] // the rest keeps this test compiling when a field is added
 fn the_c_abi_fills_the_struct_and_refuses_null() {
     let line = br#"{"id":5,"ok":true,"event":"e","stream_id":"sid","type":"stream_end","data":{"lines_written_before_read":2}}"#;
     let mut out = CmuxLineEnvelope::default();
@@ -147,6 +169,8 @@ fn the_c_abi_fills_the_struct_and_refuses_null() {
             has_stream_id: true,
             has_lines_written_before_read: true,
             type_kind: 2,
+            // A new field is caught by the size check in line_envelope_layout_matches_the_header.
+            ..Default::default()
         }
     );
     assert_eq!(&line[out.event_offset..out.event_offset + out.event_len], b"e");
@@ -168,7 +192,12 @@ fn line_envelope_layout_matches_the_header() {
     type E = CmuxLineEnvelope;
     assert_eq!(size_of::<E>(), 56);
     assert_eq!(
-        [offset_of!(E, id), offset_of!(E, lines_written_before_read), offset_of!(E, event_offset), offset_of!(E, has_id)],
+        [
+            offset_of!(E, id),
+            offset_of!(E, lines_written_before_read),
+            offset_of!(E, event_offset),
+            offset_of!(E, has_id)
+        ],
         [0, 8, 16, 48]
     );
 }

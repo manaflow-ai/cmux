@@ -543,7 +543,8 @@ pub struct CmuxLineEnvelope {
 
 impl From<envelope::Envelope> for CmuxLineEnvelope {
     fn from(e: envelope::Envelope) -> Self {
-        let (event, stream_id) = (e.event.clone().unwrap_or_default(), e.stream_id.clone().unwrap_or_default());
+        let (event, stream_id) =
+            (e.event.clone().unwrap_or_default(), e.stream_id.clone().unwrap_or_default());
         Self {
             id: e.id.unwrap_or(0),
             lines_written_before_read: e.lines_written_before_read.unwrap_or(0),
