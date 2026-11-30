@@ -14,6 +14,9 @@ from unittest import mock
 import unittest.mock
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import pr_author  # noqa: E402
+
 # CI_HEAVY_AT_LAND and CI_SAME_HEAD_LAND_CARRY are on by default; tests of the other rules read decide() with them
 # off (the same-head rule would read the API on every ready-to-land label), and their own tests set them.
 _HEAVY_AT_LAND = unittest.mock.patch.dict(os.environ, {"CI_HEAVY_AT_LAND": "0", "CI_SAME_HEAD_LAND_CARRY": "0"})
@@ -1227,7 +1230,7 @@ def land_tier_condition(event_name: str, keep_labeled: bool = False) -> str:
         " && vars.CI_LAND_FULL_PER_PR == '1')"
         " || github.event.pull_request.base.ref != 'feat-cmux-next'"
         " || github.event.pull_request.head.repo.full_name != github.repository"
-        " || (vars.CI_LAND_TIER || '1') == '0'))",
+        " || (vars.CI_LAND_TIER || '1') == '0' || !" + pr_author.AGENT_PR_EXPR + "))",
     ]
     if keep_labeled:
         parts.insert(1, "github.event.action == 'labeled'")
@@ -2411,3 +2414,26 @@ class RouterReadBudgetTests(unittest.TestCase):
             decided = head_tier.decide("pull_request", ev)
         self.assertEqual(calls.count(("runs", "b" * 40)), 1, calls)  # before: 2 (rerun rule, then carry rule)
         self.assertTrue(head_tier.carried(decided) or decided[0] in ("none", "full", "cheap"), decided)
+
+
+class PeopleFullTierTest(unittest.TestCase):
+    """A person's ready pull request runs the full tier: cmux#68879 merged with rust workspaces never run (cmux#69089)."""
+
+    def event(self, login: str, user_type: str = "User", ref: str = "fix-ios-pins", draft: bool = False) -> dict:
+        repo = {"full_name": "manaflow-ai/cmux"}
+        return {"action": "synchronize", "pull_request": {
+            "draft": draft, "labels": [], "user": {"login": login, "type": user_type},
+            "base": {"ref": "feat-cmux-next", "repo": repo}, "head": {"ref": ref, "repo": repo}}}
+
+    def test_a_person_runs_the_full_tier_with_the_land_rule_on(self) -> None:
+        decided = head_tier.tier("pull_request", self.event("austinywang"), land_switch="1", heavy_at_land_switch="1")
+        self.assertEqual(decided, ("full", head_tier.PEOPLE_FULL_REASON))
+
+    def test_an_agent_keeps_the_cheap_tier(self) -> None:
+        for login, kind, ref in (("cmux-agents-lander[bot]", "Bot", "x"), ("austinywang", "User", "lane/x"),
+                                 ("teamleaderleo", "User", "x")):
+            decided = head_tier.tier("pull_request", self.event(login, kind, ref), land_switch="1", land_full_switch="0")
+            self.assertEqual(decided[0], "cheap", login)
+
+    def test_a_persons_draft_keeps_the_draft_rule(self) -> None:
+        self.assertEqual(head_tier.tier("pull_request", self.event("austinywang", draft=True), land_switch="1")[0], "cheap")
