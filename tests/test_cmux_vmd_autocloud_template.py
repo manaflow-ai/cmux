@@ -64,7 +64,7 @@ class AutocloudTemplateTest(unittest.TestCase):
         layout = re.search(r'LAYOUT_MARKER_FILE: &str = "([^"]+)"', CONFIG.read_text())
         assert layout
         self.assertIn(layout.group(1), text)
-        for step in ("install-key", "wg-key", "daemon-socket", "daemon-json", "json-poster", "noise-key", "updater"):
+        for step in ("install-key", "wg-key", "daemon-socket", "daemon-json", "json-poster", "noise-key", "updater", "harness-store", "harness-path"):
             self.assertRegex(text, rf"step {step} ", step)
         self.assertLess(text.index("step updater"), text.index("/snapshot"))
 
@@ -85,7 +85,7 @@ class AutocloudTemplateTest(unittest.TestCase):
 
     def test_a_fork_is_checked_before_the_templates_move(self) -> None:
         text = script()
-        for step in ("fork-clock", "fork-cmux-host", "fork-wg-key", "fork-daemon-info"):
+        for step in ("fork-clock", "fork-cmux-host", "fork-wg-key", "fork-acpmux-path", "fork-daemon-info"):
             self.assertRegex(text, rf"step {step} ", step)
         self.assertLess(text.index("/fork"), text.index("/v1/templates/"))
         self.assertIn('api -X DELETE "$VMD/v1/snapshots/$sid"', text)
