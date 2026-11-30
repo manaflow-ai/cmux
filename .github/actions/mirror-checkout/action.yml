@@ -3,7 +3,8 @@ description: >-
   Leo's checkout-429 order: a nightly makes 0 github.com git fetches. On a host with a ready cmux mirror
   (/var/lib/cmux-git on the owned Linux runners, $GLAEDA_GIT_MIRROR_DIR on the owned Macs) this serves the
   checkout from the mirror with no git fetch, and sets `served` to true. With `sparse`, the listed paths are
-  extracted with no .git, like a sparse actions/checkout. Without it, the path gets a .git that borrows the
+  extracted with no .git, like a sparse actions/checkout (with `keep-git`, a sparse tree over the borrowing .git
+  below). Without it, the path gets a .git that borrows the
   mirror's objects (full history) with an `origin` remote, checked out detached. No ready mirror, a repair
   pending, a commit the mirror lacks or any failure: `served` stays unset and nothing is left behind, so the
   caller's own actions/checkout, gated on `served != 'true'`, runs as before.
@@ -29,6 +30,13 @@ inputs:
     description: Newline-separated paths (actions/checkout sparse-checkout, non-cone). Set means extract only these, with no .git.
     required: false
     default: ""
+  keep-git:
+    description: >-
+      With sparse, keep a .git (borrowing the mirror's objects, like the no-sparse mode) and check out only the
+      listed paths, like actions/checkout's cone-mode sparse-checkout: for a job whose later steps run git (a
+      fetch, a diff) on a sparse tree. The caller's always() drop step removes that .git.
+    required: false
+    default: "false"
 outputs:
   served:
     description: true when the mirror served the checkout.
@@ -45,6 +53,7 @@ runs:
         MC_REF: ${{ inputs.ref }}
         MC_PATH: ${{ inputs.path }}
         MC_SPARSE: ${{ inputs.sparse }}
+        MC_KEEP_GIT: ${{ inputs.keep-git }}
         MC_SELF_SHA: ${{ github.sha }}
         MC_TOKEN: ${{ inputs.token }}
       run: |
@@ -81,7 +90,7 @@ runs:
         fail() { echo "mirror checkout failed: $1; falling back"; clear; mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true; exit 0; }
         clear || fail "clear"
         mkdir -p "$dest" || fail "mkdir"
-        if [ -n "$MC_SPARSE" ]; then
+        if [ -n "$MC_SPARSE" ] && [ "$MC_KEEP_GIT" != "true" ]; then
           paths=()
           while IFS= read -r p; do
             p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"; p="${p#/}"; p="${p%/}"
@@ -103,6 +112,11 @@ runs:
           # Branch and tag names, for later rev-parse and merge-base calls, read from the mirror (no fetch).
           g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
             | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$dest/.git/packed-refs" || fail "refs"
+          if [ -n "$MC_SPARSE" ]; then
+            # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
+            sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
+              | git -C "$dest" sparse-checkout set --cone --stdin || fail "sparse-checkout"
+          fi
           git -C "$dest" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
         fi
         # A later call of this action must still find it, even when this checkout's tree predates it.

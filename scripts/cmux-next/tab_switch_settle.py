@@ -263,6 +263,10 @@ def oddities(switch, settled, flicker=None, frame_ms=16.7):
             add("retarget", switch.get(prefix + "anim_bad_frame"),
                 f"the {what} moved away from its final layout or rested off it, then moved on "
                 f"({switch.get(prefix + 'anim_bad_why') or 'distances ' + str(switch.get(prefix + 'strip_distances'))[:120]})")
+    if (switch.get("main_strip_changed_frames") or 0) > 0:
+        add("ghost-tab", switch.get("main_strip_first_frame"),
+            f"the main pane's tab strip showed a tab that is not there before or after in {switch['main_strip_changed_frames']} "
+            f"frames, first at {switch.get('main_strip_first_ms')} ms, columns {switch.get('main_strip_first_cols')}")
     if flicker is not None:
         add("flicker", flicker, "the content went back to a picture it had already left")
     if (switch.get("blank_frames") or 0) > 0:
@@ -339,6 +343,11 @@ def table(rows, baseline="L0", ratio=1.2):
         for x in s:
             for odd in x.get("oddities") or []:
                 line["oddities"][odd["kind"]] = line["oddities"].get(odd["kind"], 0) + 1
+        ghosts = [x for x in s if "main_strip_changed_frames" in x]
+        if ghosts:
+            line["main_strip_changed_frames"] = sum(x["main_strip_changed_frames"] or 0 for x in ghosts)
+            line["main_strip_first_ms"] = min((x["main_strip_first_ms"] for x in ghosts
+                                               if x.get("main_strip_first_ms") is not None), default=None)
         if row.get("notes"):
             line["notes"] = row["notes"][:200]
         out.append(line)
