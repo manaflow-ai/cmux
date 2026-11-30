@@ -26,6 +26,23 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "audit-export",
+        &[
+            (
+                "Write the whole audit log as JSON lines, for a bucket or SIEM",
+                "acpmux audit-export",
+            ),
+            (
+                "Check the hash chain, then export what came after the last run",
+                "acpmux audit-export --verify --cursor 4120",
+            ),
+            (
+                "One session's entries since a time (Unix ms)",
+                "acpmux audit-export --session api-review --since 1795800000000",
+            ),
+        ],
+    ),
+    (
         "unarchive",
         &[
             ("Bring a chat back to the lists", "acpmux unarchive api-review"),
@@ -53,6 +70,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine-logout",
+        &[
+            (
+                "Break glass: sign this machine out of every provider and check none stays",
+                "acpmux machine-logout",
+            ),
+            ("Only Codex, as JSON", "acpmux --json machine-logout --provider codex"),
+        ],
+    ),
+    (
         "pr-wait",
         &[
             (
@@ -60,6 +87,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux pr-wait 1234 --repo octo/app --sha 0123abcd --timeout 3600",
             ),
             ("Wait until a pull request merges or closes", "acpmux pr-wait 1234 --until merged"),
+        ],
+    ),
+    (
+        "gh-write",
+        &[
+            (
+                "Merge a pull request through this machine's write meter",
+                "acpmux gh-write -- pr merge 1234 --squash",
+            ),
+            (
+                "Comment on a private repo's issue",
+                "acpmux gh-write --private -- issue comment 12 --body-file note.md",
+            ),
         ],
     ),
     (
@@ -105,6 +145,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("Sample the disk and run a pass if one is due", "acpmux care tick"),
             ("Run the pass even with auto cleanup off", "acpmux care tick --force"),
+        ],
+    ),
+    (
+        "care paused-clean",
+        &[
+            (
+                "Print what a paused machine's clean would remove",
+                "acpmux care paused-clean ~/src/app",
+            ),
+            (
+                "Remove it, with week-old npm cache entries too",
+                "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
+            ),
         ],
     ),
     (

@@ -341,6 +341,28 @@ fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
     assert!(text.contains("sign in to Claude here"));
 }
 
+#[test]
+fn a_failed_credential_read_keeps_the_last_good_one_until_the_join_is_gone() {
+    use super::{KEEP_LAST_FOR, LastGood, Read};
+    let join = Join::of("https://cmux-platform-production.debussy.workers.dev").unwrap();
+    let value = || Zeroizing::new("cmm_test".to_owned());
+    let start = std::time::Instant::now();
+    let mut last = LastGood::default();
+
+    assert!(last.serve(Read::Unread, start).is_none(), "nothing read yet: nothing to keep");
+    assert!(last.serve(Read::Joined(join.clone(), value()), start).is_some());
+    let kept = last.serve(Read::Unread, start + std::time::Duration::from_secs(1));
+    assert_eq!(kept.map(|s| s.name().to_owned()).as_deref(), Some(super::CREDENTIAL_NAME));
+    assert!(
+        last.serve(Read::Unread, start + KEEP_LAST_FOR).is_none(),
+        "reads that keep failing stop serving it at the bound"
+    );
+
+    assert!(last.serve(Read::Joined(join, value()), start).is_some());
+    assert!(last.serve(Read::NotJoined, start).is_none(), "a revoke or leave drops it at once");
+    assert!(last.serve(Read::Unread, start).is_none());
+}
+
 /// A remote-origin Claude on a joined machine whose harness was already running (it outlived a
 /// daemon restart, so no spawn check saw it) answered "Not logged in · Please run /login" on
 /// every resume, typed only as a plain sign-out (lane hosts, 2026-11-29): its turn now says the

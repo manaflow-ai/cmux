@@ -69,7 +69,7 @@ fn is_app(mux: &Mux, client: u64) -> bool {
 /// Whether `client` is a WebSocket connection that authenticated with a
 /// pairing-store credential (`ws-cloud-conversations-v1`), never a Unix one.
 fn is_websocket_person(mux: &Mux, client: u64) -> bool {
-    mux.control_clients.is_websocket_person(client)
+    mux.control_clients().is_websocket_person(client)
 }
 
 /// Whether `client` acts as the person with the app's lease: the verified
@@ -279,7 +279,7 @@ pub(super) fn error_retryable(error: &anyhow::Error) -> Option<bool> {
 
 fn service(mux: &Mux, client: u64) -> anyhow::Result<&CloudConversations> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client) || is_websocket_person(mux, client),
+        mux.control_clients().is_unix(client) || is_websocket_person(mux, client),
         "cloud conversations require a trusted local connection or a paired page"
     );
     // The lease is the human's cloud authority. A connection that bound
@@ -328,7 +328,7 @@ pub(super) fn lease_user(mux: &Mux, client: u64) -> anyhow::Result<&CloudConvers
 /// Setting or clearing a lease stays on the Unix socket (local admin).
 fn lease_holder(mux: &Mux, client: u64) -> anyhow::Result<&CloudConversations> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client),
+        mux.control_clients().is_unix(client),
         "cloud-session-set and cloud-session-clear require a trusted local connection"
     );
     service(mux, client)
@@ -618,7 +618,7 @@ pub(super) fn mux_ack(mux: &Mux, client: u64, params: MuxAckParams) -> anyhow::R
 /// events of another connection's lease.
 pub(super) fn delivers(mux: &Mux, client: u64) -> bool {
     mux.cloud_conversations().is_some_and(|service| {
-        if mux.control_clients.is_unix(client) {
+        if mux.control_clients().is_unix(client) {
             service.delivers_to(is_app(mux, client))
         } else {
             is_websocket_person(mux, client) && service.app_holds_lease()

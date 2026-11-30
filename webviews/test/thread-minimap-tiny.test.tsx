@@ -114,6 +114,16 @@ const chat = (count: number) =>
 /// The 2.5rem fade the list draws at an edge, unless the rail sets a shorter one.
 const LIST_FADE = 40;
 
+/// The reader's clock: the test scrolls every offset in back-to-back frames, which the rail reads as a fling
+/// and holds its list still for (ThreadMinimap.tsx FLING_REST_MS). Each offset is a reader at rest, so each
+/// step moves this clock past that rest.
+const realNow = performance.now.bind(performance);
+let readerClock = 0;
+performance.now = () => realNow() + readerClock;
+afterAll(() => {
+  performance.now = realNow;
+});
+
 for (let height = 96; height <= 336; height += 16)
   test(`a ${height} px pane: every lit tick draws whole in the rail, at every offset`, async () => {
     const document = dom.window.document;
@@ -144,6 +154,7 @@ for (let height = 96; height <= 336; height += 16)
           end,
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
+          readerClock += 200;
           scroller.scrollTop = at;
           await act(async () => {
             scroller.dispatchEvent(new dom.window.Event("scroll"));

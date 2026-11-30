@@ -23,6 +23,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::TagCmd { .. }
             | Command::UnsettleCmd { .. }
             | Command::Archive { .. }
+            | Command::AuditExport(..)
             | Command::Unarchive { .. }
             | Command::RulesCmd { .. }
             | Command::Compare { .. }
@@ -185,6 +186,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Archive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, true, json_out).await
+        }
+        Command::AuditExport(args) => {
+            crate::cli::audit_export::run(connect(true).await?, args).await
         }
         Command::Unarchive { sessions } => {
             crate::cli::archive::run(connect(true).await?, sessions, false, json_out).await
@@ -594,7 +598,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         refused_here.push(refused.clone());
                         let said = error.to_string();
                         eprintln!("{}", said.lines().next().unwrap_or_default());
-                        eprintln!("{}", crate::cli::place::next_line(&refused));
+                        eprintln!("{}", crate::cli::place::next_line(&refused, &error));
+                        if launch.worktree.is_some() {
+                            eprintln!("{}", crate::cli::place::worktree_left_line(&refused));
+                        }
                         let next = match before_deadline(
                             deadline,
                             setup_name,
@@ -625,8 +632,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                                 )));
                             }
                         };
-                        // A daemon without `skip` may pick it again: that is no next machine.
-                        if next.as_ref().is_some_and(|n| refused_here.contains(n)) {
+                        // A daemon without `skip` may pick it again, under any spelling of its name
+                        // (canonical names, as the daemon compares them): that is no next machine.
+                        let again = |n: &String| {
+                            let n = crate::placement::canonical(n);
+                            refused_here.iter().any(|r| crate::placement::canonical(r) == n)
+                        };
+                        if next.as_ref().is_some_and(again) {
                             return Err(error);
                         }
                         host = next;
