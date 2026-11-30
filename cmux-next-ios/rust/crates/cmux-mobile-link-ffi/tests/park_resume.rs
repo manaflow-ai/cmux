@@ -171,13 +171,6 @@ async fn a_parked_wireguard_link_resumes_and_carries_its_first_frame() {
 /// the phone is back, resumes over the same relay and its first frame comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_suspended_phone_gets_nothing_and_resumes_with_its_first_frame() {
-    {
-        use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
-        let _ = tracing_subscriber::registry()
-            .with(fmt::layer().with_writer(std::io::stderr).with_ansi(false))
-            .with(EnvFilter::new("cmux_wg=trace,cmux_mobile_link=debug"))
-            .try_init();
-    }
     let turn = TestTurn::start().await;
     let linked = link_up(vec![turn.udp_only()], true).await;
     let parked_ms = park(&linked).await;
