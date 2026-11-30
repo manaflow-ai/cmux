@@ -630,6 +630,34 @@ async fn a_resolve_before_the_first_book_read_waits_for_it() {
     assert!(began.elapsed() < std::time::Duration::from_secs(1), "no wait once read");
 }
 
+/// A daemon past its first seconds whose relay runs but has not read the list yet (its first
+/// read slow, or a read in flight after a restart) asks for a heartbeat and waits for the read,
+/// rather than refusing at once: a drain 2026-11-30 10:52Z had 33 moves after a restart refused
+/// "has not read the team hub's machine list". With no relay, the same daemon answers at once.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_resolve_with_a_relay_waits_for_the_read_however_old_the_daemon() {
+    let mut hub = hub();
+    Arc::get_mut(&mut hub).expect("only reference").started_at = 0;
+    let began = std::time::Instant::now();
+    let err = hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect_err("no relay");
+    assert!(err.message.contains("has not read"), "{}", err.message);
+    assert!(began.elapsed() < std::time::Duration::from_secs(1), "no relay: no wait");
+
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!asked.is_finished(), "a running relay's unread list is not an answer yet");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let found = asked.await.expect("join").expect("listed once read");
+    assert_eq!(found["host"], "machine-b");
+}
+
 /// A hub that is failing (503 `mesh.unavailable`) is not a hub that lacks the machine: `resolve`
 /// looks again within 2 s, answers a machine the next read lists, and when none comes says the hub
 /// is unavailable (never "not one of your machines"). A healthy hub's miss stays immediate.
