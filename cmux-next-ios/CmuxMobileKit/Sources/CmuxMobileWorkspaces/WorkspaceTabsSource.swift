@@ -542,6 +542,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
         beginTab(Self.option(.agent(start)))
     }
 
+    public func titleAction(for kitTab: TabsKitTab) -> TabsKitMenuItem? {
+        guard let workspace, let tab = workspaceTab(kitTab.id), tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace),
+              let action = terminal.titleAction(for: tab, in: workspace) else { return nil }
+        return TabsKitMenuItem(id: "terminal.fitToPhone", title: action.title, systemImage: action.systemImage,
+                               isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
+    }
+
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
@@ -557,8 +565,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             )
         case .terminal:
             let directory = tab.subtitle ?? workspace.directory
-            // "Can't connect" or "Mac offline" replaces the directory in the pill only after the quiet bound (P5);
-            // a reattach still under way says nothing (Leo, 2026-11-24).
+            // "Reattaching…" replaces the directory in the pill only after a slow reattach (P5).
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,

@@ -430,10 +430,9 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user
-/// or root, and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe because another account cannot rename
-/// this user's entry there.
+/// Every namespace owner above an acpmux state directory must be this user or root
+/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
+/// sticky temporary directory is safe: another account cannot rename this user's entry.
 #[cfg(unix)]
 pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -443,7 +442,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            metadata.uid() == uid || metadata.uid() == 0,
+            state_ancestor::owner_trusted(uid, metadata.uid(), metadata.mode()),
             "{} is a state path ancestor owned by another user",
             path.display()
         );
@@ -783,7 +782,7 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -822,7 +821,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_input_tests {
     use super::*;
 
@@ -2134,6 +2133,7 @@ mod peer;
 pub use peer::PeerConfig;
 mod save_merge;
 mod start_check;
+mod state_ancestor;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;
@@ -2219,17 +2219,5 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 }
 
 #[cfg(test)]
-mod web_url_tests {
-    use super::web_url_for_session;
-
-    #[test]
-    fn a_session_link_puts_the_session_in_the_query_and_keeps_the_fragment() {
-        let url = web_url_for_session("http://127.0.0.1:1/#token=t", "s1");
-        assert_eq!(url, "http://127.0.0.1:1/?session=s1#token=t");
-        assert_eq!(web_url_for_session("http://h/", "s1"), "http://h/?session=s1");
-        assert_eq!(
-            web_url_for_session("http://h/?a=1#token=t", "s"),
-            "http://h/?a=1&session=s#token=t"
-        );
-    }
-}
+#[path = "config_web_url_tests.rs"]
+mod web_url_tests;
