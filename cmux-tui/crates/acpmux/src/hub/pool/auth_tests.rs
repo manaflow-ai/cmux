@@ -515,3 +515,27 @@ fn pool_auth_codex_agents_md_changes_the_key() {
     assert_ne!(warm.0, pulled.0, "a Codex warmed before AGENTS.md landed must not match");
     assert_eq!(warm.1, pulled.1, "AGENTS.md is not the account");
 }
+
+/// A spare warmed while Antigravity or pi was signed out (or before an API key was saved) is
+/// never claimed after the sign-in: its first turn would fail on the old, missing login. A
+/// token refresh (the file rewritten) keeps it, as Claude's does.
+#[test]
+fn pool_auth_antigravity_and_pi_sign_in_and_logout_change_the_key_but_refresh_does_not() {
+    for (family, login) in [
+        ("antigravity", ".gemini/antigravity-acp/acp_token.json"),
+        ("antigravity", ".gemini/antigravity-cli/antigravity-oauth-token"),
+        ("antigravity", ".gemini/.env"),
+        ("pi", ".pi/agent/auth.json"),
+    ] {
+        let files = LoginFiles::new(family);
+        let cache = AuthCache::default();
+        let signed_out = files.fingerprint(&cache, family);
+        files.write(login, json!({"token": "fixture-a"}));
+        let signed_in = files.fingerprint(&cache, family);
+        assert_ne!(signed_out, signed_in, "{family}: a sign-in ({login}) ends the old spare");
+        files.write(login, json!({"token": "fixture-b"}));
+        assert_eq!(signed_in, files.fingerprint(&cache, family), "{family}: a refresh keeps it");
+        std::fs::remove_file(files.0.join(login)).unwrap();
+        assert_eq!(signed_out, files.fingerprint(&cache, family), "{family}: a logout");
+    }
+}

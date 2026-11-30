@@ -84,6 +84,10 @@ const ROUTE_ENV: &[&str] = &[
     "CMUX_GEMINI_AUTH",
     "CMUX_GROK_AUTH",
     "CMUX_ANTIGRAVITY_AUTH",
+    // Where Antigravity's and pi's logins live (their login files below): a folder, not a
+    // login of its own, so not in [`AUTH_ENV`].
+    "GEMINI_HOME",
+    "PI_CODING_AGENT_DIR",
 ];
 
 /// The `~/.claude/settings.json` keys that move Claude's endpoint or credential: these `env`
@@ -242,6 +246,30 @@ fn login_files(
                 (dir.join("oauth_creds.json"), Reader::Stat),
                 (dir.join("GEMINI.md"), Reader::Instructions),
             ]
+        }
+        "antigravity" => {
+            // Antigravity CLI (`agy`): its login lives in `GEMINI_HOME` (else `~/.gemini`), as
+            // `agent_login` signs it in. Presence only, as Claude's token file: a refresh must
+            // not end the spare, but a spare warmed while signed out must not outlive a sign-in
+            // (its first turn then failed with "Authentication required" again).
+            let dir = env("GEMINI_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".gemini"));
+            vec![
+                (dir.join("antigravity-acp/acp_token.json"), Reader::Stat),
+                (dir.join("antigravity-cli/antigravity-oauth-token"), Reader::Stat),
+                (dir.join(".env"), Reader::Stat),
+                (dir.join("GEMINI.md"), Reader::Instructions),
+            ]
+        }
+        "pi" => {
+            // pi keeps its provider logins in `<PI_CODING_AGENT_DIR or ~/.pi/agent>/auth.json`.
+            let dir = env("PI_CODING_AGENT_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".pi/agent"));
+            vec![(dir.join("auth.json"), Reader::Stat)]
         }
         "grok" => {
             // xAI's grok CLI: `GROK_HOME` is its `~/.grok`; `grok login` writes `auth.json`.
