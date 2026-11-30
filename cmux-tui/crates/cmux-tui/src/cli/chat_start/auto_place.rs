@@ -70,14 +70,21 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     let account = || hybrid_start::account_now(global);
     let verdict = super::super::agents::chat::chat_place_verdict(global);
     let (route, why) = pick(verdict, account, acpmux::placement::auto_cloud_on());
-    match route {
-        Some(route) => {
-            if global.output == OutputMode::Human {
-                eprintln!("Auto: {why}");
-            }
-            route
-        }
-        None => Route::Here,
+    // Said for a start here too: a host signed out of Cloud, or one with room, starts here, and
+    // its caller learns which (a lane host read three silent starts here as Auto never trying).
+    if let Some(line) = said(global.output, &why) {
+        eprintln!("{line}");
+    }
+    route.unwrap_or(Route::Here)
+}
+
+/// Auto's choice as the stderr line `output` shows: `Auto: WHY` for a person, a `progress`
+/// object (as `--fallback`'s placement lines) for `--json`, nothing for `--quiet`.
+pub(super) fn said(output: OutputMode, why: &str) -> Option<String> {
+    match output {
+        OutputMode::Human => Some(format!("Auto: {why}")),
+        OutputMode::Quiet => None,
+        _ => Some(serde_json::json!({"progress": format!("auto: {why}")}).to_string()),
     }
 }
 

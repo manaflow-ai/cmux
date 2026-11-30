@@ -152,7 +152,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "cargo-locks",
+                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast",
@@ -199,7 +199,7 @@ class WorkflowShape(unittest.TestCase):
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 30}.get(key, 15)
+                         "compile-rust": 30, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -774,7 +774,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])

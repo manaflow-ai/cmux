@@ -216,8 +216,7 @@ jobs:
       - name: Prepare the focused python tests' modules
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/car-guard-venv"
-          "$RUNNER_TEMP/car-guard-venv/bin/python" -m pip install --disable-pip-version-check --no-input \
+          bash "$CAR_GUARD_TOOLS/scripts/ci/venv-with-packages.sh" "$RUNNER_TEMP/car-guard-venv" \
             PyYAML==6.0.3 bashlex==0.18
           echo "$RUNNER_TEMP/car-guard-venv/bin" >> "$GITHUB_PATH"
 
@@ -298,7 +297,7 @@ jobs:
           name: car-guards-${{ needs.plan.outputs.car }}-portable
           path: ${{ runner.temp }}/car-guards.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   mac:
     needs: plan
@@ -308,7 +307,7 @@ jobs:
       status: ${{ steps.guards.outputs.status }}
     # Blacksmith 6 vCPU: the fast-tier seed's pool (cmux-next-fast-tier-seed.yml), so a car's
     # Swift build restores a warm seed and rebuilds only what the car changed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     timeout-minutes: 45
     steps:
       # This job's tests can start acpmux daemons: they get a home of the job's
@@ -412,4 +411,4 @@ jobs:
           name: car-guards-${{ needs.plan.outputs.car }}-mac
           path: ${{ runner.temp }}/car-guards.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish

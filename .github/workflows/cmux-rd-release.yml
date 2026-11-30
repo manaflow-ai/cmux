@@ -329,7 +329,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cmux-rd-release-files
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           path: dist/
           if-no-files-found: error
 
@@ -338,7 +338,7 @@ jobs:
     needs: [tag, build]
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: holds signing material
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
     timeout-minutes: 90
     permissions:
       contents: write
