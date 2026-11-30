@@ -60,8 +60,6 @@ extension TabCell {
             isPinned: item.isPinned, isSelected: isSelected, isHovered: isHovered, isClosable: item.isClosable,
             hasStatus: hasStatusMark, style: style, metrics: metrics
         )
-        // The parts that draw the tab's shape follow its width; an opening tab's content holds its rest layout.
-        let shapeParts = Set(([backgroundLayer, separatorLayer, cornerFeetLayer, needsYouGlowLayer] as [CALayer?]).compactMap { $0.map(ObjectIdentifier.init) })
         // Samples memoized by device pixel and form: a tab that shrinks a few points lays out a few times.
         struct SampleKey: Hashable { var pixel: Int; var form: TabChromeVisibility? }
         typealias Sample = (parts: [ObjectIdentifier: Part], title: TitleFade.Sample?, form: TabChromeVisibility, reveal: [CGRect])
@@ -76,7 +74,8 @@ extension TabCell {
                 if known.insert(id).inserted { order.append(part) }
                 parts[id] = Part(position: part.position, size: part.bounds.size, opacity: part.opacity)
             }
-            return (parts, pathTitle, visibility, opens ? Self.revealRects(pill: backgroundLayer.frame, separator: separatorLayer.frame) : [])
+            let feet = runsIntoCard && gooFill == nil ? CornerFlush.current.feetRadius : 0
+            return (parts, pathTitle, visibility, opens ? Self.revealRects(pill: backgroundLayer.frame, separator: separatorLayer.frame, feet: feet) : [])
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -96,6 +95,9 @@ extension TabCell {
         layoutParts(slotWidth: modelWidth, onPath: true)
         let rest = record()
         removeInnerKeyframes()
+        // The parts that draw the tab's shape follow its width (made by now, the feet too); an opening tab's
+        // content holds its rest layout.
+        let shapeParts = Set(([backgroundLayer, separatorLayer, cornerFeetLayer, needsYouGlowLayer] as [CALayer?]).compactMap { $0.map(ObjectIdentifier.init) })
         // Where the parts change form (the x or the title shows or hides, the content centers, the title
         // starts to clip), they jump at the next sample's time as a relayout per frame does; between, they
         // move with the width. An opening tab's content never changes form.
@@ -134,10 +136,12 @@ extension TabCell {
     }
 
     /// Where an opening tab shows at one sample, in its layer: everything left of its pill's trailing edge (the
-    /// icon, the title, the pill's leading fillet and its run into the card), and its separator.
-    static func revealRects(pill: CGRect, separator: CGRect) -> [CGRect] {
+    /// icon, the title, the pill's leading fillet and its run into the card), its separator, and the trailing
+    /// fillet `feet` wide under the pill's corner (`TabCell+CornerFeet`; 0 without one).
+    static func revealRects(pill: CGRect, separator: CGRect, feet: CGFloat) -> [CGRect] {
         let reach: CGFloat = 256
-        return [CGRect(x: -reach, y: -reach, width: reach + max(0, pill.maxX), height: 2 * reach + pill.height), separator]
+        return [CGRect(x: -reach, y: -reach, width: reach + max(0, pill.maxX), height: 2 * reach + pill.height), separator,
+                CGRect(x: max(0, pill.maxX), y: pill.height - feet, width: feet, height: feet + reach)]
     }
 
     /// Clips the opening tab to `samples` (the `revealRects` of each sample), ending at `rest`. The clip is the

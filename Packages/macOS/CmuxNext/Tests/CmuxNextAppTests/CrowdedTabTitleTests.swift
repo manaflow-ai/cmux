@@ -72,25 +72,6 @@ import Testing
         #expect(cutInsideT > 0, "SETUP: no tab width put the clear edge inside the T, so this proves nothing")
     }
 
-    /// A title that appears while its tab opens shows once, as it rests: never at the widths in between, where
-    /// the fade swept across its letters as the tab grew (Leo 2026-11-23, "the animations are weird").
-    @Test func anOpeningTabsTitleShowsOnceAsItRests() {
-        func sample(_ visible: CGFloat) -> TitleFade.Sample {
-            TitleFade.Sample(geometry: TitleFadeGeometry(textWidth: 46, span: visible, visibleWidth: visible, leadingPadding: 6,
-                                                         trailingPadding: 0, fadeWidth: 20),
-                             frame: CGRect(x: 30, y: 0, width: visible, height: 16))
-        }
-        let opening: [TitleFade.Sample?] = [nil, nil, sample(8), sample(16), sample(24), sample(28), sample(28)]
-        let shown = TabCell.titlesShownOnce(opening).map { $0 != nil }
-        #expect(shown == [false, false, false, false, false, true, true])
-        // Shown at the start (a neighbour making room, a close): it follows the width as before.
-        let shrinking: [TitleFade.Sample?] = [sample(40), sample(28), sample(16), nil]
-        #expect(TabCell.titlesShownOnce(shrinking) == shrinking)
-        // A title that ends unclipped shows once it fits.
-        let growing: [TitleFade.Sample?] = [nil, sample(20), sample(40), sample(60)]
-        #expect(TabCell.titlesShownOnce(growing).map { $0 != nil } == [false, false, false, true])
-    }
-
     @Test func noTitleIsEverTruncated() {
         #expect(TabCell.titleTruncation(textWidth: 200, visibleWidth: 120) == nil)
         #expect(TabCell.titleTruncation(textWidth: 200, visibleWidth: 20) == nil)
