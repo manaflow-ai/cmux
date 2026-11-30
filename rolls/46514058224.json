@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46514058224",
+  "recorded_at": "2026-11-30T21:28:59Z",
+  "reason": "cmux-tui 0d747f3fcc05 changes the image's cmux-tui (pinned c5b244b45319)",
+  "dry_run": false,
+  "cmux_tui": "0d747f3fcc05aa66c2a9ed0509ff0349233b1e3f",
+  "fixes": [
+    {
+      "sha": "fa4bdf10d0783ef717df19cea6395527e69d3e89",
+      "mergedAt": "2026-11-30T20:26:06Z",
+      "subject": "cmux-home-rules: inbox.source_* rules for HomeInboxSource (Swift-out, Rust half) (#70175)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T21:28:59Z",
+    "snapshot_id": "sh-88cab6efee40408399099d2813c43a90",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46514058224): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "36c59260bb8cf2a3d0a547b8a447439d36788200",
+    "image": "cloud-native-auto-0d747f3f-46514058224-1",
+    "revision": "ci-46514058224-1",
+    "at": "2026-11-30T21:28:59Z"
+  },
+  "rolled_back": false
+}
