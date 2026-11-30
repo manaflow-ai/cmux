@@ -94,6 +94,8 @@ export interface Env {
   readonly CMUX_VM_TEAM_KEYS?: string;
   /** Provider creates in flight per environment; the rest queue (src/limits/create-admission.ts). Default 3 (measured); "none" turns the queue off. */
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
+  /** Slots for a person's start beside the create slots (limits/create-admission.ts startSlots); unset or 0 is off. */
+  readonly PROVIDER_START_SLOTS?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
   readonly PROVIDER_CREATE_QUEUE_WAIT_MS?: string;
   /** Usable addresses of a provider network every VM outside a listed private network shares (src/upstream/address-census.ts). Unset: none is assumed, and the address reserve has nothing to keep. */
@@ -156,7 +158,7 @@ const liveServices = (env: Env) => {
 
 /** The environment's one provider create queue (limits/create-admission.ts), unless PROVIDER_CREATE_CONCURRENCY is "none". */
 const createAdmissionOf = (env: Env) => {
-  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS);
+  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
@@ -343,7 +345,7 @@ const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
   const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
   return handleCreateQueueRead(request, {
     serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
-    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS),
+    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS),
     read: () => queue().readCreateQueue(),
     addresses: () => queue().addressCensus(),
     now: () => Date.now(),

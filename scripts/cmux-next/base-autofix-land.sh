@@ -80,6 +80,11 @@ main() {
   # contents alone, cmux-next-base-autofix.yml). Unset: the push token.
   pr_token="${PR_TOKEN:-$token}"
   unset PR_TOKEN
+  # The base-autofix-sources push only: that branch, made at a BRANCH commit, needs workflows, which the
+  # push token's mint does not ask for (cmux-next-base-autofix.yml, "Mint the sources-branch token").
+  # Unset: the push token.
+  sources_token="${SOURCES_TOKEN:-$token}"
+  unset SOURCES_TOKEN
   # Global, and removed on EXIT: set -e ends the script without returning from main.
   work="$(mktemp -d)"
   trap 'rm -rf "${work:-}"' EXIT
@@ -158,6 +163,10 @@ main() {
       "$@"
     fi
   }
+  with_sources_token() { # <command...>: the sources-branch push credentials for this one command only
+    local token="$sources_token"
+    with_token "$@"
+  }
   with_pr_token() { # <gh command...>: the pull-request token for this one command only
     if [[ -n "$pr_token" ]]; then GH_TOKEN="$pr_token" "$@"; else "$@"; fi
   }
@@ -185,7 +194,7 @@ main() {
       return 0
     fi
     previous="$(cut -f1 <<<"$previous")"
-    if [[ -n "$previous" ]] && git fetch --quiet --no-tags "$remote" "$previous" 2>/dev/null \
+    if [[ -n "$previous" ]] && git fetch --no-recurse-submodules --quiet --no-tags "$remote" "$previous" 2>/dev/null \
       && [[ "$(git diff --name-only "$previous^" "$previous" 2>/dev/null)" == "$(sort <<<"$paths")" ]] \
       && mapfile -t path_list <<<"$paths" && git diff --quiet "$previous" "$commit" -- "${path_list[@]}"; then
       echo "The Swift rewrites already wait on $sources_branch (${previous:0:12}) for their pull request's compile."
@@ -204,10 +213,10 @@ main() {
       local attempt
       for attempt in 1 2 3; do
         if ((attempt > 1)); then
-          with_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
+          with_sources_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
         fi
-        with_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
-          && with_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
+        with_sources_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
+          && with_sources_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
         echo "::warning title=Base autofix Swift rewrites::push to $sources_branch refused (attempt $attempt of 3)" >&2
       done
       return 1
@@ -340,7 +349,7 @@ none" >/dev/null; then
       fi
       exit "$status"  # not a hold: a rejected push, a conflict, an unreadable history
     fi
-    git fetch --quiet --no-tags "$remote" "refs/heads/$branch" || {
+    git fetch --no-recurse-submodules --quiet --no-tags "$remote" "refs/heads/$branch" || {
       echo "::error::cannot read $branch from the remote to make the repair again" >&2
       exit 1
     }

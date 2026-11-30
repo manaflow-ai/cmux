@@ -14,7 +14,7 @@ fn busy_connection(
     mux: &Arc<Mux>,
 ) -> (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     scheduler.state.lock().unwrap().dispatcher_started = true;

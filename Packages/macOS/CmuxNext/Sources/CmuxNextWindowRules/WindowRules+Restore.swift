@@ -1,14 +1,6 @@
 /// Which saved windows a launch makes before its front window is live (cmux-window-rules `restore`;
 /// cmuxterm-hq docs/design/launch-shell-first.md, stage 1: only what is visible).
 extension WindowRules {
-    /// The saved windows the launch makes after its front window, front to back: every open one without a window but
-    /// the front (`adopted`, the window the launch window became, else the front open one). None when the FFI does
-    /// not answer: then every window is made with the restore, as before.
-    public func restoredLater(_ windows: [SavedWindow], adopted: String?) -> [String] {
-        struct Request: Encodable { var windows: [SavedWindow], adopted: String? }
-        struct Reply: Decodable { var later: [String] }
-        return call("window_restore_order", Request(windows: windows, adopted: adopted), as: Reply.self)?.later ?? []
-    }
 }
 
 /// Saved windows a launch has not made yet, front to back (``WindowRules/restoredLater(_:adopted:)``). After the front
