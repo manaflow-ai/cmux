@@ -817,3 +817,81 @@ fn a_stuck_machine_made_by_this_run_with_no_chats_is_still_deleted() {
     assert_eq!(fake.ran[3], kill("vm-stuck"));
     assert_eq!(answer["fresh_retry"][0]["deleted"], true);
 }
+
+/// A chat's work machine (cmux-platform `CloudDO.startWorkMachine`) has its agent machine's title and is made after
+/// it. Listed first, it alone was deleted, and the agent machine kept counting against the team's machines. The agent
+/// machine (made first) is deleted first, then the work machine the list still names.
+#[test]
+fn a_stuck_chat_deletes_its_agent_machine_and_its_work_machine_with_the_same_title() {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let work = json!({"title": "chat-fresh", "machine_id": "vm-work", "status": "running", "createdAt": now});
+    let agent = json!({"title": "chat-fresh", "machine_id": "vm-agent", "status": "running", "createdAt": now - 5.0});
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-agent"),
+        // The work machine is listed first.
+        ok(
+            json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}, work.clone(), agent]}),
+        ),
+        ok(json!({"deleted": true})),
+        // The agent machine's delete has not taken the work machine yet.
+        ok(json!({"account": {"signed_in": true}, "machines": [work]})),
+        ok(json!({"deleted": true})),
+        signed_in(),
+        started(),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(fake.ran[3], kill("vm-agent"), "the agent machine first: {:?}", fake.ran);
+    assert_eq!(fake.ran[5], kill("vm-work"), "then the work machine still listed");
+    let replaced = &answer["fresh_retry"][0];
+    assert_eq!(replaced["machine_id"], "vm-agent", "{replaced}");
+    assert_eq!(replaced["also_deleted"], json!(["vm-work"]), "{replaced}");
+    assert_eq!(replaced["deleted"], true);
+    assert_eq!(starts(&fake), 2);
+}
+
+/// The agent machine's delete took its work machine with it (cmux-platform `CloudDO.afterOp`): no second delete.
+#[test]
+fn a_work_machine_its_agent_machines_delete_took_is_not_deleted_again() {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-agent"),
+        ok(json!({"account": {"signed_in": true}, "machines": [
+            {"title": "chat-fresh", "machine_id": "vm-work", "status": "running", "createdAt": now},
+            {"title": "chat-fresh", "machine_id": "vm-agent", "status": "running", "createdAt": now - 5.0}]})),
+        ok(json!({"deleted": true})),
+        ok(json!({"account": {"signed_in": true}, "machines": [{"title": "dev"}]})),
+        signed_in(),
+        started(),
+    ]);
+    let Outcome::Done(answer) = run(&mut fake, &request(CWD)) else { panic!("{:?}", fake.ran) };
+    assert_eq!(fake.ran[3], kill("vm-agent"));
+    assert!(!fake.ran.contains(&kill("vm-work")), "{:?}", fake.ran);
+    assert!(answer["fresh_retry"][0]["also_deleted"].is_null(), "{answer}");
+}
+
+/// A work machine made before the run is someone's: one kept machine with the title keeps the agent machine too.
+#[test]
+fn a_same_titled_machine_made_before_the_run_keeps_every_machine_with_the_title() {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        not_connected("chat-fresh", "vm-new"),
+        ok(json!({"account": {"signed_in": true}, "machines": [
+            {"title": "chat-fresh", "machine_id": "vm-new", "status": "running", "createdAt": now},
+            {"title": "chat-fresh", "machine_id": "vm-old", "status": "running", "createdAt": 1_795_000_000.0}]})),
+    ]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &request(CWD)) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(
+        !fake.ran.iter().any(|step| step.get(1).map(String::as_str) == Some("kill-machine")),
+        "{:?}",
+        fake.ran
+    );
+    assert!(error["message"].as_str().unwrap().contains("made before this run began"), "{error}");
+}
