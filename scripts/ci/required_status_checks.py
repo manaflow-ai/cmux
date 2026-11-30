@@ -218,6 +218,29 @@ def _excerpt(payload: Any) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
+def quota_marker(path: str, status: int, headers: Any) -> str | None:
+    """`required-checks.rate-limited {json}` when GitHub's own answer says both tokens' budgets are spent.
+
+    Read from the status and the `x-ratelimit-remaining`/`x-ratelimit-reset` headers GitHub sets, never from
+    the body text, so the outcome names "GitHub never served this read" and its reset instead of reading as
+    drift (docs/handbook/shared-ci-credential-quota-reds-every-pr.md; run 46302705482). The check stays red:
+    nothing was reconciled."""
+    if status not in (403, 429) or headers is None:
+        return None
+    remaining = headers.get("x-ratelimit-remaining")
+    if remaining is None or str(remaining).strip() != "0":
+        return None
+    reset_raw = headers.get("x-ratelimit-reset")
+    try:
+        reset = int(str(reset_raw).strip())
+    except (TypeError, ValueError):
+        reset = None
+    endpoint = path.split("?", 1)[0]
+    return "required-checks.rate-limited " + json.dumps(
+        {"endpoint": endpoint, "status": status, "reset": reset, "graded": False}, sort_keys=True
+    )
+
+
 class GitHub:
     """Fetch only. A failed request raises rather than returning a default.
 
@@ -248,6 +271,9 @@ class GitHub:
             return self._get(path, self.fallback_token or self.token)
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
+            marker = quota_marker(path, error.code, error.headers)
+            if marker:
+                raise DriftCheckError(f"{marker}\n  GET {path} failed with HTTP {error.code}: {body}") from error
             raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error

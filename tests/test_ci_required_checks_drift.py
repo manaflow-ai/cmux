@@ -26,6 +26,7 @@ so every unreadable, empty or unrecognised payload has to raise instead.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -155,6 +156,54 @@ class ReportedContexts(unittest.TestCase):
             [{"merged_at": "2026-10-12T00:00:00Z", "head": {"sha": "merged-head"}}],
         ]):
             self.assertEqual(client.merged_heads("main", 1), ["merged-head"])
+
+
+class QuotaOutcome(unittest.TestCase):
+    """Run 46302705482: both tokens' budgets were spent and the red read as drift."""
+
+    @staticmethod
+    def refusal(status: int, remaining: str | None, reset: str = "1795984200"):
+        import email.message
+        import io
+        import urllib.error
+        headers = email.message.Message()
+        if remaining is not None:
+            headers["x-ratelimit-remaining"] = remaining
+            headers["x-ratelimit-reset"] = reset
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", status, "Forbidden", headers,
+            io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'),
+        )
+
+    def run_get(self, *errors):
+        client = checks.GitHub("example/repo", "app", "workflow")
+        with mock.patch.object(client, "_get", side_effect=list(errors)):
+            with self.assertRaises(checks.DriftCheckError) as caught:
+                client.get("/repos/example/repo/pulls?state=closed")
+        return str(caught.exception)
+
+    def test_both_budgets_spent_names_the_quota_and_its_reset(self) -> None:
+        text = self.run_get(self.refusal(403, "0"), self.refusal(403, "0"))
+        self.assertTrue(text.startswith("required-checks.rate-limited "), text)
+        marker = json.loads(text.splitlines()[0].split(" ", 1)[1])
+        self.assertEqual(
+            marker, {"endpoint": "/repos/example/repo/pulls", "status": 403, "reset": 1795984200, "graded": False}
+        )
+
+    def test_a_403_with_budget_left_is_not_a_quota_outcome(self) -> None:
+        text = self.run_get(self.refusal(403, "0"), self.refusal(403, "4999"))
+        self.assertNotIn("rate-limited", text)
+
+    def test_quota_text_in_a_body_without_the_header_is_not_a_quota_outcome(self) -> None:
+        text = self.run_get(self.refusal(403, "0"), self.refusal(403, None))
+        self.assertNotIn("rate-limited", text)
+
+    def test_the_quota_outcome_still_fails_the_step(self) -> None:
+        def refuse(*_a, **_k):
+            raise checks.DriftCheckError("required-checks.rate-limited {}")
+        with mock.patch.dict("os.environ", {"GH_REPO": "example/repo"}), \
+                mock.patch.object(checks.GitHub, "branch_rules", side_effect=refuse):
+            self.assertEqual(checks.main(), 1)
 
 
 class Findings(unittest.TestCase):
