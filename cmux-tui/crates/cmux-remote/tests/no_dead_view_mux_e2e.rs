@@ -345,6 +345,6 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     service_task.abort();
     stub.abort();
     link_task.abort();
-    client.shutdown().await;
+    client.close().await.ok();
     Run { scale, snapshot_resume, ready, output_lines_before_ready }
 }
