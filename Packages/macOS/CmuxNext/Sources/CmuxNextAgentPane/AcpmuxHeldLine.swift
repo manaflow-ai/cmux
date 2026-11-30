@@ -5,42 +5,36 @@ import Network
 
 /// One held unix-socket connection per acpmux socket for the app's own calls
 /// (``AcpmuxStatusClient/call(socketPath:method:params:deadline:detailed:limit:requiredFeature:requiredCapability:)``):
-/// one `initialize`, then each call is a request on it, its reply matched by id.
+/// one `initialize`, then each call is one request on it, its reply matched by id.
 ///
-/// Why: every call opened a fresh connection and sent its own `initialize`. On Leo's Mac
-/// (cosmic-gray, 2026-11-29 22:3xZ, NIGHTLY 1.0.0-nightly.4630842482301) the app's pid made 1583
-/// `initialize` requests per 10 min, 2.6 a second, each a connection the daemon accepted, attributed
-/// (`caller_stats.rs`), counted (`unused_exit.rs`) and gave a fan-out task (`fanout.rs`), beside 548
-/// `_acpmux/status` calls. Leo: "we need to improve cmux".
+/// Why: every call opened a fresh connection and sent its own `initialize`. On cosmic-gray
+/// (2026-11-29) the app's pid sent 1583 `initialize` per 10 min, 2.6 a second, each a connection
+/// the daemon accepted, attributed (`caller_stats.rs`) and gave a fan-out slot (`fanout.rs`).
+/// Leo: "we need to improve cmux".
 ///
-/// Rules, each the one-shot call's own behavior kept:
-/// - A call's deadline and its caller's cancel end that call alone (`$/cancel_request` is sent for
-///   it). The line is given up only when it heard nothing for the whole call: a connection the
-///   daemon stopped reading. The next call then opens a fresh one, as a one-shot call did.
-/// - The daemon's close (a restart, an exit) fails the calls in flight with ``AcpmuxStatusClient/Failure/closed``,
-///   as before; the next call connects again. A request whose bytes never left (the line ended
-///   first) is sent once more on a fresh line: the daemon never read it.
-/// - At most ``maxInFlight`` calls ride the line (the daemon serves 64 per connection,
-///   `REQUEST_WORK_LIMIT`); more, a reply past ``AcpmuxCheckedLine/maxLine``, or `_acpmux/shutdown`
-///   go one-shot.
-/// - Unused for ``idleClose``, the line closes, so a daemon nothing uses still stops (`unused_exit.rs`).
+/// Kept from the one-shot call:
+/// - A call's deadline or its caller's cancel ends that call alone; the daemon gets `$/cancel_request`.
+///   The line itself is given up only when it heard nothing for the whole call (at least
+///   ``silentLine``): a daemon that stopped reading it. The next call connects again.
+/// - The daemon's close (a restart, an exit) fails the calls already sent with
+///   ``AcpmuxStatusClient/Failure/closed``; the next call connects again. A call that never got
+///   its bytes out (it waited for the handshake, or the send failed) goes once more on a fresh line.
+/// - ``maxInFlight`` calls at most ride the line (the daemon serves 64 per connection); more, a
+///   reply limit past ``AcpmuxCheckedLine/maxLine``, and `_acpmux/shutdown` stay one-shot.
+/// - Unused for ``idleClose``, the line closes, so an unused daemon still stops (`unused_exit.rs`).
 /// - `CMUX_ACPMUX_ONE_SHOT_CALLS=1` sends every call one-shot, as before.
-nonisolated actor AcpmuxHeldLine {
-    /// Calls on one line at once.
-    static let maxInFlight = 32
-    /// A line with no call this long closes.
-    static let idleClose: Duration = .seconds(20)
-    /// A call this old that heard nothing on the line gives the line up.
-    static let silentLine: Duration = .seconds(2)
-    /// Methods that end with the connection they ran on, kept one-shot.
-    static let oneShotMethods: Set<String> = ["_acpmux/shutdown"]
+actor AcpmuxHeldLine {
+    nonisolated static let maxInFlight = 32
+    nonisolated static let idleClose: Duration = .seconds(20)
+    nonisolated static let silentLine: Duration = .seconds(2)
+    nonisolated static let oneShotMethods: Set<String> = ["_acpmux/shutdown"]
 
-    static var enabled: Bool { ProcessInfo.processInfo.environment["CMUX_ACPMUX_ONE_SHOT_CALLS"] != "1" }
+    nonisolated static var enabled: Bool { ProcessInfo.processInfo.environment["CMUX_ACPMUX_ONE_SHOT_CALLS"] != "1" }
 
-    private static let registry = Mutex<[String: AcpmuxHeldLine]>([:])
+    nonisolated private static let registry = Mutex<[String: AcpmuxHeldLine]>([:])
 
-    /// The line of `socketPath`.
-    static func line(socketPath: String) -> AcpmuxHeldLine {
+    /// The held line of `socketPath`.
+    nonisolated static func line(socketPath: String) -> AcpmuxHeldLine {
         registry.withLock { lines in
             if let line = lines[socketPath] { return line }
             let line = AcpmuxHeldLine(socketPath: socketPath)
@@ -49,170 +43,200 @@ nonisolated actor AcpmuxHeldLine {
         }
     }
 
-    /// Whether a call goes on the held line.
-    static func carries(method: String, limit: Int) -> Bool {
+    /// Whether a call of `method` with reply cap `limit` goes on the held line.
+    nonisolated static func carries(method: String, limit: Int) -> Bool {
         enabled && limit <= AcpmuxCheckedLine.maxLine && !oneShotMethods.contains(method)
     }
 
-    /// One open connection and what its `initialize` answered.
-    struct Open: Sendable {
+    /// An open connection and what its `initialize` advertised.
+    nonisolated private struct Open {
         let connection: NWConnection
         let generation: Int
         let features: Set<String>
         let capabilities: Set<String>
     }
 
-    private struct Pending {
+    nonisolated private struct Opening {
+        let connection: NWConnection
         let generation: Int
         let started: ContinuousClock.Instant
-        var written = false
+    }
+
+    nonisolated private struct Pending {
+        let generation: Int
+        let started: ContinuousClock.Instant
         let continuation: CheckedContinuation<Data, any Error>
     }
 
-    /// A request whose bytes never reached the daemon: safe to send again.
-    struct Unsent: Error {}
+    /// The request never reached the daemon: safe to send once more.
+    nonisolated private struct Unsent: Error {}
+
+    nonisolated private struct Hello: Sendable {
+        let features: [String]
+        let capabilities: [String]
+        let leftover: Data
+    }
 
     let socketPath: String
     private var open: Open?
-    private var opening: Task<Open, any Error>?
-    private var openingConnection: NWConnection?
+    private var opening: Opening?
+    private var waiters: [Int: CheckedContinuation<Void, any Error>] = [:]
     private var generation = 0
     private var nextId = 2
-    private var pending: [Int: Pending] = [:]
+    private var live: Set<Int> = []
     private var abandoned: Set<Int> = []
+    private var pending: [Int: Pending] = [:]
     private var idle: Task<Void, Never>?
     private var lastHeard = ContinuousClock.now
-    /// Connections this line opened (each one `initialize`): tests and stats read it.
+    /// Connections this line opened, one `initialize` each.
     private(set) var opens = 0
 
     init(socketPath: String) { self.socketPath = socketPath }
 
-    /// An id for the next call, or nil when the line is full (the caller goes one-shot).
+    /// An id for the next call, nil when the line is full (the call goes one-shot).
     func reserve() -> Int? {
-        guard pending.count + reservedCount < Self.maxInFlight else { return nil }
+        guard live.count < Self.maxInFlight else { return nil }
         let id = nextId
         nextId += 1
-        reservedCount += 1
+        live.insert(id)
         idle?.cancel()
         idle = nil
         return id
     }
 
-    private var reservedCount = 0
-
-    /// Sends `method` as request `id` and waits for its reply line. A request the line lost
-    /// before its bytes left goes once more on a fresh line.
+    /// Sends `method` as request `id` (from ``reserve()``) and returns its reply line.
     func request(id: Int, method: String, params: [String: any Sendable],
                  requiredFeature: String?, requiredCapability: String?) async throws -> Data {
-        defer { released() }
+        defer {
+            live.remove(id)
+            abandoned.remove(id)
+            scheduleIdleClose()
+        }
         do {
-            return try await send(id: id, method: method, params: params,
-                                  requiredFeature: requiredFeature, requiredCapability: requiredCapability)
+            return try await attempt(id: id, method: method, params: params,
+                                     requiredFeature: requiredFeature, requiredCapability: requiredCapability)
         } catch is Unsent {
-            return try await send(id: id, method: method, params: params,
-                                  requiredFeature: requiredFeature, requiredCapability: requiredCapability)
-        } catch let error as AcpmuxStatusClient.Failure where error == .closed && !abandoned.contains(id) {
-            throw error
+            do {
+                return try await attempt(id: id, method: method, params: params,
+                                         requiredFeature: requiredFeature, requiredCapability: requiredCapability)
+            } catch is Unsent {
+                throw AcpmuxStatusClient.Failure.closed
+            }
         }
     }
 
-    private func released() {
-        reservedCount -= 1
-        abandoned.remove(nextIdFloor: nextId)
-        scheduleIdleClose()
-    }
-
-    private func send(id: Int, method: String, params: [String: any Sendable],
-                      requiredFeature: String?, requiredCapability: String?) async throws -> Data {
+    private func attempt(id: Int, method: String, params: [String: any Sendable],
+                         requiredFeature: String?, requiredCapability: String?) async throws -> Data {
+        let open = try await connected(id: id)
         if abandoned.contains(id) { throw CancellationError() }
-        let open = try await connection()
         if let requiredFeature, !open.features.contains(requiredFeature) {
             throw AcpmuxStatusClient.Failure.unsupportedFeature(requiredFeature)
         }
         if let requiredCapability, !open.capabilities.contains(requiredCapability) {
             throw AcpmuxStatusClient.Failure.unsupportedFeature(requiredCapability)
         }
-        if abandoned.contains(id) { throw CancellationError() }
         let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params]
         let bytes = try JSONSerialization.data(withJSONObject: frame) + Data([0x0A])
+        let generation = open.generation
+        let connection = open.connection
         return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = Pending(generation: open.generation, started: .now, continuation: continuation)
-            open.connection.send(content: bytes, completion: .contentProcessed { [weak self] error in
-                // task-owner: one hop to the line's actor; ends when it marks the request
-                Task { await self?.wrote(id: id, generation: open.generation, error: error) }
+            pending[id] = Pending(generation: generation, started: .now, continuation: continuation)
+            connection.send(content: bytes, completion: .contentProcessed { error in
+                guard error != nil else { return }
+                // task-owner: one hop to the line's actor; it fails the request and returns
+                Task { await self.sendFailed(id: id, generation: generation) }
             })
         }
     }
 
-    private func wrote(id: Int, generation: Int, error: NWError?) {
-        guard var entry = pending[id], entry.generation == generation else { return }
-        if error != nil {
+    private func sendFailed(id: Int, generation: Int) {
+        if let entry = pending[id], entry.generation == generation {
             pending[id] = nil
             entry.continuation.resume(throwing: Unsent())
-            if open?.generation == generation { drop(generation) }
-            return
         }
-        entry.written = true
-        pending[id] = entry
+        drop(generation)
     }
 
-    /// The caller's deadline passed or it was cancelled: answer it now, tell the daemon, and give
-    /// the line up if it heard nothing for the whole call.
+    /// The caller of `id` passed its deadline or was cancelled: answer it now, tell the daemon,
+    /// and give the line up when it heard nothing since the call began.
     func abandon(id: Int) {
+        guard live.contains(id) else { return }
         abandoned.insert(id)
+        if let waiter = waiters.removeValue(forKey: id) {
+            waiter.resume(throwing: CancellationError())
+            if let opening, ContinuousClock.now - opening.started >= Self.silentLine { drop(opening.generation) }
+            return
+        }
         guard let entry = pending.removeValue(forKey: id) else { return }
         entry.continuation.resume(throwing: CancellationError())
-        if let open, open.generation == entry.generation {
-            let silent = lastHeard < entry.started && ContinuousClock.now - entry.started >= Self.silentLine
-            if silent {
-                drop(entry.generation)
-            } else if entry.written,
-                      let cancel = try? JSONSerialization.data(withJSONObject: [
-                          "jsonrpc": "2.0", "method": "$/cancel_request", "params": ["id": id],
-                      ] as [String: Any]) {
-                open.connection.send(content: cancel + Data([0x0A]), completion: .idempotent)
-            }
+        guard let open, open.generation == entry.generation else { return }
+        if lastHeard < entry.started, ContinuousClock.now - entry.started >= Self.silentLine {
+            drop(entry.generation)
+        } else if let cancel = try? JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "method": "$/cancel_request", "params": ["id": id],
+        ] as [String: Any]) {
+            open.connection.send(content: cancel + Data([0x0A]), completion: .idempotent)
         }
+    }
+
+    /// The daemon on this socket was stopped or replaced: the next call connects again.
+    func reset() {
+        if let open { drop(open.generation) }
+        if let opening { drop(opening.generation) }
     }
 
     // MARK: - Connection
 
-    private func connection() async throws -> Open {
+    /// The open line, connecting (one `initialize`) when there is none.
+    private func connected(id: Int) async throws -> Open {
         if let open { return open }
-        if let opening { return try await opening.value }
+        if abandoned.contains(id) { throw CancellationError() }
+        if opening == nil { try connect() }
+        try await withCheckedThrowingContinuation { waiters[id] = $0 }
+        guard let open else { throw Unsent() }
+        return open
+    }
+
+    private func connect() throws {
+        let endpoint = try AcpmuxStatusClient.unixEndpoint(socketPath)
         generation += 1
         let generation = generation
-        let connection = CmuxEgress.connection(to: try AcpmuxStatusClient.unixEndpoint(socketPath), using: .tcp,
-                                               site: "CmuxNextAgentPane.AcpmuxHeldLine")
-        openingConnection = connection
-        // task-owner: the line keeps it in `opening`; `drop` cancels its connection
-        let task = Task<(Open, Data), any Error> {
-            try await Self.handshake(connection, generation: generation)
-        }
-        let shared = Task<Open, any Error> { try await task.value.0 }  // task-owner: kept in `opening`
-        opening = shared
-        do {
-            let (open, leftover) = try await task.value
-            opening = nil
-            openingConnection = nil
-            guard self.generation == generation else { connection.cancel(); throw AcpmuxStatusClient.Failure.closed }
-            self.open = open
-            opens += 1
-            lastHeard = .now
-            read(open, leftover: leftover)
-            return open
-        } catch {
-            if self.generation == generation {
-                opening = nil
-                openingConnection = nil
-            }
-            connection.cancel()
-            throw error
+        let connection = CmuxEgress.connection(to: endpoint, using: .tcp, site: "CmuxNextAgentPane.AcpmuxHeldLine")
+        opening = Opening(connection: connection, generation: generation, started: .now)
+        // task-owner: the handshake; `drop` cancels its connection, which ends it
+        Task.detached {
+            let result: Result<Hello, any Error>
+            do { result = .success(try await Self.handshake(connection)) } catch { result = .failure(error) }
+            await self.handshook(generation: generation, connection: connection, result: result)
         }
     }
 
-    /// Starts `connection` and sends `initialize`; its reply's features and the bytes read past it.
-    private static func handshake(_ connection: NWConnection, generation: Int) async throws -> (Open, Data) {
+    private func handshook(generation: Int, connection: NWConnection, result: Result<Hello, any Error>) {
+        guard let opening, opening.generation == generation else {
+            connection.cancel()
+            return  // dropped while opening: `drop` answered its waiters
+        }
+        self.opening = nil
+        let waiting = waiters
+        waiters = [:]
+        switch result {
+        case .success(let hello):
+            let open = Open(connection: connection, generation: generation,
+                            features: Set(hello.features), capabilities: Set(hello.capabilities))
+            self.open = open
+            opens += 1
+            lastHeard = .now
+            read(open, leftover: hello.leftover)
+            for waiter in waiting.values { waiter.resume() }
+            scheduleIdleClose()
+        case .failure(let error):
+            connection.cancel()
+            for waiter in waiting.values { waiter.resume(throwing: error) }
+        }
+    }
+
+    /// Starts `connection` and sends `initialize`: what its reply advertised and the bytes past it.
+    nonisolated private static func handshake(_ connection: NWConnection) async throws -> Hello {
         try await AcpmuxStatusClient.start(connection)
         let hello: [String: Any] = [
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -221,7 +245,7 @@ nonisolated actor AcpmuxHeldLine {
         ]
         try await AcpmuxStatusClient.send(try JSONSerialization.data(withJSONObject: hello) + Data([0x0A]), on: connection)
         var buffer = Data()
-        while true {  // wakeup-allow: each pass awaits socket data; EOF, error or the caller's deadline (drop) ends it
+        while true {  // wakeup-allow: each pass awaits socket data; EOF, error or `drop` (connection cancel) ends it
             guard let chunk = try await AcpmuxStatusClient.receive(on: connection) else { throw AcpmuxStatusClient.Failure.closed }
             buffer += chunk
             while let newline = buffer.firstIndex(of: 0x0A) {
@@ -229,10 +253,8 @@ nonisolated actor AcpmuxHeldLine {
                 buffer.removeSubrange(buffer.startIndex...newline)
                 guard let result = try AcpmuxStatusClient.detailedReply(to: 1, in: line) else { continue }
                 let meta = (result["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-                let open = Open(connection: connection, generation: generation,
-                                features: Set(meta?["features"] as? [String] ?? []),
-                                capabilities: Set(meta?["capabilities"] as? [String] ?? []))
-                return (open, buffer)
+                return Hello(features: meta?["features"] as? [String] ?? [],
+                             capabilities: meta?["capabilities"] as? [String] ?? [], leftover: Data(buffer))
             }
             if buffer.count > AcpmuxCheckedLine.maxLine { throw AcpmuxStatusClient.Failure.rpc("initialize reply too large") }
         }
@@ -241,24 +263,25 @@ nonisolated actor AcpmuxHeldLine {
     /// Reads `open` until it ends, handing each reply to its call.
     private func read(_ open: Open, leftover: Data) {
         let generation = open.generation
+        let connection = open.connection
         // task-owner: ends at the connection's EOF or error; `drop` cancels the connection
-        Task.detached { [weak self] in
+        Task.detached {
             var buffer = leftover
             do {
                 while true {  // wakeup-allow: each pass awaits socket data; EOF or error ends it
+                    var lines: [Data] = []
                     while let newline = buffer.firstIndex(of: 0x0A) {
-                        let line = Data(buffer[buffer.startIndex..<newline])
+                        lines.append(Data(buffer[buffer.startIndex..<newline]))
                         buffer.removeSubrange(buffer.startIndex...newline)
-                        guard let self else { return }
-                        await self.heard(line, generation: generation)
                     }
+                    if !lines.isEmpty { await self.heard(lines, generation: generation) }
                     if buffer.count > AcpmuxCheckedLine.maxLine { break }
-                    guard let chunk = try await AcpmuxStatusClient.receive(on: open.connection) else { break }
+                    guard let chunk = try await AcpmuxStatusClient.receive(on: connection) else { break }
                     buffer += chunk
-                    await self?.heardBytes(generation: generation)
+                    await self.heardBytes(generation: generation)
                 }
             } catch {}
-            await self?.drop(generation)
+            await self.drop(generation)
         }
     }
 
@@ -266,59 +289,54 @@ nonisolated actor AcpmuxHeldLine {
         if open?.generation == generation { lastHeard = .now }
     }
 
-    private func heard(_ line: Data, generation: Int) {
-        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-              let id = (object["id"] as? NSNumber)?.intValue,
-              let entry = pending[id], entry.generation == generation else { return }
-        pending[id] = nil
-        entry.continuation.resume(returning: line)
+    private func heard(_ lines: [Data], generation: Int) {
+        for line in lines {
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let id = (object["id"] as? NSNumber)?.intValue,
+                  let entry = pending[id], entry.generation == generation else { continue }
+            pending[id] = nil
+            entry.continuation.resume(returning: line)
+        }
     }
 
-    /// Ends the connection of `generation`: its calls fail as closed (one never written as
-    /// ``Unsent``), and the next call connects again.
+    /// Ends the connection of `generation`: requests sent on it fail as closed, ones waiting for
+    /// its handshake go again on the next one.
     private func drop(_ generation: Int) {
         if let open, open.generation == generation {
             open.connection.cancel()
             self.open = nil
-        } else if self.generation == generation, let openingConnection {
-            openingConnection.cancel()
-            self.openingConnection = nil
-            opening = nil
+            idle?.cancel()
+            idle = nil
+        }
+        if let opening, opening.generation == generation {
+            opening.connection.cancel()
+            self.opening = nil
+            let waiting = waiters
+            waiters = [:]
+            for waiter in waiting.values { waiter.resume(throwing: Unsent()) }
         }
         for (id, entry) in pending where entry.generation == generation {
             pending[id] = nil
-            entry.continuation.resume(throwing: entry.written ? AcpmuxStatusClient.Failure.closed : Unsent())
+            entry.continuation.resume(throwing: AcpmuxStatusClient.Failure.closed)
         }
     }
 
-    /// The daemon on this socket was stopped or replaced: the next call connects to the new one.
-    func reset() {
-        drop(generation)
-    }
-
     private func scheduleIdleClose() {
-        guard pending.isEmpty, reservedCount == 0, open != nil, idle == nil else { return }
-        let generation = generation
-        // task-owner: kept in `idle`; the next call's `reserve` cancels it
-        idle = Task { [weak self] in
+        guard live.isEmpty, let open, idle == nil else { return }
+        let generation = open.generation
+        // task-owner: kept in `idle`; the next `reserve` or `drop` cancels it
+        idle = Task {
             // wakeup-allow: one-shot idle close of a held line; the next call cancels it
             try? await Task.sleep(for: Self.idleClose)
             guard !Task.isCancelled else { return }
-            await self?.closeIfIdle(generation)
+            self.closeIfIdle(generation)
         }
     }
 
     private func closeIfIdle(_ generation: Int) {
         idle = nil
-        guard pending.isEmpty, reservedCount == 0 else { return }
+        guard live.isEmpty else { return }
         drop(generation)
     }
 }
 
-private extension Set where Element == Int {
-    /// Forgets abandoned ids once no call can still hold them (all are below `nextIdFloor` and
-    /// none is reserved).
-    mutating func remove(nextIdFloor: Int) {
-        if count > 4 * AcpmuxHeldLine.maxInFlight { removeAll() }
-    }
-}
