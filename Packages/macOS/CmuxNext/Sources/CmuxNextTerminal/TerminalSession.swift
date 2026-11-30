@@ -233,6 +233,18 @@ public final class TerminalSession {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()
                     }
+                case .filePasteEncoding(let contents):
+                    // concurrency-allow: the writer task is detached, so this PNG encode is off the main thread.
+                    guard let image = TerminalPasteboard.imageData(from: contents) else {
+                        await self?.filePasteFailed()
+                        continue
+                    }
+                    let mime = image.fileExtension == "jpg" ? "image/jpeg" : "image/png"
+                    do { try await io.pasteFiles(TerminalFilePaste(image: .init(mime: mime, data: image.data))) }
+                    catch {
+                        if Task.isCancelled { return }
+                        await self?.filePasteFailed()
+                    }
                 case .resize(let grid, let width, let height):
                     await io.resize(cols: grid.columns, rows: grid.rows, pixelWidth: width, pixelHeight: height)
                 case .focusGained:
@@ -366,6 +378,11 @@ public final class TerminalSession {
 
     func enqueueFilePaste(_ pasteboard: TerminalFilePaste) {
         input.pasteFiles(pasteboard)
+    }
+
+    /// ``enqueueFilePaste(_:)`` for an image the writer task must encode first (off the main thread).
+    func enqueueFilePasteEncoding(_ contents: TerminalPasteboardContents) {
+        input.pasteImageEncoding(contents)
     }
 
     /// Downscaled image of the last presented frame, for static previews.
