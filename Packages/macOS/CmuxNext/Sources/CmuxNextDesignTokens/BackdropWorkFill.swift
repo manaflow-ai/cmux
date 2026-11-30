@@ -8,7 +8,8 @@ public import CoreGraphics
 ///
 /// Rects use a top-left origin, y growing down, unit rects as fractions of the picture, like
 /// ``BackdropPlacement``; the layer and window rects flip them for a bottom-left layer.
-public nonisolated enum BackdropWorkFill {
+public nonisolated struct BackdropWorkFill {
+    public nonisolated init() {}
     /// The whole picture: a work that fills its image.
     public static let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
 
