@@ -317,3 +317,5 @@ pub enum SplitDir {
 
 #[cfg(unix)]
 pub mod cloud_repos;
+
+// CI measurement for cmux#68853 (seeded whole-workspace clippy); not for merge.
