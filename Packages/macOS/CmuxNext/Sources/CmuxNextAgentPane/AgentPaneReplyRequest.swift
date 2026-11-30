@@ -1,3 +1,4 @@
+internal import CCmuxAgentPanePolicyFFI
 public import Foundation
 
 /// The page's requests for what a reply links to (decisions D4, D5, D6). Every value comes from
@@ -75,69 +76,17 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
     case copyStagedComposer(text: String, items: [AgentPaneComposerCopyItem], order: String?)
 
     /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
-    public static let methods: Set<String> = [
-        "link.inspect", "link.openPath", "image.load", "media.load", "browser.list", "browser.openIn", "image.reveal",
-        "image.openInPane", "image.copy", "image.save", "image.quickLook", "image.drag", "file.drag", "pr.inspect",
-        "video.info", "video.probes", "video.transcript", "video.frames", "video.quickLook", "link.preview", "composer.copy",
-        "composer.copy.begin", "composer.copy.chunk", "composer.copy.finish", "composer.copy.cancel", "composer.copy.staged",
-    ]
+    public static let methods = Set(knownParams.keys)
 
-    /// Each method's exact param keys (all required; `link.inspect` takes either list, and
-    /// `image.load`'s `auto` may be left out).
-    static let knownParams: [String: Set<String>] = [
-        "link.inspect": ["paths", "urls"],
-        "link.openPath": ["path", "line"],
-        "image.load": ["src", "auto"],
-        "media.load": ["src"],
-        "video.info": ["src"],
-        "video.probes": ["src"],
-        "video.transcript": ["src"],
-        "video.frames": ["src", "times"],
-        "video.quickLook": ["src"],
-        "browser.list": [],
-        "browser.openIn": ["url", "browserId"],
-        "image.reveal": ["src", "name", "path"],
-        "image.openInPane": ["src", "name"],
-        "image.copy": ["src", "name"],
-        "image.save": ["src", "name"],
-        "image.quickLook": ["src", "name"],
-        "image.drag": ["src", "name"],
-        "file.drag": ["path"],
-        "pr.inspect": ["url", "cached"],
-        "link.preview": ["path"],
-        "composer.copy": ["text", "items"],
-        "composer.copy.begin": ["name", "size", "batchToken", "batch"],
-        "composer.copy.chunk": ["token", "offset", "data"],
-        "composer.copy.finish": ["token"],
-        "composer.copy.cancel": ["token"],
-        "composer.copy.staged": ["text", "items", "order"],
-    ]
+    /// Each method's exact param keys: Rust's table (cmux-agent-pane-policy `reply_request.rs`, which
+    /// checks every request's keys, caps and value shapes).
+    static let knownParams: [String: Set<String>] =
+        (policy(["table": true])?["params"] as? [String: [String]] ?? [:]).mapValues(Set.init)
 
-    /// Most paths or URLs in one `link.inspect`. The page gathers its chips' links across every
-    /// reply on the page and asks for them in one call, so this is a bound per request.
+    /// Most paths or URLs in one `link.inspect` (Rust `MAXIMUM_INSPECT`): a bound per request.
     static let maximumInspect = 64
     /// Longest URL any method takes (the same cap as a link a browser opens from a click).
     static let maximumURL = 2048
-    /// Longest `data:` image the viewer actions take (base64 of ``AgentPaneImageCopies/maximumBytes``).
-    static let maximumImageSource = AgentPaneImageCopies.maximumBytes / 3 * 4 + 64
-    /// Longest image name (its alt text) the viewer actions keep: a longer one is cut to it, not
-    /// refused, since alt text has no length limit (``AgentPaneImageCopies/fileName(_:data:type:)``
-    /// cuts it again to fit a file name).
-    static let maximumImageName = 512
-
-    /// `name` cut to at most ``maximumImageName`` UTF-8 bytes, on a character boundary.
-    static func imageName(_ name: String) -> String {
-        guard name.utf8.count > maximumImageName else { return name }
-        var bytes = 0
-        var end = name.startIndex
-        for index in name.indices {
-            let next = name.index(after: index)
-            bytes += name[index..<next].utf8.count
-            guard bytes <= maximumImageName else { break }
-            end = next
-        }
-        return String(name[..<end])
-    }
 
     /// Whether the request only reads (it does not count as the page being touched).
     var isPassive: Bool {
@@ -148,121 +97,66 @@ public nonisolated enum AgentPaneReplyRequest: Equatable, Sendable {
         }
     }
 
-    /// The request for `method` and `params`, nil when they break the contract.
+    /// The request for `method` and `params`, nil when they break the contract. Rust checks the
+    /// keys and values; Swift builds the URLs, the composer items and the upload stage.
     public init?(method: String, params: [String: Any]?) {
-        guard let known = Self.knownParams[method] else { return nil }
-        let params = params ?? [:]
-        guard Set(params.keys).isSubset(of: known) else { return nil }
-        func text(_ key: String, _ limit: Int) -> String? {
-            guard let value = params[key] as? String, !value.isEmpty, value.utf8.count <= limit, !value.utf8.contains(0) else { return nil }
-            return value
+        var sent = params ?? [:]
+        // The composer's items are read here (``AgentPaneComposerCopyItem/list(_:)``): Rust sees the key only.
+        if sent["items"] != nil { sent["items"] = 0 }
+        guard JSONSerialization.isValidJSONObject(sent), let reply = Self.policy(["method": method, "params": sent]),
+              let request = reply["request"] as? [String: Any], let kind = request["case"] as? String else { return nil }
+        let text = { (key: String) in request[key] as? String ?? "" }
+        let items = { (allowed: (AgentPaneComposerCopyItem.Payload) -> Bool) -> [AgentPaneComposerCopyItem]? in
+            AgentPaneComposerCopyItem.list(params?["items"]).flatMap { $0.allSatisfy { allowed($0.payload) } ? $0 : nil }
         }
-        func list(_ key: String, _ limit: Int) -> [String]? {
-            guard let raw = params[key] else { return [] }
-            guard let values = raw as? [Any], values.count <= Self.maximumInspect else { return nil }
-            var out: [String] = []
-            for value in values {
-                guard let value = value as? String, !value.isEmpty, value.utf8.count <= limit, !value.utf8.contains(0) else { return nil }
-                if !out.contains(value) { out.append(value) }
-            }
-            return out
+        switch kind {
+        case "inspect": self = .inspect(paths: request["paths"] as? [String] ?? [], urls: request["urls"] as? [String] ?? [])
+        case "openPath": self = .openPath(text("path"), line: request["line"] as? Int)
+        case "loadImage": self = .loadImage(text("src"), auto: request["auto"] as? Bool ?? false)
+        case "loadMedia": self = .loadMedia(text("src"))
+        case "videoInfo": self = .videoInfo(text("src"))
+        case "videoProbes": self = .videoProbes(text("src"))
+        case "videoTranscript": self = .videoTranscript(text("src"))
+        case "quickLookVideo": self = .quickLookVideo(text("src"))
+        case "videoFrames": self = .videoFrames(text("src"), times: request["times"] as? [Int] ?? [])
+        case "listBrowsers": self = .listBrowsers
+        case "openIn":
+            guard let url = Self.webURL(text("url")) else { return nil }
+            self = .openIn(url: url, browserId: text("browserId"))
+        case "dragFile": self = .dragFile(text("path"))
+        case "revealImage": self = .revealImage(src: text("src"), name: text("name"), path: request["path"] as? String)
+        case "openImageInPane": self = .openImageInPane(src: text("src"), name: text("name"))
+        case "copyImage": self = .copyImage(src: text("src"), name: text("name"))
+        case "saveImage": self = .saveImage(src: text("src"), name: text("name"))
+        case "quickLookImage": self = .quickLookImage(src: text("src"), name: text("name"))
+        case "dragImage": self = .dragImage(src: text("src"), name: text("name"))
+        case "inspectPullRequest":
+            guard let url = Self.githubItemURL(text("url")) else { return nil }
+            self = .inspectPullRequest(url, cached: request["cached"] as? Bool ?? false)
+        case "previewPath": self = .previewPath(text("path"))
+        case "copyComposer":
+            guard let items = items({ if case .reference = $0 { false } else { true } }) else { return nil }
+            self = .copyComposer(text: text("text"), items: items)
+        case "copyStagedComposer":
+            guard let items = items({ switch $0 { case .reference, .path: true; default: false } }) else { return nil }
+            self = .copyStagedComposer(text: text("text"), items: items, order: request["order"] as? String)
+        case "stageComposer":
+            guard case .uploadStage(let stage) = AgentPaneRequest.uploadStage(text("method"), params ?? [:]) else { return nil }
+            self = .stageComposer(stage)
+        default: return nil
         }
-        switch method {
-        case "link.inspect":
-            guard let paths = list("paths", AgentPaneReplyPaths.maximumLength), let urls = list("urls", Self.maximumURL) else { return nil }
-            self = .inspect(paths: paths, urls: urls)
-        case "link.openPath":
-            guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
-            var line: Int?
-            if let value = params["line"] {
-                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                      let position = Int(exactly: number.doubleValue), (1...10_000_000).contains(position) else { return nil }
-                line = position
-            }
-            self = .openPath(path, line: line)
-        case "image.load":
-            guard let src = text("src", Self.maximumURL) else { return nil }
-            let auto = params["auto"]
-            guard auto == nil || auto is Bool else { return nil }
-            self = .loadImage(src, auto: auto as? Bool ?? false)
-        case "media.load":
-            guard let src = text("src", Self.maximumURL) else { return nil }
-            self = .loadMedia(src)
-        case "video.frames":
-            // 1 to AgentPaneVideoInfo.maximumPicked whole milliseconds, each within a day.
-            guard let src = text("src", AgentPaneReplyPaths.maximumLength), let raw = params["times"] as? [Any],
-                  (1...AgentPaneVideoInfo.maximumPicked).contains(raw.count) else { return nil }
-            var times: [Int] = []
-            for value in raw {
-                guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-                      number.doubleValue.rounded() == number.doubleValue, (0...86_400_000).contains(number.doubleValue) else { return nil }
-                times.append(number.intValue)
-            }
-            self = .videoFrames(src, times: times)
-        case "video.info", "video.probes", "video.transcript", "video.quickLook":
-            guard let src = text("src", AgentPaneReplyPaths.maximumLength) else { return nil }
-            self = switch method {
-            case "video.info": .videoInfo(src)
-            case "video.probes": .videoProbes(src)
-            case "video.transcript": .videoTranscript(src)
-            default: .quickLookVideo(src)
-            }
-        case "browser.list":
-            self = .listBrowsers
-        case "browser.openIn":
-            guard let raw = text("url", Self.maximumURL), let url = Self.webURL(raw),
-                  let id = text("browserId", 64) else { return nil }
-            self = .openIn(url: url, browserId: id)
-        case "file.drag":
-            guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
-            self = .dragFile(path)
-        case "image.reveal", "image.openInPane", "image.copy", "image.save", "image.quickLook", "image.drag":
-            // `src` is the image itself; the name may be empty (an image without alt text).
-            guard let src = text("src", Self.maximumImageSource), src.hasPrefix("data:"),
-                  let raw = params["name"] as? String, !raw.utf8.contains(0) else { return nil }
-            let name = Self.imageName(raw)
-            switch method {
-            case "image.openInPane": self = .openImageInPane(src: src, name: name); return
-            case "image.copy": self = .copyImage(src: src, name: name); return
-            case "image.save": self = .saveImage(src: src, name: name); return
-            case "image.quickLook": self = .quickLookImage(src: src, name: name); return
-            case "image.drag": self = .dragImage(src: src, name: name); return
-            default: break
-            }
-            if params["path"] != nil {
-                guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
-                self = .revealImage(src: src, name: name, path: path)
-            } else {
-                self = .revealImage(src: src, name: name, path: nil)
-            }
-        case "pr.inspect":
-            guard let raw = text("url", Self.maximumURL), let url = Self.githubItemURL(raw) else { return nil }
-            let cached = params["cached"].map { $0 as? Bool } ?? false
-            guard let cached else { return nil }
-            self = .inspectPullRequest(url, cached: cached)
-        case "link.preview":
-            guard let path = text("path", AgentPaneReplyPaths.maximumLength) else { return nil }
-            self = .previewPath(path)
-        case "composer.copy":
-            // The text may be empty (a selection of attachments only); both keys are required.
-            guard let text = params["text"] as? String, text.utf8.count <= AgentPaneComposerCopyItem.maximumText,
-                  !text.utf8.contains(0), let items = AgentPaneComposerCopyItem.list(params["items"]),
-                  items.allSatisfy({ if case .reference = $0.payload { return false }; return true }) else { return nil }
-            self = .copyComposer(text: text, items: items)
-        case "composer.copy.staged":
-            guard let text = params["text"] as? String, UUID(uuidString: text) != nil,
-                  let items = AgentPaneComposerCopyItem.list(params["items"]),
-                  items.allSatisfy({ if case .reference = $0.payload { return true }; if case .path = $0.payload { return true }; return false }) else { return nil }
-            let order = params["order"] as? String
-            if params["order"] != nil, order.flatMap(UUID.init(uuidString:)) == nil { return nil }
-            self = .copyStagedComposer(text: text, items: items, order: order)
-        case "composer.copy.begin", "composer.copy.chunk", "composer.copy.finish", "composer.copy.cancel":
-            let uploadMethod = method.replacingOccurrences(of: "composer.copy.", with: "chat.upload.")
-            guard case .uploadStage(let request) = AgentPaneRequest.uploadStage(uploadMethod, params) else { return nil }
-            self = .stageComposer(request)
-        default:
-            return nil
+    }
+
+    /// One Rust `reply_request` op (cmux-agent-pane-policy `reply_request.rs`).
+    private static func policy(_ request: [String: Any]) -> [String: Any]? {
+        guard let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
+        defer { cmux_agent_pane_policy_bytes_free(out) }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, "reply_request", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
+        guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
     }
 
     /// `text` as a URL a browser may open: http or https, a host, no user info, at most
