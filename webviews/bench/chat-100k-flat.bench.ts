@@ -648,18 +648,50 @@ try {
           batch += 3;
           if (batch >= GROW_BATCH) {
             batch = 0;
-            // fixed-wait: one frame between batches, so the page applies them as it would a fast stream.
+            // fixed-wait: one frame between batches, so the page applies them as it would a fast stream; and while
+            // the page's socket holds over 1 MB unread, as the daemon's writes would wait on it. Unpaced, Bun's
+            // send dropped the turn's tail and the page never showed its last step (stopped at step 31136 of 33334
+            // in pool job ed5c1d7e36c68a32549814a4; every perf-cron measurement 2026-11-24 to 11-28).
             await Bun.sleep(16);
+            while (backpressured()) await Bun.sleep(16);
           }
         }
         const lastText = `Running step ${runGrow}:`;
-        await pages.at(-1)!.page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-          timeout: 900_000,
-          polling: 1000,
-        });
+        const shown = pages.at(-1)!.page;
+        const seenNow = () =>
+          shown.evaluate((text) => {
+            const body = document.body.textContent ?? "";
+            const steps = [...body.matchAll(/Running step (\d+):/g)].map((m) => Number(m[1]));
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
+            return {
+              done: body.includes(text),
+              steps: steps.length,
+              lastStep: steps.length ? Math.max(...steps) : 0,
+              rows: document.querySelectorAll(".acpmux-row").length,
+              top: Math.round(scroller?.scrollTop ?? -1),
+              height: scroller?.scrollHeight ?? -1,
+              view: scroller?.clientHeight ?? -1,
+              tail: body.slice(-160),
+            };
+          }, lastText);
+        for (let waited = 0; ; waited += 1000) {
+          const seen = await seenNow();
+          if (seen.done) break;
+          if (waited % 60_000 === 0) console.log(`  ${name}: waiting for step ${runGrow}: ${JSON.stringify(seen)}`);
+          // One line: the suite keeps only a failure's last few lines.
+          if (waited >= GROW_WAIT_MS)
+            throw new Error(
+              `${name}: step ${runGrow} never showed in ${GROW_WAIT_MS / 1000} s` +
+                (dropped ? `; ${dropped} records dropped on backpressure` : "") +
+                `: ${JSON.stringify(seen)}`,
+            );
+          // fixed-wait: the poll interval the wait had.
+          await Bun.sleep(1000);
+        }
         console.log(
           `  ${name}: ran ${runGrow} steps into one open turn in ${((performance.now() - began) / 1000).toFixed(1)} s`,
         );
+        if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the run`);
       }
       if (grow > 0) {
         // Grown: each chat takes `grow` finished turns live, GROW_BATCH records at a time, a frame apart.

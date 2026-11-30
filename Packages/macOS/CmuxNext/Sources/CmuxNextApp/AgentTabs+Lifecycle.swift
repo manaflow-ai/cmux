@@ -97,7 +97,7 @@ extension AgentTabStore {
         if session == nil { seeds[scoped] = seed }
         if linked { linkedSessions.insert(scoped) }
         if let adopt { adoptions["\(adopt.harness):\(adopt.agentSessionId)"] = scoped.relaunchKeyCandidates[0] } // the tab and its machine
-        track(key, in: store, machine: daemon.machineID)
+        track(key, in: store, machine: daemon.machineID); openedInPane[scoped] = pane // its workspace's folders before a pane lists it
         if let spare, let newTab { adoptSpare(spare, key: scoped, page: newTab.page) }
         let pending = AgentTabPending(key: key, surface: snapshot.surface)
         if remote { remoteCreations[scoped] = pending }
@@ -224,7 +224,7 @@ extension AgentTabStore {
         if let value = wakeStates.removeValue(forKey: scoped) { wakeStates[realKey] = value }
         if linkedSessions.remove(scoped) != nil { linkedSessions.insert(realKey) }
         adoptions = adoptions.mapValues { $0 == scoped.relaunchKeyCandidates[0] ? realKey.relaunchKeyCandidates[0] : $0 }
-        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }
+        if let store = tabStores.removeValue(forKey: scoped) { tabStores[realKey] = store }; if let value = openedInPane.removeValue(forKey: scoped) { openedInPane[realKey] = value }
         if checkpointFocusTab == key { checkpointFocusTab = real }
         // The provisional alias goes once the tree settles: live callbacks then name the store tab (conversion, project reads).
         if let view = views[realKey] { wire(view.model, key: real, machine: scoped.machine); followBound(realKey) }
@@ -238,7 +238,7 @@ extension AgentTabStore {
         standaloneViews.remove(spare)
         (views[key], spare.model.allowsTabConversion) = (spare, true)
         wire(spare.model, key: key.key, machine: key.machine)
-        spare.adoptNewTab(page); if tabStores[key] != nil { followBound(key) } // a tab taking a moved view again: track's wait ran at its first track only
+        spare.adoptNewTab(page) // the tab's New Tab context only: it adopts no chat (ask-acaf57cddd); a chat opens by its own bind (track's followBound)
     }
 
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
@@ -394,7 +394,7 @@ extension AgentTabStore {
         linkedSessions.remove(tabKey(key, machine: machine))
         pendingTurns[scoped] = nil
         wakeStates[scoped] = nil
-        tabStores[scoped] = nil
+        tabStores[scoped] = nil; openedInPane[scoped] = nil
         unsentDrafts.set("", for: key, machine: scoped.machine)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
@@ -412,7 +412,7 @@ extension AgentTabStore {
         for entry in tabStores.entries where entry.value === store {
             let scoped = entry.key
             if store.liveTreeLists(tab: scoped.key) == true {
-                seenLive.insert(scoped)
+                seenLive.insert(scoped); openedInPane[scoped] = nil // a pane lists it now
             } else if seenLive.contains(scoped) {
                 release(scoped.key, machine: scoped.machine)
             }
