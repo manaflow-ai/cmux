@@ -36,7 +36,7 @@ pub mod revision;
 pub mod s3;
 #[cfg(unix)]
 pub mod share;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub mod sparse;
 #[cfg(unix)]
 pub mod state;
