@@ -34,9 +34,12 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_unmarked_backup_tests.rs"]
+mod unmarked_backup_tests;
 
 /// Held by a receive, a finish and a forget, so a forget either sees the move landed or drops its
 /// receive before the finish reads it, and no receive of it starts after.
@@ -78,6 +81,22 @@ fn retire_committed_backup(backup: &Path) {
 /// How long a finish waits for its receipt's journal sync (`Hub::receipt_durable`) before it fails
 /// the move, which the source then keeps: as long as a seq's sync waits (`sync_log_through`).
 const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A failed finish's old store back in place of what the import left. Only while the store set
+/// aside is still there: the import's own failure may have swept it back already
+/// (`recover_staged_replacements`), and that store is the one at `source_store` then.
+fn put_back(source_store: &Path, backup: &Path) {
+    if std::fs::symlink_metadata(backup).is_ok() {
+        let _ = std::fs::remove_dir_all(source_store);
+        let _ = std::fs::rename(backup, source_store);
+    }
+}
+
+/// The agent id an old store set aside at `backup` names in its own `session.json`.
+fn backup_agent(backup: &Path) -> Option<String> {
+    let raw = std::fs::read(backup.join("session.json")).ok()?;
+    serde_json::from_slice::<SessionMeta>(&raw).ok()?.agent_session_id
+}
 
 fn recovery_owner(root: &Path, agent_id: &str, outer_id: &str) -> bool {
     if !super::transfer::is_plain_id(agent_id) || !super::transfer::is_plain_id(outer_id) {
@@ -264,7 +283,22 @@ impl Hub {
             }
             let target = root.join(id);
             let state = entry.path().with_extension("replacement-state.json");
-            let Ok(raw) = std::fs::read(&state) else { continue };
+            let Ok(raw) = std::fs::read(&state) else {
+                // Unmarked: its finish stopped before the marker beside the import landed, so it
+                // never answered and the source holds the chat; the old store comes back.
+                // Not under a finish here, which marks or puts back its own (held, it is busy).
+                if std::fs::symlink_metadata(&state).is_err()
+                    && RECEIVES.try_lock().is_ok()
+                    && let Some(agent) = backup_agent(&entry.path())
+                    && recovery_owner(root, &agent, id)
+                {
+                    if std::fs::symlink_metadata(&target).is_ok() {
+                        let _ = crate::home_fs::remove_dir_all(&target);
+                    }
+                    let _ = crate::home_fs::rename(entry.path(), &target);
+                }
+                continue;
+            };
             let Ok(value) = serde_json::from_slice::<Value>(&raw) else { continue };
             let owner_agent = value.get("agentId").and_then(Value::as_str).unwrap_or("");
             if value.get("id").and_then(Value::as_str) != Some(id)
@@ -938,6 +972,7 @@ impl Hub {
         } else {
             None
         };
+        let mut backup_marked: Option<tokio::task::JoinHandle<anyhow::Result<()>>> = None;
         let source_store_backup = if let Some(source_store) = source_store.as_ref() {
             let backup = source_store
                 .parent()
@@ -947,11 +982,18 @@ impl Hub {
                 if std::fs::symlink_metadata(&backup).is_ok() {
                     return Err(transfer_error("store", "source-store backup path is occupied"));
                 }
-                let state = backup.with_extension("replacement-state.json");
-                super::transfer::write_json_atomic(&state, &json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "staged"}))
-                    .map_err(|e| transfer_error("store", format!("write replacement state: {e}")))?;
+                // The store steps aside first and its marker is written and synced beside the
+                // import, joined before the receipt answers: its two syncs were the freeze's
+                // `backup` step (super-highway ring 2026-11-29 12:10Z: p95 559 ms of 3181). A
+                // stop before the marker lands finds the backup unmarked, which only a finish
+                // that never answered leaves, and puts it back (`recover_staged_replacements`).
                 std::fs::rename(source_store, &backup)
                     .map_err(|e| transfer_error("store", format!("stage source store: {e}")))?;
+                let state = backup.with_extension("replacement-state.json");
+                let marker = json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "staged"});
+                backup_marked = Some(tokio::task::spawn_blocking(move || {
+                    super::transfer::write_json_atomic(&state, &marker)
+                }));
                 Some((source_store.clone(), backup))
             } else {
                 None
@@ -996,15 +1038,28 @@ impl Hub {
                             false
                         }
                     };
-                if !stored {
+                let marked = match backup_marked.take() {
+                    None => true,
+                    Some(marking) => match marking.await {
+                        Ok(Ok(())) => true,
+                        Ok(Err(error)) => {
+                            tracing::warn!(session = %session.id, "write replacement state: {error:#}");
+                            false
+                        }
+                        Err(error) => {
+                            tracing::warn!(session = %session.id, "write replacement state: {error}");
+                            false
+                        }
+                    },
+                };
+                if !stored || !marked {
                     if source_store_backup.is_none() {
                         self.recover_staged_replacements();
                         let _ = self.kill(&session, true).await;
                     } else {
                         let _ = self.kill(&session, true).await;
                         if let Some((source_store, backup)) = source_store_backup.as_ref() {
-                            let _ = std::fs::remove_dir_all(source_store);
-                            let _ = std::fs::rename(backup, source_store);
+                            put_back(source_store, backup);
                             let _ = std::fs::remove_file(
                                 backup.with_extension("replacement-state.json"),
                             );
@@ -1019,20 +1074,10 @@ impl Hub {
                 }
                 // A prefix whose history follows the chat: awaited here (`transfer_history.rs`).
                 self.note_history_pending(&session, &dir);
-                if let Some((_, backup)) = source_store_backup.as_ref() {
-                    let state = backup.with_extension("replacement-state.json");
-                    let commit = serde_json::to_value(json!({"id": id, "agentId": bundle_meta.agent_session_id, "transferId": manifest["transferId"], "phase": "committed"}))
-                        .map_err(|e| transfer_error("store", format!("encode commit state: {e}")))
-                        .and_then(|value| {
-                            super::transfer::write_json_atomic(&state, &value)
-                                .map_err(|e| transfer_error("store", format!("commit state: {e}")))
-                        });
-                    if let Err(error) = commit {
-                        let _ = self.kill(&session, true).await;
-                        self.recover_staged_replacements();
-                        return Err(error);
-                    }
-                }
+                // No synced `committed` marker before the old store retires just below: the
+                // durable `transferred_in` of this `transferId` already reads as committed to
+                // `recover_staged_replacements`, and the marker lived only until that rename (its
+                // syncs were most of the freeze's `finalize` step, p95 328 ms in the same ring).
                 if let Err(error) = self.finalize_harness_state(&session.meta()) {
                     if let Err(mark_error) = self.mark_harness_state_committed(&session.meta()) {
                         tracing::warn!(session = %session.id, "durable commit marker deferred: {mark_error:#}");
@@ -1046,9 +1091,12 @@ impl Hub {
                 session
             }
             Err(error) => {
+                if let Some(marking) = backup_marked.take() {
+                    // Its marker goes with the store's return below, not after it.
+                    let _ = marking.await;
+                }
                 if let Some((source_store, backup)) = source_store_backup.as_ref() {
-                    let _ = std::fs::remove_dir_all(source_store);
-                    let _ = std::fs::rename(backup, source_store);
+                    put_back(source_store, backup);
                     let _ = std::fs::remove_file(backup.with_extension("replacement-state.json"));
                 }
                 return Err(error);

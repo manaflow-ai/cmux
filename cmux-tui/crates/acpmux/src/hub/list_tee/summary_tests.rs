@@ -43,7 +43,7 @@ async fn a_long_v1_summary_keeps_required_shapes_without_empty_extra() {
     assert!(extra.get("usageStats").is_none());
     assert!(extra.get("tools").is_none());
     assert!(row.peer_form.is_none());
-    assert_eq!(row.last_activity, session.meta().updated_at);
+    assert_eq!(row.last_activity, session.read_meta(|m| m.updated_at));
 }
 
 #[tokio::test]
@@ -221,4 +221,17 @@ async fn a_summary_keeps_the_chief_tags_its_readers_find_the_chief_by() {
     assert_eq!(extra["tags"]["cmux.chief"], "0a1b2c3d", "{extra}");
     assert_eq!(extra["tags"]["mux.parent"], "optchat-chief:0a1b2c3d");
     assert!(extra["tags"].get("lane").is_none());
+}
+
+#[test]
+fn a_remote_row_carries_who_launched_it_and_where() {
+    let by = serde_json::json!({
+        "kind": "script", "via": "ssh", "process": "lane-fanout", "host": "cherry-chi-1",
+    });
+    let row = crate::hub::PeerRow::from(serde_json::json!({
+        "sessionId": "s1", "name": "lane", "status": "idle", "updatedAt": 1, "createdBy": by,
+    }));
+    let summary = summary_from_remote("cherry-chi-1", &row).unwrap();
+    let extra: Value = serde_json::from_str(summary.extra.get()).unwrap();
+    assert_eq!(extra["createdBy"], by);
 }

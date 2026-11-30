@@ -266,7 +266,7 @@ impl Hub {
             plan.args.extend(super::additional_dirs::claude_args(&meta));
             // Its stop condition, at every start (a resume or respawn too: `stop_condition.rs`).
             if !super::spawn::launch_requires_claude_machine_login(&meta) {
-                plan.args.extend(super::stop_condition::claude_args(&meta));
+                super::stop_condition::add_claude_args(&mut plan.args, &meta);
             }
             // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
             plan.args.extend(super::restricted::claude_args(&meta));
@@ -772,8 +772,15 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
+            let wire = {
+                let meta = session.meta();
+                let family = crate::web_modes::family_of(&meta);
+                super::start_mode::standin_wire_mode(&family, &meta, mode)
+                    .unwrap_or(mode)
+                    .to_owned()
+            };
             if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": mode}))
+                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);
