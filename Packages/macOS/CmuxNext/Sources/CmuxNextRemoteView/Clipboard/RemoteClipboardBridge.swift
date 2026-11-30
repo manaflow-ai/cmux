@@ -100,7 +100,7 @@ public final class RemoteClipboardBridge {
     private let holdsControl: @MainActor () -> Bool
     private let stage: RemoteClipboardFileStage
     /// The blocking-work lanes the file reads and writes run on (`.files`).
-    private let work: BackgroundWork
+    private let work = BackgroundWork()
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-clipboard")
     private let timer = DemandTimer(owner: "RemoteClipboardBridge.check")
     private var seenChangeCount: Int
@@ -111,12 +111,11 @@ public final class RemoteClipboardBridge {
 
     /// `holdsControl`: whether the session is in control now (view only sends nothing).
     public init(channel: any RemoteClipboardChannel, pasteboard: any RemoteClipboardPasteboard = SystemClipboardPasteboard.shared,
-                stage: RemoteClipboardFileStage = RemoteClipboardFileStage(), work: BackgroundWork = BackgroundWork(),
+                stage: RemoteClipboardFileStage = RemoteClipboardFileStage(),
                 holdsControl: @escaping @MainActor () -> Bool) {
         self.channel = channel
         self.pasteboard = pasteboard
         self.stage = stage
-        self.work = work
         self.holdsControl = holdsControl
         // What is on the pasteboard when the session starts is not a change.
         seenChangeCount = pasteboard.changeCount
