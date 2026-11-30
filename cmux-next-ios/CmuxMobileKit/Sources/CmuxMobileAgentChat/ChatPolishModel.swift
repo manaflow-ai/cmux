@@ -766,17 +766,22 @@ struct NewEventsPill: Equatable {
     /// The number the pill shows: exact, or the cap with "+".
     var shown: Int { min(arrived, cap) }
 
-    /// "120 new events", or "500+ new events".
+    /// "120 new events", or "500+ new events". The English `defaultValue`s are what a
+    /// bundle without a compiled catalog returns (`swift test` copies Localizable.xcstrings
+    /// uncompiled), as VoiceText does; the app's compiled catalog applies its plural rules.
     var text: String {
         isOver
-            ? String(localized: "mobile.agentChat.inspector.newEventsOver \(cap)", bundle: .module)
-            : String(localized: "mobile.agentChat.inspector.newEvents \(arrived)", bundle: .module)
+            ? String(localized: "mobile.agentChat.inspector.newEventsOver \(cap)",
+                     defaultValue: "\(cap)+ new events", bundle: .module)
+            : String(localized: "mobile.agentChat.inspector.newEvents \(arrived)",
+                     defaultValue: arrived == 1 ? "\(arrived) new event" : "\(arrived) new events", bundle: .module)
     }
 
     /// What VoiceOver reads: "120 new events", or "More than 500 new events".
     var accessibilityText: String {
         isOver
-            ? String(localized: "mobile.agentChat.inspector.newEventsOver.accessibility \(cap)", bundle: .module)
+            ? String(localized: "mobile.agentChat.inspector.newEventsOver.accessibility \(cap)",
+                     defaultValue: "More than \(cap) new events", bundle: .module)
             : text
     }
 }
