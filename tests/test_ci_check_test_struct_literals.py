@@ -99,6 +99,37 @@ class Gate(unittest.TestCase):
                         "// struct-literal-ok: every field is the point\n}\n")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_a_literal_moved_out_of_an_inline_module_passes(self):
+        # The inline-test sweep moves `mod tests { ... }` to its own `_tests.rs`, one indent shallower.
+        inline = ("fn p() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n"
+                  "        let _ = Options {\n            a: true,\n            b: false,\n            c: None,\n"
+                  "        };\n    }\n}\n")
+        self.write("crates/a/src/other.rs", inline)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "inline")
+        base = self.git("rev-parse", "HEAD").strip()
+        self.write("crates/a/src/other.rs", 'fn p() {}\n#[cfg(test)]\n#[path = "other_tests.rs"]\nmod tests;\n')
+        self.write("crates/a/src/other_tests.rs", "#[test]\nfn t() {\n    let _ = Options {\n        a: true,\n"
+                   "        b: false,\n        c: None,\n    };\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "moved")
+        r = run(self.repo, "check", "--base", base)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # A moved literal that also changes a field is written, not moved.
+        self.write("crates/a/src/other_tests.rs", "#[test]\nfn t() {\n    let _ = Options {\n        a: false,\n"
+                   "        b: false,\n        c: None,\n    };\n}\n")
+        self.git("commit", "-qam", "edited")
+        r = run(self.repo, "check", "--base", base)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("other_tests.rs:3", r.stdout)
+
+    def test_the_opt_out_comment_rustfmt_moves_inside_passes(self):
+        # rustfmt moves `Name { // struct-literal-ok: why` to the literal's first inside line.
+        r = self.change("crates/a/tests/new.rs", "fn t() {\n    let _ = Options {\n"
+                        "        // struct-literal-ok: every field is the point\n"
+                        "        a: true,\n        b: false,\n        c: None,\n    };\n}\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_old_literals_and_non_test_code_and_small_structs_pass(self):
         self.write("crates/a/tests/old.rs", "// touched\nfn t() { let _ = CapacityFallback { from: f(), to: f(), asked: false }; }\n")
         self.write("crates/a/src/lib.rs", "fn p() -> Options { Options { a: true, b: false, c: None } }\n")
