@@ -146,7 +146,7 @@ function sectionsFor(
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
   // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.mark ?? entry.id);
+  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];

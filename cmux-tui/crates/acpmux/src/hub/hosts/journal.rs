@@ -385,8 +385,10 @@ impl Hub {
         // The last record a checkpoint may hold.
         let bound = settled.map(|settled| settled.min(turn_bound));
         let mut folded = from.saturating_sub(1);
+        // Where the line of `folded` is, when the scan read it in place.
+        let mut folded_at = None;
         let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
-        let scanned = self.store.scan_heads_from(&session.id, from, next, &mut |head, at| {
+        let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
@@ -397,15 +399,30 @@ impl Hub {
             if let Some(unstarted) = unstarted.as_mut() {
                 unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
             }
-            folded = folded.max(head.seq);
+            if head.seq >= folded {
+                (folded, folded_at) = (head.seq, at);
+            }
             true
-        });
+        };
+        // A host not started yet, from the log's start (no checkpoint yet: a daemon's first load
+        // of a long chat, `checkpoint_after_load`): no record is its own, so a fold steps only
+        // its starts, turns, permissions and subagents (`open_work_reads`, `seed_step`), and
+        // every record of the open last turn. The rest is passed as it is, so the closed
+        // segments are read from their kind copies, which hold those. Read whole, the first
+        // start of a 1 GB god chat read 1.08 GB more in the background (`stress::god_chat`).
+        let scanned = if resume && incarnation == UNSTARTED && from == 0 {
+            let raw_from = if last_turn_starts { last_turn } else { u64::MAX };
+            self.store.scan_adoption_heads(&session.id, raw_from, &mut visit)
+        } else {
+            self.store.scan_heads_from(&session.id, from, next, &mut visit)
+        };
         // Kept at the end (the usual adoption: no record past the settled one): the folds move
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
-        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
+        // its own last line, so the next fold starts past it (`scan_heads_from`).
         let work_fold = if bound.is_some() && kept.is_none() {
             let work_fold = folds.work.clone();
-            kept = Some((folded, None, folds, unstarted));
+            kept = Some((folded, folded_at, folds, unstarted));
             work_fold
         } else {
             folds.work
