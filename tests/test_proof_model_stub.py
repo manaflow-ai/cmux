@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
+sys.path.insert(0, str(ROOT / "tests/fixtures/model-stub"))
 import claude_login_cache  # noqa: E402
 import proof_model_stub  # noqa: E402
 
@@ -34,13 +35,24 @@ class WorkflowCallsNoRealModel(unittest.TestCase):
         self.assertEqual(len(steps), 2, "expected the staging and prod chat steps")
         for step in steps:
             self.assertIn("$PROOF_MODEL_STUB", step)
-            self.assertIn("PROOF_MODEL_STUB: ${{ !inputs.empty_folder && '--model-stub' || '' }}", step)
+            self.assertIn("PROOF_MODEL_STUB: --model-stub", step)
 
-    def test_real_logins_only_reach_the_unscripted_empty_folder_turn(self):
+    def test_no_real_login_reaches_a_chat_step(self):
         for step in chat_steps():
-            for line in step.splitlines():
-                if "secrets.CLAUDE_CODE_OAUTH_TOKEN" in line or "secrets.CODEX_AUTH_JSON" in line:
-                    self.assertIn("inputs.empty_folder &&", line, line)
+            for secret in ("CLAUDE_CODE_OAUTH_TOKEN", "CODEX_AUTH_JSON", "CMUX_JOURNEY_CLAUDE"):
+                self.assertNotIn(f"secrets.{secret}", step)
+
+    def test_empty_folder_turn_calls_this_folder_in_both_agents(self):
+        import model_stub
+        turn = proof_model_stub.script("https://example.com/", "M", None, "e.txt", "emptyab")
+        model_stub.check_steps("turn", turn["steps"])
+        results = ["/home/cmux/work\n", "/home/cmux/work is a live projection of x. It is not a git repository.", "projected=true\n"]
+        call = model_stub.anthropic_tool_call(turn["steps"][1], ["Bash", "mcp__cmux-cloud-repos__this_folder"], "n", results[:1])
+        self.assertEqual(call, {"name": "mcp__cmux-cloud-repos__this_folder", "input": {"path": "/home/cmux/work"}})
+        self.assertEqual(model_stub.openai_tool_call(turn["steps"][1], ["exec_command", "cmux-cloud-repos__this_folder"],
+                                                     "n", results[:1])["name"], "cmux-cloud-repos__this_folder")
+        reply = model_stub.render(turn["steps"][-1]["text"], "n", results + ["Example Domain\nExample Domain\n"])
+        self.assertIn("\nprojected=true /home/cmux/work is a live projection", reply)
 
 
 class StubShape(unittest.TestCase):
