@@ -381,9 +381,9 @@ OWNED_EPHEMERAL_LINUX = ("glaeda-linux-arm64",)
 # exist".
 OWNED_GCP_LINUX = ("cmux-fleet-linux-x64",)
 # The Freestyle Linux rung's own label: same-repository x64 work on Freestyle VMs (hq's freestyle-runners.yml makes
-# an 8 vCPU VM per queued job; it never serves a fork's run). It may follow the owned GCP lead in an x64 RUNNER_POOLS
-# pool whose jobs need no fresh machine and fit 8 vCPU (runner_pools.owned_freestyle(), spec_problems()), so a full
-# GCP pool overflows to Freestyle before Blacksmith; the janitor counts its queue and starts like the labels above.
+# an 8 vCPU VM per queued job; it never serves a fork's run). It follows the owned GCP label in (or may lead) an x64
+# RUNNER_POOLS pool whose jobs need no fresh machine and fit 8 vCPU (runner_pools.owned_freestyle(), spec_problems()):
+# a full GCP pool overflows to Freestyle, then Blacksmith; the janitor counts its queue and starts like the labels above.
 # Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it. [...] We could use Freestyle."
 OWNED_FREESTYLE_LINUX = ("cmux-freestyle-linux-x64",)
 # Every owned Linux label a RUNNER_POOLS pool may lead with, and the janitor counts per label.
@@ -1159,6 +1159,17 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
+                            f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
+                            "move the pin back or give the pin's labels their machines")
     return counted, problems
 
 
@@ -1294,6 +1305,38 @@ def snapshot_truncated(snapshot: Mapping[str, Any]) -> str:
     bound = "at least " if snapshot.get("total_at_least") else ""
     return (f"pool snapshot is truncated (it lists {snapshot.get('listed', '?')} of {bound}{snapshot.get('total', '?')} "
             "in-flight runs), so its queues are unknown")
+
+
+def starved_pools(snapshot: Any, now: dt.datetime) -> dict[str, int]:
+    """Owned pool -> its oldest wait in minutes, for each owned pool one of whose labels (the pool's own, or its
+    root, side or gui label) the janitor's snapshot lists as starved: a job queued past
+    starved_labels.STARVED_AFTER and none running or started on that label since (the snapshot's `starved`,
+    queue_janitor.py). A snapshot older than MAX_SNAPSHOT_MINUTES, or one without that list, says nothing.
+
+    The picker reads this only when the runners API could not be read: without it an offline mini still
+    counts toward its pool's slots, so a run went on picking a label no runner carried. On 2026-11-25 the
+    routing token got HTTP 403 listing runners and run 45563113767's compile admission waited 66 min on
+    glaeda-root-std-xcode-26.6 with every carrier offline, while the janitor's snapshot already listed the
+    label starved (cmux#55844, cmux#55962)."""
+    out: dict[str, int] = {}
+    if not isinstance(snapshot, Mapping) or not isinstance(snapshot.get("starved"), list):
+        return out
+    age = snapshot_age_minutes(snapshot, now)
+    if age is None or age < -5 or age > MAX_SNAPSHOT_MINUTES:
+        return out
+    for entry in snapshot["starved"]:
+        if not isinstance(entry, Mapping):
+            continue
+        try:
+            waited = int(entry.get("oldest_queued_minutes") or 0)
+        except (TypeError, ValueError):
+            waited = 0
+        # A job asking for several labels is keyed by them joined with "+" (starved_labels.fleet_key()).
+        for label in str(entry.get("label") or "").split("+"):
+            if persistent(label):
+                owner = pool_label(label)
+                out[owner] = max(out.get(owner, 0), waited)
+    return out
 
 
 def snapshot_problem(snapshot: Any, now: dt.datetime) -> str:
@@ -2079,6 +2122,13 @@ def choose(
         older = {label: max(0, count - recent.runs().get(label, 0)) for label, count in before.runs().items()}
         snapshot, owned_capacity = live_pools(snapshot, live_owned or {}, owned_capacity, older, live_online,
                                               snapshot_age_minutes(snapshot, now))
+    # Without the runners read, an owned pool the janitor saw starved (a label of it took no job for
+    # STARVED_AFTER while one waited: its carriers are offline or held off) gets no slots, so decide() skips it
+    # and the run takes the next pool in the order, as it would with the runners read and none online.
+    starved = {} if live else {label: waited for label, waited in starved_pools(snapshot, now).items()
+                               if any(pool_label(slot) == label for slot in owned_capacity)}
+    if starved:
+        owned_capacity = {label: count for label, count in owned_capacity.items() if pool_label(label) not in starved}
     # On a pool with gui runners each newer run holds one root runner (its
     # admission), not its whole peak: charging the peak left 0 of 15 root
     # runners for a run while 3 newer runs held 3 (cmux run 36371179217,
@@ -2132,6 +2182,10 @@ def choose(
         choice = Choice("", "", f"{live_only}; no owned pool has room ({choice.reason})")
     if live and persistent(choice.runner):
         choice = dataclasses.replace(choice, reason=f"{choice.reason}; owned machines read live from the runners API")
+    if starved and choice.runner:
+        dark = ", ".join(f"{label} (oldest job waiting {waited} min)" for label, waited in sorted(starved.items()))
+        choice = dataclasses.replace(choice, reason=f"{choice.reason}; skipped starved owned pool(s) {dark}: the "
+                                                    "runners could not be read and the janitor saw no job start there")
     if live_only and choice.runner:
         choice = dataclasses.replace(choice, reason=f"{choice.reason}; no janitor snapshot ({live_only}), so "
                                                     "Blacksmith's queues are unknown")
