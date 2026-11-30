@@ -851,6 +851,7 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
+import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
 /// The changes view is its own chunk (bd cx-z9kz0): it carries the diff and file-tree packages a New Tab page never shows.
@@ -2472,6 +2473,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [headerBreadcrumbOn, titleCwd, titleWorktree, titleBranch, titleOnCloud],
   );
+  // One stable caller per place for the draw functions' inline callbacks, per chat (pane/paneHeld.ts).
+  const held = usePaneHeld(snapshot.sessionId);
   // Running subagents sit in the tray above the composer; one that ended leaves a line where it
   // ended (subagents/runningTray.ts).
   const trayPlacement = useSubagentTrayPlacement();
@@ -4554,7 +4557,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [snapshot.rows]);
   const cloudPreviewChat = snapshot.summary?.hostKind === "cloud" || cloudMachineID !== undefined;
   // A Cloud chat's agent by name: its first prompt's line names it while it starts (conversation/CloudAgentStartLine.tsx).
-  const cloudAgentStart = cloudPreviewChat ? (snapshot.switching?.name ?? asker) : undefined;
+  const hasAssistantReply = snapshot.rows.some((r) => r.kind === "assistant");
+  const cloudAgentStart = cloudPreviewChat && !hasAssistantReply ? (snapshot.switching?.name ?? asker) : undefined;
   const cloudPreviewPortList = useCloudPreviewPorts();
   // Only a Cloud pane with a card gets an after-latest footer: an empty one would still take composer room and shorten the transcript.
   const showOpenAppCard = !quick && cloudPreviewChat && cloudPreviewPortList.length > 0;
@@ -9335,7 +9339,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnActions,
     });
   // Double-clicking the plain title renames, as ⌘R does; Quick Chat's panel is not a tab.
-  const renameFromTitle = quick ? undefined : () => runHeaderAction(HEADER_ACTIONS.rename);
+  const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
   const showNewTab =
@@ -11118,6 +11122,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
   }, [newTabHybridShown, autoPicked, sandbox.mode]);
   const composer = drawPaneComposer({
+    held,
     markDockEdge,
     composerTurnQueue,
     readOnlySubagent,
@@ -11639,6 +11644,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const pane = drawPaneBody({
+    held,
     framesDock,
     knowsWhatItIs,
     headerToolsWait,

@@ -573,6 +573,22 @@ export type CloudUsageCurrent = {
     readonly last4?: string | null
   }
   readonly stripe_mode: "test" | "live"
+  readonly plan?: CloudUsagePlan | null
+}
+
+export type CloudUsagePlan = {
+  readonly plan_id: string
+  readonly kind: "monthly" | "pass"
+  readonly included_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly released_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly next_release_at: number | null
+  readonly used_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly remaining_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly percent: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_minutes: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly overage_vcpu_hour_usd: number | "Infinity" | "-Infinity" | "NaN"
+  readonly ends_at: number | null
 }
 
 export type CloudVmNetwork = {
