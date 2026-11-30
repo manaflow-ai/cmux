@@ -27,19 +27,21 @@ struct ChatNativeWidgets {
         case .prompt(let text, let attachments, _, _):
             // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text) : nil
-        case .thought(_, let isLive):
-            return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought", key: "thought-\(id)")
+        case .thought(let text, let isLive):
+            // Closed, the row is the thought's own first line (ThoughtRow.tsx, Leo 2026-11-22).
+            return isLive ? nil : header(symbol: "brain", symbolColor: .secondaryLabel, title: ThoughtHead(text).title,
+                                         key: "thought-\(id)", oneLine: true)
         case .tool(let call):
             return call.isRunning ? nil : tool(call)
-        case .toolGroup(let calls, _):
-            return calls.contains(where: \.isRunning) ? nil : group(calls)
+        case .toolGroup(let run, _):
+            return run.calls.contains(where: \.isRunning) ? nil : group(run)
         case .edit(let call, let files):
             guard !call.isRunning, let files else { return nil }
             return snippet(call, files: files, expanded: expanded)
         case .editedFiles(let changes):
             return editedFiles(changes)
         case .worked(let fold):
-            return worked(fold.label, key: fold.key)
+            return fold.since == nil ? worked(fold.label, key: fold.key) : nil
         case .actions(let turn, let isLast):
             return actions(turn, isLast: isLast)
         default:
@@ -110,13 +112,13 @@ struct ChatNativeWidgets {
 
     /// A disclosure header at rest: an 18 pt symbol column, the title, a trailing chevron, on
     /// a 32 pt row whose 44 pt target reaches into the gaps (`ToolRowView`, `ThoughtRow`).
-    private func header(symbol: String, symbolColor: UIColor, title: String, key: String?) -> Layout {
+    private func header(symbol: String, symbolColor: UIColor, title: String, key: String?, oneLine: Bool = false) -> Layout {
         var drawn = Drawn()
         let font = styles.font(.subheadline)
-        let titleText = text(title, font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let titleText = text(title, font, .secondaryLabel, lineBreak: oneLine ? .byTruncatingTail : .byWordWrapping)
         let chevron = chevronSymbol()
         let avail = width - 18 - 8 - 4 - chevron.frame.width
-        let titleSize = size(titleText, width: avail)
+        let titleSize = oneLine ? line(titleText, maxWidth: avail) : size(titleText, width: avail)
         let height = max(44, titleSize.height) - 12
         placeSymbol(&drawn, symbol, fixed(14), symbolColor, x: 0, width: 18, midY: height / 2)
         drawn.texts.append(.init(text: titleText, frame: CGRect(x: 26, y: (height - titleSize.height) / 2, width: titleSize.width, height: titleSize.height)))
@@ -199,12 +201,19 @@ struct ChatNativeWidgets {
         return Layout(content: .drawn(drawn), height: height)
     }
 
-    /// `ToolGroupView` closed and finished: the run's summary and its duration.
-    private func group(_ calls: [ACPToolCall]) -> Layout {
+    /// `ToolGroupView` closed and finished: the run's glyph and line ("Ran 3 commands", "Edited 2
+    /// files +12 −4"), its duration, the chevron.
+    private func group(_ run: ToolRun) -> Layout {
         var drawn = Drawn()
+        let calls = run.calls
         let failed = calls.contains(where: \.isFailed)
         let font = styles.font(.subheadline)
-        let summary = text(wording.summary(calls), font, .secondaryLabel, lineBreak: .byWordWrapping)
+        let label = wording.runLabel(run)
+        let summary = NSMutableAttributedString(attributedString: text(label, font, .secondaryLabel, lineBreak: .byWordWrapping))
+        if let counts = wording.runCounts(run) {
+            summary.append(NSAttributedString(string: "  "))
+            summary.append(self.counts(additions: counts.additions, deletions: counts.deletions))
+        }
         let chevron = chevronSymbol()
         var duration: NSAttributedString?
         if let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max(),
@@ -217,8 +226,7 @@ struct ChatNativeWidgets {
         let summarySize = size(summary, width: avail)
         let height = max(44, summarySize.height) - 12
         let midY = height / 2
-        placeSymbol(&drawn, failed ? "exclamationmark.triangle.fill" : "square.stack.3d.down.right", fixed(14),
-                    failed ? .cmuxMobileDanger : .secondaryLabel, x: 0, width: 18, midY: midY)
+        placeSymbol(&drawn, wording.runSymbol(run), fixed(14), failed ? .cmuxMobileDanger : .secondaryLabel, x: 0, width: 18, midY: midY)
         drawn.texts.append(.init(text: summary, frame: CGRect(x: 26, y: midY - summarySize.height / 2, width: summarySize.width, height: summarySize.height)))
         var mark = chevron
         mark.frame.origin = CGPoint(x: width - mark.frame.width, y: midY - mark.frame.height / 2)
@@ -228,10 +236,10 @@ struct ChatNativeWidgets {
                                                                     width: durationSize.width, height: durationSize.height)))
         }
         drawn.symbols.append(mark)
-        let label = [wording.summary(calls), duration?.string].compactMap { $0 }.joined(separator: ", ")
-        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(calls.first?.id ?? "")"),
-                                label: label, isDisclosure: true))
-        drawn.accessibilityLabel = label
+        let spoken = [summary.string, duration?.string].compactMap { $0 }.joined(separator: ", ")
+        drawn.hits.append(.init(frame: CGRect(x: 0, y: -6, width: width, height: height + 12), hit: .toggle("group-\(run.id)"),
+                                label: spoken, isDisclosure: true))
+        drawn.accessibilityLabel = spoken
         return Layout(content: .drawn(drawn), height: height)
     }
 

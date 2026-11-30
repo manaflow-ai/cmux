@@ -1,8 +1,9 @@
 import XCTest
 
-/// The agent chat composer's picker: one button whose menu holds three nested submenus, the
-/// harness with its models (Claude > the model, as the Mac nests them), Mode and Effort. One shot
-/// per state in light and dark (see `UIStateCapture.swift`), including a large text size.
+/// The agent chat composer's picker: one compact two-line chip (model, then effort) whose sheet holds
+/// three rows that open their choices, the harness with its models (Claude > the model, as the Mac
+/// nests them), Mode and Effort. One shot per state in light and dark (see `UIStateCapture.swift`),
+/// including a large text size.
 final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
     typealias C = UIStateCaptureCase
     private static let chat = ["-cmux-mobile-demo", "disclosure-chat"]
@@ -21,7 +22,7 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
 
     @MainActor
     private static func row(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
-        // A submenu row of the open menu: never the picker button behind it ("Model" starts with "Mode").
+        // A row of the open sheet: never the picker button behind it ("Model" starts with "Mode").
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != %@", prefix, "agentChat.composer.model")).firstMatch
     }
 

@@ -276,7 +276,7 @@ import Testing
             .sessionStart(Date(), earlier: false), .prompt(text: "hi", attachments: [], at: Date(), isLast: true),
             .block(messageID: "m", block: MarkdownBlock(id: 0, kind: .paragraph("text"))),
             .block(messageID: "m", block: MarkdownBlock(id: 1, kind: .code(language: "swift", code: "let x = 1", isClosed: true))),
-            .thought(text: "t", isLive: false), .tool(call), .toolGroup([call, call], turnRunning: false),
+            .thought(text: "t", isLive: false), .tool(call), .toolGroup(ToolRun(id: call.id, kind: .commands, entries: [.call(call), .call(call)]), turnRunning: false),
             .edit(call, files: []), .actions(AgentTurn(id: "t", prompt: "p", promptAt: Date()), isLast: true),
         ]
         for kind in kinds {

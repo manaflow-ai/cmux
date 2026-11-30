@@ -253,7 +253,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// its rows take the theme's light or dark style and the top fade its ground.
     func applyChatLook(_ look: CmuxMobileChatLook?) {
         loadViewIfNeeded()
-        let background: UIColor = look == nil ? .cmuxMobileBackground : .clear
+        let background: UIColor = look == nil ? .cmuxMobileChatGround : .clear
         if scrollView.backgroundColor != background { scrollView.backgroundColor = background }
         let style = look?.interfaceStyle ?? .unspecified
         if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
@@ -279,7 +279,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
-        scrollView.backgroundColor = .cmuxMobileBackground
+        scrollView.backgroundColor = .cmuxMobileChatGround
         scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
@@ -1397,7 +1397,7 @@ private final class TopFadeView: UIView {
     }
 
     private func updateColors() {
-        let color = (ground ?? UIColor(Color.cmuxMobileBackground)).resolvedColor(with: traitCollection)
+        let color = (ground ?? UIColor.cmuxMobileChatGround).resolvedColor(with: traitCollection)
         gradient.colors = [color.cgColor, color.cgColor, color.withAlphaComponent(0).cgColor]
     }
 }

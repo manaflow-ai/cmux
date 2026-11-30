@@ -246,16 +246,19 @@ enum ToolImageCache {
     }
 }
 
-/// A run of tool calls as one row; expanded while running (latest visible), collapsed after.
+/// A gathered run as one row (ToolGroupRow.tsx): its glyph and line ("Ran 3 commands", "Edited 2
+/// files +12 −4"), its time once done, the chevron; open, its calls and the thoughts between them
+/// under a rule. Closed while it runs, the running call shows under the line.
 struct ToolGroupView: View {
-    let calls: [ACPToolCall]
+    let run: ToolRun
     let turnRunning: Bool
     @State private var userExpanded: Bool?
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
     private let wording = ToolWording()
 
-    private var key: String { "group-\(calls.first?.id ?? "")" }
+    private var calls: [ACPToolCall] { run.calls }
+    private var key: String { "group-\(run.id)" }
     private var expanded: Bool { (disclosures.map { $0.isOpen(key) } ?? userExpanded) ?? false }
 
     var body: some View {
@@ -266,16 +269,19 @@ struct ToolGroupView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: calls.contains(where: \.isFailed) ? "exclamationmark.triangle.fill" : "square.stack.3d.down.right")
+                    Image(systemName: wording.runSymbol(run))
                         .font(.system(size: 14))
                         .foregroundStyle(calls.contains(where: \.isFailed) ? Color.cmuxMobileDanger : .secondary)
                         .frame(width: 18)
-                    // The summary changes as calls arrive and finish: swap the
+                    // The line changes as calls arrive and finish: swap the
                     // label in place, never crossfade old and new text.
                     if calls.contains(where: \.isRunning) {
-                        WorkingLabel(wording.summary(calls), font: .subheadline).transition(.identity)
+                        WorkingLabel(wording.runLabel(run), font: .subheadline).transition(.identity)
                     } else {
-                        Text(wording.summary(calls)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
+                        Text(wording.runLabel(run)).font(.subheadline).foregroundStyle(.secondary).transition(.identity)
+                    }
+                    if let counts = wording.runCounts(run) {
+                        DiffCountsText(additions: counts.additions, deletions: counts.deletions)
                     }
                     Spacer(minLength: 4)
                     if let duration = groupDuration {
@@ -297,8 +303,12 @@ struct ToolGroupView: View {
             .zIndex(1)
             if expanded {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(calls) { call in
-                        ToolRowView(call: call)
+                    ForEach(run.entries) { entry in
+                        switch entry {
+                        case .call(let call): ToolRowView(call: call)
+                        // A thought inside a run stays closed until opened (ThoughtRow.tsx `StepThought`).
+                        case .thought(let id, let text): ThoughtRow(text: text, isLive: false, id: "t-\(id)")
+                        }
                     }
                 }
                 .padding(.leading, 12)
@@ -321,6 +331,21 @@ struct ToolGroupView: View {
         guard !calls.contains(where: \.isRunning),
               let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max() else { return nil }
         return wording.shown(end.timeIntervalSince(start))
+    }
+}
+
+/// "+12 −4" in the diff colors, after an edit run's words (EditCounts.tsx).
+struct DiffCountsText: View {
+    let additions: Int
+    let deletions: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("+\(additions)").foregroundStyle(Color.cmuxMobileDiffAddText)
+            Text("−\(deletions)").foregroundStyle(Color.cmuxMobileDiffDelText)
+        }
+        .font(.footnote.monospacedDigit().weight(.medium))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -348,6 +373,7 @@ struct ThoughtRow: View {
     @Environment(\.transcriptFoldHold) private var holdFold
 
     private var expanded: Bool { choice.isOpen(automatic: isLive) }
+    private var head: ThoughtHead { ThoughtHead(text) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -359,9 +385,11 @@ struct ThoughtRow: View {
                     if isLive {
                         WorkingLabel("Thinking", font: .subheadline)
                     } else {
-                        Text("Thought").font(.subheadline).foregroundStyle(.secondary)
+                        // The thought's own first line, cut to one line; open, the rest of it
+                        // shows under it (ThoughtRow.tsx, Leo 2026-11-22: "had the whole line be the line").
+                        Text(head.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
@@ -377,7 +405,7 @@ struct ThoughtRow: View {
                 // Opened by the person: all of it. Opened because it is live: its newest
                 // lines (a line limit alone keeps the first three, which stop changing).
                 let font = NativeTextStyles(category: UIContentSizeCategory(typeSize)).font(.subheadline)
-                SelectableText(choice.chosen == true ? text : DisclosureChoice.liveTail(of: text),
+                SelectableText(choice.chosen == true ? (isLive ? text : (head.rest.isEmpty ? head.line : head.rest)) : DisclosureChoice.liveTail(of: text),
                                font: font, color: .secondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
                     // Clip the full label from the top so the overlay hits the same visible word.

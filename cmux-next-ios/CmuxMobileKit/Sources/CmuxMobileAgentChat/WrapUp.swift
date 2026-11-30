@@ -142,7 +142,7 @@ extension NextStepAsk {
             let calls: [ACPToolCall]
             switch row {
             case .tool(let call): calls = [call]
-            case .toolGroup(_, let group): calls = group
+            case .toolGroup(let run): calls = run.calls
             default: continue
             }
             for call in calls.reversed() where isWrapUp(call) || execWrapUp(call) != nil {

@@ -87,7 +87,7 @@ import UIKit
         func key(_ id: String) -> String? {
             switch list.row(id)?.kind {
             case .thought: "thought-\(id)"
-            case .toolGroup(let calls, _): "group-\(calls.first?.id ?? "")"
+            case .toolGroup(let run, _): "group-\(run.id)"
             case .tool(let call): "tool-\(call.id)"
             default: nil
             }

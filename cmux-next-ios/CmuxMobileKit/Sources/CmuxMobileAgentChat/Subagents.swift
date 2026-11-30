@@ -90,25 +90,18 @@ final class SubagentRowsMemo {
             while first < common, old[first] == items[first] { first += 1 }
             from = first
             if let row = starts.lastIndex(where: { $0 <= first }) {
-                switch rows[row] {
-                case .tool, .toolGroup:
-                    // A run of calls can grow: made again from its first call.
+                if Self.groups(rows[row]) {
                     keep = row
                     from = starts[row]
-                default:
+                } else {
                     keep = starts[row] == first ? row : row + 1
                 }
             }
-            // A run of calls just before can take the changed items in (a removed answer between
-            // two runs joins them): made again from its first call too.
-            if keep > 0 {
-                switch rows[keep - 1] {
-                case .tool, .toolGroup:
-                    keep -= 1
-                    from = starts[keep]
-                default:
-                    break
-                }
+            // Calls and thoughts group across a whole stretch (a run takes in the thoughts before it,
+            // and a removed answer between two runs joins them): made again from the stretch's start.
+            while keep > 0, Self.groups(rows[keep - 1]) {
+                keep -= 1
+                from = starts[keep]
             }
         }
         let made = TurnRowBuilder.rows(items, hidden: turn.hiddenToolCalls, permissionTools: tools, from: from)
@@ -121,6 +114,14 @@ final class SubagentRowsMemo {
         self.turn = turn
         permissionTools = tools
         return (turn, rows)
+    }
+
+    /// A row of a stretch of calls and thoughts, which the Mac's rule groups as one.
+    private static func groups(_ row: TurnRow) -> Bool {
+        switch row {
+        case .tool, .toolGroup, .thought, .edit: true
+        default: false
+        }
     }
 }
 

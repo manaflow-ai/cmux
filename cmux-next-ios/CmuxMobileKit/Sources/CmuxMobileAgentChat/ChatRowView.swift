@@ -125,8 +125,8 @@ struct ChatRowView: View {
             ThoughtRow(text: text, isLive: isLive, id: row.id)
         case .tool(let call):
             ToolRowView(call: call)
-        case .toolGroup(let calls, let turnRunning):
-            ToolGroupView(calls: calls, turnRunning: turnRunning)
+        case .toolGroup(let run, let turnRunning):
+            ToolGroupView(run: run, turnRunning: turnRunning)
         case .edit(let call, let files):
             if call.isRunning {
                 ToolRowView(call: call)

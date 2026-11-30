@@ -32,7 +32,7 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         case block(messageID: String, block: MarkdownBlock)
         case thought(text: String, isLive: Bool)
         case tool(ACPToolCall)
-        case toolGroup([ACPToolCall], turnRunning: Bool)
+        case toolGroup(ToolRun, turnRunning: Bool)
         /// A finished edit's snippet; `files` is nil while its diff computes.
         case edit(ACPToolCall, files: [ChatDiffCache.EditPreview]?)
         /// `offersChoices`: the composer took the bar's place ("Reply instead"); the card
@@ -370,9 +370,11 @@ final class ChatTranscriptBuilder {
                     // A wrap-up call's row goes only where its card draws in its place.
                     add(row.id, .tool(call))
                 }
-            case .toolGroup(_, let calls):
-                let shown = wrapUp == nil ? calls : calls.filter { !NextStepAsk.drawsWrapUp($0) }
-                if !shown.isEmpty { add(row.id, .toolGroup(shown, turnRunning: running)) }
+            case .toolGroup(var run):
+                if wrapUp != nil {
+                    run.entries.removeAll { $0.call.map(NextStepAsk.drawsWrapUp) ?? false }
+                }
+                if !run.calls.isEmpty { add(row.id, .toolGroup(run, turnRunning: running)) }
             case .edit(let call):
                 if call.isRunning {
                     add(row.id, .edit(call, files: nil))
@@ -392,7 +394,21 @@ final class ChatTranscriptBuilder {
                 add(row.id, .steer(message))
             }
         }
-        if !running, context.foldsWork, chat {
+        if context.foldsWork, chat {
+            // A running turn folds its work as it happens under "Working for" (the Mac's default
+            // `live-turn-work` arm, `folded`: #50987, a running turn showing every call and thought
+            // open is overwhelming); its replies stay in sight. An ended turn folds all but its final
+            // reply under "Worked for".
+            // Running, what waits on the person (a permission, a question) and the coordination
+            // cards stay in sight too (toolGroups.ts `staysInSight`).
+            let keep: Set<String> = running
+                ? Set(rows[workStart...].filter {
+                    switch $0.kind {
+                    case .block, .permission, .question, .subagents, .whoElse: true
+                    default: false
+                    }
+                }.map(\.id))
+                : replyRows
             // In order around a message that came in mid-turn (the Mac's default arm of
             // turn-fold-steered, `in-order`): the turn's Worked for ends at a steer the agent went on
             // working after, and the work after it folds under its own line below it, so the fold
@@ -403,26 +419,28 @@ final class ChatTranscriptBuilder {
             for index in workStart..<rows.count {
                 guard case .steer(let message) = rows[index].kind else { continue }
                 let after = rows[(index + 1)...]
-                if after.contains(where: { !replyRows.contains($0.id) && WorkedFold.folds($0.kind) }) {
+                if running || after.contains(where: { !keep.contains($0.id) && WorkedFold.folds($0.kind) }) {
                     stretches.append((index + 1, message))
                 }
             }
             var end = rows.count
             var stretchEnd: Date? = turn.endedAt
-            for stretch in stretches.reversed() {
+            for (order, stretch) in stretches.reversed().enumerated() {
                 // Each Worked for times its own stretch: from the turn's start or the steer that
                 // opened it, to the next steer or the turn's end.
                 let from = stretch.steer?.at ?? turn.startedAt
                 var seconds: TimeInterval?
-                if stretches.count == 1 {
+                if stretches.count == 1, !running {
                     seconds = turn.duration
                 } else if let from, let stretchEnd {
                     seconds = max(0, stretchEnd.timeIntervalSince(from))
                 }
                 stretchEnd = stretch.steer?.at
-                WorkedFold.fold(&rows, work: stretch.start..<end, keeping: replyRows, turnID: turnID,
-                                status: turn.status, seconds: seconds,
-                                rowID: stretch.steer.map { "\(WorkedFold.rowID(turnID: turnID))-\($0.promptID)" })
+                // The running turn's newest stretch is the live line.
+                let since = running && order == 0 ? (from ?? turn.promptAt) : nil
+                WorkedFold.fold(&rows, work: stretch.start..<end, keeping: keep, turnID: turnID,
+                                status: running ? .completed : turn.status, seconds: seconds,
+                                rowID: stretch.steer.map { "\(WorkedFold.rowID(turnID: turnID))-\($0.promptID)" }, since: since)
                 // The steer row that opened this stretch ends the one before it.
                 end = stretch.start - (stretch.steer == nil ? 0 : 1)
             }
@@ -441,8 +459,10 @@ final class ChatTranscriptBuilder {
             rowsMade += rows.count - reused
             return (rows, waits)
         }
-        if running, turnRows.needsWorkingIndicator, !context.askOpen {
-            add("w-\(rowKey)", .working(label: turn.retry?.label ?? "Working", since: turn.startedAt))
+        // The one live line under the running turn (the Mac's Thinking.tsx): what the agent does now,
+        // from the moment the prompt goes until the turn ends, its work folded above it.
+        if running, !context.askOpen, (context.foldsWork || turnRows.needsWorkingIndicator) {
+            add("w-\(rowKey)", .working(label: turn.retry?.label ?? Self.liveLine(turnRows), since: turn.startedAt))
         }
         if !running {
             switch diffs.changeSet(for: turn) {
@@ -471,6 +491,28 @@ final class ChatTranscriptBuilder {
     }
 }
 
+extension ChatTranscriptBuilder {
+    /// The live line's words (Thinking.tsx): the running call as its row says it ("Running npm
+    /// test"), "Writing" while the answer streams, else "Thinking".
+    static func liveLine(_ rows: [TurnRow]) -> String {
+        let wording = ToolWording()
+        for row in rows.reversed() {
+            switch row {
+            case .tool(let call), .edit(let call):
+                if call.isRunning { return [wording.verb(call).verb, wording.verb(call).object].compactMap(\.self).joined(separator: " ") }
+            case .toolGroup(let run):
+                if let call = run.calls.last(where: \.isRunning) {
+                    return [wording.verb(call).verb, wording.verb(call).object].compactMap(\.self).joined(separator: " ")
+                }
+            default:
+                break
+            }
+            if case .message = row, row.id == rows.last?.id { return "Writing" }
+        }
+        return "Thinking"
+    }
+}
+
 /// Which transcript rows UIKit draws (`ChatNativeLayout`); the rest stay SwiftUI.
 enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
@@ -492,7 +534,7 @@ enum ChatNativeEligibility {
         guard !accessibilitySize, isCandidate(row.kind) else { return false }
         switch row.kind {
         case .tool(let call) where isSettling("tool-\(call.id)"): return false
-        case .toolGroup(let calls, _) where isSettling("group-\(calls.first?.id ?? "")"): return false
+        case .toolGroup(let run, _) where isSettling("group-\(run.id)"): return false
         case .thought where isSettling("thought-\(row.id)"): return false
         case .worked where isSettling(WorkedFold.key(turnID: row.turnID)): return false
         default: break
@@ -503,10 +545,11 @@ enum ChatNativeEligibility {
         case .edit: return !wrapCode
         // A call holding pictures draws them in SwiftUI under its line (`ToolOutputImages`).
         case .tool(let call): return !call.hasImages && isOpen("tool-\(call.id)") != true
-        case .toolGroup(let calls, _): return isOpen("group-\(calls.first?.id ?? "")") != true
+        case .toolGroup(let run, _): return isOpen("group-\(run.id)") != true
         case .thought: return isOpen("thought-\(row.id)") == nil
         // Open, it draws its rows in SwiftUI under the line (`WorkedForRow`).
-        case .worked: return isOpen(WorkedFold.key(turnID: row.turnID)) != true
+        // The running line ticks in SwiftUI (`WorkedForRow`).
+        case .worked(let fold): return fold.since == nil && isOpen(WorkedFold.key(turnID: row.turnID)) != true
         default: return true
         }
     }

@@ -12,7 +12,7 @@ import Testing
     @Test func showsBeforeTheFirstRowAndAfterFinishedTools() {
         #expect([TurnRow]().needsWorkingIndicator)
         #expect([TurnRow.tool(call("a", .completed))].needsWorkingIndicator)
-        #expect([TurnRow.toolGroup(id: "g", calls: [call("a", .completed), call("b", .failed)])].needsWorkingIndicator)
+        #expect([TurnRow.toolGroup(ToolRun(id: "a", kind: .commands, entries: [.call(call("a", .completed)), .call(call("b", .failed))]))].needsWorkingIndicator)
     }
 
     @Test func hiddenWhileTheLastRowShowsItsOwnProgress() {
@@ -20,7 +20,7 @@ import Testing
         #expect(![TurnRow.thought(id: "t", text: "…")].needsWorkingIndicator)
         #expect(![TurnRow.tool(call("a", .inProgress))].needsWorkingIndicator)
         #expect(![TurnRow.edit(call("e", .pending, kind: .edit))].needsWorkingIndicator)
-        #expect(![TurnRow.toolGroup(id: "g", calls: [call("a", .completed), call("b", .inProgress)])].needsWorkingIndicator)
+        #expect(![TurnRow.toolGroup(ToolRun(id: "a", kind: .commands, entries: [.call(call("a", .completed)), .call(call("b", .inProgress))]))].needsWorkingIndicator)
     }
 
     @Test func hiddenWhileWaitingOnThePerson() {

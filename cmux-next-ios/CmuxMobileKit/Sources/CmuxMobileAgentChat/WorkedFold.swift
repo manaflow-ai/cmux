@@ -15,6 +15,15 @@ struct WorkedFold: Equatable, Sendable {
     var label: String
     /// The rows it holds, in the turn's order, drawn under the line when it is open.
     var rows: [ChatRow]
+    /// A running turn's fold (the Mac's default `live-turn-work` arm, `folded`): its line reads
+    /// "Working for 12s", counted from this moment, and its work folds under it as it happens while
+    /// the replies stay in sight. Nil once the turn ended.
+    var since: Date?
+
+    /// The running line at `now`: "Working for 12s" (turns.ts `turnSpan`, the `turn.working` string).
+    static func workingLabel(since: Date, now: Date) -> String {
+        "Working for \(ToolWording.turnSpan(max(0, now.timeIntervalSince(since))))"
+    }
 
     /// The transcript's disclosure key for the fold (`ChatDisclosures`).
     var key: String { Self.key(turnID: turnID) }
@@ -35,12 +44,7 @@ struct WorkedFold: Equatable, Sendable {
     }
 
     /// "1m 16s", "42s", "1h 3m": zero units dropped, under one second "0s" (the Mac's `formatDuration`).
-    static func duration(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded(.down))
-        guard total > 0 else { return "0s" }
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
-        return [h > 0 ? "\(h)h" : nil, m > 0 ? "\(m)m" : nil, s > 0 ? "\(s)s" : nil].compactMap(\.self).joined(separator: " ")
-    }
+    static func duration(_ seconds: TimeInterval) -> String { ToolWording.turnSpan(seconds) }
 
     /// Whether a row of a finished turn's work folds. The person's own words (a steered message)
     /// and the cards a finished turn leaves for the person stay out.
@@ -55,10 +59,12 @@ struct WorkedFold: Equatable, Sendable {
     /// before its closing cards), keeping the rows in `reply` (the final reply's blocks) and every
     /// row that does not fold. The fold's line takes the place of the first row it holds. Nil when
     /// nothing folds.
+    /// `since`: the running turn's live fold (``since``), drawn from the turn's first moment even
+    /// with nothing under it yet (the Mac's "Working for 0s", its chevron hidden until work folds).
     @discardableResult
     static func fold(_ rows: inout [ChatRow], work: Range<Int>, keeping reply: Set<String>, turnID: String,
-                     status: AgentTurn.Status, seconds: TimeInterval?, rowID foldRowID: String? = nil) -> WorkedFold? {
-        guard !work.isEmpty else { return nil }
+                     status: AgentTurn.Status, seconds: TimeInterval?, rowID foldRowID: String? = nil,
+                     since: Date? = nil) -> WorkedFold? {
         var held: [ChatRow] = []
         var kept: [ChatRow] = []
         var at: Int?
@@ -70,9 +76,11 @@ struct WorkedFold: Equatable, Sendable {
                 kept.append(row)
             }
         }
-        guard let at, let first = held.first else { return nil }
-        let fold = WorkedFold(turnID: turnID, label: label(status: status, seconds: seconds), rows: held)
-        kept.insert(ChatRow(id: foldRowID ?? rowID(turnID: turnID), turnID: turnID, kind: .worked(fold), gap: first.gap), at: at)
+        if since != nil, at == nil { at = 0 }
+        guard let at else { return nil }
+        let gap = held.first?.gap ?? (work.lowerBound < rows.count && !work.isEmpty ? rows[work.lowerBound].gap : 10)
+        let fold = WorkedFold(turnID: turnID, label: label(status: status, seconds: seconds), rows: held, since: since)
+        kept.insert(ChatRow(id: foldRowID ?? rowID(turnID: turnID), turnID: turnID, kind: .worked(fold), gap: gap), at: at)
         // What follows the line sits a tool row's gap under it.
         if at + 1 < kept.count { kept[at + 1].gap = min(kept[at + 1].gap, 10) }
         rows.replaceSubrange(work, with: kept)
@@ -103,11 +111,21 @@ struct WorkedForRow: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(fold.label).font(.subheadline).foregroundStyle(.secondary)
+                    if let since = fold.since {
+                        // Ticks once a second, as the Mac's WorkingFor.tsx does.
+                        TimelineView(.periodic(from: since, by: 1)) { timeline in
+                            Text(WorkedFold.workingLabel(since: since, now: timeline.date))
+                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(fold.label).font(.subheadline).foregroundStyle(.secondary)
+                    }
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 90 : 0))
+                        // Its place kept, unseen, until work folds under the running line.
+                        .opacity(fold.rows.isEmpty ? 0 : 1)
                     Spacer(minLength: 0)
                 }
                 // 44 pt hit target on a 32 pt row (the extra overlaps the row gaps).
@@ -115,6 +133,7 @@ struct WorkedForRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressLine)
+            .disabled(fold.rows.isEmpty)
             .padding(.vertical, -6)
             .zIndex(1)
             .accessibilityValue(open ? "Expanded" : "Collapsed")

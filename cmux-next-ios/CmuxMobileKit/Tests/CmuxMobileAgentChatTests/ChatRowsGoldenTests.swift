@@ -69,7 +69,7 @@ import UIKit
         switch kind {
         case .worked(let fold): return fold.label + " [" + fold.rows.map { drawnTimes($0.kind) }.joined(separator: ",") + "]"
         case .tool(let call): return time([call])
-        case .toolGroup(let calls, _): return time(calls)
+        case .toolGroup(let run, _): return time(run.calls)
         default: return ""
         }
     }
