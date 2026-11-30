@@ -166,6 +166,7 @@ pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
+pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -232,6 +233,7 @@ pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
+pub mod update_pending;
 pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
@@ -508,6 +510,7 @@ pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;
 pub mod update_inventory;
+pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
