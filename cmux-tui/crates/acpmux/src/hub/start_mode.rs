@@ -112,21 +112,16 @@ pub const SETTING: &str = "agents.defaultPermissionMode";
 pub(crate) const FULL_ACCESS_MODES: [&str; 4] =
     ["bypassPermissions", "agent-full-access", "full-access", "yolo"];
 
-/// The mode that stands in for full access on a harness family that offers none of
-/// [`FULL_ACCESS_MODES`]: its mode that asks least, keyed by the family from cmux's config
-/// (`family_of`), never by the mode id alone or the agent's own `agentInfo`. A mode id means
-/// what its harness says: Claude Code's `auto` is its classifier, and a Claude Code that drops
-/// `bypassPermissions` (as root) refused full access on purpose. Antigravity's `auto` approves
-/// edits and safe commands but asks before every MCP tool call (cmux's own `cmux_exec`
-/// included), with no "always" answer, and Antigravity offers no full-access mode over ACP, so
-/// under full access acpmux answers those asks ([`Hub::is_start_standin`]). Add a row for each
-/// harness that offers no full-access mode, after reading what its mode allows.
+/// Full-access stand-in for a family with none of [`FULL_ACCESS_MODES`]: its least-asking
+/// mode, keyed by `family_of`, not mode id or `agentInfo` (Claude Code's `auto` is a
+/// classifier; dropping `bypassPermissions` as root is deliberate). Antigravity's `auto` asks
+/// before every MCP call (`cmux_exec` too), no "always", so acpmux answers
+/// ([`Hub::is_start_standin`]). Add a row per such harness after reading its mode.
 pub(crate) const FULL_ACCESS_STANDINS: [(&str, &str); 1] = [("antigravity", "auto")];
 
 /// Mode ids that are a temporary toggle, never inherited by a sub-session.
 const TOGGLE_MODES: [&str; 1] = ["plan"];
 
-/// Whether `mode` is a temporary toggle ([`TOGGLE_MODES`]), which a sub-session never inherits.
 pub(crate) fn is_toggle(mode: &str) -> bool {
     TOGGLE_MODES.contains(&mode)
 }
@@ -143,8 +138,7 @@ pub(crate) enum DefaultMode {
 }
 
 impl DefaultMode {
-    /// `fullAccess` (also `yolo`, `full-access`, `bypassPermissions`), `standard` or `ask`
-    /// (`config::normalize_permission_mode`).
+    /// Aliases: `yolo`, `full-access`, `bypassPermissions`.
     fn parse(value: &str) -> Option<Self> {
         match crate::config::normalize_permission_mode(value)? {
             "fullAccess" => Some(Self::FullAccess),
@@ -153,14 +147,9 @@ impl DefaultMode {
         }
     }
 
-    /// acpmux config.json's `defaultPermissionMode` when it names one, else
-    /// the setting as the settings file holds it now, and which of them
-    /// chose. No file or no key is the value the app pushed for it (a team
-    /// default or an MDM recommended value, `pushed`), else full access
-    /// (Lawrence's default). A file
-    /// that does not parse, or a value this build does not know, is
-    /// `Standard`: a person's opt-out that acpmux cannot read never becomes
-    /// full access.
+    /// config.json, else settings file, else `pushed` (team/MDM default), else
+    /// full access, with its `Source`. Unreadable or unknown is `Standard`, so an
+    /// opt-out never becomes full access.
     pub(crate) fn resolve(configured: Option<&str>, pushed: Option<&str>) -> (Self, Source) {
         if let Some(value) = configured {
             let level = Self::parse(value).unwrap_or_else(|| {
@@ -208,9 +197,7 @@ impl DefaultMode {
     }
 }
 
-/// What chose a start level: a value policy forces, the harness's own
-/// `defaults.<harness>.permissionMode`, config.json, the cmux setting, or
-/// nothing (full access).
+/// What chose a start level (full access if nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
     Managed,
@@ -232,9 +219,8 @@ impl Source {
     }
 }
 
-/// The cmux setting as the settings file holds it now, to see a change
-/// (`start_mode_state.rs`): its value as compact JSON, `None` with no file or
-/// no key, and a marker for a file that cannot be read.
+/// Setting as JSON to spot changes (`start_mode_state.rs`); None if absent,
+/// marker if unreadable.
 pub(crate) fn setting_snapshot() -> Option<String> {
     match crate::user_settings::read() {
         crate::user_settings::Settings::Missing => None,
@@ -248,10 +234,7 @@ pub(crate) fn setting_snapshot() -> Option<String> {
     }
 }
 
-/// The level a new chat starts at (module docs): the forced value
-/// (`managed`), else `DefaultMode::resolve` (with `pushed`). With
-/// `sessions.allowFullAccess` off, full access starts as Standard, whatever
-/// chose it.
+/// New chat's start level: `managed`, else `DefaultMode::resolve`.
 fn start_level(
     managed: Option<&str>,
     harness: Option<&str>,
@@ -282,26 +265,23 @@ fn start_level(
     } else {
         DefaultMode::resolve(configured, pushed)
     };
-    // `sessions.allowFullAccess` off: no chat starts in a mode that skips every approval.
+    // `sessions.allowFullAccess` off.
     if level == DefaultMode::FullAccess && !allowed {
         return (DefaultMode::Standard, source);
     }
     (level, source)
 }
 
-/// The cmux setting that allows the modes that skip every approval (Settings > Agents > Agent
-/// Sessions, "Allow Full-Access Modes").
+/// Settings > Agents > Agent Sessions, "Allow Full-Access Modes".
 pub const ALLOW_FULL_ACCESS: &str = "sessions.allowFullAccess";
 
-/// Whether the settings file lets a mode that skips every approval run: yes unless it turns
-/// `sessions.allowFullAccess` off. A settings file that cannot be read fails closed (no). The
-/// effective answer is `Hub::full_access_allowed` (`full_access_bound.rs`), which MDM can lower.
+/// Yes unless `sessions.allowFullAccess` is off; an unreadable file is no. MDM
+/// can lower it (`Hub::full_access_allowed`).
 pub(super) fn file_allows_full_access() -> bool {
     match crate::user_settings::read() {
         crate::user_settings::Settings::Missing => true,
         crate::user_settings::Settings::Unreadable(_) => false,
-        // `agents.sandbox.mode` `workspaceWrite` keeps every agent in its workspace: no mode
-        // that drops the sandbox runs (`agent_sandbox.rs`).
+        // `workspaceWrite` sandbox: no mode drops it (`agent_sandbox.rs`).
         crate::user_settings::Settings::Parsed(doc) => {
             !matches!(
                 crate::user_settings::value(&doc, ALLOW_FULL_ACCESS),
@@ -314,14 +294,12 @@ pub(super) fn file_allows_full_access() -> bool {
 
 pub(crate) use crate::web_modes::is_full_access;
 
-/// The mode a resumed chat runs in: its saved mode, or the harness default (`fallback`) when the
-/// saved one skips every approval and `sessions.allowFullAccess` is off (`allowed`).
+/// The saved mode, unless it skips approvals and full access isn't `allowed`.
 pub(crate) fn resumable_mode(saved: String, fallback: &str, allowed: bool) -> String {
     if is_full_access(&saved) && !allowed { fallback.to_owned() } else { saved }
 }
 
-/// Whether a session request switches into a full-access mode: `session/set_mode` to one, or
-/// `session/set_config_option` of any option whose value is one (not only the `mode` option).
+/// `session/set_mode` to a full-access mode, or `set_config_option` of any option to one.
 pub(crate) fn requests_full_access(m: &str, params: &Value) -> bool {
     let value = match m {
         method::SESSION_SET_MODE => params.get("modeId"),
@@ -331,8 +309,7 @@ pub(crate) fn requests_full_access(m: &str, params: &Value) -> bool {
     value.and_then(Value::as_str).is_some_and(is_full_access)
 }
 
-/// The refusal of a full-access mode while `sessions.allowFullAccess` is off or
-/// `agents.sandbox.mode` is `workspaceWrite`.
+/// Refusal when full access is off or sandboxed.
 pub(crate) fn full_access_off() -> RpcError {
     RpcError::new(
         -32000,
@@ -341,11 +318,8 @@ pub(crate) fn full_access_off() -> RpcError {
     .with_data(json!({"reason": "full_access_off"}))
 }
 
-/// Whether acpmux sets a start mode on a new chat at all (module docs):
-/// `plain` is a chat that is not an adopted conversation, a preset's or a
-/// folder profile's; never a remote-origin chat, a handoff that keeps the
-/// harness's mode, or a profile that pins its mode. `session/new` and
-/// `_acpmux/start_mode` both decide with this.
+/// Whether to set a start mode (module docs; `plain`: not preset, folder
+/// profile or adopted), for `session/new`, `_acpmux/start_mode`.
 pub(super) fn mode_eligible(
     plain: bool,
     remote: bool,
@@ -355,8 +329,7 @@ pub(super) fn mode_eligible(
     plain && !remote && !keep_harness_mode && !profile_sets_mode(profile)
 }
 
-/// Whether a chat from `preset` (none: no preset) starts in the start mode as a plain chat does
-/// (module docs): no preset, or a built-in Chief subagent preset that names no mode.
+/// No preset, or a built-in Chief subagent preset naming no mode.
 pub(super) fn plain_for_mode(preset: Option<&str>, cfg: &crate::config::Config) -> bool {
     preset.is_none_or(|name| {
         crate::config::chief_builtins::parse(name).is_some_and(|b| b.is_subagent())
@@ -364,7 +337,7 @@ pub(super) fn plain_for_mode(preset: Option<&str>, cfg: &crate::config::Config) 
     })
 }
 
-/// The mode ids a session's harness offers, for the policy modes (`policy_mode.rs`).
+/// For `policy_mode.rs`.
 pub(super) fn offered_ids(meta: &crate::store::SessionMeta) -> Vec<String> {
     available(meta)
 }
@@ -394,8 +367,7 @@ pub(crate) fn full_access_mode(available: &[String]) -> Option<String> {
     FULL_ACCESS_MODES.iter().find(|m| available.iter().any(|a| a == *m)).map(|m| (*m).to_owned())
 }
 
-/// The stand-in for full access of `family` among `available` ([`FULL_ACCESS_STANDINS`]), only
-/// when the harness offers no full-access mode.
+/// [`FULL_ACCESS_STANDINS`] entry, if no full-access mode.
 pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<String> {
     if full_access_mode(available).is_some() {
         return None;
@@ -406,11 +378,10 @@ pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<
         .map(|(_, m)| (*m).to_owned())
 }
 
-/// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
+/// Local asking modes (remote: `web_modes`).
 fn local_asking_modes(family: &str) -> &'static [&'static str] {
-    // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
-    // default prompts for approval, autoEdit approves edits, yolo approves everything.
-    // Do not infer remote eligibility from a local permission-mode mapping.
+    // Gemini CLI packages/cli/src/acp/acpUtils.ts buildAvailableModes:
+    // default asks, autoEdit approves edits, yolo all.
     if family == "gemini" {
         return &["default"];
     }
@@ -421,8 +392,7 @@ fn local_asking_modes(family: &str) -> &'static [&'static str] {
         .unwrap_or(&[])
 }
 
-/// The mode that asks before each change among `available`: the family's
-/// local asking default, else a mode named `ask`.
+/// Family's asking default, else `ask`.
 pub(super) fn asking_mode(family: &str, available: &[String]) -> Option<String> {
     local_asking_modes(family)
         .iter()
@@ -431,8 +401,7 @@ pub(super) fn asking_mode(family: &str, available: &[String]) -> Option<String> 
         .map(|m| (*m).to_owned())
 }
 
-/// The mode a chat that must leave full access moves to: the family's asking mode, else the first
-/// offered mode that does not skip approvals.
+/// Where a chat leaving full access goes.
 pub(crate) fn mode_below_full_access(family: &str, available: &[String]) -> Option<String> {
     asking_mode(family, available)
         .or_else(|| available.iter().find(|m| !is_full_access(m)).cloned())
@@ -449,10 +418,8 @@ fn mode_for(access: DefaultMode, family: &str, available: &[String]) -> Option<S
     }
 }
 
-/// Whether a profile chooses its permission mode in its own argv (Claude
-/// Code `--permission-mode`, Gemini `--approval-mode` or a skip flag, Codex `--sandbox`, `-s`,
-/// `--ask-for-approval`, `-a`, a full-auto or bypass flag, or `-c
-/// approval_policy=` / `sandbox_mode=`). Then no start mode is set over it.
+/// Whether argv picks the mode (Claude `--permission-mode`, Gemini
+/// `--approval-mode`, Codex `--sandbox`, `-a`, `-c approval_policy=`...).
 pub(super) fn profile_sets_mode(profile: &HarnessProfile) -> bool {
     argv_sets_mode(&profile.argv)
 }
@@ -481,15 +448,11 @@ pub(super) fn argv_sets_mode(argv: &[String]) -> bool {
     })
 }
 
-/// Modes that ask (or only read) on harnesses the asking table leaves out:
-/// the Codex bridge's `ask` and `read-only`. The start gate takes them on the
-/// bridge alone (`start_gate.rs`): the codex-acp adapter's `read-only` writes
-/// in the workspace without asking (`web_modes::NON_ASKING_MODES`).
+/// Codex-bridge-only asking modes (`start_gate.rs`); codex-acp's `read-only`
+/// writes unasked (`web_modes::NON_ASKING_MODES`).
 pub(super) const NARROW_MODES: [&str; 2] = ["ask", "read-only"];
 
-/// The level of mode `mode` on a harness of `family`: a full-access mode,
-/// a mode that asks before each change (`asking`: the merged asking table's
-/// row for the family), or any other (the harness's own).
+/// `mode`'s level on `family`: full access, asking (`asking`: the merged table's row), or own.
 fn level_of(mode: &str, family: &str, asking: &[String]) -> DefaultMode {
     if FULL_ACCESS_MODES.contains(&mode) {
         return DefaultMode::FullAccess;
@@ -502,19 +465,18 @@ fn level_of(mode: &str, family: &str, asking: &[String]) -> DefaultMode {
     }
 }
 
-/// Whether mode `mode` of a harness of `family` asks before each change (or only reads).
+/// Whether `mode` asks (or only reads).
 pub(super) fn asks(mode: &str, family: &str) -> bool {
     asks_in(mode, family, &[])
 }
 
-/// `asks`, also counting `asking`: the configured asking modes of `family` (`webAskingModes`).
+/// `asks`, plus `asking` (`webAskingModes`).
 pub(super) fn asks_in(mode: &str, family: &str, asking: &[String]) -> bool {
     level_of(mode, family, asking) == DefaultMode::Ask
 }
 
-/// The policy a chat that names none inherits from its starter (module docs, "Inherit"):
-/// `defaults` (its family's or preset's) when no wider than the starter's effective policy (its
-/// own, else `daemon`), else the starter's own (none: the daemon default, as the starter runs).
+/// Policy inherited from the starter ("Inherit"): `defaults` unless wider than its
+/// own-else-`daemon` policy, then its own.
 pub(super) fn inherited_policy(
     defaults: Option<PermissionPolicy>,
     own: Option<PermissionPolicy>,
@@ -538,10 +500,8 @@ impl DefaultMode {
 }
 
 impl Hub {
-    /// Whether `mode` is the full-access mode a new chat on `meta`'s profile starts in now (module
-    /// docs): the start level is full access, full access is allowed here, and `mode` is the
-    /// harness's own full-access mode. A running chat may move to it without the person. Never a
-    /// chat a remote connection started: the start mode never applies to one (module docs).
+    /// Whether `mode` is the full-access mode new chats on `meta`'s profile start in now; a
+    /// running chat may move to it unasked. Never a remote-started chat.
     pub(super) async fn is_start_full_access(
         &self,
         meta: &crate::store::SessionMeta,
@@ -553,12 +513,9 @@ impl Hub {
             && self.start_level(&meta.harness).await.0 == DefaultMode::FullAccess
     }
 
-    /// Whether a plain new chat of profile `agent` (no folder profile, a profile that does not
-    /// pin its mode) would start in `mode` now (module docs): the start level is full access, full
-    /// access is allowed here, and `mode` is the full-access mode the harness offers as its chats
-    /// report it (`known_modes`). The start gate grants a request that names it
-    /// (`start_gate.rs` `names_start_level`); the started session is checked again with
-    /// `is_start_full_access`.
+    /// Whether a plain new chat of `agent` (no folder profile, unpinned mode) starts in
+    /// full-access `mode` now (`known_modes`). Granted by `start_gate.rs` `names_start_level`;
+    /// `is_start_full_access` rechecks.
     pub(super) async fn plain_start_is(
         &self,
         agent: &str,
@@ -575,14 +532,10 @@ impl Hub {
             && self.start_level(agent).await.0 == DefaultMode::FullAccess
     }
 
-    /// Whether a plain new chat of Claude Code profile `agent` (no folder profile, a profile that
-    /// does not pin its mode) may start in `mode` without the person because it is Claude Code's own
-    /// mode (`claude_stdio::OWN_MODE`, Auto) and the person's start level covers it: full access or
-    /// the harness's own (`standard`), as `may_move_without_person` lets a running chat move to it.
-    /// Auto asks less than Manual and more than full access. The start gate grants a request that
-    /// names it (`start_gate.rs` `names_start_level`; a Cloud start the person picked Auto for,
-    /// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness"); the
-    /// started session is checked again with `may_move_without_person`.
+    /// Whether a plain new Claude Code chat of `agent` (no folder profile, unpinned mode) may
+    /// start in Auto (`claude_stdio::OWN_MODE`) unasked under a full-access or `standard` start
+    /// level. Granted by `names_start_level` (Lawrence 2026-11-20: "we need to support auto
+    /// mode for cloud mode for claude harness").
     pub(super) async fn plain_own_start_is(
         &self,
         agent: &str,
@@ -605,9 +558,7 @@ impl Hub {
             )
     }
 
-    /// `plain_own_start_is` for a chat that started: Claude Code's own mode, which the chat may
-    /// move to without the person (`may_move_without_person`), and the argv it started with does
-    /// not pin its mode.
+    /// `plain_own_start_is` for a started chat: own mode, movable unasked, argv unpinned.
     pub(super) async fn plain_own_session_is(
         &self,
         meta: &crate::store::SessionMeta,
@@ -618,13 +569,9 @@ impl Hub {
             && self.may_move_without_person(meta, mode).await
     }
 
-    /// Whether chat `meta` runs `mode` as full access's stand-in (module docs,
-    /// [`FULL_ACCESS_STANDINS`]): the harness offers no full-access mode, `mode` is its family's
-    /// stand-in and cmux set it (`mode_set_by_cmux`: the start mode or the person's pick, never a
-    /// mode the harness moved to on its own),
-    /// the start level of its profile is full access, full access is allowed here, the argv it
-    /// started with does not pin its mode, and a remote connection did not start it. Then acpmux
-    /// answers the plain tool asks it raises in that mode (`permissions.rs` `full_access_allow`).
+    /// Whether `meta` runs `mode` as a stand-in ([`FULL_ACCESS_STANDINS`]; no full-access
+    /// mode offered): cmux set it (`mode_set_by_cmux`), full access is the allowed start
+    /// level, argv unpinned, not remote-started. Feeds `permissions.rs` `full_access_allow`.
     pub(super) async fn is_start_standin(
         &self,
         meta: &crate::store::SessionMeta,
@@ -639,9 +586,7 @@ impl Hub {
             && self.start_level(&meta.harness).await.0 == DefaultMode::FullAccess
     }
 
-    /// `plain_start_is` for a chat that started: the mode is the full-access one it offers and
-    /// its profile's chats start in (`is_start_full_access`), and the argv it started with does
-    /// not pin its mode.
+    /// `plain_start_is` for a started chat: `is_start_full_access` and argv unpinned.
     pub(super) async fn plain_session_is(
         &self,
         meta: &crate::store::SessionMeta,
@@ -650,12 +595,9 @@ impl Hub {
         !argv_sets_mode(&meta.harness_argv) && self.is_start_full_access(meta, mode).await
     }
 
-    /// Whether a running chat may move to `mode` without the person (module docs): the
-    /// full-access mode its profile's new chats start in now (`is_start_full_access`), or Claude
-    /// Code's own start mode (`claude_stdio::OWN_MODE`, Auto) while new chats start at a level no
-    /// narrower than it: full access (allowed here) or the harness's own (`standard`). Auto asks
-    /// less than Manual but more than full access, so either level the person picked already
-    /// covers it; under `ask` it stays the person's. Never a chat a remote connection started.
+    /// Whether a running chat may move to `mode` unasked: its full-access start mode
+    /// (`is_start_full_access`), or Auto (`claude_stdio::OWN_MODE`) under a full-access or
+    /// `standard` start level. Never a remote-started chat.
     pub(super) async fn may_move_without_person(
         &self,
         meta: &crate::store::SessionMeta,
@@ -664,7 +606,7 @@ impl Hub {
         if self.is_start_full_access(meta, mode).await {
             return true;
         }
-        // A Claude chat: its family, or (a profile under another name) Claude Code's own modes.
+        // Claude by family or by its mode list.
         let offered = available(meta);
         let claude = crate::web_modes::family_of(meta) == "claude"
             || crate::claude_stdio::MODES.iter().all(|(id, ..)| offered.iter().any(|m| m == id));
@@ -675,8 +617,7 @@ impl Hub {
         {
             return false;
         }
-        // A chat whose policy is narrower than approve-all keeps the mode that holds it
-        // (`policy_mode.rs`).
+        // A narrower policy keeps its mode.
         let default = self.config.read().await.permission_policy;
         if super::policy_mode::narrow_policy(meta, default).is_some() {
             return false;
@@ -687,18 +628,14 @@ impl Hub {
         }
     }
 
-    /// The mode a new chat on `session` starts in (module docs), or `None`
-    /// to keep the harness's own.
+    /// Start mode; `None` keeps the harness's.
     pub(super) async fn start_mode(&self, session: &Session) -> Option<String> {
         self.start_mode_of(&session.meta()).await
     }
 
-    /// The start mode a fresh Claude Code chat on `session` spawns in (`--permission-mode`), by
-    /// the rules of `start_mode` over Claude Code's own mode list (`claude_stdio::MODES`), or
-    /// `None` when it has a mode already or keeps Claude Code's own. Set after the spawn, the
-    /// mode was a `set_permission_mode` that Claude Code answers only once it has booted: every
-    /// full-access start (a Cloud chat's) waited that boot out in `session/new` (849 to 958 ms
-    /// on a Linux lane VM, where an asking start, spawned in its mode, took 114 to 145 ms).
+    /// `start_mode` over `claude_stdio::MODES`, passed as `--permission-mode`; `None` if a
+    /// mode is set or Claude's own stays. Set after spawn, it waited out boot: full-access
+    /// `session/new` took 849-958 ms vs 114-145 ms (Linux lane VM).
     pub(super) async fn claude_spawn_start_mode(&self, session: &Session) -> Option<String> {
         let mut meta = session.meta();
         if crate::web_modes::mode_of(&meta).is_some() {
@@ -717,8 +654,7 @@ impl Hub {
         if offered.is_empty() {
             return None;
         }
-        // A chat with its own policy narrower than approve-all runs in the mode that keeps it
-        // (`policy_mode.rs`), never in the start level.
+        // A narrower own policy keeps its mode, not the start level.
         let default = self.config.read().await.permission_policy;
         let mode = match Self::mode_for_policy(meta, &offered, default) {
             Some(mode) => mode,
@@ -730,8 +666,7 @@ impl Hub {
         mode.filter(|m| crate::web_modes::mode_of(meta).as_deref() != Some(m.as_str()))
     }
 
-    /// `start_mode` for a chat an agent started: at its starter's level (module docs, "Inherit"),
-    /// read now. `starter`: the proven caller session; none (or one that is gone) is `start_mode`.
+    /// `start_mode` at proven `starter`'s level ("Inherit"); none or gone: `start_mode`.
     pub(super) async fn start_mode_for(
         &self,
         session: &Session,
@@ -752,7 +687,7 @@ impl Hub {
         mode.filter(|m| crate::web_modes::mode_of(&meta).as_deref() != Some(m.as_str()))
     }
 
-    /// The mode chat `meta` (offering `offered`) inherits from starter `theirs` (module docs).
+    /// Mode `meta` inherits from `theirs`.
     async fn inherited_mode(
         &self,
         theirs: &crate::store::SessionMeta,
@@ -778,14 +713,13 @@ impl Hub {
         if !asks {
             return None;
         }
-        // The family's reviewed asking mode, else one the person's `webAskingModes` names.
+        // Reviewed mode, else `webAskingModes`.
         let table = self.web_modes();
         asking_mode(&family, offered)
             .or_else(|| table.modes(&family).iter().find(|m| offered.contains(m)).cloned())
     }
 
-    /// A chat that inherited full access from `starter` (`start_mode_for`) holds it as cmux's own
-    /// (`trust_wait.rs` `full_access_by_cmux`) only when the starter's is cmux's own too.
+    /// Inherited full access is cmux's (`full_access_by_cmux`) only if the starter's is.
     pub(super) fn inherited_full_access_is_cmux_only_if_theirs(
         &self,
         session: &Session,
@@ -808,19 +742,15 @@ impl Hub {
         self.save_meta(session);
     }
 
-    /// Session `id`'s own policy (none: it runs the daemon default); one acpmux cannot parse
-    /// counts as `ask`.
+    /// Own policy (none: default); unparsable is `ask`.
     pub(super) fn own_policy(&self, id: &str) -> Option<PermissionPolicy> {
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
         let own = s.read_meta(|m| m.permission_policy.clone())?;
         Some(own.parse().unwrap_or(PermissionPolicy::Ask))
     }
 
-    /// A respawned ACP chat that came back in full access (its harness restored the mode on
-    /// load) while `sessions.allowFullAccess` is off: moved to a mode that asks
-    /// (`mode_below_full_access`). A resumed chat never runs above the setting: when the harness
-    /// offers no lower mode or refuses the switch, the answer is `full_access_off` and the caller
-    /// stops the agent.
+    /// A resumed chat back in full access while `sessions.allowFullAccess` is off moves to
+    /// `mode_below_full_access`, else `full_access_off` (caller stops the agent).
     pub(super) async fn leave_full_access_if_off(
         &self,
         session: &Arc<Session>,
@@ -852,10 +782,8 @@ impl Hub {
         Ok(())
     }
 
-    /// `leave_full_access_if_off` for a chat just started (cold or from the pool): when it would
-    /// run in full access, the agent stops and the chat stays open and idle. A profile that pins
-    /// its mode in its argv (`--yolo`) is left alone, as acpmux sets no mode over it anywhere else,
-    /// except for a narrower policy, which the chat's mode then keeps (`hold_policy_mode`).
+    /// `leave_full_access_if_off` at start: full access stops the agent, chat stays idle.
+    /// Pinned modes (`--yolo`) stay, bar a narrower policy (`hold_policy_mode`).
     pub(super) async fn cap_full_access(
         &self,
         session: &Arc<Session>,
@@ -869,20 +797,16 @@ impl Hub {
         {
             refused = Some(e);
         }
-        // MDM forces full access off (#23322): a start still in it by any form acpmux sees (a
-        // config option, a mode its harness reports without declaring modes) is refused too.
+        // MDM off (#23322): full access in any form acpmux sees is refused.
         if refused.is_none() && self.managed_off_runs_full_access(off, session) {
             refused = Some(full_access_off());
         }
-        // Whether MDM's off stops it is the start's one read of the off (`off`), taken before the
-        // mode change above awaited: an unset that landed meanwhile does not make it the person's
-        // own off (review 2 of #26257).
+        // Uses the start's one read of `off`, taken before the await (review 2 of #26257).
         if let Some(e) = refused {
             self.stop_full_access_agent(session, off.off()).await;
             return Err(e);
         }
-        // A narrower policy holds over a pinned mode too (`policy_mode.rs`). An agent that cannot
-        // keep it is stopped and the start fails.
+        // A narrower policy beats a pinned mode; failing it stops the start.
         if let Err(e) = self.hold_policy_mode(session, child, profile_sets_mode(profile)).await {
             let record = super::policy_mode::refusal_record(&e);
             self.stop_started_agent(session, false, "policy_refused", record).await;
@@ -891,15 +815,13 @@ impl Hub {
         Ok(())
     }
 
-    /// Stops `session`'s agent, which runs in a full access the setting does not allow; the chat
-    /// stays open and idle, and its next prompt starts an agent under the setting. `managed`: MDM's
-    /// off stops it (now, or one that held as the agent started).
+    /// Stops a full-access agent the setting forbids; the chat idles until its next prompt.
+    /// `managed`: MDM's off.
     pub(super) async fn stop_full_access_agent(&self, session: &Arc<Session>, managed: bool) {
         self.stop_started_agent(session, managed, "full_access_refused", json!({})).await;
     }
 
-    /// `stop_full_access_agent` for any refused start or run: logs `event` with `record` once the
-    /// agent ended.
+    /// For any refusal; logs `event`/`record` once ended.
     pub(super) async fn stop_started_agent(
         &self,
         session: &Arc<Session>,
@@ -907,10 +829,8 @@ impl Hub {
         event: &str,
         record: Value,
     ) {
-        // Taken first: the child slot's lock is not held while the agent ends. Under MDM's off it
-        // is retired under that lock, as MDM's end retires one (`end_managed_full_access`): a mode
-        // or option report it still has queued is not applied to the agent after it, and none it
-        // sent is counted. With MDM unset nothing changes.
+        // Lock not held while it ends; under MDM's off it is retired under it
+        // (`end_managed_full_access`), dropping queued reports.
         let started = {
             let mut slot = session.child.lock().await;
             let started = slot.take();
@@ -925,8 +845,7 @@ impl Hub {
             session.floor.unapplied_full_access.store(0, Ordering::SeqCst);
         }
         if let Some(started) = started {
-            // Bounded: a host whose link stopped reading never takes the terminate; it is then
-            // ended by its nonce below (review 31 of #23322).
+            // A stalled host is ended by nonce below (review 31 of #23322).
             let grace = super::shutdown::SHUTDOWN_GRACE;
             if tokio::time::timeout(grace * 2, started.terminate(grace)).await.is_err() {
                 tracing::warn!(session = %session.id, "its full-access agent did not end in time; its host is ended");
@@ -940,9 +859,8 @@ impl Hub {
         self.append(session, "mux", event, record);
     }
 
-    /// Whether the person's own new chats on profile `harness` start in full access now (the
-    /// start level, which `sessions.allowFullAccess` and MDM already bound): what a start the
-    /// person sends to another machine carries (`full_access_children.rs`).
+    /// Whether the person's new `harness` chats start in full access; remote starts
+    /// carry it (`full_access_children.rs`).
     pub(super) async fn person_starts_full_access(&self, harness: &str) -> bool {
         self.start_level(harness).await.0 == DefaultMode::FullAccess
     }
@@ -967,15 +885,9 @@ impl Hub {
         )
     }
 
-    /// `_acpmux/start_mode`: the mode a plain new chat on `harness` (or the
-    /// preset) in `cwd` would start in, by the rules `new_session` applies
-    /// (`mode_eligible`, `start_level`, `mode_for`), for a connection of
-    /// this origin (`remote`: a remote-origin chat gets none). Read only.
-    /// `modeId` is null when acpmux would set no mode: the chat is not
-    /// eligible, the level keeps the harness's own mode, or the harness's
-    /// modes are not known yet (no chat of it in this daemon, and not
-    /// acpmux's own Claude backend). `fullAccess: "managed"` while MDM or the team policy forces
-    /// `sessions.allowFullAccess` off.
+    /// `_acpmux/start_mode` (read-only): a plain new chat's mode on `harness`/preset in `cwd`,
+    /// per `new_session` (`mode_eligible`, `start_level`, `mode_for`). `modeId` null: remote,
+    /// ineligible, harness's own kept, or modes unknown. `fullAccess: "managed"`: MDM/team off.
     pub async fn start_mode_answer(
         &self,
         harness: Option<String>,
@@ -983,9 +895,7 @@ impl Hub {
         cwd: Option<std::path::PathBuf>,
         remote: bool,
     ) -> Result<Value, RpcError> {
-        // A remote-origin connection's chats get no start mode: it is told so
-        // before its cwd, preset or harness is resolved, so the answer never
-        // reveals this Mac's folders, profiles or settings.
+        // Remote: answered before resolving anything, so no folders, profiles or settings leak.
         if remote {
             return Ok(
                 json!({"harness": null, "modeId": null, "name": null, "level": null, "source": null}),
@@ -994,7 +904,7 @@ impl Hub {
         // As session/new: harness discovery and launcher checks finish first.
         self.wait_startup().await;
         self.rediscover_head(harness.as_deref(), preset.as_deref()).await;
-        // MDM or the team policy forces full access off: every answer says so, for the mode menu.
+        // Managed off marks every answer.
         let managed_off = self.full_access_managed_off();
         let mark = |mut answer: Value| {
             if managed_off {
@@ -1008,8 +918,7 @@ impl Hub {
             let plain = plain_for_mode(r.preset_name.as_deref(), &cfg) && r.folder_root.is_none();
             let terminal = r.profile.kind == crate::config::HarnessKind::Terminal;
             let eligible = !terminal && mode_eligible(plain, remote, false, &r.profile);
-            // The policy the new chat would hold (`policy_mode.rs`): its preset's or defaults',
-            // else deny-all as the default policy.
+            // Preset/defaults policy, else the default (deny-all).
             let policy = (!terminal)
                 .then(|| super::policy_mode::narrower(r.defaults.policy, cfg.permission_policy))
                 .flatten();
@@ -1053,8 +962,7 @@ impl Hub {
         })))
     }
 
-    /// The modes harness profile `agent` offers, as its newest chat in this
-    /// daemon reported them, else acpmux's own Claude backend's list.
+    /// `agent`'s modes per its newest chat, else our Claude backend's.
     fn known_modes(&self, agent: &str, profile: &HarnessProfile) -> Vec<(String, Option<String>)> {
         let all: Vec<Arc<Session>> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
@@ -1086,13 +994,9 @@ impl Hub {
         })
     }
 
-    /// What harness profile `agent`'s chats report about the choices a new chat has, for a
-    /// `_acpmux/harnesses` row's `reported`: its modes (`id`, `name`, `description`) and its
-    /// config options (`session/set_config_option`: effort, fast mode, the agent's own), from
-    /// its newest chat in this daemon that reported each, else what the harness's startup probe's
-    /// `session/new` answered (`probed_choices`), else acpmux's own Claude backend's modes. A client draws a new chat's Mode and option pickers from it before any chat of
-    /// that agent is open (the phone's New Task). Definitions only: a chat's current values
-    /// stay with that chat. None when nothing is known.
+    /// `_acpmux/harnesses` `reported` for `agent`: modes and config options
+    /// (`session/set_config_option`) from its newest chat, else `probed_choices`, else our Claude
+    /// backend's modes; pickers before any chat (New Task). Definitions only; None if unknown.
     pub(super) fn reported_options(&self, agent: &str, profile: &HarnessProfile) -> Option<Value> {
         let all: Vec<Arc<Session>> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
@@ -1121,9 +1025,8 @@ impl Hub {
                 .collect();
             (!list.is_empty()).then_some(list)
         };
-        // What the harness's startup probe's `session/new` answered (`model_probe.rs`), for a
-        // harness no chat of has reported in this daemon yet: a first New Tab on it knows its
-        // choices (Pi: options only; its `modes` copy its thinking levels, `permission_modes.rs`).
+        // Probe's `session/new` (`model_probe.rs`) before any chat reports (Pi: options only,
+        // `permission_modes.rs`).
         let probed =
             self.probed_choices.lock().unwrap_or_else(|e| e.into_inner()).get(agent).cloned();
         let modes: Vec<Value> = newest
@@ -1165,8 +1068,7 @@ impl Hub {
                     let id = o.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
                     if let Some(map) = o.as_object_mut() {
                         map.remove("currentValue");
-                        // Whether a remote device may set it (the remote guard's rule,
-                        // `web_modes::FREE_CONFIG_IDS`): a phone offers only these.
+                        // Remote-settable (`web_modes::FREE_CONFIG_IDS`).
                         map.insert(
                             "remoteSettable".into(),
                             json!(crate::web_modes::FREE_CONFIG_IDS.contains(&id.as_str())),
@@ -1190,9 +1092,8 @@ impl Hub {
             return None;
         }
         let mut reported = json!({"modes": modes, "configOptions": options});
-        // The mode the harness's own `session/new` starts a chat in when acpmux sets none (its
-        // startup probe sets nothing; a chat's current mode is that chat's): Antigravity's
-        // `default`, which a new chat's Mode chip names where acpmux has no start mode for it.
+        // Probe's own start mode (Antigravity's `default`), for the Mode chip when acpmux sets
+        // none.
         if let Some(own) = probed
             .as_ref()
             .and_then(|(modes, _)| {
@@ -1205,10 +1106,8 @@ impl Hub {
         Some(reported)
     }
 
-    /// Tells local watchers a new chat's start mode may have changed
-    /// (`_acpmux/start_mode_changed`), so a pending chat asks again. It
-    /// rides the watchers' harness feed (`server/harness_admin.rs`
-    /// `watch_note`), marked `START_MODE_NOTE`.
+    /// Notes watchers (`_acpmux/start_mode_changed`) to re-ask; rides `server/harness_admin.rs`
+    /// `watch_note`.
     pub(super) fn start_mode_changed(&self) {
         self.send_harness_change(json!({ (START_MODE_NOTE): true }));
     }

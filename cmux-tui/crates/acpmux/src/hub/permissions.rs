@@ -5,18 +5,15 @@ use super::review_queue::Settled;
 use super::*;
 use cmux_json::JsonSet as _;
 
-/// The `mux` record of a chat's plan usage limits after a harness report changed them:
-/// `{usageLimits}`, the session detail's value, or null when none are left.
+/// `mux` record on usage-limit change: `{usageLimits}`, null if none left.
 pub const USAGE_LIMITS_KIND: &str = "usage_limits";
 
 tokio::task_local! {
-    /// The fence of the ancestor's answer the agent's request in this task got, until its
-    /// write takes it (`respond_answer`).
+    /// Answer fence until `respond_answer`'s write takes it.
     static ANSWER_FENCE: std::cell::RefCell<AnswerFence>;
 }
 
-/// An ancestor's answer's fence no write took: cut when dropped, as the request's task ends, so
-/// no push waits on it (review 84 of #23322).
+/// Cut on drop so no push waits on it (review 84 of #23322).
 #[derive(Default)]
 struct AnswerFence(Option<crate::agent::Fence>);
 
@@ -28,8 +25,7 @@ impl Drop for AnswerFence {
     }
 }
 
-/// Gives the agent's request in this task the fence of the ancestor's answer it got. A fence
-/// with no request task to write it (a trust card's own task), or one it replaces, is cut.
+/// Stores the task's answer fence; cuts it if no task or replaced.
 fn keep_answer_fence(fence: crate::agent::Fence) {
     match ANSWER_FENCE.try_with(|f| f.borrow_mut().0.replace(fence.clone())) {
         Ok(None) => {}
@@ -64,14 +60,10 @@ mod repo_sync_tests;
 mod review_policy_tests;
 
 impl Hub {
-    /// Answers the agent's request `id` with `result`, under the fence of the ancestor's answer
-    /// it carries (`ANSWER_FENCE`), and returns once its writer took it or an off push cut it.
-    /// An answer cut while it was queued never reaches the agent, which still waits: the request
-    /// is handled again (`again`: its method, params, permission epoch, turn and host
-    /// incarnation), so it is asked under the bound now, or cancelled when a stop, a new turn or
-    /// the agent's withdrawal came since (reviews 84 and 88 of #23322). The request stays open
-    /// (`register_agent_request`) the whole time, in this task, so a withdrawal while the answer
-    /// waits is kept for the ask again (review 88, round 7).
+    /// Answers `id` under `ANSWER_FENCE`; returns once written or cut. A cut answer
+    /// is handled `again` (method, params, epoch, turn, incarnation): asked under the bound,
+    /// or cancelled after a stop, new turn or withdrawal (reviews 84, 88 of #23322). It stays
+    /// registered so a withdrawal is kept (review 88, round 7).
     async fn respond_answer(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -87,8 +79,7 @@ impl Hub {
             return;
         };
         fence.taken().await;
-        // A writer that stopped cuts what it still had: its agent is gone and asks nothing. A
-        // hosted agent whose link was down is reached again first, as the next request would.
+        // Stopped writer: agent gone. Hosted agent with down link: reach it first.
         if self.reach_hosted_again(session, child).await && fence.is_cut() {
             let (m, params, epoch, turn_id, incarnation) = again;
             let s = session.clone();
@@ -99,14 +90,10 @@ impl Hub {
         }
     }
 
-    /// Whether `child`, the agent an answer was written to, is alive: now, or for a hosted agent
-    /// whose link to its host is down, once its host is reached again (`reach_lost_link`), which
-    /// the person who just answered must not wait for: the agent waits on that answer. Once it is
-    /// reached, an answer the link did not take is asked again when it was cut (by the caller,
-    /// under the bound now) and otherwise sent again by the agent itself (`ChildAgent::reattach`),
-    /// never both: a cut answer is never sent again unchecked. (CROSS-LANE Q3 from c-turns: the
-    /// answer was lost and the agent waited for ever.) False for an agent that exited, ended, or
-    /// another agent took the session from.
+    /// Whether `child` is alive, now or, if hosted with a down link, once `reach_lost_link`
+    /// reaches it (the answerer doesn't wait). An untaken answer is then re-asked if cut, else
+    /// resent by `ChildAgent::reattach`, never both (CROSS-LANE Q3 from c-turns: lost answer,
+    /// agent waited forever). False if exited, ended or replaced.
     async fn reach_hosted_again(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -115,9 +102,8 @@ impl Hub {
         self.reach_lost_link(session, child).await
     }
 
-    /// [`Self::on_agent_request_in`], where an ancestor's answer finds the fence of its write
-    /// (`ANSWER_FENCE`). Boxed: a cut answer's request is handled again from inside it, for
-    /// `asked_of`, the agent that asked it.
+    /// [`Self::on_agent_request_in`] in an `ANSWER_FENCE` scope; boxed, as a cut answer
+    /// recurses for `asked_of`.
     pub(super) fn on_agent_request(
         self: Arc<Self>,
         session: Arc<Session>,
@@ -158,18 +144,15 @@ impl Hub {
         host_incarnation: Option<String>,
         asked_of: Option<Arc<ChildAgent>>,
     ) {
-        // Context was captured before spawning this request task, so cancel
-        // or a new turn cannot make a delayed request join the new ask.
+        // Context captured pre-spawn: a late request can't join a new ask.
         let current = session.child.lock().await.clone();
-        // A request handled again is answered only to the agent that asked it, while it still
-        // has the session: a failover's agent starts its request ids over (review 88 of #23322).
+        // Re-handled: asker only (failover reuses ids, review 88 of #23322).
         let child = match (asked_of, current) {
             (Some(asked), Some(now)) if Arc::ptr_eq(&asked, &now) => asked,
             (None, Some(now)) => now,
             _ => return,
         };
-        // Grok's x.ai extension requests: a question or a plan approval,
-        // asked through the same permission path (xai.rs).
+        // Grok x.ai questions, plan approvals (xai.rs).
         let again = (m.clone(), params.clone(), epoch, turn_id.clone(), host_incarnation.clone());
         if let Some(kind) = super::xai::request_kind(&m) {
             let result = self
@@ -192,8 +175,7 @@ impl Hub {
             self.respond_answer(&session, &child, id, result, again).await;
             return;
         }
-        // acpmux's Claude Code backend asks whether its PreToolUse gate lets a tool call run
-        // (`policy_gate.rs`).
+        // Claude PreToolUse gate (`policy_gate.rs`).
         if m == crate::claude_stdio::TOOL_GATE {
             let result = self.answer_tool_gate(&session, params.unwrap_or(Value::Null)).await;
             let _ = child.respond(id, Ok(result)).await;
@@ -201,8 +183,7 @@ impl Hub {
         }
         if m == method::SESSION_REQUEST_PERMISSION {
             let mut params = params.unwrap_or(Value::Null);
-            // Gemini's plan approval names its plan file only: its card carries the plan
-            // (`gemini_plan.rs`).
+            // Gemini plan: path only (`gemini_plan.rs`).
             if let Some(call) = params.get_mut("toolCall")
                 && super::gemini_plan::names_plan(call)
             {
@@ -223,9 +204,7 @@ impl Hub {
             self.respond_answer(&session, &child, id, Ok(result), again).await;
             return;
         }
-        // ACP file-system methods: the harness delegates reads and writes to
-        // the client. Writes go through the permission policy like any edit
-        // tool; reads are refused only by deny-all or a deny rule.
+        // ACP fs: writes face the policy; reads refused only by deny-all or a deny rule.
         if m == "fs/write_text_file" {
             let result =
                 self.handle_fs_write(&session, params.unwrap_or(Value::Null), epoch, turn_id).await;
@@ -248,8 +227,7 @@ impl Hub {
             .ok_or_else(|| RpcError::invalid_params("path is required"))?;
         let p = std::path::PathBuf::from(raw);
         let p = if p.is_absolute() { p } else { session.read_meta(|m| m.cwd.clone()).join(p) };
-        // Rules match the path text: resolve `.` and `..` first so
-        // `src/../../secret` is judged (and written) as where it lands.
+        // Normalize so `src/../../secret` is judged where it lands.
         Ok(normalize_path(&p))
     }
 
@@ -261,10 +239,9 @@ impl Hub {
         turn_id: Option<String>,
     ) -> Result<Value, RpcError> {
         let mut path = Self::fs_path(session, &params)?;
-        // A conflict from the last flush of a paused machine answers this call (`paused_fs.rs`).
+        // Paused flush conflicts (`paused_fs.rs`).
         self.journal_notices(session)?;
-        // The remote floor: never through a symlink, the question names the
-        // resolved path, and only that file is written (`write_approved`).
+        // Remote floor: no symlinks; ask and write only the resolved path.
         let web_turn = Self::web_turn(session);
         if web_turn {
             path = super::remote_floor::write_target(&path)
@@ -275,8 +252,7 @@ impl Hub {
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("content is required"))?
             .to_owned();
-        // Show the path relative to the session directory; the harness may
-        // hand back the canonical form (/private/var vs /var on macOS).
+        // Show cwd-relative; harness may canonicalize (/private/var).
         let cwd = session.read_meta(|m| m.cwd.clone());
         let cwd_canon = cwd.canonicalize().unwrap_or_else(|_| cwd.clone());
         let shown = path
@@ -299,12 +275,11 @@ impl Hub {
                 format!("write to {shown} rejected by the acpmux permission policy"),
             ));
         }
-        // A paused machine's write goes to its journal, applied when it resumes (`paused_fs.rs`).
+        // Paused: journal it (`paused_fs.rs`).
         if self.journal_write(session, &path, &content).await? {
             return Ok(Value::Null);
         }
-        // Keep the read lease through the write; a new seed cannot begin in
-        // between readiness and mutation. A Stop during the wait cancels it.
+        // Lease held through the write, no seed between; Stop cancels.
         let _repo_ready = super::repo_sync::wait(session, path.clone(), || {
             session.permission_epoch.load(Ordering::SeqCst) != epoch
         })
@@ -316,8 +291,7 @@ impl Hub {
         let written = if web_turn {
             super::remote_floor::write_approved(&path, content.as_bytes())
         } else {
-            // As `std::fs::write`: made 0666 less the umask when new (the agent's file in the
-            // user's project), cut and written in place when there.
+            // As `std::fs::write`: new 0666 &~umask; else truncate in place.
             crate::home_fs::OpenOptions::new()
                 .write(true)
                 .create(true)
@@ -338,14 +312,12 @@ impl Hub {
         turn_id: Option<String>,
     ) -> Result<Value, RpcError> {
         let mut path = Self::fs_path(session, &params)?;
-        // A read from a cancelled turn, or one that arrived before another
-        // turn began, is refused, as a permission request from it is cancelled.
+        // Refuse reads from a cancelled or superseded turn, like its asks.
         if session.permission_epoch.load(Ordering::SeqCst) != epoch || stale_turn(session, &turn_id)
         {
             return Err(RpcError::new(-32000, "the turn of this read ended"));
         }
-        // The remote floor: a Web turn judges, asks about and reads the
-        // resolved file; outside its folder it asks first.
+        // Web turn: resolved file; outside cwd asks first.
         let target = if Self::web_turn(session) {
             let t = super::remote_floor::read_target(&path, &session.read_meta(|m| m.cwd.clone()));
             if let Some(t) = &t {
@@ -356,8 +328,7 @@ impl Hub {
             None
         };
         let outside = target.as_ref().is_some_and(|t| !t.as_ref().is_some_and(|t| t.inside));
-        // Only deny-all matters here, which MDM's off never makes: the policy as stored, with no read
-        // of the off (review 121). A read that asks reads it once there (`handle_permission_for`).
+        // Only deny-all matters, which MDM's off never sets: stored policy (review 121).
         let config_policy = self.config.read().await.permission_policy;
         let policy = Self::stored_policy_for(session, config_policy);
         let probe = json!({"toolCall": {"title": format!("Read {}", path.display()), "kind": "read", "rawInput": {"path": path}}});
@@ -387,7 +358,7 @@ impl Hub {
                 format!("read of {} rejected by the acpmux permission policy", path.display()),
             ));
         }
-        // A paused machine's read is answered from its journal and replica (`paused_fs.rs`).
+        // Paused: journal (`paused_fs.rs`).
         self.journal_notices(session)?;
         let journaled = self.journal_read(session, &path).await?;
         let text = match journaled {
@@ -420,11 +391,9 @@ impl Hub {
         Ok(json!({"content": content}))
     }
 
-    /// The policy that answers `session`'s permission requests: its own, else the daemon's
-    /// (`config_policy`). While MDM or the team policy forces `sessions.allowFullAccess` off,
-    /// approve-all (the policy form of full access, from config.json `permissionPolicy`, a
-    /// preset, a profile default or a session set before the push) answers nothing itself: it
-    /// runs as `ask` (`approve_all_allowed`).
+    /// `session`'s policy, else `config_policy`. While MDM or team policy forces
+    /// `sessions.allowFullAccess` off, approve-all (from any source) runs as `ask`
+    /// (`approve_all_allowed`).
     pub(super) fn policy_for(
         &self,
         session: &Session,
@@ -436,8 +405,7 @@ impl Hub {
         )
     }
 
-    /// `policy_for` as stored, before MDM's off caps it: for the person rule, which must not
-    /// treat an approve-all session as asking while MDM forces full access off.
+    /// `policy_for` before MDM's cap, for the person rule (approve-all isn't `ask`).
     pub(super) fn stored_policy_for(
         session: &Session,
         config_policy: PermissionPolicy,
@@ -450,11 +418,8 @@ impl Hub {
             .unwrap_or(config_policy)
     }
 
-    /// Whether shell call `request` only reads (`shell_readonly.rs`). Judged in the environment
-    /// the harness runs it with: the daemon's, the allow-listed login values, then the env its
-    /// agent was started with (`ensure_child`). An agent this daemon did not start (re-adopted
-    /// after a restart) is not judged: false. A probe that takes too long is false; its thread
-    /// finishes on its own.
+    /// Whether shell `request` only reads (`shell_readonly.rs`), in the harness env: daemon,
+    /// allow-listed login, launch env (`ensure_child`). Re-adopted agents, slow probes: false.
     pub(super) async fn probe_shell_reads(&self, session: &Session, request: &Value) -> bool {
         let launched = session.launch_env.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some(own) = launched else { return false };
@@ -490,9 +455,7 @@ impl Hub {
         self.handle_permission_for(session, request, epoch, turn_id, None, None, None).await
     }
 
-    /// `handle_permission` for the agent's own `session/request_permission`
-    /// with JSON-RPC id `agent_request_id`, recorded so a controller that
-    /// adopts the agent's host can still answer it.
+    /// `handle_permission` for `agent_request_id`, recorded so an adopter can answer.
     pub(super) async fn handle_permission_for(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -503,17 +466,14 @@ impl Hub {
         agent_host_incarnation: Option<&str>,
         ask: Option<super::permission_groups::AskInFlight>,
     ) -> Value {
-        // MDM's off as this ask begins: its one read, before anything it waits on (review 123),
-        // which every decision below takes, so an off that comes and goes while it is judged still
-        // holds for it (reviews 73, 75 and 77 of #23322). Read without a lock, so also under the
-        // permission lock.
+        // MDM's off, read once before any wait (review 123); every decision uses it, so a flapping
+        // off still holds (reviews 73, 75, 77 of #23322). Lock-free.
         let off = self.off_latch();
         #[cfg(test)]
         super::full_access_bound::operation_entry(self);
         external::strip_forged(&mut request);
-        // Native tools can mutate the repository even when their request has
-        // no location or kind. Only known read-only kinds skip the barrier;
-        // moves and unclassified/MCP tools wait before automatic approval too.
+        // Native tools may mutate with no kind; only read-only kinds skip the barrier, moves and
+        // MCP tools wait.
         if !matches!(
             request.pointer("/toolCall/kind").and_then(Value::as_str),
             Some("read" | "search" | "think" | "fetch" | "switch")
@@ -526,18 +486,14 @@ impl Hub {
         {
             return json!({"outcome":{"outcome":"cancelled"}});
         }
-        // One harness-neutral copy of any questions, before rules and the
-        // record see the request (questions.rs).
+        // Normalize questions first (questions.rs).
         super::questions::normalize(&mut request, Self::preview_format(session));
-        // A person-readable line for a tool whose name and JSON mean nothing
-        // to a person (permissions/display.rs), before anything shows the request.
+        // Readable line for opaque tools, before display (permissions/display.rs).
         self.stamp_permission_display(session, &mut request);
         let needs_person =
             super::questions::needs_person(&request) || external::is_external(&request);
-        // A shell command that only reads (`shell_readonly.rs`), judged before the lock and off
-        // the async workers: its git reads look at the repositories on disk.
-        // Only under approve-reads: approve-edits writes files unasked, so a command's own
-        // program could be one the agent wrote.
+        // Read-only shell check (`shell_readonly.rs`), off-lock, off async workers.
+        // Approve-reads only: approve-edits may have written the program.
         let reads_policy = {
             let cfg = self.config.read().await;
             matches!(
@@ -548,18 +504,12 @@ impl Hub {
         let shell_reads = reads_policy
             && request.pointer("/toolCall/kind").and_then(Value::as_str) == Some("execute")
             && self.probe_shell_reads(session, &request).await;
-        // Read before the locks (it reads the settings file); the mode is read again under them.
-        // Do not cache whether the mode is bypass here: a successful mode switch can drain
-        // pending asks before this request takes the lock and inserts itself. Judge its mode
-        // only under the permission lock below, so that request cannot miss the switch.
+        // Read off-lock (settings file); never cache bypass here: a mode switch may drain asks
+        // before this inserts, so the mode is judged under the permission lock.
         let full_access_on = off.allows_full_access();
-        // The full-access mode the chat runs, when it is the one its profile's new chats start in
-        // now (`Hub::plain_session_is`: the person's start level), though cmux's own mark on it is
-        // gone (a mode the harness reported again, a respawn): the chat could move to it without
-        // the person (`may_move_without_person`), so the harness reporting it widens nothing.
-        // Judged here, as it reads the settings; `full_access_allow` reads the mode again under
-        // the permission lock. Leo, 2026-11-23, on a subagent's safety check that asked him in a
-        // chat in Bypass permissions: "i also dont know why you asked me this".
+        // Full-access mode the profile starts new chats in (`Hub::plain_session_is`), cmux's mark
+        // gone: it could move there unasked (`may_move_without_person`), so widens nothing. Leo,
+        // 2026-11-23, on a subagent's check in Bypass: "i also dont know why you asked me this".
         let start_full_access = {
             let meta = session.meta();
             match crate::web_modes::mode_of(&meta).filter(|m| super::start_mode::is_full_access(m))
@@ -568,14 +518,10 @@ impl Hub {
                 _ => None,
             }
         };
-        // Full access's stand-in (`start_mode.rs` `FULL_ACCESS_STANDINS`): a harness with no
-        // full-access mode (Antigravity) runs its mode that asks least, and still asks before
-        // each MCP tool call, cmux's own `cmux_exec` included, with no "always" answer. While the
-        // person's start level is full access and the chat has no narrower policy, full access
-        // answers those asks as it does for a real full-access mode. A narrower mode cmux set
-        // (the person's pick: Default, Accept edits, Plan) keeps asking. Judged here, as it reads
-        // the settings; under the permission lock the policy is read again and
-        // `full_access_allow` reads the mode again.
+        // Stand-in (`start_mode.rs` `FULL_ACCESS_STANDINS`): a harness without full
+        // access (Antigravity) runs its least-asking mode, asking per MCP call (`cmux_exec` too),
+        // no "always". Full-access start level, no narrower policy: full access answers them;
+        // a mode cmux set (Default, Accept edits, Plan) keeps asking.
         let start_standin = {
             let meta = session.meta();
             match crate::web_modes::mode_of(&meta) {
@@ -583,10 +529,8 @@ impl Hub {
                 _ => None,
             }
         };
-        // RFD 0158 §14 (`approval_review.rs`, off by default): a cheap model's verdict on a prompt
-        // the chat's policy leaves to the person, judged before the lock (it waits on a model).
-        // Under the lock only a clear allow, with no rule, policy, deny or Web turn deciding,
-        // answers it, and only `allow_once`.
+        // RFD 0158 §14 (`approval_review.rs`, off by default): cheap-model verdict, pre-lock; only
+        // an otherwise undecided clear allow answers, `allow_once`.
         let auto_review = if !needs_person
             && !off.off()
             && start_full_access.is_none()
@@ -632,15 +576,13 @@ impl Hub {
             {
                 return json!({"outcome":{"outcome":"cancelled"}});
             }
-            // The remote floor (`remote_floor.rs`): a Web turn whose mode left
-            // the asking table is cancelled, and nothing in it approves itself.
+            // Remote floor: a Web turn out of the asking table is cancelled.
             let web_turn = Self::web_turn(session);
             if web_turn && let Some(reason) = self.remote_floor_breach(session) {
                 self.append(session,"mux","permission_auto",json!({"permissionId":uuid::Uuid::now_v7().to_string(),"request":request,"cancelled":true,"reason":reason}));
                 drop(state);
                 drop(cfg);
-                // The turn ends too (a config reload can end the asking
-                // mode with no mode write).
+                // End the turn too (config reload).
                 self.remote_floor_cancel(session, reason);
                 return json!({"outcome":{"outcome":"cancelled"}});
             }
@@ -690,10 +632,7 @@ impl Hub {
                                 PermissionPolicy::ApproveReads | PermissionPolicy::Review
                             )
                         {
-                            // Judged under approve-reads before the lock; the policy read here
-                            // must still be it.
-                            // A shell command that only reads (`shell_readonly.rs`), once:
-                            // allow_always would widen later asks and set the harness grant.
+                            // Read-only shell (`shell_readonly.rs`), once: allow_always would widen later asks.
                             pick(&["allow_once"])
                         } else {
                             None
@@ -702,9 +641,8 @@ impl Hub {
                     PermissionPolicy::Ask => None,
                 },
             };
-            // Review denies at once what approve-reads would leave to the person (a write, a
-            // command that does not only read), so a reviewer never waits on a prompt; a question
-            // still goes to the person, and a rule still decides first.
+            // Review denies what approve-reads would ask, never waiting; questions still ask, rules
+            // first.
             let review_refuses = policy == PermissionPolicy::Review
                 && rule.is_none()
                 && auto.is_none()
@@ -712,7 +650,7 @@ impl Hub {
             let denied = policy == PermissionPolicy::DenyAll
                 || rule == Some(super::rules::RuleDecision::Deny)
                 || review_refuses;
-            // The chat allowance never answers in a Web turn, nor what an `ask` rule sends to the person.
+            // Chat allowance skips Web turns, `ask` rules.
             let chat_option = if state.chat_allowed
                 && !denied
                 && rule != Some(super::rules::RuleDecision::Ask)
@@ -724,17 +662,14 @@ impl Hub {
                 None
             };
             let floored = web_turn && !denied && auto.is_some();
-            // Full access answers what the harness still asks, unless a rule decided it. The ask's
-            // off is looked at again here (memory only): a push since the read above answers
-            // nothing.
+            // Full access answers absent a rule; the off is re-checked for a push since.
             let full_access = (full_access_on && !off.off() && rule.is_none() && !denied)
                 .then(|| {
                     full_access_allow(
                         session,
                         &request,
                         start_full_access.as_deref(),
-                        // A policy set since the read above holds: the stand-in is no
-                        // full-access mode, so `policy_mode.rs` moves nothing out of it.
+                        // A newer policy holds; a stand-in is no full-access mode.
                         start_standin.as_deref().filter(|_| {
                             super::policy_mode::narrow_policy(
                                 &session.meta(),
@@ -839,8 +774,7 @@ impl Hub {
             self.watch_permission_stall(session, &permission_id);
             self.background_attention(session);
             self.set_waiting(session, super::WaitReason::of_request(&request));
-            // A tool prompt in a chat an agent or a script started is refused once nobody
-            // attended it for the bound (`unattended_ask.rs`).
+            // Bot chats refuse unattended asks (`unattended_ask.rs`).
             let unattended = (!needs_person
                 && super::unattended_ask::applies(
                     session.read_meta(|m| m.created_by.clone()).as_ref(),
@@ -874,8 +808,7 @@ impl Hub {
         if let Some(fence) = self.answer_fences.lock().unwrap().remove(&permission_id) {
             keep_answer_fence(fence);
         }
-        // Who answered for the person (`hub/person.rs` answered_by): audit
-        // only, never sent to the agent.
+        // Audit-only `answered_by` (`hub/person.rs`).
         let answered_by = outcome.as_object_mut().and_then(|o| o.remove(ANSWERED_BY_SLOT));
         self.settle_permission(session, &permission_id, outcome.clone(), answered_by, prev);
         let mut out = json!({"outcome": outcome});
@@ -888,10 +821,8 @@ impl Hub {
         out
     }
 
-    /// Logs the answer `outcome` to the prompt `permission_id` (the record the chat drops its
-    /// card on) and, once the session asks nothing else, takes back its Waiting status
-    /// (`status_after_ask` from `prev`, the status before the prompt). Every prompt this process
-    /// raised ends here, also a trust card withdrawn without its task (`trust_wait.rs`).
+    /// Logs `outcome` for `permission_id`; once nothing else is asked, clears Waiting
+    /// (`status_after_ask`, `prev`). Every prompt ends here, withdrawn trust cards too.
     pub(super) fn settle_permission(
         &self,
         session: &Session,
@@ -910,10 +841,8 @@ impl Hub {
         self.settle_after_ask(session, &state, || status_after_ask(session, prev));
     }
 
-    /// What the chat's open asks wait on the person for, the first of them as `waitingOn` names
-    /// it (`subsession_send.rs` `waiting_on`): a question, a permission, a secret or root
-    /// password card, an MCP connect card; None when nothing is open. `state` is its
-    /// `permissions`, which the caller holds so no answer lands between this read and its write.
+    /// The first open ask's kind (`subsession_send.rs` `waiting_on`): question, permission,
+    /// secret, root password, MCP connect, or None. Caller holds `state`.
     pub(super) fn open_ask(
         &self,
         session: &Session,
@@ -931,9 +860,8 @@ impl Hub {
             .or_else(|| self.mcp_connects.waiting_in(&session.id).then_some(WaitReason::McpConnect))
     }
 
-    /// After one of a Waiting chat's asks closed: it waits on the next open one, with that one's
-    /// reason, else takes `after` (`status_after_ask`). A chat that is not Waiting keeps its
-    /// status. `state` is its `permissions`, held as in [`Self::open_ask`].
+    /// A Waiting chat whose ask closed waits on the next, else takes `after`; `state` as in
+    /// [`Self::open_ask`].
     pub(super) fn settle_after_ask(
         &self,
         session: &Session,
@@ -949,9 +877,7 @@ impl Hub {
         }
     }
 
-    /// Answer a pending permission. `option_id = None` cancels. `answers`
-    /// carries user input for interactive tools (AskUserQuestion), keyed by
-    /// question text.
+    /// `option_id = None` cancels; `answers` keyed by question text.
     pub async fn respond_permission(
         &self,
         session: &Session,
@@ -975,11 +901,8 @@ impl Hub {
         .await
     }
 
-    /// `respond_permission` with a question's `annotations` (the chosen
-    /// preview and notes, `questions::check_annotations`): only the person's
-    /// own answer carries them, or a relayed one under the person's decision
-    /// proof over them (`person/decision_answers.rs`); never a phone's signed
-    /// one (its signature covers the answers alone) or a session's.
+    /// Plus `annotations` (`questions::check_annotations`): only the person's, or under their
+    /// proof (`person/decision_answers.rs`); never a phone's or a session's.
     pub async fn respond_permission_annotated(
         &self,
         session: &Session,
@@ -991,9 +914,7 @@ impl Hub {
         answerer: super::person::Answerer<'_>,
         control: Control,
     ) -> Result<(), RpcError> {
-        // The Web's asking rule, checked here at the answer, where its option
-        // and proof are known (`Hub::web_answer_check`); the prompt's own
-        // checks below run again under its lock.
+        // Web asking rule at answer time (`Hub::web_answer_check`); rechecked under lock.
         if control == Control::Web {
             let (narrows, proved) = {
                 let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
@@ -1022,7 +943,7 @@ impl Hub {
             let mut guard = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
             let state = &mut *guard;
             let map = &mut state.pending;
-            // Answered already: the first answer won, and this one is told who gave it and how.
+            // Already answered: say who won and how.
             let p = map.get(permission_id).ok_or_else(|| {
                 let lost = RpcError::not_found(format!("no pending permission {permission_id}"));
                 match state.settled.lost(permission_id) {
@@ -1030,17 +951,14 @@ impl Hub {
                     None => lost,
                 }
             })?;
-            // A question's annotations, after the lookup so a losing answer still learns who
-            // won: only the person's own answer, or one with the person's decision proof (which
-            // must cover them, below), and only beside its answers.
+            // Annotations, after lookup so a loser learns the winner: only person or proof, with answers.
             if annotations.is_some() && !answerer.person && answerer.decision.is_none() {
                 return Err(super::person::person_required("annotations"));
             }
             if annotations.is_some() && answers.is_none() {
                 return Err(RpcError::invalid_params("annotations go only with answers"));
             }
-            // Legacy clients may answer items in a group, but cannot bypass
-            // a policy edit or choose an absent/ambiguous option.
+            // Legacy groups can't skip policy edits or bad options.
             if let Some(o) = &option_id {
                 let offered: Vec<_> = p.request["options"]
                     .as_array()
@@ -1059,8 +977,7 @@ impl Hub {
                     return Err(super::web_control::lasting_grant_refused(kind.unwrap_or("?")));
                 }
                 let is_reject = matches!(kind, Some("reject_once" | "reject_always"));
-                // A remote browser cannot trust a folder on this machine
-                // (`acp.trust.set` is refused for it too, `remote_guard.rs`).
+                // Web can't trust a local folder (`remote_guard.rs`).
                 if control == Control::Web
                     && !is_reject
                     && super::questions::trust_cwd(&p.request).is_some()
@@ -1091,11 +1008,8 @@ impl Hub {
                 Some(a) => super::questions::check_annotations(&p.request, a)?,
                 None => None,
             };
-            // The authoritative person rule (`person.rs`), here under the
-            // prompt's lock, whatever the request check saw: a client that
-            // is not the person may cancel or reject; an allow, or who
-            // answered, needs the person's decision proof for this very
-            // prompt, which is checked again and spent with the answer.
+            // Person rule (`person.rs`) under the prompt lock: others only cancel/reject; an allow
+            // needs this prompt's decision proof, spent with it.
             if !answerer.person {
                 let rejects = option_id.as_ref().is_some_and(|o| {
                     p.request["options"].as_array().into_iter().flatten().any(|x| {
@@ -1104,12 +1018,8 @@ impl Hub {
                     })
                 });
                 let allows = option_id.is_some() && !rejects;
-                // An ancestor session's answer to a question
-                // (`subsession_answer.rs`): answers to a prompt recorded as a
-                // question when it was asked (`questions::ancestor_answerable`,
-                // never from its input's shape), with its one-time allow and
-                // the hub's own `answeredBy`; never a permission prompt, a
-                // lasting grant or a plan.
+                // Ancestor answer (`subsession_answer.rs`): only to a recorded question
+                // (`questions::ancestor_answerable`), one-time allow; never a permission or plan.
                 let ancestor_answers = answerer.ancestor.is_some()
                     && answered_by.is_some()
                     && answers.is_some()
@@ -1120,8 +1030,7 @@ impl Hub {
                             == Some("allow_once")
                     });
                 let needs_proof = (allows || answered_by.is_some()) && !ancestor_answers;
-                // Annotations from a connection that is not the person count only under the
-                // person's proof over them, so never on a reject or an ancestor's answer.
+                // Non-person annotations count only under the person's proof.
                 if annotations.is_some() && !needs_proof {
                     return Err(super::person::person_required("annotations"));
                 }
@@ -1136,8 +1045,7 @@ impl Hub {
                         answered_by.is_some(),
                         &answerer,
                     );
-                    // A phone's signature counts only while its phone is still enrolled, checked
-                    // again as the nonce is spent (`approver_spends`: lock order there).
+                    // Signature needs enrolled phone; rechecked at spend (`approver_spends`).
                     let spent = (proved
                         && answerer.decision.is_some_and(|(n, _)| self.person.spend_decision(n)))
                         || (signed
@@ -1160,14 +1068,12 @@ impl Hub {
                 }
             }
             let p = map.remove(permission_id).unwrap();
-            // An ancestor's answer that won: its fence goes to the asking task, which writes it
-            // (`ANSWER_FENCE`), here under the prompt's lock, where it won, so a losing answer
-            // never takes it away (review 81 of #23322).
+            // Winner's fence for the asker (`ANSWER_FENCE`), set under the prompt lock
+            // (review 81 of #23322).
             if let Some(fence) = answerer.fence {
                 self.answer_fences.lock().unwrap().insert(permission_id.to_owned(), fence.clone());
             }
-            // A person's answer names them beside any device (`author.rs`), after the person
-            // rule above, which it never satisfies.
+            // Names the person beside any device (`author.rs`).
             let answered_by = crate::author::answered_by(answered_by, answerer.author);
             let decided = match &option_id {
                 Some(o) => json!({"outcome": "selected", "optionId": o}),
@@ -1203,10 +1109,10 @@ impl Hub {
                 matches!(option_kind(options, o), Some("allow_once" | "allow_always"))
             })
         {
-            // A plan the person edited before approving: the agent gets the edit as its input.
+            // Edited plan: agent gets the edit.
             outcome.set("_meta", json!({"updatedInput": input}));
         }
-        // An approved plan stays in the chat's sight while the agent builds it (`approved_plan`).
+        // Plan stays in sight (`approved_plan`).
         let approved = option_id.as_deref().and_then(|o| {
             let options = pending.request["options"].as_array().map_or(&[][..], Vec::as_slice);
             matches!(option_kind(options, o), Some("allow_once" | "allow_always"))
@@ -1216,8 +1122,7 @@ impl Hub {
         if let Some(by) = answered_by {
             outcome[ANSWERED_BY_SLOT] = by;
         }
-        // The asking task is gone: nothing writes the answer. Cut its fence and
-        // tell the caller instead of acknowledging an answer that was never delivered.
+        // Asker gone: cut its fence, report undelivered instead of acking.
         if pending.reply.send(outcome).is_err() {
             if let Some(fence) = answerer.fence {
                 self.answer_fences.lock().unwrap().remove(permission_id);
@@ -1258,9 +1163,8 @@ impl Hub {
         state.cancelled_requests.remove(&key);
     }
 
-    /// Withdraw the pending prompt raised by one agent request. Cancellation
-    /// markers are retained only while the matching request task is active,
-    /// so late or duplicate notifications cannot grow process memory.
+    /// Withdraws one request's prompt; cancel markers live only while its task
+    /// runs, bounding memory.
     pub(super) fn withdraw_permission(
         &self,
         session: &Session,
@@ -1321,8 +1225,7 @@ impl Hub {
     }
 }
 
-/// `policy`, capped while MDM forces full access off (`managed_off`): approve-all, the policy form
-/// of full access, runs as `ask` (`Hub::approve_all_allowed`).
+/// MDM `managed_off`: approve-all runs as `ask` (`Hub::approve_all_allowed`).
 fn capped_policy(policy: PermissionPolicy, managed_off: bool) -> PermissionPolicy {
     if managed_off && super::full_access_bound::policy_is_full_access(policy) {
         return PermissionPolicy::Ask;
@@ -1330,10 +1233,8 @@ fn capped_policy(policy: PermissionPolicy, managed_off: bool) -> PermissionPolic
     policy
 }
 
-/// The Full access mode chat `m` runs in now: its current mode, when the shared rule
-/// (`spec/full-access-modes.json`, `start_mode::is_full_access`) names it full access and cmux set
-/// it itself (`SessionMeta::mode_set_by_cmux`: the person's pick or start mode, never a mode the
-/// harness reported on its own, `trust_wait.rs` `full_access_by_cmux`).
+/// Chat `m`'s current mode if full access (`start_mode::is_full_access`) and set by cmux
+/// (`mode_set_by_cmux`: never harness-reported, `trust_wait.rs` `full_access_by_cmux`).
 fn full_access_mode(m: &SessionMeta) -> Option<String> {
     let mode = crate::web_modes::mode_of(m)?;
     (m.mode_set_by_cmux.as_deref() == Some(mode.as_str())
@@ -1366,7 +1267,7 @@ fn full_access_allow(
     let meta = session.meta();
     let mode = full_access_mode(&meta)
         .or_else(|| {
-            // Only with no mark at all: a narrower mode cmux set (the person's pick) still holds.
+            // No mark only: a narrower pick holds.
             meta.mode_set_by_cmux
                 .is_none()
                 .then(|| crate::web_modes::mode_of(&meta))
@@ -1382,11 +1283,8 @@ fn full_access_allow(
 
 /// The kind of the offered option `id`.
 impl Hub {
-    /// Whether `answerer`'s answer `option` to the pending prompt `p` carries
-    /// the person's decision proof (`.0`), or else an enrolled approver's
-    /// signature (`.1`, `approvers.rs`: it covers the answers, never
-    /// `answeredBy` or annotations), that counts now. Nothing is spent: the answer that
-    /// counts spends the nonce under the prompt's lock.
+    /// Whether `answerer`'s `option` for prompt `p` carries the person's proof (`.0`) or an
+    /// enrolled approver's signature (`.1`, `approvers.rs`). Spends nothing.
     #[allow(clippy::too_many_arguments)]
     fn answer_proof(
         &self,
@@ -1468,15 +1366,10 @@ fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
     out
 }
 
-/// Whether a request that arrived during turn `then` (None: between turns) is
-/// stale: another turn runs now, and the request must not join its ask. A turn
-/// that only ended keeps it (cx-jo8yo): subagents and background shells outlive
-/// their turn and still ask, often in the moment between the harness's end of
-/// turn and acpmux's. A cancel bumps `permission_epoch`, and the remote floor
-/// still judges a request after a Web turn by that turn (`web_turn`).
+/// Whether a request from turn `then` (None: between turns) is stale: another turn runs.
+/// An ended turn keeps it (cx-jo8yo: subagents outlive it). Cancels bump `permission_epoch`.
 pub(super) fn stale_turn(session: &Session, then: &Option<String>) -> bool {
-    // A turn the remote floor cancelled stays cancelled for every request
-    // from it, also after it ended and a local client restored an asking mode.
+    // Floor-cancelled turns stay cancelled, even after they end.
     if then.is_some()
         && *session.floor.floor_cancelled_turn.lock().unwrap_or_else(|e| e.into_inner()) == *then
     {
@@ -1485,9 +1378,8 @@ pub(super) fn stale_turn(session: &Session, then: &Option<String>) -> bool {
     session.turn().is_some_and(|now| Some(&now.turn_id) != then.as_ref())
 }
 
-/// The status of a chat whose last ask (a permission or a secret) was just
-/// answered, from `prev`, its status when that ask came: running in a turn,
-/// ready between turns (an ask that outlived its turn), else as it was.
+/// Status after a chat's last ask is answered, from `prev`: running in a turn, ready
+/// between turns.
 pub(super) fn status_after_ask(session: &Session, prev: SessionStatus) -> super::NotWaiting {
     use super::NotWaiting;
     match (session.turn().is_some(), prev) {
@@ -1498,8 +1390,7 @@ pub(super) fn status_after_ask(session: &Session, prev: SessionStatus) -> super:
     }
 }
 
-/// Takes back one count of a full-access report the inbound loop applied
-/// (`FloorState::unapplied_full_access`); the caller holds the session's meta lock.
+/// Undoes one applied full-access report count; caller holds the meta lock.
 pub(super) fn settle_full_access_report(session: &Session) {
     let _ =
         session
@@ -1511,9 +1402,8 @@ pub(super) fn settle_full_access_report(session: &Session) {
 /// How long a stderr line the tail keeps is (the event log keeps the same cut).
 const STDERR_LINE_CAP: usize = 4000;
 
-/// Keeps cleaned stderr line `clean` (`Session::stderr_stream`) in the session's tail, which
-/// explains a failed start or exit. A line that is empty once cleaned (a terminal reset, a string
-/// control's payload) never evicts an explanation.
+/// Keeps cleaned stderr `clean` in the tail that explains a failed start; an empty
+/// line never evicts.
 fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
     if clean.is_empty() {
         return;
@@ -1526,7 +1416,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
 
 #[cfg(test)]
 mod stderr_tests {
-    /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
+    /// Feeds raw lines through one stream.
     fn feed(lines: &[String]) -> Vec<String> {
         let mut stream = crate::hub::session::SessionStderr::default();
         let mut tail = std::collections::VecDeque::new();
@@ -1550,7 +1440,7 @@ mod stderr_tests {
 
     #[test]
     fn a_long_line_keeps_the_control_it_ends_in() {
-        // The opener sits past where the tail cuts a line: the lines after it are still payload.
+        // Opener past the cut: payload follows.
         let lines = [
             format!("{} \x1b]8;;https://x", "w".repeat(4100)),
             "leaked payload".to_owned(),
@@ -1559,7 +1449,7 @@ mod stderr_tests {
         let tail = feed(&lines);
         assert!(tail.iter().all(|line| !line.contains("leaked")), "{tail:?}");
         assert_eq!(tail.last().map(String::as_str), Some("error: request timed out"));
-        // A DCS closed and an OSC opened late in a long line: a BEL on the next line ends the OSC.
+        // Late OSC; next line's BEL closes it.
         let lines = [
             format!("\x1bP{}\x1b\\\x1b]title", "d".repeat(5000)),
             "\x07error: request timed out".to_owned(),
@@ -1569,8 +1459,7 @@ mod stderr_tests {
 
     #[test]
     fn a_turn_boundary_keeps_the_open_control() {
-        // The tail is cleared at each turn; the stream is not, so a payload that runs into the
-        // next turn stays hidden.
+        // Tail clears each turn, stream doesn't.
         let mut stream = crate::hub::session::SessionStderr::default();
         let mut tail = std::collections::VecDeque::new();
         super::remember_stderr(
@@ -1639,8 +1528,7 @@ mod stderr_tests {
 
     #[test]
     fn a_new_agent_starts_a_new_stream() {
-        // The old agent left a control open; the agent that replaced it starts clean, and a late
-        // line of the old one stays in the old one's stream.
+        // Replacement agent starts clean; old late lines stay in old stream.
         let mut stream = crate::hub::session::SessionStderr::default();
         let mut tail = std::collections::VecDeque::new();
         super::remember_stderr(
@@ -1666,8 +1554,7 @@ mod stderr_tests {
     }
 }
 
-/// The fixed base a remote-origin harness starts from
-/// (`agent::host_environment`: HOME, SHELL, locale, ...).
+/// Fixed remote base (`agent::host_environment`).
 fn remote_base() -> std::collections::BTreeMap<String, String> {
     crate::agent::host_environment()
         .into_iter()
@@ -1675,10 +1562,8 @@ fn remote_base() -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-/// The environment a read-only shell probe runs in: what the harness got.
-/// A remote-origin launch gets the fixed remote base and its own env, and no
-/// local overlay (the vault, `machine.env`, login values); a local one gets
-/// `local(own)`.
+/// Probe env = the harness's: remote gets base + own env, no local overlay;
+/// local gets `local(own)`.
 fn probe_env(
     own: &std::collections::BTreeMap<String, String>,
     base: impl FnOnce() -> std::collections::BTreeMap<String, String>,
@@ -1739,20 +1624,17 @@ mod probe_env_tests {
     }
 }
 
-/// Whether an agent, its reader, or anything else but the chat itself still holds a sender of
-/// the chat's inbound channel (`tx` is the chat's own, `Session::inbound_tx`).
+/// Whether anything but the chat (`tx`, its own) holds an inbound sender.
 fn producers_live(tx: &mpsc::Sender<Inbound>) -> bool {
     tx.strong_count() > 1
 }
 
-/// How often a closed chat whose agent still holds a sender looks again whether it let go: no
-/// event says that the last other sender dropped. Only while a closed chat waits on its agent's
-/// last messages (an exit a kill already caused, normally a few milliseconds).
+/// Recheck for a closed chat's agent sender dropping (no event says it);
+/// only during a kill's exit.
 const PRODUCERS_RECHECK: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The inbound loop's next item, or None once it should stop: the hub is closing, or the chat is
-/// closed (its current value counts, not only a change) with nothing queued and no producer
-/// left besides the chat's own sender (`own`, held weakly) (#41081 F1 F2).
+/// Next inbound item, or None: hub closing, or chat closed with nothing queued
+/// and only `own` left (#41081 F1 F2).
 async fn next_inbound(
     rx: &mut mpsc::Receiver<Inbound>,
     stop: &tokio_util::sync::CancellationToken,
@@ -1787,10 +1669,8 @@ async fn next_inbound(
 }
 
 impl Hub {
-    /// "Fork first" on a risky step's prompt (`fork_risky.rs`): the copy the app made of this
-    /// machine under the prompt's offer (`carried`, `{machine, fork, forkMs}`) is checked against
-    /// the offer and logged as `fork_checkpoint`, before the answer lets the step run. The prompt
-    /// must still wait, still carry an offer, and be answered with an allow.
+    /// "Fork first" (`fork_risky.rs`): checks the app's copy (`carried`) against the
+    /// offer, logs `fork_checkpoint`; needs a waiting, offered, allowed prompt.
     pub(crate) fn fork_checkpoint(
         &self,
         session: &Session,

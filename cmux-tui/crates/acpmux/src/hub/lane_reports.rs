@@ -87,19 +87,17 @@ use std::sync::LazyLock;
 pub const TAG: &str = "lane.reportsTo";
 /// The provenance kind.
 pub(crate) const KIND: &str = "lane_report";
-/// Transcript records read per page, newest first, back to the start of the last turn.
+/// Records per page, read newest first.
 const TAIL_RECORDS: usize = 400;
-/// Pages read back at most for the last turn (a turn that streamed more records than this
-/// holds is read back this far, and its reply marked as cut).
+/// Page limit for the last turn; past it the reply is marked cut.
 const MAX_TAIL_PAGES: usize = 50;
-/// Parents walked up from a session at most. A chain this deep without the session in it is
-/// refused too, since a link map that was written wrong could loop past the walk.
+/// Parent walk limit; deeper chains are refused (a bad link map could loop).
 const MAX_DEPTH: usize = 16;
 /// Reports one lane sends within [`WINDOW_MS`] at most.
 pub const MAX_REPORTS: usize = 20;
 /// The window of [`MAX_REPORTS`].
 pub const WINDOW_MS: u64 = 10 * 60 * 1000;
-/// The longest a still-waiting turn's report is held when no newer one replaces it.
+/// Max hold of a still-waiting report.
 pub const HELD_MAX_MS: u64 = 15 * 60 * 1000;
 /// A report's prompt id starts with this.
 const PROMPT_PREFIX: &str = "lane-report-";
@@ -130,9 +128,7 @@ pub(super) struct Link {
     ready: Option<Report>,
     /// A timer will send `ready`, held at the cap, when the window frees a place.
     wake: bool,
-    /// The timer that sends a still-waiting `ready` (its prompt id) once it was held
-    /// [`HELD_MAX_MS`]; aborted when another is armed. One that fires for a link gone or a
-    /// report replaced does nothing.
+    /// Timer sending a held `ready` after [`HELD_MAX_MS`]; rearm aborts it; stale fires no-op.
     held: Option<(String, tokio::task::AbortHandle)>,
 }
 
@@ -146,22 +142,18 @@ pub(crate) struct LaneReports {
     turns: StdMutex<TurnKinds>,
 }
 
-/// Which turns ran on lane reports only: a turn that started on reports, with no other prompt
-/// steered in while it ran. A steer is aimed at a turn but goes into whichever one the agent runs
-/// when it reads it, so steers are counted by session: one on its way when a turn ends makes that
-/// turn report, and one answered as gone in makes every turn up to the last started that has not
-/// ended yet report.
+/// Turns run on reports only. Steers enter whichever turn reads them, so count per session:
+/// one in flight at turn end makes it report; one answered gone in, every open turn up to the
+/// last started.
 #[derive(Default)]
 struct TurnKinds {
     /// Turns that started on reports only.
     report_only: std::collections::HashSet<(String, u64)>,
     /// Other prompts steered in and not answered yet, by session.
     in_flight: HashMap<String, usize>,
-    /// The last turn started when another prompt was answered as gone in, by session: every
-    /// turn up to it had one.
+    /// Per session: turns up to this one had a prompt go in.
     carried: HashMap<String, u64>,
-    /// The parent's subagent that asked for each turn, by session and turn
-    /// (`lane_report_subagents.rs` `asking_subagent`): its report goes to that subagent.
+    /// Per turn, who to report to (`lane_report_subagents.rs` `asking_subagent`).
     subagents: HashMap<(String, u64), Value>,
 }
 
@@ -170,8 +162,7 @@ impl TurnKinds {
         *self.in_flight.entry(id.to_owned()).or_default() += 1;
     }
 
-    /// A steer [`TurnKinds::steer_in`] counted was answered with `last` the last turn started:
-    /// `entered`, it went into a turn up to that one. A session forgotten meanwhile keeps nothing.
+    /// A [`TurnKinds::steer_in`] steer answered; `entered`: into a turn up to `last`.
     fn steer_done(&mut self, id: &str, entered: bool, last: u64) {
         let Some(n) = self.in_flight.get_mut(id) else { return };
         *n -= 1;
@@ -186,7 +177,7 @@ impl TurnKinds {
 
     /// Turn `turn` of `id` ended: whether it ran on reports only. Forgets it.
     fn end(&mut self, id: &str, turn: u64) -> bool {
-        // Kept, not taken: turns' ends may run out of order, and a later turn is never under it.
+        // Kept, not taken: turn ends may run out of order; a later turn is never under it.
         let carried =
             self.carried.get(id).is_some_and(|&t| t >= turn) || self.in_flight.contains_key(id);
         self.report_only.remove(&(id.to_owned(), turn)) && !carried
@@ -200,10 +191,8 @@ impl TurnKinds {
     }
 }
 
-/// One steer [`TurnKinds::steer_in`] counted, until its answer: [`SteerCount::done`] takes it
-/// back. Dropped first (its request was dropped), it may be with the agent still, to be read in
-/// the turn running or the next, so it counts as gone into both. `last` reads the last turn
-/// started.
+/// A steer [`TurnKinds::steer_in`] counted, until [`SteerCount::done`] takes it back. Dropped
+/// first, it may still reach the agent this turn or next, so counts in both.
 pub(super) struct SteerCount<'a, F: Fn() -> u64> {
     turns: &'a StdMutex<TurnKinds>,
     id: String,
@@ -234,12 +223,11 @@ impl<F: Fn() -> u64> Drop for SteerCount<'_, F> {
     }
 }
 
-/// One report, before it is written out. Kept whole beside a subagent's notice until it takes
-/// it (`lane_report_subagents.rs`), so a report it never took still reaches the lead.
+/// One unwritten report, kept whole beside a subagent's notice (`lane_report_subagents.rs`)
+/// so one it never took still reaches the lead.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Report {
-    /// Its state and whole reply; with its pull requests, what makes two reports the same
-    /// ([`Report::key`]).
+    /// State and whole reply; with PRs, its identity ([`Report::key`]).
     content: String,
     /// The same for every try of this report.
     pub(super) prompt_id: String,
@@ -251,19 +239,17 @@ pub(super) struct Report {
     reply: String,
     prs: Vec<String>,
     shas: Vec<String>,
-    /// The Claude Code subagent of the parent that asked for this turn without waiting for its
-    /// reply (`{id, type}`, its prompt's `fromSubagent`): the report goes to it while it runs.
+    /// The parent's Claude Code subagent that asked without waiting (`{id, type}`, prompt's
+    /// `fromSubagent`); gets the report while it runs.
     #[serde(default)]
     pub(super) for_subagent: Option<Value>,
     /// That subagent has ended: the report goes to the parent, saying whose it was.
     #[serde(default)]
     pub(super) subagent_ended: bool,
-    /// Its turn only said the lane still waits on its own work (module docs): held, never sent
-    /// unless a newer report replaces it.
+    /// A still-waiting turn (module docs): held, sent only if a newer report replaces it.
     #[serde(default)]
     pub(super) interim: bool,
-    /// A still-waiting report that went as it is once held [`HELD_MAX_MS`]: still no news, so it
-    /// never steers.
+    /// Still-waiting, sent as is after [`HELD_MAX_MS`]: no news, never steers.
     #[serde(default)]
     pub(super) released: bool,
     /// Still-waiting turns before this one whose reports it replaced.
@@ -277,7 +263,6 @@ impl Report {
         Self { subagent_ended: true, ..self.clone() }
     }
 
-    /// What makes two reports the same: the state, the reply and every pull request it names.
     fn key(&self) -> String {
         format!("{}\n{}", self.content, self.prs.join(" "))
     }
@@ -314,8 +299,7 @@ it comes to you."
     }
 }
 
-/// Whether a turn's provenance is lane reports only: a report, or a turn of agent messages that
-/// took in nothing else.
+/// Whether provenance is lane reports only: a report, or agent messages and nothing else.
 pub(super) fn reports_only(provenance: Option<&Value>) -> bool {
     let Some(p) = provenance else { return false };
     match p.get("kind").and_then(Value::as_str) {
@@ -327,12 +311,10 @@ pub(super) fn reports_only(provenance: Option<&Value>) -> bool {
     }
 }
 
-/// A clause of a still-waiting reply, whole: a wait on a named piece of the lane's own work
-/// ("still waiting on fleet run 42549646257", "the compile check is still running on the pool"),
-/// or "nothing new". Nothing else may be in the clause: a reply is still-waiting only when every
-/// clause is one of these or an [`ELAPSED`] one (reviews of #39105 at bfdb6cd, dd6dd96 and
-/// 849eeac: a request in or beside a wait is news). The work is named from a short list of
-/// words, so a wait on anything else (a person, an input) is news too.
+/// One whole still-waiting clause: a wait on named own work ("still waiting on fleet run
+/// 42549646257") or "nothing new". A reply waits only if every clause is this or [`ELAPSED`]
+/// (reviews of #39105 at bfdb6cd, dd6dd96, 849eeac: a request beside a wait is news). Work
+/// not on the word list (a person, an input) is news.
 const WAITING: &str = concat!(
     r"(?i)^(?:",
     // "still waiting on (the) fleet run 4254...", "waiting for CI (attempt 2)"
@@ -345,21 +327,17 @@ const WAITING: &str = concat!(
     r")$",
 );
 
-/// The words a wait may name its work with, and what may follow them (an id, a number, a link,
-/// "(attempt 2)").
+/// Words naming waited-on work, and what may follow (id, number, link, "(attempt 2)").
 const WAITING_WORK: &str = r"fleet|ci|checks?|builds?|tests?|compile|compile-check|compile check|jobs?|pool|runners?|runs?|review|reviews|reviewer|merge queue|queue|mirror|deploy|deployment|nightly|pr|pull request|workflow|actions|pipeline|the|its|my|linux|mac|macos|ios|web|rust|cargo|bench|benchmark|soak|sync|upload of the build|artifact|artifacts|lease|machine";
 const WAITING_ID: &str = r"#?\d+|\(attempt \d+\)|https?://\S+|[0-9a-f]{7,12}|[A-Za-z]+-\d+";
 
-/// Words that make a turn's reply news for its parent even while it says it waits: an end, a
-/// failure, a block, an ask, a request to act, or a wait on the reader ("waiting for you to
-/// upload the credentials", review of #39105 at e8aeb72, F1) (module docs). A false match only sends a
-/// report, as before.
+/// Words making a waiting reply news: end, failure, block, ask, request, or a wait on the
+/// reader (review of #39105 at e8aeb72, F1). A false match just sends a report.
 const DECISIVE: &str = r"(?i)\b(merged|landed|shipped|done|finished|completed?|passed|passing|green|succeeded|ready|fail(?:ed|s|ing|ure|ures)?|errors?|blocked|stuck|needs?|question|approve|approval|refused|denied|cancell?ed|broken|red|timed out|time ?outs?|please|rebase|restart|retry|retrying|can you|could you|should|must|want|you|your|yours|input|reply|answer|confirm|confirmation|decision|decide|permission|access|credentials?|token|login|sign in|upload)\b|\?|!";
 
-/// A sentence of a still-waiting reply that only says how long it has waited ("4 min in").
+/// A clause saying only how long it waited ("4 min in").
 const ELAPSED: &str = r"(?i)^\(?\s*(about |over |~)?\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)\b( in| so far| now| elapsed)?\)?$";
-/// Where a reply's clauses end: `.`, `,`, `;`, `:`, `!` or `?` before a space or the end, a
-/// dash between spaces, or a line break. A period inside a URL ends none.
+/// Clause ends: `.,;:!?` before space/end, spaced dash, line break. Not URL periods.
 const SENTENCE_END: &str = r"[.,;:!?](\s+|$)|\s[-\u{2013}\u{2014}]\s|\n";
 
 static WAITING_WORDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -371,12 +349,9 @@ static DECISIVE_WORDS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(DEC
 static ELAPSED_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(ELAPSED).ok());
 static SENTENCE_ENDS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(SENTENCE_END).ok());
 
-/// Whether `reply`, a lane's turn's, says only that it still waits: each of its clauses is a
-/// whole wait ([`WAITING`]) or says how long ([`ELAPSED`]), so a request in or beside a wait
-/// ("Still waiting on fleet, stop the rollout.") is news; and it has no review
-/// verdict, no full commit sha and none of [`DECISIVE`]'s words. A pull request it names is news
-/// only when not reported before, which delivery decides (`due_report`). A pattern that failed
-/// to build counts every reply as news.
+/// Whether `reply` only says it still waits: every clause is [`WAITING`] or [`ELAPSED`]
+/// ("Still waiting on fleet, stop the rollout." is news), with no review verdict, full sha or
+/// [`DECISIVE`] word. New PRs are judged in `due_report`. A failed pattern means news.
 fn says_only_waiting(reply: &str) -> bool {
     let (Some(waiting), Some(decisive), Some(elapsed), Some(ends)) = (
         WAITING_WORDS.as_ref(),
@@ -422,8 +397,7 @@ fn state(summary: &Value) -> String {
     if last.get("status").and_then(Value::as_str) == Some("failed") {
         let error = last.get("errorText").and_then(Value::as_str).unwrap_or("the turn failed");
         let paused = if summary["queuePaused"] == true { "; its queue is paused" } else { "" };
-        // A cut turn acpmux continues by itself is paused, not blocked: its parent need not
-        // act (`pause_state.rs`).
+        // A cut turn acpmux resumes itself is paused, not blocked (`pause_state.rs`).
         if let Some(state @ super::pause_state::PauseState::Paused { .. }) =
             super::pause_state::of_row(summary)
         {
@@ -444,12 +418,9 @@ fn state(summary: &Value) -> String {
     }
 }
 
-/// The last agent message among transcript events, oldest first: its words since its last
-/// tool call or thought. A steer written into the turn while those words streamed draws as a
-/// row between them (`transcript.rs`), but it is no break in the reply: the words on both sides
-/// of it are one reply, joined as they streamed. Before, only the part after the steer went, so
-/// the asker read the reply's tail with its start lost (2026-11-28: a ~1,300-character task
-/// arrived as its last sentence, a lane report steered in mid-stream).
+/// The last agent message since its last tool call or thought. A mid-stream steer row
+/// (`transcript.rs`) doesn't split it: both sides join (2026-11-28: a ~1,300-character task
+/// arrived as its last sentence).
 fn last_reply(events: &[Value]) -> Option<String> {
     use crate::transcript::Item;
     let mut t = crate::transcript::Transcript::default();
@@ -495,11 +466,9 @@ fn new_items(found: impl IntoIterator<Item = String>, seen: &[String]) -> Vec<St
 }
 
 impl Hub {
-    /// The authenticated starter a lane reports to, independent of mutable display tags.
-    /// Whether `provenance` is the report of a lane `session` started, to it: as a sub-session's
-    /// family message does, it goes into the person's own turn (`turns.rs`, `steer_end.rs`), the
-    /// chat's own lane reporting to the session that started it. A report the hub sends another
-    /// asker (`question_replies.rs`) is none. Only the hub sets a report's provenance.
+    /// Whether `provenance` is a report from a lane `session` started, to it: it joins the
+    /// person's turn like family messages (`turns.rs`, `steer_end.rs`). Reports to other askers
+    /// (`question_replies.rs`) aren't. Only the hub sets it; tags don't matter.
     pub(super) fn own_lane_report(&self, session: &Session, provenance: Option<&Value>) -> bool {
         provenance.is_some_and(|p| {
             p.get("kind").and_then(Value::as_str) == Some(KIND)
@@ -514,7 +483,7 @@ impl Hub {
         self.lane_links(|links| links.get(lane).map(|link| link.parent.clone()))
     }
 
-    /// Pull requests this link's reports named (`exit_notify.rs` hands them to the parent).
+    /// PRs this link's reports named (for `exit_notify.rs`).
     pub(super) fn lane_link_prs(link: &Link) -> Vec<String> {
         link.prs.clone()
     }
@@ -531,7 +500,7 @@ impl Hub {
         self.lane_reports.turns.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Takes `lane`'s one delivery; when another has it, that one goes again once done.
+    /// Claims `lane`'s single delivery; if held, the holder reruns when done.
     fn lane_claim(&self, lane: &str) -> bool {
         let mut inflight = self.lane_inflight();
         match inflight.get_mut(lane) {
@@ -572,8 +541,7 @@ impl Hub {
         true
     }
 
-    /// From now on `parent` hears the end of each of `child`'s turns (both exact ids): tags the
-    /// child and keeps the link. Turns done now are not reported.
+    /// `parent` hears each later turn end of `child` (exact ids): tags child, keeps link.
     pub(crate) fn lane_link(&self, parent: &str, child: &str, asked: bool) {
         // A session never becomes the child of itself or of its own descendant.
         if parent == child || self.lane_below(parent, child) {
@@ -582,9 +550,8 @@ impl Hub {
         let Some(s) = self.session_get(child) else {
             return;
         };
-        // A close sets the status before `lane_retire` takes this lock: read under it, a parent
-        // or child that closed meanwhile is never linked, and one that closes after has its link
-        // retired.
+        // Close sets status before `lane_retire` locks: an end closed meanwhile isn't linked; one
+        // closing after gets retired.
         let linked = self.lane_links(|links| {
             if !self.lane_open(parent) || !self.lane_open(child) {
                 return false;
@@ -600,8 +567,7 @@ impl Hub {
         self.set_tags(&s, Some(&set), &[], None);
     }
 
-    /// `session`'s turn started (its turn count counts it), with `provenance` for the whole turn
-    /// (`digest.rs`).
+    /// `session`'s turn started (counted), `provenance` for the whole turn (`digest.rs`).
     pub(super) fn lane_turn_started(&self, session: &Session, provenance: Option<&Value>) {
         self.lane_turn_on(session, reports_only(provenance));
         self.lane_turn_asked(session, provenance);
@@ -613,10 +579,8 @@ impl Hub {
         }
     }
 
-    /// `session`'s turn started (its turn count counts it) on the messages `provenance` names: a
-    /// subagent of the lane's parent that asked for it gets its report
-    /// (`lane_report_subagents.rs`). A carried turn's names the steers it carried
-    /// (`carried_turn.rs`).
+    /// Turn started on `provenance`'s messages: an asking parent subagent gets the report
+    /// (`lane_report_subagents.rs`); carried turns name their steers (`carried_turn.rs`).
     pub(super) fn lane_turn_asked(&self, session: &Session, provenance: Option<&Value>) {
         let parent = self.lane_report_parent(&session.id);
         if let Some(sub) =
@@ -627,8 +591,7 @@ impl Hub {
         }
     }
 
-    /// `session`'s turn started (its turn count counts it); `reports`: on lane reports only (a
-    /// carried turn's steers, `carried_turn.rs`).
+    /// Turn started; `reports`: on lane reports only (`carried_turn.rs`).
     pub(super) fn lane_turn_on(&self, session: &Session, reports: bool) {
         if reports {
             let turn = session.read_meta(|m| m.turn_count);
@@ -636,7 +599,6 @@ impl Hub {
         }
     }
 
-    /// The subagent of the lane's parent that asked for turn `turn` of session `id`.
     #[cfg(test)]
     pub(super) fn lane_turn_subagent(&self, id: &str, turn: u64) -> Option<Value> {
         self.lane_turns().subagents.get(&(id.to_owned(), turn)).cloned()
@@ -648,8 +610,7 @@ impl Hub {
         self.lane_turns().report_only.contains(&(id.to_owned(), turn))
     }
 
-    /// A prompt that is not a lane report is about to be steered into `session`: counted before
-    /// it reaches the agent, so any turn that ends while it is on its way reports.
+    /// Counts a non-report steer before it reaches the agent, so turns ending meanwhile report.
     pub(super) fn lane_steer_in<'a>(
         &'a self,
         session: &'a Session,
@@ -660,19 +621,17 @@ impl Hub {
             .then(|| SteerCount::new(&self.lane_reports.turns, &session.id, last))
     }
 
-    /// A local session's turn ended, or failed before its agent started (`turns.rs`): a lane's
-    /// report of it is made now, from this turn's own records and state, and queued; delivery
-    /// and its retries send that report and never read the lane again.
-    /// `turn` is its own number, read before its end let the next turn start.
+    /// A turn ended or failed pre-start (`turns.rs`): its report is built now from this turn's
+    /// state and queued; delivery never rereads the lane. `turn` was read before the next began.
     pub(super) fn lane_turn_ended(
         self: &Arc<Self>,
         session: &Arc<Session>,
         started: bool,
         turn: u64,
     ) {
-        // Reports left for its subagents that none of them will take (`lane_report_subagents.rs`).
+        // Drop subagent reports none will take (`lane_report_subagents.rs`).
         self.subagent_notices_sweep(session);
-        // One that failed to start left the lane stuck, so it reports whatever it took in.
+        // A failed start stuck the lane, so it reports regardless.
         let on_reports = self.lane_turns().end(&session.id, turn) && started;
         if !self.lane_links(|links| links.contains_key(&session.id)) {
             self.lane_turns().subagents.remove(&(session.id.clone(), turn));
@@ -693,10 +652,9 @@ impl Hub {
         self.lane_send(&session.id);
     }
 
-    /// `session`'s cut turn will not be continued after all (its retries ran out, or a chat past
-    /// its context window could not compact): its turn's report went out saying it was paused,
-    /// so its parent hears now that it is stranded and needs a prompt or `acpmux retry`
-    /// (`pause_state.rs`). Leo, 2026-11-24: "do they get stranded!?"
+    /// A cut turn won't resume (retries out, or compaction failed): its report said paused, so
+    /// the parent now hears it's stranded, needing a prompt or `acpmux retry` (`pause_state.rs`).
+    /// Leo, 2026-11-24: "do they get stranded!?"
     pub(super) fn lane_stranded(self: &Arc<Self>, session: &Arc<Session>) {
         if !self.lane_links(|links| links.contains_key(&session.id)) {
             return;
@@ -711,8 +669,7 @@ impl Hub {
         self.lane_send(&session.id);
     }
 
-    /// Sends `lane`'s queued report, one delivery at a time; a turn that ended meanwhile sends
-    /// after it.
+    /// Sends `lane`'s queued report, one at a time; later ends follow.
     fn lane_send(self: &Arc<Self>, lane: &str) {
         if !self.lane_claim(lane) {
             return;
@@ -726,9 +683,8 @@ impl Hub {
         });
     }
 
-    /// Delivers `lane`'s queued report. One the same as the last is dropped; past the cap it is
-    /// held (a newer turn's replaces it) and goes when the window frees a place; one the parent
-    /// refused stays queued and goes at the next turn end.
+    /// Repeats drop; past the cap it's held (newer replaces) until the window frees; refused
+    /// stays queued for the next turn end.
     async fn lane_deliver_ready(self: &Arc<Self>, lane: &str) {
         let now = now_ms();
         let Some(due) = self.lane_take_due(lane, now) else {
@@ -739,8 +695,8 @@ impl Hub {
         self.lane_hand_over(lane, due).await;
     }
 
-    /// A report held at the cap goes when the window frees a place, though the lane may end no
-    /// other turn. One timer a lane; it stops after its one send (a retired link sends nothing).
+    /// Sends a capped report when the window frees, even with no new turn. One timer per lane,
+    /// one send; retired links send nothing.
     fn lane_wake_held(self: &Arc<Self>, lane: &str, now: u64) {
         let wait = self.lane_links(|links| {
             let l = links.get_mut(lane).filter(|l| !l.wake)?;
@@ -757,9 +713,8 @@ impl Hub {
         });
     }
 
-    /// A still-waiting report held now (`due_report`) goes as it is once held `after` ms, unless
-    /// a newer one replaced it meanwhile, which arms its own. One timer a lane: arming one aborts
-    /// the one before, and it stops after its one send.
+    /// Sends a held still-waiting report as is after `after` ms unless replaced. One timer per
+    /// lane: rearming aborts the old; one send.
     fn lane_release_waiting_at(self: &Arc<Self>, lane: &str, after: u64) {
         let held = self.lane_links(|links| {
             let l = links.get_mut(lane)?;
@@ -805,7 +760,7 @@ impl Hub {
         })
     }
 
-    /// Hands the report [`Hub::lane_take_due`] took to the parent, and records it once taken.
+    /// Gives [`Hub::lane_take_due`]'s report to the parent; records it once taken.
     async fn lane_hand_over(
         self: &Arc<Self>,
         lane: &str,
@@ -816,7 +771,7 @@ impl Hub {
             return;
         }
         self.lane_report_reconcile_read(&parent, lane, report.turn);
-        // Counted from when the parent took it, not when it was taken: its admission may wait.
+        // Timed from the parent's take: admission may wait.
         let took = now_ms();
         self.lane_links(|links| {
             let Some(l) = links.get_mut(lane).filter(|l| l.parent == parent) else { return };
@@ -824,17 +779,15 @@ impl Hub {
         });
     }
 
-    /// The report of turn `turn` of `session`, which just ended.
-    /// `started`: its agent ran it. A turn that failed before its agent started has no reply
-    /// of its own, so none is read (the last one is the turn before's).
+    /// Report of `session`'s just-ended `turn`. `started` false: no reply of its own is read
+    /// (the last is the prior turn's).
     fn lane_capture(&self, session: &Session, turn: u64, started: bool) -> Report {
         let for_subagent = self.lane_turns().subagents.remove(&(session.id.clone(), turn));
         self.capture_report(session, turn, started, for_subagent)
     }
 
-    /// The report of `session`'s turn `turn`, which just ended, for the session that asked it a
-    /// question without waiting (`question_replies.rs`), and the asking subagent, if any.
-    /// `started` as in [`Hub::lane_capture`]: a turn whose agent never got the prompt has no reply.
+    /// Report of the just-ended turn for a non-waiting asker (`question_replies.rs`) and its
+    /// subagent. `started` as in [`Hub::lane_capture`].
     pub(super) fn lane_capture_reply(
         &self,
         session: &Session,
@@ -870,7 +823,7 @@ impl Hub {
         let shas = new_items(matches(&FULL_SHA, &reply), &[]);
         let name = summary.get("name").and_then(Value::as_str).unwrap_or(&session.id);
         let state = state(&summary);
-        // Still waiting (module docs): idle, its own work runs on, and its words say nothing new.
+        // Still waiting (module docs): idle, own work runs, nothing new said.
         let interim = started
             && state == "idle"
             && says_only_waiting(&reply)
@@ -893,15 +846,12 @@ impl Hub {
         }
     }
 
-    /// Whether work `session` started still runs past its turn and is sure to bring it a turn
-    /// that reports: a background task of the daemon that brings its end to the chat (module
-    /// docs).
+    /// Whether a daemon background task that will bring a reporting turn still runs (module docs).
     fn lane_own_work_runs(&self, session: &Session) -> bool {
         self.bg_notifying_count(session) > 0
     }
 
-    /// The lane's last reply, read from its last turn's transcript records; an error when they
-    /// cannot be read.
+    /// The lane's last reply from its last turn's transcript; errors if unreadable.
     fn lane_last_reply(&self, lane: &str, summary: &Value) -> Result<Option<String>> {
         let last_seq = summary.get("lastSeq").and_then(Value::as_u64).unwrap_or(0);
         let filter = EventFilter::parse(Some(&json!(["transcript"])))
@@ -922,20 +872,18 @@ impl Hub {
         s.is_some_and(|s| s.status() != SessionStatus::Closed)
     }
 
-    /// `id` was closed or purged: a link it is either end of is retired, so a lane no longer
-    /// reports to a closed parent and nothing of a closed lane stays here.
+    /// `id` closed or purged: retire links at either end, so nothing reports to or stays of it.
     pub(super) fn lane_retire(&self, id: &str) {
         self.lane_links(|links| links.retain(|lane, l| lane != id && l.parent != id));
         self.lane_turns().forget(id);
         self.lane_report_forget(id);
-        // Reports left for its subagents (`lane_report_subagents.rs`): none of them runs now.
+        // Its subagents' reports (`lane_report_subagents.rs`): none run now.
         crate::subagent_notice::forget(&crate::config::home(), id);
     }
 
-    /// Hands the report to the parent: accepted (queued, started, steered or held for the
-    /// person). A turn a subagent of the parent asked for without waiting goes to that subagent
-    /// while it runs (`lane_report_subagents.rs`), and to the parent, saying whose it was, once
-    /// it has ended.
+    /// Gives the report to the parent (queued, started, steered or held). A non-waiting
+    /// subagent's turn goes to it while running, else to the parent naming it
+    /// (`lane_report_subagents.rs`).
     pub(super) async fn lane_deliver(
         self: &Arc<Self>,
         parent: &str,
@@ -950,10 +898,9 @@ impl Hub {
             });
             return Ok(());
         };
-        // A lane that closed (or a parent that changed) since its report was taken has its link
-        // retired, and sends nothing. A parent's close that begins after this is refused at its
-        // queue (`queue.rs`, by the report's provenance kind). A lane closing after this check still sends this one report,
-        // of a turn that ended before its close.
+        // Lane closed or parent changed since: link retired, nothing sent. A later parent close
+        // is refused at its queue (`queue.rs`, by provenance kind); a later lane close still sends
+        // this pre-close report.
         if !self.lane_links(|links| links.get(lane).is_some_and(|l| l.parent == parent)) {
             return Ok(());
         }
@@ -983,8 +930,8 @@ impl Hub {
         self.lane_report_to_parent(p, lane, report).await
     }
 
-    /// The report's provenance: `{kind: "lane_report", from, fromName, to, turn, state,
-    /// details}`, the lane bound as its sender, and `forSubagent` for a subagent's turn.
+    /// Provenance `{kind: "lane_report", from, fromName, to, turn, state, details}`, lane as
+    /// bound sender, `forSubagent` if any.
     fn lane_report_provenance(&self, parent: &str, lane: &str, report: &Report) -> Value {
         let mut provenance = json!({
             "kind": KIND, "from": lane, "fromName": report.name, "to": parent,
@@ -994,14 +941,14 @@ impl Hub {
         if let Some(sub) = &report.for_subagent {
             provenance.set(super::lane_report_subagents::FOR_SUBAGENT, sub.clone());
         }
-        // The lane's id and harness, for the parent's queue list (`prompt_provenance.rs`).
+        // Lane id and harness for the parent's queue list (`prompt_provenance.rs`).
         let lane_session = self.session_get(lane);
         let sender = lane_session
             .map(|l| crate::prompt_provenance::BoundSender::of_session(&l.id, &l.meta()));
         crate::prompt_provenance::stamp_sender(provenance, sender.as_ref())
     }
 
-    /// Puts the report in parent `p`'s chat as a hub-set prompt; done once it is accepted.
+    /// Puts the report in `p`'s chat as a hub prompt; done when accepted.
     pub(super) async fn lane_report_to_parent(
         self: &Arc<Self>,
         p: Arc<Session>,
@@ -1025,10 +972,8 @@ impl Hub {
         };
         // The report is in once it is accepted, steered or queued.
         let hub = self.clone();
-        // Steered into a running turn (see above); a still-waiting report that went as it is
-        // after HELD_MAX_MS is no news, so it waits for the turn to end.
-        // A still-waiting report due only for a pull request it names first (`due_report`) is
-        // news, as `replace_ready_seen` takes it.
+        // Steers a running turn, except released still-waiting reports (no news). A waiting
+        // report naming a new PR (`due_report`) is news, per `replace_ready_seen`.
         let steer = (!report.interim || !report.prs.is_empty()) && !report.released;
         let run =
             tokio::spawn(async move { hub.prompt_with(&p, blocks, "acpmux", steer, opts).await });
@@ -1045,9 +990,8 @@ impl Hub {
     }
 }
 
-/// The records of the last turn, from its `turn_started` on (or as far back as
-/// [`MAX_TAIL_PAGES`] pages go), oldest first, and whether they are the whole turn (false: its
-/// start lies further back); `page(before)` reads the newest page below seq `before`.
+/// Last turn's records from `turn_started` (max [`MAX_TAIL_PAGES`]), oldest first, plus
+/// whether whole; `page(before)` reads the newest page below `before`.
 fn last_turn_records(
     last_seq: u64,
     mut page: impl FnMut(u64) -> Result<EventPage>,
@@ -1073,7 +1017,7 @@ fn last_turn_records(
     Ok((out, whole))
 }
 
-/// What a report's reply starts with when its turn's start lay past the pages read.
+/// Prefix for a reply whose turn began past the pages read.
 const CUT_NOTE: &str = "(its reply began before the records read; this is how it ends) ";
 
 /// `reply`, marked as cut when it is not the whole turn's.
@@ -1081,9 +1025,8 @@ fn cut_reply(reply: String, whole: bool) -> String {
     if whole { reply } else { format!("{CUT_NOTE}{reply}") }
 }
 
-/// `l`'s queued report to deliver now, without the pull requests reported before, and its key
-/// as queued (what `delivered` records as the last): none when it is the same as the last
-/// (dropped) or past the cap (held).
+/// `l`'s report due now, minus reported PRs, with its queued key (for `delivered`); none if
+/// a repeat (dropped) or capped (held).
 fn due_report(l: &mut Link, now: u64) -> Option<(Report, String)> {
     l.sent.retain(|t| now.saturating_sub(*t) < WINDOW_MS);
     let ready = l.ready.as_ref()?;
@@ -1097,14 +1040,14 @@ fn due_report(l: &mut Link, now: u64) -> Option<(Report, String)> {
     }
     let mut report = ready.clone();
     report.prs = new_items(report.prs, &l.prs);
-    // A still-waiting turn's report stays queued for the next one to replace (module docs).
+    // A still-waiting report waits to be replaced (module docs).
     if report.interim && report.prs.is_empty() {
         return None;
     }
     Some((report, ready.key()))
 }
 
-/// How long `l`'s queued report waits for the cap to free a place: none when nothing is held.
+/// Wait until the cap frees for the queued report; none if nothing held.
 fn held_for(l: &Link, now: u64) -> Option<u64> {
     l.ready.as_ref()?;
     if l.sent.len() < MAX_REPORTS {
@@ -1114,8 +1057,8 @@ fn held_for(l: &Link, now: u64) -> Option<u64> {
     Some((oldest + WINDOW_MS).saturating_sub(now).max(1))
 }
 
-/// Records on `l` that `report` (from `due_report`, queued with `key`) reached the parent at `now`.
-/// The last is the queued key, so a repeat still naming a reported pull request is dropped.
+/// Records `report` (queued as `key`) delivered at `now`. The last is the queued key, so a
+/// repeat naming a reported PR drops.
 fn delivered(l: &mut Link, report: &Report, key: String, now: u64) {
     if l.ready.as_ref().is_some_and(|r| r.prompt_id == report.prompt_id) {
         l.ready = None;
@@ -1125,22 +1068,20 @@ fn delivered(l: &mut Link, report: &Report, key: String, now: u64) {
     l.sent.push(now);
 }
 
-/// A newer turn's report replaces one still queued, keeping the pull requests only that one
-/// named, and counting a still-waiting one it folds in. A still-waiting turn's report never
-/// replaces one that is news: that one stays queued, to go as it is.
+/// A newer report replaces the queued one, keeping its unique PRs and counting a folded
+/// still-waiting one. Still-waiting never replaces news.
 #[cfg(test)]
 fn replace_ready(newer: Report, queued: Option<Report>) -> Report {
     replace_ready_seen(newer, queued, &[])
 }
 
-/// [`replace_ready`] on a link whose reports already named `reported`: a still-waiting turn
-/// naming only those is no news (review of #39105 at e8aeb72, F2).
+/// [`replace_ready`] given `reported`: a waiting turn naming only those is no news (review
+/// of #39105 at e8aeb72, F2).
 fn replace_ready_seen(mut newer: Report, queued: Option<Report>, reported: &[String]) -> Report {
     let Some(queued) = queued else { return newer };
     if newer.interim && !queued.interim {
-        // A still-waiting turn that names a pull request the news does not is news itself: it
-        // replaces the news as any newer report does, under its own turn and id (review of
-        // #39105 at bfdb6cd, F2). One that names none leaves the news queued as it is.
+        // A waiting turn naming a PR the news lacks is news: it replaces it under its own turn
+        // and id (review of #39105 at bfdb6cd, F2); else the news stays.
         if newer.prs.iter().all(|pr| queued.prs.contains(pr) || reported.contains(pr)) {
             return queued;
         }

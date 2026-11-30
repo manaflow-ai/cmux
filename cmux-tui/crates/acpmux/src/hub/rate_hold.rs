@@ -123,45 +123,39 @@ use super::*;
 use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
-/// The context past which a chat is compacted before its first turn after a reset.
-/// 200K: no chat under 300K got a 429 on 2026-11-16 to 11-18 (1,272 turns), and a request past
-/// 200K input tokens is a long-context request, with the provider's lower limits.
+/// Post-reset compaction threshold: 200K+ is long-context (lower limits); none under 300K
+/// got a 429 in 1,272 turns, 2026-11-16..18.
 pub(super) const COMPACT_BEFORE_TOKENS: u64 = 200_000;
 
-/// The shortest hold when nothing says when the limit resets: a per-minute rate limit's window.
+/// Unknown reset: one per-minute window.
 pub(super) const MIN_HOLD_MS: u64 = 60_000;
 
 /// The longest backoff when nothing says when the limit resets.
 pub(super) const MAX_HOLD_MS: u64 = 30 * 60_000;
 
-/// Turns in a row that fail on the limit before the chat parks (1 + 2 + 4 + 8 + 16 minutes of
-/// backoff before it: about half an hour).
+/// Limit failures in a row before parking (~30 min of backoff).
 pub(super) const PARK_AFTER: u32 = 6;
 
 /// A parked chat tells the session it reports to at most this often.
 pub(super) const NOTICE_EVERY_MS: u64 = 30 * 60_000;
 
-/// The machine a `rate_limit_held` or `rate_limit_parked` record was written on: the limit is
-/// the login's on that machine (`restore_rate_hold`).
+/// The limit is per machine's login (`restore_rate_hold`).
 fn hold_host() -> String {
     crate::hand::pair::hostname()
 }
 
-/// Whether a hold record names a machine other than this one. A record from before hosts were
-/// written names none and holds as before.
+/// A hostless (older) record still holds.
 fn held_elsewhere(msg: &Value) -> bool {
     msg.get("host").and_then(Value::as_str).is_some_and(|host| host != hold_host())
 }
 
-/// The least a chat with `strikes` turns in a row failed on the limit waits: `base` (the
-/// continuation's minute, [`backoff_base`]), doubling with each strike, at most [`MAX_HOLD_MS`].
+/// `base` ([`backoff_base`]) doubled per strike, at most [`MAX_HOLD_MS`].
 pub(super) fn backoff_ms(strikes: u32, base: u64) -> u64 {
     let doublings = strikes.saturating_sub(1).min(16);
     base.saturating_mul(1 << doublings).min(MAX_HOLD_MS.max(base))
 }
 
-/// The backoff's first wait, from the continuation's configured waits: the second (60 s by
-/// default, a per-minute limit's window), else the only one.
+/// The second wait (default 60 s, a per-minute window), else the only one.
 pub(super) fn backoff_base(delays: &[u64]) -> u64 {
     delays.get(1).or(delays.first()).copied().unwrap_or(MIN_HOLD_MS)
 }
@@ -172,18 +166,17 @@ pub(crate) struct RateHold {
     state: StdMutex<HoldState>,
     /// The deadline moved or the hold ended: the timer looks again.
     changed: Notify,
-    /// The deadline passed while a continuation waits for it ([`Hub::wait_rate_hold`]).
+    /// Deadline hit ([`Hub::wait_rate_hold`]).
     due: Notify,
     /// The chat's log was read for its hold once ([`Hub::restore_rate_hold`]).
     restored: std::sync::atomic::AtomicBool,
 }
 
-/// What a retry or the person's own prompt did to a parked chat ([`Hub::unpark_rate_hold`]).
+/// [`Hub::unpark_rate_hold`]'s result.
 pub(super) enum Unparked {
     /// The continuation of this cut turn that waited goes on now, with what queued.
     Continues(String),
-    /// None waited: the hold ended, and the queue's next turn carries the continuation's words
-    /// and what queued.
+    /// None waited; the next queued turn carries it.
     Queue,
     /// None waited and nothing queued: the hold ended.
     Released,
@@ -201,16 +194,13 @@ struct HoldState {
     continuation: bool,
     /// Turns in a row that failed on the limit; a turn that ends well clears them.
     strikes: u32,
-    /// Since when the chat is parked (Unix ms): held with no deadline until a retry or the
-    /// person's own prompt.
+    /// Parked since (Unix ms), until a retry or prompt.
     parked: Option<u64>,
     /// When the chat last told the session it reports to that it parked.
     noticed_at: Option<u64>,
-    /// The park is its strikes' ([`Hub::park_rate_hold`]), not a person's Stop: it lifts
-    /// itself once its backoff ran out ([`Hub::spawn_park_lift`]).
+    /// Strikes' park: lifts after backoff ([`Hub::spawn_park_lift`]).
     lifts_itself: bool,
-    /// The agent process quit on the limit between turns ([`Hub::hold_at_exit`]): the chat's
-    /// stop count then ([`Session::stops`]). The timer's lift at the reset starts the agent again.
+    /// [`Session::stops`] at a limit quit ([`Hub::hold_at_exit`]); reset restarts the agent.
     revive: Option<u64>,
 }
 
@@ -235,17 +225,15 @@ impl RateHold {
         self.lock().strikes
     }
 
-    /// When a parked chat may be taken back by a retry that is not the person's own
-    /// (`retry_turn.rs` `retry_rate_gate`): its backoff of its strikes ([`backoff_ms`] from
-    /// [`MIN_HOLD_MS`], at most [`MAX_HOLD_MS`]) after it parked. None when it is not parked.
+    /// Earliest non-person retry (`retry_turn.rs` `retry_rate_gate`): [`backoff_ms`] from
+    /// [`MIN_HOLD_MS`] after parking; None unless parked.
     pub(crate) fn retry_at(&self) -> Option<u64> {
         let s = self.lock();
         let parked = s.parked?;
         Some(parked.saturating_add(backoff_ms(s.strikes, MIN_HOLD_MS)))
     }
 
-    /// Whether the limit has the chat: held, parked, or with a strike. A Stop parks such a chat
-    /// ([`Hub::park_at_stop`]).
+    /// A Stop parks such a chat ([`Hub::park_at_stop`]).
     pub(super) fn limited(&self) -> bool {
         let s = self.lock();
         s.until.is_some() || s.parked.is_some() || s.strikes > 0
@@ -253,8 +241,7 @@ impl RateHold {
 }
 
 impl Hub {
-    /// Holds `session` until `until` (absolute ms) for its cut turn `turn`: no turn starts
-    /// before. A held chat's deadline moves to `until`. One timer per chat.
+    /// No turn before `until` (ms); moves a held deadline. One timer per chat.
     pub(super) fn hold_for_rate_limit(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -271,8 +258,7 @@ impl Hub {
             if s.parked.is_some() {
                 return;
             }
-            // Each failure is recorded, a strike with it: a restart reads the hold and the
-            // strikes back from the last record ([`Hub::restore_rate_hold`]).
+            // Records each strike for [`Hub::restore_rate_hold`].
             let changed = s.until != Some(until) || !continuation;
             s.until = Some(until);
             if changed {
@@ -344,17 +330,15 @@ impl Hub {
         }
     }
 
-    /// Whether no turn may start in `session` now: it is held, or its continuation decides.
+    /// Held or parked: no turn may start.
     pub(super) fn rate_held(session: &Session) -> bool {
         let s = session.rate_hold.lock();
         s.until.is_some() || s.parked.is_some()
     }
 
-    /// Whether `session` hibernates through its hold although its queue and its continuation
-    /// wait (`idle.rs` `idle_eligible`): parked, or held until further away than its idle
-    /// period, and no continuation is pending but one waiting on the hold. The hold's timer (or
-    /// the retry or prompt that unparks it) sends the continuation, or lets the queue's next
-    /// turn go, and that turn starts the agent again. False while hibernation is off.
+    /// Whether `session` hibernates through its hold (`idle.rs` `idle_eligible`): parked, or
+    /// held past its idle period with only the hold's continuation pending; the lift restarts
+    /// the agent. False with hibernation off.
     pub(super) fn sleeps_through_hold(&self, session: &Session) -> bool {
         let Some(idle) = *self.idle_child.lock().unwrap_or_else(|e| e.into_inner()) else {
             return false;
@@ -367,8 +351,7 @@ impl Hub {
                 (None, None) => return false,
             }
         };
-        // The chat's period under the daemon's idle policy (`residency.rs`): under `adaptive-v1` a
-        // hold longer than its period hibernates it, as its idle timer does.
+        // `adaptive-v1` (`residency.rs`): a hold past the period hibernates.
         let idle =
             u64::try_from(self.idle_period_for(session, idle).as_millis()).unwrap_or(u64::MAX);
         until > now_ms().saturating_add(idle) && self.continuation_waits_on_hold(session)
@@ -379,14 +362,12 @@ impl Hub {
         self.lift_hold(session, None, why);
     }
 
-    /// Ends `session`'s hold only while it is still the one for cut turn `turn`: a continuation
-    /// whose own turn hit the limit again left a newer hold, which stays.
+    /// Only if still `turn`'s hold: a re-limited continuation's newer hold stays.
     pub(super) fn lift_rate_hold_of(&self, session: &Session, turn: &str, why: &str) {
         self.lift_hold(session, Some(turn), why);
     }
 
-    /// A parked chat's hold ends only by [`Hub::unpark_rate_hold`]: a continuation that Stop or
-    /// close woke, or that skipped, leaves it parked.
+    /// A park ends only by [`Hub::unpark_rate_hold`].
     fn lift_hold(&self, session: &Session, of: Option<&str>, why: &str) {
         let hold = &session.rate_hold;
         let (turn, strikes) = {
@@ -408,13 +389,9 @@ impl Hub {
         session.queue_moved.notify_waiters();
     }
 
-    /// Holds `session` the moment its turn `turn` failed on the rate limit, before its
-    /// continuation's wait is known: until the error's reset, else the account window's, else
-    /// the turn's `retry-after` (`not_before`), else [`MIN_HOLD_MS`] from now. Whatever comes in
-    /// meanwhile queues.
-    ///
-    /// It is a strike of the chat: its continuation waits at least [`backoff_ms`] of the
-    /// strikes (`auto_resume.rs`), and the [`PARK_AFTER`]th parks it. True when it parked.
+    /// Holds `session` on a limit failure: until the error's reset, else the account window's,
+    /// `retry-after` (`not_before`), or [`MIN_HOLD_MS`]. A strike ([`backoff_ms`],
+    /// `auto_resume.rs`); the [`PARK_AFTER`]th parks: true.
     pub(super) fn hold_at_failure(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -439,12 +416,9 @@ impl Hub {
         false
     }
 
-    /// `session`'s agent process quit between turns on the account's limit, saying `error`
-    /// (`permissions.rs`, its `exited` record's `reason: "rate_limit"`): a strike that holds the
-    /// chat as a turn's 429 does ([`Hub::hold_at_failure`]), at least [`backoff_ms`] of its
-    /// strikes, and the hold's lift at the reset starts the agent again ([`Hub::revive_at_reset`]).
-    /// A turn that runs or was cut by this exit is the turn's to hold (`auto_resume.rs`); a chat
-    /// already held for the same 429 takes no second strike, and a parked one stays parked.
+    /// Agent quit on the limit between turns (`permissions.rs`, `reason: "rate_limit"`): a strike
+    /// as [`Hub::hold_at_failure`]; reset restarts it ([`Hub::revive_at_reset`]). A live or cut
+    /// turn holds itself (`auto_resume.rs`); a same-429 hold adds no strike; parked stays.
     pub(super) async fn hold_at_exit(self: &Arc<Self>, session: &Arc<Session>, error: &str) {
         if session.turn().is_some() || session.turn_claimed() {
             return;
@@ -472,11 +446,9 @@ impl Hub {
         }
     }
 
-    /// The hold an agent's limit exit set lifted at its reset ([`Hub::hold_at_exit`]): the agent
-    /// starts again on its conversation by the lazy start every warm, model or mode change uses
-    /// (`child_for_since`: its cold start and `session/load`), and no prompt goes to it. Only a
-    /// chat still down since the exit: not one stopped, closed or deleted since (its stop count
-    /// moved, or it is not `Disconnected`), nor one a prompt started meanwhile.
+    /// The reset of a limit exit's hold: lazy restart (`child_for_since`: cold start,
+    /// `session/load`), no prompt. Skipped if since stopped, closed, deleted (stop count moved,
+    /// not `Disconnected`) or started by a prompt.
     fn revive_at_reset(self: &Arc<Self>, session: &Arc<Session>, stops: u64) {
         let (hub, session) = (self.clone(), session.clone());
         // One per lifted hold; the start is bounded by `ensure_child`'s own limits.
@@ -499,10 +471,8 @@ impl Hub {
         });
     }
 
-    /// Whether the turn of `session` that started at `turn_seq` failed with `error` on the
-    /// account's limit before its model read a word: the limit's error, and no record since its
-    /// start shows the model at work (`tap.rs` `logged_from_the_model`) but Claude Code's own line
-    /// of that error (`model: "<synthetic>"`). Read back from the log's end to the first sign.
+    /// Limit error before the model read a word: no record since `turn_seq` but Claude Code's
+    /// synthetic error line (`tap.rs` `logged_from_the_model`). Scans back from the log's end.
     pub(super) fn unread_by_limit(&self, session: &Session, turn_seq: u64, error: &str) -> bool {
         if super::turn_errors::resume_cause(error, error) != Some("rate_limit") {
             return false;
@@ -528,10 +498,7 @@ impl Hub {
         session.rate_hold.lock().strikes = 0;
     }
 
-    /// Parks `session` after `strikes` turns in a row failed on the limit: held with no
-    /// deadline, its continuation waits for a retry or the person's prompt, and the session it
-    /// reports to gets
-    /// one line (at most once per [`NOTICE_EVERY_MS`]).
+    /// Holds until retry or prompt; tells the reporting session once per [`NOTICE_EVERY_MS`].
     fn park_rate_hold(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -565,11 +532,9 @@ impl Hub {
         }
     }
 
-    /// A Stop of a chat the limit has ([`RateHold::limited`]) parks it instead of releasing it:
-    /// it starts nothing by itself, and what comes in queues until `acpmux retry` or the
-    /// person's own prompt. With `keeps_continuation`, the continuation that waits stays and
-    /// goes on with the retry; without, the Stop took it. Recorded once, with no notice: the
-    /// person stopped it.
+    /// A Stop of a [`RateHold::limited`] chat parks it: input queues until `acpmux retry` or the
+    /// person's prompt. `keeps_continuation` keeps the waiting continuation for the retry.
+    /// Recorded once, no notice.
     pub(super) fn park_at_stop(&self, session: &Session, keeps_continuation: bool) {
         let (turn, strikes) = {
             let mut s = session.rate_hold.lock();
@@ -592,8 +557,7 @@ impl Hub {
         );
     }
 
-    /// The one line a parked chat sends the session it reports to (its lane's parent, else the
-    /// session that started it). None to tell: the record and the row say it.
+    /// Tells the lane's parent, else the starter. None: record and row suffice.
     fn tell_rate_park(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -629,12 +593,9 @@ impl Hub {
         });
     }
 
-    /// A retry (`why` "retry") or the person's own prompt ("prompt") of a parked `session`:
-    /// unparked, its strikes at most one short of parking again. Whatever a person's Stop held
-    /// goes in now: the person acted. Its waiting continuation goes on now (compacted first
-    /// past [`COMPACT_BEFORE_TOKENS`]) and folds what queued into its one turn
-    /// ([`Hub::rate_hold_due`]). With none waiting the hold ends, and when anything queued the
-    /// queue's next turn carries the continuation's words. None when the chat is not parked.
+    /// Retry (`why` "retry") or prompt ("prompt") unparks, strikes one short of parking, and
+    /// frees a Stop's hold. A waiting continuation runs now (compacted past
+    /// [`COMPACT_BEFORE_TOKENS`]) folding the queue ([`Hub::rate_hold_due`]). None unless parked.
     pub(super) fn unpark_rate_hold(&self, session: &Arc<Session>, why: &str) -> Option<Unparked> {
         let (turn, waits, strikes) = {
             let mut s = session.rate_hold.lock();
@@ -653,8 +614,7 @@ impl Hub {
             "rate_limit_unparked",
             json!({"turnId": turn, "why": why, "continues": waits, "strikes": strikes}),
         );
-        // The person acted: a person's Stop's hold of other agents' messages ends (`cancel.rs`).
-        // The limit still holds them until the continuation folds them, or the lift below.
+        // Ends a Stop's message hold (`cancel.rs`); the limit still holds them.
         let stop_hold = session.stop_hold.load(std::sync::atomic::Ordering::SeqCst);
         self.release_held_agent_messages(session, stop_hold);
         if waits {
@@ -675,8 +635,7 @@ impl Hub {
         Some(if queued { Unparked::Queue } else { Unparked::Released })
     }
 
-    /// The person's own prompt (`inbox::persons_prompt`), queued in a parked chat, takes it
-    /// back as a retry does ([`Hub::unpark_rate_hold`]).
+    /// A person's queued prompt (`inbox::persons_prompt`) unparks.
     pub(super) fn persons_prompt_unparks(
         &self,
         session: &Arc<Session>,
@@ -688,19 +647,12 @@ impl Hub {
         }
     }
 
-    /// After a restart or a takeover: the hold, the park and the strikes `session`'s log says it
-    /// had, before its queue and its continuation go on (`queue.rs` `resume_restored_as`). A
-    /// NIGHTLY update's restart came back with no hold on 2026-11-18, and the chat failed 5 more
-    /// turns on the 429. The last of its `rate_limit_*` records says it, read back no further
-    /// than a turn that ended well, which cleared them all:
-    ///
-    /// - `rate_limit_held` before its `until`: held until then, with its own timer; the
-    ///   continuation the restore arms takes the hold over. Past it, nothing holds.
-    /// - `rate_limit_parked`: parked, no timer and no turn, until a retry or the person's own
-    ///   prompt; its notice counts as sent then.
-    /// - `rate_limit_lifted`, `rate_limit_unparked`: nothing holds.
-    ///
-    /// Each carries the strikes, which carry over.
+    /// After a restart or takeover, restores hold, park and strikes from the log before the
+    /// queue goes on (`queue.rs` `resume_restored_as`); a 2026-11-18 NIGHTLY restart lost one and
+    /// failed 5 more turns. The last `rate_limit_*` since a good turn decides; strikes carry:
+    /// - `rate_limit_held`: held to `until`, if ahead.
+    /// - `rate_limit_parked`: parked, notice sent.
+    /// - `rate_limit_lifted`/`rate_limit_unparked`: free.
     pub(super) fn restore_rate_hold(self: &Arc<Self>, session: &Arc<Session>) {
         let hold = &session.rate_hold;
         if hold.restored.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -714,9 +666,8 @@ impl Hub {
             b"turn_result",
         ];
         let mut last = None;
-        // Every kind it reads is in the log's kind copies (`store/kind_index.rs`): a chat with no
-        // completed turn near its end reads its copies, not its whole log back from the end, at
-        // every start (ask-5136ca7948).
+        // Kinds indexed (`store/kind_index.rs`): no whole-log scan at each start when no turn
+        // completed lately (ask-5136ca7948).
         let scanned = self.store.scan_back_indexed(
             &session.id,
             0,
@@ -731,8 +682,7 @@ impl Hub {
             },
         );
         let (Ok(()), Some(last)) = (scanned, last) else { return };
-        // A hold another machine wrote is its login's limit, not this machine's: a chat moved
-        // to a Cloud machine answers on the team's gateway there, so it starts unheld.
+        // Another machine's hold is its login's (a Cloud chat uses the team gateway).
         if held_elsewhere(&last.msg) {
             tracing::info!(session = %session.id, kind = %last.kind, "rate hold of another machine not restored");
             return;
@@ -789,14 +739,10 @@ impl Hub {
         }
     }
 
-    /// A chat its strikes parked at `parked_at` takes itself back once its backoff ran out:
-    /// [`backoff_ms`] of its strikes from the continuation's minute ([`backoff_base`]), so half
-    /// an hour with the default waits. Its continuation then goes on as at a retry
-    /// ([`Hub::unpark_rate_hold`]: compacted first past [`COMPACT_BEFORE_TOKENS`], with what
-    /// queued as one turn), and a 429 again is the next strike, which parks it again: one request
-    /// per half hour, never a dead chat (Leo, 2026-11-24: "didn't we build auto retries for
-    /// this? why do they fail instead of waiting it out?"). Until then the park stays: a person's
-    /// Stop, retry or prompt, or a new park, ends this lift, and a closed chat is not lifted.
+    /// Lifts a strike park after [`backoff_ms`] from [`backoff_base`] (30 min by default), as a
+    /// retry ([`Hub::unpark_rate_hold`]); a 429 re-parks: one request per half hour, never a dead
+    /// chat (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail instead of
+    /// waiting it out?"). Stop, retry, prompt, new park or close cancels it.
     fn spawn_park_lift(self: &Arc<Self>, session: &Arc<Session>, parked_at: u64) {
         let hub = self.clone();
         let weak = Arc::downgrade(session);
@@ -817,10 +763,8 @@ impl Hub {
         });
     }
 
-    /// A `rate_limit` continuation of `turn` waits here for the hold's deadline `until`, or for
-    /// `wake` (Stop, close, a turn that took the chat: the hold then ends, unless the chat is
-    /// parked). True when the deadline came: the continuation then decides
-    /// ([`Hub::rate_hold_due`]).
+    /// Waits for `until` or `wake` (Stop, close, takeover: ends the hold unless parked). True at
+    /// the deadline ([`Hub::rate_hold_due`] decides).
     pub(super) async fn wait_rate_hold(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -834,8 +778,7 @@ impl Hub {
                 () = session.rate_hold.due.notified() => {}
                 () = wake.notified() => break false,
             }
-            // A permit an earlier hold's timer left is no deadline of this one; a parked chat
-            // has none, and waits for its retry (`unpark_rate_hold` sets the deadline to now).
+            // Stale permits ignored; parked waits until `unpark_rate_hold` sets now.
             let deadline = session.rate_hold.lock().until;
             if deadline.is_none_or(|until| now_ms() >= until) {
                 break true;
@@ -847,11 +790,8 @@ impl Hub {
         came
     }
 
-    /// At the reset: whether `session`'s continuation folds into the queue's next turn. When
-    /// anything waits in the queue (a message, a notice, the person's prompt), the continuation
-    /// is not sent: the held prompts of the cut turn go on, the next turn carries the
-    /// continuation's words (`rate_note`), and the hold ends. Otherwise the hold ends and the
-    /// continuation runs alone.
+    /// At the reset: if anything queued, the cut turn's held prompts go on, the next turn carries
+    /// the words (`rate_note`) and the continuation is not sent; else it runs alone.
     pub(super) fn rate_hold_due(
         &self,
         session: &Arc<Session>,
@@ -864,8 +804,7 @@ impl Hub {
             return false;
         }
         *session.rate_note.lock().unwrap_or_else(|e| e.into_inner()) = Some(note);
-        // What the cut turn held, and every agent message a failed turn held: they waited only
-        // for the limit, and go in together as one turn.
+        // The cut turn's and failed turns' held messages go in as one turn.
         let mut release: Vec<String> = held.to_vec();
         release.extend(
             session
@@ -879,7 +818,7 @@ impl Hub {
         true
     }
 
-    /// The continuation's words a folded continuation left for the chat's next turn, taken.
+    /// Takes a folded continuation's words.
     pub(super) fn take_rate_note(session: &Session) -> Option<String> {
         session.rate_note.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
@@ -894,16 +833,12 @@ impl Hub {
 }
 
 impl Hub {
-    /// Whether a prompt with `provenance` waits for `session`'s hold: every one but acpmux's own
-    /// continuation of the held turn (`auto_resume` provenance whose `turnId` is the hold's turn),
-    /// which runs once the hold is due. Before, every `auto_resume` prompt went past it: a
-    /// stopped sub-session's resume (`reason: "stopped"`, `subsession_resume.rs`) and a restart's
-    /// continuation of another turn too, each a full-context request into the limit.
+    /// All prompts wait but the held turn's own `auto_resume` (its `turnId`): others, like
+    /// `subsession_resume.rs` or a restart's, sent full context into the limit.
     pub(super) fn rate_holds(session: &Session, provenance: Option<&Value>) -> bool {
         Self::rate_held(session) && !Self::held_turns_own(session, provenance)
     }
 
-    /// Whether `provenance` is acpmux's own continuation of the turn `session` is held for.
     fn held_turns_own(session: &Session, provenance: Option<&Value>) -> bool {
         let Some(p) = provenance else { return false };
         let field = |k: &str| p.get(k).and_then(Value::as_str);
@@ -918,9 +853,8 @@ impl Hub {
 }
 
 impl Hub {
-    /// A continuation's wait for its attempt at `next_at`: a `rate_limit` one waits for the chat's
-    /// hold ([`Hub::wait_rate_hold`]), any other for its delay. Either ends early when its mark
-    /// goes (`Wake`): Stop, close, a turn that took the chat.
+    /// `rate_limit`: the hold ([`Hub::wait_rate_hold`]); else the delay. `Wake` (Stop, close,
+    /// takeover) ends it early.
     pub(super) async fn wait_retry(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -963,8 +897,7 @@ pub(crate) fn park_line(name: &str, strikes: u32, context: Option<u64>) -> Strin
     )
 }
 
-/// "rate-limited until 04:30Z": a hold's deadline `until` (Unix ms), in UTC (`acpmux ls`, the
-/// session row, a refused retry).
+/// "rate-limited until 04:30Z" (`acpmux ls`, rows, retries).
 pub(crate) fn until_line(until: u64) -> String {
     let at = i64::try_from(until).ok().and_then(chrono::DateTime::from_timestamp_millis);
     match at {

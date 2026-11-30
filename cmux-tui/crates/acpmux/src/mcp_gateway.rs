@@ -1,45 +1,24 @@
-//! The `cmux` MCP server of every chat, served by the daemon over loopback HTTP instead of as a
-//! stdio child of each harness. On Leo's NIGHTLY (2026-11-17, 15 open chats) each harness held
-//! its own `cmux mcp serve` and that server's children for as long as the harness ran, most of
-//! them for chats idle for days: 186 processes. Leo, 2026-11-16: "Agents stay alive if they need
-//! to. Idle ones can obviously die".
+//! Each chat's `cmux` MCP server, served by the daemon over loopback HTTP, not a stdio child
+//! per harness: 186 processes on Leo's NIGHTLY (2026-11-17, 15 chats, most idle for days). Leo,
+//! 2026-11-16: "Agents stay alive if they need to. Idle ones can obviously die".
 //!
-//! A harness gets `{"type": "http", "url": "http://127.0.0.1:PORT/mcp/<session>"}` with a bearer
-//! token in place of the stdio `cmux` server ([`register`], `agent_tools::AgentTools::via_gateway`).
-//! The daemon starts the chat's `cmux mcp serve` on its first request, with the command, env and
-//! folder the stdio launch would have had, relays each request and routes each answer back by id,
-//! and stops the server after [`IDLE_STOP`] with no request in flight. The next request starts it
-//! again and replays the harness's `initialize` first, so the harness never sees the restart.
-//! Nothing of acpmux's runs under a harness, so the idle pass's census never has to recognize it
-//! (cmux#28933's class), and an idle chat holds no tool server process.
+//! A harness gets `{"type": "http", "url": "http://127.0.0.1:PORT/mcp/<session>"}` and a bearer
+//! token ([`register`], `agent_tools::AgentTools::via_gateway`). The daemon starts the chat's
+//! `cmux mcp serve` on first request (the stdio launch's command, env, folder), relays by id,
+//! stops it after [`IDLE_STOP`] idle, and replays `initialize` on restart. Nothing runs under
+//! a harness (cmux#28933's class).
 //!
-//! The token is HMAC-SHA256 of the session id under a key kept with the port in
-//! `run/mcp-gateway.json` (0600). The next daemon (an app update) binds the same port and takes the
-//! same tokens, and finds each chat's launch in `run/mcp/<session>.gateway.json` (0600), so a
-//! harness it adopts keeps its tools. A harness's config names a port, so the gateway never gives
-//! up one it advertised: it waits [`HANDOVER_WAIT`] for the daemon it replaces to let the kept
-//! port go ([`bind_kept`]) instead of taking a free one on the first `Address in use`, and when it
-//! does have to move it remembers the port it left and binds it as well, as soon as it is free, for
-//! the chats configured there (`earlier` in the record, [`bind_at`]).
+//! Token: HMAC-SHA256 of the session id under a key kept with the port in `run/mcp-gateway.json`
+//! (0600); launches in `run/mcp/<session>.gateway.json` (0600), so the next daemon keeps adopted
+//! harnesses' tools. It waits [`HANDOVER_WAIT`] for the kept port ([`bind_kept`]); if moved, it
+//! binds the old one too once free (`earlier`, [`bind_at`]).
 //!
-//! acpmux's own tool servers (`tools_mcp.rs` `SERVERS`) run in the daemon too, at
-//! `/mcp/<session>/tools` with the same token: each of their upstream specs in the chat's
-//! `cmux mcp serve` names it (`http`, [`tools_endpoint`]), so that server starts no
-//! `acpmux tools-mcp` either. A request there runs the servers in-process, in a
-//! [`crate::tool_env`] scope with the env the chat's `tools-mcp` would have had and this daemon
-//! run's caller token for the session in the url; their calls go to the daemon's own socket over
-//! one connection per chat, as the chat's `tools-mcp` did.
+//! acpmux's tool servers (`tools_mcp.rs` `SERVERS`) run in-process at `/mcp/<session>/tools`
+//! ([`tools_endpoint`]) in a [`crate::tool_env`] scope with the chat's `tools-mcp` env and
+//! token. Without the `cmux` server each is an HTTP entry at `/mcp/<session>/tools/<server>`
+//! ([`Gateway::server_endpoint`]), not five stdio processes per chat (2026-11-21).
 //!
-//! A chat with no `cmux` server (the person has not said yes to cmux's tools in agents) has
-//! acpmux's own servers as entries of their own, each its own stdio process under the harness:
-//! five per chat on Leo's Mac, 2026-11-21. Each of them is an HTTP entry under its own name
-//! instead, at `/mcp/<session>/tools/<server>` ([`Gateway::server_endpoint`]), so its tool names
-//! stay the same and no process of theirs runs under the harness
-//! (`agent_tools::AgentTools::via_gateway`).
-//!
-//! Only loopback, only a request whose `Host` names this listener and that carries no `Origin`
-//! (no page in a browser reaches it), only `/mcp/<session>`, `/mcp/<session>/tools` and
-//! `/mcp/<session>/tools/<server>` with that session's token.
+//! Only loopback, a `Host` naming this listener, no `Origin`, these routes, that session's token.
 
 use anyhow::{Context as _, Result, anyhow};
 use cmux_process::{Child, Command};
@@ -55,48 +34,42 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::process::ChildStdin;
 use tokio::sync::{oneshot, watch};
 
-/// A chat's server ends after this long with no request in flight; its next request starts it
-/// again. The same window as an upstream's in `cmux mcp serve` (`upstream::IDLE_STOP`).
+/// Idle time before a chat's server stops; matches `upstream::IDLE_STOP`.
 pub const IDLE_STOP: Duration = Duration::from_secs(10 * 60);
-/// `0` keeps every chat's `cmux` server a stdio child of its harness, as before.
+/// `0`: `cmux` as a stdio child.
 pub const OFF_ENV: &str = "ACPMUX_MCP_GATEWAY";
 /// How often the idle servers are looked for.
 const REAP_EVERY: Duration = Duration::from_secs(30);
 /// A started server's replayed `initialize`.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
-/// After its stdin closes, a server has this long to end its own children and exit.
+/// Exit grace after stdin closes.
 const STOP_GRACE: Duration = Duration::from_secs(3);
-/// How long a gateway waits for the kept port before taking a free one ([`bind_kept`]): long
-/// enough for the daemon it hands over from to let the port go.
+/// Wait for the old daemon to free the kept port ([`bind_kept`]).
 pub const HANDOVER_WAIT: Duration = Duration::from_secs(10);
 /// How often [`bind_kept`] tries the kept port again.
 const BIND_RETRY_EVERY: Duration = Duration::from_millis(100);
-/// How many earlier ports `run/mcp-gateway.json` remembers, for the harnesses configured at them.
-/// A chat keeps dialing the port it was configured at for as long as it lives, and a busy home
-/// holds chats from many daemon runs: on 2026-11-22 one home's live configs named 20 ports, so a
-/// bound of 8 left the oldest of them refused.
+/// Earlier ports `run/mcp-gateway.json` keeps: chats dial theirs for life; on 2026-11-22
+/// one home's configs named 20 ports, and 8 refused the oldest.
 const PORTS_REMEMBERED: usize = 24;
-/// Where a port with no kept one is derived: the IANA dynamic range, so a derived port cannot be
-/// a registered service's.
+/// Derived ports: IANA dynamic range, never a service's.
 const DERIVED_PORT_BASE: u16 = 49_152;
 #[cfg(test)]
 const DERIVED_PORT_SPAN: u16 = 8_192;
-/// `DERIVED_PORT_SPAN - 1`. The span is a power of two, so a port is derived with a mask instead
-/// of a division or a remainder: no arithmetic that can panic in a debug build, and none that can
-/// divide by zero. `the_derived_port_mask_is_the_span` keeps the two in step.
+/// `DERIVED_PORT_SPAN - 1`: masking can't panic or divide by zero.
+/// `the_derived_port_mask_is_the_span` checks it.
 const DERIVED_PORT_MASK: u64 = 8_191;
-/// How many ports upward from the derived one are tried before any free port will do.
+/// Ports tried upward, then any free one.
 const DERIVED_PORT_TRIES: u16 = 16;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
-/// The id of the `initialize` the gateway replays to a server it started for a later request.
+/// Id of the replayed `initialize`.
 const REPLAY_ID: &str = "acpmux-gateway-initialize";
-/// The id of the `tools/list` a new chat's server is started with ([`Gateway::prestart`]).
+/// [`Gateway::prestart`]'s `tools/list` id.
 const PRESTART_ID: &str = "acpmux-gateway-prestart";
-/// `0` starts a new chat's server on its harness's first request, as before ([`Gateway::prestart`]).
+/// `0` disables [`Gateway::prestart`].
 pub const PRESTART_ENV: &str = "ACPMUX_MCP_GATEWAY_PRESTART";
 
-// test-hook-allow: holds no hook; only the daemon's start sets it, once, and tests bind their own Gateway
+// test-hook-allow: no hook; set once by the daemon
 static GATEWAY: OnceLock<Arc<Gateway>> = OnceLock::new();
 
 /// Where a harness reaches its chat's `cmux` server.
@@ -117,28 +90,24 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
 }
 
-/// A chat's kept launch file: the launch and the harness's last `initialize` params.
+/// Launch plus last `initialize` params.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Kept {
     launch: Launch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     initialize: Option<Value>,
-    /// The server's own answers to the harness's start, kept for this launch ([`Answers`]).
+    /// Server's start answers ([`Answers`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     answers: Option<Answers>,
 }
 
-/// The chat's server's answers to `initialize` and `tools/list`, from its last start for this
-/// launch and binary. Every harness start (a new chat, each wake from hibernation) asks both
-/// before anything else, so each started the chat's `cmux mcp serve` and kept it for
-/// [`IDLE_STOP`], although most wakes never call a cmux tool: a live chat held one more
-/// process than it used. The gateway answers them from here when the same request was answered
-/// for the same launch and binary ([`stamp`]) before; a call starts the server as before, with
-/// the harness's kept `initialize` replayed. The list the harness gets on a wake is then the one
-/// it had, so its prompt prefix (and the prompt cache) stays the same.
+/// The server's last `initialize` and `tools/list` answers for this launch and [`stamp`].
+/// Every harness start (new chat, wake) asks both first, which kept a server up for
+/// [`IDLE_STOP`] though most call no cmux tool. Answered here; a call starts the server
+/// with `initialize` replayed. A wake's list, and so the prompt cache, stays the same.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Answers {
-    /// The server binary's [`stamp`] when they were given: an update answers afresh.
+    /// Binary [`stamp`]: updates re-ask.
     stamp: String,
     /// `initialize`'s params and the server's result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,8 +117,7 @@ struct Answers {
     list: Option<(Value, Value)>,
 }
 
-/// The binary `launch` runs, as its size and modification time: another build (an app update at
-/// the same path) has another stamp. A command found on `PATH` stamps as its name.
+/// Binary size and mtime (an update differs); a `PATH` command: its name.
 fn stamp(launch: &Launch) -> String {
     let at = std::fs::metadata(&launch.command).ok();
     let modified = at
@@ -170,14 +138,11 @@ fn answered_from_kept(method: &str) -> bool {
 struct Listener {
     port: u16,
     key: String,
-    /// The ports earlier runs of this gateway advertised, most recent first: a harness started
-    /// then still names one in its config, so a gateway serves each of them it can bind
-    /// ([`bind_at`]). Written since 2026-11-22; an older record has none.
+    /// Ports earlier runs advertised, newest first; old configs name them ([`bind_at`]).
+    /// Since 2026-11-22.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     earlier: Vec<u16>,
-    /// The daemon that bound `port`: a successor waits for the port only while this process
-    /// still runs in this home ([`may_hand_over`]). Written since 2026-11-23; an older record has
-    /// none, and its port is waited for.
+    /// `port`'s daemon: wait only while it runs here ([`may_hand_over`]); none (pre-2026-11-23): wait.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     holder: Option<Holder>,
 }
@@ -187,11 +152,9 @@ struct Listener {
 #[serde(rename_all = "camelCase")]
 struct Holder {
     pid: u32,
-    /// When it started (`process_identity::started_ms`): a later process under the same pid is
-    /// not it.
+    /// Start time: tells pid reuse apart.
     started_ms: u64,
-    /// The acpmux home it served. A home copied from another one (a cloned machine, a copied
-    /// test home) carries that home's record, whose port the original's daemon holds.
+    /// Its acpmux home: a copied home carries a record whose port the original holds.
     home: PathBuf,
 }
 
@@ -203,8 +166,7 @@ impl Holder {
     }
 }
 
-/// When `pid` started, where the platform can say (`process_identity` is Unix only). Without it
-/// no holder is recorded, so a successor waits for the kept port as before the holder existed.
+/// When `pid` started (Unix only); without it no holder, so successors wait for the port.
 #[cfg(unix)]
 fn started_ms(pid: u32) -> Option<u64> {
     cmux_tui_platform::process_identity::started_ms(pid)
@@ -215,12 +177,9 @@ fn started_ms(_pid: u32) -> Option<u64> {
     None
 }
 
-/// Whether the kept port, found taken, may be the daemon this one replaces letting it go: the
-/// record's holder still runs and served this home (or the record is older and names none). Any
-/// other program holding it never lets go for this home, and waiting [`HANDOVER_WAIT`] for it
-/// only made the start miss its readiness budget (`daemon::START_BUDGET`): own-machines-e2e's
-/// clone-own-identity went red on 2026-11-22, a copied home's `daemon start` failing while the
-/// original's daemon kept its gateway port.
+/// Whether the replaced daemon may still free the taken port: its holder runs in this home,
+/// or none is named. Waiting [`HANDOVER_WAIT`] on others missed `daemon::START_BUDGET`
+/// (clone-own-identity of own-machines-e2e, red 2026-11-22, on a copied home).
 fn may_hand_over(kept: &Listener, home: &Path) -> bool {
     let Some(holder) = kept.holder.as_ref() else { return true };
     let same_home = holder.home == home
@@ -231,8 +190,7 @@ fn may_hand_over(kept: &Listener, home: &Path) -> bool {
 
 pub struct Gateway {
     port: u16,
-    /// The earlier ports this gateway bound as well as `port`, all serving the same routes and
-    /// tokens.
+    /// Earlier ports also served, as `port`.
     recovered: Vec<u16>,
     key: Vec<u8>,
     home: PathBuf,
@@ -250,40 +208,31 @@ pub struct Gateway {
     shared: Arc<Shared>,
 }
 
-/// The start answers ([`Answers`]) of every chat, by launch shape: the launch with the chat's own
-/// session id taken out ([`Chat::shape`]). Each new chat's harness asks `initialize` and
-/// `tools/list` first, which started that chat's `cmux mcp serve` although most chats never call
-/// a cmux tool in their first minutes, and many never do. Another chat of the same shape that was
-/// answered within [`SHARED_FOR`] answers it instead, with no process; a call starts the
-/// server as before. Kept in memory only: a new daemon's first chat of a shape asks its server.
+/// Start answers ([`Answers`]) by launch shape (minus session id, [`Chat::shape`]). A new
+/// chat's first asks spawned its server though few use cmux tools early; a same-shape chat
+/// answered within [`SHARED_FOR`] answers instead. In memory only.
 #[derive(Default)]
 struct Shared {
     by_shape: Mutex<HashMap<String, (Instant, Answers)>>,
 }
 
-/// How long another chat's answers stand for a new chat's ([`Shared`]): a list can change
-/// without a new launch or binary (a connection the person added that the server reads at its
-/// start), and the next server start after this long reads it afresh. The idle window, so a
-/// burst of new chats shares one start.
+/// Shared answers ([`Shared`]) stand this long: a list can change with no new launch
+/// (an added connection). The idle window: a burst shares one start.
 const SHARED_FOR: Duration = IDLE_STOP;
 
-/// The stand-in for a chat's own session id in a launch shape and a shared answer.
+/// Session id mark in shapes and answers.
 const SESSION_MARK: &str = "\u{1}session\u{1}";
 
-/// The stand-in for a chat's own session token in a launch shape (never in an answer).
+/// Token mark in shapes, never answers.
 const TOKEN_MARK: &str = "\u{1}token\u{1}";
 
-/// A chat's own secrets in its launch: its session token, and each of its upstreams' (the
-/// `CMUX_MCP_UPSTREAMS` specs' `ACPMUX_SESSION_TOKEN` env and `Authorization` headers: the
-/// gateway's own token for the chat's `/mcp/<session>/tools` endpoints). The upstreams' were
-/// left in the shape, so no two chats ever had one: on one Mac (2026-11-28) the 40 newest chats
-/// had 40 shapes, every new chat started its `cmux mcp serve` to answer `initialize` and
-/// `tools/list`, and a Codex chat's first turn (which waits for its MCP servers) or an OpenCode
-/// chat's `session/new` waited for that start: 140 to 900 ms (cmux#65869).
+/// A chat's own secrets in its launch: its token and its upstreams' (`CMUX_MCP_UPSTREAMS`'
+/// `ACPMUX_SESSION_TOKEN`, `Authorization`). Kept in, 40 new chats had 40 shapes
+/// (2026-11-28), each starting `cmux mcp serve`; Codex and OpenCode waited 140-900 ms
+/// (cmux#65869).
 ///
-/// A header is taken as the chat's only inside an HTTP upstream at this chat's own gateway path
-/// (`/mcp/<session>/`): another server's `Authorization` (a person's own account on a server of
-/// theirs) stays in the shape, so two accounts are two shapes and never share a list.
+/// Only headers of HTTP upstreams at `/mcp/<session>/` count: a person's own account stays,
+/// so two accounts never share a list.
 fn launch_secrets(launch: &Launch, session: &str) -> Vec<String> {
     fn walk(value: &Value, own_path: &str, at_gateway: bool, out: &mut Vec<String>) {
         match value {
@@ -354,29 +303,25 @@ struct Chat {
     server: tokio::sync::Mutex<Option<Arc<Server>>>,
     /// Its tool servers' daemon connection, made by their first call.
     tools_daemon: Arc<crate::tools_mcp::Daemon>,
-    /// Its tool servers, made by their first request for the launch they were made from.
+    /// Tool servers, with their launch.
     tools: Mutex<Option<(Launch, Arc<Vec<crate::tools_mcp::Served>>)>>,
     last: Mutex<Instant>,
-    /// The [`Chat::last`] request whose server and tool servers [`reap`] let go: equal to `last`,
-    /// the chat holds nothing and [`reap`] need not look at it.
+    /// [`Chat::last`] as of [`reap`]'s release; equal: nothing held.
     reaped: Mutex<Instant>,
     /// The gateway's [`Gateway::used`].
     used: Arc<tokio::sync::Notify>,
     inflight: AtomicUsize,
     /// The gateway's start answers by launch shape.
     shared: Arc<Shared>,
-    /// Bumped each time its server says its tool list changed: a list asked before the bump is
-    /// never kept nor shared after it ([`Chat::forget_list`]).
+    /// Bumped on list-changed; stale lists die ([`Chat::forget_list`]).
     list_gen: AtomicU64,
 }
 
 /// What a server's reader calls when the server says its tool list changed.
 type ListChanged = Arc<dyn Fn() + Send + Sync>;
 
-/// Set on the `cmux mcp serve` the gateway starts: no notice of the server's reaches the client
-/// through the gateway, so `serve` never answers from a stored list it would have to correct with
-/// one (cmux-tui `cli/mcp/exec_listing.rs`). The gateway's own kept and shared answers start a
-/// chat fast instead.
+/// Set on the gateway's `cmux mcp serve`: no notice reaches the client, so no stored-list
+/// answers (`cli/mcp/exec_listing.rs`); the gateway caches instead.
 pub const NO_CLIENT_NOTICES_ENV: &str = "CMUX_MCP_NO_CLIENT_NOTICES";
 
 /// One running `cmux mcp serve`.
@@ -389,18 +334,16 @@ struct Server {
 
 struct Waiter {
     reply: oneshot::Sender<Value>,
-    /// The request's `_meta.progressToken`: its `notifications/progress` go to `progress`.
+    /// `_meta.progressToken` of the request.
     token: Option<Value>,
     progress: Option<ProgressTx>,
 }
 
-/// A request's progress: a coalescing slot holding the newest `notifications/progress` and how
-/// many came (RFD 0124 R4). A progress note says where the call is, so the newest says all the
-/// older ones did; a harness that reads its SSE stream slowly gets the newest when it reads,
-/// where an unbounded channel kept every note the server wrote meanwhile.
+/// Coalescing slot: newest `notifications/progress` and count (RFD 0124 R4). The newest
+/// supersedes older ones, so a slow SSE reader can't pile up notes.
 type ProgressTx = watch::Sender<(u64, Option<Value>)>;
 
-/// Progress notes replaced by a newer one before their reader took them, since the daemon started.
+/// Progress notes superseded unread.
 static PROGRESS_COALESCED: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
@@ -436,7 +379,7 @@ pub fn current() -> Option<Arc<Gateway>> {
     GATEWAY.get().cloned()
 }
 
-/// Whether sessions started now get the gateway: it runs and [`OFF_ENV`] is not `0`.
+/// Gateway, unless [`OFF_ENV`] is `0`.
 pub fn active() -> Option<Arc<Gateway>> {
     if std::env::var(OFF_ENV).is_ok_and(|v| v.trim() == "0") {
         return None;
@@ -444,16 +387,14 @@ pub fn active() -> Option<Arc<Gateway>> {
     current()
 }
 
-/// The chat's endpoint after keeping its launch, or `None` without a gateway (the harness then
-/// gets the stdio server). A launch that differs from the kept one stops the running server, so
-/// the next request starts the new one.
+/// Keeps the launch; `None` without a gateway (stdio then). A changed launch stops
+/// the server.
 pub fn register(session: &str, launch: Launch) -> Option<Endpoint> {
     active()?.register(session, launch)
 }
 
-/// The chat's harness hibernated (`hub/idle.rs`): nothing will ask its server anything until
-/// the harness starts again, so the server stops now instead of after [`IDLE_STOP`]. Its launch
-/// and kept answers stay, so the wake answers its start from them ([`Answers`]).
+/// Harness hibernated (`hub/idle.rs`): stop its server now, not at [`IDLE_STOP`]; kept
+/// answers serve the wake ([`Answers`]).
 pub fn hibernated(session: &str) {
     if let Some(gateway) = current() {
         gateway.stop_chat(session);
@@ -468,7 +409,7 @@ pub fn forget(home: &Path, session: &str) {
 /// [`forget`] on `gateway`.
 fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
-    // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
+    // End the worker's Computer Use session.
     crate::computer_use::served::end(session);
     #[cfg(unix)]
     crate::mcp_pool::hub::forget(session);
@@ -477,16 +418,11 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     }
 }
 
-/// A pooled session ended (`hub/pool`: discarded, expired, or the daemon stopping). Its
-/// harness registered the chat's `cmux` server here at its start like any chat's, and its first
-/// `initialize` may have started that server; but a pooled session never reaches the chat close
-/// that [`forget`]s a chat, so the server ran on, the daemon's child, until the idle window
-/// ([`IDLE_STOP`]) let it go. A spare pool that started and ended hundreds of spares in a few
-/// minutes left the daemon parent of hundreds of `cmux mcp serve`, gigabytes of them.
-///
-/// One no chat claimed goes whole: server, launch file and MCP config. One a chat claimed is
-/// that chat's id from then on (the chat starts cold under it, `hub/pool`'s `take`), so only its
-/// server stops, as at a hibernation ([`hibernated`]); the chat's next request starts it again.
+/// A pooled session ended (`hub/pool`: discarded, expired, daemon stop). Its harness may have
+/// started the chat's `cmux` server, but pooled sessions never reach [`forget`], so servers
+/// lingered until [`IDLE_STOP`]: hundreds of spares left gigabytes of `cmux mcp serve`.
+/// Unclaimed: drop server, launch file and MCP config. Claimed (the chat now uses this id,
+/// `hub/pool`'s `take`): stop only the server, as [`hibernated`].
 pub fn pooled_ended(home: &Path, session: &str, claimed: bool) {
     pooled_ended_on(current().as_deref(), home, session, claimed);
 }
@@ -505,9 +441,8 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
     forget_on(gateway, home, session);
 }
 
-/// Binds the daemon's gateway ([`bind`]) and makes it the one sessions get. The daemon calls it
-/// before any session starts, so each harness then gets the `cmux` server over HTTP. A gateway
-/// that does not bind is logged: each harness keeps its stdio server, as before.
+/// Binds the gateway ([`bind`]) for sessions; called before any starts. On failure, logs
+/// and harnesses keep stdio.
 pub async fn start(home: &Path) {
     match bind(home, IDLE_STOP, REAP_EVERY).await {
         Ok(gateway) => {
@@ -527,14 +462,12 @@ pub async fn start(home: &Path) {
     }
 }
 
-/// Binds a gateway (the kept port when it is free), keeps its port and key, and serves it,
-/// stopping a chat's server after `idle` with no request, looked for every `reap_every`.
+/// Binds (kept port if free) and serves; reaps `idle` servers every `reap_every`.
 pub async fn bind(home: &Path, idle: Duration, reap_every: Duration) -> Result<Arc<Gateway>> {
     bind_at(home, crate::config::socket_path(), idle, reap_every, HANDOVER_WAIT).await
 }
 
-/// [`bind`], its tool servers' calls going to the daemon at `socket`, waiting `handover` for the
-/// kept port.
+/// [`bind`] with daemon `socket`, `handover` wait.
 pub async fn bind_at(
     home: &Path,
     socket: PathBuf,
@@ -563,8 +496,7 @@ pub async fn bind_at(
         Some(port) => match bind_kept(port, handover).await {
             Ok(l) => l,
             Err(e) => {
-                // New chats get the free port; the kept one stays in `earlier`, so the harnesses
-                // configured at it reach their tools again as soon as a daemon can bind it.
+                // New chats get a free port; `earlier` keeps the old one for its harnesses.
                 tracing::warn!(
                     "mcp gateway: port {port} is still taken after {handover:?} ({e}); taking a \
                      free one and keeping {port} in run/mcp-gateway.json"
@@ -576,14 +508,12 @@ pub async fn bind_at(
         None => bind_derived(home).await?,
     };
     let port = listener.local_addr()?.port();
-    // The record is one daemon's memory and can be short, stale or lost; the configs the daemon
-    // wrote are what the live harnesses dial. Both, so a chat whose port fell off the record is
-    // served again.
+    // The record may be stale or lost; written configs are what harnesses dial. Use both.
     earlier.extend(ports_chats_are_configured_at(home));
     let mut seen = std::collections::HashSet::new();
     earlier.retain(|p| *p != 0 && *p != port && seen.insert(*p));
     earlier.truncate(PORTS_REMEMBERED);
-    // Every earlier port that is free now, served with this gateway's routes and tokens.
+    // Serve each now-free earlier port too.
     let mut recovered = Vec::new();
     let mut listeners = vec![listener];
     for earlier in &earlier {
@@ -618,11 +548,9 @@ pub async fn bind_at(
     Ok(gateway)
 }
 
-/// The ports this home's chats are configured at: every `http://127.0.0.1:PORT/mcp/` in the
-/// `--mcp-config` files the daemon wrote (`run/mcp/<session>.json`), newest file first. A harness
-/// only ever dials the url its config named at launch, so these are the ports where a chat gets
-/// `ECONNREFUSED` once the gateway moves — ground truth, where `run/mcp-gateway.json` is one
-/// daemon's memory of its own runs and may have been truncated, replaced or lost.
+/// Ports in this home's `--mcp-config` files (`run/mcp/<session>.json`), newest first. A
+/// harness dials only its launch url, so this is ground truth; `run/mcp-gateway.json` may
+/// be lost.
 fn ports_chats_are_configured_at(home: &Path) -> Vec<u16> {
     let Ok(entries) = std::fs::read_dir(home.join("run").join("mcp")) else {
         return Vec::new();
@@ -644,7 +572,7 @@ fn ports_chats_are_configured_at(home: &Path) -> Vec<u16> {
             found.push((when, port));
         }
     }
-    // Newest config first: the ports most likely to belong to a chat that is still running.
+    // Newest first: likeliest still live.
     found.sort_by_key(|a| std::cmp::Reverse(a.0));
     let mut seen = std::collections::HashSet::new();
     found.into_iter().map(|(_, port)| port).filter(|p| seen.insert(*p)).collect()
@@ -657,9 +585,7 @@ fn configured_ports(text: &str) -> Vec<u16> {
         .skip(1)
         .filter_map(|rest| {
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            // Only this gateway's routes: another loopback server's url is not ours. `strip_prefix`
-            // rather than a slice at `digits.len()`, which is an index into `rest` this code would
-            // have to prove is a char boundary.
+            // Only our `/mcp/` routes. `strip_prefix` avoids proving a char boundary.
             if !rest.strip_prefix(digits.as_str())?.starts_with("/mcp/") {
                 return None;
             }
@@ -668,9 +594,8 @@ fn configured_ports(text: &str) -> Vec<u16> {
         .collect()
 }
 
-/// A port derived from the home path, probing upward, instead of a fresh ephemeral one: with no
-/// kept port (a lost or unreadable record, a first run after a reinstall) the gateway lands on the
-/// port its predecessor landed on, which is the port the live chats are configured at.
+/// Home-derived port, probing up: with no kept port (lost record, reinstall) it lands
+/// where the predecessor did, as live chats expect.
 async fn bind_derived(home: &Path) -> std::io::Result<TcpListener> {
     let first = derived_port(home);
     for step in 0..DERIVED_PORT_TRIES {
@@ -686,27 +611,21 @@ async fn bind_derived(home: &Path) -> std::io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", 0)).await
 }
 
-/// `DERIVED_PORT_BASE + FNV-1a(home) & DERIVED_PORT_MASK`. The hash is written out here rather
-/// than taken from `DefaultHasher`, which the standard library may change between releases: this
-/// port has to be the same after an app update, not only after a restart.
+/// `DERIVED_PORT_BASE + FNV-1a(home) & DERIVED_PORT_MASK`; hand-written, as `DefaultHasher`
+/// may change across app updates.
 pub(crate) fn derived_port(home: &Path) -> u16 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in home.as_os_str().as_encoded_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
-    // The mask holds the result inside the span, so neither the conversion nor the add can lose a
-    // bit: `DERIVED_PORT_BASE + DERIVED_PORT_MASK` is 57343, well inside a `u16`.
+    // Masked, so nothing overflows: base + mask is 57343.
     DERIVED_PORT_BASE.saturating_add(u16::try_from(hash & DERIVED_PORT_MASK).unwrap_or(0))
 }
 
-/// Binds the kept port, trying again until `wait` runs out. A daemon hands over to its successor:
-/// the successor starts while the daemon it replaces still holds the port and only exits a second
-/// or so later (`daemon.stops.json`, `handover: another daemon of this home starts`). Taking a
-/// free port on the first `Address in use` made every restart move the gateway, and each move
-/// stranded every live harness, whose config names the port it was started with (a Linux workstation,
-/// 2026-11-22: eight restarts, eight new ports, `ECONNREFUSED ... dialing
-/// http://127.0.0.1:41227/mcp/...` in a chat for the rest of its life).
+/// Binds the kept port, retrying until `wait`: a successor starts while its predecessor holds
+/// it a second more (`daemon.stops.json` handover). Taking a free port at once stranded live
+/// harnesses (2026-11-22: eight restarts, eight ports, `ECONNREFUSED`).
 async fn bind_kept(port: u16, wait: Duration) -> std::io::Result<TcpListener> {
     let deadline = Instant::now() + wait;
     loop {
@@ -722,8 +641,7 @@ async fn bind_kept(port: u16, wait: Duration) -> std::io::Result<TcpListener> {
     }
 }
 
-/// A Claude Code config with each gateway server put back as the stdio launch it stands for, for
-/// readers that judge the `cmux` server by its args and env (`bg_hook::route`).
+/// The config with gateway servers shown as their stdio launches, for `bg_hook::route`.
 pub fn stdio_view(home: &Path, session: &str, mut config: Value) -> Value {
     let Some(servers) = config.get_mut("mcpServers").and_then(Value::as_object_mut) else {
         return config;
@@ -731,15 +649,14 @@ pub fn stdio_view(home: &Path, session: &str, mut config: Value) -> Value {
     let kept = || -> Option<Kept> {
         serde_json::from_slice(&std::fs::read(launch_path(home, session)).ok()?).ok()
     };
-    // Only this chat's own gateway entry: another HTTP server is the user's, whatever its path.
+    // Only our entry; other HTTP is the user's.
     let Some(listener) = std::fs::read(home.join("run").join("mcp-gateway.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<Listener>(&b).ok())
     else {
         return config;
     };
-    // Its current port, and the earlier ones it still serves: a config written before a restart
-    // names one of those.
+    // Current and earlier ports: old configs name those.
     let ours: Vec<String> = std::iter::once(listener.port)
         .chain(listener.earlier.iter().copied())
         .map(|port| format!("http://127.0.0.1:{port}/mcp/{session}"))
@@ -762,7 +679,7 @@ pub fn stdio_view(home: &Path, session: &str, mut config: Value) -> Value {
     config
 }
 
-/// `<home>/run/mcp/<session>.gateway.json`, beside the session's Claude Code config.
+/// `run/mcp/<session>.gateway.json`.
 pub fn launch_path(home: &Path, session: &str) -> PathBuf {
     let config = crate::agent_tools::mcp_config_path(home, session);
     config.with_extension("gateway.json")
@@ -773,8 +690,7 @@ impl Gateway {
         self.port
     }
 
-    /// The earlier ports it serves besides [`Gateway::port`], for the harnesses configured at
-    /// them before a restart moved the gateway.
+    /// Earlier ports also served, for pre-restart harnesses.
     pub fn recovered_ports(&self) -> &[u16] {
         &self.recovered
     }
@@ -791,15 +707,13 @@ impl Gateway {
         }
     }
 
-    /// Where the chat's `cmux mcp serve` reaches acpmux's own tool servers: the chat's endpoint
-    /// and token, at `/tools`.
+    /// `/tools` endpoint for the chat's `cmux mcp serve`.
     pub fn tools_endpoint(&self, session: &str) -> Endpoint {
         let Endpoint { url, authorization } = self.endpoint(session);
         Endpoint { url: format!("{url}/tools"), authorization }
     }
 
-    /// Where a harness reaches acpmux's own server `name` of the chat as its own entry (no `cmux`
-    /// server in front of it): the tool endpoint, the server named by the path.
+    /// Endpoint for acpmux server `name` as its own harness entry (no `cmux` front).
     pub fn server_endpoint(&self, session: &str, name: &str) -> Endpoint {
         let Endpoint { url, authorization } = self.tools_endpoint(session);
         Endpoint { url: format!("{url}/{name}"), authorization }
@@ -814,15 +728,11 @@ impl Gateway {
         Some(self.endpoint(session))
     }
 
-    /// A new chat whose start no kept or shared answer covers: its harness's `tools/list` would
-    /// start its `cmux mcp serve`, and that server's first list starts each of its other servers
-    /// (the hosted one is a round trip to the platform) and asks the app for its actions. Claude
-    /// Code's first turn waits on that list (its `system/init` waits for every MCP server's
-    /// `tools/list`): on a fresh Cloud VM most of the 1.6 s between the prompt and init. The
-    /// server starts now, while the harness boots, and lists once, so the harness's own list
-    /// finds its other servers started. The answer is not kept: it was asked with the replayed
-    /// `initialize`, not the harness's. A chat that would have answered from what it kept starts
-    /// nothing, so no chat holds a server it would not have had.
+    /// A new chat with no kept or shared answer: its first `tools/list` starts `cmux mcp serve`,
+    /// which starts its other servers (hosted: a platform round trip) and asks the app for
+    /// actions. Claude Code's `system/init` waits on every server's `tools/list`: most of 1.6 s
+    /// on a fresh Cloud VM. So list once during harness boot; not kept (replayed `initialize`).
+    /// Chats with kept answers start nothing.
     fn prestart(&self, session: &str) {
         if std::env::var(PRESTART_ENV).is_ok_and(|v| v.trim() == "0")
             || tokio::runtime::Handle::try_current().is_err()
@@ -845,10 +755,8 @@ impl Gateway {
         });
     }
 
-    /// The env the chat's `acpmux tools-mcp` would have had, for its servers run here: the
-    /// `cmux` server's launch env, then each of acpmux's own upstream specs' env, then this daemon
-    /// run's caller token for `session`, sent only to this gateway's daemon socket. Each server's
-    /// session is `session`.
+    /// Env `acpmux tools-mcp` would get: `cmux` launch env, each upstream spec's env, then
+    /// this run's caller token for `session` (only to our daemon socket).
     fn tools_env(&self, session: &str, launch: &Launch) -> HashMap<String, String> {
         let upstreams_key = crate::agent_tools::UPSTREAMS_ENV;
         let mut env: HashMap<String, String> = launch.env.iter().cloned().collect();
@@ -906,8 +814,7 @@ impl Gateway {
         child.as_ref().map(Child::id).filter(|_| server.live())
     }
 
-    /// Drops the chat and stops its server (closed stdin, then SIGTERM and SIGKILL past
-    /// [`STOP_GRACE`]), a request in flight or not: nothing will ask it anything again.
+    /// Drop and stop, even mid-request (EOF, SIGTERM, then SIGKILL past [`STOP_GRACE`]).
     fn forget_chat(&self, session: &str) {
         let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).remove(session);
         if let (Some(chat), Ok(_)) = (chat, tokio::runtime::Handle::try_current()) {
@@ -917,7 +824,7 @@ impl Gateway {
         }
     }
 
-    /// Stops the chat's server and drops its tool servers, unless a request is in flight.
+    /// Stops server and tool servers if idle.
     pub fn stop_chat(&self, session: &str) {
         let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned();
         let Some(chat) = chat.filter(|c| c.inflight.load(Ordering::SeqCst) == 0) else { return };
@@ -948,7 +855,7 @@ impl Gateway {
         let before = chats
             .get(session)
             .map(|c| c.kept.lock().unwrap_or_else(PoisonError::into_inner).clone());
-        // The harness starting again sends `initialize` again; until then a kept one replays.
+        // Kept `initialize` replays until re-sent.
         let same = before.as_ref().filter(|k| k.launch == launch);
         let initialize = same.and_then(|k| k.initialize.clone());
         let answers = same.and_then(|k| k.answers.clone());
@@ -972,7 +879,7 @@ impl Gateway {
         Ok(())
     }
 
-    /// The chat, from memory or from its kept launch (a chat an earlier daemon registered).
+    /// From memory, else its kept launch file.
     fn chat(&self, session: &str) -> Option<Arc<Chat>> {
         let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(chat) = chats.get(session) {
@@ -1016,11 +923,10 @@ impl Chat {
         }
     }
 
-    /// Its launch with its session id taken out, and the binary's [`stamp`]: chats of one shape
-    /// start the same server but for the session ([`Shared`]).
+    /// Launch minus session id, plus binary [`stamp`]: the [`Shared`] key.
     fn shape(&self, launch: &Launch) -> String {
         let mut text = serde_json::to_string(launch).unwrap_or_default();
-        // Each chat's own secrets: equal launches differ only by them and by the session id.
+        // Mask per-chat secrets too.
         for secret in launch_secrets(launch, &self.id) {
             text = text.replace(&secret, TOKEN_MARK);
         }
@@ -1028,10 +934,8 @@ impl Chat {
         format!("{}\n{shape}", stamp(launch))
     }
 
-    /// What a shared answer for `method` asked with `params` is matched on: the params, and for
-    /// any method but `initialize` the chat's own `initialize` too, as the list depends on its
-    /// client (Codex's Computer Use tools are its second choice, `computer_use::mcp`): a Codex
-    /// chat never takes a Claude chat's list, whatever params each sends with it.
+    /// Shared-answer key: params, plus the chat's `initialize` unless `method` is `initialize`;
+    /// lists vary by client (`computer_use::mcp`).
     fn asked(&self, method: &str, params: &Value) -> Value {
         let params = swap_strings(params, &self.id, SESSION_MARK);
         if method == "initialize" {
@@ -1042,7 +946,7 @@ impl Chat {
         json!({"initialize": client, "params": params})
     }
 
-    /// Another chat's answer for `method` asked with `params` ([`Shared`]), for this chat.
+    /// Another chat's [`Shared`] answer.
     fn shared_answer(&self, launch: &Launch, method: &str, params: &Value) -> Option<Value> {
         let shape = self.shape(launch);
         let asked = self.asked(method, params);
@@ -1053,7 +957,7 @@ impl Chat {
         Some(swap_strings(result, SESSION_MARK, &self.id))
     }
 
-    /// Keeps this chat's server's `result` for every new chat of its shape ([`Shared`]).
+    /// Shares `result` by shape ([`Shared`]).
     fn share_answer(&self, launch: &Launch, method: &str, params: &Value, result: &Value) {
         // A chat's secret is never another chat's answer.
         let said = result.to_string();
@@ -1073,9 +977,8 @@ impl Chat {
         *slot = Some((asked, result));
     }
 
-    /// Its tool servers for the env `env` ([`Gateway::tools_env`]) of `launch`: the ones made
-    /// for that launch, else made now in that env (each reads its session and its tool list
-    /// from it, as its own process reads them at its start).
+    /// Tool servers for `launch`, cached or made in `env` ([`Gateway::tools_env`]), which
+    /// sets their session and list.
     fn tools(
         &self,
         launch: &Launch,
@@ -1094,10 +997,8 @@ impl Chat {
         servers
     }
 
-    /// An idle chat's tool servers go with their daemon connection; its next request makes them
-    /// again.
-    /// The kept result for `method` asked with `params` ([`Answers`]), if the same was answered
-    /// for this launch and binary.
+    /// Idle tool servers drop with the daemon link.
+    /// The kept [`Answers`] result, if launch and binary match.
     fn kept_answer(&self, method: &str, params: &Value) -> Option<Value> {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let answers = kept.answers.as_ref().filter(|a| a.stamp == stamp(&kept.launch))?;
@@ -1105,7 +1006,7 @@ impl Chat {
         slot.as_ref().filter(|(asked, _)| asked == params).map(|(_, result)| result.clone())
     }
 
-    /// Whether a `tools/list` of the harness may be answered from a kept or shared list.
+    /// May harness `tools/list` use a cache?
     fn has_start_list(&self) -> bool {
         let launch = {
             let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1120,7 +1021,7 @@ impl Chat {
         by_shape.get(&shape).is_some_and(|(at, a)| at.elapsed() < SHARED_FOR && a.list.is_some())
     }
 
-    /// [`Gateway::prestart`]: the server, started with the replayed `initialize`, lists once.
+    /// [`Gateway::prestart`]'s one listing.
     async fn prestart(self: &Arc<Self>) -> Result<()> {
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let listed = async {
@@ -1140,8 +1041,7 @@ impl Chat {
         listed
     }
 
-    /// [`Chat::kept_answer`], else another chat's of the same shape ([`Shared`]), which is then
-    /// this chat's own kept answer too (its wakes get the same list).
+    /// Own kept answer, else a [`Shared`] one, which this chat then keeps.
     fn start_answer(&self, method: &str, params: &Value) -> Option<Value> {
         if let Some(own) = self.kept_answer(method, params) {
             return Some(own);
@@ -1152,8 +1052,7 @@ impl Chat {
         Some(result)
     }
 
-    /// Keeps the server's `result` for `method` asked with `params`, in memory and in the chat's
-    /// launch file (so the next daemon has it too).
+    /// Keeps `result` in memory and the launch file, for the next daemon.
     fn keep_answer(&self, method: &str, params: Value, result: Value) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let stamp = stamp(&kept.launch);
@@ -1171,9 +1070,8 @@ impl Chat {
         let _ = crate::agent_tools::write_private(&self.file, &bytes);
     }
 
-    /// Drops the chat's kept list and its shape's shared one, as its server says the list changed
-    /// (on the file too, so a daemon restart never serves it): the next `tools/list` is the
-    /// server's, kept and shared again. A list asked before it is not kept after it.
+    /// On list-changed: drop the kept and shared list, on file too, so the next `tools/list`
+    /// is the server's. Lists asked before are not kept.
     fn forget_list(&self) {
         self.list_gen.fetch_add(1, Ordering::SeqCst);
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1211,8 +1109,7 @@ impl Chat {
         self.last() != *self.reaped.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The running server, or a new one. A server started for anything but `initialize` gets the
-    /// harness's kept `initialize` first.
+    /// Running or new server; a non-`initialize` start replays it.
     async fn server(self: &Arc<Self>, for_initialize: bool) -> Result<Arc<Server>> {
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|s| s.live()) {
@@ -1257,7 +1154,7 @@ impl Chat {
 }
 
 impl Server {
-    /// Starts the server; its reader runs in `scope`. The [`Child`] ends it when dropped.
+    /// Reads in `scope`; [`Child`] drop kills.
     fn spawn(
         launch: &Launch,
         scope: &cmux_scope::Scope,
@@ -1271,8 +1168,7 @@ impl Server {
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
             .stderr(cmux_process::Stdio::null());
-        // As the harness's own stdio launch: a chat folder that is gone fails the start, never
-        // runs the tools in the daemon's folder.
+        // Like stdio: a missing chat folder fails, never daemon cwd.
         if let Some(cwd) = &launch.cwd {
             if !cwd.is_dir() {
                 return Err(anyhow!("the chat's folder {} is not there", cwd.display()));
@@ -1314,8 +1210,7 @@ impl Server {
         Ok(())
     }
 
-    /// Sends request `message` and gives the receiver of its answer, and of its progress when
-    /// `progress` is set.
+    /// Sends; gives answer (and `progress`) receivers.
     async fn send(
         &self,
         message: &Value,
@@ -1335,7 +1230,7 @@ impl Server {
         Ok((rx, ()))
     }
 
-    /// Closes stdin so the server ends its own children and exits; kills it after [`STOP_GRACE`].
+    /// Close stdin; kill past [`STOP_GRACE`].
     async fn stop(&self) {
         self.alive.store(false, Ordering::SeqCst);
         drop(self.stdin.lock().await.take());
@@ -1351,9 +1246,8 @@ impl Server {
     }
 }
 
-/// Routes each line of the server's stdout: an answer to its request, a progress notification to
-/// the request that carries its token. Other messages (the list-changed notice) have no request
-/// to go back on and are dropped: a harness lists again when it starts.
+/// Routes stdout lines: answers by id, progress by token. Other notices (list-changed) are
+/// dropped; a harness relists at start.
 async fn read_answers(
     stdout: tokio::process::ChildStdout,
     waiting: Arc<Mutex<HashMap<String, Waiter>>>,
@@ -1386,7 +1280,7 @@ async fn read_answers(
         }
     }
     alive.store(false, Ordering::SeqCst);
-    // Every request still waiting gets its error: the receivers see their senders drop.
+    // Dropped senders fail all waiters.
     waiting.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
@@ -1407,11 +1301,8 @@ async fn serve(gateway: Arc<Gateway>, listener: TcpListener) {
     }
 }
 
-/// Stops each chat's server that had no request in flight for the gateway's idle window, looking
-/// every `every` while a chat used since its last stop may hold a server or tool servers. With
-/// none it sleeps until a request ([`Chat::touch`]): an idle daemon with chats that all stopped
-/// wakes for nothing (it looked every 30 s, the last periodic wake of an idle daemon but the lag
-/// canary's).
+/// Stops servers idle for the window, checking every `every` while some chat may hold
+/// servers; else sleeps until [`Chat::touch`], so an idle daemon never wakes (was 30 s).
 async fn reap(gateway: Arc<Gateway>, every: Duration) {
     loop {
         let chats: Vec<_> = gateway
@@ -1471,8 +1362,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
             return;
         }
     };
-    // Any port this gateway listens on: a harness configured before a restart names an earlier
-    // one ([`bind_at`]), and its `Host` is the port it dialed.
+    // Any port we serve; old harnesses dial earlier ones ([`bind_at`]).
     let host_ok = request.header("host").is_some_and(|h| {
         gateway.ports().any(|port| {
             h == format!("127.0.0.1:{port}")
@@ -1490,8 +1380,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     if let Some((session, key)) = rest.split_once("/pool/") {
         return pool_route::serve(&gateway, session, key, &request, &mut stream).await;
     }
-    // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
-    // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
+    // An acpmux server named by path, for harnesses with it as own entry.
     let (session, tools, server) = match rest.split_once("/tools/") {
         Some((session, name)) => (session, true, Some(name)),
         None => match rest.strip_suffix("/tools") {
@@ -1527,7 +1416,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
         "DELETE" if tools => {
             let _ = respond(&mut stream, "200 OK", "text/plain", b"").await;
         }
-        // No server-sent stream of its own: a notice with no request to answer is dropped.
+        // No SSE stream: notices are dropped.
         "GET" => {
             let _ = respond(&mut stream, "405 Method Not Allowed", "text/plain", b"").await;
         }
@@ -1541,13 +1430,13 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
 }
 
-/// A request's body: one JSON-RPC message, or a batch of them (a JSON array, MCP 2025-03-26).
+/// One message or batch (MCP 2025-03-26).
 enum Body {
     One(Value),
     Batch(Vec<Value>),
 }
 
-/// The request's message or batch, or None once it answered that there is neither.
+/// None: already answered as invalid.
 async fn body_of(request: &Request, stream: &mut TcpStream) -> Option<Body> {
     let (code, text) = match serde_json::from_slice(&request.body) {
         Ok(v @ Value::Object(_)) => return Some(Body::One(v)),
@@ -1573,16 +1462,14 @@ async fn respond_one(stream: &mut TcpStream, answer: Option<Value>) {
     };
 }
 
-/// A batch's answers as one array, in the batch's order, none for its notifications; 202 when
-/// it held only notifications.
+/// Answers in order, none for notifications; 202 if all were.
 async fn respond_batch(stream: &mut TcpStream, answers: Vec<Option<Value>>) {
     let answers: Vec<Value> = answers.into_iter().flatten().collect();
     respond_one(stream, (!answers.is_empty()).then_some(Value::Array(answers))).await;
 }
 
-/// A request to acpmux's own tool servers of the chat, answered here (`tools_mcp::answer`) in
-/// the chat's tool env. A call runs in this request's own task, so a card that waits on the
-/// person for up to an hour holds no other request; a batch's calls run at once.
+/// Answered here (`tools_mcp::answer`); each call its own task, so an hour-long card
+/// blocks nothing. Batches run at once.
 async fn post_tools(
     gateway: &Gateway,
     chat: &Arc<Chat>,
@@ -1605,7 +1492,7 @@ async fn post_tools(
     }
 }
 
-/// `message`'s answer from the chat's own tool servers; none for a notification.
+/// None for a notification.
 async fn tool_answer(
     gateway: &Gateway,
     chat: &Arc<Chat>,
@@ -1616,7 +1503,7 @@ async fn tool_answer(
         for_server(&mut message, name);
     }
     chat.touch();
-    // `initialized` and the like carry no id: the servers here keep no state for them.
+    // Id-less notifications need no state.
     message.get("id")?;
     let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();
     let env = gateway.tools_env(&chat.id, &launch);
@@ -1635,9 +1522,7 @@ async fn tool_answer(
     answer
 }
 
-/// `message` for server `name` of a chat's tool servers: its params' `_meta` names it
-/// ([`crate::tools_mcp::SERVER_META`]) as the `cmux` server's request would, whatever the
-/// harness put there.
+/// Sets `_meta` ([`crate::tools_mcp::SERVER_META`]) to `name`, overriding the harness.
 pub(crate) fn for_server(message: &mut Value, name: &str) {
     let Some(fields) = message.as_object_mut() else { return };
     let params = fields.entry("params").or_insert_with(|| json!({}));
@@ -1664,8 +1549,7 @@ enum Reply {
     Event(Value),
 }
 
-/// A request to the chat's own MCP server. A batch's messages are relayed at once: the server's
-/// answers come back by id ([`read_answers`]), so none waits on another.
+/// Batch messages relay at once; answers return by id ([`read_answers`]).
 async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
     match body_of(request, stream).await {
         None => {}
@@ -1694,14 +1578,12 @@ async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
     }
 }
 
-/// `message` relayed to the chat's server, or answered from what the chat kept. With `sse`, a
-/// call that carries a progress token streams its progress there as it comes.
+/// Relayed or kept answer; `sse` streams a token's progress.
 async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStream>) -> Reply {
     chat.touch();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
     let Some(id) = message.get("id").cloned() else {
-        // A notification, or an answer to a request the server never sends. `initialized` and
-        // `cancelled` go to a running server; a server started later gets its own `initialized`.
+        // `initialized`/`cancelled` reach a live server; a later start sends its own.
         if matches!(method.as_str(), "notifications/initialized" | "notifications/cancelled") {
             let server = chat.server.lock().await.clone();
             if let Some(server) = server.filter(|s| s.live()) {
@@ -1735,7 +1617,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
     if let (true, Ok(result)) =
         (answered_from_kept(&method), answer.as_ref().map(|a| a.get("result")))
         && let Some(result) = result
-        // A list the server changed while it was asked is stale: neither kept nor shared.
+        // Changed mid-ask: stale, don't keep.
         && (method == "initialize" || chat.list_gen.load(Ordering::SeqCst) == list_gen)
     {
         // Only a server's own answer is shared, so the window counts from a real start.
@@ -1746,13 +1628,12 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
     let answer = answer.unwrap_or_else(|e| {
         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("cmux MCP server: {e:#}")}})
     });
-    // A server that failed to start before the stream's head went out answers as plain JSON.
+    // Failed before SSE head: plain JSON.
     if streamed { Reply::Event(answer) } else { Reply::Json(answer) }
 }
 
-/// Sends the request to the chat's server (started if need be, once more if the running one
-/// died before it took the request) and waits for its answer. With `stream`, the SSE head goes
-/// out first (`streamed` is set then) and each progress notification is written as it comes.
+/// Sends (starting the server; once more if it died) and awaits; `stream` gets the SSE
+/// head (sets `streamed`) then progress.
 async fn relay(
     chat: &Arc<Chat>,
     message: &Value,
@@ -1783,8 +1664,7 @@ async fn relay(
     stream.write_all(head.as_bytes()).await?;
     tokio::pin!(reply);
     loop {
-        // Progress first: the reader queues a call's progress before its answer, and an
-        // unbiased pick could take the answer while a note still waits.
+        // Progress first: queued before its answer, which mustn't win.
         tokio::select! {
             biased;
             Ok(()) = progress_rx.changed() => {

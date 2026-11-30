@@ -1,16 +1,7 @@
-//! Claude Code over its own stdio protocol, presented to the hub as an ACP
-//! agent.
-//!
-//! `claude -p --input-format stream-json --output-format stream-json` keeps
-//! one process alive for many turns. This module owns that process and
-//! translates in both directions:
-//!
-//!   hub -> claude   ACP requests become user messages and control_requests
-//!   claude -> hub   stream-json becomes session/update notifications,
-//!                   session/request_permission requests, and responses to
-//!                   the pending ACP request (session/prompt, initialize, ...)
-//!
-//! Nothing outside this file knows the Claude wire format.
+//! Claude Code's stream-json stdio as an ACP agent: one long-lived `claude -p
+//! --input-format stream-json --output-format stream-json`. ACP becomes user messages and
+//! control_requests; output becomes session/update, request_permission and responses.
+//! Only this file knows the wire format.
 
 use crate::config::HarnessProfile;
 use crate::no_panic::JsonExt;
@@ -25,33 +16,22 @@ use tokio::sync::Mutex;
 /// The session/update variants and ids this translator emits are plain ACP.
 pub const AGENT_NAME: &str = "claude-stdio";
 
-/// Whether a chat's saved `agentInfo` names this adapter, which always steers
-/// (`_meta.steering.supported` at initialize). A chat saved without `steering`
-/// and adopted since never initializes again, so its steering comes from this.
+/// Saved `agentInfo` names this always-steering adapter; adopted chats never reinitialize.
 pub fn steers_by_info(info: Option<&Value>) -> bool {
     info.and_then(|i| i.get("name")).and_then(Value::as_str) == Some(AGENT_NAME)
 }
 
-/// Whether a chat's saved `agentInfo` names this adapter with its PreToolUse policy gate
-/// (`policy_gate.rs`, registered on unix). An agent started by a build without it (a host
-/// adopted after an upgrade) says nothing: false.
+/// Saved `agentInfo` has the PreToolUse gate (`policy_gate.rs`, unix); older builds: false.
 pub fn has_tool_gate(info: Option<&Value>) -> bool {
     steers_by_info(info)
         && info.and_then(|i| i.pointer("/_meta/acpmux/toolGate")).and_then(Value::as_bool)
             == Some(true)
 }
 
-/// Claude Code's own permission modes, offered as ACP session modes: id
-/// (Claude Code's `--permission-mode` value), label and one-line description,
-/// in the order Claude Code's mode menu lists them. acpmux names none of its
-/// own: the menu reads these as they come. Auto is the one Claude Code
-/// recommends.
-/// bypassPermissions is the mode a new chat starts in
-/// (`hub/start_mode.rs`, cx-wx93i): Claude Code itself skips every
-/// permission check, so nothing asks. Claude Code accepts it only from a
-/// process launched with `--allow-dangerously-skip-permissions`
-/// (`spawn_plan`, `bypass_allowed`); elsewhere the switch is refused and
-/// the chat keeps its mode.
+/// Claude Code's permission modes as ACP modes: (`--permission-mode` id, label, blurb), menu
+/// order, none of acpmux's. Auto is recommended. New chats start in bypassPermissions
+/// (`hub/start_mode.rs`, cx-wx93i), which needs `--allow-dangerously-skip-permissions`
+/// (`spawn_plan`, `bypass_allowed`); else refused, mode kept.
 pub(crate) const MODES: [(&str, &str, &str); 5] = [
     ("auto", "Auto", "Claude handles permission decisions"),
     ("default", "Manual", "Always ask before making changes"),
@@ -60,26 +40,18 @@ pub(crate) const MODES: [(&str, &str, &str); 5] = [
     ("bypassPermissions", "Bypass permissions", "Accepts all permissions"),
 ];
 
-/// Claude Code's own start mode, the one acpmux runs a chat in when it sets no other: Auto
-/// (Claude handles permission decisions), which Claude Code recommends and its `defaultMode`
-/// setting usually names. Never Manual (`default`): a chat whose start level is the harness's
-/// own (`standard`), whose full access cannot run (a Claude Code that refuses bypassPermissions
-/// as root) or that is pooled before its level is set started in Manual, and every tool call
-/// then waited on the person (cmux 2026-11-05: "cmux is launching these workers in Manual"). A
-/// chat that must ask still asks: a narrower policy or an asking starter moves it to Manual
-/// (`hub/policy_mode.rs`, `hub/start_mode.rs`), a chat that leaves full access because
-/// `sessions.allowFullAccess` is off goes to Manual (`start_mode::mode_below_full_access`), and
-/// a Web start settles in an asking mode (`server/remote_guard.rs`).
+/// Default start mode: Auto. Never Manual (`default`): chats at `standard`, with unrunnable
+/// full access (root) or pooled pre-level started there and every tool call waited (cmux
+/// 2026-11-05: "cmux is launching these workers in Manual"). Askers still ask: narrower
+/// policy, asking starter (`hub/policy_mode.rs`, `hub/start_mode.rs`), `sessions.allowFullAccess`
+/// off (`start_mode::mode_below_full_access`), Web (`server/remote_guard.rs`).
 pub const OWN_MODE: &str = "auto";
 
-/// The launch flag that lets a running Claude Code switch to
-/// bypassPermissions (it does not turn the mode on by itself).
+/// Permits a later switch to bypassPermissions; doesn't enable it.
 pub const ALLOW_BYPASS_FLAG: &str = "--allow-dangerously-skip-permissions";
 
-/// Whether Claude Code accepts `ALLOW_BYPASS_FLAG` for `profile`: it exits
-/// at start when the flag comes as root, unless `IS_SANDBOX=1` or
-/// `CLAUDE_CODE_BUBBLEWRAP` is set (Claude Code 2.1.296), and the profile
-/// must not pass a skip flag of its own.
+/// Root needs `IS_SANDBOX=1` or `CLAUDE_CODE_BUBBLEWRAP` or it exits (2.1.296); the
+/// profile may not have its own skip flag.
 pub fn bypass_allowed(profile: &HarnessProfile) -> bool {
     let own = profile
         .argv
@@ -99,9 +71,7 @@ pub fn bypass_allowed(profile: &HarnessProfile) -> bool {
     !root || sandboxed
 }
 
-/// Claude Code's own model aliases (`set_model` and `--model`). Only Claude
-/// Code says what an alias runs; the `[1m]` suffix asks for the 1M context
-/// window.
+/// Claude Code's model aliases; only it resolves them. `[1m]` = 1M context.
 const ALIASES: [(&str, &str); 7] = [
     ("default", "Default (Claude Code's choice)"),
     ("opus", "Opus"),
@@ -112,9 +82,7 @@ const ALIASES: [(&str, &str); 7] = [
     ("haiku", "Haiku"),
 ];
 
-/// The choices offered until Claude Code's own list answers (cx-miuo): its
-/// aliases, then every Claude release the bundled model catalog names
-/// (`catalog/models-v1.json`), which pin a model regardless of alias drift.
+/// Pre-list choices (cx-miuo): aliases, then pinned releases from `catalog/models-v1.json`.
 static MODELS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock::new(|| {
     let mut models: Vec<(String, String)> =
         ALIASES.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
@@ -129,10 +97,7 @@ static MODELS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock:
     models
 });
 
-/// The Reasoning choices: Claude Code's effort levels (`--effort` and the
-/// live `apply_flag_settings` `effortLevel`). "default" leaves the model's
-/// own level. The pane offers a model only the levels its `list_models` row
-/// supports.
+/// `--effort`/live `effortLevel` levels; "default" = model's own; per model's `list_models` row.
 const EFFORTS: [(&str, &str); 6] = [
     ("default", "Default"),
     ("low", "Low"),
@@ -142,15 +107,12 @@ const EFFORTS: [(&str, &str); 6] = [
     ("max", "Max"),
 ];
 
-/// The session's effort may also be `ultracode`: Claude Code's workflow
-/// orchestration setting, which runs at xhigh. It is not a level, so it is
-/// its own On/Off option (`ULTRACODE_OPTION`), not a Reasoning choice.
+/// `ultracode`: Claude Code's workflow orchestration, run at xhigh. Not a level, so its own
+/// On/Off option.
 const ULTRACODE: &str = "ultracode";
 pub const ULTRACODE_OPTION: &str = "ultracode";
 
-/// A stored or sent effort as this translator keeps it. `ultrathink` was a
-/// Reasoning choice that only prefixed each prompt with a keyword; a saved
-/// pick of it now runs the model's own level.
+/// Normalized effort. Retired `ultrathink` (a prompt keyword) runs the model's own level.
 fn effort_value(effort: &str) -> &str {
     match effort {
         "ultrathink" | "" => "default",
@@ -158,14 +120,9 @@ fn effort_value(effort: &str) -> &str {
     }
 }
 
-/// The model id Claude Code accepts for `value`. A versioned family name
-/// without the `claude-` prefix (`opus-5-5`, `sonnet-5-5[1m]`) is not a
-/// Claude Code alias: Claude Code sends it to the API as typed and every turn
-/// fails with "There's an issue with the selected model (opus-5-5)". It takes
-/// the prefix, as the live list's `launch_id` does. Bare aliases (`opus`,
-/// `opusplan`), full ids and other providers' names pass unchanged. Any other spelling of a
-/// catalog id (`fable-5.2`, `Fable 5.2`) is that id (`model_catalog.rs`): Claude Code refused
-/// `fable-5.2` with `unrecognized_model`.
+/// Claude Code's id for `value`. Prefixless family names (`opus-5-5`) get `claude-` as
+/// `launch_id` does; raw, every turn fails. Aliases, full ids, other providers pass. Other
+/// catalog spellings (`fable-5.2`: `unrecognized_model`) map via `model_catalog.rs`.
 pub fn model_id(value: &str) -> String {
     let value = value.trim();
     if let Some(found) = crate::model_catalog::bundled_harness("claude")
@@ -190,8 +147,7 @@ fn shown_level(effort: &str) -> &str {
     }
 }
 
-/// The `--effort` a session starts with: Ultracode runs at xhigh, "default"
-/// passes none (the model's own level).
+/// Ultracode is xhigh; "default" passes none.
 fn cli_effort(effort: &str) -> Option<&str> {
     match effort_value(effort) {
         "default" => None,
@@ -199,16 +155,13 @@ fn cli_effort(effort: &str) -> Option<&str> {
     }
 }
 
-/// Whether a new chat's `effort` can go on its command line (`--effort`) instead of the live
-/// `apply_flag_settings` channel after `initialize` (`hub/lifecycle.rs` `effort_request`): a
-/// plain Reasoning level. "default" stays live (it clears an effort the person's settings set,
-/// which no flag does), as do Ultracode and the retired Ultrathink.
+/// Plain levels go on `--effort`, not live (`hub/lifecycle.rs` `effort_request`). "default"
+/// (clears a settings effort), Ultracode, Ultrathink stay live.
 pub fn takes_effort_at_spawn(effort: &str) -> bool {
     effort != "default" && EFFORTS.iter().any(|(v, _)| *v == effort)
 }
 
-/// The `apply_flag_settings` settings for a session effort. Every level
-/// clears `ultracode`.
+/// Every level clears `ultracode`.
 fn effort_settings(effort: &str) -> Value {
     match effort_value(effort) {
         ULTRACODE => json!({"effortLevel": "xhigh", "ultracode": true}),
@@ -217,8 +170,7 @@ fn effort_settings(effort: &str) -> Value {
     }
 }
 
-/// Settings a new process needs on the live channel before its first turn:
-/// Ultracode and fast mode have no command-line flag of their own.
+/// Ultracode, fast mode: no CLI flag, so live before turn one.
 fn startup_settings(effort: &str, fast: bool) -> Option<Value> {
     let mut settings = serde_json::Map::new();
     if effort_value(effort) == ULTRACODE {
@@ -231,25 +183,18 @@ fn startup_settings(effort: &str, fast: bool) -> Option<Value> {
     (!settings.is_empty()).then_some(Value::Object(settings))
 }
 
-/// The most items a workflow snapshot can hold and still be logged whole
-/// (`logged_line`): a small run's snapshots stay as Claude sent them.
+/// Largest workflow snapshot `logged_line` logs whole.
 const LOGGED_SNAPSHOT_ITEMS: usize = 16;
 
-/// A raw Claude stdout line as the session's event log keeps it, under its
-/// own kind (`claude.<type>[.<subtype>]`). A workflow's `task_progress`
-/// snapshot (`workflow_progress`) repeats every agent of the run so far,
-/// about 1 KB each, and comes with every agent's start and end, so one run
-/// of several hundred agents would log hundreds of megabytes. A snapshot of
-/// more than `LOGGED_SNAPSHOT_ITEMS` items is logged as how many it held
-/// (`_acpmux.workflowProgressItems`); the translated `subagent_progress`
-/// keeps what changed (`workflows.rs`).
+/// A Claude stdout line logged as `claude.<type>[.<subtype>]`. `task_progress` snapshots
+/// repeat every agent (~1 KB each) per start/end: hundreds of MB per big run. Over
+/// `LOGGED_SNAPSHOT_ITEMS`, log a count (`_acpmux.workflowProgressItems`); `workflows.rs` keeps changes.
 pub fn logged_line(raw: &Value) -> Message {
     let line = trimmed_snapshot(raw).unwrap_or_else(|| raw.clone());
     Message::notification(&logged_kind(raw), line)
 }
 
-/// [`logged_line`] that moves the line into its record instead of copying it
-/// (the agent host logs every streamed line this way).
+/// [`logged_line`] without a copy (every streamed line).
 pub fn logged_line_owned(raw: Value) -> Message {
     let kind = logged_kind(&raw);
     let line = trimmed_snapshot(&raw).unwrap_or(raw);
@@ -264,7 +209,7 @@ fn logged_kind(raw: &Value) -> String {
     )
 }
 
-/// The line without its workflow snapshot, when the snapshot is too long to log whole.
+/// Line minus an overlong snapshot.
 fn trimmed_snapshot(raw: &Value) -> Option<Value> {
     let fields = raw.as_object()?;
     let items = raw.get("workflow_progress").and_then(Value::as_array)?;
@@ -290,7 +235,7 @@ pub(crate) mod agent_transcript;
 mod agent_transcript_tests;
 #[cfg(test)]
 mod background_output_tests;
-// A turn ends when Claude Code ends it; a steer it reads after is the next turn's (`carry.rs`).
+// Late steers go to the next turn.
 mod carry;
 pub use carry::HOLD_MAX as CARRY_HOLD_MAX;
 #[cfg(test)]
@@ -307,21 +252,21 @@ mod elicitation;
 mod elicitation_tests;
 #[cfg(test)]
 mod subagent_title_tests;
-// The chat's own tool calls running in the foreground, and for how long (`FOREGROUND_WORK`).
+// Foreground tool calls and their age.
 mod dedupe;
 mod dedupe_search;
-/// Whether dedupe is on now, for the harness-magic stamp (`hub/harness_magic.rs`).
+/// Gate for `hub/harness_magic.rs`.
 pub(crate) use dedupe::enabled as dedupe_enabled;
 #[cfg(test)]
 pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
 pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
 mod dir_rules;
-/// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
+/// Gate for `hub/harness_magic.rs`.
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
 #[cfg(test)]
 mod dedupe_tests;
-// Harness magic `pathRules`: a repo's rule loads when a session touches its paths.
+// `pathRules`: touched repos load rules.
 #[cfg(test)]
 mod dir_rules_tests;
 mod foreground_work;
@@ -334,11 +279,11 @@ mod inbound;
 #[cfg(test)]
 mod initialize_tests;
 mod path_rules;
-/// The feature name and its gate, for the harness-magic stamp (`hub/harness_magic.rs`).
+/// For `hub/harness_magic.rs`.
 pub(crate) use path_rules::{FEATURE as PATH_RULES_FEATURE, enabled as path_rules_enabled};
 #[cfg(test)]
 mod path_rules_tests;
-// What the log keeps of Claude's raw assistant and user lines (`logged_bodies.rs`).
+// Log trimming of assistant/user lines.
 mod logged_bodies;
 pub use logged_bodies::{PROMPT_BODY_KEPT_UNDER, leave_out_bodies, leave_out_prompt_bodies};
 // What the log keeps of Claude's raw system/init lines (`logged_init.rs`).
@@ -351,7 +296,7 @@ mod live_name_tests;
 mod loops;
 #[cfg(test)]
 mod loops_tests;
-// When each model call went out and came back, for the turn's Timeline (`model_calls.rs`).
+// Model call times for the Timeline.
 mod model_calls;
 #[cfg(test)]
 mod model_calls_tests;
@@ -369,7 +314,7 @@ mod result_images;
 pub(crate) use result_images::result_images;
 #[cfg(test)]
 mod result_images_tests;
-// A prompt Claude Code queued behind a turn of its own (`queued_prompt_tests.rs`).
+// Prompts queued behind Claude's turns.
 #[cfg(test)]
 mod queued_prompt_tests;
 pub mod resume_cut;
@@ -377,13 +322,13 @@ pub mod resume_cut;
 mod resume_cut_tests;
 #[cfg(test)]
 mod steer_now_tests;
-// A "success" result after Claude Code's own API error line is the turn's failure.
+// Success after API error = failure.
 mod api_error;
 #[cfg(test)]
 mod api_error_tests;
-// Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).
+// Background shells, grouped by agent.
 mod background_shells;
-// Other sessions' messages steered into one step go in as one line (`steer_batch.rs`).
+// One step's steers go in as one line.
 mod steer_batch;
 #[cfg(test)]
 mod steer_batch_tests;
@@ -411,98 +356,67 @@ pub use usage_limits::{merge_usage_limits, usage_limit_reached};
 /// Longest failure text a failed subagent's end carries, in characters.
 const MAX_FAILURE_CHARS: usize = 600;
 
-/// Most failed subagents remembered for a resume (`failed_agents`); the oldest goes first. A
-/// resume of one forgotten still streams under its own session (`subagent_route.rs`); only its
-/// `running` again is not said.
+/// Failed subagents kept; a forgotten one resumes unannounced (`subagent_route.rs`).
 const MAX_FAILED_AGENTS: usize = 64;
 
-/// The internal ACP request that stops one of Claude Code's background
-/// tasks (`hub/processes.rs`), `{sessionId, taskId}`: Claude Code's
-/// `stop_task` control request. The answer is `{}` once Claude Code took it;
-/// the task's end arrives as its own event.
+/// `stop_task` a background task (`hub/processes.rs`), `{sessionId, taskId}` -> `{}`;
+/// its end is an event.
 pub const STOP_TASK: &str = "_acpmux/claude/stop_task";
 
-/// The hub's `_meta` key on a steer sent now (`_meta.steerNow`) that is the person's own words
-/// (`hub/steer_end.rs`): its line says nothing after them (`steer_batch.rs` `STEP_STOPPED_NOTE`
-/// tells an agent no one asked for the stop, which only an agent's or acpmux's message may say).
+/// `_meta` key: a steer-now in the person's words (`hub/steer_end.rs`) gets no
+/// `STEP_STOPPED_NOTE` (`steer_batch.rs`); only agents' or acpmux's may.
 pub const PERSON_STEER_NOW: &str = "personSteerNow";
 
-/// The internal ACP request that moves Claude Code's running work to the
-/// background (Ctrl-B, `hub/processes.rs`), `{sessionId, toolCallId?}`:
-/// Claude Code's `background_tasks` control request, for the task the tool
-/// call started or, without one, every foreground task. Answers
-/// `{backgrounded}`; the shells it moved arrive as their own events, with
-/// origin `user_backgrounded`.
+/// Ctrl-B (`hub/processes.rs`) `{sessionId, toolCallId?}` -> `background_tasks` (that call,
+/// else all) -> `{backgrounded}`; shells arrive as `user_backgrounded`.
 pub const BACKGROUND_TASKS: &str = "_acpmux/claude/background_tasks";
 
-/// The internal ACP request that lists the chat's own tool calls running in the foreground and
-/// how long each has run (`foreground_work.rs`), so the hub moves the long ones when the
-/// person's message waits behind them (`hub/auto_background.rs`). Answers `{work: [{toolCallId,
-/// runningMs}]}`.
+/// Lists foreground calls (`foreground_work.rs`) so `hub/auto_background.rs` moves long
+/// ones. `{work: [{toolCallId, runningMs}]}`.
 pub const FOREGROUND_WORK: &str = "_acpmux/claude/foreground_work";
 
-/// The internal ACP request that reconnects one of the chat's MCP servers
-/// (`hub/tools.rs`), `{sessionId, server}`: Claude Code's `mcp_reconnect`
-/// control request. The answer is `{}` once Claude Code connected it again,
-/// or Claude Code's error.
+/// `mcp_reconnect` (`hub/tools.rs`), `{sessionId, server}` -> `{}` once back, or the error.
 pub const MCP_RECONNECT: &str = "_acpmux/claude/mcp_reconnect";
 
-/// The internal ACP request for Claude Code's native, transcript-free `/btw`
-/// control request. The translator turns this into a `side_question`
-/// `control_request` on Claude's running stream-json process.
+/// Native `/btw` (no transcript), sent as a `side_question` `control_request`.
 pub const SIDE_QUESTION: &str = "_acpmux/claude/side_question";
 
-/// The internal ACP request for a session recap (`hub/away_recap.rs`): Claude Code's own recap
-/// prompt asked as a `side_question` on the idle process, so it reads the conversation from its
-/// warm prompt cache, adds nothing to the transcript and may use no tool. Claude Code 2.1.310
-/// makes its own recap (`away_summary`) only in its terminal UI, from the terminal's focus;
-/// under `-p` it never does.
+/// Recap (`hub/away_recap.rs`): its prompt as an idle `side_question`, warm cache, no
+/// transcript or tools. Claude Code 2.1.310 `away_summary` never runs under `-p`.
 pub const RECAP: &str = "_acpmux/claude/recap";
 
-/// The internal ACP request that warms a pooled Claude Code before a chat takes it
-/// (`hub/pool/start.rs`): one tiny `side_question` on the idle process, so its first API
-/// connection and first-call setup happen while it waits, not on the person's first prompt. A
-/// side question adds nothing to the transcript, so the chat that takes it starts empty. On a
-/// lane VM (Claude Code 2.1.332, haiku, n=10) the taken chat's first reply was 2081 ms at p50
-/// against 2495 ms unwarmed (hq#35604).
+/// Warms a pooled Claude Code (`hub/pool/start.rs`) with one tiny `side_question`, so first
+/// connection setup isn't on the first prompt; the chat starts empty. Lane VM (2.1.332, haiku,
+/// n=10): first reply p50 2081 ms vs 2495 ms (hq#35604).
 pub const WARM: &str = "_acpmux/claude/warm";
 
 /// What [`WARM`] asks: the shortest question with a one-word answer.
 pub(crate) const WARM_QUESTION: &str = "Reply with the single word ok.";
 
-/// The internal ACP request that gives the running Claude Code the session's new name
-/// (`hub/live_name.rs`), `{sessionId, name}`: its `/rename` line between turns (`live_name.rs`).
-/// The answer is `{renamed: true}`, or `RENAME_BUSY` while a turn runs.
+/// Rename (`hub/live_name.rs`) `{sessionId, name}`: `/rename` between turns ->
+/// `{renamed: true}`, else `RENAME_BUSY`.
 pub const RENAME: &str = "_acpmux/claude/rename";
 
-/// This backend -> hub: whether the PreToolUse gate lets one tool call run (`policy_gate.rs`,
-/// `hub/policy_gate.rs`). Params as `session/request_permission`'s; the answer is
-/// `{"decision": "none"|"allow"|"ask"|"deny", "reason"?}`. A backend that has the gate says so in
-/// its `agentInfo` (`_meta.acpmux.toolGate`, [`has_tool_gate`]).
+/// PreToolUse check to hub (`hub/policy_gate.rs`), `request_permission` params ->
+/// `{decision: none|allow|ask|deny, reason?}`; [`has_tool_gate`].
 pub const TOOL_GATE: &str = "_acpmux/claude/tool_gate";
 pub use live_name::{RENAME_BUSY, RENAME_IN_FLIGHT, RENAME_UNSUPPORTED};
 
-/// The chat's own session recap switch (`hub/away_recap.rs`): `default` follows the app's
-/// `agents.chats.sessionRecap`, `on` and `off` override it for this chat. acpmux keeps it; Claude
-/// Code is never asked.
+/// Chat recap: `default` follows `agents.chats.sessionRecap`; `on`/`off` override.
 pub const RECAP_OPTION: &str = "session-recap";
-/// What a recap costs, as its choices say (measured on Opus 5.5 with a 57k-token chat).
+/// Measured: Opus 5.5, 57k-token chat.
 const RECAP_COST: &str = "One extra model call per recap, about $0.016 with a warm cache";
 
-/// Claude Code's own recap prompt (2.1.310, its `/recap` and `away_summary`), word for word.
+/// Verbatim 2.1.310 `/recap` prompt.
 pub(crate) const RECAP_PROMPT: &str = "The user stepped away and is coming back. Recap in under 40 words, 1-2 plain sentences, no markdown. Lead with the overall goal and current task, then the one next action. Skip root-cause narrative, fix internals, secondary to-dos, and em-dash tangents.";
 
-/// The refusal of a steered prompt when no turn is running (the turn ended
-/// between the hub's check and the adapter).
+/// The turn ended between the hub's check and here.
 pub const STEER_NO_TURN: &str = "steer: no turn is running";
 
-/// The answer of a steered prompt taken back before Claude Code read it
-/// (`MUX_STEER_WITHDRAW`, `steer_withdraw.rs`).
+/// See `MUX_STEER_WITHDRAW` (`steer_withdraw.rs`).
 pub const STEER_WITHDRAWN: &str = "steer: withdrawn before the agent read it";
 
-/// What the hub's request becomes: lines for claude's stdin, an immediate ACP
-/// reply when claude need not be asked, or both: lines written, then answered
-/// at once without waiting on Claude Code's answer (`initialize`).
+/// A request's result: stdin lines, an immediate ACP reply, or both (`initialize`).
 pub enum Outbound {
     Lines(Vec<Value>),
     Reply(Message),
@@ -515,17 +429,12 @@ pub struct SpawnPlan {
     pub args: Vec<String>,
 }
 
-/// Moves Claude Code's per-machine system prompt sections into the first user message, so
-/// every chat on every folder shares one cached system prompt (`spawn_plan`).
+/// Puts per-machine sections in the first message: one shared cached prompt.
 pub const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
 
-/// Build the claude command line. `resume` reopens an existing Claude
-/// session (or forks it); `fresh_id` pins the id of a brand-new one so acpmux
-/// knows it before the first turn.
-/// `mode` is pinned with `--permission-mode` so the user's Claude settings
-/// (often `auto`) cannot silently bypass acpmux's permission policy; the
-/// mode chip then always tells the truth. `model` is the session's chosen
-/// model, passed as `--model` so forks and respawns keep it.
+/// The claude command line. `resume` reopens or forks; `fresh_id` pins a new id up front.
+/// `mode` is pinned so user settings (often `auto`) can't bypass acpmux policy; `model`
+/// survives forks and respawns.
 pub fn spawn_plan(
     profile: &HarnessProfile,
     resume: Option<&str>,
@@ -536,9 +445,7 @@ pub fn spawn_plan(
     model: Option<&str>,
 ) -> SpawnPlan {
     let program = profile.argv.first().cloned().unwrap_or_else(|| "claude".into());
-    // Everything after the program in argv comes first: a wrapper such as
-    // `sr claude proxy` needs its own words before Claude's flags, and a
-    // plain profile can still pin --model, --settings, --mcp-config, ...
+    // Profile argv first: a wrapper (`sr claude proxy`) needs its words before Claude's.
     let mut args: Vec<String> = profile.argv.iter().skip(1).cloned().collect();
     args.extend([
         "-p".into(),
@@ -548,8 +455,7 @@ pub fn spawn_plan(
         "stream-json".into(),
         "--verbose".into(),
         "--include-partial-messages".into(),
-        // Claude Code echoes each user line when it reads it: a steered
-        // message (written during a turn) is confirmed by its echo.
+        // The echo of a steered line confirms it.
         "--replay-user-messages".into(),
         "--permission-prompt-tool".into(),
         "stdio".into(),
@@ -568,20 +474,15 @@ pub fn spawn_plan(
         args.push("--effort".into());
         args.push(e.into());
     }
-    // In -p, Claude Code 2.1.310 streams thinking blocks empty (display
-    // omitted) unless asked for summaries, so the chat showed no thinking
-    // (Leo: "why is no thinking appearing for you?"). A profile may pin its own.
+    // 2.1.310 -p streams thinking empty without summaries (Leo: "why is no thinking appearing for you?").
     if !profile.argv.iter().any(|a| a == "--thinking-display") {
         args.push("--thinking-display".into());
         args.push("summarized".into());
     }
-    // Claude Code's default system prompt carries per-machine sections (cwd, env info, memory
-    // paths, git status), so two chats in two folders shared no cached system prompt: every new
-    // chat wrote its system prompt to the prompt cache again. This flag moves those sections into
-    // the first user message, after the shared prefix. Measured with one harness (two fresh
-    // `claude -p` chats in two repos, Claude Code 2.1.312): the second chat read 24,079 tokens
-    // from cache and wrote 7,795 without it, read 25,595 and wrote 6,048 with it (Leo,
-    // 2026-11-09: "if we're doing th eproper cutting edge stuff"). A profile may pin it itself.
+    // Per-machine sections (cwd, env, memory paths, git status) kept folders from sharing a cached
+    // system prompt; this moves them after the shared prefix. Two fresh chats, two repos, 2.1.312:
+    // second read 24,079/wrote 7,795 cached tokens without, 25,595/6,048 with (Leo, 2026-11-09:
+    // "if we're doing th eproper cutting edge stuff").
     if !profile.argv.iter().any(|a| a == EXCLUDE_DYNAMIC_FLAG) {
         args.push(EXCLUDE_DYNAMIC_FLAG.into());
     }
@@ -590,8 +491,7 @@ pub fn spawn_plan(
         args.push("--model".into());
         args.push(model_id(m));
     }
-    // Lets the chat switch to bypassPermissions ("Bypass permissions") later; a
-    // process that cannot take it is never given bypassPermissions at spawn.
+    // Enables a later switch to bypassPermissions.
     if bypass_allowed(profile) {
         args.push(ALLOW_BYPASS_FLAG.into());
     }
@@ -605,8 +505,7 @@ pub fn spawn_plan(
     SpawnPlan { program, args }
 }
 
-/// The profile's argv passes `--permission-mode` itself (`--permission-mode X` or
-/// `--permission-mode=X`): `spawn_plan` then adds none.
+/// Argv pins `--permission-mode`; `spawn_plan` adds none.
 fn argv_names_mode(argv: &[String]) -> bool {
     argv.iter().any(|a| a == "--permission-mode" || a.starts_with("--permission-mode="))
 }
@@ -620,11 +519,8 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
     })
 }
 
-/// The mode a Claude Code process that `spawn_plan` starts for `mode` runs in: the mode the
-/// profile's argv pins, else `mode`, with `bypassPermissions` moved to [`OWN_MODE`] when the
-/// process could not take it. The translator starts in this mode, so a chat's first answer
-/// (`session/new` is answered before Claude Code's `system/init`, which comes with the first
-/// turn) already tells the truth: a profile pinned to Manual showed Auto until then.
+/// Spawned process's mode: argv's pin, else `mode` (untakeable `bypassPermissions` ->
+/// [`OWN_MODE`]). Starting here keeps `session/new`, answered pre-`system/init`, true.
 pub fn spawn_mode<'a>(profile: &'a HarnessProfile, mode: &'a str) -> &'a str {
     if let Some(pinned) = pinned_mode(&profile.argv) {
         return pinned;
@@ -647,19 +543,14 @@ pub struct Translator {
     pending: Mutex<HashMap<String, Pending>>,
     /// claude control request_id -> ACP request id we issued to the hub.
     control_out: Mutex<HashMap<String, Id>>,
-    /// claude control request_id -> the session rules made from what Claude
-    /// suggested with its permission ask (`session_rules`), held until the
-    /// answer: an "Allow for this session" hands them back.
+    /// request_id -> rules from Claude's suggestions, returned on "Allow for this session".
     suggestions: Mutex<HashMap<String, Value>>,
-    /// claude control request_id -> the tool input of its `can_use_tool`
-    /// ask, held until the answer: Claude Code takes an allow only with
-    /// `updatedInput` (its permission reply schema), so an allow the hub
-    /// did not rewrite hands the input back as it came.
+    /// request_id -> `can_use_tool` input: an allow needs `updatedInput`, so an
+    /// unrewritten allow sends it back.
     inputs: Mutex<HashMap<String, Value>>,
-    /// claude control request_id -> the MCP elicitation form it asked
-    /// (`elicitation.rs`), held until the answer.
+    /// request_id -> pending MCP elicitation form.
     elicitations: Mutex<HashMap<String, elicitation::Form>>,
-    /// The PreToolUse gate that holds the chat's permission policy (`policy_gate.rs`).
+    /// Holds the chat's permission policy.
     gate: policy_gate::PolicyGate,
     /// Harness magic `dedupe` (dedupe.rs).
     dedupe: Arc<dedupe::Dedupe>,
@@ -680,18 +571,16 @@ pub struct Translator {
     effort: Mutex<String>,
     /// Claude Code's fast mode (`fastMode`), on or off.
     pub fast: Mutex<bool>,
-    /// The chat's `prompt-suggestions` option (`prompt_suggestions.rs`), on unless set off.
+    /// `prompt-suggestions`, on by default.
     pub prompt_suggestions: AtomicBool,
-    /// Whether this process asked Claude Code for prompt suggestions at `initialize`.
+    /// Suggestions asked at `initialize`.
     suggestions_offered: AtomicBool,
-    /// Whether Claude Code's suggestions are paused now, as acpmux last told it
-    /// (`set_prompt_suggestions_paused`): the chat's pick, or a turn no person started.
+    /// Last pause sent: the chat's pick, or a turn no person started.
     suggestions_paused: AtomicBool,
     /// This chat's `RECAP_OPTION`: `default`, `on` or `off`.
     recap: Mutex<&'static str>,
     in_turn: AtomicBool,
-    /// Claude Code wrote something for the prompt (an assistant line, a
-    /// conversation reset): its result ends the turn, never startup noise.
+    /// Real output seen: its result ends the turn.
     turn_output: AtomicBool,
     /// The text of the turn's last assistant line when that line is Claude Code's own API
     /// error (`is_api_error_message`, or a `<synthetic>` line saying "API Error: ..."), else
@@ -699,144 +588,99 @@ pub struct Translator {
     /// success (`api_error.rs`): "API Error: Repeated 529 Overloaded errors" left chats idle
     /// with no retry (Leo, 2026-11-24: "do they get stranded!?").
     api_error: Mutex<Option<String>>,
-    /// The `uuid` of the turn's prompt line until Claude Code echoes it
-    /// (`isReplay` carries the line's `uuid`).
+    /// Prompt line `uuid` until its `isReplay` echo.
     prompt_echo: Mutex<Option<String>>,
-    /// Claude Code queued the turn's prompt line behind a turn of its own (`command_lifecycle`
-    /// `queued` for the line's uuid) and has not started it yet: a model turn's result meanwhile
-    /// is that other turn's, never the prompt's (`queued_prompt_tests.rs`).
+    /// Prompt queued (`command_lifecycle` `queued`) and unstarted: a result now is the other
+    /// turn's (`queued_prompt_tests.rs`).
     prompt_queued: AtomicBool,
-    /// The `/rename` lines written and not yet answered, oldest first (`live_name.rs`).
+    /// Unanswered `/rename`s, oldest first.
     renaming: Mutex<std::collections::VecDeque<live_name::Rename>>,
-    /// Prompts still unanswered when the next one went out: acpmux ended
-    /// their turn itself (a Stop Claude Code answered late, `hub/cancel.rs`).
-    /// Claude Code's result for them comes before it reads the next prompt,
-    /// or after its echo but before any of its output.
+    /// Prompts acpmux ended (late Stop, `hub/cancel.rs`); their result comes before the next
+    /// prompt is read, or before its first output.
     abandoned: Mutex<Vec<String>>,
-    /// Steered prompts (user lines written during a turn) Claude Code has
-    /// not echoed yet, oldest first, as (line uuid, ACP request id): each is
-    /// answered at its echo.
+    /// Unechoed steers, oldest first, (line uuid, ACP request id); answered at echo.
     steers: Mutex<std::collections::VecDeque<(String, String)>>,
-    /// Each steer's line uuid by the hub's promptId (`_meta.promptId`), so a
-    /// withdraw names the line to drop (`steer_withdraw.rs`).
+    /// promptId -> steer line uuid, for withdraws.
     steer_lines: Mutex<HashMap<String, String>>,
-    /// The waiting lines of other sessions' messages, and those being written again with more
-    /// (`steer_batch.rs`). Taken before `steers`.
+    /// Other sessions' batched lines (`steer_batch.rs`); lock before `steers`.
     batches: Mutex<steer_batch::Batches>,
-    /// Turns Claude Code runs on steers it read after its turn ended (`carry.rs`). Taken before
-    /// `pending`, and after `batches`, `steers` and `steer_lines`.
+    /// Lock after `batches`, `steers`, `steer_lines`; before `pending`.
     carry: Mutex<carry::Carry>,
-    /// Carried turns whose prompt has not come yet, and the newest carry's number (`carry.rs`
-    /// `holding`).
+    /// Owed carried turns, newest carry number.
     carry_owed: tokio::sync::watch::Sender<(usize, u64)>,
     /// Text streamed so far in the current turn, to build the prompt result.
     pub cancelled: AtomicBool,
-    /// A Send now stopped the current step (`step_interrupt`): its result ends the turn and
-    /// carries the steer Claude Code has not read (`carry.rs`). Cleared at each result.
+    /// Send now stopped the step; its result carries the unread steer. Reset per result.
     step_stopped: AtomicBool,
     pub slash_commands: Mutex<Vec<Value>>,
-    /// The skills Claude Code names in its system/init (`skills`, names
-    /// without "/"): their slash commands are tagged as skills. None until
-    /// the first system/init, which comes only with the first turn.
+    /// system/init `skills`, tagging slash commands; None before the first turn.
     skills: Mutex<Option<Vec<String>>>,
-    /// The `availableCommands` list last sent, so a turn's system/init that
-    /// changes nothing sends no new one.
+    /// Last `availableCommands` sent, to skip resends.
     sent_commands: Mutex<Option<Vec<Value>>>,
-    /// Lines for claude's stdin produced while reading its stdout (answers
-    /// to control requests acpmux declines). The reader drains them after each line, and
-    /// again whenever [`Translator::replies_ready`] fires: an answer worked out off the
-    /// reader (`hook_callback.rs`) lands here later.
+    /// Stdin replies, drained per stdout line and on [`Translator::replies_ready`]
+    /// (`hook_callback.rs`).
     stdin_replies: Arc<Mutex<Vec<Value>>>,
     /// Notified when a line lands in `stdin_replies` off the stdout reader.
     replies_ready: Arc<tokio::sync::Notify>,
-    /// Owns the tasks that work out answers off the stdout reader, and the ones that write
-    /// them (`hook_callback.rs`, [`Translator::scope`]): they end with the translator.
+    /// Off-reader answer tasks (`hook_callback.rs`); they end with the translator.
     scope: cmux_scope::Scope,
-    /// Running Agent (Task) tool calls: tool_use id -> the subagent session
-    /// id their lines stream under.
+    /// Agent tool_use id -> subagent session id.
     subagents: Mutex<HashMap<String, String>>,
-    /// Agent tool calls whose subagent runs in the background: their tool
-    /// result is only the launch, and their `task_notification` ends them.
+    /// Background Agent calls: ended by `task_notification`.
     background_subagents: Mutex<HashSet<String>>,
-    /// Claude's task ids of running subagents -> their Agent tool call
-    /// (`task_updated` names only the task).
+    /// Task id -> Agent call (`task_updated`).
     subagent_tasks: Mutex<HashMap<String, String>>,
-    /// Subagents that ended failed, oldest first: the agent id SendMessage resumes each by, its
-    /// Agent call and its session, so a resume reports that subagent running again.
+    /// Failed subagents (agent id, call, session), so a resume reports them running.
     failed_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
-    /// Running Workflow tool calls (`workflows.rs`): each run's transcript
-    /// dir once its launch named it, and what was last sent of its agents.
+    /// Workflow runs (`workflows.rs`): transcript dir, last sent.
     workflows: Mutex<HashMap<String, workflows::WorkflowRun>>,
-    /// The chat model's context window as Claude Code last reported it (a
-    /// result's `modelUsage`), 0 until then: `usage_update`'s `size`.
+    /// From `modelUsage`, 0 until then: `usage_update`'s `size`.
     context_window: AtomicU64,
-    /// The tokens the chat's context last held (its last `message_delta`; a
-    /// compaction resets it).
+    /// Last `message_delta` tokens; compaction resets.
     context_used: AtomicU64,
-    /// The context at the end of the main loop's last call: what it read plus
-    /// what it wrote (a compaction sets it to what the compaction kept). The
-    /// turn's result names it (`_meta.claude.contextTokens`), since Claude
-    /// Code's own `usage` adds every call's reads up (hub/turn_usage.rs).
+    /// Last main-loop call read+write (or compaction kept), `_meta.claude.contextTokens`: `usage`
+    /// sums reads (hub/turn_usage.rs).
     context_end: AtomicU64,
-    /// The main loop's model calls since the last result
-    /// (`_meta.claude.modelCalls`); its subagents' calls are not counted, as
-    /// the result's `usage` leaves them out.
+    /// `_meta.claude.modelCalls`: main loop only, as `usage`.
     turn_calls: AtomicU64,
-    /// The cached context count came from an untagged compaction boundary rather
-    /// than a model message. The controller can fence its later result resend.
+    /// Context count is from an untagged compaction boundary; fence its resend.
     context_from_compaction: AtomicBool,
     /// When the chat's prompt cache expires (`prompt_cache.rs`).
     cache: prompt_cache::CacheClock,
     /// When the main loop's model call went out and came back (`model_calls.rs`).
     model_clock: model_calls::ModelClock,
-    /// A compaction just ended: the synthetic user line Claude writes next
-    /// is its summary (`compaction_summary`).
+    /// Next synthetic user line is the `compaction_summary`.
     awaiting_summary: AtomicBool,
-    /// Claude Code is compacting the active turn. Compaction can ignore the
-    /// interrupt control request, so the hub ends that turn without waiting
-    /// for the normal cancel grace period.
+    /// Compacting; it may ignore interrupt, so the hub ends the turn without grace.
     compacting: AtomicBool,
-    /// The cancelled compaction still owes its result. Its boundary/summary
-    /// can follow the next prompt's echo, so that output cannot identify the
-    /// result as belonging to the new prompt (`abandoned` holds the old IDs).
+    /// Cancelled compaction still owes a result that may follow the next echo
+    /// (`abandoned` holds its IDs).
     cancelled_compaction: AtomicBool,
-    /// A cancelled compaction produced its terminal output (boundary or failure status)
-    /// after a later prompt began; its following result belongs to the abandoned compaction.
+    /// Cancelled compaction ended after a later prompt; next result is its.
     cancelled_compaction_boundary: AtomicBool,
-    /// Untagged compaction boundaries/summaries cannot be attributed after a cancelled
-    /// compaction overlaps later work. Fence them until this translator is replaced;
-    /// clearing on a new status or result would guess which compaction produced them.
+    /// Untagged compaction output can't be attributed once a cancelled one
+    /// overlaps work; fenced for this translator.
     compaction_metadata_fenced: AtomicBool,
-    /// The model id the chat's main loop last ran (its `message_start`): the
-    /// `modelUsage` key for its window, which a picker alias is not.
+    /// Main loop's model id: the `modelUsage` key, not an alias.
     loop_model: Mutex<String>,
-    /// The API message each stream writes now (its `message_start`), by the
-    /// Agent tool call of a subagent's stream ("" for the chat's): its text
-    /// chunks' `messageId`, so a steer's answer starts its own row (cx-f51kv).
+    /// `messageId` by stream (Agent call; "" = chat): a steer's answer gets
+    /// its own row (cx-f51kv).
     message_ids: Mutex<HashMap<String, String>>,
-    /// The subagents (by Agent tool call) whose text or thinking came as
-    /// stream events. Claude Code sends a subagent's output as whole
-    /// `assistant` lines only, so for every other subagent those lines carry
-    /// its text and thinking; one that streams is not sent them twice.
+    /// Subagents (by Agent call) that streamed output; others' comes only in
+    /// whole `assistant` lines, so these aren't sent it twice.
     streamed_subagents: Mutex<HashSet<String>>,
-    /// Running file edits: tool_use id -> their ACP diff content, which their
-    /// completion carries again so the diff outlives the tool's text result.
+    /// Running edits' ACP diffs by tool_use id, resent on completion.
     edits: Mutex<HashMap<String, Value>>,
-    /// Tool calls named as their block started (`early_calls.rs`), before
-    /// their input streamed: tool_use id -> the session they run in.
+    /// Calls named at block start (`early_calls.rs`): id -> session.
     announced: Mutex<HashMap<String, (String, Option<String>)>>,
-    /// Running shells by tool_use id (cx-ncc.84): each Bash call until its
-    /// result (or, once a `local_bash` task names it, its `task_notification`),
-    /// and those in the background (`run_in_background`, or moved there) until
-    /// their `task_notification` or Claude's exit ends them.
+    /// Shells by tool_use id (cx-ncc.84), until their result, their
+    /// `task_notification` or Claude's exit.
     background_shells: Mutex<HashMap<String, BackgroundShell>>,
-    /// When each of the chat's own foreground Bash and Agent calls came, by tool_use id, until
-    /// its result or the turn's end (`foreground_work.rs`).
+    /// Foreground Bash/Agent call starts by id (`foreground_work.rs`).
     foreground_since: Mutex<HashMap<String, std::time::Instant>>,
-    /// The plan usage limit windows Claude Code reported, newest each, by id
-    /// (`usage_limits.rs`).
+    /// Plan usage windows (`usage_limits.rs`).
     usage_limits: Mutex<std::collections::BTreeMap<&'static str, Value>>,
-    /// Claude Code's /loop: its tools' calls and the loops armed, the chat's goal (`loops.rs`).
+    /// Claude Code's /loop state (`loops.rs`).
     loops: Mutex<loops::Loops>,
 }
 
@@ -848,17 +692,14 @@ enum Pending {
     Control(Setting, String),
     /// A `stop_task` (`STOP_TASK`), answered when claude takes it.
     StopTask,
-    /// Claude Code's native `side_question`, answered once its callback
-    /// returns `{response, synthetic}` (or another response payload).
+    /// Native `side_question`; answered when its callback returns.
     SideQuestion,
-    /// A `background_tasks` (`BACKGROUND_TASKS`), with the shells it marked
-    /// `asked` and when the hub stops waiting for it (its `timeoutMs`):
-    /// `end_background_asks` unmarks them when nothing moved, at that
-    /// deadline, or when the turn ends.
+    /// A `background_tasks` ask: its `asked` shells and `timeoutMs` deadline,
+    /// for `end_background_asks`.
     Background(Vec<String>, Option<std::time::Instant>),
-    /// A steer's take-back (`MUX_STEER_WITHDRAW`) of this promptId, answered when claude takes it.
+    /// `MUX_STEER_WITHDRAW` of this promptId.
     Withdraw(String),
-    /// A chat's prompt-suggestions pick (`prompt_suggestions.rs`), answered when claude answers.
+    /// `prompt_suggestions.rs` pick.
     Suggestions,
 }
 
@@ -871,7 +712,7 @@ enum Setting {
 }
 
 impl Translator {
-    /// Starts this chat on its saved `RECAP_OPTION` choice (`default` for any other value).
+    /// Saved `RECAP_OPTION` (else `default`).
     pub fn set_recap(&self, choice: Option<&str>) {
         let choice = match choice {
             Some("on") => "on",
@@ -962,25 +803,19 @@ impl Translator {
         self.compacting.load(Ordering::SeqCst)
     }
 
-    /// Called when Stop is accepted, before waiting for the cancellation writer.
-    /// Untagged compaction metadata remains fenced for this translator instance.
+    /// On accepted Stop; fences untagged compaction metadata for good.
     pub fn fence_compaction_metadata(&self) {
         self.compaction_metadata_fenced.store(true, Ordering::SeqCst);
         self.awaiting_summary.store(false, Ordering::SeqCst);
     }
 
-    /// Take the lines `inbound` queued for claude's stdin.
-    /// Error answers for every ACP request still waiting on Claude, which
-    /// are dropped: used when Claude's answer cannot be carried (a line over
-    /// the agent host's frame limit), so no turn waits forever.
+    /// Fails every ACP request waiting on Claude (an answer over the frame
+    /// limit), so no turn waits forever.
     pub async fn fail_pending(&self, message: &str) -> Vec<Message> {
-        // Under `batches` and `steers`, the order every steer path takes them, and only then
-        // `pending`: a withdraw registers its pending entry while it holds `steers`
-        // (`steer_withdraw.rs`), so it is either drained here or finds no steer left to take
-        // back. A withdrawal reply holds neither lock while it removes its entry.
+        // Order `batches`, `steers`, `pending`: a withdraw registers under `steers`
+        // (`steer_withdraw.rs`), so it's drained here or finds no steer.
         let mut batches = self.batches.lock().await;
-        // Hold steers while clearing its prompt-id index: an outbound steer either keeps both
-        // records or waits until the stale index has been cleared.
+        // Under steers, so a steer never keeps a stale prompt-id index.
         let mut steers = self.steers.lock().await;
         let mut held = Self::end_batches(&mut batches, message);
         let mut ids: Vec<String> = self.pending.lock().await.drain().map(|(id, _)| id).collect();
@@ -989,7 +824,7 @@ impl Translator {
         drop(steers);
         drop(batches);
         self.foreground_since.lock().await.clear();
-        // A carried turn whose prompt has not come yet lost its answer too (`carry.rs`).
+        // Owed carried turns (`carry.rs`).
         self.carry.lock().await.fail_owed(message);
         held.extend(ids.into_iter().map(|id| {
             let id: Id = serde_json::from_str(&id).unwrap_or(Value::String(id));
@@ -998,11 +833,8 @@ impl Translator {
         held
     }
 
-    /// The answers of the steered prompts Claude Code never echoed: the turn ended
-    /// without reading them (acpmux always asks for echoes, `--replay-user-messages`,
-    /// and Claude Code echoes each line it reads). Each answers `STEER_NO_TURN`, so the
-    /// hub runs it as the next prompt (`hub/steer_end.rs`), never "Not sent" (Leo,
-    /// 2026-11-05: "WTF IS THIS").
+    /// Unechoed steers answer `STEER_NO_TURN`, run next (`hub/steer_end.rs`),
+    /// never "Not sent" (Leo, 2026-11-05: "WTF IS THIS").
     async fn fail_steers(&self) -> Vec<Message> {
         let mut batches = self.batches.lock().await;
         let mut steers = self.steers.lock().await;
@@ -1021,11 +853,8 @@ impl Translator {
         held.into_iter().chain(failed).collect()
     }
 
-    /// Ends the `background_tasks` requests `ended` picks by ACP id and
-    /// deadline (Ctrl-B). When Claude Code `moved` their work, their shells
-    /// stay the person's: no other request's end unmarks them. Otherwise
-    /// each loses its `asked` mark, unless it is in the background already
-    /// (it moved while asked) or a request still waiting names it.
+    /// Ends picked `background_tasks` asks (Ctrl-B). `moved`: shells stay the
+    /// person's; else unbackgrounded, unasked ones lose `asked`.
     async fn end_background_asks(
         &self,
         moved: bool,
@@ -1060,8 +889,7 @@ impl Translator {
         }
     }
 
-    /// Whether Claude Code runs a subagent or a background shell: work an agent host whose
-    /// daemon is gone keeps its harness for (`agent_host::OrphanExit`).
+    /// Subagent or background shell running (`agent_host::OrphanExit`).
     pub async fn runs_background_work(&self) -> bool {
         !self.subagents.lock().await.is_empty()
             || self.background_shells.lock().await.values().any(|shell| shell.background)
@@ -1071,36 +899,27 @@ impl Translator {
         std::mem::take(&mut *self.stdin_replies.lock().await)
     }
 
-    /// Fires (keeping a permit when nobody waits) each time an answer worked out off the
-    /// stdout reader lands in the stdin replies: whoever writes claude's stdin then takes
-    /// them with [`Translator::take_stdin_replies`] without waiting for its next stdout line.
+    /// Fires (permit kept) when off-reader answers land: the stdin writer
+    /// takes them via [`Translator::take_stdin_replies`].
     pub fn replies_ready(&self) -> Arc<tokio::sync::Notify> {
         self.replies_ready.clone()
     }
 
-    /// The owner of this translator's background tasks, which its drop cancels. A task
-    /// spawned here holds no strong handle to the translator (that would keep it alive).
+    /// Owns background tasks, cancelled on drop; tasks hold no strong handle.
     pub fn scope(&self) -> &cmux_scope::Scope {
         &self.scope
     }
 
-    /// The `available_commands_update` for Claude's slash commands, an entry
-    /// per command with `_meta.kind: "skill"` on a skill's (the pane's picker
-    /// labels it "Skill", and lists it mid-prompt too). Without `always`, a
-    /// list that is unchanged, or empty before any was sent, sends nothing.
+    /// `available_commands_update` for the slash commands; skills carry
+    /// `_meta.kind: "skill"` (picker label, mid-prompt too). Without `always`,
+    /// an unchanged list, or empty before any, sends nothing.
     ///
-    /// Before the first system/init names the skills (a chat with no turn
-    /// yet, such as the New Tab's deferred one), a command that Claude Code's
-    /// `initialize` answer does not mark `builtin` is a skill: the person's,
-    /// a project's or a plugin's, when the answer marks any command at all
-    /// (an older Claude Code marks none, and gets no tags until its init).
-    /// Its bundled skills are `builtin`, so they are tagged once the init
-    /// names them.
+    /// Before init names skills, a non-`builtin` command in the `initialize`
+    /// answer is a skill, if any is marked (an older Claude Code marks none).
     async fn commands_update(&self, always: bool) -> Option<Value> {
         let skills = self.skills.lock().await.clone();
         let commands = self.slash_commands.lock().await;
-        // Only a Claude Code that marks its own commands `builtin` says which are skills before its
-        // init: an older one marks none, and then nothing is tagged until the init names the skills.
+        // Older Claude Code marks no `builtin`: then no tags until init.
         let marks_builtins = commands.iter().any(|c| c.get("builtin").is_some());
         let list: Vec<Value> = commands
             .iter()
@@ -1178,13 +997,11 @@ impl Translator {
     }
 }
 
-/// A Claude Code `tool_use` as the fields of the ACP `tool_call` a turn sends for it (without
-/// its id and status): kind, title, input, and an edit's diffs and file. A live turn
-/// (`inbound.rs`) and an adopted chat's past turns (`adopt_tools.rs`) both draw calls from it.
+/// A `tool_use` as ACP `tool_call` fields (no id/status), for live turns
+/// (`inbound.rs`) and adopted chats (`adopt_tools.rs`).
 pub(crate) fn tool_call_fields(name: &str, input: &Value) -> Value {
-    // The transcript can describe a command in prose; permission requests still identify
-    // the command itself. Other tools keep the title identifying them (e.g. an MCP name)
-    // and carry any authored description alongside it in rawInput.
+    // Bash may use its description; others keep their title (e.g. an MCP
+    // name), description in rawInput.
     let title = match name {
         "Bash" => input
             .get("description")
@@ -1231,12 +1048,9 @@ fn tool_kind(name: &str) -> &'static str {
     }
 }
 
-/// A file edit's ACP `diff` content: one diff per Edit or MultiEdit
-/// replacement, and Write as the whole file (no old text). None for any other
-/// tool, or input without a path. A Write is marked a fragment until its result
-/// says what it did (`settle_write`): a diff with no old text reads as a file the
-/// turn created, which Undo moves to the Trash, and a Write over a file that was
-/// there, or one whose result never arrives, must not read that way.
+/// ACP `diff`s per Edit/MultiEdit replacement; Write as the whole file. None
+/// otherwise. Writes stay fragments until `settle_write`, since no old text
+/// reads as created (Undo trashes it).
 fn edit_diffs(name: &str, input: &Value) -> Option<Value> {
     let path = input.get("file_path").and_then(Value::as_str)?;
     let diff = |old: Option<&Value>, new: Option<&Value>| json!({"type": "diff", "path": path, "oldText": old.cloned().unwrap_or(Value::Null), "newText": new.cloned().unwrap_or_else(|| json!(""))});
@@ -1258,18 +1072,13 @@ fn edit_diffs(name: &str, input: &Value) -> Option<Value> {
     Some(Value::Array(diffs))
 }
 
-/// The most of a Write's old text a settled diff carries: a bigger file stays a
-/// fragment rather than doubling a multi-megabyte update (as adopt's limit).
+/// Bigger old text keeps a Write a fragment (adopt's limit).
 const MAX_WRITE_OLD_TEXT: usize = 64_000;
 
-/// A finished Write's diff, sent as a fragment with no old text (`edit_diffs`)
-/// before Claude Code said whether the file was there. `result` is Claude Code's
-/// structured result (`tool_use_result` live, `toolUseResult` in a transcript),
-/// `text` the tool_result's text. A Write that created its file loses the
-/// fragment mark: it reads as new, and Undo may trash it. An overwrite whose
-/// result names this file and holds its old text (`originalFile`, within the
-/// limit) takes that text and loses the mark. Anything else stays a fragment, so
-/// nothing is written back from it.
+/// Settles a Write's fragment (`edit_diffs`) from `result` (`tool_use_result`
+/// live, `toolUseResult` in transcripts) or `text`. Created: unmarked (Undo
+/// may trash it). Overwrite with this file's `originalFile` within the limit:
+/// takes it. Else stays a fragment.
 pub(crate) fn settle_write(mut diffs: Value, text: &str, result: Option<&Value>) -> Value {
     let field = |key: &str| result.and_then(|r| r.get(key)).and_then(Value::as_str);
     let Some(items) = diffs.as_array_mut() else { return diffs };
@@ -1338,19 +1147,15 @@ fn tool_title(name: &str, input: &Value) -> String {
     }
 }
 
-/// Whether a raw Claude line answers the `get_context_usage` a turn's result
-/// asked (`ctx-*`); its trimmed breakdown is what acpmux keeps.
+/// Is this the `get_context_usage` answer (`ctx-*`)?
 pub fn is_context_answer(line: &Value) -> bool {
     line.pointer("/response/request_id")
         .and_then(Value::as_str)
         .is_some_and(|id| id.starts_with("ctx-"))
 }
 
-/// Claude Code's answer to `get_context_usage` (its `/context`), retaining
-/// every reported category, memory file, MCP tool and skill with token counts.
-/// Detail rows are sorted by size; presentation-only grid and colors are omitted.
-/// None without categories: a
-/// Claude Code too old to answer, or one that answered something else.
+/// `/context` answer: categories, memory files, MCP tools, skills with
+/// tokens, by size, no grid/colors. None without categories (old Claude Code).
 pub(super) fn context_breakdown(usage: &Value) -> Option<Value> {
     let categories = usage.get("categories")?.as_array()?;
     let count = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -1399,8 +1204,7 @@ pub(super) fn context_breakdown(usage: &Value) -> Option<Value> {
     Some(breakdown)
 }
 
-/// Claude's permission suggestions as session-only permission updates: each
-/// allow rule kept, its destination `session`. None when none is an allow.
+/// Allow suggestions as `session` rules; None if no allow.
 pub(super) fn session_rules(suggestions: &Value) -> Option<Value> {
     let rules: Vec<Value> = suggestions
         .as_array()?

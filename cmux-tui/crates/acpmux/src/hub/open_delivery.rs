@@ -1,51 +1,32 @@
-//! Part of `Hub`; see `hub/mod.rs`. A message a peer's session took, from its acceptance until
-//! nothing can lose it (review of #37284, sixth and seventh rounds: "make the copy the only
-//! proof", "protect, don't reopen").
+//! Part of `Hub`; see `hub/mod.rs`. A peer-accepted message, until nothing can lose it (#37284
+//! review: "make the copy the only proof", "protect, don't reopen").
 //!
-//! - Pinned: the attempt reads the peer's session (its id, its generation `createdAt`, the link)
-//!   before it starts ([`pin`]) and names that generation in the request ([`name_generation`]);
-//!   the answer is recorded against that pin and nothing read after it ([`accepted`]). A session
-//!   purged and made again under the same id refuses it as stale.
-//! - Open: an accepted message to a peer's session stays open (`Delivery::open_on_peer`): the
-//!   machine may lose it with its disk (a VM back on an older snapshot, a session moved to a
-//!   fresh machine). "Accepted" and "duplicate" only say the peer saw it; neither survives a
-//!   restart from an older disk.
-//! - Proven: once the owner's copy of the pinned session and generation wrote records of the
-//!   message's prompt to disk (`peer_snapshot.rs` reports what each write held, never a record
-//!   a bound cut before it), the delivery holds them itself ([`take_proof`]: every record of the
-//!   prompt's life, queued, edited, started, ended or taken off the queue). The copy's bounds,
-//!   a queue that overflows and the disk's eviction cannot drop them there. A proven delivery is
-//!   never sent again: a link whose machine ends before them gives them back with the copy
-//!   (`peer_snapshot/restore.rs`, [`proofs_past`]), unless the copy did not see the prompt's
-//!   whole life since its first record and giving it back would start its work again
-//!   ([`whole`]): then nothing goes back, nothing runs again, and it stays open. A proof whose
-//!   copy is not kept at all is the only record of its prompt's life left and goes back; one
-//!   its machine refused is delivered again ([`unproven`]).
-//! - Released ([`step`]): when a later link than the one its proof came on lists the session,
-//!   of its generation, with a journal that ends past the proof and holds each of its records
-//!   (read on that link, by seq, time and kind: [`Hub::proof_held`]); or it fails, saying why:
-//!   another history where its records were (a machine that wrote others there before its
-//!   restore), another generation of the session (stale), or open past
-//!   `outbox::OPEN_ON_PEER_FOR_MS` (lapsed). Never a quiet drop.
-//! - Not proven yet, or proven only by records no machine could run it again from (a
-//!   `user_message` with an attachment's hidden context, waiting in no queue, started or not:
-//!   [`rerunnable`]): delivered again on every link of the peer while open, under its own prompt
-//!   id, to its pinned session and generation ([`again_request`], `server/outbox.rs`
-//!   `redeliver_open`): a machine that has it answers with its first outcome and nothing runs
-//!   twice; a stale or refused one fails it. A cut turn of an attachment prompt a restore gave
-//!   back is settled for that resend to run it whole ([`RERUN_ON_RESEND`]).
+//! - Pinned: [`pin`] reads the session (id, generation `createdAt`, link) first,
+//!   [`name_generation`] names it, [`accepted`] records against the pin; a remade id is stale.
+//! - Open (`Delivery::open_on_peer`): the peer's disk may lose it (older snapshot, moved
+//!   session); "accepted"/"duplicate" don't survive that.
+//! - Proven: once the owner's copy of the pinned generation wrote the prompt's records, the
+//!   delivery holds all of them ([`take_proof`]), past copy bounds, queue overflow, eviction.
+//!   Never resent: restore gives them back (`peer_snapshot/restore.rs`, [`proofs_past`]) unless
+//!   the copy missed part of the life and that restarts work ([`whole`]): then it stays open. No
+//!   kept copy: it goes back; refused: redelivered ([`unproven`]).
+//! - Released ([`step`]): a later link's journal of that generation holds each record
+//!   ([`Hub::proof_held`]); or fails with why: other history, stale generation, or lapsed past
+//!   `outbox::OPEN_ON_PEER_FOR_MS`. Never a quiet drop.
+//! - Unproven, or not rerunnable from its records ([`rerunnable`]: e.g. hidden attachment
+//!   context): resent on every peer link while open, same prompt id and pin ([`again_request`],
+//!   `server/outbox.rs` `redeliver_open`); a holder answers its first outcome, stale or refused
+//!   fails. A restored cut attachment turn reruns whole on that resend ([`RERUN_ON_RESEND`]).
 //!
-//! Cost: a proven delivery holds its prompt's records (the prompt's text once more, and a few
-//! small records) until the peer's next link shows them, at most 30 days: bounded by the open
-//! deliveries times the size of their prompts' records.
+//! Cost: a proven delivery holds its prompt's records until the peer's next link shows them,
+//! at most 30 days.
 
 use super::Hub;
 use super::outbox::{Delivery, Outbox, Pin, Proof, State};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// The peer's session `target` names, as it is now: None for a session of this daemon, or one
-/// no peer lists.
+/// `target`'s peer session now; None if local or unlisted.
 pub(crate) fn pin(hub: &Hub, target: &str) -> Option<Pin> {
     if hub.resolve(target).is_ok() {
         return None;
@@ -68,12 +49,8 @@ pub(crate) fn name_generation(request: &mut Value, pin: Option<&Pin>) {
     }
 }
 
-/// The request a delivery again of `d` sends: its own, as a resend of its prompt id, addressed
-/// to the session it was pinned to (`pin.peer`/`pin.session`) in the pinned generation (review
-/// of #37284 at 4bce04df, F2). A delivery first addressed by a name (`peer/name`) would resolve
-/// that name again, and a session renamed meanwhile (its name maybe another session's now) was
-/// refused as stale for good, though the pinned session still held it; 4bce04df kept the
-/// address it was sent to.
+/// A resend of `d`'s prompt id to its pinned session (`pin.peer`/`pin.session`) and generation
+/// (#37284 review at 4bce04df, F2): re-resolving a renamed `peer/name` refused it as stale for good.
 pub(crate) fn again_request(d: &Delivery, pin: &Pin) -> Value {
     let mut request = d.request.clone();
     if let Some(mux) = request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
@@ -88,8 +65,7 @@ pub(crate) fn again_request(d: &Delivery, pin: &Pin) -> Value {
     request
 }
 
-/// An attempt that started with `pin` was accepted: delivered, and open on the peer when it
-/// went to a peer's session, whatever the answer (a duplicate too).
+/// Accepted (a duplicate too): delivered, and open on the peer if pinned.
 pub(crate) fn accepted(d: &mut Delivery, pin: Option<Pin>, answer: Value) {
     d.state = State::Delivered;
     d.open_on_peer = pin.is_some();
@@ -98,8 +74,7 @@ pub(crate) fn accepted(d: &mut Delivery, pin: Option<Pin>, answer: Value) {
     d.accepted = Some(answer);
 }
 
-/// Whether `record` is the journal record of prompt `prompt_id` that says it waits or ran (the
-/// rules of 0c98c292, which the move simulation replays).
+/// `record` says `prompt_id` waits or ran (0c98c292's rules).
 #[cfg(test)]
 pub(crate) fn names_prompt(record: &Value, prompt_id: &str) -> bool {
     !prompt_id.is_empty()
@@ -124,17 +99,15 @@ fn turn_of(r: &Value) -> Option<&str> {
     r.pointer("/msg/turnId").and_then(Value::as_str)
 }
 
-/// Whether `record` may be of a prompt's life: it names a prompt or a turn
-/// (`peer_snapshot.rs` reports only these).
+/// Names a prompt or turn (all `peer_snapshot.rs` reports).
 pub(crate) fn of_a_prompt(record: &Value) -> bool {
     prompt_of(record).is_some()
         || turn_of(record).is_some()
         || (queue_wide(record) && !crate::hub::journal_restore::rules_of_4dcb())
 }
 
-/// Whether `record` changes the whole queue's state (a Stop's hold, a resume, an order): it
-/// affects the prompts its list names (`held`, `promptIds`, `order`), or every one when it names
-/// none (review of #37284 at 4dcbe192, F5: a Stop's `queue_paused` names what it held).
+/// Queue-wide: affects prompts in `held`/`promptIds`/`order`, or all if none (#37284 at
+/// 4dcbe192, F5).
 fn queue_wide(record: &Value) -> bool {
     matches!(kind(record), "queue_paused" | "queue_resumed" | "queue_order")
 }
@@ -151,9 +124,8 @@ fn affects(record: &Value, prompt: &str) -> bool {
     lists.is_empty() || lists.iter().any(|l| l.iter().any(|v| v.as_str() == Some(prompt)))
 }
 
-/// Takes into `d`'s proof the records of its prompt's life among `records` (naming its prompt,
-/// or a turn a record of its prompt names), which the owner's copy of its pinned session wrote
-/// while the peer was on link `link`. Answers whether any was new.
+/// Adds `records` of its prompt's life (its prompt or its turns), written on `link`, to `d`'s
+/// proof; true if any was new.
 pub(crate) fn take_proof(d: &mut Delivery, records: &[Value], link: (u64, u64)) -> bool {
     let prompt = d.prompt_id().to_owned();
     if prompt.is_empty() {
@@ -187,10 +159,8 @@ pub(crate) fn take_proof(d: &mut Delivery, records: &[Value], link: (u64, u64)) 
     new
 }
 
-/// Whether a machine that holds only `records` of a prompt starts its work again once they are
-/// given back (`log_load.rs` `settle_restored`): it waits in the queue with nothing after it
-/// (`restore_queue` puts it back), or it left the queue or started with no end (the cut turn
-/// is continued, or goes back ahead of the queue).
+/// Whether restoring only `records` restarts the prompt (`log_load.rs` `settle_restored`): queued
+/// last (`restore_queue`), or dequeued/started with no end.
 pub(crate) fn restarts(records: &[Value]) -> bool {
     let has = |kinds: &[&str]| records.iter().any(|r| kinds.contains(&kind(r)));
     let ended = has(&["turn_result", "queue_removed", "queue_declined", "prompt_retracted"]);
@@ -198,19 +168,12 @@ pub(crate) fn restarts(records: &[Value]) -> bool {
     !ended && (left || has(&["queued"]))
 }
 
-/// Whether a machine that holds `records` of a prompt's life, and nothing else of it but the
-/// bytes of `images` (the images the delivery can give back, by id), runs it again whole or knows
-/// how it ended. It ended; or every image its records name is among `images` (a restore writes
-/// them back, [`proof_images`]) and: it waits in the queue still, and its `queued` record holds
-/// its blocks (`restore_queue` puts it back, its files too: [`proof_files`]); or its
-/// `user_message` holds the rest of what the agent got (no hidden context, no inbox digest, no
-/// part kept apart but an image) and its turn started (a cut turn is continued with its text and
-/// images, `restart_resume.rs`) or not (`unstarted_prompt.rs` puts it back). A started turn's
-/// continuation never carries a hidden context (an attachment's text, never logged), so that one
-/// waits for its end, or for the resend a restore settled it for. Anything less
-/// and a machine on another disk would run less than was sent, or nothing (review of #37284 at
-/// 07f76930, F2, and at a088585e, F2: an image prompt started at once came back without its
-/// images). Only a delivery again (`resend`), which carries the whole prompt, runs that one.
+/// Whether `records` plus `images` (ids it can give back) let a machine rerun the prompt whole
+/// or know its end: it ended; or all named images are in `images` ([`proof_images`]) and either
+/// a waiting `queued` record holds its blocks (`restore_queue`, [`proof_files`]) or its
+/// `user_message` holds all the agent got (no hidden context, digest, non-image part) and its turn
+/// is cut (`restart_resume.rs`) or unstarted (`unstarted_prompt.rs`). Else
+/// only `resend` runs it (#37284 at 07f76930, F2; a088585e, F2).
 pub(crate) fn rerunnable(records: &[Value], images: &HashSet<String>) -> bool {
     if ended(records) {
         return true;
@@ -219,13 +182,9 @@ pub(crate) fn rerunnable(records: &[Value], images: &HashSet<String>) -> bool {
     if !named_images(records).iter().all(|id| images.contains(*id)) {
         return false;
     }
-    // A cut turn a restore settled for a resend to run whole ([`RERUN_ON_RESEND`]) is run again
-    // only by that resend, whatever records of it came before. Only a prompt still waiting in
-    // the queue (`queued`, and no record after it says its turn started) is put back whole from
-    // its `queued` record: one that started from the queue and was cut is continued with its
-    // text alone, never its attachment (review of #37284 at fd33a65b, F1). fd33a65b took any
-    // `queued` record as enough, so a queued attachment prompt cut mid-turn was released and
-    // never ran again.
+    // A cut turn marked [`RERUN_ON_RESEND`] reruns only via its resend. Only a prompt still
+    // queued (no later turn-start record) is put back whole; a started, cut one continues with
+    // its text, never its attachment (review of #37284 at fd33a65b, F1).
     if crate::hub::journal_restore::rules_of_fd33() {
         if has(&["queued"]) {
             return true;
@@ -252,18 +211,15 @@ pub(crate) fn rerunnable(records: &[Value], images: &HashSet<String>) -> bool {
         })
 }
 
-/// Whether `records` of a prompt's life (in journal order) show it waiting in the queue still:
-/// a `queued` record with nothing after it that says its turn started (`user_message`,
-/// `turn_started`). Such a prompt is put back whole from its `queued` record (`restore_queue`,
-/// its files too); a started one is not (review of #37284 at fd33a65b, F1).
+/// Whether `records` show the prompt still queued: no start after its last `queued`. Such a
+/// prompt is restored whole (review of #37284 at fd33a65b, F1).
 fn still_waiting(records: &[Value]) -> bool {
     let Some(last) = records.iter().rposition(|r| kind(r) == "queued") else { return false };
     let left = ["user_message", "turn_started"];
     !records[last + 1..].iter().any(|r| left.contains(&kind(r)))
 }
 
-/// Whether `records` of a prompt's life show how it ended. A cut turn a restore settled for a
-/// resend to run whole ([`RERUN_ON_RESEND`]) did not end: its prompt runs once the resend comes
+/// Whether `records` show the prompt ended. A cut turn marked [`RERUN_ON_RESEND`] has not
 /// (review of #37284 at 4bce04df, F1).
 fn ended(records: &[Value]) -> bool {
     let ends = ["turn_result", "queue_removed", "queue_declined", "prompt_retracted"];
@@ -271,11 +227,9 @@ fn ended(records: &[Value]) -> bool {
     records.iter().any(|r| ends.contains(&kind(r)) && (old || !reruns_on_resend(r)))
 }
 
-/// The field of the `turn_result` a restore writes for a cut turn whose prompt carried a hidden
-/// context (an attachment's text, never logged, so no continuation can carry it): the turn is
-/// settled with no continuation, and a resend of its prompt id runs the prompt again whole
-/// (`log_load.rs` `mark_unknown_outcome`, `prompt_ledger.rs` `logged_prompt`; review of #37284
-/// at 4bce04df, F1).
+/// A cut turn with an unlogged hidden context is settled; a resend reruns it whole
+/// (`log_load.rs` `mark_unknown_outcome`, `prompt_ledger.rs` `logged_prompt`; #37284 at
+/// 4bce04df, F1).
 pub(crate) const RERUN_ON_RESEND: &str = "rerunOnResend";
 
 /// Whether `record` is a `turn_result` marked [`RERUN_ON_RESEND`].
@@ -284,8 +238,7 @@ pub(crate) fn reruns_on_resend(record: &Value) -> bool {
         && record.pointer(&format!("/msg/{RERUN_ON_RESEND}")) == Some(&Value::Bool(true))
 }
 
-/// a088585e's [`rerunnable`]: a started turn, or a `user_message` without a hidden context, a
-/// digest's provenance or an image, was enough.
+/// [`rerunnable`] at a088585e: started turn or plain `user_message`.
 fn rerunnable_at_a088(records: &[Value]) -> bool {
     let has = |kinds: &[&str]| records.iter().any(|r| kinds.contains(&kind(r)));
     if has(&["turn_result", "queue_removed", "queue_declined", "prompt_retracted"])
@@ -300,8 +253,7 @@ fn rerunnable_at_a088(records: &[Value]) -> bool {
     })
 }
 
-/// The ids of the images the records of a prompt's life name (`user_message`, `queued`,
-/// `queue_updated`: `prompt_images.rs`).
+/// Image ids named by a prompt's records (`prompt_images.rs`).
 fn named_images(records: &[Value]) -> std::collections::BTreeSet<&str> {
     records
         .iter()
@@ -311,30 +263,20 @@ fn named_images(records: &[Value]) -> std::collections::BTreeSet<&str> {
         .collect()
 }
 
-/// What one block of a prompt is to a machine that runs the prompt again (review of #37284 at
-/// 77f91e5a, F1): the one place each kind of block is named. Every path that keeps, gives back
-/// or checks what a prompt holds besides its records reads it: [`proof_needs`] (the files and
-/// images a restore writes back, `peer_snapshot/restore.rs`; the uploads only the machine
-/// holds; what `_acpmux/attachments_held` is asked, [`held_ask`]), [`kept_apart`] (what the
-/// outbox keeps beside its book) and [`step`] (a block named here as none of the others is
-/// delivered again whole). Reads no bytes.
+/// What a block is to a machine rerunning its prompt; the one place each kind is named
+/// (review of #37284 at 77f91e5a, F1). Read by [`proof_needs`] (restore writes,
+/// `peer_snapshot/restore.rs`; [`held_ask`]), [`kept_apart`] and [`step`]. Reads no bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// What the records carry themselves: text (a hidden context too), a link to a URL or a
-    /// file, a resource's text.
+    /// In the records: text (hidden too), links, resource text.
     Carried,
-    /// An inline image with no attachment mark: the machine keeps it by id, and the owner's
-    /// request holds its bytes.
+    /// Inline image, unmarked: kept by id; bytes in request.
     Image,
-    /// An inline attachment (`attach::block`): `attach::receive` saves it on the machine, a file
-    /// the `queued` record links to or an image kept by id, and the owner's request holds its
-    /// bytes.
+    /// `attach::block`, saved by `attach::receive` as file or image; bytes in request.
     Attachment,
-    /// An upload of the chat's own, named by reference or resolved from one
-    /// (`prompt_uploads.rs`): its bytes are only on the machine, which must hold it still.
+    /// The chat's own upload (`prompt_uploads.rs`): only the machine has it.
     Upload,
-    /// Anything else: nothing here says what a machine needs of it, so a prompt with one is not
-    /// proven by its records alone and is delivered again whole.
+    /// Unknown kind: not proven by records alone; delivered again whole.
     Unknown,
 }
 
@@ -358,30 +300,25 @@ pub(crate) fn part(block: &Value) -> Part {
     }
 }
 
-/// Whether the outbox keeps `blocks`' bytes beside its book (`outbox.rs` `keep_attachments`):
-/// some are inline attachments ([`Part::Attachment`]).
+/// Whether the outbox keeps bytes apart (`outbox.rs` `keep_attachments`).
 pub(crate) fn kept_apart(blocks: &[Value]) -> bool {
     blocks.iter().any(|b| part(b) == Part::Attachment)
 }
 
-/// What a machine needs, besides a proof's records, to run `d`'s prompt again ([`proof_needs`]).
+/// What a rerun needs ([`proof_needs`]).
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Needs {
-    /// The files its prompt was saved as on its machine (the `queued` record's links to its
-    /// inline attachments), and their bytes: a restore writes them back.
+    /// Saved files (`queued` links) and bytes; a restore writes them back.
     pub(crate) files: Vec<(std::path::PathBuf, Vec<u8>)>,
-    /// The images its records name whose bytes the request holds, by id: a restore writes them
-    /// back where the machine keeps a prompt's images.
+    /// Request-held images by id; a restore writes them back.
     pub(crate) images: Vec<(String, Vec<u8>)>,
-    /// The uploads it names (id, file name), which only the machine holds: none goes back, so
-    /// the delivery goes only once the machine shows it holds each one.
+    /// Uploads (id, name) only the machine has; wait until it shows each.
     pub(crate) uploads: Vec<(String, String)>,
     /// A block [`part`] names as no other kind.
     pub(crate) unknown: bool,
 }
 
-/// What `d`'s prompt needs, besides its proof's records, for a machine to run it again: each
-/// of its blocks, by [`part`], none passed over. An ended prompt needs no upload any more.
+/// What rerunning `d`'s prompt needs, by each block's [`part`]; ended: no uploads.
 pub(crate) fn proof_needs(d: &Delivery) -> Needs {
     let mut needs = Needs::default();
     let Some(proof) = &d.proof else { return needs };
@@ -427,36 +364,27 @@ pub(crate) fn proof_needs(d: &Delivery) -> Needs {
     needs
 }
 
-/// The images `d`'s proof names whose bytes its request holds, by id (review of #37284 at
-/// a088585e, F2; [`proof_needs`]): a restore writes them back where the machine keeps a
-/// prompt's images, so a prompt it continues or runs again has them, and the delivery goes only
-/// once a later link shows them held ([`Hub::proof_held`]).
+/// Request-held images by id (#37284 at a088585e, F2): restored for a rerun; released once
+/// a later link shows them held ([`Hub::proof_held`]).
 pub(crate) fn proof_images(d: &Delivery) -> Vec<(String, Vec<u8>)> {
     proof_needs(d).images
 }
 
-/// The seq from which the owner's copy of each session saw every record, with its generation
-/// (`peer_snapshot/restore.rs`).
+/// Seq each copy saw all from, gen; `peer_snapshot/restore.rs`
 pub(crate) type Since = HashMap<String, (u64, u64)>;
 
-/// Whether `d`'s proof holds its prompt's life as far as a restore needs it: it ended, or the
-/// copy of its session and generation saw every record since the proof's first one. A proof
-/// with a gap after it (the copy was replaced past a gap, or went: a bound, a queue that
-/// overflowed, the disk's eviction) may miss the records that ended it.
+/// Whether `d`'s proof holds enough of its prompt's life for a restore: it ended, or its
+/// session's copy of that generation saw every record since the proof's first. A gap (copy
+/// replaced or gone) may hide the ending records.
 ///
-/// A proof whose session no copy of its generation is kept for any more (`since` names none:
-/// the copy went, or the daemon stopped after a write told its records and before the copy's
-/// file was written) is the only record of its prompt's life left on this side, and goes back
-/// (review of #37284 at 27f3761b, F1): 27f3761b held it back, no later link's journal held it,
-/// and the prompt was neither restored nor sent again. A machine whose journal holds it takes
-/// nothing of it (`proofs_past` gives back only what is past where the journal ends), so
-/// nothing it ran runs twice; one that lost it waits in its queue again, or its cut turn is
-/// settled as a restart's is (`log_load.rs` `settle_restored`, [`RERUN_ON_RESEND`]).
+/// With no copy of its generation left (`since` names none), it is this side's only record
+/// and goes back (review of #37284 at 27f3761b, F1: held back, it was never restored or
+/// resent). A journal holding it takes nothing (`proofs_past`), so nothing runs twice; a
+/// machine that lost it re-queues it or settles its cut turn (`log_load.rs` `settle_restored`,
+/// [`RERUN_ON_RESEND`]).
 ///
-/// Only one never known cut ([`cut`]) goes back so: a proof a copy once said missed a record of
-/// its prompt's life is not whole once that copy goes either (review of #37284 at 918d2403,
-/// F1: 918d2403 took a cut proof as whole once its copy went, and a canceled prompt went back
-/// without its removal and ran).
+/// Never-[`cut`] proofs only (review of #37284 at 918d2403, F1: a cut one sent a canceled
+/// prompt back without its removal).
 pub(crate) fn whole(d: &Delivery, since: &Since) -> bool {
     let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { return false };
     let first = proof.records.first().and_then(seq);
@@ -467,28 +395,19 @@ pub(crate) fn whole(d: &Delivery, since: &Since) -> bool {
     !restarts(&proof.records) || gone || seen
 }
 
-/// Whether `proof` is known to miss a record of its prompt's life: the copy of its session said
-/// it saw every record only from past the proof's first one ([`Proof::since`]), as a record
-/// its bound cut before a write told it, a write whose proofs were not saved, or a gap moves
-/// it (`peer_snapshot.rs`). Kept on the proof, so it holds after the copy goes.
+/// Whether `proof` is known to miss a record: its copy saw all only from past its first
+/// ([`Proof::since`]; `peer_snapshot.rs`). Kept on the proof, so it outlives the copy.
 fn cut(proof: &Proof) -> bool {
     let first = proof.records.first().and_then(seq);
     !crate::hub::journal_restore::rules_of_918d() && first.is_some_and(|f| proof.since > f)
 }
 
-/// Whether `d`, which its link's redelivery would leave waiting ([`Step::Wait`]), is proven by
-/// nothing that link can settle (review of #37284 at 27f3761b, F1): its machine's journal is
-/// listed, of its generation, and ends before its proof once the link's restores ran; the
-/// proof would start its work again ([`restarts`]); and no copy of its pinned session and
-/// generation is kept (`since`, what the link's restore read: `Store::ahead`); it came on an
-/// earlier link, no Stop holds its prompt ([`held_by_stop`]), and no copy said it missed a
-/// record ([`cut`]: 918d2403 sent a canceled prompt again). Such a proof
-/// goes back with the restore ([`whole`]); one the machine did not take (it refused the
-/// restore as another history) is neither restored nor held by any later link's journal, and
-/// 27f3761b left it waiting until it lapsed. It is delivered again instead ([`unprove`],
-/// [`again_request`]): a machine that holds its prompt answers with its first outcome, and one
-/// that lost it runs it, once. A machine whose journal holds the proof is read
-/// ([`Step::Check`]) and never gets here.
+/// Whether waiting `d` ([`Step::Wait`]) is proven by nothing its link can settle (review of
+/// #37284 at 27f3761b, F1): its journal (same generation) ends before the proof, which
+/// [`restarts`] its work; no copy is kept (`since`, `Store::ahead`); it came on an earlier
+/// link; no Stop holds it ([`held_by_stop`]); not [`cut`]. If the machine refused its restore
+/// ([`whole`]), it is delivered again ([`unprove`], [`again_request`]), not left to lapse; a
+/// machine holding it answers its first outcome, else runs it once.
 pub(crate) fn unproven(
     d: &Delivery,
     link: (u64, u64),
@@ -499,8 +418,7 @@ pub(crate) fn unproven(
     let Some((generation, last)) = ends.get(&pin.session) else { return false };
     let through = proof.records.iter().filter_map(seq).max();
     let copy = since.get(&pin.session).is_some_and(|(g, _)| *g == pin.generation);
-    // Of a link before this one (`step`): a proof of this link's records is of this machine's
-    // own journal, which a listing read before them does not show yet.
+    // Earlier links only: a listing predates this link's own records.
     let later = link > proof.link
         || (proof.incarnation != incarnation() && !crate::hub::journal_restore::rules_of_4dcb());
     *generation == pin.generation
@@ -512,26 +430,21 @@ pub(crate) fn unproven(
         && !held_by_stop(&proof.records, d.prompt_id())
 }
 
-/// Whether a Stop holds `prompt` where `records` of its life end: the last record that holds
-/// or resumes the queue for it holds it. A delivery again would run it though its Stop held it
-/// (the move simulation, seed 480): one held waits for a restore, or lapses visibly.
+/// Whether the last pause/resume record for `prompt` holds it. Rerunning it would defy its
+/// Stop (move simulation, seed 480).
 fn held_by_stop(records: &[Value], prompt: &str) -> bool {
     let holds =
         |r: &&Value| matches!(kind(r), "queue_paused" | "queue_resumed") && affects(r, prompt);
     records.iter().rev().find(holds).is_some_and(|r| kind(r) == "queue_paused")
 }
 
-/// `d` is delivered again as one never proven ([`unproven`]): its proof goes, since its
-/// records are of a history no machine holds now, and the machine's own records of the resend
-/// prove it from here.
+/// Resend `d` unproven ([`unproven`]): its proof's history is gone; the resend reproves it.
 pub(crate) fn unprove(d: &mut Delivery) {
     d.proof = None;
 }
 
-/// What the open deliveries' proofs give back to `peer`'s journals that end before them, by
-/// session, one list per proof: their records past where `rows` (session, generation,
-/// `lastSeq`) say each ends, of the same generation, from proofs that are [`whole`]. A restore
-/// sends them with the copy, each proof whole or not at all (`restore.rs` `with_proofs`).
+/// Records past each `peer` journal's end (`rows`: session, generation, `lastSeq`), per
+/// [`whole`] proof, by session; sent whole or not at all (`restore.rs` `with_proofs`).
 pub(crate) fn proofs_past(
     outbox: &Outbox,
     peer: &str,
@@ -555,7 +468,7 @@ pub(crate) fn proofs_past(
     out
 }
 
-/// This owner daemon's start: a random id, new at each start (a proof's provenance, [`step`]).
+/// Random id per owner start ([`step`]).
 pub(crate) fn incarnation() -> String {
     #[cfg(test)]
     if let Some(id) = INCARNATION.with(|i| i.borrow().clone()) {
@@ -567,22 +480,18 @@ pub(crate) fn incarnation() -> String {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests only: this thread's owner start (a daemon restart in the move simulation).
+    /// Tests: this thread's owner start.
     pub(crate) static INCARNATION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The files `d`'s prompt was saved as on its machine, and their bytes (review of #37284 at
-/// 4dcbe192, F4): the non-image attachments [`crate::attach::receive`] wrote there and its
-/// `queued` record names by path. A restore writes them back before that record goes in, and
-/// the bytes go only once a later link shows the machine holds them.
+/// Non-image attachments [`crate::attach::receive`] saved, with bytes (#37284 at 4dcbe192,
+/// F4): restored before the `queued` record; released once a later link shows them held.
 pub(crate) fn proof_files(d: &Delivery) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     proof_needs(d).files
 }
 
-/// What [`Hub::proof_held`] asks `d`'s machine besides the records (`_acpmux/attachments_held`):
-/// whether it holds each file, image and upload of [`proof_needs`]. None: nothing to ask.
-/// `(at_a088, at_4dcb, at_77f9)`: the rules of those heads (tests only), which asked for no
-/// image, nothing, and no upload.
+/// [`Hub::proof_held`]'s `_acpmux/attachments_held` ask for [`proof_needs`]; None: nothing.
+/// Tests' rules at a088/4dcb/77f9 asked no image, nothing, no upload.
 pub(crate) fn held_ask(
     d: &Delivery,
     (at_a088, at_4dcb, at_77f9): (bool, bool, bool),
@@ -607,7 +516,7 @@ pub(crate) fn held_ask(
     Some(json!({"sessionId": pin.session, "files": files, "images": images, "uploads": uploads}))
 }
 
-/// The machine's answer whether it holds the files a proof names ([`Hub::proof_held`]).
+/// Asks if a proof's files are held.
 pub(crate) const ATTACHMENTS_HELD: &str = "_acpmux/attachments_held";
 
 /// What a link's redelivery does with an open delivery ([`step`]).
@@ -615,12 +524,11 @@ pub(crate) const ATTACHMENTS_HELD: &str = "_acpmux/attachments_held";
 pub(crate) enum Step {
     /// Open past its bound: it fails, saying so.
     Lapse,
-    /// Its machine's journal ends past its proof on a later link: read whether that journal
-    /// holds the proof's records ([`held`], then [`checked`]).
+    /// Journal ends past the proof on a later link: check it ([`held`], [`checked`]).
     Check,
     /// Its machine holds its proof on a later link: closed, delivered.
     Release,
-    /// Its machine's journal holds another history where its proof was: it fails, saying so.
+    /// Another history replaced the proof: fails.
     Lost,
     /// Its session is another generation there: it fails as stale.
     Stale,
@@ -628,13 +536,11 @@ pub(crate) enum Step {
     Wait,
     /// Not proven: delivered again.
     Again,
-    /// Proven by records no restore gave back and no journal holds ([`unproven`]): its proof
-    /// goes ([`unprove`]), and it is delivered again.
+    /// No restore or journal holds its proof: [`unprove`] and deliver again.
     Unproven,
 }
 
-/// What the redelivery on link `link` does with open delivery `d` at `now`, its peer's journals
-/// ending at `ends` (session: generation, `lastSeq`) once that link's restores ran.
+/// Redelivery's step for `d` on `link` at `now`; `ends`: session -> (generation, `lastSeq`).
 pub(crate) fn step(
     d: &Delivery,
     now: u64,
@@ -645,8 +551,7 @@ pub(crate) fn step(
         return Step::Lapse;
     }
     let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { return Step::Again };
-    // A proof that holds nothing a machine runs again from, whole, proves nothing yet (review of
-    // #37284 at 07f76930, F2, and at a088585e, F2): delivered again, as one not proven is.
+    // A proof nothing reruns whole from is unproven (#37284 at 07f76930, F2; a088585e, F2).
     let needs = proof_needs(d);
     let images: HashSet<String> = needs.images.into_iter().map(|(id, _)| id).collect();
     let rerun = if crate::hub::journal_restore::rules_of_a088() {
@@ -685,25 +590,18 @@ pub(crate) fn step_after_restore(
     }
 }
 
-/// The wait after an open delivery's first resend before a link's redelivery may send it again;
-/// each later wait is twice the one before ([`resend_due`]).
+/// Wait before the second resend; later waits double ([`resend_due`]).
 pub(crate) const RESEND_FIRST_MS: u64 = 60_000;
 
-/// The most times a link's redelivery sends one open delivery again. With the waits doubling
-/// from [`RESEND_FIRST_MS`], the last one goes about 23 days after the first, inside
-/// `outbox::OPEN_ON_PEER_FOR_MS`: a delivery open its whole 30 days costs at most this many
-/// resends (about log2 of its open time in minutes), not one per link its peer makes.
+/// Resend cap: doubling from [`RESEND_FIRST_MS`], the last is ~23 days in, inside
+/// `outbox::OPEN_ON_PEER_FOR_MS` (30 days), not one per peer link.
 pub(crate) const MAX_RESENDS: u32 = 16;
 
-/// Whether a link's redelivery may send open delivery `d` again at `now`: the first resend goes
-/// at once, each later one only once twice the previous wait has passed since the last one
-/// (1 min, 2, 4, ...), and none after [`MAX_RESENDS`]. One it holds back stays open, exactly as
-/// before: its proof may still release it, its lapse still fails it, and a later link past the
-/// wait sends it. A machine that kept it answers a resend with its first outcome, and one that
-/// lost it with its disk still gets it on the next resend past the wait; the backoff only stops
-/// a peer whose link comes back every few minutes under load from taking the same prompt id
-/// once per link (2026-11-23, on a loaded host: 38 sends of one prompt id, 102,825 cross-host
-/// sends in 3 h, 78% of them resends).
+/// Whether `d` may be resent at `now`: first at once, then after doubling waits (1 min, 2,
+/// 4, ...), none past [`MAX_RESENDS`]. Held back it stays open: its proof may release it, its
+/// lapse fail it, a later link resend it. The backoff stops a peer relinking every few minutes
+/// under load from resending once per link (2026-11-23, loaded host: 38 sends of one prompt
+/// id, 102,825 cross-host sends in 3 h, 78% resends).
 pub(crate) fn resend_due(d: &Delivery, now: u64) -> bool {
     match d.resends {
         0 => true,
@@ -718,9 +616,8 @@ pub(crate) fn note_resend(d: &mut Delivery, now: u64) {
     d.resent_at = now;
 }
 
-/// Claims a resend of `d`, the outbox's own record, at `now`: true, and recorded, when it is
-/// still open on its peer and [`resend_due`]. Claimed on the record before the resend goes, so
-/// two links' redeliveries of one peer that reach it together send it once.
+/// Claims and records a resend of `d` if open on its peer and [`resend_due`]; recorded first
+/// so concurrent redeliveries send once.
 pub(crate) fn claim_resend(d: &mut Delivery, now: u64) -> bool {
     let due = d.open_on_peer && resend_due(d, now);
     if due {
@@ -729,8 +626,7 @@ pub(crate) fn claim_resend(d: &mut Delivery, now: u64) -> bool {
     due
 }
 
-/// What a [`Step::Check`] found: every record of the proof held (by seq, time and kind, as
-/// `journal_restore` compares them), another history there, or nothing read (it waits).
+/// [`Step::Check`]'s result: all held (as `journal_restore` compares), another history, or wait.
 pub(crate) fn checked(held: Option<bool>) -> Step {
     match held {
         Some(true) => Step::Release,
@@ -739,19 +635,18 @@ pub(crate) fn checked(held: Option<bool>) -> Step {
     }
 }
 
-/// Whether `found`, the machine's record at the seq of `record` (None: it has none), is that
-/// record.
+/// Whether `found`, at `record`'s seq, is `record`.
 pub(crate) fn same_record(record: &Value, found: Option<&Value>) -> bool {
     found.is_some_and(|f| {
         seq(f) == seq(record) && f.get("at") == record.get("at") && kind(f) == kind(record)
     })
 }
 
-/// The error of a proven delivery whose machine holds another history where its records were.
+/// Error: machine has another history there.
 pub(crate) const LOST: &str = "the peer took this message, but its machine came back on an \
      older disk and wrote other records where it was; it may have run, and is not run again";
 
-/// The error of a proven delivery whose session is another generation on its machine now.
+/// Error: session is another generation now.
 pub(crate) const STALE: &str = "the peer took this message, but its session there was purged \
      and made again since; it is not sent to the new one";
 
@@ -761,19 +656,15 @@ pub(crate) fn release(d: &mut Delivery) {
     d.proof = None;
 }
 
-/// Whether open delivery `d` is done on its peer though no proof came: never proven, and its
-/// peer answered it a duplicate with a final outcome (its turn ended, was steered into, failed or
-/// was withdrawn there). Such a prompt went into a turn its own prompt id names no record of (an
-/// inbox digest, a joined or steered turn: `prompt_ledger.rs`), so [`take_proof`] never finds
-/// one, and each resend is answered the same duplicate. It used to be sent again on every link
-/// of its peer until it lapsed at 30 days: cosmic-gray, 2026-11-22, held 3,696 such deliveries
-/// and sent one of them 1,152 times in 215 h. Its peer kept it across links and ran it to an
-/// end; a resend runs nothing (`Delivery::open_on_peer`), so it closes, delivered.
+/// Whether unproven `d` is done on its peer: answered a duplicate with a final outcome. Its
+/// prompt went into a turn named by no record of its id (digest, joined or steered turn:
+/// `prompt_ledger.rs`), so [`take_proof`] never finds one. It was resent every link for 30
+/// days (cosmic-gray, 2026-11-22: 3,696 such deliveries, one sent 1,152 times in 215 h). A
+/// resend runs nothing (`Delivery::open_on_peer`), so it closes, delivered.
 pub(crate) fn done_on_peer(d: &Delivery) -> bool {
     d.proof.is_none() && d.accepted.as_ref().is_some_and(final_duplicate)
 }
 
-/// Whether `answer` is a peer's duplicate answer that carries the prompt's final outcome.
 pub(crate) fn final_duplicate(answer: &Value) -> bool {
     let mux = answer.pointer("/_meta/acpmux");
     let flag = |v: Option<&Value>| v == Some(&Value::Bool(true));
@@ -797,8 +688,7 @@ pub(crate) enum Again {
     Unknown,
 }
 
-/// A delivery again of open `d` was answered `again`: it stays open (only its proof, seen held
-/// on a later link, closes it), or fails, saying why. Answers whether it settled.
+/// Apply `again` to `d`: open until its proof is held, or failed; true if settled.
 pub(crate) fn after_again(d: &mut Delivery, again: Again) -> bool {
     match again {
         Again::Taken(answer) => {
@@ -818,8 +708,7 @@ pub(crate) fn after_again(d: &mut Delivery, again: Again) -> bool {
 }
 
 impl Hub {
-    /// Whether peer `pin.peer`'s journal of `pin.session`, read on link `link`, holds every
-    /// record of `proof` ([`same_record`]); None when it could not be read on that link.
+    /// Whether the journal on `link` holds all of `proof`; None if unread.
     pub(crate) async fn proof_held(&self, d: &Delivery, link: (u64, u64)) -> Option<bool> {
         let (pin, proof) = (d.pin.as_ref()?, d.proof.as_ref()?);
         let peer = self.peer(&pin.peer).filter(|p| (p.generation, p.link_epoch()) == link)?;
@@ -851,12 +740,9 @@ impl Hub {
         self.peer(peer).is_some_and(|p| (p.generation, p.link_epoch()) == link)
     }
 
-    /// Answers whether the proofs they made are on disk.
-    /// The owner's copy of peer `peer`'s session `session`, generation `generation`, wrote
-    /// `records` to disk, which came on link `link` (review of #37284 at 98b4575a, F4: the
-    /// write's own link, never the one the peer is on when the write runs): the deliveries
-    /// pinned to it take their prompts' records as proof. Called on the copies' thread after the
-    /// write (`peer_snapshot.rs`); blocks only on the outbox's own write.
+    /// `peer`'s copy of `session`/`generation` wrote `records` of `link` (the write's, #37284 at
+    /// 98b4575a, F4); pinned deliveries take them as proof. Runs on the copies' thread
+    /// (`peer_snapshot.rs`). Answers whether the proofs are on disk.
     pub(crate) fn proof_written(
         &self,
         peer: &str,
@@ -870,16 +756,13 @@ impl Hub {
             // 4dcbe192's rules only: the bytes went at the proof.
             let _ = std::fs::remove_file(path);
         }
-        // Kept only once the outbox is on disk: the copy counts the records as not told until
-        // then (`peer_snapshot.rs` `write_one`).
+        // Unsaved records stay untold (`peer_snapshot.rs` `write_one`).
         self.at_a088() || self.outbox.saved_now()
     }
 }
 
-/// [`Hub::proof_written`] on `outbox`: each delivery pinned to `pinned` takes the records of its
-/// prompt among `records` as proof; answers the attachment files they kept. A proven delivery is
-/// never sent again, but its attachments' bytes stay until its release ([`proof_files`]). Each
-/// proof pinned to it keeps `since`, from where the copy saw every record ([`cut`]).
+/// [`Hub::proof_written`] on `outbox`: `pinned` deliveries take their prompts' records as
+/// proof and `since` ([`cut`]); answers kept files, held until release ([`proof_files`]).
 pub(crate) fn take_written(
     outbox: &Outbox,
     pinned: (&str, &str, u64),

@@ -1,12 +1,7 @@
-//! `acpmux host setup` and `host update`: install or refresh the daemon on
-//! a machine reached over ssh, then register it as a peer. macOS remotes
-//! get a launchd agent, Linux remotes the user systemd unit `acpmux.service`,
-//! and a host without a user systemd manager a detached start. The update's
-//! checks and rollback are in `host_update.rs`; the scripts both run are here,
-//! the move of a daemon from a hand-written unit to `acpmux.service` is in
-//! `host_migrate.rs`, the timer that keeps a Linux host updated by itself
-//! (`host self-update`) is in `host_auto_update.rs`, and the lock that keeps
-//! two updates of one host apart in `host_lock.rs`.
+//! `host setup`/`host update`: install or refresh the daemon over ssh, register the peer:
+//! launchd on macOS, user unit `acpmux.service` on Linux, else a detached start.
+//! Scripts here; checks, rollback: `host_update.rs`; unit migration: `host_migrate.rs`;
+//! self-update timer: `host_auto_update.rs`; update lock: `host_lock.rs`.
 
 use crate::cli::output::print_json;
 use crate::client::Client;
@@ -35,8 +30,7 @@ pub(crate) use host_hold::hold;
 pub(crate) use host_lock::unfence;
 pub(crate) use host_lock::{LockLost, lock_to_install, lock_updates};
 use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_back};
-/// The rule `host update --if-idle` reads `acpmux --json ls` by; a Cloud machine's own update reads it too
-/// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
+/// `--if-idle` rule, shared by `machine_update/apply.rs` (cmux#57192).
 pub use host_update::busy_sessions;
 pub(crate) use host_update::{
     CLOUD_VM_MARK, Caller, Channel, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url,
@@ -46,14 +40,10 @@ pub(crate) use host_update::{
 /// Where `host setup` installs acpmux and what its daemon runs.
 pub(crate) const DAEMON_BIN: &str = "~/.local/bin/acpmux";
 
-/// The acpmux home on a remote ssh host, as a remote shell path: the
-/// default home its standalone daemon and a shipped cmux use there (this
-/// machine's own home comes from its resolver, `config.rs`).
+/// The remote acpmux home (shell path): the default there; local home: `config.rs`.
 pub(crate) const REMOTE_HOME: &str = "~/.acpmux";
 
-/// Makes [`REMOTE_HOME`] when it is missing, owner-only whatever the host's
-/// umask: one made under umask 002 is group-writable, and the daemon refuses
-/// it (ergo-walk2, 2026-10-25). An existing home is left as it is.
+/// Missing [`REMOTE_HOME`] made 0700 despite umask; group-writable is refused (ergo-walk2).
 pub(crate) fn make_remote_home() -> String {
     format!("mkdir -p -m 700 {REMOTE_HOME}")
 }
@@ -66,41 +56,31 @@ pub struct RemoteOut {
     pub stderr: String,
 }
 
-/// How the host commands reach a machine: ssh, or a fake in tests. Public so
-/// `cmux device setup` (cmux-tui devices/setup.rs) reaches a Mac the same way.
+/// ssh, or a test fake; public for `cmux device setup` (devices/setup.rs).
 pub trait Remote {
     fn host(&self) -> &str;
-    /// Run one of acpmux's fixed scripts on the host; `stdin` is fed to it
-    /// (data never goes into the script text).
+    /// Run a fixed script; data only via `stdin`.
     fn exec(&self, script: &str, stdin: Option<&[u8]>) -> Result<RemoteOut>;
-    /// Enrollment's reach check. Only an explicit Add may record a previously unknown key.
+    /// Reach check; only Add records new keys.
     fn first_contact(&self, _accept_new_host_key: bool) -> Result<RemoteOut> {
         self.exec("true", None)
     }
-    /// The reach check again under strict host key checking, which records and updates
-    /// nothing. Enrollment asks it only when the first try said no more than "Host key
-    /// verification failed." (OpenSSH's default policy under `BatchMode` says only that for an
-    /// unknown key), to get positive evidence that the key is merely unknown.
+    /// Strict reach check, recording nothing; asked only after a bare "Host key verification
+    /// failed." (BatchMode's unknown-key text) to prove the key is merely unknown.
     fn strict_host_key_check(&self) -> Result<RemoteOut> {
         self.first_contact(false)
     }
     /// Copy a local file to `remote` (a plain `~/` or absolute path).
     fn push(&self, local: &Path, remote: &str) -> Result<()>;
-    /// Start one of acpmux's fixed scripts on the host and leave it running,
-    /// its stdin, stdout and stderr piped: [`lock_updates`] holds the host's
-    /// update lock with it.
+    /// Start a fixed script, pipes open; [`lock_updates`] holds the lock by it.
     fn spawn(&self, script: &str) -> Result<Child>;
-    /// Whether the host answers at all, within a bound: `host update` asks
-    /// before it takes the host's lock, so a host that is down or behind a
-    /// stalled hop fails in seconds as `unreachable`. Ok for a fake (tests).
+    /// Bounded reach check before taking the lock, so a down host fails fast as `unreachable`.
     fn reachable(&self) -> Result<()> {
         Ok(())
     }
 }
 
-/// How long [`SshRemote::reachable`] waits for `ssh HOST true`: the connect
-/// and banner bound (`ConnectTimeout`), plus the key exchange and login,
-/// which no ssh option bounds.
+/// [`SshRemote::reachable`]'s bound: `ConnectTimeout` plus unbounded kex and login.
 const REACH_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub struct SshRemote<'a>(pub &'a str);
@@ -178,7 +158,7 @@ impl SshRemote<'_> {
 fn first_contact_argv(host: &str, accept_new_host_key: bool) -> Result<Vec<String>> {
     let mut argv = Vec::new();
     if accept_new_host_key {
-        // OpenSSH records only an unknown key; a mismatch or revoked key still fails closed.
+        // New keys only; mismatches still fail.
         argv.extend(["-o", "StrictHostKeyChecking=accept-new"].map(str::to_owned));
     }
     // Recovery depends on SSH's diagnostic, even when the user's config is quiet.
@@ -187,8 +167,7 @@ fn first_contact_argv(host: &str, accept_new_host_key: bool) -> Result<Vec<Strin
     Ok(argv)
 }
 
-/// [`Remote::strict_host_key_check`]: the candidate probe's host key policy (strict, no key
-/// updates, diagnostics kept under a quiet config) on enrollment's reach command.
+/// [`Remote::strict_host_key_check`] argv: strict, no updates, errors logged.
 pub(crate) fn strict_host_key_check_argv(host: &str) -> Result<Vec<String>> {
     let mut argv: Vec<String> =
         ["-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no", "-o", "LogLevel=ERROR"]
@@ -198,8 +177,7 @@ pub(crate) fn strict_host_key_check_argv(host: &str) -> Result<Vec<String>> {
     Ok(argv)
 }
 
-/// A failed push, with scp's own words (ssh's, when the connection failed or dropped): the
-/// app reads them to tell an offline peer from a broken one (`AcpmuxPeerUpdateReply`).
+/// scp/ssh's words tell offline from broken peers (`AcpmuxPeerUpdateReply`).
 fn scp_failed(host: &str, stderr: &str) -> anyhow::Error {
     let why = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
     if why.is_empty() {
@@ -209,12 +187,9 @@ fn scp_failed(host: &str, stderr: &str) -> anyhow::Error {
     }
 }
 
-/// Runs `cmd` with no stdin and its stdout dropped: Ok when it exits 0
-/// within `bound`, else why not, its last stderr line or that it gave no
-/// answer in time. It runs in a process group of its own, which is killed
-/// whole when it ends (so a ProxyCommand ssh started dies with it, at the
-/// bound or after an exit), and its stderr reader is joined before this
-/// returns: nothing it started outlives the call.
+/// Runs `cmd` (no stdin/stdout): Ok on exit 0 within `bound`, else last stderr line or
+/// timeout. Its process group (ProxyCommand too) is killed and the reader joined after:
+/// nothing outlives it.
 pub(crate) fn bounded_ok(
     cmd: &mut Command,
     bound: std::time::Duration,
@@ -237,9 +212,7 @@ pub(crate) fn bounded_ok(
         })
     });
     let status = child.wait_timeout(bound);
-    // The group goes whatever happened: a timed-out ssh and its ProxyCommand,
-    // or a ProxyCommand left holding the stderr pipe after ssh exited. With
-    // every writer gone, the reader ends and is joined.
+    // Kill the group anyway (stuck ssh, ProxyCommand on stderr), so the reader ends.
     end_group(&mut child);
     let said = reader.and_then(|r| r.join().ok()).unwrap_or_default();
     let status = match status {
@@ -269,15 +242,13 @@ fn end_group(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// A plain absolute or home path: safe in a remote shell script unquoted
-/// (a `~/` still expands) and as an scp path.
+/// Safe unquoted in remote sh (`~/` expands) and scp.
 pub(crate) fn plain_path(path: &str) -> bool {
     (path.starts_with('/') || path.starts_with("~/"))
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-~+".contains(&b))
 }
 
-/// An ssh destination given on the command line or taken from a peer URL,
-/// checked like a peer's (`peer::ssh_target`): never an ssh option.
+/// An ssh host checked like a peer's (`peer::ssh_target`): never an option.
 pub(crate) fn checked_host(host: &str) -> Result<&str> {
     let t = crate::peer::ssh_target(&format!("ssh://{host}"))
         .map_err(|why| anyhow!("refusing that ssh host: {why}"))?;
@@ -287,8 +258,7 @@ pub(crate) fn checked_host(host: &str) -> Result<&str> {
     Ok(host)
 }
 
-/// `ssh ... -- HOST SCRIPT`: `--` before the destination; the script is
-/// acpmux's own fixed text.
+/// `--` precedes HOST; the script is fixed.
 pub(crate) fn ssh_argv(host: &str, script: &str) -> Result<Vec<String>> {
     let host = checked_host(host)?;
     let command = posix_command(script);
@@ -297,28 +267,23 @@ pub(crate) fn ssh_argv(host: &str, script: &str) -> Result<Vec<String>> {
     Ok(argv)
 }
 
-/// The options of every `host` ssh and scp: no prompt, and a link that goes
-/// quiet after it connected (a hop that stalls, a tailnet path that drops)
-/// ends within 30 s (3 keepalives 10 s apart) instead of waiting out the TCP
-/// retransmit timeout. A `host update` of a peer behind a stalled hop sat
-/// silent until the app's 900 s deadline stopped it (2026-10-29). The
-/// keepalives are answered by the remote sshd, so a script that prints
-/// nothing for a while (waiting for its daemon) is not cut short.
+/// `host` ssh/scp options: no prompt; a quiet link (stalled hop, dropped tailnet) ends in 30 s
+/// (3 keepalives x 10 s), not at the app's 900 s deadline (2026-10-29). sshd answers them, so
+/// a silent script lives.
 fn ssh_options() -> Vec<String> {
     ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
         .map(str::to_owned)
         .to_vec()
 }
 
-/// What ssh hands the remote login shell: `script` run by `/bin/sh`, so it means the same
-/// under zsh (the macOS default, where an unmatched glob aborts the command), bash or fish.
+/// Run under `/bin/sh` so zsh (unmatched glob aborts), bash and fish agree.
 const POSIX_PREFIX: &str = "exec /bin/sh -c '";
 
 fn posix_command(script: &str) -> String {
     format!("{POSIX_PREFIX}{}'", script.replace('\'', "'\\''"))
 }
 
-/// The script inside an [`ssh_argv`] command string (the tests' fake ssh reads it).
+/// [`ssh_argv`]'s script, for fake ssh.
 #[cfg(test)]
 pub(crate) fn script_of(command: &str) -> Option<String> {
     let quoted = command.strip_prefix(POSIX_PREFIX)?.strip_suffix('\'')?;
@@ -335,9 +300,7 @@ fn scp_push_argv(host: &str, local: &str, remote: &str) -> Result<Vec<String>> {
     Ok(argv)
 }
 
-/// `scp -rq [ssh_options] -o ConnectTimeout=15 -- HOST:REMOTE LOCAL` for a bundle an ssh peer
-/// made. `remote` comes from the peer's reply: only a plain absolute or
-/// home path is accepted (a remote scp may hand it to a shell).
+/// `scp` fetch argv for a peer's bundle; `remote` must be a plain path (scp may shell it).
 pub(crate) fn scp_fetch_argv(peer_url: &str, remote: &str, local: &str) -> Result<Vec<String>> {
     let t =
         crate::peer::ssh_target(peer_url).map_err(|why| anyhow!("refusing that peer: {why}"))?;
@@ -360,8 +323,7 @@ pub(crate) fn run(r: &dyn Remote, script: &str) -> Result<String> {
     Ok(out.stdout.trim().to_owned())
 }
 
-/// The remote command that prints `bin`'s version line: a binary named
-/// `acpmux` is acpmux; any other (the app's `cmux-tui`) carries it as `acp`.
+/// Version command: `acpmux --version`, else (`cmux-tui`) `acp`.
 pub(crate) fn version_cmd(bin: &str) -> String {
     if bin.rsplit('/').next() == Some("acpmux") {
         format!("{bin} --version")
@@ -370,17 +332,10 @@ pub(crate) fn version_cmd(bin: &str) -> String {
     }
 }
 
-/// Copy this very binary to the remote `bin` (rm then mv, never in place:
-/// macOS kills a running binary that is overwritten); its version line.
-/// The caller holds the host's update lock and passes `r` fenced for it
-/// ([`lock_updates`]).
-/// Only the file goes (`self_command.rs`'s executable); no subcommand runs
-/// here, so no prefix: a copy named `acpmux` runs as acpmux by its argv0
-/// (cmux-tui's too), and [`version_cmd`] gives another name its `acp`.
-/// The host refuses to replace a binary built from a newer commit
-/// ([`downgrade_check`]) unless `allow_downgrade`, and to replace one whose
-/// running daemon an update restarted within its restart window
-/// ([`restart_window_check`]) unless `now`.
+/// Copy this binary to `bin` (rm, mv: macOS kills an overwritten running one); its version.
+/// Caller holds the lock, `r` fenced ([`lock_updates`]); argv0 picks the mode ([`version_cmd`]).
+/// Refused over a newer build ([`downgrade_check`]) unless `allow_downgrade`, or a fresh
+/// restart ([`restart_window_check`]) unless `now`.
 pub(crate) fn push_binary(
     r: &dyn Remote,
     bin: &str,
@@ -410,18 +365,11 @@ pub(crate) fn push_binary(
 /// The reason code [`downgrade_check`] refuses a push with.
 pub(crate) const NEWER_INSTALLED: &str = "newerInstalled";
 
-/// Shell defining `acpmux_downgrade INSTALLED PUSHED`, which runs on the
-/// host, under its update lock, right before a pushed binary replaces the
-/// installed one: true (it prints [`REFUSED`] [`NEWER_INSTALLED`] and why on
-/// stderr) when INSTALLED is built from a newer commit than PUSHED, by the
-/// `acpmux-commit-time=<secs>;` stamp each carries (acpmux-build-id's
-/// `COMMIT_STAMP`), read from their bytes. A pushed binary with no stamp is
-/// from before the stamp, so older than any stamped one. An installed binary
-/// with no stamp (or 0, a build that could not tell) is never protected, and
-/// `$d` 1 (`--allow-downgrade`) turns the check off. gcp-codex-swarm-08,
-/// 2026-11-15: its self-update timer installed one build, then a cmux app
-/// whose bundled acpmux was hours older pushed that one over it, again and
-/// again, as the app's update queue does for every peer on another build.
+/// Shell `acpmux_downgrade INSTALLED PUSHED`, run under the lock before a replace: true
+/// (printing [`REFUSED`] [`NEWER_INSTALLED`], why) if INSTALLED's `acpmux-commit-time=<secs>;`
+/// stamp (`COMMIT_STAMP`) is newer than PUSHED's. Unstamped pushed = older; unstamped/0
+/// installed = unprotected; `$d` 1 (`--allow-downgrade`) disables it. gcp-codex-swarm-08,
+/// 2026-11-15: an app's older bundled acpmux kept overwriting the timer's build.
 pub(crate) fn downgrade_check() -> String {
     format!(
         r#"acpmux_ct() {{ LC_ALL=C grep -aoE 'acpmux-commit-time=[0-9]+;' "$1" 2>/dev/null | head -n 1 | tr -cd '0-9'; }}
@@ -452,8 +400,7 @@ impl std::fmt::Display for NewerInstalled {
 
 impl std::error::Error for NewerInstalled {}
 
-/// The host's install step kept its restart window
-/// ([`restart_window_check`]): why. Nothing was changed.
+/// [`restart_window_check`] refused (why); no change.
 #[derive(Debug)]
 pub(crate) struct RestartWindow(pub String);
 
@@ -465,18 +412,12 @@ impl std::fmt::Display for RestartWindow {
 
 impl std::error::Error for RestartWindow {}
 
-/// `host update`'s push: copy `local` to the remote [`DAEMON_BIN`] (by a
-/// rename, never in place: macOS kills a running binary that is
-/// overwritten); answers the new binary's `--version`. The copy runs as
-/// acpmux by its argv0 (cmux-tui's too), so it waits as `.acpmux-new/acpmux`,
-/// the same name, while it is checked ([`INSTALL_PUSHED`]). `running` is
-/// the commit of the daemon that answered, if one did. Without
-/// `allow_downgrade` the host refuses a binary of an older commit than the
-/// installed one ([`downgrade_check`]): a [`NewerInstalled`] error, nothing
-/// changed. Without `now` (`--now`) it refuses any install while its running
-/// daemon is inside its restart window ([`restart_window_check`]): a
-/// [`RestartWindow`] error, nothing changed. Both are the host's checks, so
-/// a pusher that never asks first still meets them.
+/// `host update`'s push: rename `local` onto the remote [`DAEMON_BIN`]
+/// (macOS kills an overwritten running binary); answers its `--version`.
+/// Staged as `.acpmux-new/acpmux` (argv0) for [`INSTALL_PUSHED`]. `running`:
+/// the answering daemon's commit. The host refuses, changing nothing, an older
+/// commit without `allow_downgrade` ([`NewerInstalled`]) and the restart
+/// window without `now` ([`RestartWindow`]).
 fn push_update(
     r: &dyn Remote,
     local: &Path,
@@ -517,20 +458,12 @@ fn push_update(
     Ok(out.stdout.trim().to_owned())
 }
 
-/// Install the pushed `.acpmux-new/acpmux` once its `--version` runs (else
-/// delete it and leave the installed binary alone) and the host's restart
-/// window and downgrade check let it (else the same), keeping the binary it
-/// replaces as `acpmux.prev` (a hard link, else a copy renamed into place,
-/// since a still-running `acpmux.prev` cannot be written over; none when nothing
-/// was installed, so a rollback never brings back an older one) for a
-/// rollback. Only a binary known to run replaces `acpmux.prev`: the
-/// installed one when the daemon that answered (`$c`, its commit) runs its
-/// build. Otherwise (an update stopped between its install and its restart,
-/// no daemon answering) the installed binary may never have run here, so an
-/// `acpmux.prev` there is kept: the build that last ran (review of #24232).
-/// Prints the new binary's version. Once it is in place nothing fails the
-/// install: a staging folder that will not go is left for the next push
-/// to clear.
+/// Install the pushed `.acpmux-new/acpmux` if its `--version` runs and the
+/// window and downgrade checks pass, else delete it. The replaced binary
+/// becomes `acpmux.prev` (hard link, else a copy renamed in: a running one
+/// can't be overwritten) only if known to run, i.e. the answering daemon (`$c`)
+/// runs it; else the last-run `acpmux.prev` stays (review of #24232). Prints
+/// the version. Once in place nothing fails; a stuck staging dir waits.
 const INSTALL_PUSHED: &str = "cd ~/.local/bin && chmod +x .acpmux-new/acpmux && { v=$(.acpmux-new/acpmux --version) || { rm -rf .acpmux-new; echo 'the pushed acpmux does not run on this host' >&2; exit 1; }; } && { ! acpmux_window_refuses || { rm -rf .acpmux-new; exit 1; }; } && { ! acpmux_downgrade acpmux .acpmux-new/acpmux || { rm -rf .acpmux-new; exit 1; }; } && if [ -x acpmux ] && cmp -s acpmux .acpmux-new/acpmux; then rm -rf .acpmux-new; printf '%s\n' \"$v\"; else { if [ ! -e acpmux ]; then rm -f acpmux.prev; elif [ -f acpmux.prev ] && ! { [ -n \"$c\" ] && grep -qaF \"($c\" acpmux; }; then :; else ln -f acpmux acpmux.prev 2>/dev/null || { cp -p acpmux .acpmux.prev.new && mv -f .acpmux.prev.new acpmux.prev; } || { rm -f .acpmux.prev.new; false; }; fi; } && mv -f .acpmux-new/acpmux acpmux && { rmdir .acpmux-new 2>/dev/null; printf '%s\n' \"$v\"; }; fi";
 
 /// Put `acpmux.prev` back as `~/.local/bin/acpmux`; fails without one.
@@ -550,17 +483,14 @@ pub(crate) const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 "#;
 
-/// A remote script that runs `cmd` and keeps only the start of its output
-/// (`limit`, such as `head -3`), failing when `cmd` fails: a plain pipe into
-/// `head` would answer with head's exit status instead.
+/// `cmd`'s output cut by `limit` (e.g. `head -3`), with `cmd`'s exit
+/// status, not head's.
 fn capped(cmd: &str, limit: &str) -> String {
     format!("out=$({cmd}); rc=$?; printf '%s\\n' \"$out\" | {limit}; exit $rc")
 }
 
-/// Restart the daemon away from launchd: `daemon shutdown --keep-agents`
-/// (hosted agents keep running for the new daemon to adopt) returns once the
-/// old daemon released its lock, and `daemon start` returns once the new one
-/// accepts clients (its readiness pipe), so no step waits on a timer.
+/// Restart outside launchd: `shutdown --keep-agents` (agents adopted) returns
+/// once the lock is free, `start` once accepting; no timers.
 fn restart_detached(json: bool) -> String {
     let start = if json {
         capped("~/.local/bin/acpmux --json daemon start", "head -c 400")
@@ -570,12 +500,10 @@ fn restart_detached(json: bool) -> String {
     format!("{SHUTDOWN_KEEPING_AGENTS}; {start}")
 }
 
-/// Explicit update handoff on the remote. Older CLIs fall back only when clap rejects
-/// a new flag; their plain shutdown already keeps hosted agents. Other failures do not retry.
+/// Old CLIs retry sans a flag clap rejects (plain shutdown keeps agents).
 const SHUTDOWN_KEEPING_AGENTS: &str = "out=$(~/.local/bin/acpmux daemon shutdown --keep-agents --restart 2>&1) || case \"$out\" in *\"unexpected argument '--restart'\"*) out=$(~/.local/bin/acpmux daemon shutdown --keep-agents 2>&1) || case \"$out\" in *\"unexpected argument '--keep-agents'\"*) ~/.local/bin/acpmux daemon shutdown >/dev/null 2>&1 ;; esac ;; *\"unexpected argument '--keep-agents'\"*) ~/.local/bin/acpmux daemon shutdown >/dev/null 2>&1 ;; esac";
 
-/// Read the daemon's status after launchd (re)started it; a daemon that is
-/// still not running is an error, not a status line.
+/// Status after a launchd start; not running is an error.
 fn launchd_status(r: &dyn Remote, json: bool) -> Result<String> {
     let host = r.host();
     let status = if json {
@@ -594,47 +522,27 @@ fn launchd_status(r: &dyn Remote, json: bool) -> Result<String> {
     Ok(status)
 }
 
-/// launchd starts the daemon on its own schedule and has no readiness
-/// callback, so a launchd host is given this long before its status is read.
+/// launchd has no readiness callback: wait this before reading status.
 const LAUNCHD_START_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// (Re)start the launchd daemon from its plist: `bootout`, wait for the old
-/// process to exit, then `bootstrap`. Never `kickstart -k`: on macOS 27, once
-/// the binary at the plist's path is a new ad-hoc signed build (a new code
-/// identifier), launchd kills the restarted process at once
-/// (`OS_REASON_CODESIGNING`), while a fresh bootstrap runs it. A job that is
-/// not loaded fails `bootout` harmlessly and is bootstrapped all the same.
-/// `bootout` sends SIGTERM (the daemon leaves its agent hosts running for the
-/// next one to adopt) and may return before the process has exited; a daemon
-/// started then would find `daemon.lock` held and exit. So the old pid, read
-/// from `launchctl print`, is waited on for at most 30 s (launchd SIGKILLs a
-/// job after its 20 s `ExitTimeOut`); the bootstrap runs after the deadline
-/// in any case.
+/// (Re)start the launchd job: `bootout`, wait for the old pid, `bootstrap`.
+/// Never `kickstart -k`: macOS 27 kills a restarted new ad-hoc signed build
+/// (`OS_REASON_CODESIGNING`). `bootout` (SIGTERM, agents kept; fails harmlessly
+/// if unloaded) may return before exit, leaving `daemon.lock` held, so the pid
+/// (`launchctl print`) gets up to 30 s (20 s `ExitTimeOut`, then SIGKILL).
 ///
-/// Nothing is stopped unless a daemon can be brought back. Before the
-/// bootout, launchd is asked whether it would take the daemon's job: the
-/// domain must take a probe job (`/usr/bin/true`, booted out at once), the
-/// job's label must not be disabled there (`launchctl print-disabled`, which
-/// must answer: one that fails refuses too), and
-/// its plist must parse (`plutil -lint`). The job was taken from that plist
-/// when it was last bootstrapped, so these are what can make launchd refuse it
-/// now. When any fails, the script refuses ([`REFUSED`] `launchdRefused`,
-/// exit 3) and the daemon that runs is left running. A bootstrap that still
-/// fails after the bootout starts the daemon in place ([`restart_detached`]).
+/// Nothing stops unless launchd would take the job: a probe job
+/// (`/usr/bin/true`), label not disabled (`launchctl print-disabled` must
+/// answer), plist parses (`plutil -lint`); else [`REFUSED`] `launchdRefused`,
+/// exit 3. A bootstrap failing after bootout starts in place ([`restart_detached`]).
 ///
-/// The restart follows where the daemon runs, not where it should: one that
-/// is not the job's process (`daemon status`'s pid is not the job's), such as
-/// a daemon an earlier update started in place before anyone logged in, or
-/// #24474's login-session job, is shut down keeping its agents first, so the
-/// job's daemon gets `daemon.lock`; one that does not shut down is refused
-/// (`daemonStillRuns`) before launchd is touched.
+/// A daemon not the job's (in-place start before login, #24474's login-session
+/// job) is shut down keeping agents first, so the job gets `daemon.lock`;
+/// else `daemonStillRuns`, launchd untouched.
 ///
-/// A Mac no one is logged in to at the screen has no GUI domain (`launchctl
-/// print gui/<uid>` fails; a bootstrap into it fails with `125: Domain does
-/// not support specified action`): there the daemon restarts in place, where
-/// acpmux's own start over ssh puts it then (`daemon/login_placement.rs`,
-/// `NoGuiLogin`), and launchd is not asked to stop or start anything. An
-/// in-place start says so on stdout ([`IN_PLACE`]).
+/// No screen login means no GUI domain (bootstrap: `125: Domain does not
+/// support specified action`): restart in place as ssh starts do
+/// (`daemon/login_placement.rs`, `NoGuiLogin`), printing [`IN_PLACE`].
 pub(crate) fn launchd_reload(json: bool) -> String {
     let detached = restart_detached(json);
     format!(
@@ -661,57 +569,38 @@ else echo {IN_PLACE}noGuiLogin; {detached}; fi"#
     )
 }
 
-/// [`launchd_reload`] that asks, stops and (in place) starts the daemon through `bin`, the acpmux
-/// the job runs (`daemon service install`: on a Mac that has only the cmux app there is no
-/// `~/.local/bin/acpmux`, and the app's bundled one runs the job).
+/// [`launchd_reload`] via `bin`, the job's acpmux (`daemon service install`;
+/// app-only Macs lack `~/.local/bin/acpmux`).
 pub(crate) fn launchd_reload_with(json: bool, bin: &Path) -> String {
     launchd_reload(json)
         .replace(DAEMON_BIN, &crate::run_elsewhere::shell_quote(&bin.display().to_string()))
 }
 
-/// What [`launchd_reload`] prints when it started the daemon in place, then
-/// why: `noGuiLogin` or `bootstrapFailed`.
+/// In-place start marker + `noGuiLogin` or `bootstrapFailed`.
 const IN_PLACE: &str = "ACPMUX_IN_PLACE=";
 
-/// The user systemd unit a Linux host runs its daemon under: one daemon per
-/// user, at `~/.acpmux` (cmuxterm-hq plans/cmux-next/acpmux-one-daemon.md).
-/// `KillMode=process`: a stop or restart signals the daemon alone, whose
-/// SIGTERM leaves the hosted agents running for the next daemon to adopt;
-/// the default (`control-group`) would end every agent host with it.
+/// A Linux host's user systemd unit: one daemon per user at `~/.acpmux`
+/// (cmuxterm-hq plans/cmux-next/acpmux-one-daemon.md). `KillMode=process`:
+/// SIGTERM reaches only the daemon, which keeps agents for the next one;
+/// `control-group` would kill every agent host.
 ///
-/// It never gives up: `Restart=always` with no start limit
-/// (`StartLimitIntervalSec=0`), so a crash loop or a daemon that exits on a
-/// full disk is started again until it stays up. huge-blue (2026-10-25)
-/// shows why: a full disk failed the daemon five times in a minute, the old
-/// limit (5 in 60 s) left the unit failed, and acpmux stayed down for 33
-/// minutes until someone started it by hand. A start that loses a handover
-/// because another daemon still owns `daemon.lock` exits with status 75;
-/// `RestartPreventExitStatus` makes that a clean handover instead of a
-/// restart loop. `--take-over` makes the unit's daemon ask a daemon a client
-/// started in this home (one that serves the unit's socket) to hand over, and a
-/// refusal then exits 1, which the unit retries. The delay grows from
-/// `RestartSec=3` to `RestartMaxDelaySec=60` over `RestartSteps=5`
-/// (systemd 254+; Ubuntu 24.04 has 255). An older systemd logs "Unknown key
-/// name ... ignoring" once per load and restarts every 3 s. A daemon that
-/// cannot take the lock (another daemon holds the home) is retried at most
-/// once a minute and takes over once that daemon is gone; `acpmux daemon
-/// shutdown` restarts it too (`systemctl --user stop acpmux.service` stops
-/// it). `host update` rewrites a unit an older acpmux wrote
-/// ([`OLD_SYSTEMD_UNITS`]) to this text.
+/// Never gives up (`Restart=always`, `StartLimitIntervalSec=0`): huge-blue
+/// (2026-10-25) hit the old 5-in-60 s limit on a full disk, down 33 min.
+/// `RestartPreventExitStatus`: exit 75 (`daemon.lock` owned) is a clean
+/// handover. `--take-over` asks a client-started daemon to hand over; a
+/// refusal exits 1, retried. Delay: `RestartSec=3` to `RestartMaxDelaySec=60`
+/// over `RestartSteps=5` (systemd 254+; older warn, retry every 3 s).
+/// `host update` rewrites [`OLD_SYSTEMD_UNITS`] to this.
 ///
-/// `NotifyAccess=main` lets the daemon arm systemd's watchdog itself and ping
-/// it only while it answers its own hello (`daemon/watchdog.rs`): a hung
-/// daemon is ended and started again, which `Restart=always` alone never did
-/// (huge-blue, 2026-11-20: 16.5 GB, no hello answered). The unit sets no
-/// `WatchdogSec`, so a binary that never arms it is never ended for silence.
-/// `WatchdogSignal=SIGTERM` ends it as a restart handoff (agents kept), not
-/// with the default SIGABRT's core dump of a large heap; one that does not
-/// stop is killed after `TimeoutStopSec`.
+/// `NotifyAccess=main`: the daemon arms the watchdog, pinging only while it
+/// answers hello (`daemon/watchdog.rs`), so a hung daemon restarts (huge-blue,
+/// 2026-11-20: 16.5 GB, no hello). No `WatchdogSec`: unarmed binaries live.
+/// `WatchdogSignal=SIGTERM`: a handoff, not SIGABRT's core dump; then
+/// `TimeoutStopSec` kills.
 ///
-/// `CPUWeight=1000` and `IOWeight=1000`: ten times systemd's default for the unit's `app.slice`
-/// siblings and twenty or more times a session scope's (`session_scope.rs`), so under load the
-/// daemon still answers (`daemon_priority.rs`). Unprivileged: a user manager without the `cpu` or
-/// `io` controller (stock systemd delegates `cpu memory pids`) ignores the key and starts the unit.
+/// `CPUWeight=1000`, `IOWeight=1000`: 10x `app.slice` siblings, 20x+ a session
+/// scope (`session_scope.rs`), so the daemon answers under load
+/// (`daemon_priority.rs`). Managers without `cpu`/`io` ignore the keys.
 pub(crate) const SYSTEMD_UNIT: &str = "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -738,10 +627,8 @@ IOWeight=1000
 WantedBy=default.target
 ";
 
-/// Unit texts earlier acpmux builds wrote, byte for byte: `host update`
-/// replaces one of them with [`SYSTEMD_UNIT`] ([`unit_refresh`]). A unit
-/// with any other text was written or edited by someone else and is left
-/// as it is.
+/// Older acpmux's exact unit texts, which [`unit_refresh`] replaces; any
+/// other is left alone.
 pub(crate) const OLD_SYSTEMD_UNITS: [&str; 5] = [
     // #22899 (2026-10-21): gave up after 5 failed starts in 60 s.
     "[Unit]
@@ -763,9 +650,7 @@ TimeoutStopSec=30
 [Install]
 WantedBy=default.target
 ",
-    // #24232: the daemon was always restarted, including when a second
-    // process still held daemon.lock. Keep this exact text migratable so an
-    // existing lane receives the lock handover guard.
+    // #24232: restarted even with daemon.lock held; kept so it migrates.
     "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -786,8 +671,7 @@ TimeoutStopSec=30
 [Install]
 WantedBy=default.target
 ",
-    // #24232 guard without the take-over: a client-started daemon that won the lock in
-    // the seconds before the unit's restart left the unit failed (2026-11-03).
+    // #24232 guard, no take-over: a racing client daemon failed it (2026-11-03).
     "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -809,8 +693,7 @@ TimeoutStopSec=30
 [Install]
 WantedBy=default.target
 ",
-    // The take-over unit before the daemon's own watchdog (2026-11-20): a hung
-    // daemon stayed hung.
+    // Pre-watchdog take-over unit (2026-11-20).
     "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -832,7 +715,7 @@ TimeoutStopSec=30
 [Install]
 WantedBy=default.target
 ",
-    // Before the daemon outranked its work (RFD 0049 R3, 2026-11-22): no CPUWeight or IOWeight.
+    // Pre-RFD 0049 R3 (2026-11-22): no weights.
     "[Unit]
 Description=acpmux daemon
 After=default.target
@@ -858,10 +741,8 @@ WantedBy=default.target
 ",
 ];
 
-/// Shell defining `acpmux_is_old FILE`: sets `acpmux_ours` to `yes` when FILE
-/// holds a unit an earlier acpmux wrote ([`OLD_SYSTEMD_UNITS`]), else empties
-/// it. A reference that could not be written whole (no `mktemp`, a full
-/// disk) answers no: the unit is then treated as someone else's.
+/// `acpmux_is_old FILE`: `acpmux_ours=yes` if FILE is in [`OLD_SYSTEMD_UNITS`];
+/// no `mktemp` or a full disk answers no.
 fn old_unit_check() -> String {
     let mut out = "acpmux_is_old() { acpmux_ours=; acpmux_o=$(mktemp) || return 0\n".to_owned();
     for old in OLD_SYSTEMD_UNITS {
@@ -872,17 +753,12 @@ fn old_unit_check() -> String {
     out + "rm -f \"$acpmux_o\"; }\n"
 }
 
-/// `host update` on a host set up earlier, whose user manager answers: an
-/// `acpmux.service` an older acpmux wrote gets this build's text, and systemd
-/// reads it again before the restart. The new text is written beside the
-/// unit and renamed over it, so a full disk never leaves a cut unit. When
-/// the reload fails, the old text goes back (the file then says what systemd
-/// runs, and the next update tries again) and the update goes on under the
-/// old unit. A unit file systemd has not read since it changed (an update
-/// cut off between the rename and the reload, a hand edit) is read before
-/// the restart; when that reload fails the update stops before the restart
-/// (exit 1), as a restart would not apply the file. Drop-ins (`acpmux.service.d/*.conf`) and a unit with any
-/// other text are left alone.
+/// `host update` with a live user manager: an older acpmux's `acpmux.service`
+/// gets this text (written beside, renamed over: no cut unit on a full disk)
+/// and systemd reloads it. A failed reload restores the old text and the update
+/// goes on under it. A changed unit systemd hasn't read (cut-off update, hand
+/// edit) is reloaded first; failing that, exit 1 before the restart. Drop-ins
+/// and other texts are left alone.
 fn unit_refresh() -> String {
     let check = old_unit_check();
     format!(
@@ -902,30 +778,20 @@ fi; fi
     )
 }
 
-/// What a Linux script prints when systemd (re)started the daemon: it has
-/// no readiness callback there, so the caller reads the status after a grace.
+/// Printed when systemd started the daemon: read status after a grace.
 const SYSTEMD_STARTED: &str = "ACPMUX_SYSTEMD_STARTED";
 
-/// Sets `$p` to the running daemon's pid (from `daemon status`) and `$u` to
-/// the acpmux systemd unit it runs under, if any. Prefer the user manager's
-/// `MainPID`: it is authoritative even when `/proc/$p/cgroup` is hidden from
-/// the update service. Fall back to the cgroup for older managers. A daemon
-/// some other service started (`ssh.service`, a CI runner, `tmux.service`, or
-/// `acpmux-update.service` when the self-update had to start it detached) has
-/// no `$u`: it is shut down keeping its agents like a detached one.
+/// Sets `$p` to the daemon's pid (`daemon status`) and `$u` to its acpmux
+/// unit: the user manager's `MainPID` (works when `/proc/$p/cgroup` is hidden),
+/// else the cgroup. A daemon of another service (`ssh.service`, CI, `tmux.service`,
+/// a detached self-update start) has no `$u` and is shut down keeping agents.
 ///
-/// When no daemon answers, `$u` is the one hand-written acpmux unit in
-/// `~/.config/systemd/user` (`acpmux*.service` but `acpmux.service` and
-/// `acpmux-update.service`) that systemd reports stopped (inactive or
-/// failed) and whose effective command, as systemd reports it with every
-/// drop-in applied ([`UNIT_SHOW`]), is an acpmux binary running `daemon run`
-/// for this home (its effective `ACPMUX_HOME`, if it sets one, is
-/// `~/.acpmux` or where it links to), with `$p` empty: a stopped or disabled unit is moved to
-/// `acpmux.service` too ([`migrate`]), so an update never leaves a daemon
-/// that systemd does not restart. A Linux host (2026-11-06) shows why: the
-/// kernel's OOM killer (earlyoom) ended a daemon that ran under a disabled
-/// unit with no `Restart=`, and an update gave it a detached start. Two such
-/// units, or none, leave `$u` empty, as before.
+/// With no daemon, `$u` is the one stopped hand-written `acpmux*.service`
+/// (not `acpmux.service`/`acpmux-update.service`) whose effective command
+/// ([`UNIT_SHOW`]) runs `daemon run` for this home, so [`migrate`] moves it
+/// to `acpmux.service`: earlyoom killed a daemon under a disabled unit with no
+/// `Restart=` and an update started it detached (2026-11-06). Zero or two
+/// such units leave `$u` empty.
 pub(super) fn daemon_unit() -> String {
     format!(
         r#"p=$(~/.local/bin/acpmux --json daemon status 2>/dev/null | sed -n 's/^ *"pid": *\([0-9][0-9]*\).*/\1/p' | head -1); u=
@@ -951,49 +817,33 @@ if [ "$u" = acpmux-update.service ]; then u=; fi
     )
 }
 
-/// Setup refuses (exit 3, the unit named on stderr) a running daemon under an
-/// acpmux unit other than `acpmux.service`, such as a hand-written
-/// `acpmux-agent-<host>.service`: a shutdown would end its agents with that
-/// unit's cgroup, and the two units would then take turns on the lock. An
-/// update moves it instead, and setup moves such a unit whose daemon is not
-/// running ([`migrate`]): nothing of it runs that a move could end.
+/// Setup refuses (exit 3) a daemon running under another acpmux unit: its
+/// cgroup would take the agents, and units would fight for the lock.
+/// [`migrate`] moves it on update, or at setup once stopped.
 const FOREIGN_UNIT_REFUSAL: &str = r#"if [ -n "$p" ] && [ -n "$u" ] && [ "$u" != acpmux.service ]; then echo "the daemon of ~/.acpmux runs under the systemd unit $u: stop and disable it (systemctl --user disable --now $u), then run this again" >&2; exit 3; fi
 "#;
 
 /// Whether a user systemd manager answers in this ssh session.
 const SYSTEMD_MANAGER: &str = "systemctl --user show-environment >/dev/null 2>&1";
 
-/// Whether the user's systemd manager outlives this ssh session: lingering,
-/// asked for when it is not (refused, the detached start, which survives a
-/// logout, is kept). Asked only once the unit is known to be used.
+/// Linger (manager outlives ssh), else the detached start. Asked once the
+/// unit is used.
 pub(crate) const SYSTEMD_LINGERING: &str = r#"{ [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || loginctl enable-linger >/dev/null 2>&1; }"#;
 
-/// Fails (exit 4) when the daemon `$p` ([`daemon_unit`]) still answers after
-/// its shutdown (a live daemon's status carries its `pid`; a stopped one's
-/// only `"running": false`), or another one answers that `acpmux.service`
-/// does not run: either holds the lock, so the unit's daemon could not take
-/// over. A new daemon that is `acpmux.service`'s main process is the takeover
-/// already done: the old daemon saw its binary replaced and handed over
-/// through `systemctl --user restart --no-block acpmux.service` while the
-/// update ran, so the unit read `deactivating` (not active) and the update
-/// took the shutdown branch. A fleet Linux host, 2026-11-23 10:53Z: this check
-/// read the unit's new daemon (pid 326107, the new build) as the old one not
-/// shutting down, and the update rolled a good build back for good.
+/// Exit 4 if `$p` ([`daemon_unit`]) still answers after shutdown (status has a
+/// `pid`) or a daemon not run by `acpmux.service` does: it holds the lock. A new
+/// daemon that is the unit's main process is a finished takeover (old one saw
+/// its binary replaced and restarted the unit). Fleet host, 2026-11-23 10:53Z:
+/// misreading that (pid 326107) rolled a good build back.
 pub(super) const STILL_RUNNING_CHECK: &str = r#"acpmux_q=$(~/.local/bin/acpmux --json daemon status 2>/dev/null | sed -n 's/^ *"pid": *\([0-9][0-9]*\).*/\1/p' | head -1)
 if [ -n "$acpmux_q" ] && [ "$acpmux_q" = "$p" ]; then echo "the daemon of ~/.acpmux did not shut down, so acpmux.service cannot take over: stop it, then run this again" >&2; exit 4; fi
 if [ -n "$acpmux_q" ] && [ "$acpmux_q" != "$(systemctl --user show acpmux.service -p MainPID --value 2>/dev/null)" ]; then echo "another daemon of ~/.acpmux (pid $acpmux_q) started outside acpmux.service, so acpmux.service cannot take over: stop it, then run this again" >&2; exit 4; fi"#;
 
-/// (Re)start the daemon on a Linux host. Under the user systemd unit
-/// `acpmux.service` when the user manager outlives the session
-/// ([`SYSTEMD_LINGERING`]): `install` writes the unit first; without it, a
-/// host whose unit is missing gets the detached restart. A running unit
-/// restarts (SIGTERM, agents kept); otherwise a daemon started another way is
-/// shut down keeping its agents ([`STILL_RUNNING_CHECK`] when it stays up)
-/// and the unit starts, so one daemon serves the home; a unit that fails to
-/// start falls back to the detached start. A daemon under another acpmux unit
-/// is refused first at setup ([`FOREIGN_UNIT_REFUSAL`]) and moved to
-/// `acpmux.service` by an update ([`migrate`]). Once the unit (re)started, the
-/// self-update timer is installed beside it ([`host_auto_update`]).
+/// Linux (re)start: `acpmux.service` if [`SYSTEMD_LINGERING`] (`install`
+/// writes it; a missing unit means detached). A running unit restarts; else
+/// another daemon stops keeping agents ([`STILL_RUNNING_CHECK`]), then the
+/// unit starts, else detached. See [`FOREIGN_UNIT_REFUSAL`], [`migrate`].
+/// Then [`host_auto_update`] adds the self-update timer.
 fn linux_restart(install: bool, json: bool) -> String {
     let unit = if install {
         format!(
@@ -1003,8 +853,7 @@ fn linux_restart(install: bool, json: bool) -> String {
         String::new()
     };
     let has_unit = format!("{{ {unit}systemctl --user cat acpmux.service >/dev/null 2>&1; }}");
-    // Setup asks for linger before it writes the unit; an update only on a
-    // host whose unit is already there.
+    // Setup lingers first; updates need the unit.
     let usable = if install {
         format!("{SYSTEMD_MANAGER} && {SYSTEMD_LINGERING} && {has_unit}")
     } else {
@@ -1027,10 +876,8 @@ else {detached}; fi",
     )
 }
 
-/// Setup's (re)start on Linux ([`linux_restart`]), whose output on success.
-/// A move from a stopped hand-written unit ([`migrate`]) that changed
-/// something and then failed goes back to that unit, as an update's does
-/// ([`migrate_back`]), so a failed setup never leaves it disabled and renamed.
+/// Setup's [`linux_restart`]; a failed [`migrate`] that changed things
+/// goes back ([`migrate_back`]), never leaving it renamed.
 pub(super) fn setup_restart(r: &dyn Remote, json: bool) -> Result<String> {
     let out = r.exec(&linux_restart(true, json), None)?;
     if out.ok {
@@ -1049,7 +896,6 @@ pub(super) fn setup_restart(r: &dyn Remote, json: bool) -> Result<String> {
     Err(anyhow!(why))
 }
 
-/// The status after a Linux (re)start: read after a grace when systemd started it.
 fn linux_status(r: &dyn Remote, out: String, json: bool) -> Result<String> {
     if out.lines().any(|l| l.trim() == SYSTEMD_STARTED) {
         std::thread::sleep(LAUNCHD_START_GRACE);
@@ -1058,9 +904,7 @@ fn linux_status(r: &dyn Remote, out: String, json: bool) -> Result<String> {
     Ok(out)
 }
 
-/// Connect a peer now and answer once that attempt settled: add (or
-/// replace) it with `url`, or reconnect a known one at its configured url
-/// (its daemon was just restarted).
+/// Connect now and wait: add/replace at `url`, else reconnect (restarted).
 async fn connect_peer(client: &Client, name: &str, url: Option<&str>) -> Result<Value> {
     match url {
         Some(url) => {
@@ -1079,8 +923,7 @@ async fn connect_peer(client: &Client, name: &str, url: Option<&str>) -> Result<
     }
 }
 
-/// The peer url of an ssh host whose daemon listens on `port`: the port
-/// only when it is not the default.
+/// Port included only when not the default.
 pub(crate) fn ssh_peer_url(host: &str, port: u16) -> String {
     if port == crate::peer::SSH_PEER_PORT {
         format!("ssh://{host}")
@@ -1098,8 +941,7 @@ pub(crate) fn short_name(host: &str) -> String {
 pub(crate) struct SetupOptions {
     /// The port the daemon listens on.
     pub port: u16,
-    /// False (`--no-auto-update`) leaves the marker that keeps the host off
-    /// the self-update timer.
+    /// False: `--no-auto-update`, off the timer.
     pub auto_update: bool,
     /// Replace a binary of a newer commit too (`--allow-downgrade`).
     pub allow_downgrade: bool,
@@ -1107,16 +949,11 @@ pub(crate) struct SetupOptions {
     pub now: bool,
 }
 
-/// `host setup`'s install on `remote`, which holds the host's update lock
-/// and is fenced for it: why the host's restart window holds its daemon
-/// ([`restart_window_check`]) refuses it before anything is copied (the
-/// host's install step refuses it again for a pusher that never asks);
-/// otherwise push the binary, start the daemon and stamp the restart
-/// ([`stamp_restart`]), so the next update of any kind keeps the window.
-/// The pushed version, the daemon's status, and why auto-update is off.
-/// The window's ask and the install step run with the daemon's environment
-/// ([`ServiceEnv`]), as an update's do: the unit's window length, and its
-/// home and socket, so "a daemon answers" asks the daemon the unit runs.
+/// `host setup`'s install, holding the update lock and fence.
+/// [`restart_window_check`] refuses before any copy (the install step
+/// re-checks); else push, start and [`stamp_restart`] to keep the window.
+/// Answers version, status, why auto-update is off. Runs with [`ServiceEnv`]
+/// (window, home, socket) to ask the unit's daemon.
 pub(crate) fn setup_locked(
     remote: &dyn Remote,
     opts: &SetupOptions,
@@ -1142,8 +979,7 @@ pub(crate) fn setup_locked(
     Ok((version, status, auto_update_off))
 }
 
-/// `host setup`: install acpmux on `host` and add it as peer `name`
-/// ([`setup_locked`], under the host's update lock).
+/// Install on `host`, add peer `name` ([`setup_locked`]).
 pub(crate) async fn setup(
     client: Arc<Client>,
     host: &str,
@@ -1191,12 +1027,8 @@ pub(crate) async fn setup(
     Ok(())
 }
 
-/// The daemon config `install_daemon` writes, from the host's `existing`
-/// one: every setting kept, the WebSocket listener on `127.0.0.1:port`, its
-/// token kept, else `fresh` with `tokenRotated` 1 (a token made here is new,
-/// so it never rotates); the listener's other keys (allowed origins and
-/// hosts, `tokenRotated`) stay. A store and permission policy only when
-/// missing.
+/// `existing` with the listener on `127.0.0.1:port`: its token kept, else `fresh`,
+/// `tokenRotated` 1 (a new token never rotates). Store, policy: only if missing.
 fn daemon_config(existing: &str, port: u16, fresh: &str) -> Value {
     let mut cfg: Value = serde_json::from_str(existing).unwrap_or_else(|_| json!({}));
     if !cfg.is_object() {
@@ -1220,10 +1052,8 @@ fn daemon_config(existing: &str, port: u16, fresh: &str) -> Value {
     cfg
 }
 
-/// The fixed script that writes the daemon config from stdin: the config
-/// holds the WebSocket token, so it never goes into a command line (ssh's,
-/// visible in `ps` here, or the remote shell's), and the file is
-/// owner-only whatever the umask, replaced in one rename.
+/// Config via stdin: the token stays off command lines (`ps`, remote shell).
+/// Owner-only whatever the umask; one rename.
 fn config_write_script() -> String {
     format!(
         "mkdir -p {REMOTE_HOME} && chmod 700 {REMOTE_HOME} && umask 077 && cat > {REMOTE_HOME}/config.json.new && chmod 600 {REMOTE_HOME}/config.json.new && mv -f {REMOTE_HOME}/config.json.new {REMOTE_HOME}/config.json"
@@ -1243,12 +1073,9 @@ fn write_config(r: &dyn Remote, cfg_text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Configure and (re)start the daemon of the acpmux at [`DAEMON_BIN`]: keep
-/// an existing config but make sure the WebSocket listener on `port` and its
-/// token exist ([`daemon_config`]), then launchd on macOS, the user systemd
-/// unit or a detached start on Linux ([`linux_restart`]). The daemon's
-/// status (JSON with `json`). The caller holds the host's update lock and
-/// passes `r` fenced for it ([`lock_updates`]).
+/// (Re)start [`DAEMON_BIN`]'s daemon, ensuring its `port` listener and token
+/// ([`daemon_config`]); launchd, else [`linux_restart`]. Returns status. `r`
+/// is fenced under the update lock ([`lock_updates`]).
 pub(crate) fn install_daemon(
     r: &dyn Remote,
     port: u16,
@@ -1267,8 +1094,7 @@ pub(crate) fn install_daemon(
         return Ok((linux_status(r, out, json)?, auto_update_off));
     }
     let home = run(r, "echo $HOME")?;
-    // A LaunchAgent a cmux app runs stays the app's (`daemon_service::launchd_program`): a
-    // rewrite back to ~/.local/bin would only have the app take it over again.
+    // An app's LaunchAgent stays its own; a rewrite would be retaken.
     use crate::cli::daemon_service;
     let existing = run(r, "cat ~/Library/LaunchAgents/com.acpmux.daemon.plist 2>/dev/null; true")?;
     let held = daemon_service::plist_program(&existing).filter(|program| {
@@ -1304,14 +1130,12 @@ pub(crate) fn install_daemon(
     Ok((launchd_status(r, json)?, None))
 }
 
-/// The ssh host of an `ssh://host[:port]` peer url. As in `Peer::ssh_parts`,
-/// only a numeric suffix is a port, so a bracketed IPv6 host stays whole.
+/// Only a numeric suffix is a port, so bracketed IPv6 stays whole.
 fn ssh_host(url: &str) -> Option<String> {
     crate::peer::ssh_target(url).ok().map(|t| t.destination)
 }
 
-/// Fill `buf` from the OS random generator; a failure aborts setup rather
-/// than writing a weak token.
+/// A failure aborts: no weak token.
 fn getrandom_fill(buf: &mut [u8]) -> Result<()> {
     getrandom::fill(buf)
         .map_err(|e| anyhow!("the OS random generator for the WebSocket token: {e}"))

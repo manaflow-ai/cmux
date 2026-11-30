@@ -1,8 +1,5 @@
-//! A peer is a remote acpmux daemon. This daemon is an ACP client of it:
-//! it watches the peer's sessions, forwards requests for them, and relays
-//! the peer's notifications to local clients. Reconnects with backoff and
-//! jitter, forever; a slow peer is `degraded`, a lost one `reconnecting`
-//! (`peer_link.rs`).
+//! A remote acpmux daemon we're an ACP client of. Reconnects forever, jittered backoff;
+//! slow is `degraded`, lost is `reconnecting` (`peer_link.rs`).
 
 use crate::no_panic::LockExt;
 use crate::peer_link::{
@@ -121,8 +118,7 @@ mod quiet_ping_tests;
 /// Source of `Peer::generation`.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-/// The remote daemon's state root, as the remote shell spells it; a macro so the paths and
-/// commands below can `concat!` it. This is the peer's intentional machine-wide path.
+/// The remote's state root, a macro for `concat!`; intentionally machine-wide.
 macro_rules! remote_root {
     () => {
         "~/.acpmux"
@@ -132,39 +128,30 @@ macro_rules! remote_root {
 /// The remote daemon config path read over SSH.
 const REMOTE_ACPMUX_CONFIG_PATH: &str = concat!(remote_root!(), "/config.json");
 
-/// Instances created before this point cannot repopulate a signed-out account's snapshots.
+/// Older peers can't refill signed-out state.
 pub(crate) fn generation_boundary() -> u64 {
     NEXT_GENERATION.load(Ordering::SeqCst)
 }
 
-/// A peer watch includes the hub's remote sessions as well as its local ones.
-/// A bidirectional pair must not import those already-mirrored rows, or each
-/// reconnect/update would prefix the name with another peer hop.
+/// A peer's mirrored rows: a bidirectional pair importing them grows a hop prefix per update.
 fn is_mirrored_session(summary: &Value) -> bool {
     summary.get("peer").and_then(Value::as_str).is_some()
 }
 
-/// The `clientInfo.name` a peer link gives in `initialize`: the daemon it connects to keeps no
-/// presence for it, whatever it serves the link as (`server/view.rs`).
+/// Peer link `clientInfo.name`: gets no presence (`server/view.rs`).
 pub const CLIENT_NAME: &str = "acpmux-peer";
 
-/// The link's own notice (never a peer's) that a chat it streams was attached again without
-/// history after a reconnect: what the peer sent between the links never came, and the hub tells
-/// that chat's local clients they lagged (`hub/peers.rs`), so each reads on from its own last
-/// record (`_acpmux/lagged {sessionIds}`).
+/// Link-only notice: a chat reattached without history lost the gap; the hub sends its
+/// clients `_acpmux/lagged {sessionIds}` (`hub/peers.rs`).
 pub const REATTACHED_NOTICE: &str = "_acpmux/peer_reattached";
 
-/// The link's own `_acpmux/attach` of a peer's session `id`: it subscribes and reads no history,
-/// and names its byte limit all the same, as `bound_page` does for a client's attach. A peer on an
-/// older build reads `limit: 0` as no limit and has none of its own, so it answers with the whole
-/// log in one frame, and one of 32.8 MB reset the link with its 29 chats (2026-10-21).
+/// History-less `_acpmux/attach` of `id`, byte-bounded like `bound_page`: old peers took
+/// `limit: 0` as unlimited; a 32.8 MB frame reset a 29-chat link (2026-10-21).
 pub fn hidden_attach(id: &str) -> Value {
     json!({"sessionId": id, "limit": 0, "visible": false, "maxBytes": crate::hub::page_bytes(&json!({}))})
 }
 
-/// A reconnect attach resumes the mirror after its last delivered event. Keep
-/// the same byte bound as normal pages; the peer's `hasMore` response remains
-/// authoritative and a later reconnect will request the remainder.
+/// Resumes after the last delivered event, page-bounded; later reconnects fetch `hasMore` rest.
 pub fn hidden_attach_after(id: &str, after: u64) -> Value {
     json!({
         "sessionId": id,
@@ -176,8 +163,7 @@ pub fn hidden_attach_after(id: &str, after: u64) -> Value {
     })
 }
 
-/// What the hub receives from a peer, tagged with the peer's name and
-/// generation so notices from a replaced or removed peer can be dropped.
+/// Tagged with peer name and generation so stale notices drop.
 #[derive(Debug)]
 pub enum PeerNotice {
     /// Before this link reads any presence snapshots or attach replies.
@@ -185,24 +171,19 @@ pub enum PeerNotice {
         link: u64,
     },
     Connected,
-    /// The link's whole list (and the changes held while it came) went just before this: a
-    /// link sends it before `Connected`, one after a far restart or a path switch after it
+    /// Whole list sent: before `Connected`, or after far restart/path switch
     /// (`Peer::lists_after_ready`).
     Listed,
     Disconnected(String),
-    /// The link closed because nothing used it (`LinkEnd::Idle`): its rows are last-known now,
-    /// with no outage; the next use dials again.
+    /// Closed unused (`LinkEnd::Idle`): rows last-known, no outage.
     Idle,
-    /// The remote daemon sent WebSocket Close 1012; its rows stay usable while it restarts.
+    /// WebSocket Close 1012: rows stay usable.
     Restarting,
-    /// Full session list from `_acpmux/watch` or a single `session_changed`: each row's compact
-    /// JSON, which the hub parses one row at a time.
+    /// Watch list or one `session_changed`, as per-row compact JSON.
     Sessions(Vec<Arc<str>>),
     /// A whole list waiting in this peer instance’s outbox slot.
     WaitingList(u64),
-    /// What changed in the peer's list since the link's cursor (`hub/row_log.rs`): the rows
-    /// changed, each as its text, and the peer's own ids of the rows that went. The rest stand as
-    /// the peer last listed them.
+    /// Changes since the link's cursor (`hub/row_log.rs`): changed rows' text, gone peer ids.
     SessionsPatch {
         rows: Vec<Arc<str>>,
         gone: Vec<String>,
@@ -221,8 +202,7 @@ pub enum PeerNotice {
 }
 
 impl PeerNotice {
-    /// What it is, for counts (`gauges.peerNotices.kinds`): the variant, and a changed row's kind
-    /// or a notification's method.
+    /// `gauges.peerNotices.kinds` label: variant, kind or method.
     pub(crate) fn label(&self) -> String {
         match self {
             Self::SessionChanged { kind, .. } => format!("changed:{kind}"),
@@ -235,7 +215,7 @@ impl PeerNotice {
         }
     }
 
-    /// A list's (or a follow's patch's) bytes of row text; None for any other notice.
+    /// Row-text bytes of a list or patch.
     pub(crate) fn list_bytes(&self) -> Option<u64> {
         let (Self::Sessions(rows) | Self::SessionsPatch { rows, .. }) = self else { return None };
         Some(rows.iter().map(|row| row.len() as u64).sum())
@@ -258,20 +238,18 @@ pub(crate) fn parse_rows(rows: &[Arc<str>]) -> Vec<Value> {
 
 #[cfg(test)]
 impl Peer {
-    /// A test that stands in for a listener from before the early request: no first request goes
-    /// out with the upgrade, as after the real refusal (`early_refused`).
+    /// Test: acts as a pre-early-request listener, as after `early_refused`.
     #[cfg(test)]
     pub(crate) fn refuse_early(&self) {
         self.early_refused.store(true, Ordering::SeqCst);
     }
 
-    /// Test stand-in for the far daemon: answers every request this peer's link would write with
-    /// `result` until one is `m`, and gives that one's line. No `serve` runs: the frames are read
-    /// off the link's queue as `serve` would read them.
+    /// Test far daemon: answers queued requests with `result` until `m`, returning its line;
+    /// no `serve`.
     pub(crate) async fn answer_until_for_tests(&self, m: &str, result: Value) -> Value {
         let mut out = self.out_rx.lock().await;
         let Some(out) = out.as_mut() else { return Value::Null };
-        // A queue that closed gives Null, which no test takes for the request it waits on.
+        // Closed queue gives Null, never a match.
         while let Some(frame) = out.recv().await {
             let line: Value = serde_json::from_str(&frame.line).unwrap_or(Value::Null);
             if let Some(key) = frame.key
@@ -286,13 +264,12 @@ impl Peer {
         Value::Null
     }
 
-    /// The link's socket open, as `run` leaves it once a handshake begins: requests on it are
-    /// queued for the far daemon (the test reads them with `answer_until_for_tests`).
+    /// Opens the link as `run` does at handshake: requests queue for `answer_until_for_tests`.
     pub(crate) fn open_link_for_tests(&self) {
         self.open.store(true, Ordering::SeqCst);
     }
 
-    /// How many of the frames queued on the link now and not read yet are requests `m`.
+    /// Unread queued requests `m`.
     pub(crate) async fn queued_for_tests(&self, m: &str) -> usize {
         let mut out = self.out_rx.lock().await;
         let Some(out) = out.as_mut() else { return 0 };
@@ -317,193 +294,154 @@ enum ListKey {
     None,
     /// The handshake's watch list, or a page of it.
     Watch,
-    /// The handshake's watch, sent with `initialize` before its reply (`pipelined_key`).
+    /// Watch pipelined with `initialize`.
     Pipelined,
 }
 
-/// What a daemon lists in `initialize` when the connection state its `initialize` sets (the
-/// client's name, whether it lends GitHub) is set before the next request on that connection
-/// runs: a peer link may then send `_acpmux/watch` with `initialize`, without waiting for its
-/// reply (one round trip less on every reconnect).
+/// Listed in `initialize` when its connection state applies before the next request: a
+/// link may pipeline `_acpmux/watch`, a round trip less per reconnect.
 pub const HANDSHAKE_PIPELINE_FEATURE: &str = "handshakePipeline";
 
-/// A deliberate restart is not a transport failure and does not advance retry backoff.
+/// Deliberate ends don't advance backoff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LinkEnd {
     Stopped,
     Restarting,
-    /// The link ended to move to another path of this peer (`peer_carriers.rs`): no outage,
-    /// the next connect runs at once and its chats resume from their cursors.
+    /// Path move (`peer_carriers.rs`): no outage; reconnect now, chats resume.
     Switching,
-    /// Nothing used the link for `peer_demand::IDLE_CLOSE_AFTER`: it closes, and the next use
-    /// dials again. No outage, no failed attempt.
+    /// Unused past `peer_demand::IDLE_CLOSE_AFTER`: no outage, no failure.
     Idle,
 }
 
 pub struct Peer {
-    /// The owner of this peer's own tasks (its lent GitHub actions, its attach retries):
-    /// `stop` cancels them, and the hub's shutdown joins them (`Peer::close_tasks`).
+    /// Own tasks (GitHub, attach retries): `stop` cancels, `Peer::close_tasks` joins.
     scope: cmux_scope::Scope,
     pub name: String,
-    /// Unique per `Peer` instance; a replacement under the same name gets a
-    /// new one.
+    /// Unique per instance, even same-name.
     pub generation: u64,
-    /// Fixed before registry publication; leased instances must never persist session rows.
+    /// Fixed pre-publish; leased: rows unsaved.
     pub(crate) leased: bool,
     pub url: String,
     token: Option<String>,
     /// The peer's peer token (`server/peer_auth.rs`), sent with `token`.
     peer_token: Option<String>,
-    /// What carries an `ssh://` peer's connection: a master channel or `ssh -W` (`peer_ssh_channel.rs`).
+    /// `ssh://` carrier (`peer_ssh_channel.rs`).
     tunnel: Mutex<Option<wanted::Tunnel>>,
-    /// Test transport belongs to this instance, even when another peer has the same name.
+    /// Test transport, per instance not name.
     #[cfg(test)]
     ssh_mux_override: std::sync::OnceLock<wanted::SshMux>,
     wireguard: StdMutex<Option<(Arc<crate::wireguard::Transport>, std::net::SocketAddr)>>,
-    /// The daemon's hub carrier and the hub `daemonId` this peer's config names (its WireGuard
-    /// key), if any (`peer_hub.rs`).
+    /// Hub carrier, config's hub `daemonId` (`peer_hub.rs`).
     #[cfg(feature = "hub-carrier")]
     hub_carrier: std::sync::OnceLock<(crate::hub_carrier::HubCarrierSlot, Option<String>)>,
     /// The paired install the cmux link dials for this peer (`peer_carriers.rs`).
     link_host: std::sync::OnceLock<String>,
-    /// The peer's config names its own route (`wireguard` or `linkHost`): no overlay path is
-    /// found or recalled for it (`peer_overlay.rs`).
+    /// Config names a route: no overlay path (`peer_overlay.rs`).
     explicit_route: AtomicBool,
-    /// The daemon's WireGuard transport, for a plain `ssh://` peer that may get a route found
-    /// for it at runtime (`peer_wg_learn.rs`), and whether a find is running.
+    /// WireGuard for runtime route finds (`peer_wg_learn.rs`), and whether one runs.
     wg_learner: std::sync::OnceLock<Arc<crate::wireguard::Transport>>,
     wg_learning: AtomicBool,
     /// The opt-in tailnet path (`peer_tailnet.rs`).
     tailnet: StdMutex<tailnet_path::State>,
-    /// The cmux link's socket when known ahead of its registration (tests); else read per dial.
+    /// Preset link socket (tests); else per dial.
     link_socket: std::sync::OnceLock<std::path::PathBuf>,
-    /// The peer's paths and which one carries the link (`peer_paths.rs`), made on first use.
+    /// Lazy paths and carrier (`peer_paths.rs`).
     paths: StdMutex<Option<crate::peer_paths::Paths>>,
     /// The path the live link runs on, while it is open.
     serving: StdMutex<Option<crate::peer_paths::Via>>,
-    /// The selector moved the session to another path: the link moves at its next quiet moment.
+    /// Path changed; link moves when quiet.
     switch_wanted: AtomicBool,
     /// The probes of this peer's other paths run (`Peer::start_probes`).
     probing: AtomicBool,
-    /// Requests the peer sent this daemon that are still being answered (`Answering`).
+    /// Peer's requests still being answered.
     answering: carriers::Answering,
     /// The hub's last-known-good book (`peer_last_good.rs`).
     last_good: std::sync::OnceLock<Arc<crate::peer_last_good::LastGood>>,
-    /// While the link's path is in doubt, the probe of another path that gets a copy of each
-    /// frame (`peer_dual.rs`).
+    /// Probe copying frames while in doubt (`peer_dual.rs`).
     shadow: StdMutex<Option<dual::Shadow>>,
-    /// The chats whose events either path may deliver, each once by its seq
-    /// (`Peer::merge_event`).
+    /// Seq-deduped dual chats (`Peer::merge_event`).
     dual_sessions: StdMutex<HashSet<String>>,
     /// The one merger both paths' chat events go through (`peer_dual.rs`).
     dual_merge: Mutex<dual::Merger>,
-    /// Whether each path presented the peer token when it last opened: only such paths are the
-    /// peer's one principal there, and only they carry dual send (`Peer::dual_wanted`).
+    /// Path presented the peer token at last open; only those dual-send (`Peer::dual_wanted`).
     token_paths: StdMutex<HashMap<crate::peer_paths::Via, bool>>,
-    /// Chats a load, resume or attach is replaying now, with how many are in flight
-    /// (`Peer::replay_start`): read and set under `dual_merge`.
+    /// Replaying chats and counts (`Peer::replay_start`); under `dual_merge`.
     replaying: StdMutex<HashMap<String, u32>>,
-    /// Every link that carries each request still owed an answer, and the epoch it was sent
-    /// at (`peer_carried.rs`): what a cancel goes to, what a path switch sends again (a request
-    /// bound to its link's connection: a `session/load`, an attach), and which requests the
-    /// shadow carries a copy of.
+    /// Links per unanswered request and send epoch (`peer_carried.rs`): cancel targets,
+    /// resends on switch (`session/load`, attach), shadow copies.
     carried: Arc<StdMutex<carried::Carriers>>,
-    /// The link ended to switch paths; its bound requests go again on the next link.
+    /// Path switch: resend bound requests.
     switched: AtomicBool,
     /// This peer's own part of each dual id, and the frames copied so far.
     dual_nonce: String,
     dual_frames: AtomicU64,
     dual_stats: dual::DualStats,
-    /// Outbound frames, each tagged with the link epoch it was admitted on:
-    /// `serve` drops one whose link is gone, so it never goes out on the next,
-    /// and `fail_link_requests` fails the request it carries as not sent.
+    /// Frames tagged with admit epoch: stale ones `serve` drops, `fail_link_requests` fails.
     out: mpsc::Sender<Outbound>,
     out_rx: Mutex<Option<mpsc::Receiver<Outbound>>>,
     next_id: AtomicI64,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, RpcError>>>>>,
-    /// The pending keys whose frame `serve` wrote to the live link: when the link drops, only
-    /// these may have run on the peer; every other request waiting fails as not sent.
+    /// Keys `serve` wrote: on drop only they may have run; others fail unsent.
     on_wire: OnWire,
-    /// Requests whose client cancelled them after they went to the peer (`request_cancel.rs`):
-    /// their late answers are dropped on purpose and logged.
+    /// Cancelled once sent (`request_cancel.rs`): late answers dropped, logged.
     cancelled: Arc<StdMutex<crate::request_cancel::Cancelled>>,
-    /// Accepted prompt identities survive transport loss; reconnect only reads their outcome.
+    /// Outlive links; reconnect reads outcomes.
     prompts: Arc<StdMutex<HashMap<String, PendingPrompt>>>,
-    /// The handshake finished on the live link (`initialize` answered, and the sessions listed on a
-    /// first link): what `connected` reports. False from the moment the link drops.
+    /// Handshake done (`initialize` answered, first list in); false once the link drops.
     pub connected: AtomicBool,
-    /// The hub applied this link's session list (its `Listed` notice, which follows the
-    /// list): until then a name missing from the rows may only not be listed yet, so a
-    /// no-session answer for it is not final (`Hub::no_session_is_final`). False from the
-    /// hub's `Disconnected`, and from its `Connected` until this link's list is in.
+    /// Hub applied this link's list (`Listed`); before, a no-session answer isn't final
+    /// (`Hub::no_session_is_final`). False from `Disconnected` till then.
     pub rows_ready: AtomicBool,
-    /// The shard skipped a superseded whole list. Relative patches and their completions
-    /// cannot establish a baseline before the replacement list reaches its turn.
+    /// Skipped a superseded list: patches can't baseline until the replacement.
     pub(crate) list_baseline_missing: AtomicBool,
-    /// One more than the link epoch whose session list the hub applied last (its `Listed`
-    /// notice), 0 before any: the rows are that link's ([`Self::rows_current`]).
+    /// Epoch+1 of the last `Listed` link, 0 if none ([`Self::rows_current`]).
     rows_link: AtomicU64,
-    /// The links whose `Listed` notice is on its way to the hub, oldest first: the hub takes
-    /// one with each `Listed` it applies, so it knows which link's list that one follows.
+    /// Links with `Listed` pending, oldest first; the hub pops one per `Listed`.
     listed_links: StdMutex<std::collections::VecDeque<u64>>,
-    /// The WebSocket is open, handshake or not: only the handshake's own requests go out
-    /// while it is open and not `connected`.
+    /// Socket open; until `connected` only handshake requests go out.
     open: AtomicBool,
     pub last_error: StdMutex<Option<String>>,
     /// The carrier, a token refusal and when the state began (`peer_carrier.rs`).
     facts: StdMutex<carrier::LinkFacts>,
     /// Version and build the peer reported at handshake.
     pub remote_version: StdMutex<Option<(String, String)>>,
-    /// The build of this peer whose watch list the last handshake read in pages of rows
-    /// (`Peer::watch_row_pages`): the next handshake to that build reads it so at once, without
-    /// the two whole lists it would refuse (each a full build, 10-15 s on a busy peer).
+    /// Build last read in row pages (`Peer::watch_row_pages`): page it at once, skipping two
+    /// refused whole lists (10-15 s each).
     row_pages_for: StdMutex<Option<String>>,
-    /// The origin the peer serves this daemon as (its initialize reply):
-    /// `peer` when it accepted the peer token, `remote` (Web) otherwise.
+    /// Initialize reply's origin: `peer` (token taken) or `remote` (Web).
     served_as: StdMutex<Option<String>>,
-    /// The daemon run the peer named in its initialize reply
-    /// (`personInstance`): the only run its pending prompts may carry
-    /// (`hub/person.rs` (c)). A claim, not a proof.
+    /// Claimed `personInstance`: sole run pending prompts carry (`hub/person.rs` (c)).
     person_instance: StdMutex<Option<String>>,
     /// Whether the peer advertised the folder-trust gate in initialize.
     trust_gate: AtomicBool,
-    /// This caller's own opt-out for its remote chains there (`PeerConfig`
-    /// `vmBoundary`, `hub/vm_boundary.rs`): each `session/new` it forwards
-    /// says `vmBoundary: true`.
+    /// `vmBoundary` opt-out (`hub/vm_boundary.rs`): forwarded `session/new` carry it.
     vm_boundary: AtomicBool,
-    /// `PeerConfig` `group`: the person's own placing of this machine (`own` or `agent`).
+    /// `PeerConfig` `group`: `own`/`agent`.
     group_override: StdMutex<Option<String>>,
-    /// The daemon's `peerWake` command, shared by every peer and swapped on a config reload
-    /// (`Peer::wake` runs it once per wake window).
+    /// Shared `peerWake`, swapped on reload; `Peer::wake` runs it once per window.
     wake_hook: std::sync::OnceLock<WakeHook>,
-    /// This Mac lends the peer its GitHub login (`PeerConfig` `githubBroker`,
-    /// `github_broker.rs`), and how many of its actions may run at once: the slots of its name
-    /// (`owner_slots`), which a reconnect's new peer shares with the old one.
+    /// Lends GitHub login (`githubBroker`, `github_broker.rs`); slots by name (`owner_slots`)
+    /// are shared across reconnects.
     github_broker: AtomicBool,
     github_slots: Arc<crate::github_broker::OwnerSlots>,
-    /// The link (`link_epoch` + 1; 0 for none) whose handshake's watch was answered by the peer
-    /// serving this daemon as a peer: the only link a GitHub action is taken on.
+    /// Link (`link_epoch`+1, 0 none) served as peer: GitHub actions run only there.
     github_link: AtomicU64,
-    /// Whether this link asks for the legacy `_acpmux/watch`. Controls remain state-only while
-    /// this is true; cut E will clear it for a watchless link and publish those controls.
+    /// Link uses legacy `_acpmux/watch`; controls stay state-only until cut E clears it.
     watch_active: AtomicBool,
     controls: StdMutex<Option<controls::Open>>,
-    /// Wakes this peer's running GitHub actions when lending ends (`githubBroker` off, the link
-    /// ended, the peer stopped), so they stop then rather than run on.
+    /// Wakes GitHub actions to stop when lending ends (off, link end, stop).
     github_revoked: tokio::sync::Notify,
-    /// The cmux sign-in the app lent this daemon, for an App token when `gh` has no keyring
-    /// login (`github_app_token.rs`); set once by the hub.
+    /// Lent cmux sign-in for App tokens sans `gh` login (`github_app_token.rs`).
     github_app: std::sync::OnceLock<Arc<crate::github_app_token::AppLease>>,
     /// Whether the peer takes `_acpmux/file_put` (`hub/file_uploads.rs`).
     file_put: AtomicBool,
     /// It lists `filePutChunks` (`hub/file_uploads.rs`).
     file_put_chunks: AtomicBool,
-    /// Whether the peer serves `_acpmux/media_open` and `_acpmux/media_range` (`hub/media_read.rs`).
+    /// Media reads served (`hub/media_read.rs`).
     media_read: AtomicBool,
-    /// Bumped each time a connection to the peer ends (and at `stop`): what the peer kept for
-    /// the connection, like its media handles, went with it (`server/media_forward.rs`).
+    /// Bumped per link end and `stop`: media handles die (`server/media_forward.rs`).
     link_epoch: Arc<AtomicU64>,
-    /// Whether the peer serves `_acpmux/subagent_transcript` (`hub/subagent_transcript.rs`).
+    /// Serves `_acpmux/subagent_transcript`.
     subagent_transcript: AtomicBool,
     /// Whether the peer serves `_acpmux/native_history` (`hub/native_history.rs`).
     native_history: AtomicBool,
@@ -513,161 +451,123 @@ pub struct Peer {
     features: StdMutex<Vec<String>>,
     /// The mirror of the peer's list stream into the index (`peer_dialer.rs`).
     mirror: dialer::MirrorLink,
-    /// One more than the link epoch whose handshake listed `sessionResume`
-    /// (`server/requests/session_open.rs`); 0 when the last handshake did not.
+    /// Epoch+1 of the link listing `sessionResume`; 0 if the last didn't.
     session_resume_link: AtomicU64,
-    /// The peer lists `session-messages-v1`: its prompt acceptances name the message they kept.
+    /// `session-messages-v1`: acks name messages.
     session_messages: AtomicBool,
-    /// The peer serves agent byte channels (`server/channels.rs`, `agent-channels-v1`).
+    /// `agent-channels-v1` byte channels.
     agent_channels: AtomicBool,
     /// The peer lists `personStop` (`server/requests/person_stop.rs`).
     pub(crate) person_stop: AtomicBool,
-    /// The peer token was held back: the transport is plain `ws://` to a
-    /// host that is not loopback (`carries_peer_token`). Logged once.
+    /// Token withheld: non-loopback `ws://` (`carries_peer_token`).
     withheld: AtomicBool,
     /// The peer token this connection presented (`stale_token`).
     presented: StdMutex<Option<String>>,
-    /// The remote's tokens from the last ssh read, for the next connect (`peer_tokens.rs`).
+    /// Last ssh-read tokens (`peer_tokens.rs`).
     read_tokens: tokens::TokenCache,
-    /// A link of this peer was connected once: a later read runs before its tunnel opens.
+    /// Once linked, reads precede the tunnel.
     linked_once: AtomicBool,
-    /// A link of this instance published a whole list, and every link since ended only for a far
-    /// restart or a path switch, which leave the rows usable (`Peer::lists_after_ready`).
+    /// Whole list published, and links since ended only by far restart or path switch.
     whole_list: AtomicBool,
-    /// An ssh attempt timed out in the banner exchange since the link was last ready: the host
-    /// is slow, and its attempts get the long connect deadline (`ssh_connect_secs`).
+    /// Banner timeout since last ready: slow host, long deadline (`ssh_connect_secs`).
     slow_banner: AtomicBool,
-    /// The last connect attempt failed because the remote refused this computer's ssh login
-    /// (a key or password it does not take, a host key that does not match): the next attempts
-    /// wait minutes (`Backoff::login_refused`), and no ask or open chat cuts the wait.
+    /// Last ssh login refused (key, password, host key): retries wait minutes
+    /// (`Backoff::login_refused`); nothing cuts the wait.
     login_refused: AtomicBool,
-    /// The last connect attempt failed because ssh refused the machine's host key: the next
-    /// attempts wait a short bounded backoff (`Backoff::host_key_refused`), as no login was tried.
+    /// Host key refused: short bounded backoff (`Backoff::host_key_refused`), no login tried.
     host_key_refused: AtomicBool,
-    /// The address the machine's daemon recorded as its listener (`listener.json`) at the last
-    /// read: an `ssh://` peer without its own port forwards there (`tunnel_target`). None: no
-    /// record, or none read yet; the tunnel forwards to [`SSH_PEER_PORT`].
+    /// Remote `listener.json` address, the tunnel target for an `ssh://` peer with no port
+    /// (`tunnel_target`); None: [`SSH_PEER_PORT`].
     remote_listen: StdMutex<Option<SocketAddr>>,
-    /// The last connect attempt ran past a `LinkTimings` deadline: every path's dial past
-    /// `connect` (`DIAL_TIMED_OUT`), or the handshake past `handshake`. Typed, so the link's
-    /// end is classified by what it means, not by its error text (`Peer::link_end_class`).
+    /// Last attempt ran past a `LinkTimings` deadline (`DIAL_TIMED_OUT` or handshake); typed
+    /// for `Peer::link_end_class`.
     link_timed_out: AtomicBool,
-    /// From the WebSocket opening until `stale_token` cleared it: callers'
-    /// requests and notifications are refused, so none goes out on a link
-    /// that is dropped to reconnect as a peer, or waits to go out on the next.
+    /// Socket open until `stale_token` clears: refuse callers' traffic so none rides a doomed link.
     admitting: AtomicBool,
-    /// The chats local clients want streamed, each with the ticket of its latest mark: a client
-    /// that relies on a mark already there renews it, so an attach refused meanwhile does not
-    /// take it away (`attach_hidden`).
+    /// Streamed chats and latest mark ticket; renewal survives a refused attach (`attach_hidden`).
     attached: StdMutex<HashMap<String, u64>>,
     marks: AtomicU64,
-    /// Per attached chat, the greatest event sequence local clients have already received: a
-    /// reconnect asks the peer for records after it instead of attaching with `limit: 0` (which
-    /// silently loses the gap between links). A chat marked in `attached` with no cursor has no
-    /// baseline yet, and the next link attaches it without history as before.
+    /// Per chat, the highest seq clients got: reconnects resume after it, not `limit: 0` (which
+    /// loses the gap). Marked chats without one reattach without history.
     cursors: StdMutex<HashMap<String, u64>>,
-    /// The marked chats whose cursor a page settled ([`Self::note_baseline`]): for these a
-    /// cursor of 0 is a baseline too (the peer's chat held nothing yet, as a new Cloud chat
-    /// does), so a reconnect replays them from it instead of attaching them without history.
+    /// Chats a page baselined ([`Self::note_baseline`]): a 0 cursor counts (empty chat, as new
+    /// Cloud chats), so they replay.
     baselined: StdMutex<HashSet<String>>,
-    /// The chats whose attach failed on a live link and is being tried again on that link
-    /// ([`Self::retry_attach`]): one retry loop per chat.
+    /// Chats retrying attach on this link ([`Self::retry_attach`]), one loop each.
     attach_retries: StdMutex<HashSet<String>>,
-    /// Highest live sequence observed while a session is being replayed. The
-    /// payload is intentionally not retained: the next bounded page fetches it
-    /// from the peer journal, so memory cannot grow with a long turn.
+    /// Highest live sequence seen mid-replay. No payload kept: the next page refetches it, bounding memory.
     replay_highwater: StdMutex<HashMap<String, u64>>,
-    /// Per chat replayed on this link, the last sequence its replay delivered. A live frame the
-    /// peer queued before the final page can still be read after it: one at or below this is a
-    /// repeat and dropped. It lasts only until the chat's first newer live frame, or the next
-    /// request about the chat (a `session/load` sends its history again, which is no repeat).
+    /// Per replayed chat, its replay's last sequence; live frames at or below it are repeats.
+    /// Cleared by a newer live frame or the chat's next request (`session/load` resends).
     replay_tail: StdMutex<HashMap<String, u64>>,
     notices: crate::peer_notice_outbox::NoticeOutbox,
     stop: AtomicBool,
-    /// A replacement requested now attempts immediately, even if its cache is parked.
+    /// Retry now, even with a parked cache.
     retry_immediately: AtomicBool,
     /// Wakes `serve` so `stop` closes the live connection.
     stop_signal: Notify,
     /// Broadcasts explicit stop/replacement to callers waiting for a reconnect.
     stop_changed: tokio::sync::watch::Sender<bool>,
-    /// This computer's network changes (`peer_network.rs`), read only by `run`'s task: a live link
-    /// is probed at once, a backoff wait ends at once. One receiver for the peer's life, so a change
-    /// made while a link was being dialed still reaches it.
+    /// Network changes (`peer_network.rs`): `run` reprobes or ends backoff. Peer-lifetime,
+    /// so mid-dial changes land.
     network: StdMutex<tokio::sync::watch::Receiver<u64>>,
-    /// A client waits on the peer: reconnects come within seconds (`peer_wanted.rs`).
+    /// Client waits: reconnect fast.
     wanted: wanted::Wanted,
-    /// Counts connect attempts that settled (ready or failed), bumped by the
-    /// hub once it applied the outcome, so a caller can await the next one.
+    /// Connects settled and applied by the hub; await to see the next.
     settled: tokio::sync::watch::Sender<u64>,
     /// Connected, degraded or reconnecting, and since when (`peer_link.rs`).
     link: StdMutex<Link>,
-    /// Where each change of `state()` goes once the hub runs the peer (`report_states`).
+    /// `state()` sink (`report_states`).
     states: StdMutex<Option<Arc<crate::peer_states::PeerStates>>>,
     timings: LinkTimings,
-    /// How long this peer's links may stay silent: longer for one that answers late. Made from
-    /// `timings` at the first link, so a test can set them first.
+    /// Silence budget (longer if slow), built from `timings` lazily for tests.
     silence: StdMutex<Option<SilenceBudget>>,
-    /// How good the link is, from its pings' round trips and late ticks (`peer_link_quality.rs`):
-    /// `quality` in `_acpmux/peers`. Kept across links, like `silence`.
+    /// Ping quality for `_acpmux/peers` (`peer_link_quality.rs`); kept across links.
     quality: StdMutex<crate::peer_link_quality::LinkQuality>,
-    /// A link dialed while the last one sat silent past its budget, and opened first
-    /// (`Peer::serve_heard`): the next connect serves it instead of dialing.
+    /// Link dialed during silence (`Peer::serve_heard`); next connect uses it.
     replacement: StdMutex<Option<(crate::peer_paths::Via, carriers::Opened)>>,
     /// When the hub last saved this peer's sessions (`hub/peer_cache.rs`).
     pub(crate) cache_saved_at: AtomicU64,
-    /// The last successful cache write still records an outage that Connected must clear.
+    /// Saved outage Connected must clear.
     pub(crate) cache_saved_outage: AtomicBool,
     /// At most one non-final cache writer may be queued for this peer.
     pub(crate) cache_write_pending: AtomicBool,
-    /// Monotonic notice sequence; a cache is dirty until this reaches the flushed sequence.
+    /// Notice seq; dirty while > flushed.
     pub(crate) cache_dirty_seq: AtomicU64,
     /// The notice sequence included in the most recent successful cache write.
     pub(crate) cache_flushed_seq: AtomicU64,
     /// Version of this peer's remote rows, bumped by every row mutation or purge.
     pub(crate) remote_rows_epoch: AtomicU64,
-    /// Local purges that are fenced against an in-flight full-list projection. Cleared when the
-    /// next list wins its swap; a later list may then reflect a peer-side recreation.
+    /// Purges fenced from in-flight lists; the next swapped list clears them.
     pub(crate) remote_purge_fences: StdMutex<HashSet<String>>,
-    /// This instance's outage outlived its grace and its rows went unreachable
-    /// (`hub/peer_grace.rs`). Kept here, not in the notice loop, so it goes with the instance.
+    /// Outage outlived grace; rows unreachable (`hub/peer_grace.rs`). Per instance.
     pub(crate) outage_ended: AtomicBool,
-    /// The sessions this instance's link purged before its list (`hub/purge_tombstones.rs`).
+    /// Sessions purged before the list.
     pub(crate) purge_tombstones: crate::hub::purge_tombstones::PurgeTombstones,
     /// The peer's last `_acpmux/host_health` and when it came (`peer_health.rs`).
     health: StdMutex<Option<(u64, Value)>>,
     /// An ask for it is out.
     health_asking: AtomicBool,
-    /// The pending key of the handshake's `_acpmux/watch`, or of a page of its list
-    /// (`watch_request_on`). The reader publishes that reply's list itself, before it reads the
-    /// next frame, so a `session_changed` the peer sent after the reply reaches the hub after
-    /// the list, never before it. A list in pages is published once, whole, after its last.
+    /// Handshake watch or page key (`watch_request_on`). The reader publishes its list before
+    /// reading on, so `session_changed` never precedes it; pages publish once, whole.
     watch_key: StdMutex<Option<String>>,
-    /// The pending key of a watch sent with `initialize`, before its reply
-    /// (`Peer::pipelined_watch`), until the handshake read that reply: the reader holds the
-    /// watch's reply, and the changes after it, until then, and drops them when the
-    /// initialize reply says the watch was not the one to ask.
+    /// Key of a watch sent with `initialize` (`Peer::pipelined_watch`): the reader holds its
+    /// frames until the handshake keeps or drops it.
     pipelined_key: StdMutex<Option<String>>,
-    /// The `initialize` that went out with the upgrade request: its id and its answer
-    /// (`early_initialize`); the handshake takes it instead of asking again.
-    /// A listener refused the upgrade with a request behind it: none is sent early again.
+    /// `early_initialize`: reused by the handshake. Once a listener refuses it, never again.
     early_refused: AtomicBool,
     early_init: StdMutex<Option<(i64, oneshot::Receiver<Result<Value, RpcError>>)>>,
-    /// Whether the last handshake's peer listed [`HANDSHAKE_PIPELINE_FEATURE`]; kept past the
-    /// link's end, unlike `features`, for the next link's handshake.
+    /// Peer has [`HANDSHAKE_PIPELINE_FEATURE`]; survives links.
     pipelines: AtomicBool,
-    /// Whether the peer follows its list from a cursor (`hub/row_log.rs` `CAPABILITY`), and the
-    /// position of its list the hub holds (`listEpoch`, `listSeq`): set once a whole list or a
-    /// follow is read, moved on by each `session_changed`. The next link asks for what changed
-    /// after it, not the list.
+    /// Cursor follow (`hub/row_log.rs` `CAPABILITY`) and the hub's list position (`listEpoch`,
+    /// `listSeq`): next link asks only what changed.
     list_follow: AtomicBool,
     list_cursor: StdMutex<Option<(String, u64)>>,
-    /// Whether the list the cursor is in was read with tools: a follow is asked for the same way.
+    /// Cursor's list had tools; follow likewise.
     cursor_tools: AtomicBool,
-    /// This link's messages from the peer so far: the bytes of their frames, and of their JSON
-    /// text (more when the peer compresses them, `frame_compress.rs`).
+    /// Link's received frame and JSON bytes (`frame_compress.rs`).
     received: ReceivedBytes,
-    /// The current link's transport read progress (`Heard::read`), from its open: a read
-    /// forwarded on it waits while bytes keep arriving (`Peer::link_read`).
+    /// Read progress (`Heard::read`): forwarded reads wait while bytes flow.
     link_read: StdMutex<cmux_deadline::Progress>,
 }
 
@@ -679,12 +579,10 @@ pub struct ReceivedBytes {
     /// Of `text`: replay pages' records (`replay_chat`), and their count.
     replay: AtomicU64,
     replay_events: AtomicU64,
-    /// Of `text`: live records of a chat still replaying, carried and dropped (the replay
-    /// carries them again), and their count.
+    /// Live records dropped mid-replay (resent), and their count.
     gated: AtomicU64,
     gated_events: AtomicU64,
-    /// Of `text`: (bytes, messages) by what they were: a notification's method, `reply`, or
-    /// `list` (the v2 list stream's frames). Names which source a slow resume carried.
+    /// (bytes, messages) per method, `reply` or `list` (v2): what a slow resume carried.
     kinds: StdMutex<std::collections::BTreeMap<String, (u64, u64)>>,
 }
 
@@ -764,9 +662,7 @@ impl ReceivedBytes {
 }
 
 impl Peer {
-    /// Drops the list position the hub's copy of the peer's list is current to, so the next
-    /// link reads the whole list rather than what changed after it (`hub/peer_closed_bound.rs`:
-    /// a follow cannot bring back a closed row the hub left out).
+    /// Forces a whole-list read: a follow can't restore omitted closed rows (`hub/peer_closed_bound.rs`).
     pub(crate) fn forget_list_cursor(&self) {
         *self.list_cursor.lock_or_recover() = None;
     }
@@ -781,15 +677,10 @@ impl Peer {
         self.list_cursor.lock_or_recover().clone()
     }
 
-    /// Reads the watch list on link `link` in pages of a count of rows, without tools:
-    /// `_acpmux/watch {limit}`, then `_acpmux/sessions {limit, cursor}` (the keyset pages every
-    /// peer serves, those from before #28182 too). The reader gathers their rows (`watch_key`).
-    /// Each page after the first is sized from the one before to about [`WATCH_PAGE_BYTES`], so
-    /// a list over the limit takes a few pages: such a peer builds its list again for most
-    /// pages while its sessions change, four back to back and then one per pace window (up to
-    /// 15 s), and many small pages would outlast the handshake. A page refused as too large is
-    /// asked for again with half the rows. A cursor given twice, or one that is not a string,
-    /// ends the handshake.
+    /// Row-count pages without tools: `_acpmux/watch {limit}`, then `_acpmux/sessions {limit,
+    /// cursor}` (pre-#28182 peers too); rows gather via `watch_key`. Pages after the first aim
+    /// at [`WATCH_PAGE_BYTES`]: the peer rebuilds per page (four fast, then one per pace window
+    /// up to 15 s). Too large: retry at half. A repeated or non-string cursor ends the handshake.
     async fn watch_row_pages(&self, link: u64) -> Result<(), RpcError> {
         let (mut rows, mut cursor, mut seen) = (WATCH_FIRST_ROWS, None::<String>, HashSet::new());
         loop {
@@ -819,11 +710,8 @@ impl Peer {
         }
     }
 
-    /// The first `_acpmux/watch` a handshake asks for, and whether with tools, as the link knows
-    /// the peer now: what changed after the cursor of the list the hub holds when the peer
-    /// serves this daemon as a peer and follows its list (`hub/row_log.rs`), else the whole list
-    /// without tools; None when the list is read in pages of rows (`build` needed them last
-    /// time).
+    /// First watch and its tools flag: changes past the cursor when the peer follows
+    /// (`hub/row_log.rs`) and serves us as a peer, else the whole list without; None if paged.
     fn first_watch(&self, build: Option<&String>) -> Option<(Value, bool)> {
         let watch = |tools: bool| json!({"enabled": true, "withTools": tools});
         let follows =
@@ -840,10 +728,8 @@ impl Peer {
         (!row_pages).then(|| (watch(false), false))
     }
 
-    /// The watch a handshake sends with `initialize`, before its reply: the one it would ask for
-    /// after it, as the last link's `initialize` said (it served this daemon as a peer, from a
-    /// daemon that lists [`HANDSHAKE_PIPELINE_FEATURE`]). None on a first link, or when the last
-    /// one said otherwise.
+    /// Watch to pipeline with `initialize`, if the last link served us as a peer with
+    /// [`HANDSHAKE_PIPELINE_FEATURE`]; else None.
     fn pipelined_watch(&self) -> Option<Value> {
         if !self.pipelines.load(Ordering::SeqCst) || self.served_as().as_deref() != Some("peer") {
             return None;
@@ -852,9 +738,7 @@ impl Peer {
         self.first_watch(build.as_ref()).map(|(params, _)| params)
     }
 
-    /// Whether the watch sent with `initialize` (`sent`) is the one to ask for now that its reply
-    /// was read; settles it for the reader either way. One that is not is never published: its
-    /// key is no longer the list's.
+    /// Whether the pipelined watch (`sent`) still fits; settles the reader. Unkept: never published.
     fn keep_pipelined(&self, sent: Option<&Value>, build: Option<&String>) -> bool {
         let kept = sent.is_some_and(|sent| {
             self.pipelined_watch().is_some()
@@ -867,8 +751,7 @@ impl Peer {
         kept
     }
 
-    /// The first watch's answer: the pipelined one's when it was kept (`sent`), asked for
-    /// again after the pause a pacing peer asks for; else asked for now.
+    /// Kept `sent` answer (re-asked if paced), else a fresh ask.
     async fn watch_first(
         &self,
         params: Value,
@@ -885,10 +768,8 @@ impl Peer {
         }
     }
 
-    /// [`Self::watch_request_on`], asked again after the wait a peer's `list.paced` refusal
-    /// names: a daemon from before its pacer was deleted (W4, 2026-11-12) refuses a list it would
-    /// make wait more than 30 s. This one never refuses. The handshake's deadline bounds the
-    /// retries.
+    /// [`Self::watch_request_on`] retrying `list.paced` (pre-W4 2026-11-12 daemons refuse
+    /// >30 s); the handshake deadline bounds it.
     async fn watch_paced(&self, m: &str, params: Value, link: u64) -> Result<Value, RpcError> {
         loop {
             match self.watch_request_on(m, params.clone(), link).await {
@@ -901,12 +782,10 @@ impl Peer {
     }
 }
 
-/// The rows of the first watch page read by count (`Peer::watch_row_pages`): about 5 MB
-/// without tools at the incident's row sizes (2.3 KB).
+/// First count page: ~5 MB without tools at 2.3 KB rows.
 const WATCH_FIRST_ROWS: u64 = 2048;
 
-/// The bytes a later watch page read by count is sized to: about half the message limit, so a
-/// page whose rows grow meanwhile still fits.
+/// Later page size: half the message limit, room for growing rows.
 const WATCH_PAGE_BYTES: u64 = 8 << 20;
 
 /// The most rows a watch page read by count asks for.
@@ -917,8 +796,7 @@ fn timed_out(started: tokio::time::Instant) -> String {
     format!("handshake timed out after {}s", started.elapsed().as_secs())
 }
 
-/// The rows of the next page, from `page`'s: as many as fit in [`WATCH_PAGE_BYTES`] at its
-/// mean row size. None for a page with no rows.
+/// Rows filling [`WATCH_PAGE_BYTES`] at `page`'s mean; None if empty
 fn next_page_rows(page: &Value) -> Option<u64> {
     let rows = u64::try_from(page.get("sessions")?.as_array()?.len()).ok().filter(|n| *n > 0)?;
     let bytes = u64::try_from(serde_json::to_vec(page).ok()?.len()).ok()?;
@@ -926,10 +804,10 @@ fn next_page_rows(page: &Value) -> Option<u64> {
     Some(fit.clamp(1, WATCH_MAX_ROWS))
 }
 
-/// The longest wait a peer's `list.paced` reply may ask of a watch request before it is asked again.
+/// Max `list.paced` wait before re-asking.
 const WATCH_PACED_MAX: Duration = Duration::from_secs(30);
 
-/// How long to wait before asking again, when `e` is a peer's `list.paced` refusal.
+/// The `list.paced` retry wait.
 fn paced(e: &RpcError) -> Option<Duration> {
     let data = e.data.as_ref()?;
     (data.get("reason").and_then(Value::as_str) == Some("list.paced")).then(|| {
@@ -938,7 +816,7 @@ fn paced(e: &RpcError) -> Option<Duration> {
     })
 }
 
-/// A watch or page reply's `nextCursor`: none when absent or null, an error when not a string.
+/// `nextCursor`; non-string is an error.
 fn page_cursor(reply: &Value) -> Result<Option<String>, RpcError> {
     match reply.get("nextCursor") {
         None | Some(Value::Null) => Ok(None),
@@ -957,34 +835,28 @@ fn too_large(e: &RpcError) -> bool {
 const SSH_CONNECT_SECS: u64 = 3;
 const SSH_CONNECT_SLOW_SECS: u64 = 20;
 
-/// ssh's own keepalive on the tunnel (`tunnel_argv`): a probe each interval, the tunnel ends after
-/// this many unanswered. A backstop under the link's 2 s ping (`peer::liveness`).
+/// ssh keepalive (`tunnel_argv`); backstop under the 2 s link ping (`peer::liveness`).
 const SSH_ALIVE_INTERVAL_SECS: u64 = 15;
 const SSH_ALIVE_COUNT_MAX: u64 = 3;
 
-/// An attempt still connecting this long after it began is begun again when a client asks for
-/// the peer (`Peer::connect_once`): one sent into a network that was down waits out TCP's
-/// retransmit backoff, while a new one connects at once.
+/// A client restarts a connect older than this (`Peer::connect_once`): beats TCP backoff.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
 
-/// How long a tunnel opened beside the token read may wait for it (`Peer::connect_once`).
+/// Early tunnel's wait for the token.
 const EARLY_TUNNEL_FOR: Duration = Duration::from_secs(3);
 
-/// The waits before each reread of a remote that has no peer token yet
-/// (`Peer::remote_tokens_settled`, `Peer::stale_token`).
+/// Rereads of a tokenless remote (`Peer::stale_token`).
 const TOKEN_REREADS: [Duration; 3] =
     [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
-/// One frame queued for the link: the link epoch it was admitted on, and the pending key of
-/// the request it carries (None for a notification).
+/// Queued frame: admit epoch and request key (None: notification).
 struct Outbound {
     epoch: u64,
     key: Option<String>,
     line: String,
 }
 
-/// A request or notification that found no room in the queue before its deadline: the link
-/// is stalled. It was not sent, so retrying it never runs it twice.
+/// Queue full past deadline: link stalled. Unsent, so retries are safe.
 fn queue_timed_out(name: &str, waited: Duration) -> RpcError {
     RpcError::internal(format!(
         "peer_unreachable: the link to {name} took no new request for {}s, so the request was not sent; `acpmux machine ls` shows the link's state",
@@ -1000,14 +872,13 @@ fn queue_timed_out(name: &str, waited: Duration) -> RpcError {
     }))
 }
 
-/// The requests whose answer waits on the agent's turn, never on the link alone.
+/// Answered by the turn, not the link.
 pub(crate) fn waits_on_turn(m: &str) -> bool {
     matches!(m, method::SESSION_PROMPT | method::MUX_WAIT)
 }
 
 tokio::task_local! {
-    /// Set when a dial of the link's connect (`Peer::open_first`) runs past its deadline
-    /// ([`connect_timed_out`]). A probe's dial runs outside its scope and is never counted.
+    /// Connect dial (`Peer::open_first`) timed out; probe dials don't count.
     static DIAL_TIMED_OUT: Arc<AtomicBool>;
 }
 
@@ -1020,8 +891,7 @@ fn stopped_reading(budget: Duration) -> String {
     format!("peer stopped reading (a send moved no byte for {}s)", budget.as_secs())
 }
 
-/// Why a write that timed out (`write_within`) dropped the link: a wake probe whose deadline
-/// passed, else the send budget.
+/// Timeout cause: a passed wake probe, else the send budget.
 fn write_late(budget: Duration, wake_probe: Option<tokio::time::Instant>) -> String {
     match wake_probe {
         Some(probe) if probe <= tokio::time::Instant::now() => {
@@ -1041,13 +911,9 @@ pub struct SshTarget {
     pub port: u16,
 }
 
-/// Parse and check `ssh://[user@]host[:port]`. Every part reaches an ssh or
-/// scp argv, and a peer URL can come from any WebSocket token holder
-/// (`_acpmux/peer_add`), so a part that ssh could read as an option or that
-/// carries anything but a name is refused: an empty user or host, one that
-/// starts with `-` (`-oProxyCommand=...`, `-F...`), whitespace or a control
-/// character, an `@` in the host, and a port that is not a plain number in
-/// 1..=65535. The reason never quotes the value (it may hold a secret).
+/// Checks `ssh://[user@]host[:port]`; parts reach ssh/scp argv from any token holder
+/// (`_acpmux/peer_add`). Refuses empty parts, leading `-` (`-oProxyCommand=...`),
+/// whitespace, control chars, `@` in host, ports outside 1..=65535. Never quotes input.
 pub fn ssh_target(url: &str) -> Result<SshTarget, &'static str> {
     let rest = url.strip_prefix("ssh://").ok_or("not an ssh:// url")?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -1078,11 +944,8 @@ pub fn ssh_target(url: &str) -> Result<SshTarget, &'static str> {
     Ok(SshTarget { destination, port })
 }
 
-/// A peer's canonical endpoint (hq plans/cmux-next/acpmux-one-daemon.md):
-/// `ssh://HOST`, the ssh config's user and the machine's one daemon on
-/// [`SSH_PEER_PORT`]. Some(it) when `url` is an `ssh://` URL that names a user
-/// or another port, so a listing can say where it should point; None when it
-/// already is canonical or is not an `ssh://` peer. It never re-points one.
+/// Canonical endpoint (hq plans/cmux-next/acpmux-one-daemon.md): `ssh://HOST`, default
+/// user, [`SSH_PEER_PORT`]. Some when `url` names a user or port; never re-points.
 pub fn canonical_endpoint(url: &str) -> Option<String> {
     let t = ssh_target(url).ok()?;
     let host = t.destination.rsplit_once('@').map_or(t.destination.as_str(), |(_, h)| h);
@@ -1101,8 +964,7 @@ fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
             "the user starts with - (an ssh option)"
         });
     }
-    // Names only: a user's ssh_config may put %h or %r into a shell command
-    // (ProxyCommand, Match exec), and scp reads `/` and `:` itself.
+    // Names only: ssh_config may shell out %h/%r; scp parses `/` and `:`.
     let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
     let plain = if let Some(inner) = part.strip_prefix('[').and_then(|p| p.strip_suffix(']')) {
         // A bracketed IPv6 address (scp strips the brackets).
@@ -1121,9 +983,7 @@ fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `ssh ... -W 127.0.0.1:PORT -- DESTINATION`: the `--` ends ssh's options,
-/// so the destination is never read as one.
-/// `connect_secs` is ssh's ConnectTimeout (`Peer::ssh_connect_secs`).
+/// `--` ends ssh options, so the destination isn't one; `connect_secs`: ConnectTimeout.
 pub fn tunnel_argv(destination: &str, port: u16, connect_secs: u64) -> Vec<String> {
     tunnel_argv_to(destination, SocketAddr::from(([127, 0, 0, 1], port)), connect_secs)
 }
@@ -1147,8 +1007,7 @@ pub fn tunnel_argv_to(destination: &str, to: SocketAddr, connect_secs: u64) -> V
     argv
 }
 
-/// `ssh ... -- DESTINATION '<fixed command>'`: the remote config, a NUL,
-/// then the remote daemon's peer token of this launch, if it has one.
+/// Remote prints config, NUL, then this launch's peer token if any.
 pub fn read_config_argv(destination: &str, connect_secs: u64) -> Vec<String> {
     let connect = format!("ConnectTimeout={connect_secs}");
     ["-o", "BatchMode=yes", "-o", connect.as_str(), "--", destination, READ_CONFIG_COMMAND]
@@ -1159,7 +1018,7 @@ pub fn read_config_argv(destination: &str, connect_secs: u64) -> Vec<String> {
 
 pub use crate::ws_auth::carries_peer_token;
 
-/// `LISTENER_COMMAND`'s text, a macro so `READ_CONFIG_COMMAND` can `concat!` it.
+/// A macro for `concat!`.
 macro_rules! listener_command {
     () => {
         concat!(
@@ -1170,10 +1029,8 @@ macro_rules! listener_command {
     };
 }
 
-/// The remote side of `read_config_argv`: the config, a NUL, the peer token, a NUL, then the
-/// address the machine's daemon listens on now (`listener_record.rs`), which is not
-/// [`SSH_PEER_PORT`] when that port was taken as it started. Only the address leaves the
-/// machine: the record's key stays there.
+/// Remote `read_config_argv`: config, NUL, token, NUL, live listen address
+/// (`listener_record.rs`; may differ from [`SSH_PEER_PORT`]). The record's key stays.
 const READ_CONFIG_COMMAND: &str = concat!(
     "cat ",
     remote_root!(),
@@ -1184,13 +1041,10 @@ const READ_CONFIG_COMMAND: &str = concat!(
     listener_command!(),
 );
 
-/// Prints the `listen` address of the machine's `~/.acpmux/listener.json`, and nothing when
-/// there is no record. The record is compact JSON (`serde_json::to_vec`).
+/// `listen` of `~/.acpmux/listener.json` (compact JSON), or nothing.
 const LISTENER_COMMAND: &str = listener_command!();
 
-/// `ssh ... -- DESTINATION '<fixed command>'`: only the address the machine's daemon listens
-/// on now (`LISTENER_COMMAND`), read again when the forward to the port the peer dialed was
-/// refused.
+/// Reads only the live listen address (`LISTENER_COMMAND`), after a refused forward.
 pub fn read_listener_argv(destination: &str, connect_secs: u64) -> Vec<String> {
     let connect = format!("ConnectTimeout={connect_secs}");
     ["-o", "BatchMode=yes", "-o", connect.as_str(), "--", destination, LISTENER_COMMAND]
@@ -1199,8 +1053,7 @@ pub fn read_listener_argv(destination: &str, connect_secs: u64) -> Vec<String> {
         .collect()
 }
 
-/// The output of `read_config_argv`: the config bytes and the peer token
-/// (None when absent or not a 64-digit hex token).
+/// Config bytes and token (None unless 64-hex).
 pub fn split_remote_read(out: &[u8]) -> (&[u8], Option<String>) {
     let Some(at) = out.iter().position(|b| *b == 0) else { return (out, None) };
     let (config, rest) = out.split_at_checked(at).unwrap_or((out, &[]));
@@ -1209,24 +1062,21 @@ pub fn split_remote_read(out: &[u8]) -> (&[u8], Option<String>) {
     (config, peer_token_text(token))
 }
 
-/// The output of `read_config_argv`: the address the machine's daemon recorded, when the
-/// remote printed one (an older peer's read has no third part).
+/// The recorded listener address, if printed (older peers omit it).
 pub fn remote_read_listener(out: &[u8]) -> Option<SocketAddr> {
     let mut parts = out.splitn(3, |b| *b == 0);
     remote_listener_text(parts.nth(2)?)
 }
 
-/// A recorded listener address (`LISTENER_COMMAND`'s output) the tunnel may forward to: a
-/// loopback address with a port. Anything else (a wildcard is recorded as loopback already, a
-/// LAN address is reached another way) is none, and the peer dials [`SSH_PEER_PORT`].
+/// Forwardable only if loopback with a port (wildcards record as loopback; LAN goes
+/// elsewhere); else None, dial [`SSH_PEER_PORT`].
 pub fn remote_listener_text(bytes: &[u8]) -> Option<SocketAddr> {
     let text = std::str::from_utf8(bytes).ok()?.trim();
     let addr: SocketAddr = text.parse().ok()?;
     (addr.ip().is_loopback() && addr.port() != 0).then_some(addr)
 }
 
-/// Where an `ssh://` peer's tunnel forwards to: the URL's own port when it names one, else the
-/// address the machine's daemon recorded when the peer read it, else [`SSH_PEER_PORT`].
+/// Tunnel target: URL port if named, else recorded address, else [`SSH_PEER_PORT`].
 pub fn tunnel_target(url_port: u16, recorded: Option<SocketAddr>) -> SocketAddr {
     match recorded {
         Some(recorded) if url_port == SSH_PEER_PORT => recorded,
@@ -1234,8 +1084,7 @@ pub fn tunnel_target(url_port: u16, recorded: Option<SocketAddr>) -> SocketAddr 
     }
 }
 
-/// A daemon's `run/peer.token` file: the token, trimmed, when it is 64 hex
-/// digits; None for anything else.
+/// `run/peer.token`: 64 hex digits or None.
 pub fn peer_token_text(bytes: &[u8]) -> Option<String> {
     let token = std::str::from_utf8(bytes).ok().map(str::trim);
     token.filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned)
@@ -1250,8 +1099,7 @@ pub struct RemoteDaemonConfig {
     pub listen: Option<String>,
 }
 
-/// Why [`remote_daemon_config`] found no token. The reason never quotes
-/// the file (it holds a secret).
+/// Why no token; never quotes the secret file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteConfigError {
     /// Not JSON.
@@ -1260,9 +1108,7 @@ pub enum RemoteConfigError {
     NoToken,
 }
 
-/// Parse another daemon's `config.json` bytes, as an `ssh://` peer reads
-/// them at each connect and the Cloud link's peer bridge reads them over
-/// the remote tunnel.
+/// Parses a remote daemon's `config.json` (ssh peers, Cloud peer bridge).
 pub fn remote_daemon_config(config: &[u8]) -> Result<RemoteDaemonConfig, RemoteConfigError> {
     let cfg: Value = serde_json::from_slice(config).map_err(|_| RemoteConfigError::Unreadable)?;
     let token = cfg
@@ -1287,8 +1133,7 @@ struct PendingPrompt {
     accepted: bool,
 }
 
-/// Removes a request's pending entry when `Peer::request` returns or is
-/// dropped; the reader has already removed it when the reply came.
+/// Drops a request's pending entry on return or drop, if unanswered.
 struct ForgetPending {
     pending: PendingReplies,
     on_wire: OnWire,
@@ -1305,10 +1150,8 @@ impl Drop for ForgetPending {
         let Some(key) = self.key.take() else { return };
         self.on_wire.lock_or_recover().remove(&key);
         self.prompts.lock_or_recover().remove(&key);
-        // Its client cancelled it: its entry goes first, and the peer hears the cancel on every
-        // link that still carries it, only if it still owed the answer (review F1 of #41285).
-        // An answer that took the entry first went to a waiter that is gone, and is dropped as
-        // late. The cancel takes its carriers itself (`PeerCancel::cancel`).
+        // Cancelled: drop the entry; carriers hear the cancel only if still owed (review F1 of
+        // #41285); late answers drop. `PeerCancel::cancel` takes the carriers.
         let cancel = self.cancel.take().filter(|_| crate::request_cancel::requested());
         let carried = self.carried.clone();
         let forget = move |map: &mut HashMap<String, _>| {
@@ -1382,8 +1225,7 @@ mod frame_epoch_tests;
 #[path = "peer_watch_order_tests.rs"]
 mod watch_order_tests;
 
-/// Every dial on this thread fails at once, with no socket, and is recorded, so a test drives
-/// the whole run loop (`Peer::run`) under paused time and reads when each attempt went.
+/// Dials fail instantly and are recorded, so tests drive `Peer::run` under paused time.
 #[cfg(test)]
 #[path = "peer_test_dial_tests.rs"]
 pub(crate) mod test_dial;

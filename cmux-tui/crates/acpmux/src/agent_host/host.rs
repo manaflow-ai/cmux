@@ -1,5 +1,4 @@
-//! The `__agent-host` process: runs one harness and keeps it, and every line
-//! it produced, until a controller has logged them.
+//! `__agent-host`: runs a harness, keeps its lines till logged.
 
 use super::*;
 use crate::claude_stdio::{Outbound, Translator};
@@ -15,9 +14,7 @@ use tokio::sync::mpsc;
 mod orphan;
 use orphan::Orphan;
 
-/// Entry point of `acpmux __agent-host`: read the spawn spec from stdin,
-/// start the harness, answer on stdout, then serve controllers until the
-/// harness ended and its exit was logged.
+/// `acpmux __agent-host`: spec on stdin, start, answer on stdout, serve until exit logged.
 pub fn main() -> Result<()> {
     // The host must not die when a controller or the bootstrap parent goes
     // away mid-write.
@@ -65,7 +62,7 @@ struct Started {
     record: HostRecord,
     listener: UnixListener,
     harness: Harness,
-    /// The agent holder's ring and custody copies (`custody.rs`), when this host keeps them.
+    /// Ring and custody copies (`custody.rs`).
     holder: Option<Holder>,
     /// Held for the life of the process: the liveness proof.
     _live: std::fs::File,
@@ -75,8 +72,7 @@ struct Started {
 enum Harness {
     /// Started by this host: its child.
     Spawned(tokio::process::Child),
-    /// A replacement host's (`custody.rs`): the harness of a host that died, no child of this
-    /// one, with its stdio inherited and its exit watched by `pidfd` (Linux) or pid.
+    /// Dead host's harness (`custody.rs`), exit watched by `pidfd` or pid.
     Adopted { pid: u32, stdin: OwnedFd, stdout: OwnedFd, stderr: OwnedFd, pidfd: Option<OwnedFd> },
 }
 
@@ -90,8 +86,7 @@ struct Holder {
     adopt: Option<Adopt>,
 }
 
-/// The holder of a harness this host just started: an empty ring and copies of its pipes. None,
-/// with a warning, when one can not be made (the harness then runs as without the holder).
+/// Empty ring, pipe copies. None, warned, if impossible: runs without one.
 fn holder_of(child: &tokio::process::Child, spec: &SpawnSpec) -> Option<Holder> {
     use super::custody::{HostFds, Ring, dup, pidfd_open, start_time};
     let made = (|| -> std::io::Result<Holder> {
@@ -117,8 +112,7 @@ fn holder_of(child: &tokio::process::Child, spec: &SpawnSpec) -> Option<Holder> 
     }
 }
 
-/// A replacement host (`custody.rs`): takes over the running harness of a host that died, with
-/// the descriptors its daemon kept, under the same incarnation and owner token.
+/// Adopts a dead host's harness (`custody.rs`), same incarnation and owner token.
 async fn start_adopted(spec: &SpawnSpec, adopt: Adopt) -> Result<Started> {
     use super::custody::{HostFds, dup, inherited, pidfd_exited, start_time};
     ensure_private_dir(&spec.hosts_dir)?;
@@ -207,18 +201,16 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
         .env_clear()
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .env_remove(crate::agent_credentials::LOCAL_REDACTION)
-        // What this host started is found by it after the host is killed (`end_left_behind`).
+        // Found after a kill (`end_left_behind`).
         .env(super::HOST_MARK, &nonce)
         .current_dir(&spec.cwd)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        // Own process group, so ending the session ends everything the agent
-        // started (background shells included).
+        // Ending the group ends background shells too.
         .process_group(0)
         .kill_on_drop(false);
-    // Never at background class or this host's utility disk tier (`cpu_class.rs`): the daemon
-    // lowers a `background` session's harness once its start is over.
+    // Daemon lowers `background` harnesses after start (`cpu_class.rs`).
     crate::cpu_class::start_at_normal(&mut cmd);
     // Bind before the harness starts, so a failure leaves nothing running.
     let _ = crate::home_fs::remove_file(&spec.socket);
@@ -298,11 +290,10 @@ fn lock_live_file(path: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
-/// What the event loop reacts to.
-/// What the harness's stdin writer takes, in order.
+/// Harness stdin writer input, in order.
 enum Stdin {
     Line(String),
-    /// A receipt (`ControllerFrame::Line`): answered once the lines before it are written.
+    /// Answered when prior lines are written.
     Receipt(u64),
 }
 
@@ -313,42 +304,29 @@ enum Event {
     Exited(Option<i32>),
     Accepted(tokio::net::UnixStream),
     Frame(u64, Option<ControllerFrame>),
-    /// The harness's stdin has every line queued before the receipt (`true`), or it closed
-    /// before them (`false`).
+    /// Lines written (`true`) or stdin closed first.
     Written(u64, bool),
-    /// SIGTERM: end the harness and the host. Also sent when no daemon
-    /// can adopt this host any more (`watch_record`, a pooled host's lost
-    /// controller).
+    /// SIGTERM, or unadoptable (`watch_record`, lost pooled controller).
     Term,
-    /// A quiet drain period (its generation) ended: output pipes still open
-    /// belong to processes that left the harness group (setsid).
+    /// Quiet drain ended: open pipes are setsid escapees'.
     DrainOver(u64),
     /// [`POOLED_OWNER_WAIT`] passed since the host started serving.
     OwnerWaitOver,
-    /// The output held after a carry (its carry's number) is read now, its prompt or not
-    /// (`claude_stdio/carry.rs`).
+    /// Carry's held output read now (`claude_stdio/carry.rs`).
     HoldOver(u64),
-    /// With no controller: a wait (its generation) ended, or its census answered (`Some`,
-    /// `host/orphan.rs`).
+    /// Orphan wait ended, or census (`host/orphan.rs`).
     Orphan(u64, Option<bool>),
-    /// The Claude translator has stdin replies it worked out off the stdout reader (a
-    /// repo-sync hook's answer, `claude_stdio/hook_callback.rs`): write them now.
+    /// Translator stdin replies (`claude_stdio/hook_callback.rs`) to write.
     ClaudeReplies,
 }
 
-/// How long a pooled host waits for its first controller. A daemon may be
-/// alive but starved while it attaches, so this is deliberately well beyond a
-/// normal start and is only a cleanup hazard for a host whose daemon never
-/// returns. A host that died before it attached (SIGKILL right after the
-/// spawn) still ends here; it never waits for a next daemon. It never relied
-/// on the daemon's systemd unit: the host may be in its own scope (`scope.rs`).
-// timeout: an unowned pooled host needs a finite leak bound when no daemon can
-// observe or end it; 30 minutes leaves a busy machine time to attach.
+/// A pooled host's wait for its first controller, well past a normal start (a starved
+/// daemon may attach late); it waits for no later daemon nor its systemd unit (own scope,
+/// `scope.rs`).
+// timeout: finite leak bound for an unowned pooled host.
 pub(crate) const POOLED_OWNER_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// Debug builds only: [`POOLED_OWNER_WAIT`] in milliseconds, for the
-/// lifetime test; passed on by the host launch (`link.rs`). Release builds
-/// have no seam.
+/// Debug-only lifetime-test seam, in ms; passed on by `link.rs`.
 #[cfg(debug_assertions)]
 pub(super) const POOLED_OWNER_WAIT_ENV: &str = "ACPMUX_TEST_POOLED_OWNER_WAIT_MS";
 
@@ -366,12 +344,9 @@ fn pooled_without_owner(pooled: bool, last_owner: Option<u64>) -> bool {
     pooled && last_owner.is_none()
 }
 
-/// After the harness leader exited and its group was killed: how long the
-/// pipes may stay open with the reader ready (a permit out) and no line
-/// arriving. Output not yet read because of back-pressure is never cut: the
-/// period runs only while the host is ready to read. A process that left the
-/// group (setsid) can hold the pipes open forever; the exit is reported when
-/// a quiet period passes.
+/// After the leader exits and its group is killed: how long pipes may stay quiet while the
+/// reader is ready. Back-pressure never cuts output; a setsid escapee holding pipes gets the
+/// exit reported after this.
 const DRAIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How the host learns of its harness's exit.
@@ -387,8 +362,7 @@ enum HarnessExit {
 struct FrameTx(mpsc::UnboundedSender<Arc<[u8]>>);
 
 impl FrameTx {
-    /// Encodes and sends `frame`; an error when the connection is gone or the frame is
-    /// over the limit (the writer used to stop at such a frame; the owner is dropped).
+    /// Errors when disconnected or oversize; the owner is dropped.
     fn send(&self, frame: HostFrame) -> Result<(), ()> {
         self.send_encoded(super::encode_frame(&frame).ok_or(())?)
     }
@@ -408,7 +382,7 @@ struct Controller {
 /// One retained entry ([`State::push`]).
 struct Retained {
     h: u64,
-    /// The ring offset after the stdout line it is the last entry of (`custody.rs`).
+    /// Ring offset after its stdout line.
     o: Option<u64>,
     /// The entry's frame, as sent.
     bytes: Arc<[u8]>,
@@ -422,8 +396,7 @@ struct State {
     spec: SpawnSpec,
     launch_key_index: Option<usize>,
     harness_start: Option<u64>,
-    /// Retained entries as their encoded frames: encoded once in `push`, sent as is
-    /// (live and on resume), weighed by their size.
+    /// Encoded once in `push`, sent as is, weighed by size.
     entries: VecDeque<Retained>,
     weight: usize,
     next_h: u64,
@@ -436,8 +409,7 @@ struct State {
     /// Connections that have not said `Hello` yet.
     pending_conns: Vec<(u64, FrameTx)>,
     controller: Option<Controller>,
-    /// Unbounded: a harness that stops reading never blocks the loop; what
-    /// waits here is bounded by the controller, which waits for answers.
+    /// Unbounded so a stalled harness never blocks; controllers bound it.
     stdin_tx: mpsc::UnboundedSender<Stdin>,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
@@ -449,24 +421,19 @@ struct State {
     stderr_dropped: u64,
     /// No daemon can adopt this host any more: end like SIGTERM.
     unadoptable: bool,
-    /// The processes under this host when it was told to end: the ones a
-    /// harness moved out of its group are ended with the host.
+    /// Processes at end, so ones moved out of the group die too.
     under: Vec<super::tree::Started>,
-    /// The connection of the last controller that said `Hello`, also when
-    /// a failed send already dropped it as the controller.
+    /// Last `Hello` connection, even if a failed send dropped it.
     last_owner: Option<u64>,
-    /// Close a controller that sends `Hello` (debug builds' test seam,
-    /// [`claim_hello_exit`]), exercising the process-exit/closed-link path.
+    /// Test seam [`claim_hello_exit`]: close on `Hello`.
     hello_exit: bool,
     /// Never answer `Hello` (debug builds' test seam, [`claim_hello_stall`]).
     stall_hello: bool,
-    /// Claude's output lines after a carry, read once the next turn's prompt came
-    /// (`claude_stdio/carry.rs` `holding`), oldest first.
+    /// Post-carry lines (`claude_stdio/carry.rs`), oldest first.
     held: VecDeque<(String, u64)>,
-    /// The carry that holds the output now (its number, `claude_stdio/carry.rs` `holding`), and
-    /// whether its bound passed: each carry holds once, with a bound of its own.
+    /// Holding carry's number and whether its own one-time bound passed.
     hold: (u64, bool),
-    /// Its own end once no daemon controls it, and what it tracks for it (`host/orphan.rs`).
+    /// Uncontrolled end (`host/orphan.rs`).
     orphan: Orphan,
     /// The output ended: what a carry held is read, and no carry holds more.
     read_all: bool,
@@ -474,25 +441,20 @@ struct State {
     holder: Option<Holder>,
     /// The ring is released up to here.
     ring_released: u64,
-    /// The ring offset after the last line whose entries the controller acknowledged.
+    /// Ring offset after the last acked line.
     acked_o: u64,
-    /// While one stdout line is handled: its entries, numbered once it is done, so its ring
-    /// offset goes on the last of them (`on_stdout_at`).
+    /// This line's entries; the last gets its ring offset (`on_stdout_at`).
     collect: Option<Vec<Entry>>,
-    /// Connections that may ask for custody: dups of their sockets until they say `Hello`.
+    /// Socket dups until `Hello`, for custody.
     custody_socks: std::collections::HashMap<u64, OwnedFd>,
 }
 
-/// The debug builds' hello-stall seam's variable ([`claim_hello_stall`]):
-/// the host launch passes it on (`link.rs`), since the host starts with a
-/// cleared environment.
+/// [`claim_hello_stall`]'s var; `link.rs` passes it (host env is cleared).
 #[cfg(debug_assertions)]
 pub(super) const HELLO_STALL_DIR_ENV: &str = "ACPMUX_TEST_HOST_HELLO_STALL_DIR";
 
-/// Debug builds only: `ACPMUX_TEST_HOST_HELLO_STALL_DIR` names a directory of
-/// `stall-*` marker files. A host that removes one never answers `Hello`, as
-/// a wedged host does, so the daemon's integration tests can drive that
-/// path; each marker stalls one host. Release builds have no seam.
+/// Debug only: a host that removes a `stall-*` marker from
+/// `ACPMUX_TEST_HOST_HELLO_STALL_DIR` never answers `Hello`, like a wedged host.
 fn claim_hello_stall() -> bool {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os(HELLO_STALL_DIR_ENV)
@@ -506,10 +468,8 @@ fn claim_hello_stall() -> bool {
     false
 }
 
-/// Debug builds only: `ACPMUX_TEST_HOST_HELLO_EXIT_DIR` names a directory of
-/// `exit-*` marker files. A host that removes one closes its controller
-/// connection before answering `Hello`, as an exited host does. Release
-/// builds have no seam.
+/// Debug only: a host removing an `exit-*` marker here hangs up
+/// before `Hello`, like an exited host.
 #[cfg(debug_assertions)]
 pub(super) const HELLO_EXIT_DIR_ENV: &str = "ACPMUX_TEST_HOST_HELLO_EXIT_DIR";
 
@@ -526,12 +486,9 @@ fn claim_hello_exit() -> bool {
     false
 }
 
-/// Debug builds only: `ACPMUX_TEST_HOST_QUERY_STALL_DIR` in the harness's
-/// environment (a profile's `env`; the host clears its own) names a directory
-/// of `stall-*` marker files too. A host that removes one as a `Query` comes
-/// leaves that query unanswered, as a host whose answer sits behind a backlog
-/// nobody reads, so the daemon's integration tests can drive the query's
-/// timeout; each marker stalls one query. Release builds have no seam.
+/// Debug only: `ACPMUX_TEST_HOST_QUERY_STALL_DIR` in the harness env (a
+/// profile's `env`) holds `stall-*` markers; each one removed leaves one
+/// `Query` unanswered, to test its timeout.
 #[cfg_attr(not(debug_assertions), allow(unused_variables))]
 fn claim_query_stall(harness_env: &[(String, String)]) -> bool {
     #[cfg(debug_assertions)]
@@ -547,9 +504,8 @@ fn claim_query_stall(harness_env: &[(String, String)]) -> bool {
     false
 }
 
-/// Debug builds only: `ACPMUX_TEST_TRANSLATOR_PANIC` in the harness's environment makes the
-/// Claude translator panic on a stdout line of type `acpmux_test_panic`, so the daemon's
-/// integration tests can drive a translator crash mid-turn. Release builds have no seam.
+/// Debug only: `ACPMUX_TEST_TRANSLATOR_PANIC` (harness env) panics the
+/// Claude translator on an `acpmux_test_panic` line.
 #[cfg_attr(not(debug_assertions), allow(unused_variables))]
 fn test_translator_panic(harness_env: &[(String, String)], raw: &Value) {
     #[cfg(debug_assertions)]
@@ -560,13 +516,12 @@ fn test_translator_panic(harness_env: &[(String, String)], raw: &Value) {
     }
 }
 
-/// Whether a Claude stdout line ends requests: its final `result`, or a control answer.
+/// Whether this Claude line ends requests.
 fn claude_answer(raw: &Value) -> bool {
     matches!(raw.get("type").and_then(Value::as_str), Some("result" | "control_response"))
 }
 
-/// Runs one call into a translator, the crash-prone part of a host, so that a panic in it ends
-/// that call and not the host that holds the harness's pipes (`translator_panicked`).
+/// A translator call whose panic ends it, not the host (`translator_panicked`).
 async fn contained<T>(call: impl std::future::Future<Output = T>) -> Result<T, String> {
     use futures::FutureExt as _;
     std::panic::AssertUnwindSafe(call).catch_unwind().await.map_err(panic_text)
@@ -665,7 +620,7 @@ impl Started {
                     }
                 }
             }
-            // The harness's stdin closed: nothing queued now or later is written (review 83).
+            // Stdin closed: drop writes (review 83).
             stdin_rx.close();
             while let Some(item) = stdin_rx.recv().await {
                 if let Stdin::Receipt(receipt) = item
@@ -675,8 +630,7 @@ impl Started {
                 }
             }
         });
-        // stdout reader: one line per permit, so the loop stops reading (and
-        // the harness blocks on its pipe) while the buffer is over its cap.
+        // One line per permit: over the cap, the pipe backs up.
         let (pace_tx, mut pace_rx) = mpsc::channel::<()>(1);
         {
             let tx = events_tx.clone();
@@ -725,8 +679,7 @@ impl Started {
                 };
                 let mut child = match exit {
                     HarnessExit::Child(child) => child,
-                    // No child of this host: its exit status is not known here, and its leader
-                    // is reaped by another, so its group is not proven ours once it exited.
+                    // Not our child: reaped elsewhere, so its group is not proven ours.
                     HarnessExit::Watch(watch) => {
                         watch.exited().await;
                         clean();
@@ -735,9 +688,7 @@ impl Started {
                         return;
                     }
                 };
-                // End what the agent left running while the exited leader is
-                // still a zombie: its group id cannot be reused yet, so the
-                // kill reaches only this harness's group. Then reap it.
+                // Kill the group while the zombie leader pins its id, then reap.
                 if let Some(pg) = pgid
                     && tokio::task::spawn_blocking(move || wait_exit_unreaped(pg))
                         .await
@@ -748,8 +699,7 @@ impl Started {
                 }
                 let code = child.wait().await.ok().and_then(|s| s.code());
                 clean();
-                // Reaped: from here the group id may be freed; nobody may
-                // signal it on the strength of the leader being alive.
+                // Reaped: the group id may be reused; signal it no more.
                 alive.store(false, std::sync::atomic::Ordering::SeqCst);
                 let _ = tx.send(Event::Exited(code)).await;
             });
@@ -764,7 +714,7 @@ impl Started {
                 else {
                     return;
                 };
-                // Who sent it goes to the home's `agent-host-signals.log` (`daemon/term_sender.rs`).
+                // Sender logged (`daemon/term_sender.rs`).
                 crate::term_sender::record();
                 if term.recv().await.is_some() {
                     let sender = crate::term_sender::settled().await;
@@ -775,9 +725,8 @@ impl Started {
         }
         // Held for the host's life: dropping it stops the watch.
         let _record_watch = watch_record(&spec, &record.start_nonce, events_tx.clone());
-        // Debug builds only: a test's host ends with the test's process, mid-turn too, as on
-        // SIGTERM (`daemon/owner_exit.rs`). Not a runtime thread: a blocking send never drops the
-        // end when the queue is full.
+        // Debug only: host ends with its test, as on SIGTERM
+        // (`daemon/owner_exit.rs`). Own thread: the send blocks, never drops.
         #[cfg(debug_assertions)]
         {
             let tx = events_tx.clone();
@@ -796,8 +745,8 @@ impl Started {
             });
         }
 
-        // This process never sees the daemon's `_acpmux/chat_settings` push: the forced
-        // `agents.promptSuggestions` comes with the spec, before either translator reads it.
+        // No `_acpmux/chat_settings` here: the spec forces
+        // `agents.promptSuggestions`.
         crate::claude_stdio::prompt_suggestions::set_managed(spec.prompt_suggestions_managed);
         let translator = spec.translator.as_ref().map(|t| {
             let tr = Translator::new(t.acp_session_id.clone(), &t.mode, &t.model, &t.effort);
@@ -941,8 +890,7 @@ impl Started {
                 }
                 Event::Exited(code) => {
                     state.leader_code = Some(code);
-                    // The waiter already ended the group before it reaped
-                    // the leader; the group id may be reused from here on.
+                    // Waiter ended the group; its id may be reused now.
                     state.leader_alive.store(false, std::sync::atomic::Ordering::SeqCst);
                     state.maybe_push_exit();
                     draining = state.exit_h.is_none();
@@ -968,8 +916,7 @@ impl Started {
                     }
                 }
                 Event::Term => {
-                    // The frozen end path (`terminate_unadoptable`): end the
-                    // harness while its group is still ours, then the host.
+                    // `terminate_unadoptable`: end harness, then host.
                     state.note_under();
                     if state.leader_alive.load(std::sync::atomic::Ordering::SeqCst)
                         && let Some(pg) = state.pgid
@@ -982,14 +929,12 @@ impl Started {
                 Event::Accepted(stream) => {
                     next_conn += 1;
                     let id = next_conn;
-                    // Custody may be asked on it (`custody.rs`): a copy of its socket until then,
-                    // so that even a host with no holder answers the ask (with no).
+                    // Kept so even a holderless host answers custody asks (`custody.rs`).
                     if let Ok(sock) = super::custody::dup(stream.as_raw_fd()) {
                         state.custody_socks.insert(id, sock);
                     }
                     let (mut rd, mut wr) = stream.into_split();
-                    // Unbounded: the retained entries already bound it, and a
-                    // slow owner must not be dropped (it would never return).
+                    // Entries bound it; a slow owner must not be dropped.
                     let (tx, mut rx) = mpsc::unbounded_channel::<Arc<[u8]>>();
                     let tx = FrameTx(tx);
                     tokio::spawn(async move {
@@ -1046,8 +991,7 @@ impl Started {
             if wanted && !permit_out && pace_tx.try_send(()).is_ok() {
                 permit_out = true;
             }
-            // A quiet period runs only while the reader is ready (a permit
-            // out) and the exit waits on open pipes.
+            // Quiet: reader ready, exit waiting on pipes.
             if draining && state.exit_h.is_some() {
                 draining = false;
             }
@@ -1055,8 +999,7 @@ impl Started {
                 drain_armed = true;
                 let tx = events_tx.clone();
                 let generation = drain_gen;
-                // task-owner: one bounded quiet period; a later line makes
-                // its generation stale, the runtime ends it with the host.
+                // task-owner: bounded quiet; a later line stales it.
                 tokio::spawn(async move {
                     tokio::time::sleep(DRAIN_BUDGET).await;
                     let _ = tx.send(Event::DrainOver(generation)).await;
@@ -1067,18 +1010,14 @@ impl Started {
         super::tree::kill_still_running(&state.under);
         remove_own_artifacts(&state.spec.hosts_dir, &state.record);
         remove_promoted(&state.spec.hosts_dir, &state.record);
-        // What double-forked away after that look is still in the host's scope: end it there,
-        // the host with it, when switched on (`scope_kill.rs`). Nothing after this runs then.
+        // When on, end the host's scope, double-forks and host (`scope_kill.rs`).
         super::scope_kill::end_own_scope();
         Ok(())
     }
 }
 
-/// Entry `h` as the frame it is sent and kept as (encoded once), and whether a next daemon
-/// needs it (`orphan::needs_a_daemon`). An entry over the frame limit (a writer stop would
-/// lose it) is kept as what [`over_frame_limit`] puts in its place, or, when that is over
-/// the limit too (an answer whose id alone is), as a stderr note. Never an empty frame:
-/// None only if even the note cannot be encoded.
+/// Entry `h` encoded once as its frame, plus `orphan::needs_a_daemon`. Over the
+/// limit: [`over_frame_limit`]'s stand-in, else a stderr note; None if neither fits.
 #[cfg(test)]
 fn encode_entry(h: u64, entry: &Entry, max: usize) -> Option<(Arc<[u8]>, bool)> {
     encode_entry_at(h, entry, None, max)
@@ -1095,9 +1034,8 @@ fn encode_entry_at(h: u64, entry: &Entry, o: Option<u64>, max: usize) -> Option<
         .or_else(|| encode(&over_frame_limit_note(h)))
 }
 
-/// What is kept in place of entry `h` when its frame is over the limit: an answer becomes
-/// an error answer with its id, so the request it answers is not left waiting; anything
-/// else becomes a stderr note.
+/// Oversized stand-in: an answer becomes an error answer (same id); else a
+/// stderr note.
 fn over_frame_limit(h: u64, entry: &Entry) -> Entry {
     if let Entry::In { msg } = entry
         && let Some(id) = msg.get("id").filter(|id| !id.is_null() && msg.get("method").is_none())
@@ -1146,8 +1084,7 @@ fn redact_launch_key(entry: &mut Entry, key: &str) {
 }
 
 impl State {
-    /// Note the processes under this host before its harness group is
-    /// ended, while the harness still parents what it moved out of it.
+    /// Run before the group ends, while the harness parents them.
     fn note_under(&mut self) {
         for p in super::tree::descendants(&self.under_roots()) {
             if !self.under.contains(&p) {
@@ -1156,8 +1093,7 @@ impl State {
         }
     }
 
-    /// Where the processes under this host's harness hang: this host, and a replacement host's
-    /// harness, which is not its child (`custody.rs`).
+    /// This host, and a replacement's harness (not our child; `custody.rs`).
     pub(super) fn under_roots(&self) -> Vec<u32> {
         let mut roots = vec![std::process::id()];
         if self.holder.as_ref().is_some_and(|h| h.adopt.is_some())
@@ -1168,8 +1104,7 @@ impl State {
         roots
     }
 
-    /// Number and retain one entry, and send it to a resumed controller. While a stdout line
-    /// is handled with the agent holder, kept for [`Self::on_stdout_at`] instead.
+    /// Number, keep, send; under the holder, held for [`Self::on_stdout_at`].
     fn push(&mut self, entry: Entry) {
         if let Some(collect) = self.collect.as_mut() {
             collect.push(entry);
@@ -1185,8 +1120,7 @@ impl State {
         }
         self.orphan.note_entry(&entry);
         let h = self.next_h + 1;
-        // One serialization per entry: the bytes are sent and kept (perf100: the entry was
-        // serialized to weigh it, copied to send it and serialized again to write it).
+        // Serialized once; the bytes are sent and kept (perf100).
         let Some((bytes, needed)) = encode_entry_at(h, &entry, o, super::MAX_FRAME) else {
             // Not even a one-line note fits a frame: nothing to number, send or keep.
             tracing::warn!(h, "an agent host entry and its note are over the frame limit");
@@ -1241,9 +1175,8 @@ impl State {
         }
     }
 
-    /// One stdout line ending at ring offset `o`: with the agent holder its entries carry `o` on
-    /// the last of them, so a replacement host reads the ring again after the line only once
-    /// the daemon has logged all of them (`custody.rs`).
+    /// Line ending at ring `o`; its last entry bears `o` so a successor
+    /// rereads past it once logged (`custody.rs`).
     async fn on_stdout_at(&mut self, line: String, o: u64) {
         if self.holder.is_none() {
             return self.on_stdout(line).await;
@@ -1257,8 +1190,7 @@ impl State {
         }
     }
 
-    /// Claude's background shells ended with it (cx-ncc.84): each still
-    /// running is reported stopped, before the exit entry.
+    /// Report live shells stopped before exit (cx-ncc.84).
     async fn end_background_shells(&mut self) {
         if let Some(tr) = self.translator.clone() {
             for m in tr.end_background_shells().await {
@@ -1267,9 +1199,8 @@ impl State {
         }
     }
 
-    /// The exit entry follows the last output line and stderr line.
-    /// The harness's output is held back by the buffer cap (or a carry), so no more is read
-    /// until a daemon drains it: the main loop's `wanted` read condition is false.
+    /// Output held back by the buffer cap or a carry: no reading until a daemon
+    /// drains it (`wanted` false).
     pub(super) fn output_held_back(&self) -> bool {
         !self.stdout_done && (self.weight > self.spec.buffer_cap || !self.held.is_empty())
     }
@@ -1289,9 +1220,8 @@ impl State {
         self.exit_h.is_some_and(|h| self.acked_h >= h)
     }
 
-    /// Reads the held output lines in order, until a carry holds the rest (`claude_stdio/carry.rs`
-    /// `holding`): each carry's hold starts its own bound ([`crate::claude_stdio::CARRY_HOLD_MAX`]),
-    /// also one made while an earlier carry still holds.
+    /// Reads held lines until a carry holds (`carry.rs`); each gets its own
+    /// [`crate::claude_stdio::CARRY_HOLD_MAX`].
     async fn read_held(&mut self, events: &mpsc::Sender<Event>) {
         while !self.holds(events) {
             let Some((line, o)) = self.held.pop_front() else { return };
@@ -1327,10 +1257,8 @@ impl State {
                     line.len()
                 ),
             });
-            // An answer that cannot be carried still ends its request.
-            // For Claude only its final `result` (or a control answer) ends
-            // requests; other oversized lines carry tool output and are
-            // dropped with the note above.
+            // An uncarriable answer still ends its request. Claude's other big
+            // lines (tool output) are dropped.
             let parsed = serde_json::from_str::<Value>(&line).ok();
             if let Some(cx) = self.codex.clone() {
                 if let Some(v) = &parsed {
@@ -1396,9 +1324,7 @@ impl State {
                 return;
             }
         };
-        // Keep the raw Claude line in the log under its own kind.
-        // Translated first, so the raw line moves into its record instead of being
-        // copied; the raw record still comes first.
+        // Raw line logged first under its kind; translating first lets it move.
         let answer = claude_answer(&raw);
         let env = &self.spec.env;
         let translated = contained(async {
@@ -1433,10 +1359,8 @@ impl State {
         }
     }
 
-    /// A translator call panicked (cmuxterm-hq `docs/handbook/durable-state-beside-crash-prone-code.md`):
-    /// the line it was on is dropped and named in the log. The host keeps the harness's pipes,
-    /// so the agent and its turn go on; ending the host would cut the turn, since a translated
-    /// harness gets no custody (`custody.rs`).
+    /// Translator panic (cmuxterm-hq `docs/handbook/durable-state-beside-crash-prone-code.md`):
+    /// drop and log the line; keep the turn (no custody, `custody.rs`).
     fn translator_panicked(&mut self, which: &str, why: &str) {
         self.push(Entry::Err {
             line: format!(
@@ -1445,9 +1369,7 @@ impl State {
         });
     }
 
-    /// The Codex app-server's answer `raw` was not translated (over the size limit, or the
-    /// translator panicked on it): the translator gets an error in its place, so what waits on
-    /// it is answered.
+    /// Untranslated Codex answer (too big or panicked): its waiters get an error.
     fn codex_answer_failed(
         &mut self,
         cx: &crate::codex_app_server::Translator,
@@ -1462,7 +1384,7 @@ impl State {
         }
     }
 
-    /// A controller request the translator panicked on gets an error answer, so it never waits.
+    /// Answer a panicked request with an error.
     fn request_failed(&mut self, message: &Message) {
         if let Message::Request { id, .. } = message {
             let err =
@@ -1471,8 +1393,7 @@ impl State {
         }
     }
 
-    /// What the Codex translator produced: lines for the app-server, ACP
-    /// messages for the controller.
+    /// Codex output: server lines, ACP messages.
     fn codex_out(&mut self, outs: Vec<cmux_codex_acp::Out>) {
         let split = crate::codex_app_server::split(outs);
         for l in split.server {
@@ -1483,8 +1404,7 @@ impl State {
         }
     }
 
-    /// The app-server's output ended: the translator answers what waits on
-    /// it, before the exit entry.
+    /// App-server closed: answer waiters before exit.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
             self.codex_out(cx.server_closed("it exited"));
@@ -1503,8 +1423,7 @@ impl State {
         let _ = self.stdin_tx.send(Stdin::Line(crate::codex_app_server::line(&line)));
     }
 
-    /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
-    /// the next one exactly once.
+    /// Logs a receipt (`WRITTEN_METHOD`), delivered exactly once.
     fn receipt(&mut self, receipt: u64, written: bool) {
         self.orphan.unwritten = self.orphan.unwritten.saturating_sub(1);
         let note = serde_json::json!({"receipt": receipt, "written": written});
@@ -1514,7 +1433,7 @@ impl State {
         });
     }
 
-    /// The translator's stdin replies worked out off the stdout reader ([`Event::ClaudeReplies`]).
+    /// Writes the [`Event::ClaudeReplies`] replies.
     async fn write_late_claude_replies(&mut self) {
         let Some(tr) = self.translator.clone() else { return };
         match contained(tr.take_stdin_replies()).await {
@@ -1595,10 +1514,8 @@ impl State {
                 self.controller = None;
             }
             if self.last_owner == Some(id) {
-                // A pooled host nobody took yet belongs to that daemon alone
-                // (a new daemon ends every one it finds): its controller
-                // gone, it ends. A promoted host keeps the same link, and a
-                // kept host waits for the next daemon.
+                // An untaken pooled host is its daemon's alone: it ends with it.
+                // Promoted and kept hosts stay.
                 self.unadoptable |= still_pooled(&self.spec);
             }
             self.pending_conns.retain(|(pid, _)| *pid != id);
@@ -1611,12 +1528,10 @@ impl State {
         // A connection that says `Hello` is a controller's: never asked for custody.
         self.custody_socks.remove(&id);
         if let ControllerFrame::Hello { min, max, token, .. } = &frame {
-            // An orphaned host that ends its harness answers once its exit is logged (`orphan.rs`).
+            // Answers after exit is logged (`orphan.rs`).
             let waits = self.hello_waits();
             if self.hello_exit {
-                // Drop the pending writer so the controller observes EOF. A
-                // live host remains available for the daemon's explicit
-                // cleanup, while a closed link is the terminal failure signal.
+                // Drop the writer: EOF is the failure signal; the host awaits cleanup.
                 self.pending_conns.retain(|(pid, _)| *pid != id);
                 return;
             }
@@ -1690,8 +1605,7 @@ impl State {
                 c.resumed = true;
             }
             ControllerFrame::Line { msg, receipt } => {
-                // Logged before any line of it is queued, so a log that has one of its lines has
-                // this too, and a next daemon knows the line is fenced (`QUEUED_METHOD`).
+                // Logged before its lines queue: they're fenced (`QUEUED_METHOD`).
                 if let Some(receipt) = receipt {
                     let note = serde_json::json!({"receipt": receipt});
                     self.push(Entry::Tap {
@@ -1700,8 +1614,7 @@ impl State {
                     });
                 }
                 self.on_line(msg).await;
-                // Behind every line of it: the writer answers once they are written.
-                // Its stdin writer stopped (the harness's stdin closed): never written.
+                // Answered once all lines are written; never if stdin closed.
                 self.orphan.unwritten =
                     self.orphan.unwritten.saturating_add(usize::from(receipt.is_some()));
                 if let Some(receipt) = receipt
@@ -1746,14 +1659,12 @@ impl State {
 }
 
 impl State {
-    /// `ControllerFrame::Custody` on connection `id` (`custody.rs`): the daemon gets copies of
-    /// the harness's stdio, ring and pidfd, with the spawn spec, and the connection closes. A
-    /// wrong token, a host with no holder, or one whose harness's output ended, says no
-    /// (`spec: None`), so the daemon reads an answer and never an end of file.
+    /// `ControllerFrame::Custody` (`custody.rs`): give the daemon stdio, ring, pidfd and
+    /// spec, then close. Bad token, no holder or ended output: `spec: None`, never EOF.
     fn custody(&mut self, id: u64, token: &str) {
         let sock = self.custody_socks.remove(&id);
         let Some(pos) = self.pending_conns.iter().position(|(pid, _)| *pid == id) else { return };
-        // Its writer ends with this sender: the connection closes once the daemon read it all.
+        // Closes once the daemon read it all.
         self.pending_conns.remove(pos);
         let Some(sock) = sock else { return };
         if !constant_time_eq(token.as_bytes(), self.record.owner_token.as_bytes()) {
@@ -1782,10 +1693,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Block until process `pid` (a child of this process) has exited, without
-/// reaping it: the zombie keeps its process group id from being reused.
-/// Call it off the async runtime. False when the wait failed (for example
-/// another reaper took the child): the group id is then not proven ours.
+/// Off-runtime: wait for child `pid` to exit, unreaped (the zombie pins its
+/// group id). False on failure: group not proven ours.
 fn wait_exit_unreaped(pid: i32) -> bool {
     loop {
         // SAFETY: a zeroed siginfo_t is a valid out-parameter for waitid.
@@ -1804,17 +1713,14 @@ fn wait_exit_unreaped(pid: i32) -> bool {
     }
 }
 
-/// The host was started in the pool directory and its record is still
-/// there (not promoted into the hosts directory).
+/// Started in the pool, its record not yet promoted.
 fn still_pooled(spec: &SpawnSpec) -> bool {
     spec.hosts_dir.file_name().and_then(|n| n.to_str()) == Some(POOL_DIR_NAME)
         && record_path(&spec.hosts_dir, &spec.session_id).exists()
 }
 
-/// Whether a daemon can still find this host: its record (this incarnation's,
-/// by start nonce) is in its hosts directory, or (a promoted pooled host) in
-/// the parent hosts directory. A newer host of the same session that wrote
-/// its own record makes this one unadoptable.
+/// This incarnation's record (by nonce) is here, or in the parent once
+/// promoted. A newer host's record means unadoptable.
 fn record_present(spec: &SpawnSpec, nonce: &str) -> bool {
     if names_this_host(&record_path(&spec.hosts_dir, &spec.session_id), nonce) {
         return true;
@@ -1826,9 +1732,8 @@ fn record_present(spec: &SpawnSpec, nonce: &str) -> bool {
             .is_some_and(|hosts| names_this_host(&record_path(hosts, &spec.session_id), nonce))
 }
 
-/// The file a host notes each SIGTERM it ends on: `agent-host-signals.log` in the acpmux home
-/// (the parent of `hosts/`, or of `hosts/pool/` for a pooled host). Hosts write no other log, so
-/// without it nothing said who ended a host (manaflow-ai/cmuxterm-hq#6338).
+/// `agent-host-signals.log` in the acpmux home, noting each ending SIGTERM: the
+/// only host log (manaflow-ai/cmuxterm-hq#6338).
 pub(crate) fn signals_log(hosts_dir: &Path) -> PathBuf {
     let hosts = if hosts_dir.file_name().and_then(|n| n.to_str()) == Some(POOL_DIR_NAME) {
         hosts_dir.parent().unwrap_or(hosts_dir)
@@ -1841,8 +1746,7 @@ pub(crate) fn signals_log(hosts_dir: &Path) -> PathBuf {
 /// The name of [`signals_log`].
 pub(crate) const SIGNALS_LOG: &str = "agent-host-signals.log";
 
-/// Appends one line for a SIGTERM this host ends on: when, which host and session, and its
-/// sender when the kernel named one. Best effort: a failed write changes nothing.
+/// Appends a SIGTERM line: when, host, session, sender. Best effort.
 fn note_term(log: &Path, session: &str, sender: Option<i32>) {
     use std::io::Write as _;
     let from = sender.map_or_else(|| "an unknown sender".to_owned(), crate::term_sender::describe);
@@ -1856,11 +1760,9 @@ fn note_term(log: &Path, session: &str, sender: Option<i32>) {
     }
 }
 
-/// Watches this host's record (`record_watch.rs` `RecordWatch`; kqueue on macOS, inotify on
-/// Linux; no polling). When the record is gone (the daemon's home was deleted, a daemon removed
-/// the record, or a newer host of the session wrote its own), no daemon can ever adopt this host:
-/// it ends like SIGTERM. A record rewritten in place (write, then rename) is still present. It
-/// was already gone when the watch began (the home deleted right after the start): it ends now.
+/// Watches the record (`record_watch.rs` `RecordWatch`, kqueue/inotify). Once
+/// gone (home deleted, removed, superseded), even at start, it ends like
+/// SIGTERM; a rename-in-place rewrite is still present.
 fn watch_record(
     spec: &SpawnSpec,
     nonce: &str,
@@ -1888,8 +1790,7 @@ fn watch_record(
         files,
         move || record_present(&watched, &own),
         move || {
-            // On the watch thread, not a runtime thread: a blocking send never drops the end
-            // when the event queue is full. The check at the start runs on the runtime.
+            // Watch thread blocks to send; the start check runs on the runtime.
             if tokio::runtime::Handle::try_current().is_ok() {
                 let _ = tx.try_send(Event::Term);
             } else {
@@ -1899,7 +1800,7 @@ fn watch_record(
     )
 }
 
-/// This user may chdir into `dir` (search permission, what a spawn's chdir needs).
+/// Search permission, as a chdir needs.
 fn can_enter(dir: &std::path::Path) -> bool {
     use std::os::unix::ffi::OsStrExt as _;
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };

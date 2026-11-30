@@ -113,29 +113,23 @@ pub enum CpuClass {
     /// Its starter's class: acpmux lowers nothing.
     #[default]
     Normal,
-    /// The terminal's class while calm, and background class only while the host is
-    /// contended and nobody waits on its turn (`cpu_class/pressure.rs`).
+    /// Background when contended and unattended (`cpu_class/pressure.rs`).
     Dynamic,
     /// `PRIO_DARWIN_BG` on macOS, from the end of its start on.
     Background,
 }
 
-/// The class a session runs at when nothing names one, and its harness is no launcher.
+/// Default class for a non-launcher.
 pub const DEFAULT: CpuClass = CpuClass::Normal;
 
-/// Where Claude Code's installers keep its files (as `harness_health/channel.rs` lists them). A
-/// path into one of them is Claude Code under another name: the native installer's `claude` is a
-/// symlink to `versions/<version>`, and a remote chain's `argv[0]` is the resolved file.
+/// Claude Code install dirs (`harness_health/channel.rs`); a path inside is Claude Code.
 const CLAUDE_INSTALLS: &[&str] =
     &["/.local/share/claude/", "/.claude/local/", "/@anthropic-ai/claude-code/"];
 
-/// The class a harness runs at when nothing names one (module docs, item 2). What the profile
-/// says decides, never what another process is named. A Claude Code profile whose `argv` does not
-/// start with Claude Code is a launcher. A wrapper that execs Claude Code reads as one too, and
-/// then it and its tools run at normal class; its profile can still ask for `background`.
-/// It reads the profile's `argv`, not the spawned program: a remote chain spawns `sandbox-exec`
-/// whatever the profile runs. An empty `argv` runs `claude` (`claude_stdio::spawn_plan`).
-/// A Codex `app-server` profile defaults to `normal` too (module docs, item 2).
+/// Class when none is named (module docs, item 2), from the profile's `argv` (not the spawned
+/// program, `sandbox-exec` on remote): a Claude Code profile not starting with Claude Code is a
+/// launcher (`normal`), as is a wrapper that execs it; empty `argv` runs `claude`. Codex
+/// `app-server` also `normal`.
 pub fn default_for(kind: crate::config::HarnessKind, argv: &[String]) -> CpuClass {
     if crate::codex_app_server::is_profile_launch(argv) {
         return CpuClass::Normal;
@@ -150,7 +144,7 @@ pub fn default_for(kind: crate::config::HarnessKind, argv: &[String]) -> CpuClas
 }
 
 impl CpuClass {
-    /// `normal`, `dynamic` or `background` (any case, trimmed); None for anything else.
+    /// `normal`, `dynamic`, `background`.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "normal" => Some(Self::Normal),
@@ -169,10 +163,8 @@ impl CpuClass {
         }
     }
 
-    /// The class of a session whose harness has `kind` and `argv` in its profile and gets the
-    /// environment `harness_env` (the command's complete one: the profile's values resolved, the daemon's own
-    /// `ACPMUX_*` removed), with the daemon's env and config read now (at each spawn, as the
-    /// session scope's limits are).
+    /// Class for profile `kind`/`argv` with env `harness_env` (resolved, minus the daemon's
+    /// `ACPMUX_*`); daemon env and config read per spawn.
     #[cfg(target_os = "macos")]
     pub fn for_session<'a>(
         kind: crate::config::HarnessKind,
@@ -194,8 +186,7 @@ impl CpuClass {
         Self::Normal
     }
 
-    /// The first valid of the profile's value, the daemon's env value and config's, else
-    /// `default`. A value that names no class is skipped, with a warning.
+    /// First valid of profile, env, config, else `default`; bad ones warn.
     pub fn resolve(
         profile: Option<&str>,
         daemon: Option<String>,
@@ -218,17 +209,12 @@ impl CpuClass {
             .unwrap_or(default)
     }
 
-    /// Puts the running harness `pid` in this class once its session's start is over, and only
-    /// lowers. `Background`: its process group at the agent tier's nice value (`qos::AGENT_NICE`)
-    /// unless `ACPMUX_QOS=off`, then the harness in background class (macOS). `Normal`: nothing on
-    /// macOS, where it keeps a terminal shell's priority (module docs); on Linux the agent tier's
-    /// nice (its host's session too) unless `ACPMUX_QOS=off`. The start itself ran at the daemon's tier (`qos.rs`). `pid` must
-    /// be a harness its caller holds (a direct child not reaped yet, or one its agent host reports
-    /// alive): a pid that another process took would be lowered instead. True when it was lowered.
+    /// Lowers held harness `pid` (unreaped child or host-reported live; else a reused pid is
+    /// hit) after its start. `Background`: group at `qos::AGENT_NICE`, then macOS background class.
+    /// `Normal`: macOS untouched; Linux the agent nice, host session too. `ACPMUX_QOS=off` skips the
+    /// nice. True if lowered.
     pub fn enter(self, pid: u32) -> bool {
-        // On Linux the agent tier is all the lowering there is (it has no background class); on
-        // macOS a background harness takes the processes it started during its start (its MCP
-        // servers) with it, as the utility clamp did.
+        // Linux: agent tier only. macOS background also takes start-time children (MCP servers).
         let tier = || crate::qos::enabled() && imp::to_agent_tier(pid);
         match self {
             Self::Background => {
@@ -240,12 +226,10 @@ impl CpuClass {
     }
 }
 
-/// The class a session's harness takes at its exec: its starter's, without a background class or
-/// a utility disk tier it would inherit (macOS; elsewhere `cmd` is unchanged). Every harness start uses it: each has a
-/// deadline (module docs, item 1).
+/// At exec, drops an inherited background class or utility disk tier (macOS); every start
+/// has a deadline (module docs, item 1).
 pub fn start_at_normal(cmd: &mut tokio::process::Command) {
-    // The disk tier only under acpmux's own policy: with `ACPMUX_QOS=off` its host took no utility
-    // tier, and a starter's own (`taskpolicy -d`) is kept. Read here: the hook reads no env.
+    // Only with acpmux QoS on; else keep a starter's `taskpolicy -d`. Hook reads no env.
     #[cfg(target_os = "macos")]
     let reset_disk = crate::qos::enabled();
     #[cfg(target_os = "macos")]
@@ -261,8 +245,7 @@ pub fn start_at_normal(cmd: &mut tokio::process::Command) {
             Ok(())
         });
     }
-    // A daemon that took a negative nice (`daemon_priority.rs`) starts its harness at no better
-    // than the default: the daemon outranks its agents, never lends them its rank.
+    // A negative-nice daemon (`daemon_priority.rs`) never lends its rank to a harness.
     #[cfg(unix)]
     // SAFETY: as above: getpriority(2) and setpriority(2) on itself, async-signal-safe.
     unsafe {
@@ -275,63 +258,51 @@ pub fn start_at_normal(cmd: &mut tokio::process::Command) {
     let _ = cmd;
 }
 
-/// Clears a background class that another process set on the harness `pid` or on its starter
-/// (macOS; elsewhere nothing), right after its spawn (module docs, item 1): its own clear at its
-/// exec ([`start_at_normal`]) cannot clear that one. The same caution as [`CpuClass::enter`]
-/// applies to `pid`. True when the call succeeded.
+/// Clears a background class others set on `pid` or its starter (macOS), which
+/// [`start_at_normal`] can't; `pid` as in [`CpuClass::enter`].
 pub fn clear_running(pid: u32) -> bool {
     imp::set_background(pid, false)
 }
 
-/// The most processes of one harness's tree a class change reaches. A turn's build can fork
-/// many compilers, and each pass costs a few microseconds per process.
+/// Cap per class change: a build forks many compilers, a few µs each.
 pub const CLASS_TREE_MAX: usize = 1024;
 
-/// Puts the harness `pid` and every process under it in background class (`on`) or takes them
-/// out (macOS, elsewhere nothing). A class change reaches processes already started, not only
-/// those started next. The descendants are read from the kernel and bounded by
-/// [`CLASS_TREE_MAX`]. Returns the number of processes that accepted the change.
+/// Background class `on`/off for `pid` and its running descendants (kernel-read, up to
+/// [`CLASS_TREE_MAX`]; macOS). Returns how many accepted.
 pub fn set_tree_background(pid: u32, on: bool) -> usize {
     imp::tree_pids(pid, CLASS_TREE_MAX).into_iter().filter(|p| imp::set_background(*p, on)).count()
 }
 
-/// Whether another process put `pid` in background class. None when it cannot be read.
+/// Whether `pid` is in background class.
 pub fn is_background(pid: u32) -> Option<bool> {
     imp::is_background(pid)
 }
 
-/// A `background` harness `pid` during a person's own turn (`on`) and after it (module docs,
-/// item 6): out of background class while a person waits on its tools, back in once the turn
-/// ended. It keeps the agent tier's nice ([`CpuClass::enter`] set it on its group), so the turn's
-/// tools stay below the app. The same caution as [`CpuClass::enter`] applies to `pid`.
+/// Out of background class during a person's turn (`on`), back after (module docs, item 6);
+/// agent nice stays. `pid` as in [`CpuClass::enter`].
 pub fn person_turn(pid: u32, on: bool) -> bool {
     imp::set_background(pid, !on)
 }
 
-/// What a harness was doing when its start missed its deadline or failed, read from the kernel
-/// with no process listing (`proc_pidinfo` or `/proc/<pid>/stat` for the one pid).
+/// Harness state at a stalled/failed start, read for one pid (`proc_pidinfo`, `/proc`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessState {
     pub pid: u32,
-    /// Its scheduler base priority: 4 at background class, 20 under the agent hosts' utility
-    /// clamp (`qos.rs`), 31 at the default.
+    /// Base priority: 4 bg, 20 utility (`qos.rs`), 31 default.
     pub priority: i32,
-    /// At background class (`PRIO_DARWIN_BG`, whatever set it): priority 4 or lower.
+    /// `PRIO_DARWIN_BG` (priority <= 4).
     pub background: bool,
     /// Seconds since it started.
     pub ran_secs: u64,
     /// CPU time it used, user and system, in milliseconds.
     pub cpu_ms: u64,
     pub threads: i32,
-    /// Its threads on a CPU or ready for one when read: 0 while every thread waits (on the disk,
-    /// memory, a lock or input).
+    /// Threads running or runnable; 0 when all wait.
     pub threads_running: i32,
-    /// Its processes: the harness and those it started (a launcher's agent, its MCP servers).
-    /// CPU time, threads and page-ins are the sums over them.
+    /// Harness plus its children (agent, MCP servers); totals sum over them.
     pub processes: i32,
-    /// Pages it read in from disk or swap: the work a harness does while memory is short and
-    /// every thread waits on a page.
+    /// Pages read from disk/swap: work while short of memory.
     pub pageins: u64,
     /// Its own program name (`sr2`, `claude`), so an error says which process it read.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -361,17 +332,12 @@ pub struct ChildSeen {
 /// thread ready, so neither needs this budget to count as working.
 pub const WORK_CPU_MS: u64 = 5;
 
-/// The span [`WORK_CPU_MS`] is measured over. A reader that reads more often keeps its older read
-/// until this much time has passed (`HarnessState::worked_since`), so the bar is a rate, the same
-/// at any tick.
+/// [`WORK_CPU_MS`]'s span; faster readers keep the older read this long, so the bar is a rate.
 pub const WORK_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl HarnessState {
-    /// Whether it did any work in the `between` since `earlier`: a thread on a CPU, a page read
-    /// in, a process started or ended, or [`WORK_CPU_MS`] of CPU time per [`WORK_WINDOW`] (never
-    /// less than one window's worth, so a read sooner than a window asks for the whole budget). A
-    /// loaded host or short memory slows that down; only a harness that waits on input or a lock
-    /// does none of it.
+    /// Any work since `earlier`: a running thread, a page-in, a process change, or [`WORK_CPU_MS`]
+    /// per [`WORK_WINDOW`] (at least one window's worth). Only waiting on input or a lock does none.
     pub fn worked_since(&self, earlier: &HarnessState, between: std::time::Duration) -> bool {
         let windows = between.max(WORK_WINDOW).as_millis() as f64 / WORK_WINDOW.as_millis() as f64;
         self.threads_running > 0
@@ -381,28 +347,23 @@ impl HarnessState {
     }
 }
 
-/// The state of the running process `pid` (macOS, Linux; elsewhere None). None once it ended or when the
-/// kernel refuses (another user's process).
+/// `pid`'s state (macOS, Linux); None if ended or refused.
 pub fn harness_state(pid: u32) -> Option<HarnessState> {
     imp::state(pid)
 }
 
-/// A portable progress signal for a live harness. On Linux this is the process's
-/// cumulative user plus system CPU ticks from `/proc/<pid>/stat`; macOS reuses
-/// its kernel CPU accounting. Platforms without a per-process signal return None.
+/// Cumulative CPU ticks of `pid` (Linux `/proc/<pid>/stat` utime+stime, macOS kernel); else None.
 pub fn harness_cpu_ticks(pid: u32) -> Option<u64> {
     imp::cpu_ticks(pid)
 }
 
-/// `root` and the processes under it, read the same way as a start's harness tree (only the
-/// descendants of a process acpmux spawned and holds, no process listing; at most 64 on macOS,
-/// 256 on Linux). Elsewhere `root` alone. The host budget's per-session use reads it
-/// (`hub/session_usage.rs`, RFD 0072 piece 2).
+/// `root` and its descendants (no listing; at most 64 macOS, 256 Linux; else `root` alone).
+/// Read by `hub/session_usage.rs` (RFD 0072 piece 2).
 pub fn own_tree(root: u32) -> Vec<u32> {
     imp::own_tree(root)
 }
 
-/// A Linux process's `/proc/<pid>/stat` fields after the command name (field 3 first).
+/// `/proc/<pid>/stat` from field 3 on.
 #[cfg(target_os = "linux")]
 pub fn stat_fields(pid: u32) -> Option<Vec<String>> {
     imp::stat(pid)
@@ -415,7 +376,7 @@ pub enum HarnessSeen {
     NotStarted,
     /// It ended.
     Ended,
-    /// It runs, and its state cannot be read (the platform lacks accounting, or the kernel refused).
+    /// Running, state unreadable.
     Unread,
     Running(HarnessState),
 }
@@ -429,8 +390,7 @@ impl HarnessSeen {
         }
     }
 
-    /// The clause a start's deadline error ends with (`agent_start`, the pool's start): what its
-    /// harness was doing. Empty when that is not known.
+    /// Suffix for `agent_start`'s deadline error; empty if unknown.
     pub fn detail(&self) -> String {
         match self {
             Self::NotStarted => "; its agent process had not started".to_owned(),
@@ -484,11 +444,9 @@ impl std::fmt::Display for HarnessState {
     }
 }
 
-/// Every process of the harness `pid`'s process group (it leads one: `agent_host/host.rs`,
-/// `agent/command.rs`), so the harness, the processes it started during its start (its MCP
-/// servers, a launcher's agent) and on Linux every thread of each, at [`crate::qos::AGENT_NICE`],
-/// in one call and with no process listed. Processes they start later inherit it. Never raises
-/// one: a group already at or past it is left, and an unprivileged process cannot lower a nice.
+/// `pid`'s process group (it leads one: `agent_host/host.rs`, `agent/command.rs`): its
+/// start's children and, on Linux, all threads to [`crate::qos::AGENT_NICE`] in one call, no
+/// listing; later children inherit. Never raises.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn lower_group(pid: u32) -> bool {
     // `id_t` is the pid's own width on both platforms.
@@ -524,7 +482,7 @@ mod imp {
         super::lower_group(pid)
     }
 
-    /// `PRIO_DARWIN_BG` on (`on`) or off for the process `pid`, another process of this user.
+    /// `PRIO_DARWIN_BG` `on`/off for `pid`.
     pub(super) fn set_background(pid: u32, on: bool) -> bool {
         // Never 0: that is the caller itself.
         let id: libc::id_t = pid;
@@ -565,10 +523,10 @@ mod imp {
         }
     }
 
-    /// `proc_pidinfo(pid, flavor)` into a `T`, or None.
+    /// `proc_pidinfo` as `T`.
     ///
     /// # Safety
-    /// `T` must be the C struct the kernel writes for `flavor`: integers only, valid for any bytes.
+    /// `T`: `flavor`'s int-only struct.
     unsafe fn pidinfo<T>(pid: libc::c_int, flavor: libc::c_int) -> Option<T> {
         let mut out = std::mem::MaybeUninit::<T>::zeroed();
         let size = libc::c_int::try_from(std::mem::size_of::<T>()).ok()?;
@@ -578,13 +536,10 @@ mod imp {
         (n == size).then(|| unsafe { out.assume_init() })
     }
 
-    /// The most processes of one harness's tree it reads: a launcher, its agent and their MCP
-    /// servers are a handful; the bound keeps a harness that forks a build from costing more.
+    /// Tree cap: a launcher, agent and MCP servers are few; a build fork costs no more.
     const TREE_MAX: usize = 64;
 
-    /// The processes `root` started, and theirs, at most [`TREE_MAX`] in all with `root`, each
-    /// with the process that started it (`root`'s own is 0). Only the descendants of a harness
-    /// acpmux spawned and holds: no other process is listed.
+    /// `root`'s descendants with their parents (`root`'s 0), up to [`TREE_MAX`]; no listing.
     fn tree(root: libc::c_int) -> Vec<(libc::c_int, libc::c_int)> {
         tree_bounded(root, TREE_MAX)
     }
@@ -619,8 +574,7 @@ mod imp {
         tree(root).into_iter().filter_map(|(pid, _)| u32::try_from(pid).ok()).collect()
     }
 
-    // The Mach timebase's struct and call are deprecated in favour of the `mach2` crate, which
-    // acpmux does not depend on; they are not defective.
+    // Deprecated for the `mach2` crate, which acpmux doesn't use; not defective.
     #[allow(deprecated)]
     pub(super) fn state(pid: u32) -> Option<HarnessState> {
         let id = libc::c_int::try_from(pid).ok().filter(|p| *p > 0)?;
@@ -696,7 +650,7 @@ mod imp {
         })
     }
 
-    /// A process's program name: its long name, else its short one (both NUL-ended).
+    /// Long name, else short (NUL-ended).
     fn name_of(bsd: &libc::proc_bsdinfo) -> String {
         let text = |chars: &[libc::c_char]| {
             let bytes: Vec<u8> =
@@ -728,12 +682,8 @@ mod imp {
         None
     }
 
-    /// The harness's process group at [`crate::qos::AGENT_NICE`] ([`super::lower_group`]), and
-    /// the session it runs in (its agent host's, which leads one: `agent_host/link.rs`) at the same
-    /// nice. Where the scheduler groups processes by session (autogroup, a process outside a CPU
-    /// cgroup), a session's share against the rest of the machine is its group's nice, not its
-    /// processes', so the group is lowered too. Never the daemon's own session (a harness it
-    /// started directly).
+    /// Group ([`super::lower_group`]) and session (agent host's, `agent_host/link.rs`) to
+    /// [`crate::qos::AGENT_NICE`]: autogroup shares go by session nice. Never the daemon's session.
     pub(super) fn to_agent_tier(pid: u32) -> bool {
         let lowered = super::lower_group(pid);
         let Ok(target) = libc::pid_t::try_from(pid) else { return lowered };
@@ -745,10 +695,8 @@ mod imp {
         lowered
     }
 
-    /// `/proc/<pid>/autogroup` at [`crate::qos::AGENT_NICE`], when the kernel has it and it is
-    /// lower: absent without `CONFIG_SCHED_AUTOGROUP`, and a no-op for a process in a CPU cgroup.
-    /// The kernel takes an unprivileged change at most every 100 ms across the machine (`EAGAIN`):
-    /// a start that lands in another's 100 ms keeps its group's nice, and its harness's own.
+    /// `/proc/<pid>/autogroup` to [`crate::qos::AGENT_NICE`] (needs `CONFIG_SCHED_AUTOGROUP`, no
+    /// CPU cgroup). Machine-wide one change per 100 ms; `EAGAIN` keeps it.
     fn lower_autogroup(pid: u32) {
         let path = format!("/proc/{pid}/autogroup");
         // "/autogroup-123 nice 0"
@@ -763,16 +711,14 @@ mod imp {
         }
     }
 
-    /// The one process record's fields after the parenthesized command name.
-    /// The command may contain spaces, so split only after its final `)`.
+    /// Fields after the final `)`: the command may hold spaces.
     pub(super) fn stat(pid: u32) -> Option<Vec<String>> {
         let raw = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let (_, fields) = raw.rsplit_once(')')?;
         Some(fields.split_whitespace().map(str::to_owned).collect())
     }
 
-    /// `/proc/<pid>/stat` fields 14 and 15 (`utime` and `stime`) become indexes
-    /// 11 and 12 after the leading pid and command name have been removed.
+    /// `utime`, `stime` (fields 14, 15) at indexes 11, 12.
     fn ticks(pid: u32) -> Option<u64> {
         let fields = stat(pid)?;
         let user = fields.get(11)?.parse::<u64>().ok()?;
@@ -791,8 +737,7 @@ mod imp {
         u64::try_from(hz).ok().filter(|hz| *hz > 0).unwrap_or(100)
     }
 
-    /// The processes `pid` started, from each of its threads' `children` file (no process
-    /// listing). Empty where the kernel lacks `CONFIG_PROC_CHILDREN`.
+    /// Children per thread's `children`; none sans `CONFIG_PROC_CHILDREN`.
     fn children(pid: u32) -> Vec<u32> {
         let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return Vec::new() };
         let mut kids = Vec::new();
@@ -803,8 +748,7 @@ mod imp {
         kids
     }
 
-    /// `pid` and every process under it, `(pid, parent)`, at most 256 (a harness never has
-    /// more; a runaway tree is not walked whole).
+    /// `(pid, parent)` for `pid` and descendants, at most 256.
     fn tree(root: u32) -> Vec<(u32, u32)> {
         let mut out = vec![(root, 0)];
         let mut i = 0;
@@ -843,8 +787,7 @@ mod imp {
             .unwrap_or_default()
     }
 
-    /// One process's record: CPU ticks, threads, major faults (pages read in), priority, start
-    /// time in ticks since boot.
+    /// Faults are major (page-ins); start is boot ticks.
     struct Record {
         ticks: u64,
         threads: i32,
@@ -853,8 +796,7 @@ mod imp {
         started: u64,
     }
 
-    /// `/proc/<pid>/stat` after the command name: index 9 `majflt` (field 12), 11 and 12
-    /// `utime`/`stime`, 15 `priority`, 17 `num_threads`, 19 `starttime`.
+    /// Index 9 `majflt`, 11/12 times, 15 prio, 17 threads, 19 start.
     fn record(pid: u32) -> Option<Record> {
         let f = stat(pid)?;
         let num = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok());
@@ -867,9 +809,7 @@ mod imp {
         })
     }
 
-    /// The state of `pid` and the processes under it, from `/proc` (no-hangs, 2026-11-24: Linux
-    /// read none, so a start that waited on its harness (`StartWatch`) never ended there however
-    /// long the harness sat idle).
+    /// `pid`'s tree state from `/proc` (no-hangs, 2026-11-24: else Linux `StartWatch` starts never ended).
     pub(super) fn state(pid: u32) -> Option<HarnessState> {
         let root = record(pid)?;
         let hz = clock_ticks();

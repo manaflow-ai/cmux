@@ -1,31 +1,18 @@
-//! The login shell's environment, the one a person's terminal has.
+//! The login shell's environment, as a person's terminal has it.
 //!
-//! A daemon started by launchd, the app, the Chief or a non-login ssh shell
-//! has a bare environment: no `ANTHROPIC_*`, no tool PATH, none of the
-//! exports in `.zshenv`/`.zprofile`/`.zshrc`. Agents then behave differently
-//! from the same command in a terminal ("Not logged in"). Every daemon reads
-//! the login shell's environment (`ACPMUX_LOGIN_ENV=0` turns it off) and
-//! applies it to every process it spawns. The daemon's own process
-//! environment is never changed: the runtime is multi-threaded by then.
+//! Daemons started by launchd, the app, the Chief or non-login ssh lack
+//! `ANTHROPIC_*`, tool PATH and rc exports ("Not logged in"). Each daemon
+//! reads it (`ACPMUX_LOGIN_ENV=0` disables) and applies it to spawns only.
 //!
-//! Rule (precedence, high to low): the profile's, preset's and session's
-//! env; the daemon's own environment; the login shell's. Two exceptions:
-//! PATH is the login PATH first, then the daemon's other entries; and a
-//! daemon started inside a Claude Code session (`CLAUDECODE` set) drops that
-//! session's `CLAUDE*`/`ANTHROPIC_*` keys from every child
-//! (`config::scrub_nested_claude_env`), so for those keys the login shell's
-//! value is the one the child gets.
+//! Precedence: profile/preset/session, daemon, login. PATH is login-first;
+//! under `CLAUDECODE`, `config::scrub_nested_claude_env` drops the session's
+//! `CLAUDE*`/`ANTHROPIC_*`, so login values win.
 //!
-//! Cost: the shell runs at most once per daemon start, off the request path,
-//! with a hard limit of `TIMEOUT`, then the daemon falls back to its cache
-//! and logs. `<ACPMUX_HOME>/login-env.json` (0600) keeps the last result,
-//! keyed by a fingerprint (path, size, mtime) of the shell's startup files
-//! and tool-manager configs. It holds only non-secret variables and the
-//! NAMES of secret ones; secret values live in this process's memory only.
-//! A start whose fingerprint matches and needs no secret value never runs
-//! the shell; a changed fingerprint refreshes it in the background. An edit
-//! to a startup file is seen at once by a watcher (`watch.rs`, D26), and
-//! checked again at most every 10 s when an agent spawns.
+//! One shell run per start, off the request path, bounded by `TIMEOUT`.
+//! `<ACPMUX_HOME>/login-env.json` (0600) caches it by a (path, size, mtime)
+//! fingerprint of startup/tool-manager files, secrets by NAME only. A match
+//! needing no secret skips the shell. Edits: `watch.rs` (D26), plus a spawn
+//! recheck every 10 s at most.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -47,17 +34,14 @@ pub use watch::start as watch_startup_files;
 
 /// The hard limit for one login shell run.
 pub const TIMEOUT: Duration = Duration::from_secs(3);
-/// The limits of the background reads after a read slower than `TIMEOUT` (`settle`): a shell
-/// that is slow once (a loaded machine, a cold disk, a first `compinit`) still answers, and its
-/// environment is cached, with no agent spawn to ask for it. Nothing waits on these reads.
+/// Background read limits after a read slower than `TIMEOUT` (`settle`): a
+/// once-slow shell still gets cached without a spawn asking. Nothing waits.
 const SETTLE_LIMITS: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(30)];
 /// How often an agent spawn may stat the startup files for a change.
 const RECHECK: Duration = Duration::from_secs(10);
-/// A cache older than this is refreshed in the background at start: the
-/// fingerprint cannot see files the startup files source.
+/// Fingerprint misses sourced files; refresh past this.
 const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
-/// Printed before `env -0`, so rc-file chatter on stdout is skipped; one
-/// random suffix per run, so no rc file can print it ahead of time.
+/// Skips rc chatter before `env -0`; random suffix per run.
 const MARKER: &str = "__ACPMUX_LOGIN_ENV__";
 
 fn run_marker() -> String {
@@ -68,9 +52,8 @@ fn run_marker() -> String {
         Sha256::digest(seed.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
     format!("{MARKER}{hex}")
 }
-// Older caches could contain machine declarations imported through a shell hook;
-// version 3 caches lack the provider keys (`PROVIDER_KEYS`), so the shell runs once more.
-// version 4 caches lack AZURE_* (Foundry's Entra ID sign-in).
+// v3 lacked `PROVIDER_KEYS`, v4 AZURE_* (Foundry Entra ID); older held
+// hook-imported machine declarations.
 const CACHE_VERSION: u32 = 5;
 
 #[derive(Debug, Default, Clone)]
@@ -81,8 +64,7 @@ struct Imported {
     path: Option<String>,
 }
 
-/// How the last resolution went, for `_acpmux/status` logs and the sign-in
-/// explanation (`claude_auth.rs`).
+/// For `_acpmux/status` logs and `claude_auth.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// Nothing resolved yet.
@@ -115,18 +97,14 @@ static STATE: RwLock<State> = RwLock::new(State {
     applied_machine_stamp: None,
 });
 
-/// Names delivered in `~/.config/cmux/machine-secrets.env` at the last shell
-/// import (`cmux cloud deliver-secrets`): the person sent them to this
-/// machine for its shells and agents, so they pass the allow-list. Its own
-/// lock, never `STATE`'s: the allow-list runs while `STATE` is held.
+/// Names from `~/.config/cmux/machine-secrets.env` (`cmux cloud
+/// deliver-secrets`) pass the allow-list. Own lock: it runs under `STATE`.
 static DELIVERED: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// Coalesce concurrent agent starts awaiting a changed machine secret file.
 static MACHINE_REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Whether this daemon reads the login environment: always, unless
-/// `ACPMUX_LOGIN_ENV=0`.
 pub fn requested() -> bool {
     std::env::var("ACPMUX_LOGIN_ENV").as_deref() != Ok("0")
 }
@@ -151,17 +129,13 @@ pub fn outcome() -> Outcome {
 pub struct Plan {
     /// Run the login shell (in the background or awaited, see `wait`).
     pub run_shell: bool,
-    /// Agent spawns wait for that run (bounded by `MAX_ROUNDS` x `TIMEOUT`) only when
-    /// Claude has no sign-in without it (the daemon's environment, settings
-    /// files, credentials file; never the keychain) and there is no matching cache or
-    /// the cache names a secret whose value this process lacks.
+    /// Spawns wait (≤ `MAX_ROUNDS` x `TIMEOUT`) if Claude lacks a sign-in
+    /// (env, settings, credentials; no keychain) and the cache can't serve.
     pub wait: bool,
 }
 
-/// Start resolution: apply a matching cache at once, and say whether the
-/// shell must run. Fast: stats and one small file read (plus, only when
-/// the cache lacks secret values, the Claude sign-in sources check, which
-/// reads files and never the keychain).
+/// Apply a matching cache now; say if the shell must run. Only stats and
+/// file reads, never the keychain.
 pub fn begin() -> Plan {
     ENABLED.store(true, Ordering::SeqCst);
     let fingerprint = fingerprint();
@@ -174,8 +148,7 @@ pub fn begin() -> Plan {
         return Plan { run_shell: true, wait: true };
     };
     let stale = cache.saved_at.is_none_or(|t| now_secs().saturating_sub(t) > MAX_AGE.as_secs());
-    // Machine values belong only to local spawns, even if a shell profile
-    // also sourced that file before this cache was written.
+    // Machine values go only to local spawns.
     let _ = machine::read();
     let machine_names = machine::names();
     let vars = cache
@@ -189,17 +162,14 @@ pub fn begin() -> Plan {
     drop(st);
     let missing = cache.secret_names.iter().any(|n| !daemon_has(n));
     if !missing {
-        // A file the startup files source may have changed: past MAX_AGE,
-        // refresh in the background (spawns use the cache meanwhile).
+        // Past MAX_AGE (sourced files): refresh in background.
         return Plan { run_shell: stale, wait: false };
     }
-    // Secret values are never cached: the shell runs; spawns wait for it
-    // unless Claude signs in without it (settings, credentials file, env).
+    // Secrets aren't cached: run the shell; wait unless Claude signs in.
     Plan { run_shell: true, wait: !crate::claude_auth::direct_sign_in() }
 }
 
-/// The daemon's own environment holds `key` for its children: a daemon
-/// inside a Claude Code session does not pass that session's keys on.
+/// Daemon env has `key` for children; nested Claude keys excluded.
 fn daemon_has(key: &str) -> bool {
     std::env::var_os(key).is_some()
         && !(std::env::var_os("CLAUDECODE").is_some() && crate::config::is_nested_claude_key(key))
@@ -212,33 +182,25 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// One login shell read at a time: the startup read and a refresh never
-/// overlap, so the last cache written is the newest read.
+/// No overlap: the last cache written is the newest read.
 static IMPORT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Told when a login shell read ends, done or failed (`await_child_env`).
 static READ_ENDED: tokio::sync::Notify = tokio::sync::Notify::const_new();
-/// Login shell reads ended, done or failed: a command built before a read
-/// ended and checked after it is built again (`build_ready`).
+/// Ended reads; a build spanning one is rebuilt (`build_ready`).
 static READS: AtomicU64 = AtomicU64::new(0);
-/// Reads in a row when the startup files change during a read: one more
-/// read catches an edit made during the first.
+/// One extra read catches an edit made mid-read.
 const MAX_ROUNDS: usize = 2;
 
-/// Run the login shell (each run bounded by `TIMEOUT`, so at most
-/// `MAX_ROUNDS` x `TIMEOUT` in all) and remember its environment, one read
-/// at a time. A startup file edited during a read is read again, so the
-/// result never lags an edit. Returns true when the children's environment
-/// changed.
+/// Run the login shell, one read at a time (≤ `MAX_ROUNDS` x `TIMEOUT`),
+/// rereading on mid-read edits. True if children's env changed.
 pub async fn import() -> bool {
     import_within(TIMEOUT).await
 }
 
-/// After a read that failed (`outcome` `Failed`), read again in the background with the longer
-/// `SETTLE_LIMITS`, until one answers. Free when the last read did not fail. Never awaited by a
-/// spawn: the startup read and a refresh run it after their own bounded read. Before, a failed
-/// read was retried only by a later spawn's check (`refresh_if_changed`), so a daemon no agent
-/// started on (a machine image's bake, an idle machine after a restart) kept no login
-/// environment and no `login-env.json`. Returns true when the children's environment changed.
+/// After a `Failed` read, reread in background with `SETTLE_LIMITS` until
+/// one answers; never awaited by a spawn. Else a daemon no agent starts on
+/// (image bake, idle restart) keeps no login env or `login-env.json`. True
+/// if children's env changed.
 pub async fn settle() -> bool {
     let mut changed = false;
     for limit in SETTLE_LIMITS {
@@ -267,9 +229,7 @@ async fn import_within(limit: Duration) -> bool {
             break;
         }
         if round == MAX_ROUNDS {
-            // The shell itself rewrites a startup file (a tool appending to
-            // ~/.zshrc): take the files as they are now, so only a later
-            // edit reads them again, never a loop of login shells.
+            // The shell rewrites its own rc file: accept it, no login-shell loop.
             tracing::info!(
                 "shell startup files change on every read; reading them on the next edit"
             );
@@ -279,11 +239,9 @@ async fn import_within(limit: Duration) -> bool {
         }
     }
     if outcome() == Outcome::Failed {
-        // A read that failed (a shell slower than TIMEOUT, at the daemon's start too) settled
-        // nothing: `settle` reads again in the background, and the next spawn's check reads
-        // again (`refresh`, at most every RECHECK), as it
-        // would after an edit. Kept, the fingerprint made every later check see "no change", so
-        // every agent of this daemon started without the login env until an edit or a restart.
+        // A failed read settled nothing: clear the fingerprint so `settle` and the
+        // next spawn's `refresh` reread; kept, every agent lacked the login env
+        // until an edit or restart.
         STATE.write().unwrap_or_else(|e| e.into_inner()).fingerprint = None;
     }
     READS.fetch_add(1, Ordering::SeqCst);
@@ -291,46 +249,34 @@ async fn import_within(limit: Duration) -> bool {
     changed
 }
 
-/// A child's final env plan, as far as the login shell goes: what it takes
-/// from the login env once its command is built (route set and unset, the
-/// remote policy, profile resolution, scrubs). Every spawn path waits on it
-/// (`await_child_env`; `agent::harness_command_ready` for harness commands),
-/// so none waits, or refuses, over a name its child never receives.
+/// What a child takes from the login env once built. Spawns wait on it
+/// (`await_child_env`, `agent::harness_command_ready`), never over unused names.
 pub(crate) struct ChildEnv<'a> {
     pub family: &'a str,
-    /// The profile's env, unresolved: its `${env:X}` references and the
-    /// Bedrock and Vertex switches of the allow-list (`allowed_with`).
+    /// Unresolved: `${env:X}` refs, Bedrock/Vertex (`allowed_with`).
     pub profile: Option<&'a BTreeMap<String, String>>,
-    /// The child starts from a cleared env and takes no login value but PATH
-    /// (`apply_remote_tokio`): a remote-origin launch.
+    /// Remote: login PATH only (`apply_remote_tokio`).
     pub remote: bool,
-    /// The command's explicit env changes as built: a name it sets (a
-    /// profile value) is never the login env's. A name it removes may be: the
-    /// nested-session scrub removes an inherited `ANTHROPIC_BASE_URL` that the
-    /// login import puts back. Only `never` names one the child never gets.
-    /// `None` until it is built.
+    /// Built env changes: a set name never comes from login; a removed one may
+    /// (scrubbed `ANTHROPIC_BASE_URL` comes back); see `never`. `None` unbuilt.
     pub explicit: Option<Vec<(String, Option<String>)>>,
 }
 
 impl ChildEnv<'_> {
-    /// The profile's `${env:X}` names: resolved from the login env whatever
-    /// the plan, remote included (`reference_var`).
+    /// Always login-resolved, remote too (`reference_var`).
     fn refs(&self) -> Vec<String> {
         self.profile.map(crate::config::profiles::env_ref_names).unwrap_or_default()
     }
 
-    /// Names the child receives from the login env whose values only the
-    /// shell holds now (a cached start: `save_cache` keeps secrets by name
-    /// only). A reference; or a name the plan neither sets nor removes, the
-    /// family's allow-list takes (`allowed_with`), and that is a provider key
-    /// of a multi-provider harness or a base URL. Claude's and Codex's own
-    /// keys stay with `Plan::wait`.
+    /// Shell-only login values (`save_cache`) the child takes: refs, or names
+    /// `allowed_with` passes that are a multi-provider key or base URL.
+    /// Claude/Codex keys: `Plan::wait`.
     fn blocking(&self) -> Vec<String> {
         let refs = self.refs();
         missing_secret_names().into_iter().filter(|n| self.takes(n, &refs)).collect()
     }
 
-    /// The child receives `name` from the login env, and it is one a start waits for (`blocking`).
+    /// Login-received and blocking (`blocking`).
     fn takes(&self, name: &str, refs: &[String]) -> bool {
         if refs.iter().any(|r| r == name) {
             return true;
@@ -344,31 +290,24 @@ impl ChildEnv<'_> {
             && (PROVIDER_FAMILIES.contains(&self.family) || endpoint(name))
     }
 
-    /// The child never gets `name`, whatever the login env holds: a bound
-    /// route unsets it (`routes::UNSET_KEY`), or an Anthropic endpoint
-    /// harness clears it (`byo_endpoint::clears`). Unlike a scrub, which the
-    /// login import undoes, this removal is the plan's.
+    /// The plan removes `name` (`routes::UNSET_KEY`, `byo_endpoint::clears`);
+    /// unlike a scrub, login can't undo it.
     fn never(&self, name: &str) -> bool {
         let Some(env) = self.profile else { return false };
         env.get(crate::routes::UNSET_KEY).is_some_and(|l| l.split(',').any(|k| k == name))
             || crate::byo_endpoint::clears(name, env)
     }
 
-    /// The blocking names a start cannot go without: a base URL (else the
-    /// agent runs on its default endpoint) or a reference. A provider key it
-    /// lacks, the harness names itself.
+    /// Fatal blockers: base URLs, refs; the harness names missing keys.
     fn refusing(&self) -> Vec<String> {
         let refs = self.refs();
         self.blocking().into_iter().filter(|n| endpoint(n) || refs.contains(n)).collect()
     }
 }
 
-/// Before a child starts on `plan`: while it takes a login value only the
-/// shell holds and the shell has not answered since a cached start, wait
-/// for that read until `deadline` (`TIMEOUT` from the first build). True
-/// when the plan took such a value, so the caller builds the command again
-/// with the read's values. A base URL or reference still missing then (the
-/// read failed or is slower) refuses the start, naming it, never its value.
+/// While `plan` takes a shell-only value, wait for the read until
+/// `deadline` (`TIMEOUT` from first build); true: rebuild. A base URL or
+/// ref still missing refuses, naming it, never its value.
 pub(crate) async fn await_child_env(
     plan: &ChildEnv<'_>,
     deadline: tokio::time::Instant,
@@ -389,10 +328,8 @@ pub(crate) async fn await_child_env(
     ))
 }
 
-/// Build a spawn's command on `plan`, ready to start: `build` it, take its
-/// env changes (`explicit`) into the plan and `await_child_env`. Built again
-/// when the plan waited for the shell, or when a read ended while it was
-/// built (it took the values from before the read). A refusal is `refuse`d.
+/// `build`, record `explicit`, `await_child_env`; rebuild if it waited or
+/// a read ended mid-build. Refusals go to `refuse`.
 pub(crate) async fn build_ready<T, E>(
     plan: &mut ChildEnv<'_>,
     mut build: impl FnMut() -> Result<T, E>,
@@ -409,8 +346,7 @@ pub(crate) async fn build_ready_async<T, E, F: std::future::Future<Output = Resu
     refuse: impl Fn(String) -> E,
 ) -> Result<T, E> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
-    // Twice at most: a build that failed on a missing reference has no plan
-    // until the reference is here.
+    // Twice: a missing-ref failure has no plan yet.
     for _ in 0..2 {
         let reads = READS.load(Ordering::SeqCst);
         let built = build().await;
@@ -423,11 +359,8 @@ pub(crate) async fn build_ready_async<T, E, F: std::future::Future<Output = Resu
     build().await
 }
 
-/// `build_ready` from synchronous code (a sign-in check on a blocking
-/// thread, or outside any runtime), waiting at most `TIMEOUT`. Free when the
-/// first build's plan takes nothing only the shell holds and no read ended
-/// meanwhile; otherwise the wait runs on a thread of its own, so it never
-/// blocks a runtime's worker.
+/// Sync `build_ready` (blocking thread, no runtime), ≤ `TIMEOUT`. Free if
+/// nothing waits; else waits on its own thread, never a runtime worker.
 pub(crate) fn build_ready_blocking<T: Send, E: Send>(
     plan: &mut ChildEnv<'_>,
     mut build: impl FnMut() -> Result<T, E> + Send,
@@ -458,19 +391,18 @@ pub(crate) fn build_ready_blocking<T: Send, E: Send>(
     })
 }
 
-/// A provider base URL (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`): the
-/// `PROVIDER_KEYS` names that are not secret by name.
+/// Base URLs: non-secret `PROVIDER_KEYS` names.
 fn endpoint(name: &str) -> bool {
     PROVIDER_KEYS.contains(&name) && !is_secret(name, "")
 }
 
-/// Wait while `pending`, each time until a login shell read ends, at most `limit` in all.
+/// `wait_until` with a `limit` from now.
 #[cfg(test)]
 async fn wait_while(pending: impl Fn() -> bool, limit: Duration) {
     wait_until(pending, tokio::time::Instant::now() + limit).await;
 }
 
-/// Wait while `pending`, each time until a login shell read ends, until `deadline`.
+/// While `pending`, wake per ended read.
 async fn wait_until(pending: impl Fn() -> bool, deadline: tokio::time::Instant) {
     loop {
         let ended = READ_ENDED.notified();
@@ -483,18 +415,16 @@ async fn wait_until(pending: impl Fn() -> bool, deadline: tokio::time::Instant) 
     }
 }
 
-/// One login shell run; its cache is labelled `read`, the fingerprint
-/// taken before the run.
+/// One run; cache `read`, fingerprint pre-run.
 async fn import_once(read: &str, limit: Duration) -> bool {
     let shell =
         std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
     let started = Instant::now();
     let before = pairs();
     let marker = run_marker();
-    // Capture before reading the shell. import() retries when files change mid-read.
+    // Stamp first; `import` retries edits.
     let machine_stamp = machine_files_stamp();
-    // Keep declarations seen before and after the shell read out of generic
-    // imports, including a file revoked or renamed while the shell was running.
+    // Exclude machine declarations seen before or after, even if revoked.
     let _ = machine::read();
     // Names only, read with the stamp: the values still come from the shell.
     let delivered = delivered_names();
@@ -516,8 +446,7 @@ async fn import_once(read: &str, limit: Duration) -> bool {
         return false;
     };
     let (login, login_path) = parse_env0(&text, &marker);
-    // Literal machine declarations are local-spawn authority. A profile may
-    // also source them, but they must not enter generic login APIs or the cache.
+    // Machine declarations: local spawns only, never login APIs or cache.
     let _ = machine::read();
     let machine_names = machine::names();
     let login: Vec<(String, String)> =
@@ -534,10 +463,8 @@ async fn import_once(read: &str, limit: Duration) -> bool {
     pairs() != before
 }
 
-/// A delivered cloud secret file may have changed after acpmux cached the
-/// shell environment. A new harness must use the new values, or refuse to
-/// start rather than inheriting a stale, possibly revoked secret.
-/// This reads only file metadata; secret values remain shell-owned.
+/// Delivered secrets may change after caching: use new values or refuse,
+/// never a stale, revoked one. Stats only.
 pub async fn machine_env_fresh_before_spawn() -> bool {
     if !ENABLED.load(Ordering::SeqCst) {
         return true;
@@ -557,16 +484,13 @@ pub async fn machine_env_fresh_before_spawn() -> bool {
     st.outcome == Outcome::Shell && st.applied_machine_stamp == current
 }
 
-/// Called before each agent spawn: when the startup files changed since the
-/// last resolution (checked at most every `RECHECK`), refresh in the
-/// background. Never waits. The startup-file watcher (`watch.rs`) refreshes
-/// at once on an edit; this check covers what it cannot watch.
+/// Per spawn: background refresh if startup files changed (≤ every
+/// `RECHECK`); never waits. Covers what `watch.rs` can't.
 pub fn refresh_if_changed() {
     refresh(true);
 }
 
-/// `refresh_if_changed`; `throttled` false (a watched file changed) skips
-/// the `RECHECK` limit.
+/// `throttled` false (watcher) skips `RECHECK`.
 fn refresh(throttled: bool) {
     if !ENABLED.load(Ordering::SeqCst) {
         return;
@@ -581,8 +505,7 @@ fn refresh(throttled: bool) {
     let now = fingerprint();
     let changed =
         STATE.read().unwrap_or_else(|e| e.into_inner()).fingerprint.as_deref() != Some(&now);
-    // A refresh already running reads again when the files changed under
-    // it (`import`), and checks once more after it ends.
+    // A running refresh rereads changes and rechecks after.
     if !changed || REFRESHING.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -593,8 +516,7 @@ fn refresh(throttled: bool) {
     STATE.write().unwrap_or_else(|e| e.into_inner()).fingerprint = Some(now);
     rt.spawn(async {
         tracing::info!("shell startup files changed; reading the login environment again");
-        // A failed read clears the fingerprint itself (`import`) and reads again with longer
-        // limits (`settle`); a later spawn or edit tries again after those.
+        // Failure clears the fingerprint (`import`); `settle` retries longer.
         import().await;
         settle().await;
         let failed = outcome() == Outcome::Failed;
@@ -606,14 +528,11 @@ fn refresh(throttled: bool) {
     });
 }
 
-/// `$SHELL -l -i -c` printing the marker and `env -0`: no terminal, stdin
-/// from /dev/null, in its own process group (killed with everything it
-/// started when `limit` passes: `TIMEOUT`, or a `SETTLE_LIMITS` bound). The parent Claude session's own keys are
-/// not passed in, so what comes back is the person's setup.
+/// `$SHELL -l -i -c` printing marker and `env -0`: no tty, stdin null, own
+/// process group killed at `limit`; no parent Claude keys passed in.
 async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String> {
     let mut cmd = tokio::process::Command::new(shell);
-    // The environment between two markers: output with both is a whole read; anything else (a
-    // startup file that replaced the shell first, a shell cut off mid-print) is a failed one.
+    // Both markers: a whole read; else (exec'd rc, cut-off shell) failed.
     cmd.args([
         "-l",
         "-i",
@@ -624,9 +543,7 @@ async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String>
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::null())
     .kill_on_drop(true);
-    // Only the identity a login shell starts from, as a terminal gives it:
-    // nothing of the daemon's own environment (a sandboxed starter's proxy,
-    // PATH or endpoints) can come back as "the login environment".
+    // Only a terminal's login identity; no daemon proxy, PATH or endpoints.
     cmd.env_clear();
     for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"] {
         if let Some(v) = std::env::var_os(key) {
@@ -641,9 +558,7 @@ async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String>
     cmd.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("SHELL", shell)
         .env("ACPMUX_LOGIN_ENV", "0");
-    // Its own session: no controlling terminal (an interactive shell cannot
-    // take the terminal a foreground daemon runs in), and its process group
-    // id is its pid (killed as a group on timeout).
+    // New session: no controlling tty; pgid = pid, killed as a group.
     #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
@@ -666,10 +581,8 @@ async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String>
         Some(stdout) => read_env_block(stdout, marker, deadline).await,
         None => None,
     };
-    // The shell ends right after its last printf. What its startup files left running in the
-    // background (`cmd &`) keeps running, as after a terminal's login shell; it may hold the
-    // pipe open, so the read above ends at the end marker, never at the pipe's end. Only a shell
-    // still running at the deadline is ended, with its process group.
+    // rc background jobs survive and may hold the pipe (read stops at the
+    // end marker); only a shell alive at the deadline is group-killed.
     if tokio::time::timeout_at(deadline, child.wait()).await.is_err() {
         #[cfg(unix)]
         if let Some(pid) = pid {
@@ -683,14 +596,13 @@ async fn run_shell(shell: &str, marker: &str, limit: Duration) -> Option<String>
     out
 }
 
-/// What follows the run's marker on the line after the environment (`run_shell`).
+/// Suffix of the end marker.
 const END_SUFFIX: &str = "-end";
 /// A login environment larger than this is not one: the read fails.
 const MAX_SHELL_OUTPUT: usize = 16 << 20;
 
-/// The shell's output from the run's marker up to its end marker, read until the end marker
-/// arrives (never the pipe's end, which a background job can hold back); `None` when the pipe
-/// ends, the deadline passes, the output outgrows `MAX_SHELL_OUTPUT` or either marker is missing.
+/// Output between markers, up to the end marker (not EOF); `None` on EOF,
+/// deadline, `MAX_SHELL_OUTPUT` or a missing marker.
 async fn read_env_block(
     mut stdout: impl tokio::io::AsyncRead + Unpin,
     marker: &str,
@@ -719,8 +631,7 @@ async fn read_env_block(
     text.contains(&format!("\n{marker}\n")).then_some(text)
 }
 
-/// The login variables children get: those the daemon's environment lacks,
-/// and inside a Claude Code session the keys the nested scrub removes.
+/// Login vars the daemon lacks, plus nested-scrubbed keys.
 fn for_children(login: Vec<(String, String)>) -> Vec<(String, String)> {
     let nested = std::env::var_os("CLAUDECODE").is_some();
     login
@@ -756,10 +667,8 @@ pub fn path() -> Option<OsString> {
     std::env::var_os("PATH")
 }
 
-/// The PATH an agent sees: [`path`] with the directory of the app's bundled
-/// CLI (`CMUX_BUNDLED_CLI_PATH`, set by the app that started this daemon)
-/// first, so `cmux` in an agent chat is that app's CLI and not one the login
-/// PATH lists earlier (cx-c6xdh). Plain [`path`] without that variable.
+/// [`path`] with `CMUX_BUNDLED_CLI_PATH`'s dir first, so `cmux` is the
+/// app's CLI, not the login PATH's (cx-c6xdh).
 pub fn agent_path() -> Option<OsString> {
     let path = path();
     let Some(bin) = std::env::var_os(BUNDLED_CLI_ENV)
@@ -774,19 +683,13 @@ pub fn agent_path() -> Option<OsString> {
     joined.or(path)
 }
 
-/// A profile's, preset's or session's own PATH `own`, then every
-/// [`agent_path`] directory it does not list, each directory once. A PATH a
-/// preset saved (the Chief's built-in subagent preset takes the daemon's PATH
-/// when it is installed, which can be before the login import, or a launchd
-/// start's bare `/usr/bin:/bin:/usr/sbin:/sbin`) must not hide the login
-/// PATH's tools: the harness is looked up on this PATH (`claude`), and so is
-/// every tool it runs.
+/// `own` PATH, then each unlisted [`agent_path`] dir, once each. A saved
+/// PATH (the Chief's subagent preset may take a pre-import or bare launchd
+/// one) must not hide login tools: `claude` and its tools resolve here.
 ///
-/// The app's bundled CLI directory stays first even over the profile's own
-/// PATH: a preset or profile that saved a PATH listing `/usr/local/bin` or
-/// `/opt/homebrew/bin` first (where cmux classic links its `cmux`) made
-/// `cmux` in that chat classic's CLI, and its commands opened cmux classic
-/// next to NEXT (ask-3b6366d31e: agents kept opening cmux classic).
+/// The bundled CLI dir stays first even over `own`: a saved PATH with
+/// `/usr/local/bin` or `/opt/homebrew/bin` first made `cmux` cmux classic's
+/// CLI next to NEXT (ask-3b6366d31e).
 pub fn with_agent_path(own: &str) -> String {
     with_bundled_first(own, agent_path(), bundled_bin_dir())
 }
@@ -798,7 +701,7 @@ fn with_bundled_first(own: &str, login: Option<OsString>, bundled: Option<String
     merge_paths(bundled.into_iter().chain(own.split(':').map(str::to_owned)).chain(login))
 }
 
-/// The directory of the app's bundled CLI (`CMUX_BUNDLED_CLI_PATH`), when absolute.
+/// Bundled CLI dir, if absolute.
 fn bundled_bin_dir() -> Option<String> {
     std::env::var_os(BUNDLED_CLI_ENV)
         .map(std::path::PathBuf::from)
@@ -807,18 +710,14 @@ fn bundled_bin_dir() -> Option<String> {
         .map(|bin| bin.to_string_lossy().into_owned())
 }
 
-/// The `cmux` CLI this daemon runs: `CMUX_BIN` when set, else the bundled CLI
-/// of the app that started this daemon (`CMUX_BUNDLED_CLI_PATH`), else `cmux`
-/// on PATH. Never PATH first: on a Mac with cmux classic installed, the bare
-/// `cmux` on the daemon's login PATH is classic's CLI, and `cmux agent open`,
-/// `cmux customize`, `cmux window screenshot` or a token mint through it
-/// launched cmux classic while NEXT was the app in use (ask-3b6366d31e).
+/// `CMUX_BIN`, else the app's bundled CLI (`CMUX_BUNDLED_CLI_PATH`), else
+/// `cmux` on PATH. Never PATH first: there it can be cmux classic's CLI,
+/// which launched classic next to NEXT (ask-3b6366d31e).
 pub fn cmux_cli() -> OsString {
     cmux_cli_from(std::env::var_os("CMUX_BIN"), std::env::var_os(BUNDLED_CLI_ENV), |p| p.is_file())
 }
 
-/// [`cmux_cli`] with `CMUX_BIN` from `cmux_bin` (a chat's env through
-/// [`crate::tool_env`], say) instead of this process's.
+/// [`cmux_cli`] taking `CMUX_BIN` from `cmux_bin`.
 pub fn cmux_cli_or(cmux_bin: Option<String>) -> OsString {
     cmux_cli_from(cmux_bin.map(OsString::from), std::env::var_os(BUNDLED_CLI_ENV), |p| p.is_file())
 }
@@ -867,8 +766,7 @@ pub fn imported_keys() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Secret variable names the login shell sets whose values this process
-/// does not hold (the shell has not answered since a cached start).
+/// Secret names set by the shell whose values aren't held yet.
 pub fn missing_secret_names() -> Vec<String> {
     let st = STATE.read().unwrap_or_else(|e| e.into_inner());
     let have = |n: &str| {
@@ -889,8 +787,7 @@ fn pairs() -> Vec<(String, String)> {
 
 static EXTRA_ALLOW: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-/// Names the person added to the allow-list (`loginEnvAllow` in
-/// config.json; default empty). Exact names, or a prefix ending in `*`.
+/// `loginEnvAllow` (config.json): exact names or `prefix*`.
 pub fn set_extra_allow(names: Vec<String>) {
     *EXTRA_ALLOW.write().unwrap_or_else(|e| e.into_inner()) = names;
 }
@@ -899,14 +796,12 @@ fn is_on(v: Option<String>) -> bool {
     v.is_some_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
 }
 
-/// The person's own switch: the daemon's environment (not a parent Claude
-/// Code session's) or the login shell. Only this one unlocks secrets.
+/// Person's switch (daemon env, not nested, or login); unlocks secrets.
 fn person_switch(key: &str) -> bool {
     is_on(std::env::var(key).ok().filter(|_| daemon_has(key)).or_else(|| var(key)))
 }
 
-/// A harness profile's own switch. Any local client can add a profile (an
-/// agent too, through ACPMUX_SOCKET), so it unlocks only non-secret names.
+/// Any local client (via ACPMUX_SOCKET) adds profiles: non-secrets only.
 fn profile_switch(key: &str, profile: Option<&BTreeMap<String, String>>) -> bool {
     is_on(profile.and_then(|p| p.get(key).cloned()))
 }
@@ -939,15 +834,12 @@ fn vertex_allowed(key: &str, value: &str, profile: Option<&BTreeMap<String, Stri
         || (profile_switch("CLAUDE_CODE_USE_VERTEX", profile) && !is_secret(key, value))
 }
 
-/// The Azure names a profile's Foundry switch may unlock: the tenant, the client id and the
-/// cloud, never a secret (`AZURE_CLIENT_SECRET`, a certificate password).
+/// Non-secret Azure names a profile's Foundry switch may unlock.
 const AZURE_PUBLIC: [&str; 4] =
     ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_AUTHORITY_HOST", "AZURE_CONFIG_DIR"];
 
-/// Claude Code on Microsoft Foundry without `ANTHROPIC_FOUNDRY_API_KEY` signs in with Entra ID
-/// through Azure's default credential chain, which reads `AZURE_*` (a service principal's
-/// `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_CLIENT_SECRET`, a workload identity's
-/// `AZURE_FEDERATED_TOKEN_FILE`). Codex's `AZURE_OPENAI_API_KEY` stays Codex's.
+/// Foundry without `ANTHROPIC_FOUNDRY_API_KEY` uses Entra ID via Azure's
+/// credential chain (`AZURE_*`); `AZURE_OPENAI_API_KEY` stays Codex's.
 fn azure_allowed(key: &str, value: &str, profile: Option<&BTreeMap<String, String>>) -> bool {
     key.starts_with("AZURE_")
         && key != "AZURE_OPENAI_API_KEY"
@@ -957,54 +849,36 @@ fn azure_allowed(key: &str, value: &str, profile: Option<&BTreeMap<String, Strin
                 && profile_switch("CLAUDE_CODE_USE_FOUNDRY", profile)))
 }
 
-/// The allow-list: which login-shell variables a child of `family`
-/// (`claude`, `codex`, `gemini`, `muse`, a `PROVIDER_FAMILIES` one, else none) gets. Every other variable stays in the
-/// daemon (GITHUB_TOKEN, GH_TOKEN, NPM_TOKEN, ...), unless the person adds
-/// its name to `loginEnvAllow`.
+/// Login vars a child of `family` gets (`claude`, `codex`, `gemini`, `muse`,
+/// `PROVIDER_FAMILIES`); others (GITHUB_TOKEN, ...) need `loginEnvAllow`.
 ///
-/// - Every child: PATH (login PATH first); version-manager variables that
-///   find the binary (MISE_*, ASDF_*, NVM_*, VOLTA_*, never a secret under
-///   them; BUN_INSTALL); proxies (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY,
-///   NO_PROXY, both cases); custom CA (NODE_EXTRA_CA_CERTS, SSL_CERT_FILE,
-///   SSL_CERT_DIR).
-/// - Claude: ANTHROPIC_*, CLAUDE_* (CLAUDE_CODE_* included), DISABLE_* and
-///   *_TELEMETRY. With the person's own CLAUDE_CODE_USE_BEDROCK (daemon env
-///   or login shell): AWS_*; with only a profile's switch: AWS_PROFILE,
-///   AWS_REGION, AWS_DEFAULT_REGION, AWS_CONFIG_FILE,
-///   AWS_SHARED_CREDENTIALS_FILE. With the person's own
-///   CLAUDE_CODE_USE_VERTEX: GOOGLE_*, CLOUDSDK_*, GCLOUD_*, CLOUD_ML_REGION,
-///   VERTEX_REGION_* (not secret); with only a profile's switch, the
-///   non-secret ones of those. With the person's own CLAUDE_CODE_USE_FOUNDRY:
-///   AZURE_* but AZURE_OPENAI_API_KEY (Entra ID sign-in); with only a profile's switch,
-///   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_AUTHORITY_HOST, AZURE_CONFIG_DIR.
-/// - Codex: OPENAI_*, CODEX_*.
-/// - Gemini: GEMINI_* and GOOGLE_* (the CLI/API and Vertex credentials).
-/// - Muse: MUSE_* and META_* (the official CLI and API credentials).
-/// - OpenCode, OpenCode v2, pi, omp, Prime, cmux Harness (pi's loop) and Hermes: the fixed
-///   provider-key names in `PROVIDER_KEYS`, never a prefix.
-/// - Not here: a name delivered in `~/.config/cmux/machine-secrets.env`
-///   passes only on the local spawn paths (`pairs_for`), never through this
-///   rule, so nested-session restoration (`nested_overrides`), `${env:VAR}`
-///   references and remote-origin launches never gain it.
+/// - All: PATH (login first); MISE_*, ASDF_*, NVM_*, VOLTA_* (no secrets),
+///   BUN_INSTALL; *_PROXY (both cases); NODE_EXTRA_CA_CERTS, SSL_CERT_*.
+/// - Claude: ANTHROPIC_*, CLAUDE_*, DISABLE_*, *_TELEMETRY. The person's own
+///   CLAUDE_CODE_USE_BEDROCK/_VERTEX/_FOUNDRY adds AWS_*; GOOGLE_*,
+///   CLOUDSDK_*, GCLOUD_*, CLOUD_ML_REGION, VERTEX_REGION_*; AZURE_* but
+///   AZURE_OPENAI_API_KEY. A profile's switch adds only non-secret ones
+///   (AWS_PROFILE, AWS_*REGION, AWS_CONFIG_FILE,
+///   AWS_SHARED_CREDENTIALS_FILE; `AZURE_PUBLIC`).
+/// - Codex: OPENAI_*, CODEX_*. Gemini: GEMINI_*, GOOGLE_*. Muse: MUSE_*, META_*.
+/// - OpenCode (v1, v2), pi, omp, Prime, cmux Harness, Hermes: `PROVIDER_KEYS`.
+/// - `machine-secrets.env` names pass only local spawns (`pairs_for`), never
+///   `nested_overrides`, `${env:VAR}` or remote launches.
 ///
-/// Known limit: the family comes from the profile (`config::derive_family`),
-/// and any local client can add a profile (an agent through ACPMUX_SOCKET).
-/// A profile whose id or argv names `claude` gets the Claude list
-/// (ANTHROPIC_*, CLAUDE_CODE_OAUTH_TOKEN): the same reach an agent has by
-/// running `zsh -lic env` itself.
+/// Known limit: any local client can add a profile (`config::derive_family`);
+/// one naming `claude` gets the Claude list, as `zsh -lic env` would.
 pub fn allowed(key: &str, value: &str, family: Option<&str>) -> bool {
     allowed_with(key, value, family, None)
 }
 
-/// `allowed`, with the harness profile's env deciding the Bedrock and
-/// Vertex conditions too.
+/// `allowed`; profile env sets Bedrock/Vertex.
 pub fn allowed_with(
     key: &str,
     value: &str,
     family: Option<&str>,
     profile: Option<&BTreeMap<String, String>>,
 ) -> bool {
-    // No DIRENV_: DIRENV_DIFF and DIRENV_WATCHES encode .envrc diffs, which can hold secrets.
+    // No DIRENV_: its diffs can hold secrets.
     const COMMON_PREFIXES: [&str; 4] = ["MISE_", "ASDF_", "NVM_", "VOLTA_"];
     const COMMON: [&str; 12] = [
         "PATH",
@@ -1020,10 +894,8 @@ pub fn allowed_with(
         "NODE_EXTRA_CA_CERTS",
         "SSL_CERT_FILE",
     ];
-    // An exact name the person added always comes in (another harness's login
-    // still never reaches an agent: `agent/foreign_login.rs`); a prefix they added,
-    // like the version-manager prefixes, never brings in a secret
-    // (MISE_GITHUB_TOKEN, NVM_AUTH_HEADER).
+    // An added exact name passes (foreign logins excepted: `agent/foreign_login.rs`);
+    // an added prefix never admits a secret.
     if extra_exact(key) || COMMON.contains(&key) || key == "SSL_CERT_DIR" {
         return true;
     }
@@ -1032,8 +904,7 @@ pub fn allowed_with(
     {
         return true;
     }
-    // A provider key's own family (`foreign_login::provider_key_owner`): Codex's
-    // AZURE_OPENAI_API_KEY, Grok's XAI_API_KEY, DeepSeek's DEEPSEEK_API_KEY.
+    // A provider key of its own family (`foreign_login::provider_key_owner`).
     if family.is_some()
         && PROVIDER_KEYS.contains(&key)
         && crate::agent::foreign_login::provider_key_owner(key) == family
@@ -1059,23 +930,15 @@ pub fn allowed_with(
     }
 }
 
-/// The harnesses that sign in with any provider's API key: OpenCode and
-/// OpenCode v2 (`opencode2`, which uses OpenCode's provider credentials), pi
-/// and its forks omp and Prime Agent, cmux Harness (pi's model loop) and
-/// Hermes. Not DeepSeek Harness (`dsh`): its key lives in
-/// `~/.dsh/.credentials.yaml`.
+/// Harnesses signing in with any provider key: OpenCode (v2 too), pi, omp,
+/// Prime Agent, cmux Harness, Hermes. Not `dsh`: key in `~/.dsh/.credentials.yaml`.
 pub(crate) const PROVIDER_FAMILIES: [&str; 7] =
     ["opencode", "opencode-v2", "pi", "omp", "prime", "cmux-harness", "hermes"];
 
-/// The provider keys (and base URLs) those harnesses read from their
-/// environment. Exact names, never a prefix: a prefix would bring in any
-/// secret that shares it (`OPENAI_ORG_TOKEN`, `GROQ_SECRET`). Every key is a
-/// secret by name, so only its name reaches the cache (`save_cache`); a base
-/// URL is cached by value unless it carries a credential (`is_secret`).
-/// Not here: cloud credentials (AWS_*, Vertex ADC), which only Claude's
-/// Bedrock and Vertex switches unlock, and GitHub tokens. The same list keeps
-/// these keys in the daemon's own env from other agents
-/// (`agent/foreign_login.rs`).
+/// Provider keys and base URLs those harnesses read; exact names, as a prefix
+/// admits secrets (`OPENAI_ORG_TOKEN`). Keys cache by name only (`save_cache`),
+/// URLs by value unless `is_secret`. No AWS_*/Vertex ADC or GitHub tokens. Also
+/// keeps these from other agents (`agent/foreign_login.rs`).
 pub(crate) const PROVIDER_KEYS: [&str; 26] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_BASE_URL",
@@ -1120,8 +983,7 @@ fn extra_prefix(key: &str) -> bool {
     })
 }
 
-/// Login keys the daemon itself reads (routing and installation discovery), passed to a child only
-/// when the allow-list passes them.
+/// Login keys the daemon reads, passed on only if allow-listed.
 const INTERNAL: [&str; 4] = [
     // The daemon's own routing and install keys (the CodeRouter route key is gone).
     "SUBROUTER_URL",
@@ -1130,8 +992,7 @@ const INTERNAL: [&str; 4] = [
     "XDG_CONFIG_HOME",
 ];
 
-/// Whether a login variable is kept at all (memory and cache): allowed for
-/// some family (its Bedrock, Vertex or Foundry condition aside), or read by the daemon.
+/// Kept at all: allowed for some family (conditions aside) or daemon-read.
 fn storable(key: &str, value: &str) -> bool {
     INTERNAL.contains(&key)
         || delivered(key)
@@ -1158,8 +1019,7 @@ fn storable(key: &str, value: &str) -> bool {
         || (key.starts_with("VERTEX_REGION_") && !is_secret(key, value))
 }
 
-/// A login variable a profile or route may name as `${env:VAR}`: only one
-/// some harness may get (the allow-list or `loginEnvAllow`).
+/// A `${env:VAR}` source: only a var some harness may get.
 pub fn allowed_var(key: &str) -> Option<String> {
     let v = var(key)?;
     (allowed(key, &v, None)
@@ -1171,25 +1031,22 @@ pub fn allowed_var(key: &str) -> Option<String> {
     .then_some(v)
 }
 
-/// Where [`vault_env`] reads the vault env: `vault::env_for_children`, set by the vault's
-/// worker when it starts (only a daemon starts it). The vault is a higher module, so it hands
-/// its reader down here instead of this module calling up into it.
-// test-hook-allow: not a test hook; the vault worker sets it once, and no test does
+/// [`vault_env`]'s reader `vault::env_for_children`, set by the daemon's vault
+/// worker; handed down, as vault is a higher module.
+// test-hook-allow: vault worker sets it
 static VAULT_ENV: std::sync::OnceLock<fn() -> Vec<(String, String)>> = std::sync::OnceLock::new();
 
-/// Called by the vault's worker (`vault::start_worker`) before it marks the vault active.
+/// `vault::start_worker` sets it first.
 pub(crate) fn set_vault_env(read: fn() -> Vec<(String, String)>) {
     let _ = VAULT_ENV.set(read);
 }
 
-/// The vault env every local agent of this daemon gets (`vault::env_for_children`). Empty
-/// outside a daemon, as that is.
+/// Vault env for local agents; empty outside a daemon.
 pub(crate) fn vault_env() -> Vec<(String, String)> {
     VAULT_ENV.get().map_or_else(Vec::new, |read| read())
 }
 
-/// Profile and route references must not recover a machine value from the
-/// daemon's inherited environment after the local-only overlay refuses it.
+/// Never fetch a refused machine value from inherited env.
 pub(crate) fn reference_var(key: &str) -> Option<String> {
     let _ = machine::read();
     if machine::names().contains(key) {
@@ -1198,15 +1055,13 @@ pub(crate) fn reference_var(key: &str) -> Option<String> {
     allowed_var(key).or_else(|| std::env::var(key).ok())
 }
 
-/// A nested Claude scrub runs after login env is applied. Restore only the
-/// current local machine declarations it removed; never restore an inherited
-/// value or expose this overlay to remote-origin launches.
+/// Restore local machine keys a nested Claude scrub cut; not
+/// inherited ones, nor for remote launches.
 pub(crate) fn restore_machine_tokio(cmd: &mut tokio::process::Command) {
     cmd.envs(nested_local(vault_env(), machine::read()));
 }
 
-/// The nested-Claude keys of the local overlay a scrub removed, in the order
-/// a launch puts them back: the vault's, then `machine.env`'s.
+/// Scrubbed local overlay keys, vault's then `machine.env`'s.
 pub(crate) fn nested_local(
     vault: Vec<(String, String)>,
     machine: BTreeMap<String, String>,
@@ -1218,9 +1073,8 @@ pub(crate) fn nested_local(
         .collect()
 }
 
-/// The login, vault and machine values every local child gets whatever its family (the
-/// allow-list's common part and `loginEnvAllow`), with the profile `profile` deciding the
-/// Bedrock and Vertex conditions. A family's own keys and the daemon's own env are not here.
+/// Values every local child gets (common allow-list, `loginEnvAllow`);
+/// `profile` sets Bedrock/Vertex. No family keys or daemon env.
 pub(crate) fn every_child_pairs(
     profile: Option<&BTreeMap<String, String>>,
 ) -> Vec<(String, String)> {
@@ -1240,10 +1094,8 @@ fn pairs_with(
     vault: Vec<(String, String)>,
     machine: BTreeMap<String, String>,
 ) -> Vec<(String, String)> {
-    // A name delivered to this machine (`cmux cloud deliver-secrets`) goes to
-    // every local child: the person sent it for this machine's shells and
-    // agents, except another harness's login (`agent/foreign_login.rs`).
-    // Remote-origin launches never call this (`apply_remote_tokio`).
+    // Delivered names (`cmux cloud deliver-secrets`) go to every local child but
+    // foreign logins; never remote (`apply_remote_tokio`).
     let names = machine::names();
     let values: BTreeMap<_, _> = pairs()
         .into_iter()
@@ -1251,15 +1103,13 @@ fn pairs_with(
             !names.contains(k) && (allowed_with(k, v, family, profile) || delivered(k))
         })
         .collect();
-    // Read literals at the local spawn boundary; never expose them through
-    // var/allowed_var/nested_overrides or persist them in login-env.json.
-    // Explicit profile/preset/session env is applied after this overlay.
+    // Literals read here only: not via var/allowed_var/nested_overrides,
+    // not in login-env.json.
     overlay(values, vault, machine)
 }
 
-/// The local overlay over the allow-listed login values: the person's vault
-/// (`crate::vault`), then this machine's delivered `machine.env`, which is
-/// specific to it. Profile, preset and session env go on after it.
+/// Login values, then vault (`crate::vault`), then `machine.env`;
+/// profile/preset/session env go after.
 pub(crate) fn overlay(
     login: BTreeMap<String, String>,
     vault: Vec<(String, String)>,
@@ -1276,15 +1126,12 @@ pub(crate) fn machine_env_path(home: &std::path::Path) -> std::path::PathBuf {
     machine::path(home)
 }
 
-/// Whether an env name may come from a person's or machine's declarations:
-/// never a loader, shell bootstrap, PATH/HOME or `CMUX_`/`ACPMUX_` name.
+/// Not a loader, bootstrap, PATH/HOME or `CMUX_`/`ACPMUX_` name.
 pub(crate) fn machine_env_name_allowed(name: &str) -> bool {
     machine::allowed_name(name)
 }
 
-/// Login values of the keys `config::scrub_nested_claude_env` removes (a
-/// daemon inside a Claude Code session), within the allow-list of
-/// `family`: the scrub puts these back.
+/// `family`'s allowed login values `config::scrub_nested_claude_env` cut.
 pub(crate) fn nested_overrides(family: Option<&str>) -> Vec<(String, String)> {
     if std::env::var_os("CLAUDECODE").is_none() {
         return Vec::new();
@@ -1302,12 +1149,9 @@ pub(crate) fn nested_overrides(family: Option<&str>) -> Vec<(String, String)> {
     nested.into_iter().filter(|(k, v)| allowed(k, v, family)).collect()
 }
 
-/// The environment a harness of `family` with the profile env `profile`
-/// starts with, as `harness_health::probe::run_for` prepares it: the
-/// daemon's own (less a nested Claude Code session's keys), the
-/// allow-listed login values over it, then `profile`. For sign-in checks
-/// that read the environment instead of spawning; the values stay in this
-/// process's memory.
+/// A `family` harness's start env, as `harness_health::probe::run_for` builds:
+/// daemon env (no nested Claude keys), login values, `profile`. For
+/// non-spawning sign-in checks.
 pub fn effective_for(
     family: Option<&str>,
     profile: &BTreeMap<String, String>,
@@ -1316,8 +1160,7 @@ pub fn effective_for(
     effective_with(family, profile, daemon_values(), vault, machine)
 }
 
-/// [`effective_for`] over a given daemon env (less `machine.env`'s names), vault entries
-/// (`vault::env_for_children`) and `machine.env` values, as one launch reads them once.
+/// [`effective_for`] over given daemon, vault and `machine.env` values, read once.
 pub(crate) fn effective_with(
     family: Option<&str>,
     profile: &BTreeMap<String, String>,
@@ -1326,13 +1169,12 @@ pub(crate) fn effective_with(
     machine: BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let nested = std::env::var_os("CLAUDECODE").is_some();
-    // A launch's scrub removes the nested keys, then puts back the login
-    // values, the vault's and `machine.env`'s (`restore_machine_tokio`).
+    // Scrub cuts nested keys; login, vault, `machine.env` go back.
     let mut restored = nested_overrides(family);
     restored.extend(nested_local(vault.clone(), machine.clone()));
     let local = pairs_with(family, Some(profile), vault, machine);
     let mut env = layered(daemon, nested, local, restored, profile);
-    // A launch adds the Cloud machine's route where nothing set one; a check sees the same.
+    // Cloud route if unset, as at launch.
     crate::cloud_model_plane::fill_map(&mut env);
     env
 }
@@ -1342,15 +1184,13 @@ pub(crate) fn machine_values() -> BTreeMap<String, String> {
     machine::read()
 }
 
-/// The daemon's own env less `machine.env`'s names, for [`effective_with`]; call after
-/// [`machine_values`], which records those names.
+/// Daemon env less `machine.env` names; after [`machine_values`].
 pub(crate) fn daemon_values() -> Vec<(String, String)> {
     let names = machine::names();
     std::env::vars().filter(|(key, _)| !names.contains(key)).collect()
 }
 
-/// `effective_for`'s layering, pure: `daemon` (its nested Claude keys
-/// dropped when `nested`), then `login`, then `restored`, then `profile`.
+/// Pure: `daemon` (less nested keys), `login`, `restored`, `profile`.
 pub(crate) fn layered(
     daemon: impl IntoIterator<Item = (String, String)>,
     nested: bool,
@@ -1368,8 +1208,7 @@ pub(crate) fn layered(
     env
 }
 
-/// Apply the allow-listed login environment every child gets (PATH,
-/// version managers, proxies, CA) to a command.
+/// Every child's allowed login env (PATH, proxies, CA).
 pub fn apply_std(cmd: &mut std::process::Command) {
     let values = pairs_for(None, None);
     for key in machine::names() {
@@ -1387,9 +1226,7 @@ pub fn apply_tokio(cmd: &mut tokio::process::Command) {
     cmd.envs(values);
 }
 
-/// The allow-listed login environment for a harness of `family`, with
-/// [`agent_path`] as its PATH. `profile` is the harness profile's own env
-/// (its Bedrock/Vertex switch).
+/// `family`'s login env, PATH [`agent_path`]; `profile` sets Bedrock/Vertex.
 pub fn apply_tokio_for(
     cmd: &mut tokio::process::Command,
     family: Option<&str>,
@@ -1400,7 +1237,7 @@ pub fn apply_tokio_for(
         cmd.env_remove(key);
     }
     cmd.envs(values);
-    // A Cloud machine's model route where nothing above set one (`cloud_model_plane.rs`).
+    // Cloud model route if unset.
     crate::cloud_model_plane::fill_tokio(cmd, true);
     if let Some(path) = agent_path() {
         cmd.env("PATH", path);
@@ -1417,19 +1254,14 @@ pub fn apply_tokio_for(
     }
 }
 
-/// The fixed login-derived subset a remote-origin harness may receive.
-///
-/// Only the resolved executable search path crosses this boundary. The
-/// person's `loginEnvAllow`, provider variables, proxy variables and shell
-/// startup layer are local authority and are never inherited by a remote
-/// process. A remote profile may still name an explicit `${env:...}` value;
-/// resolving that reference is the profile owner's authorization.
+/// A remote-origin harness gets only the login PATH. `loginEnvAllow`,
+/// provider, proxy and shell-startup values are local authority. A remote
+/// profile may still name `${env:...}`: its owner's authorization.
 pub fn apply_remote_tokio(cmd: &mut tokio::process::Command) {
     if let Some(path) = agent_path() {
         cmd.env("PATH", path);
     }
-    // On a Cloud machine its own model route (root-owned, no credential) is the machine's, not
-    // the remote caller's authority: a chat the Mac started there reaches the edge too.
+    // Cloud route (root-owned, no credential) is the machine's: remote chats use it.
     crate::cloud_model_plane::fill_tokio(cmd, false);
 }
 
@@ -1444,7 +1276,7 @@ pub fn apply_std_for(
         cmd.env_remove(key);
     }
     cmd.envs(values);
-    // A Cloud machine's model route where nothing above set one (`cloud_model_plane.rs`).
+    // Cloud model route if unset.
     crate::cloud_model_plane::fill_std(cmd, true);
     if let Some(path) = agent_path() {
         cmd.env("PATH", path);
@@ -1461,18 +1293,14 @@ pub fn apply_std_for(
     }
 }
 
-/// The app's URL opener next to its bundled CLI (`<Resources>/bin/cmux-open-url`,
-/// scripts/cmux-next/url-open), by the bare name an agent finds first on [`agent_path`].
+/// `<Resources>/bin/cmux-open-url` (scripts/cmux-next/url-open), on [`agent_path`].
 const URL_OPENER: &str = "cmux-open-url";
 
-/// The `BROWSER` an agent gets: the app's URL opener, as the app's terminals get
-/// (BundledCLIEnvironment.swift), so a sign-in or device-code page a tool opens
-/// (`gh auth login`, `aws sso login`, Python's webbrowser, `open <url>`) lands in a
-/// cmux browser tab and not in the default browser. Set before the agent's shells
-/// run the user's files, so a `.zprofile` that sets `BROWSER=open` only when it is
-/// unset (prezto's stock one) keeps it. `None` when this daemon already has a
-/// `BROWSER` or the person added `BROWSER` to `loginEnvAllow` (theirs wins), or
-/// without a bundled CLI whose bin dir holds an executable opener (an older app).
+/// Agents' `BROWSER`: the URL opener, as the app's terminals get
+/// (BundledCLIEnvironment.swift), so sign-in pages (`gh auth login`) open in
+/// a cmux tab. Set before user files run, so prezto's if-unset `.zprofile`
+/// keeps it. `None` if `BROWSER` is set or in `loginEnvAllow`, or without an
+/// executable bundled opener (older app).
 pub fn agent_browser_env() -> Option<&'static str> {
     if std::env::var_os("BROWSER").is_some_and(|v| !v.is_empty()) || extra_exact("BROWSER") {
         return None;
@@ -1495,23 +1323,16 @@ fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
-/// The app's agent zsh layer, `<Resources>/cmux-cli-path/zsh-agent`, next to
-/// the bundled CLI (`<Resources>/bin/cmux`).
+/// Agent zsh layer, beside `<Resources>/bin/cmux`.
 const AGENT_ZSH_LAYER: &str = "cmux-cli-path/zsh-agent";
 /// The user's ZDOTDIR while the agent layer stands in for it.
 pub const AGENT_USER_ZDOTDIR_ENV: &str = "CMUX_CLI_AGENT_ZDOTDIR";
 
-/// The variables that keep the app's `cmux` first in the shells an agent
-/// starts for its commands. [`agent_path`] puts it first in the agent's own
-/// PATH, but Codex and Claude Code run each command in a fresh `zsh -lc`,
-/// which reads the user's `.zprofile` again; that often prepends
-/// `~/.local/bin`, where an old PyPI `cmux` lives (0.13.4 lacks this app's
-/// verbs). `ZDOTDIR` names the app's agent layer
-/// (Resources/cmux-cli-path/zsh-agent/.zshenv), which runs the user's files
-/// from the user's ZDOTDIR, saved in [`AGENT_USER_ZDOTDIR_ENV`], and moves the
-/// bundled CLI back to the front after each. Returns (the layer for
-/// `ZDOTDIR`, the user's ZDOTDIR or none); `None` without a bundled CLI or
-/// without the layer next to it (an older app). Other shells ignore ZDOTDIR.
+/// Keeps the app's `cmux` first in agents' shells: Codex/Claude Code run each
+/// command in a fresh `zsh -lc`; `.zprofile` may prepend an old PyPI `cmux`
+/// (0.13.4 lacks our verbs). `ZDOTDIR` names the agent layer (zsh-agent/.zshenv):
+/// it runs user files from [`AGENT_USER_ZDOTDIR_ENV`], then re-fronts the CLI.
+/// Returns (layer, user ZDOTDIR); `None` without CLI or layer (older app). Zsh only.
 pub fn agent_shell_env() -> Option<(OsString, Option<OsString>)> {
     let resources = std::env::var_os(BUNDLED_CLI_ENV)
         .map(PathBuf::from)
@@ -1521,8 +1342,7 @@ pub fn agent_shell_env() -> Option<(OsString, Option<OsString>)> {
     if !layer.join(".zshenv").is_file() {
         return None;
     }
-    // The user's ZDOTDIR: the daemon's, else the login shell's. A daemon
-    // started from an agent's shell already has the layer: keep its saved one.
+    // Daemon's, else login's; already the layer: keep the saved one.
     let current = std::env::var_os("ZDOTDIR").or_else(|| var("ZDOTDIR").map(OsString::from));
     let user = match current {
         Some(dir) if std::path::Path::new(&dir) == layer => {
@@ -1534,11 +1354,8 @@ pub fn agent_shell_env() -> Option<(OsString, Option<OsString>)> {
     Some((layer.into_os_string(), user))
 }
 
-/// Parse `env -0` output: (variables worth importing, the login PATH).
-/// Output before the marker line is rc-file chatter (`run_shell` takes only
-/// output that holds the marker; without one, anything printed before `env`
-/// ran is discarded up to the last newline). Shell-private and per-process
-/// variables are dropped.
+/// Parse `env -0`: (importable vars, login PATH). Text before the marker is rc
+/// chatter (see `run_shell`); shell-private, per-process vars dropped.
 pub(crate) fn parse_env0(text: &str, marker: &str) -> (Vec<(String, String)>, Option<String>) {
     let marker = format!("\n{marker}\n");
     let text = match text.rfind(&marker) {
@@ -1590,9 +1407,7 @@ pub(crate) fn parse_env0(text: &str, marker: &str) -> (Vec<(String, String)>, Op
     (vars, login_path)
 }
 
-/// Whether a variable may hold a credential: a `_`-separated part of its
-/// name is a credential word, or its value is a URL with a user part
-/// (`https://user:pass@proxy`). Such values are never written to the cache.
+/// Credential word in a name part, or a URL with userinfo; never cached.
 pub fn is_secret(key: &str, value: &str) -> bool {
     /// Anywhere in the name (`PGPASSWORD`, `GITHUBTOKEN`).
     const WORDS: [&str; 12] = [
@@ -1664,9 +1479,8 @@ fn save_cache(fingerprint: &str, login: &[(String, String)], login_path: Option<
     let mut vars = BTreeMap::new();
     let mut secret_names = Vec::new();
     for (k, v) in login {
-        // A delivered value is a secret whatever its name (`DEMO`, `STRIPE`). A base URL is
-        // one only when it carries a credential (userinfo, `key=` or `token=` in its query:
-        // `is_secret`); a plain endpoint is cached by value, so a restart has it at once.
+        // Delivered: always secret. Base URL: only with a credential (`is_secret`);
+        // plain ones cache by value for restarts.
         if is_secret(k, v) || delivered(k) {
             secret_names.push(k.clone());
         } else {
@@ -1687,9 +1501,8 @@ fn save_cache(fingerprint: &str, login: &[(String, String)], login_path: Option<
     crate::config::write_atomic_later(&cache_path(), bytes);
 }
 
-/// Files created by cloud apply-machine-config and deliver-secrets. Their
-/// metadata is enough to detect delivery, rotation and deletion; never read
-/// or hash a credential value on the spawn decision path.
+/// Metadata stamp of cloud apply-machine-config/deliver-secrets files;
+/// never reads values.
 fn machine_files_stamp_in(home: &std::path::Path) -> Option<String> {
     let mut any = false;
     let mut stamp = String::new();
@@ -1711,8 +1524,7 @@ fn machine_files_stamp_in(home: &std::path::Path) -> Option<String> {
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_nanos())
                     .unwrap_or(0);
-                // A delivery uses atomic replacement: preserve the identity change
-                // even for a same-length secret written within one mtime tick.
+                // Atomic replace: identity catches same-tick rewrites.
                 #[cfg(unix)]
                 let identity = {
                     use std::os::unix::fs::MetadataExt as _;
@@ -1737,10 +1549,8 @@ fn machine_files_stamp_in(home: &std::path::Path) -> Option<String> {
 /// The largest secrets file read for its names, the applier's limit too.
 const MAX_SECRETS_FILE: u64 = 4 << 20;
 
-/// The names `export NAME=` in `<home>/.config/cmux/machine-secrets.env`,
-/// the receiver's format. Only a regular file of this user, opened without
-/// following a link or blocking on a FIFO, as the applier reads it. The
-/// buffer holding the values is zeroed when dropped; no value is kept.
+/// Names exported in `<home>/.config/cmux/machine-secrets.env`: own regular
+/// file only, no links or FIFO blocking; buffer zeroed on drop.
 fn delivered_names_in(home: &std::path::Path) -> Vec<String> {
     use std::io::Read as _;
     let path = home.join(".config/cmux/machine-secrets.env");
@@ -1795,8 +1605,7 @@ pub(crate) fn machine_files_stamp() -> Option<String> {
     machine_files_stamp_in(&home)
 }
 
-/// The startup files and tool-manager configs a login shell reads: path,
-/// size and mtime of each (absent ones count too), plus the shell itself.
+/// Path, size, mtime of startup files (absent too) and the shell.
 fn fingerprint() -> String {
     use sha2::{Digest, Sha256};
     let shell = std::env::var("SHELL").unwrap_or_default();
@@ -1824,15 +1633,13 @@ fn fingerprint() -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The files `fingerprint` reads and `watch.rs` watches: the login shell's
-/// startup files, tool-manager configs and the shell itself.
+/// Files `fingerprint` reads and `watch.rs` watches.
 fn startup_files() -> Vec<PathBuf> {
     let home =
         std::env::var_os("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
     let zdot = std::env::var_os("ZDOTDIR").map(PathBuf::from).unwrap_or_else(|| home.clone());
     let shell = std::env::var("SHELL").unwrap_or_default();
-    // The shell starts without ZDOTDIR (run_shell), so zsh reads the files in
-    // $HOME; a ZDOTDIR the rc files set is covered too.
+    // No ZDOTDIR at start (run_shell); rc-set ZDOTDIR covered too.
     let mut files: Vec<PathBuf> = [".zshenv", ".zprofile", ".zshrc", ".zlogin"]
         .iter()
         .flat_map(|f| [home.join(f), zdot.join(f)])
@@ -1852,7 +1659,7 @@ fn startup_files() -> Vec<PathBuf> {
         ".config/direnv/direnvrc",
         ".nvmrc",
         ".config/claude/env",
-        // Both machine configuration and delivered secrets can change after daemon startup.
+        // Both can change after startup.
         ".config/cmux/machine.env",
         ".config/cmux/machine-secrets.env",
     ] {
