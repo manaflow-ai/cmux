@@ -56,6 +56,7 @@ export interface TenantPolicyService {
   readonly maxVms: (tenantId: TenantId) => number;
   /** Live snapshots per tenant; a budget separate from VMs. */
   readonly maxSnapshots: (tenantId: TenantId) => number;
+  /** The per-minute budget for `rateClass`: DEV_TEST_RATE_PER_MINUTE off production, else the default. */
   readonly rate: (rateClass: RateClass) => RateRule;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes: number;
@@ -113,7 +114,22 @@ export const DEFAULT_DEV_TEST_MAX_VMS = NO_VM_COUNT_CAP;
 export const PRODUCTION_DEV_TEST_MAX_VMS = 20;
 /** Warm-start pools keep many snapshots per team; snapshots cost storage, not compute. */
 export const DEFAULT_MAX_SNAPSHOTS = 100;
-export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, exec: 300, files: 300 };
+/**
+ * `mesh` is its own bucket: mesh, device and ACL writes used to spend `write`, so a tenant's mesh churn (production ACL
+ * PUTs 429ed on the shared bucket 05:00-05:25Z and 06:25-06:39Z, 2026-11-29) could starve its own VM creates and pauses.
+ * `create` is its own bucket for the same reason (see RateClass).
+ */
+export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, create: 60, exec: 300, files: 300, mesh: 60 };
+/**
+ * Off production every tenant is dev/test, and most of its traffic is one shared staging test team: every drill,
+ * journey and benchmark spends that one team's bucket. At 60 writes/min, when creates still shared the write bucket
+ * with pauses, resumes, deletes, resizes and mesh writes, a pause-resume drill starved a benchmark's creates: they
+ * failed `VM API: HTTP 429` QuotaExceeded (rate) 943 ms into the create, before any provider call (2026-11-29 06:26Z,
+ * cmuxterm-hq#40294), the same shape as the machine-count cap above (#56552). Creates now spend their own `create`
+ * budget. Ten times the default keeps a brake on a runaway loop. Production is unchanged, its listed smoke tenant
+ * included.
+ */
+export const DEV_TEST_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 6000, write: 600, create: 600, exec: 3000, files: 3000, mesh: 600 };
 /** Workers accept request bodies up to 100 MB on most plans; stay under it. */
 export const DEFAULT_MAX_UPLOAD_BYTES = 96 * 1024 * 1024;
 
@@ -138,7 +154,10 @@ export const makeTenantPolicy = (config: PolicyConfig): TenantPolicyService => {
           ? PRODUCTION_DEV_TEST_MAX_VMS
           : DEFAULT_MAX_VMS),
     maxSnapshots: () => config.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS,
-    rate: (rateClass) => ({ perMinute: config.ratePerMinute?.[rateClass] ?? DEFAULT_RATE_PER_MINUTE[rateClass] }),
+    rate: (rateClass) => ({
+      perMinute: config.ratePerMinute?.[rateClass]
+        ?? (config.environment !== "production" ? DEV_TEST_RATE_PER_MINUTE[rateClass] : DEFAULT_RATE_PER_MINUTE[rateClass]),
+    }),
     maxUploadBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
   };
 };

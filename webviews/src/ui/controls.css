@@ -86,22 +86,22 @@
 .ui-btn[data-variant="ghost"] {
   background: transparent;
 }
-.ui-btn[data-variant="ghost"]:hover:not([data-disabled], [data-popup-open]) {
+.ui-btn[data-variant="ghost"]:hover:not([data-disabled], :disabled, [data-popup-open]) {
   background: var(--ds-color-hover);
 }
 /* subtle (the default): a quiet fill at rest, one step stronger on hover. */
 .ui-btn[data-variant="subtle"] {
   background: var(--ds-color-hover);
 }
-.ui-btn[data-variant="subtle"]:hover:not([data-disabled], [data-popup-open]) {
+.ui-btn[data-variant="subtle"]:hover:not([data-disabled], :disabled, [data-popup-open]) {
   background: var(--ds-color-pressed);
 }
 .ui-btn:is([data-variant="ghost"], [data-variant="subtle"])[data-popup-open],
-.ui-btn[data-variant="ghost"]:active:not([data-disabled]) {
+.ui-btn[data-variant="ghost"]:active:not([data-disabled], :disabled) {
   background: var(--ds-color-pressed);
 }
 /* A held subtle button goes one step past its hover, the same distance the ghost one moves. */
-.ui-btn[data-variant="subtle"]:active:not([data-disabled]) {
+.ui-btn[data-variant="subtle"]:active:not([data-disabled], :disabled) {
   background: color-mix(in srgb, var(--ds-color-fg) 6%, var(--ds-color-pressed));
 }
 /* solid: the theme accent (the text colour unless the theme names a hue; never system blue). */
@@ -110,7 +110,7 @@
   color: var(--ds-color-on-accent);
   font-weight: var(--weight-emphasis);
 }
-.ui-btn[data-variant="solid"]:hover:not([data-disabled]),
+.ui-btn[data-variant="solid"]:hover:not([data-disabled], :disabled),
 .ui-btn[data-variant="solid"][data-popup-open] {
   background: color-mix(in srgb, var(--ds-color-accent) 88%, var(--ds-color-on-accent));
 }
@@ -129,11 +129,11 @@
   color: var(--ds-color-on-accent);
 }
 /* Keep destructive solids in the danger colour family while hovering or holding a popup open. */
-.ui-btn[data-danger][data-variant="solid"]:hover:not([data-disabled]),
+.ui-btn[data-danger][data-variant="solid"]:hover:not([data-disabled], :disabled),
 .ui-btn[data-danger][data-variant="solid"][data-popup-open] {
   background: color-mix(in srgb, var(--glass-hue-danger, var(--ds-color-danger)) 88%, var(--ds-color-on-accent));
 }
-.ui-btn[data-disabled] {
+.ui-btn:is([data-disabled], :disabled) {
   opacity: var(--ds-disabled-opacity, 0.6);
 }
 
@@ -156,11 +156,11 @@
   padding-inline: var(--ds-space-3) var(--ds-space-2);
   background: var(--ds-color-hover);
 }
-.ui-button.ui-btn.ui-select-button:hover:not([data-disabled]),
+.ui-button.ui-btn.ui-select-button:hover:not([data-disabled], :disabled),
 .ui-button.ui-btn.ui-select-button[data-popup-open] {
   background: var(--ds-color-pressed);
 }
-.ui-button.ui-btn.ui-select-button:active:not([data-disabled]) {
+.ui-button.ui-btn.ui-select-button:active:not([data-disabled], :disabled) {
   background: color-mix(in srgb, var(--ds-color-fg) 6%, var(--ds-color-pressed));
 }
 .ui-btn.ui-select-button:focus-visible {
@@ -241,7 +241,7 @@
 .ui-switch:dir(rtl)[data-checked] .ui-switch-thumb {
   translate: calc(var(--ui-switch-h) - var(--ui-switch-w)) 0;
 }
-.ui-switch[data-disabled] {
+.ui-switch:is([data-disabled], :disabled) {
   opacity: var(--ds-disabled-opacity, 0.6);
 }
 .ui-switch:focus-visible {
@@ -307,8 +307,43 @@
     ),
     color-mix(in srgb, color-mix(in srgb, var(--cmux-text, CanvasText) 7%, var(--cmux-surface-solid, Canvas)) 88%, transparent)
   );
+  /* QUIET CONTROLS OVER A PICTURE. The window's tint (ThemeTokens.wallpaperTintOpacity, 0.62 dark at
+     its floor) leaves a bright stripe of the art at about #787878 under it: the primary ink reads
+     4.42:1 there and the secondary ink 1.9:1 (control-contrast audit, dark-over-busy-picture). The
+     tint stays as it is; only where a quiet control sits:
+     - its ink is the primary ink (the composer's quiet controls take a step toward it,
+       composerStates.css; a bare glyph or a word on the art needs the whole way), and a disabled
+       one three quarters of it, still quieter than the live ones beside it;
+     - it lays the window's own colour at 14 % under its ink (--ui-picture-backing), the window's
+       tint a little thicker where the control is and nowhere else: hardly a chip, and the primary
+       ink reaches 4.5:1 over the brightest stripe;
+     - an ink it keeps (a sub-agent's tone, Skip's card) lays 40 % instead
+       (--ui-picture-backing-strong).
+     It is an image over the control's own fill, so a hover or pressed fill still shows under it. */
+  --ui-picture-ink: var(--ds-color-fg, var(--cmux-text, CanvasText));
+  --ui-picture-ink-disabled: color-mix(in srgb, var(--ui-picture-ink) 75%, transparent);
+  --ui-picture-backing: linear-gradient(
+    color-mix(in srgb, var(--cmux-surface-solid, Canvas) 14%, transparent),
+    color-mix(in srgb, var(--cmux-surface-solid, Canvas) 14%, transparent)
+  );
+  --ui-picture-backing-strong: linear-gradient(
+    color-mix(in srgb, var(--cmux-surface-solid, Canvas) 40%, transparent),
+    color-mix(in srgb, var(--cmux-surface-solid, Canvas) 40%, transparent)
+  );
 }
 :root[data-cmux-see-through]:not([data-reduce-transparency]) .ui-input[data-variant="filled"] {
+  background:
+    linear-gradient(var(--ds-color-hover), var(--ds-color-hover)),
+    var(--ui-input-glass-underlay);
+}
+/* A filled button and a Select trigger are filled fields too: over a see-through window their faint
+   fill alone left them clear over the art (the Font select's chevron 1.68:1 and Connect's glyph 1.8:1
+   on the busy picture), so they lay the field's underlay under it, as the filled field above does,
+   and a trigger reads as the field beside it. One on glass (a dialog, a menu) has the glass under it
+   and keeps its fill alone. Their hover and pressed fills (higher in specificity) draw as before. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-btn[data-variant="subtle"]:not(.ui-glass *, [data-popup-open]),
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency]))
+  .ui-button.ui-btn.ui-select-button:not(.ui-glass *, [data-popup-open]) {
   background:
     linear-gradient(var(--ds-color-hover), var(--ds-color-hover)),
     var(--ui-input-glass-underlay);
