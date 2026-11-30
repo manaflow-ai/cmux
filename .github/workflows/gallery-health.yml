@@ -713,7 +713,7 @@ jobs:
           # budget. Every running job has one Runner.Worker process under a live Runner.Listener, whichever user
           # runs it. Only those count (runner-jobs.awk): a bare pgrep for the name said 3 to 13 on one- and
           # two-runner VMs, sized 5 shards of batch 46515698998 to 2 of 8 CPUs, and each ran past the step limit.
-          read -r jobs_here stray_workers < <(ps -eo pid=,ppid=,args= 2>/dev/null | awk -f runner-jobs.awk 2>/dev/null || true)
+          read -r jobs_here stray_workers < <(ps -eo pid=,ppid=,args= 2>/dev/null | awk -f runner-jobs.awk 2>/dev/null) || true
           [ "${jobs_here:-0}" -ge 1 ] 2>/dev/null || jobs_here=1
           cpus=$(( $(nproc) / jobs_here ))
           [ "$cpus" -ge 2 ] || cpus=2
