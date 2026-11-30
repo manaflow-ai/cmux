@@ -185,7 +185,13 @@ save() {
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
   if [[ "$status" == 404 ]]; then
-    if [[ "$extension" == "tar.zst" ]]; then
+    if [[ -n "${CI_CACHE_R2_PREBUILT_ARCHIVE:-}" ]]; then
+      # An archive a fleet step already packed in this layout
+      # (scripts/ci/seed-derived-data-step.sh): upload its bytes as they are.
+      [[ "$extension" == "tar.zst" && -f "$CI_CACHE_R2_PREBUILT_ARCHIVE" ]] \
+        || { echo "::warning::r2-cache: prebuilt archive needs zstd and a file; nothing saved"; rm -rf "$work"; return 0; }
+      cp "$CI_CACHE_R2_PREBUILT_ARCHIVE" "$work/archive"
+    elif [[ "$extension" == "tar.zst" ]]; then
       # --long=27: a 128 MiB match window. Seeds and compilation caches repeat
       # content far apart; on real archives this cut seeds 27%, the compilation
       # cache 33% and SwiftPM 12% for about 5 s more on 11 GB. 2^27 is zstd's

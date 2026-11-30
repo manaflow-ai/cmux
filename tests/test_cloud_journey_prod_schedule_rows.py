@@ -17,10 +17,9 @@ SELECTED = (
     "${{ (github.event_name == 'schedule' && contains(matrix.crons, github.event.schedule)) || "
     "(github.event_name == 'workflow_dispatch' && inputs.model == matrix.model && inputs.agent == matrix.agent) }}"
 )
+# Real-model rows are gone (Leo, 2026-11-30, ask-30c20ba881: "remove all the true calls to models").
 WANT = {
     "17 * * * *": {("claude", "stub")},
-    "47 */6 * * *": {("claude", "real"), ("codex", "real")},
-    "47 1-5,7-11,13-17,19-23 * * *": {("claude", "real")},
     "7,22,37,52 * * * *": {("codex", "stub")},
 }
 

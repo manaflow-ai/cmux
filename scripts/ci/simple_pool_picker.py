@@ -558,7 +558,8 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
     counts = {label: {"running": count(label, "running"), "queued": count(label, "queued"),
                       "reserved": count(label, "reserved_queued"),
                       "stalled": stalled(count(label, "queued"), count(label, "running"),
-                                         count(label, "oldest_queued_minutes"), age) or label in gone,
+                                         count(label, "oldest_queued_minutes"), age) or label in gone
+                                         or large_backed_up(label, count(label, "queued")),
                       "waited": count(label, "oldest_queued_minutes") + age if count(label, "queued") else 0.0}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],
@@ -581,6 +582,19 @@ def snapshot_age(snapshot: Mapping[str, Any] | None) -> float:
     if generated.tzinfo is None:
         return 0.0
     return max(0.0, (dt.datetime.now(dt.timezone.utc) - generated).total_seconds() / 60)
+
+
+# One job queued on the 12vcpu label already means it has no idle host: it is served by one Blacksmith macOS host
+# (single-host-fallbacks.json), the capacity above is a count the picker assumes, not one the vendor grants.
+# 2026-11-29: compile admission 141274494514 (run 46239994547) waited 19.6 min there while a 6vcpu job of the same
+# run started in 49 s; on main, dispatch runs 46248694244 and 46247451453 queued there 56+ min (no start in 110 min).
+LARGE_BACKED_UP_QUEUED = 1
+
+
+def large_backed_up(label: str, queued: int) -> bool:
+    """Whether `label` is the 12vcpu one and has a queued job: no room for a new run, a last resort only (the pool is
+    routed around, never switched off: an all-backed-up snapshot still picks it, as for any stalled label)."""
+    return label == BLACKSMITH[0] and queued >= LARGE_BACKED_UP_QUEUED
 
 
 def blacksmith_stalled(queued: int, waited: float) -> bool:

@@ -204,6 +204,27 @@ export function workflowReader(github, owner, repo) {
   };
 }
 
+// GitHub refuses to parse a workflow file over this many bytes.
+export const WORKFLOW_BYTE_LIMIT = 512_000;
+
+// Calls read(key) once per key; later calls share its promise.
+function onceEach(read) {
+  const seen = new Map();
+  return (key) => {
+    if (!seen.has(key)) seen.set(key, read(key));
+    return seen.get(key);
+  };
+}
+
+// The UTF-8 byte size of <sha>'s nightly.yml, or null when it cannot be read.
+export async function nightlyWorkflowBytes(readWorkflow, sha) {
+  try {
+    return Buffer.byteLength(String(await readWorkflow(sha)), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 // true when <sha>'s nightly.yml has TREE_AT_INSTALL_LINE, false when it
 // does not, and { error } when it cannot be read.
 export async function waitsForTreeAtInstall(readWorkflow, sha) {
@@ -654,6 +675,20 @@ export async function decide({
     }
   }
 
+  // G6: GitHub will start its nightly. GitHub does not parse a workflow file
+  // over WORKFLOW_BYTE_LIMIT: the push records a run named after the file's
+  // path that fails with no jobs, and nightly-next sits on a commit that never
+  // builds. 2026-11-26: 711b39cb7 (18:25Z) and a94af7249 had a 512,450-byte
+  // nightly.yml (two PRs each under the limit merged over it); this guard
+  // reported "Promoted ... its push run publishes it" and nothing published
+  // for five hours. An unreadable file promotes as before (G5 decides).
+  // One read per commit serves G6 and G5.
+  const readOnce = onceEach(readWorkflow || workflowReader(github, owner, repo));
+  const workflowSize = await nightlyWorkflowBytes(readOnce, sha);
+  if (workflowSize > WORKFLOW_BYTE_LIMIT) {
+    return refuse(`${NIGHTLY_WORKFLOW_PATH} at ${sha} is ${workflowSize} bytes, over GitHub's ${WORKFLOW_BYTE_LIMIT}-byte workflow limit: GitHub would not start its nightly, so ${TARGET} stays where it is; bring the file under the limit on ${SOURCE}`);
+  }
+
   // G5: the tree is published and daemon-tested. A train commit carries its
   // second parent's tree minus its listed reverts; the parent's marker stands
   // for it (the train is off unless vars.NIGHTLY_NEXT_TRAIN is on).
@@ -663,7 +698,7 @@ export async function decide({
     // marker) of a feat-cmux-next commit whose own nightly waits for its tree
     // at install (TREE_AT_INSTALL_LINE).
     if (train || treeMissing !== true) return refuse(treeRefusal);
-    const waits = await waitsForTreeAtInstall(readWorkflow || workflowReader(github, owner, repo), sha);
+    const waits = await waitsForTreeAtInstall(readOnce, sha);
     if (waits !== true) {
       return refuse(waits?.error ? `${treeRefusal} (and ${waits.error}, so whether its nightly waits for its tree is unknown)` : treeRefusal);
     }
@@ -933,7 +968,7 @@ export function parseRequest(requested) {
 
 // The promote job's decision for one dispatch: the cadence gate, then
 // decideNewest().
-export async function decideRequest({ requested, actor, ...rest }) {
+export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
   const { sha, dryRun, tick } = parseRequest(requested);
   if (!onCadence({ tick, actor })) {
     return {
@@ -941,7 +976,41 @@ export async function decideRequest({ requested, actor, ...rest }) {
       requested: sha, scanFailed: false, dryRun, tick,
     };
   }
+  if (tick) {
+    const wait = await tickGapWait({ ...rest, minGapMinutes });
+    if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
+  }
   return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+}
+
+// The tick's even cadence, held in the one writer. The rolling rule in
+// nightly-next-tick.yml spaces the starts, but a one-commit tick dispatch
+// (inputs.sha) skips it and runs in its own concurrency group, so its request
+// could land right behind the regular tick's: on 2026-11-30 nightly-next moved
+// to db279424 at 13:21:33 and to 6666eeb9 at 13:22:09, two builds 30 s apart
+// (Leo: "at least evenly space them out a bit instead of nothing for 3 hours
+// then 3 at once?"). Every tick request is serialized here, so this job skips
+// one when nightly-next last moved under minGapMinutes ago (the activity API
+// stamps the ref update itself; the push run is created up to a minute later).
+// The next tick asks again for the newest buildable commit. A person's
+// dispatch is not held. A failed read does not hold the request either.
+export async function tickGapWait({ github, core, owner, repo, minGapMinutes = 0, now = () => Date.now() }) {
+  if (!Number.isFinite(minGapMinutes) || minGapMinutes <= 0) return '';
+  let last;
+  try {
+    const { data } = await github.request('GET /repos/{owner}/{repo}/activity', {
+      owner, repo, ref: `refs/heads/${TARGET}`, per_page: 1,
+    });
+    last = (data || [])[0];
+  } catch (error) {
+    core?.warning?.(`Could not read when ${TARGET} last moved (${error.status || error.message}); deciding without the tick gap.`);
+    return '';
+  }
+  const at = Date.parse(last?.timestamp || '');
+  if (!Number.isFinite(at)) return '';
+  const minutes = (now() - at) / 60_000;
+  if (minutes >= minGapMinutes) return '';
+  return `${TARGET} moved ${minutes.toFixed(1)} min ago (to ${(last.after || '').slice(0, 12)}), under the tick gap of ${minGapMinutes} min; the next tick promotes the newest buildable commit`;
 }
 
 export async function decideNewest({ github, core, owner, repo, sha, runId, ...rest }) {
