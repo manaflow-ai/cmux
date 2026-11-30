@@ -45,6 +45,10 @@ pub type Sink = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
 pub trait Host: Send + Sync + 'static {
     /// The person's bearer and its lease generation; Err when signed out or the lease is not
     /// usable (an expiring or expired one also asks the app for a new one).
+    #[allow(
+        clippy::result_unit_err,
+        reason = "signed out or unusable: the caller only waits for the next try"
+    )]
     fn bearer(&self) -> Result<(Zeroizing<String>, u64), ()>;
     /// An upgrade was refused (401) on lease `generation`: the app renews the lease.
     fn unauthenticated(&self, generation: u64);

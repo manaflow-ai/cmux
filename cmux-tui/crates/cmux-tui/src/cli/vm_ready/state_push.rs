@@ -195,4 +195,43 @@ mod tests {
         assert_eq!(silent.wait("m1", None, Duration::from_millis(200)), Ok(None));
         assert!(started.elapsed() >= Duration::from_millis(200));
     }
+    /// The pushed wait, timed: a loopback platform pushes `starting`, then `running` 200 ms later; the wait
+    /// returns that long after the push (16 machines, one socket each). The poll it replaces returned up to 3 s
+    /// after (1.5 s on average). `--nocapture` prints the 16 times.
+    #[test]
+    fn a_pushed_running_returns_the_wait_within_milliseconds() {
+        use tokio_tungstenite::tungstenite::{Message, accept};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let platform = format!("http://{}", listener.local_addr().unwrap());
+        let (pushed, at) = mpsc::channel::<Instant>();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let pushed = pushed.clone();
+                std::thread::spawn(move || {
+                    let Ok(mut socket) = accept(stream) else { return };
+                    let frame = |status: &str| {
+                        serde_json::json!({"v": 1, "t": "state", "machine": "m", "revision": 1,
+                            "state": {"record": {"id": "m", "status": status, "revision": status}}})
+                        .to_string()
+                    };
+                    let _ = socket.send(Message::text(frame("starting")));
+                    std::thread::sleep(Duration::from_millis(200));
+                    let _ = pushed.send(Instant::now());
+                    let _ = socket.send(Message::text(frame("running")));
+                    while socket.read().is_ok() {}
+                });
+            }
+        });
+        let mut took = Vec::new();
+        for _ in 0..16 {
+            let mut state = StateWait::with(platform.clone(), Zeroizing::new("t".into()));
+            assert_eq!(state.wait("m", None, Duration::from_secs(3)), Ok(Some("running".into())));
+            let returned = Instant::now();
+            let sent = at.recv_timeout(Duration::from_secs(1)).unwrap();
+            took.push(returned.saturating_duration_since(sent));
+        }
+        took.sort();
+        eprintln!("pushed running -> wait returned, n=16: {took:?}");
+        assert!(took[15] < Duration::from_millis(500), "{took:?}");
+    }
 }
