@@ -24,9 +24,10 @@ struct BridgeMainCallTests {
     }
 
     @Test func aFastCallIsNotRecordedAndItsNameIsNeverBuilt() async {
-        let table = BridgeMainCallTable()
+        let blocking = BlockingViolationTable(startsDrain: false)
+        let table = blocking.bridge
         let named = NameCount()
-        await BridgeMainCalls.$scoped.withValue(table) {
+        await BlockingViolationTable.$scoped.withValue(blocking) {
             await MainActor.run {
                 for _ in 0..<1_000 {
                     bridgeCall({ named.count += 1; return "design.tokens" }()) { 1 + 1 }
