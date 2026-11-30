@@ -68,21 +68,13 @@ enum PersonalSidebar {
     /// writes one in every create): newest first, where the row will put them (sidebar-ordering-DESIGN.md).
     static func mixedSections(_ workspaces: [WorkspaceModel], groups: [WorkspaceGroupModel], session: String,
                               personal: PersonalStore, keepsEmptyGroups: Bool, newRows: NewRows = { _, _ in (.last, true) }) -> [SidebarSection] {
-        // This session's rows with their personal positions (built once per change of the list): a pass per machine
-        // walks its own rows, not every machine's rows (583 machines x every row, Leo's NIGHTLY sidebar, 2026-11-29).
-        let own = personal.positionedWorkspacesInOrder(session: session)
-        let rowCount = personal.workspacesInOrder.count
+        let rowCount = personal.workspacesInOrder.count // sorted once per change of the list, not on every pass
         let rows = rows(of: session, personal)
         let ordered = personal.ordered(workspaces, session: session)
         let known = Set(groups.map(\.id))
         let byKey = Dictionary(ordered.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         // One pass each (O(n + groups)), not a scan of every workspace per group or of every group per row.
         let membersByGroup = Dictionary(grouping: ordered.filter { rows[rowKey($0)]?.group != nil }) { rows[rowKey($0)]?.group }
-        // Groups placed among the rows, by position (stable: group order within one position), merged with this
-        // session's rows: a group at position p comes before the row at p, as a walk of every position would place it.
-        let placed = groups.enumerated().compactMap { item in item.element.topIndex.flatMap { (0..<rowCount).contains($0) ? (item.element, $0, item.offset) : nil } }
-            .sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 < $1.1 }.map { (group: $0.0, at: $0.1) }
-        var nextPlaced = 0
         var sections: [SidebarSection] = []
         var loose: [WorkspaceModel] = []
         func emit(_ group: WorkspaceGroupModel) {
@@ -93,17 +85,12 @@ enum PersonalSidebar {
             loose = []
             sections.append(SidebarSection(group: group, workspaces: members))
         }
-        func emitPlaced(through position: Int) {
-            while nextPlaced < placed.count, placed[nextPlaced].at <= position { emit(placed[nextPlaced].group); nextPlaced += 1 }
-        }
-        for (position, row) in own {
-            emitPlaced(through: position)
-            if let workspace = byKey[row.workspaceKey.rawValue],
-               rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
+        // This session's rows only, groups placed among them: not every machine's rows once per machine.
+        personal.walkRows(session: session, anchors: groups.map(\.topIndex), group: { emit(groups[$0]) }) { row in
+            if let workspace = byKey[row.workspaceKey.rawValue], rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
                 loose.append(workspace)
             }
         }
-        emitPlaced(through: rowCount - 1)
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, (place, newestFirst) = newRows(ordered, fresh)
         if place == .last { loose += fresh }
         for group in groups where group.topIndex.map({ $0 >= rowCount }) ?? true { emit(group) }

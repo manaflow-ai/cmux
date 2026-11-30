@@ -217,12 +217,21 @@ public final class PersonalStore {
         return workspaceOrderBySession[session] ?? []
     }
 
-    /// `session`'s rows by personal position, each with its position in ``workspacesInOrder`` (the index a group's
-    /// `top_index` counts in), without walking the other sessions' rows.
-    public func positionedWorkspacesInOrder(session: String) -> [(position: Int, row: PersonalWorkspace)] {
+    /// Walks `session`'s rows in personal order with group anchors (each a ``workspacesInOrder`` index, as a
+    /// group's `top_index`) placed among them: `group(i)` for every in-range anchor at or before a row's position, in
+    /// `anchors` order, then `row`. Costs the session's rows plus the anchors, not every session's rows: the sidebar pass
+    /// runs this once per machine (583 machines on Leo's NIGHTLY, cmux#67633's class). Out-of-range anchors are skipped.
+    public func walkRows(session: String, anchors: [Int?], group: (Int) -> Void, row: (PersonalWorkspace) -> Void) {
         _ = workspaces
-        let rows = workspaceOrderBySession[session] ?? [], positions = workspacePositionsBySession[session] ?? []
-        return Array(zip(positions, rows)).map { (position: $0.0, row: $0.1) }
+        let count = workspaceOrder.count
+        let placed = anchors.enumerated().compactMap { item in item.element.flatMap { (0..<count).contains($0) ? (item.offset, $0) : nil } }
+            .sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }
+        var next = 0
+        for (position, own) in zip(workspacePositionsBySession[session] ?? [], workspaceOrderBySession[session] ?? []) {
+            while next < placed.count, placed[next].1 <= position { group(placed[next].0); next += 1 }
+            row(own)
+        }
+        while next < placed.count { group(placed[next].0); next += 1 }
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of

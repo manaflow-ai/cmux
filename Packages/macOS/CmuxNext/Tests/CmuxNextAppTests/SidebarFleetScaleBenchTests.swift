@@ -102,7 +102,7 @@ import Testing
         for (index, row) in all.enumerated() {
             for group in groupsAt[index] ?? [] { emit(group) }
             if row.sessionID == session, let workspace = byKey[row.workspaceKey.rawValue],
-               rows[(workspace.key?.rawValue ?? workspace.id)]?.group.map({ !known.contains($0) }) ?? true { loose.append((workspace.key?.rawValue ?? workspace.id)) }
+               rows[(workspace.key?.rawValue ?? workspace.id)]?.group.map({ !known.contains($0) }) ?? true { loose.append(workspace.id) }
         }
         loose += ordered.filter { rows[($0.key?.rawValue ?? $0.id)] == nil }.map(\.id)
         for group in groups where group.topIndex.map({ $0 >= all.count }) ?? true { emit(group) }
