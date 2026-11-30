@@ -22,9 +22,11 @@ nonisolated enum RustSidebarClient {
     }
 
     /// The reply's JSON bytes of one call with the request's JSON already made; nil when the reducer refuses it.
-    static func reply(_ operation: String, json data: Data) -> Data? {
+    /// `capacity`: the first output buffer, sized by a caller that expects a large reply (a whole layout), so it is
+    /// not made twice.
+    static func reply(_ operation: String, json data: Data, capacity first: Int = initialCapacity) -> Data? {
         SidebarPerfCounters.add(.ffiCalls)
-        var capacity = initialCapacity
+        var capacity = max(first, initialCapacity)
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0
             // The output buffer's own count, not `output.count`: reading `output`
