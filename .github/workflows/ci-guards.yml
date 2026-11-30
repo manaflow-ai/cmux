@@ -297,6 +297,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_cron_tick_rate_limit_skip.py
 
+      - name: Validate the perf cron dispatcher does not wait on a Linux part's own run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_perf_cron_dispatch_detached.py
+
       # Three shards of one file: alone it outlasted every other guard and set CI fast guards' wall time.
       - name: Validate main-fix merge evidence (installed helper)
         if: ${{ matrix.group == 'ci' }}
