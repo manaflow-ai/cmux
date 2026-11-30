@@ -34,12 +34,9 @@ enum DebugNewTab {
         case "open_and_leave": return openAndType(params, services: services, leave: true)
         case "switch_and_type": return switchAndType(params, services: services)
         case "field": return await field(params, services)
-        case "open_tab":
-            // Clicks Open Tabs row `index` of the focused split page (cx-jfo7), as a person does.
-            let index = params["index"]?.intValue ?? 0
-            return await field(params, services, before: "document.querySelectorAll('.nt-open-tab')[\(index)]?.click();")
-        case "bench_close", "bench_bang", "bench_open":
+        case "bench_close", "bench_bang", "bench_open", "bench_settings":
             guard let controller = controller(params, services) else { return .object(["error": .string("no such window")]) }
+            if params["action"]?.stringValue == "bench_settings" { return await DebugNewTabBench.settings(controller, services) }
             if params["action"]?.stringValue == "bench_close" { return await DebugNewTabBench.close(params, controller, services) }
             return params["action"]?.stringValue == "bench_open" ? await DebugNewTabBench.open(params, controller, services) : await DebugNewTabBench.bang(params, controller, services)
         case "bench_create":
@@ -63,7 +60,7 @@ enum DebugNewTab {
             services.newTabSpares.retarget(window)
             return await state(services)
         default:
-            return .object(["error": .string("unknown action; use state, open_and_type, open_and_leave, field, open_tab, capacity")])
+            return .object(["error": .string("unknown action; use state, open_and_type, open_and_leave, field, capacity")])
         }
     }
 
@@ -80,9 +77,11 @@ enum DebugNewTab {
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
             "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null,
             "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null,
-            // What a New Tab page opened now would suggest: its open tabs and other workspaces.
+            // How many times the app made the JSON text of a New Tab context's shared part since its launch.
+            "context_encodes": .number(Double(services.agentTabs.paneShared.newTabText.encodes)),
+            // What a New Tab page opened now would suggest: its open tabs, other workspaces, and recent pages (address, has an icon).
             "omnibar_tabs": .array(omnibar.tabs.map { .object(["title": .string($0.title), "workspace": $0.workspace.map(JSONValue.string) ?? .null]) }),
-            "omnibar_workspaces": .array(omnibar.workspaces.map { .object(["id": .string($0.id), "name": .string($0.name)]) }),
+            "omnibar_workspaces": .array(omnibar.workspaces.map { .object(["id": .string($0.id), "name": .string($0.name)]) }), "omnibar_history": .array(omnibar.recentPageIcons.map { .object(["url": .string($0.url), "icon": .bool($0.icon)]) }),
         ]
         var spares: [JSONValue] = []
         for (base, pid) in parked {
@@ -99,7 +98,7 @@ enum DebugNewTab {
     }
 
     private static func opening(_ opening: NewTabSparePool.Opening) -> JSONValue {
-        .object(["spare": .bool(opening.spare), "cross_window": .bool(opening.crossWindow), "refit": .bool(opening.refit),
+        .object(["spare": .bool(opening.spare), "idle": .bool(opening.idle), "cross_window": .bool(opening.crossWindow), "refit": .bool(opening.refit),
                  "ms": .number(opening.milliseconds)])
     }
 
@@ -145,10 +144,8 @@ enum DebugNewTab {
         let script = """
             \(before)
             const field = document.querySelector('.nt-field, .acpmux-newtab-field');
-            const openTabs = [...document.querySelectorAll('.nt-open-tab .nt-row-title')].map((title) => title.textContent);
             return JSON.stringify({ text: field ? (field.acpmuxMarkdownField?.plainText() ?? field.value) : null,
-                                    focused: !!field && field.contains(document.activeElement),
-                                    open_tabs: openTabs });
+                                    focused: !!field && field.contains(document.activeElement) });
             """
         guard let text = try? await view.callPageScript(script) as? String,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)), let value = JSONValue(foundation: object) else {
