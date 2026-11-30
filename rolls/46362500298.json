@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46362500298",
+  "recorded_at": "2026-11-30T06:13:23Z",
+  "reason": "cmux-tui 994b63eca84a changes the image's cmux-tui (pinned 5482a03733b3)",
+  "dry_run": false,
+  "cmux_tui": "994b63eca84a34ee7990dcec67f65d479554d022",
+  "fixes": [
+    {
+      "sha": "59aa8ebc8204e86b6067d47db8127a4ed631659e",
+      "mergedAt": "2026-11-30T05:13:08Z",
+      "subject": "cmux app try tip: reset a dropped copy in place, no relaunch (#69119)"
+    },
+    {
+      "sha": "b979ebb05b4433551848d8317076680ed4abe553",
+      "mergedAt": "2026-11-30T05:12:47Z",
+      "subject": "Revert \"acpmux hub move: a pre-copy stage waits for its bytes, not 120 s; an unanswered stage falls back to a whole move (#67737)\" (#67969)"
+    },
+    {
+      "sha": "4f55bd5b16afe1f15b776735f09ce70a0b53fa0b",
+      "mergedAt": "2026-11-30T05:11:24Z",
+      "subject": "cmux-tui: ignore TempDir::keep's must_use path at the eight call sites (rebase of #68531) (#68976)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T06:13:23Z",
+    "snapshot_id": "sh-da403a93d07447f582a38872c6ebdb54",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46362500298): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "30a39595d848f36b55dbbc4e457c0d23be5ec79f",
+    "image": "cloud-native-auto-994b63ec-46362500298-1",
+    "revision": "ci-46362500298-1",
+    "at": "2026-11-30T06:13:23Z"
+  },
+  "rolled_back": false
+}
