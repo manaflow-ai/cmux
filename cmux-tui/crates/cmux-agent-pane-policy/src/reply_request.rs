@@ -102,7 +102,10 @@ fn whole(value: &Value, range: std::ops::RangeInclusive<f64>) -> Option<i64> {
         Value::Number(n) => n.as_f64()?,
         _ => return None,
     };
-    #[allow(clippy::cast_possible_truncation)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "f is whole and within range, so the cast is exact"
+    )]
     (f.fract() == 0.0 && range.contains(&f)).then_some(f as i64)
 }
 
