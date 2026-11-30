@@ -227,6 +227,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "scripts/ci/cmux-next-daemon-tests.sh"
       - "schemas/window-registry-store/vectors.json"
       - ".github/actions/cargo-build-r2/**"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
@@ -445,6 +446,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "scripts/ci/cmux-next-daemon-tests.sh"
       - "schemas/window-registry-store/vectors.json"
       - ".github/actions/cargo-build-r2/**"
       # Scripts and actions its steps run (as on push).
@@ -684,7 +686,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -951,7 +955,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -1292,7 +1298,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket

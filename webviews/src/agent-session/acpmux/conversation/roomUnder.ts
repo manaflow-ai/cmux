@@ -110,7 +110,7 @@ export type RoomUnderInput = {
   /// A scrollbar drag's held height, which wins while it holds.
   dragged?: number;
   bases: RoomBases;
-  /// A turn runs in the chat (`tailHold` grows only then).
+  /// A turn runs in the chat (`tailHold` grows only then, and the tray's own shrink keeps its room only then).
   running?: boolean;
   /// The last pass's tail (`tailHold`), undefined for none.
   tailBase?: TailBase;
@@ -253,7 +253,10 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
   // notice's that left does, until the rows move anyway (they grew: the room fills as they come) or
   // Jump to latest takes it. The next line that joins comes back into that room, so a hat that comes
   // and goes over a running turn moves the rows once, when it first grows, not on every change.
-  const ownShrink = !bases.trayToggled && dockTray < bases.tray - 0.5;
+  // Only while the turn runs: at its end the tray's running lines go as the end fold closes the work
+  // it takes away, and a room kept then was let go a frame or two later, so the rows rose and dropped
+  // back (chat-flow-shift-budget's background flow, `follow reversed` at "turn ends").
+  const ownShrink = input.running === true && !bases.trayToggled && dockTray < bases.tray - 0.5;
   const heldBase =
     sessionSwitched || !following || dockSpace <= 0 || (!bases.trayToggled && !ownShrink)
       ? dockTray
