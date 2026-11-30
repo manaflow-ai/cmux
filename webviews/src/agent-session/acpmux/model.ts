@@ -51,6 +51,8 @@ import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
 import { keptPrefix } from "./conversation/prefixFlatMap";
+import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
+import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
 import type { WatchedAsk } from "./needsYou/model";
 import type { PermissionDecision } from "./permissions/record";
@@ -4313,6 +4315,8 @@ export class LayoutBuffers {
   private last: { layout?: ConversationLayout; set: number } = { set: -1 };
   private pending?: { set: number; from: number };
   private held?: ArrayBufferLike;
+  /// What the next layout may take from the last one unvisited (conversation/layoutCarry.ts).
+  readonly carry = new LayoutCarry();
 
   // perf-hot: O(changed rows) per streamed token chat-100k-flat
   take(previous: ConversationLayout | undefined, start: number, length: number): LayoutArrays {
@@ -4419,7 +4423,6 @@ export function layoutConversation(
   /// The caller's reusable arrays (LayoutBuffers): one per transcript, never shared between two.
   buffers?: LayoutBuffers,
 ): ConversationLayout {
-  const messages = new MessagePlacement(rows, previous?.layout);
   const scale = gridScale();
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
@@ -4448,6 +4451,32 @@ export function layoutConversation(
   // The rows before `start` keep the last layout's places. With `buffers` (the transcript's own), the
   // arrays are reused and only what changed since they were last written is copied: a delta to the
   // last row writes O(1) entries and allocates nothing. Without, new arrays as before.
+  // The rows this layout may take from the transcript's last one unvisited (layoutCarry.ts): at a new
+  // width (`near.all`) or in a live resize's frame, each row away from the view that the last layout
+  // placed at its one remembered height. The visit below could only answer that height again.
+  const carry = buffers?.carry;
+  const carryLimit = carry
+    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${wokenGapLook()}`, disclosureRevision(), drawsNothing)
+    : 0;
+  const carried = carry?.at;
+  const carryWindow = resizing ?? (near?.all ? near : undefined);
+  const carryFrom =
+    carry !== undefined &&
+    carryLimit > 0 &&
+    start === 0 &&
+    carryWindow !== undefined &&
+    carry.layout?.marks !== undefined &&
+    (!resizing || (resizing.layout === carry.layout && resizing.rows === carry.rows))
+      ? carry.layout
+      : undefined;
+  const carryRows = carry?.rows;
+  if (carried && start > 0) {
+    // Kept rows keep their record only from the layout it was made for, and only the rows no change
+    // after them can reach.
+    if (previous?.layout !== carry.layout) carried.fill(0, 0, start);
+    else if (carryLimit < start) carried.fill(0, carryLimit, start);
+  }
+  const messages = new MessagePlacement(rows, previous?.layout ?? carryFrom);
   const { gaps, marks, tops, heights } = buffers
     ? buffers.take(keeps ? previous.layout : undefined, start, rows.length)
     : freshLayoutArrays(keeps ? previous.layout : undefined, start, rows.length);
@@ -4475,8 +4504,43 @@ export function layoutConversation(
       if (!drawsNothing(row)) below += fallbackRowHeight(row, width);
     }
   }
+  // The last two rows with height above the current one in the layout rows are carried from: a carried
+  // row's mark holds only under the same two.
+  let carryContent = -1;
+  let carryBefore = -1;
+  let carriedRows = 0;
+  let afterCarried = false;
   for (let index = start; index < rows.length; index += 1) {
     const row = rows[index]!;
+    if (
+      carryFrom !== undefined &&
+      index < carryLimit &&
+      carried![index] !== 0 &&
+      (index < carryWindow!.from || index >= carryWindow!.to) &&
+      previousContent === carryContent &&
+      beforeContent === carryBefore
+    ) {
+      const height = carryFrom.heights[index]!;
+      marks[index] = carryFrom.marks![index]!;
+      // At another width than its height's, the row keeps a remembered height (the `away` rows below).
+      if (!resizing && carried![index] !== width) remembered = true;
+      if (height > 0) {
+        if (previousContent >= 0) gaps[index] = transcriptGap(marks[previousContent]!, marks[index]!) * gapScale;
+        top += gaps[index]!;
+        carryBefore = beforeContent = previousContent;
+        carryContent = previousContent = index;
+      }
+      tops[index] = top;
+      heights[index] = height;
+      top += height;
+      carriedRows += 1;
+      afterCarried = true;
+      continue;
+    }
+    if (afterCarried) {
+      afterCarried = false;
+      prevDrawn = prevDrawnRow(rows, index);
+    }
     // The mark is taken against the row the gap is taken from (`previousContent`, the last row with
     // height), not the last row that is not bookkeeping: a run that draws 0 px (only a thought, a call
     // the live line names, a run split by a steer) between a steer and "Thinking" marked the line a
@@ -4486,7 +4550,7 @@ export function layoutConversation(
       previousContent >= 0 ? rows[previousContent] : prevDrawn,
       beforeContent >= 0 ? rows[beforeContent] : undefined,
     );
-    messages.visit(row, index, previous?.rows[index]);
+    messages.visit(row, index, previous ? previous.rows[index] : index < carryLimit ? carryRows?.[index] : undefined);
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
       while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
@@ -4501,6 +4565,8 @@ export function layoutConversation(
     const keptOpen = kept !== undefined && (kept.open ?? "") === open;
     const keptHere = heightAt(kept, width, edge, scale);
     let height: number;
+    // The row's remembered height once this pass is through with it.
+    let entry = keptOpen && kept.edge === edge && (kept.scale ?? 1) === scale ? kept : undefined;
     if (keptOpen && keptHere !== undefined) height = keptHere;
     else if (
       resizing &&
@@ -4542,6 +4608,7 @@ export function layoutConversation(
         if (height > 0) height += statusDelta(row, statusEdge(row, rows[nextDrawn], prev));
         rough = true;
         remembered = true;
+        entry = undefined;
       } else if (away && (near.all || (!custom && row.text && !cache.has(row.id)))) {
         // Away from the view, at a new width or with its prepared text gone (PREPARED_ROWS): its last height, never
         // recorded as this width's. Its drawn height replaces it once it mounts, and a layout that
@@ -4571,8 +4638,16 @@ export function layoutConversation(
         }
         // A row that draws nothing stays at 0; a custom renderer's height is its own.
         if (!custom && height > 0) height += statusDelta(row, statusEdge(row, rows[nextDrawn], prev));
-        known?.set(row, withHeight(kept, width, height, edge, scale, open ?? rowOpenState(sessionId, row)));
+        entry = known ? withHeight(kept, width, height, edge, scale, open ?? rowOpenState(sessionId, row)) : undefined;
+        if (entry) known!.set(row, entry);
       }
+    }
+    if (carried)
+      carried[index] =
+        entry !== undefined && entry.height === height && !entry.older?.length && entry.width > 0 ? entry.width : 0;
+    if (carryFrom !== undefined && index < carryFrom.heights.length && carryFrom.heights[index]! > 0) {
+      carryBefore = carryContent;
+      carryContent = index;
     }
     if (height > 0) {
       if (previousContent >= 0) gaps[index] = transcriptGap(marks[previousContent]!, marks[index]!) * gapScale;
@@ -4584,6 +4659,8 @@ export function layoutConversation(
     heights[index] = height;
     top += height;
   }
+  layoutWork.carried += carriedRows;
+  layoutWork.walked += rows.length - start - carriedRows;
   const layout = {
     tops,
     heights,
@@ -4600,6 +4677,7 @@ export function layoutConversation(
   trimPreparedRows(cache);
   messages.finish(rows, layout);
   buffers?.wrote(layout);
+  carry?.finish(rows, layout);
   return layout;
 }
 
