@@ -319,7 +319,7 @@
         },
         "source": {
           "enum": [
-            "subrouter",
+            "gateway",
             "coderouter"
           ]
         }
