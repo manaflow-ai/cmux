@@ -1,5 +1,6 @@
 //! The ops `cloud.port.list`, `cloud.port.forward`, `cloud.port.close` and
-//! `cloud.browser.open`.
+//! `cloud.browser.open`. A forward answers whose machine it reached
+//! (`vm_kind`: `owner`, `team` for a teammate's shared machine, `unknown`).
 
 use super::listener::Listener;
 use super::{Edge, Forward, MAX_LISTENERS};
@@ -88,8 +89,15 @@ pub(crate) fn run<C: ControlPlane>(
             let carrier = link(server, &machine, origin, key)?;
             let (edge, links) = server.edge_parts();
             let at = (machine.clone(), port);
-            let forward = ensure(edge, links, &carrier, Slot::Forward(&at), port, scheme)?;
-            Ok(record(&machine, port, forward))
+            ensure(edge, links, &carrier, Slot::Forward(&at), port, scheme)?;
+            // Whose machine it is (hq RFD 0089 "Any machine's dev server": a
+            // teammate's shared machine forwards the same way). The caller
+            // shows it; the forward is the same for `team` as for `owner`.
+            let owns = crate::link::ops::owner_answer(server, &machine, &carrier)?;
+            let (edge, _) = server.edge_parts();
+            let mut answer = record(&machine, port, &edge.forwards[&at]);
+            answer["vm_kind"] = crate::link::ops::vm_kind(owns).into();
+            Ok(answer)
         }
         CLOSE => {
             let map = args::object(raw, &["machine", "port"])?;

@@ -126,7 +126,7 @@ pub(crate) fn run<C: ControlPlane>(
 /// authentication epoch, so a connect over an up carrier does not
 /// synchronously call Cloud. A sign-out, access loss, or identity change
 /// clears the cache and links as needed.
-fn owner_answer<C: ControlPlane>(
+pub(crate) fn owner_answer<C: ControlPlane>(
     server: &mut Server<C>,
     machine: &str,
     carrier: &Carrier,
@@ -238,6 +238,16 @@ fn end_links_after<C: ControlPlane>(
     }
 }
 
+/// The connect answer's `vm_kind` for an owner answer: `owner`, `team` (a
+/// teammate's machine), or `unknown`, which grants nothing.
+pub(crate) fn vm_kind(owns: Option<bool>) -> &'static str {
+    match owns {
+        Some(true) => "owner",
+        Some(false) => "team",
+        None => VM_KIND_UNKNOWN,
+    }
+}
+
 fn carrier_json(carrier: &Carrier, owns: Option<bool>) -> Value {
     json!({
         "machine": carrier.target,
@@ -248,7 +258,7 @@ fn carrier_json(carrier: &Carrier, owns: Option<bool>) -> Value {
         // host can; until then the client dials the link's local socket.
         "socket": carrier.socket.to_string_lossy(),
         // `unknown`: no owner answer could be read; it grants nothing, as `team`, but is no teammate's machine.
-        "vm_kind": match owns { Some(true) => "owner", Some(false) => "team", None => VM_KIND_UNKNOWN },
+        "vm_kind": vm_kind(owns),
     })
 }
 

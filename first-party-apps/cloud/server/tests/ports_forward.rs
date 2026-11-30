@@ -204,3 +204,19 @@ fn a_replaced_link_socket_is_not_the_same_link() {
     assert!(!seen.still(&carrier), "nor a link that is gone");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// hq RFD 0089 "Any machine's dev server": a teammate's shared machine
+/// (`vm_kind: team`) forwards like the owner's, and the answer says whose it is
+/// so the Mac and the phone can name it.
+#[test]
+fn a_teammates_machine_forwards_and_answers_team() {
+    for (fixture, kind) in
+        [("connect-info-team", "team"), ("connect-info-owner", "owner"), ("vm-get", "unknown")]
+    {
+        let mut rig = rig(&["vm-get", fixture]);
+        let answer = rig.server.handle(&forward(3000, "f-team")).unwrap();
+        assert_eq!(answer["vm_kind"], kind, "{fixture}: {answer}");
+        assert_eq!(answer["state"], "up", "{fixture}");
+        assert_eq!(echo(local(&answer), b"team"), b"team", "{fixture}");
+    }
+}
