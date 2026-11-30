@@ -314,10 +314,16 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { await r($0, "claude") } })
-            : readMachineLogin.map { r in { await r($0, agent) } }
-        guard let reader else { return [] }
+        // Spelled out, not `map { r in { await r($0, agent) } }`: that inner closure infers as `@concurrent`, which
+        // does not convert to a main-actor reader, and the app stops compiling.
+        let reader: @MainActor (String) async -> Bool
+        if agent == "claude", let readClaudeMachineLogin {
+            reader = readClaudeMachineLogin
+        } else if let readMachineLogin {
+            reader = { @MainActor id in await readMachineLogin(id, agent) }
+        } else {
+            return []
+        }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
