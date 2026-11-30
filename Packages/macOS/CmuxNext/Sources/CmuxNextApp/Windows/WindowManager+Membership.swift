@@ -296,7 +296,7 @@ extension WindowManager {
         let state = states[windowID], windowOpen = registry.value.window(windowID)?.isOpen == true
         let room = state.flatMap { state in ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first }
         let plan = WindowMembershipRules.move(select: select, viewChangeAllowed: ActionRunScope.viewChangeAllowed(), windowOpen: windowOpen, empty: ids.isEmpty, crossesIncognito: windowOpen && !ids.isEmpty && registry.value.crossesIncognito(ids, to: windowID),
-                                              spacesOn: spacesOn, incognitoSpace: incognitoSpaces[windowID] != nil, hasState: state != nil, keepingSpace: keepingSpace, firstRoom: room)
+                                              spacesOn: spacesOn, incognitoSpace: incognitoSpaces[windowID] != nil, hasState: state != nil, keepingSpace: keepingSpace, firstRoom: room?.rawValue)
         let select = plan.select
         if plan.route == .refuse { services.registry.refuse(RefusalStrings.incognitoMismatch) }
         guard plan.route == .move else { return false }
