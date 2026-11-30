@@ -188,7 +188,25 @@ class Jobs(unittest.TestCase):
         self.assertEqual(sum(j["part"] == "fixtures" for j in jobs), 2)
         self.assertEqual(len(jobs), 2 + 6 + 6 + 3)
         smoke = lab.plan(lab.PRESETS["smoke"])
-        self.assertEqual([j["name"] for j in smoke], ["fixtures-x0.02-idle", "daemon-x0.02-idle", "chat-x0.02-idle", "webview-x0.02-idle"])
+        # The smoke's daemon and chat share one job and one release build (a PR's two perf VMs were 52 min of cold builds).
+        self.assertEqual([j["name"] for j in smoke], ["fixtures-x0.02-idle", "daemon-chat-x0.02-idle", "webview-x0.02-idle"])
+
+    def test_a_shared_build_job_runs_daemon_then_chat(self):
+        calls = []
+        real = (lab.prebuild, lab.run_part, lab.part_fixtures)
+        lab.prebuild = lambda args, part, out: calls.append(("build", part))
+        lab.run_part = lambda args, part, scale, load, out: calls.append(("run", part)) or [
+            {"part": part, "scale": scale, "load": load, "exit": 101 if part == "daemon" else 0}]
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                code = lab.main(["daemon-chat", "--preset", "smoke", "--scale", "0.02", "--load", "idle",
+                                      "--out", t, "--fixtures", t + "/fx"])
+                results = json.loads((Path(t) / "results.json").read_text())
+        finally:
+            lab.prebuild, lab.run_part, lab.part_fixtures = real
+        self.assertEqual(calls, [("build", "daemon"), ("run", "daemon"), ("build", "chat"), ("run", "chat")])
+        self.assertEqual([r["part"] for r in results], ["daemon", "chat"])
+        self.assertEqual(code, 1)  # a red daemon still fails the job after chat ran
 
     def test_merge_reads_every_jobs_results(self):
         small = {"firstListMs": 100, "peersMs": 200, "attachUs": {"p95": 900}, "sendFirstTokenUs": {"p95": 5000}, "rss": 10}

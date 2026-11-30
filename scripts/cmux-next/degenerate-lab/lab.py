@@ -38,6 +38,7 @@ nightly report's `--god-small` reads: {"rows": [{"name", "small_p95", "god_p95"}
 
     lab.py matrix --out /tmp/lab [--preset nightly|full] [--profile]
     lab.py daemon --scale 0.1 --load cpu --churn 600 --out /tmp/lab
+    lab.py daemon-chat --preset smoke --out /tmp/lab   # daemon then chat on one release build (the PR smoke's job)
     lab.py plan --preset nightly                  # the CI matrix: one job per part, scale and load
     lab.py merge --out /tmp/lab /tmp/jobs/*       # every job's results.json into one run's outputs
 """
@@ -65,8 +66,9 @@ PRESETS = {
     "nightly": {"scales": [0.1, 1.0], "loads": ["idle", "cpu", "mem"], "churn": 300, "tps": "50,500"},
     # The slope: 0.1x, 1x and 3x (3x writes about 7 GB of fixtures).
     "full": {"scales": [0.1, 1.0, 3.0], "loads": ["idle", "cpu", "mem"], "churn": 900, "tps": "50,500"},
-    # A check that the harness runs, in minutes.
-    "smoke": {"scales": [0.02], "loads": ["idle"], "churn": 30, "tps": "50"},
+    # A check that the harness runs, in minutes. `shared_build`: daemon and chat run in one job
+    # (`daemon-chat`), so the chat build reuses the daemon build's release deps (`plan`).
+    "smoke": {"scales": [0.02], "loads": ["idle"], "churn": 30, "tps": "50", "shared_build": True},
 }
 
 
@@ -522,7 +524,14 @@ def plan(preset: dict) -> list[dict]:
     phase stays in its job). Run serially it was about four hours, and every nightly's one job was
     shut down before it ended (the 2026-11-25 23:18Z run was cut at 83 min, still at 0.1x)."""
     jobs = [{"part": "fixtures", "scale": s, "load": "idle"} for s in preset["scales"]]
-    for part in ("daemon", "chat", "webview"):
+    # A pull request's smoke ran daemon and chat as two jobs, each on its own perf VM with a cold
+    # release build of acpmux: 22 and 30 min of build for 12 and 1.5 min of runs (jobs 142146785267
+    # and 142146785266, 11-30). Chat never failed in 30 PR runs over 6 h, and its build alone was the
+    # lab's largest PR cost (849 runner-min). One `daemon-chat` job builds the deps once; each part
+    # still runs, keeps its own rows and fails the job on its own.
+    # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
+    cargo_parts = ("daemon-chat",) if preset.get("shared_build") else ("daemon", "chat")
+    for part in (*cargo_parts, "webview"):
         for scale in (preset["scales"] if part != "webview" else preset["scales"][:1]):
             jobs += [{"part": part, "scale": scale, "load": load} for load in preset["loads"]]
     for j in jobs:
@@ -549,9 +558,9 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
     print((out_root / "summary.md").read_text())
 
 
-def main() -> int:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "daemon-chat", "webview", "plan", "merge"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -570,7 +579,7 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=3600, help="seconds any one run may take")
     ap.add_argument("--build-timeout", type=int, default=3600, help="seconds a part's test build may take")
     ap.add_argument("--build-jobs", type=int, default=2, help="cargo jobs a part's test build may use")
-    args = ap.parse_intermixed_args()
+    args = ap.parse_intermixed_args(argv)
     # acpmux refuses a state folder under a group- or world-writable one, and tempfile folders take the umask.
     os.umask(0o022)
     preset = PRESETS[args.preset]
@@ -595,7 +604,7 @@ def main() -> int:
         return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
-    parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
+    parts = {"matrix": ["daemon", "chat", "webview"], "daemon-chat": ["daemon", "chat"]}.get(args.command, [args.command])
     results: list[dict] = []
     if args.command in ("matrix", "fixtures"):
         for scale in scales:

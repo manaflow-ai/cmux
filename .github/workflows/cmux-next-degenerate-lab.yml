@@ -18,7 +18,8 @@ name: cmux-next degenerate lab
 # A failed run's panic and last log lines are printed as `LAB-FAIL` lines in its job's log and again in `report`'s.
 # The quality report (cmux-next-quality-report.yml) fetches the newest nightly-next run's god-small.json and posts it
 # in the cmuxterm-hq issue "cmux NEXT nightly quality report". A pull request that changes the lab runs
-# the `smoke` preset. Nothing here gates a build.
+# the `smoke` preset, whose daemon and chat parts share one job and one release build (`daemon-chat`).
+# Nothing here gates a build.
 on:
   push:
     branches:
@@ -241,8 +242,9 @@ jobs:
           submodules: false
 
       # A one-job JIT VM need not carry the pinned toolchain the pool image does.
+      # daemon-chat: a pull request's smoke runs daemon then chat in one job on one release build (lab.py plan, shared_build).
       - name: Set up pinned Rust
-        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        if: matrix.part == 'daemon' || matrix.part == 'chat' || matrix.part == 'daemon-chat'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
