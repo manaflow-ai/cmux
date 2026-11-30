@@ -1163,17 +1163,10 @@ jobs:
           # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
           # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
           # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (cmux#PR_TBD).
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Mint a read token with its own quota
         id: base-red-token-mint
         if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false') && steps.base-red-token-pool.outputs.token == '' }}
@@ -1492,17 +1485,10 @@ jobs:
           # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
           # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
           # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (cmux#PR_TBD).
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Mint the glaeda read token
         id: snapshot-read-token-mint
         if: ${{ ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == '') && steps.snapshot-read-token-pool.outputs.token == '' }}
@@ -4995,17 +4981,10 @@ jobs:
           # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
           # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
           # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (cmux#PR_TBD).
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Mint a read token with its own quota
         id: base-red-token-mint
         # Why: 2026-11-29-github-token-403-app-token.md
@@ -7164,29 +7143,9 @@ jobs:
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
 
-      - name: Take a CI pool token over the routing App (handoff-token)
-        id: handoff-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
-          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
-          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (cmux#PR_TBD).
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
       - name: Mint the handoff token
-        id: handoff-token-mint
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '') && steps.handoff-token-pool.outputs.token == '' }}
+        id: handoff-token
+        if: vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -7194,13 +7153,6 @@ jobs:
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: write
-      - name: Routing read token (handoff-token)
-        id: handoff-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
-        env:
-          POOL: ${{ steps.handoff-token-pool.outputs.token }}
-          MINT: ${{ steps.handoff-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       # Why: note-338
       - name: Record source queue and handoff receipt

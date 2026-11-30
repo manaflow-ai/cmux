@@ -573,6 +573,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_registered.py
 
+      - name: Validate workflow read mints take a CI pool token first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pool_token_pick.py
+
       - name: Validate API workerd green markers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_api_workerd_green_marker.py
