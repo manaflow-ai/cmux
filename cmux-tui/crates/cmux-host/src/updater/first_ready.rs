@@ -318,6 +318,9 @@ fn record_first_ready(
         _ => "on_image",
     }
     .to_owned();
+    if let First::OnImage(why) = first {
+        observation.reason = Some(super::look::failed_step(why).to_owned());
+    }
     observation.update_ms =
         observation.image_behind.map(|behind| if behind { observation.check_ms } else { 0 });
     let mut state = load_state(paths);
