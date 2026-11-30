@@ -376,7 +376,7 @@ final class ComputerUseFloatingPreviewView: NSView {
 final class ComputerUseFloatingPreviewButton: NSButton {
     init(symbol: String) {
         super.init(frame: .zero)
-        image = NSImage.icon(symbol: symbol, size: .iconRowSize(forLabelPointSize: NSFont.systemFontSize))
+        image = NSImage.icon(symbol: symbol, size: Metrics.smallIconSize)
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .circular

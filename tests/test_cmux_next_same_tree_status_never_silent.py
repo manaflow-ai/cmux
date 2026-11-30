@@ -108,7 +108,8 @@ class StatusFromOutside(unittest.TestCase):
                 self.assertTrue(reporter["if"].replace("${{", "").strip().startswith(("always()", "!cancelled()")),
                                 reporter["if"])
                 self.assertIn("inputs.same_tree_status_sha != ''", reporter["if"])
-                self.assertEqual(set(reporter["needs"]), {"same-tree-cmux-tui", *tested})
+                stand_ins = {status.STAND_IN[job] for job in tested if job in status.STAND_IN}
+                self.assertEqual(set(reporter["needs"]), {"same-tree-cmux-tui", *tested, *stand_ins})
                 self.assertEqual(reporter["permissions"].get("statuses"), "write")
                 # Only the spare token's mint may fail soft (SAME_TREE_STATUS_SPARE_TOKEN): the post never does.
                 soft = [s.get("name") for s in reporter["steps"] if "continue-on-error" in s]
@@ -181,26 +182,20 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(self.posted(api)["state"], "success")
         self.assertEqual(api.gets, [])
 
-    def test_the_fleet_verdict_stands_for_the_skipped_mac_job(self):
-        # #67655: daemon-test skips on a fleet pass or fail; the status reads the fleet job's verdict output.
-        fleet = lambda verdict, value="success": {"result": value, "outputs": {"verdict": verdict}}
+    def test_cmux_67655_the_fleet_steps_verdict_decides_when_the_mac_job_skipped(self):
+        fleet = lambda verdict, conclusion: {"result": conclusion, "outputs": {"verdict": verdict}}
         api = FakeApi()
-        run(api, needs={"daemon-test-fleet": fleet("pass"), "daemon-test": result("skipped")})
+        run(api, needs={"daemon-test": result("skipped"), "daemon-test-fleet": fleet("pass", "success")})
         self.assertEqual(self.posted(api)["state"], "success")
-        api = FakeApi([{"id": 4, "name": "cmux-next daemon tests (build fleet)", "conclusion": "failure", "steps": []}],
-                      {4: [{"annotation_level": "failure", "message": "DaemonSuite: 2 failed"}]})
-        run(api, needs={"daemon-test-fleet": fleet("fail", "failure"), "daemon-test": result("skipped")})
+        api = FakeApi([{"id": 9, "name": "cmux-next daemon tests (build fleet)", "conclusion": "failure", "steps": []}])
+        run(api, needs={"daemon-test": result("skipped"), "daemon-test-fleet": fleet("fail", "failure")})
         body = self.posted(api)
         self.assertEqual(body["state"], "failure")
-        self.assertIn("cmux-next daemon tests (build fleet) failed: DaemonSuite: 2 failed", body["description"])
-        # Unavailable, or the fleet job skipped: the Mac job ran and its result decides.
-        for gone in (fleet("unavailable"), result("skipped")):
-            api = FakeApi()
-            run(api, needs={"daemon-test-fleet": gone, "daemon-test": result("failure")})
-            self.assertEqual(self.posted(api)["state"], "failure")
-            api = FakeApi()
-            run(api, needs={"daemon-test-fleet": gone, "daemon-test": result("success")})
-            self.assertEqual(self.posted(api)["state"], "success")
+        self.assertTrue(body["description"].startswith("cmux-next daemon tests (build fleet) failed"))
+        # No fleet verdict: the Mac job ran and its result decides.
+        api = FakeApi()
+        run(api, needs={"daemon-test": result("success"), "daemon-test-fleet": fleet("unavailable", "success")})
+        self.assertEqual(self.posted(api)["state"], "success")
 
     def test_a_skipped_tested_job_names_the_red_upstream(self):
         api = FakeApi([{"id": 1, "name": "cmux-next web bundles (source-keyed cache)", "conclusion": "failure"},

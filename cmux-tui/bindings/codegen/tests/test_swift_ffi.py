@@ -96,6 +96,14 @@ class EmitterTests(unittest.TestCase):
         self.assertIn('tabIds = "ids"', out)
         self.assertIn("/// The tab's kind, with a comma, in its doc.", out)
 
+    def test_a_name_with_no_namespace_is_a_file_scope_type(self) -> None:
+        out = self.render({"close::Facts": {"swift": "RustFacts", "access": "internal"}})
+        self.assertNotIn("extension", out)
+        self.assertIn("\nnonisolated struct RustFacts: Codable, Equatable, Sendable {\n", out)
+        self.assertIn("\n    var tabKind: String = \"\"\n", out)
+        with self.assertRaises(BindingError):
+            self.render({"close::Facts": {"swift": "Rules."}})
+
     def test_hand_overrides_rename_and_retype_fields(self) -> None:
         out = self.render({"close::Facts": {
             "swift": "Rules.Facts", "init": "kind, url = nil",
@@ -170,6 +178,18 @@ class MethodTests(unittest.TestCase):
                       "        struct Reply: Decodable { var index: Int? }\n", text)
         self.assertIn("-> SpaceDelete {", text)
         self.assertIn("as: SpaceDelete.self) ?? .runs", text)
+
+    def test_a_bare_value_arm_takes_typed_args_and_a_facts_type(self) -> None:
+        text = self.rendered()
+        self.assertIn("public func bulkClose(_ id: String) -> BulkClose? {\n"
+                      "        struct Request: Encodable { var id: String }\n", text)
+        self.assertIn('    public func closePrompt(_ facts: CloseFacts) -> ClosePrompt? {\n'
+                      '        struct Reply: Decodable { var prompt: ClosePrompt? }\n'
+                      '        return call("window_workspace_close_prompt", facts, as: Reply.self)?.prompt\n', text)
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"bulkClose": {"op": "window_workspace_bulk_close", "args": "_ id", "reply": "BulkClose"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
 
     def test_an_unknown_op_or_field_fails(self) -> None:
         bindings = generate.load_bindings(generate.HERE / "window_rules.json")
