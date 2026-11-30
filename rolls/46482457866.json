@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46482457866",
+  "recorded_at": "2026-11-30T18:29:32Z",
+  "reason": "cmux-tui 13cc032c791a changes the image's cmux-tui (pinned 0ea2e46b7cdf)",
+  "dry_run": false,
+  "cmux_tui": "13cc032c791a430168533cf7edd0614da66cdda0",
+  "fixes": [
+    {
+      "sha": "f9e9e9f7680eced5c9929c4c035bfa1e75bb4848",
+      "mergedAt": "2026-11-30T17:43:28Z",
+      "subject": "acpmux: split the lib's test modules into shards; the daemon gate compiles one (#66007)"
+    },
+    {
+      "sha": "9a8052b23db5e697200a7196aa6f91cc867e553f",
+      "mergedAt": "2026-11-30T17:38:51Z",
+      "subject": "sidebar_model: move the selection gestures and list checks to Rust (step A, slice J) (#69506)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T18:29:32Z",
+    "snapshot_id": "sh-906d41e6d9ff481f944b50f7958b556a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46482457866): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "97166d51c3bd35b2a96833a8e932695868de99a2",
+    "image": "cloud-native-auto-13cc032c-46482457866-1",
+    "revision": "ci-46482457866-1",
+    "at": "2026-11-30T18:29:32Z"
+  },
+  "rolled_back": false
+}
