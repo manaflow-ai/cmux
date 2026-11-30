@@ -397,7 +397,6 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
-mod prompt_stamp_pool;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;
@@ -437,6 +436,7 @@ pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
 pub(crate) mod single_flight;
+mod stamp_pool;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;

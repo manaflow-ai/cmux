@@ -302,7 +302,7 @@ impl Hub {
             return;
         }
         let homes = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let found = crate::prompt_stamp_pool::run(move || {
+        let found = crate::stamp_pool::run(move || {
             // A registered chat (`register.rs`) is bound whatever the setting says; with the
             // setting off, only registered chats are.
             let on = crate::claude_peers::enabled();
