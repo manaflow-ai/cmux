@@ -308,10 +308,6 @@
       "kind": "publish",
       "why": "publishes the warm DerivedData seed for the iOS fast verdict from the base"
     },
-    "leo-ask-images-bucket.yml": {
-      "kind": "publish",
-      "why": "provisions the ask images R2 bucket and its sealed writer and reader credentials"
-    },
     "leo-session-archive-bucket.yml": {
       "kind": "publish",
       "why": "provisions the session archive R2 bucket and its sealed controller credential"
