@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
+import CmuxDeviceHub
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileLive
