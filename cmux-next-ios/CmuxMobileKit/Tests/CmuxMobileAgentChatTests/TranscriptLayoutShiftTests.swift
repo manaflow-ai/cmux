@@ -149,14 +149,19 @@ import UIKit
             if log.count < 40 {
                 let rows = moved.filter { abs($0.delta) > 0.5 }.sorted { (now[$0.id] ?? 0) < (now[$1.id] ?? 0) }
                     .prefix(6).map { String(format: "%@ %+.1f", $0.id, $0.delta) }.joined(separator: ", ")
-                log.append("frame \(frames): \(rows)")
+                // What moved them: an animation on the list's bounds (the offset) or on the rows' own frames.
+                let cellAnimations = moved.compactMap { list.cell(for: $0.id)?.layer.animationKeys() }.flatMap { $0 }
+                let animations = "offset \(scroll.layer.animationKeys() ?? []) rows \(Array(Set(cellAnimations)).sorted())"
+                log.append("frame \(frames): \(rows) [\(animations)]")
             }
         }
 
-        /// Waits `count` display frames (bounded by a wall-clock deadline).
+        /// Waits for `count` display frames, however long the main thread takes to give them: the
+        /// suite shares it with the other suites' main-actor tests, which starved the link to 28
+        /// frames in a 14 s deadline (cmux/ios-fast run 46514537152). The cap only ends a hung run.
         func wait(frames count: Int) async {
             let target = frames + count
-            let deadline = ContinuousClock.now + .seconds(Double(count) / 20 + 5)
+            let deadline = ContinuousClock.now + .seconds(120)
             while frames < target, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(8))
             }

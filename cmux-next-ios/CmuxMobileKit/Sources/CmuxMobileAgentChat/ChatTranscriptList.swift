@@ -455,7 +455,18 @@ final class ChatTranscriptCollectionView: UICollectionView {
     }
 
     override func layoutSubviews() {
-        super.layoutSubviews()
+        // Rows take the places the layout gives them at once. A layout pass that runs inside
+        // another animation (the keyboard's, the stack's spring) also lays out rows whose heights
+        // landed meanwhile (off-main layouts, a page of history); left to inherit it, those rows
+        // glided from their old frames while the controller placed the content at once
+        // (`transcriptLaidOut`), so the rows on screen jumped and slid back (TranscriptLayoutShiftTests,
+        // load-history: +306 pt then a 16-frame glide). A disclosure's spring (the layout holds its
+        // heights, `resizeForFold`) is the one row move that animates.
+        if UIView.inheritedAnimationDuration > 0, (collectionViewLayout as? ChatTranscriptLayout)?.holdsHeights != true {
+            UIView.performWithoutAnimation { super.layoutSubviews() }
+        } else {
+            super.layoutSubviews()
+        }
         didLayout?()
         // A composer can be ready while the transcript is still empty. Mark the
         // first frame with an actual visible transcript cell instead.
@@ -761,7 +772,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
               !UIAccessibility.isReduceMotionEnabled else { return }
         cell.contentView.alpha = 0
         // motion: allow a 0.15 s fade of a newly arrived row; Reduce Motion skips it.
-        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { cell.contentView.alpha = 1 }
+        let fade = { UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { cell.contentView.alpha = 1 } }
+        // Shown in a layout pass that places rows with no animation (`ChatTranscriptCollectionView.layoutSubviews`):
+        // the fade starts after it.
+        if UIView.areAnimationsEnabled { fade() } else { DispatchQueue.main.async(execute: fade) }
     }
 
     /// The transcript controller's scroll handling (follow mode, the jump button, the keyboard).
