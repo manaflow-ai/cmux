@@ -1241,8 +1241,7 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
-      for (const id of decisionIds(said))
-        if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+      for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
     }
   // Newest first, so a card asked again knows its later asking's answer.
   const answered = new Map<string, string | undefined>();
