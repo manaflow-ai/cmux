@@ -273,3 +273,18 @@ pub fn call(operation: &str, request: Value) -> Result<Value, String> {
         _ => Err(format!("unknown operation {operation}")),
     }
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer caller's rect kind decodes to `Unknown` (the call then answers an error, not a
+    /// guessed rect); known kinds still decode.
+    #[test]
+    fn a_newer_rect_kind_decodes_to_unknown() {
+        let read = |t: &str| serde_json::from_value::<RectKind>(json!(t)).unwrap();
+        assert!(matches!(read("outline"), RectKind::Unknown));
+        assert!(matches!(read("region"), RectKind::Region));
+        assert!(matches!(read("highlight"), RectKind::Highlight));
+    }
+}

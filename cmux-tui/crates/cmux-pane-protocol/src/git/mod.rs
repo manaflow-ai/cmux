@@ -138,3 +138,23 @@ pub fn register<B: GitBackend>(provider: &mut Provider, backend: Arc<B>) {
         async move { backend.diff(params).await }
     });
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer pane's status with fields this build does not know still decodes
+    /// (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_panes_git_fields_are_ignored() {
+        let status: GitStatus = serde_json::from_str(
+            r#"{"branch":"main","upstream":"origin/main","files":[{"path":"a","index":"M","worktree":" ","score":90}]}"#,
+        )
+        .unwrap();
+        assert_eq!(status.branch.as_deref(), Some("main"));
+        assert_eq!(
+            status.files,
+            vec![GitFileStatus { path: "a".into(), index: "M".into(), worktree: " ".into() }]
+        );
+    }
+}

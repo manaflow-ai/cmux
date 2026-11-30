@@ -425,3 +425,24 @@ pub struct InboxEntry {
 fn group_kind() -> String {
     "group".into()
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A newer peer's reaction kind decodes to `Unknown` and its message still reads; known
+    /// kinds still decode and encode as before (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_reaction_kind_decodes_to_unknown() {
+        let read = |v: Value| serde_json::from_value::<ReactionKind>(v).unwrap();
+        assert_eq!(read(json!({"sticker": "s1"})), ReactionKind::Unknown);
+        assert_eq!(read(json!("sticker")), ReactionKind::Unknown);
+        assert_eq!(read(json!({"emoji": "x"})), ReactionKind::Emoji("x".into()));
+        assert_eq!(read(json!({"tapback": "love"})), ReactionKind::Tapback("love".into()));
+        let reaction: Reaction =
+            serde_json::from_value(json!({"author": "a", "kind": {"sticker": "s"}})).unwrap();
+        assert_eq!(reaction.kind, ReactionKind::Unknown);
+        assert_eq!(serde_json::to_value(ReactionKind::Emoji("x".into())).unwrap(), json!({"emoji": "x"}));
+    }
+}

@@ -275,3 +275,17 @@ crate::pane_op! {
         mcp: Never,
     }
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer app's transport decodes to `Unknown`; known ones still decode.
+    #[test]
+    fn a_newer_endpoint_kind_decodes_to_unknown() {
+        let read = |t: &str| serde_json::from_value::<EndpointKind>(serde_json::json!(t)).unwrap();
+        assert_eq!(read("quic"), EndpointKind::Unknown);
+        assert_eq!(read("ws"), EndpointKind::Ws);
+        assert_eq!(read("unix"), EndpointKind::Unix);
+    }
+}

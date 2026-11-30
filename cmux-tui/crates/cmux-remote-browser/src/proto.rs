@@ -514,3 +514,35 @@ pub enum InputEvent {
     #[serde(other)]
     Unknown,
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+    use crate::rp_input::{InputReject, map_input};
+
+    /// A newer viewer's or engine's kind decodes to `Unknown`, never failing its frame; known
+    /// kinds still decode (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_peers_kinds_decode_to_unknown() {
+        let s = |text: &str| serde_json::Value::String(text.into());
+        assert_eq!(serde_json::from_value::<MenuKind>(s("radial")).unwrap(), MenuKind::Unknown);
+        assert_eq!(serde_json::from_value::<MenuKind>(s("select")).unwrap(), MenuKind::Select);
+        assert_eq!(serde_json::from_value::<DialogKind>(s("print")).unwrap(), DialogKind::Unknown);
+        assert_eq!(serde_json::from_value::<PermissionKind>(s("bluetooth")).unwrap(), PermissionKind::Unknown);
+        assert_eq!(serde_json::from_value::<PermissionKind>(s("camera")).unwrap(), PermissionKind::Camera);
+        assert_eq!(serde_json::from_value::<SurfaceKind>(s("sheet")).unwrap(), SurfaceKind::Unknown);
+        assert_eq!(serde_json::from_value::<PointerKind>(s("hover")).unwrap(), PointerKind::Unknown);
+        assert_eq!(serde_json::from_value::<PointerKind>(s("down")).unwrap(), PointerKind::Down);
+    }
+
+    /// A newer viewer's input event decodes to `Unknown`, and the host drops it rather than
+    /// guessing a call; a known event still decodes.
+    #[test]
+    fn a_newer_viewers_input_event_is_dropped() {
+        let event: InputEvent = serde_json::from_str(r#"{"e":"stylus","pressure":0.5}"#).unwrap();
+        assert_eq!(event, InputEvent::Unknown);
+        assert_eq!(map_input(&event), Err(InputReject::Unknown));
+        let cancel: InputEvent = serde_json::from_str(r#"{"e":"ime_cancel","surface":0}"#).unwrap();
+        assert_eq!(cancel, InputEvent::ImeCancel { surface: 0 });
+    }
+}
