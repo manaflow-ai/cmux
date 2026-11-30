@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// `since` on `list-notifications` and `version` on its reply (`mux/notifications/list_log.rs`).
+pub const NOTIFICATION_LEDGER_DELTA_CAPABILITY: &str = "notification-ledger-delta-v1";
+
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
 pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
@@ -477,6 +480,7 @@ pub(super) fn advertised_capabilities(
         SCREEN_METADATA_CAPABILITY,
         SCREEN_GROUPS_CAPABILITY,
         NOTIFICATION_SOURCE_CAPABILITY,
+        NOTIFICATION_LEDGER_DELTA_CAPABILITY,
         crate::NOTIFICATION_DESKTOP_CAPABILITY,
         crate::NOTIFICATION_REPLY_CAPABILITY,
         TERMINAL_SHELL_ARGS_CAPABILITY,

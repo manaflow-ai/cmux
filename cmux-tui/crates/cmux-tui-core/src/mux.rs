@@ -784,9 +784,9 @@ pub struct Mux {
     /// pruned: only after a create commits, and only for ids the committed receipts no longer
     /// retain, so a failed create cannot orphan marks the next restart would rebuild.
     notification_read_prunes: Mutex<Vec<NotificationPublicId>>,
-    /// The event number and poster of each ledger row this run posted
-    /// (`notification_post`), dropped with the row.
+    /// Each ledger row's event number and poster (`notification_post`), dropped with the row.
     notification_posts: Mutex<HashMap<NotificationPublicId, NotificationPost>>,
+    notification_list_log: Mutex<notifications::list_log::NotificationListLog>,
     /// The local feed owner's items (mux/feed_local.rs). Lock order: this, then
     /// `workspace_registry`, then `state`; never take it while holding either.
     feed_local: Mutex<cmux_feed_core::Feed>,

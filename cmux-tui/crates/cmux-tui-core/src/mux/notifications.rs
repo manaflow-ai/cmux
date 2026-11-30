@@ -3,6 +3,7 @@
 use super::*;
 use cmux_json::JsonSet as _;
 
+pub(super) mod list_log;
 mod staged;
 pub(super) use staged::StagedNotification;
 
