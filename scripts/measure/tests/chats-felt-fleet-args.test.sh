@@ -30,5 +30,12 @@ fast = [dict(r, p99_ms=8.1, missed=0, refresh_ms=8.33) for r in rows]
 b = f.bounds({"rows": fast, "drive_scroll": True, "facts": {"any_120hz": True}})
 assert b[k]["met"] is True and "why" not in b[k], b[k]
 assert "unreadable" in b["jump_to_bottom<100ms"]
+# Zero frames is no reading (exit 5), never a pass.
+run = lambda n: {"intervals": n}
+assert f.no_frames({"rows": [{"size": 1000, "runs": [run(120)]}, {"size": 100000, "runs": [run(90)]}]}) is None
+assert "100000" in f.no_frames({"rows": [{"size": 1000, "runs": [run(120)]}, {"size": 100000, "runs": [run(0)]}]})
+assert "never ran" in f.no_frames({"rows": []})
+assert "run failed" in f.no_frames({"error": "RuntimeError: acpmux exited 1", "rows": []})
 PY
-echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound"
+grep -q 'sys.exit(5)' "$root/scripts/measure/chats-felt-nightly.sh" || { echo "chats-felt-nightly.sh lost its no-frames exit 5" >&2; exit 1; }
+echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; zero frames exits 5"
