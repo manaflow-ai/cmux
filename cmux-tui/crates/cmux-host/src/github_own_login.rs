@@ -208,6 +208,7 @@ pub fn cannot(reach: Reach, repo: &str) -> String {
             "GitHub rejected your GitHub login on this machine (revoked, expired or replaced): {REJECTED_NEXT}."
         ),
         Reach::Sso => format!(
+            // retry-prompt-ok: the person must authorize single sign-on in their GitHub settings first
             "your GitHub login is not authorized for the single sign-on of the organization that owns {repo}: authorize it there in your GitHub settings (Applications, GitHub CLI), then try again."
         ),
         Reach::Write | Reach::None => format!("your GitHub login can't reach {repo}."),
@@ -337,6 +338,7 @@ fn check(home: &Path) -> u8 {
             3
         }
         Health::Unknown => {
+            // retry-prompt-ok: CLI output of a check the person ran by hand; exit code 4 tells scripts it is unknown, not failed
             println!("could not reach GitHub to check the carried login; try again in a moment");
             4
         }

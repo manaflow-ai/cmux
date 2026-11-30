@@ -46,6 +46,7 @@ public nonisolated struct MoveToAutoCloudStrings: Sendable {
     /// Apply ended with some projects still not moved; the card offers Try Again.
     public static func unfinished(moved: Int, left: Int) -> String {
         String(format: String(localized: "moveToAutoCloud.toast.unfinished",
+                              // retry-prompt-ok: moving projects to AutoCloud changes where they run; the person chooses to move the rest
                               defaultValue: "Moved %1$@ projects to AutoCloud. %2$@ left; Try Again moves them.",
                               table: "ImportSuggestions", bundle: .localizedModule),
                moved.formatted(.number), left.formatted(.number))
