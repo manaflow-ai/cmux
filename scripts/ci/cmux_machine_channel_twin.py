@@ -17,6 +17,20 @@ NO_SELF_WAITER: point-x86_64 waits for its own run's build job, not a `wait` on 
 (POINT_AT_UPLOAD) held a runner through the build to skip the build job's 266-356 s delta save: 1,718
 runner-min over 206 runs 01-07Z on 2026-11-29 for 32 points.
 
+TWIN_BEFORE_ITS_BUILD: an ancestor's build counts before its build job exists. Its x86_64 lane queued or
+running (any "build-machine-channel x86_64 lane N / ..." job live: the build job is listed only after "select
+binary targets") is taken, and an ancestor whose plan is still deciding is read again every PLAN_POLL_S for up to
+PLAN_WAIT_S. In all 18 duplicate thin builds of 24 h to 08:00Z on 2026-11-30 (ci50k cut c), the push's plan ended
+before its same-key ancestor's build job was listed, so `find` saw no build and queued a second 14-minute build of
+the same bytes. Latency: the ancestor's build started first, so its artifact lands no later than this push's own
+would; the plan waits at most PLAN_WAIT_S, and only while a same-key ancestor's plan is live.
+
+`carry SHA` prints the newest commit of origin/feat-cmux-next's first-parent line whose every commit from SHA
+up to it has SHA's v2 tree key, SHA itself when none does or the line is unreadable (ONCE_PER_TREE): the point
+jobs name it, so a push that found SHA's run as its twin is pointed by SHA's run and waits for nothing. The
+twin-x86_64 and twin-linux waiters this replaces held cmux-linux runners for about 580 min in the 24 h to
+08:00Z 2026-11-30, the Linux one 43 min a job against a build of about 29.
+
 Every `find` lookup that fails prints nothing, and the push builds as before.
 
 WAIT_THROUGH_REFUSALS: a `wait` read that fails (a 403 for the cmux-bot App's spent hourly quota, a 5xx, a
@@ -48,6 +62,10 @@ WORKFLOW = "cmux-machine-channel.yml"
 MAX_DEPTH = 30
 MAX_JOB_READS = 6
 LIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
+PLAN_JOB = "does the machine channel need this commit"
+# TWIN_BEFORE_ITS_BUILD: a live ancestor plan takes ~40 s; the plan step's own bound is 120 s.
+PLAN_WAIT_S = 75.0
+PLAN_POLL_S = 10.0
 
 Api = Callable[[str], object]
 
@@ -94,8 +112,29 @@ def same_key_ancestors(sha: str, key: Callable[[str], str], parents: Callable[[s
     return found
 
 
-def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str], list[str]] = first_parents
-         ) -> int | None:
+def lane_job(target: str) -> re.Pattern[str]:
+    # Any job of TARGET's build lane: "build-machine-channel x86_64 lane N / ..." or "build-machine-channel / ...".
+    arch = target.split("-")[0]
+    return re.compile(rf"^build-machine-channel( {re.escape(arch)} lane \d+)? / ")
+
+
+def _verdict(jobs: list[dict], target: str) -> str:
+    """"build" when the run builds TARGET (its build job live or passed, or its lane live before the build job is
+    listed), "deciding" while its plan is live and nothing of its lane is listed yet, else "none"."""
+    build, lane = build_job(target), lane_job(target)
+    if any(build.match(j.get("name", "")) and (j.get("status") in LIVE or j.get("conclusion") == "success")
+           for j in jobs):
+        return "build"
+    if any(lane.match(j.get("name", "")) and not build.match(j.get("name", "")) and j.get("status") in LIVE
+           for j in jobs) and not any(build.match(j.get("name", "")) for j in jobs):
+        return "build"  # TWIN_BEFORE_ITS_BUILD: the lane is queued or between its jobs
+    if any(j.get("name") == PLAN_JOB and j.get("status") in LIVE for j in jobs):
+        return "deciding"
+    return "none"
+
+
+def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str], list[str]] = first_parents,
+         sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.monotonic) -> int | None:
     twins = same_key_ancestors(sha, key, parents)
     if not twins:
         log(f"{sha[:12]}'s parent has another tree key: build here")
@@ -107,22 +146,51 @@ def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str],
     by_sha: dict[str, list[dict]] = {}
     for run in sorted(runs, key=lambda r: r.get("id", 0), reverse=True):
         by_sha.setdefault(run.get("head_sha") or "", []).append(run)
-    pattern, reads = build_job(X86), 0
+    reads, deadline = 0, now() + PLAN_WAIT_S
     for rev in twins:
         for run in by_sha.get(rev, []):
             if reads >= MAX_JOB_READS:
                 log(f"read {reads} runs' jobs for {len(twins)} same-key ancestors, none builds: build here")
                 return None
             reads += 1
-            jobs = (api(f"actions/runs/{run['id']}/jobs?per_page=100") or {}).get("jobs", [])
-            for job in jobs:
-                if not pattern.match(job.get("name", "")):
-                    continue
-                if job.get("status") in LIVE or job.get("conclusion") == "success":
-                    log(f"run {run['id']} of {rev[:12]} builds this tree key ({job.get('status')}): take it")
-                    return int(run["id"])
+            while True:
+                jobs = (api(f"actions/runs/{run['id']}/jobs?per_page=100") or {}).get("jobs", [])
+                verdict = _verdict(jobs, X86)
+                if verdict != "deciding" or now() >= deadline:
+                    break
+                log(f"run {run['id']} of {rev[:12]} is still planning: reading it again in {PLAN_POLL_S:.0f} s")
+                sleep(PLAN_POLL_S)
+            if verdict == "build":
+                log(f"run {run['id']} of {rev[:12]} builds this tree key: take it")
+                return int(run["id"])
     log(f"{len(twins)} same-key ancestors, none with a live or passed x86_64 build: build here")
     return None
+
+
+def first_parent_line(ref: str = f"origin/{BASE}", depth: int = 2 * MAX_DEPTH) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-list", "--first-parent", f"--max-count={depth}", ref],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    return out.stdout.split() if out.returncode == 0 else []
+
+
+def carry(sha: str, key: Callable[[str], str], line: list[str]) -> str:
+    """The newest commit of LINE (first parents, newest first) reached from SHA through commits of SHA's key."""
+    if sha not in line:
+        log(f"{sha[:12]} is not on the line read: name it")
+        return sha
+    mine = key(sha)
+    if not mine:
+        return sha
+    newest = sha
+    for rev in reversed(line[: line.index(sha)]):
+        if key(rev) != mine:
+            break
+        newest = rev
+    if newest != sha:
+        log(f"{newest[:12]} is the newest commit with {sha[:12]}'s tree key: name it")
+    return newest
 
 
 def wait(api: Api, run_id: int, targets: list[str], prefix: str, wait_s: float,
@@ -189,9 +257,27 @@ def main(argv: list[str]) -> int:
     w.add_argument("--target", action="append", required=True)
     w.add_argument("--wait", type=float, default=1500)
     w.add_argument("--prefix", default="")
+    c = sub.add_parser("carry")
+    c.add_argument("sha")
+    c.add_argument("--ref", default=f"origin/{BASE}")
     for p in (f, w):
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
     args = ap.parse_args(argv)
+    if args.cmd == "carry":
+        tk = _load("cmux_tui_tree_key", "cmux_tui_tree_key.py")
+
+        def key_of(rev: str) -> str:
+            try:
+                return tk.tree_key(rev, "v2")
+            except Exception:  # an unreadable revision ends the walk
+                return ""
+
+        try:
+            print(carry(args.sha, key_of, first_parent_line(args.ref)))
+        except Exception as exc:  # any miss names SHA, as before ONCE_PER_TREE
+            log(f"carry failed: {exc}")
+            print(args.sha)
+        return 0
     token = os.environ.get("GH_TOKEN", "")
     if not token:
         log("no GH_TOKEN")
