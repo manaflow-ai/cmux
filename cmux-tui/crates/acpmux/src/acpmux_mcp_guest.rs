@@ -233,9 +233,33 @@ pub(super) async fn new(app: &str, args: &Value) -> Value {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => still_starting(&name, &outcome, CLI_WAIT),
+        Err(CliError::Late) => no_session_id(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
+}
+
+/// A `new` whose start gave no session id within `wait`: a refusal that names why, never a
+/// success. `{"name": NAME, "starting": true}` with no `sessionId` read as started to its caller,
+/// which sent to `NAME` twice (lane-b, 2026-11-29, `cmux-hosted-full-base-red`); no session of
+/// that name ever came, and each send waited 9 minutes for it. The start goes on: `ls` lists the
+/// session if it comes, a send to the name is kept while the start runs
+/// (`mesh_control_send::starting`), and one the start then fails bounces once with its reason.
+pub(super) fn no_session_id(name: &str, outcome: &std::path::Path, wait: Duration) -> Value {
+    let file = outcome.display();
+    let text = format!(
+        "{name} was not started: its start gave no session id within {} s, so this could not \
+         judge it yet. How the start ends (its session id, or why it failed) is written to \
+         {file}; `ls` lists {name} if it comes up, and a send to {name} is kept while its start \
+         runs and bounces with the reason if the start fails. Do not treat {name} as running \
+         until that file, `ls` or `info` shows it.",
+        wait.as_secs()
+    );
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": true,
+        "structuredContent": {"name": name, "sessionId": null, "reason": "new.no_session_id",
+            "outcome": file.to_string()},
+    })
 }
 
 /// Where a `new` the tool stopped waiting on ([`CliError::Late`]) writes how it ended: one file
@@ -247,24 +271,6 @@ pub(super) fn late_outcome_path(name: &str) -> std::path::PathBuf {
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
         .collect();
     crate::config::home().join("new-outcomes").join(format!("{safe}.json"))
-}
-
-/// The answer for a `new` still running past the tool's wait. It never says the session
-/// started: nothing confirmed one (`confirmed: false`), and `outcome` names the file its end
-/// lands in. Before, it read `{"name": ..., "starting": true}` and the CLI's end was dropped: a
-/// start through the hub refused after the wait left no session, no error and no way to learn
-/// it, and a caller briefed a chat that never existed (2026-11-29 10:2xZ, a named lane host).
-pub(super) fn still_starting(name: &str, outcome: &std::path::Path, wait: Duration) -> Value {
-    let file = outcome.display();
-    ok(
-        format!(
-            "{name} is not confirmed started: the start ran past {} s and is still going. No \
-             session exists until it ends; how it ends (its session id, or why it failed) is \
-             written to {file}. Read that before you brief {name}.",
-            wait.as_secs()
-        ),
-        json!({"name": name, "starting": true, "confirmed": false, "outcome": file.to_string()}),
-    )
 }
 
 /// How a late `new` ended, as [`late_outcome_path`]'s file holds it: the CLI's JSON record when
