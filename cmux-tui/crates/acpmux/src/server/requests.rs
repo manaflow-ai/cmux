@@ -1919,8 +1919,8 @@ async fn dispatch_method(
                 crate::hub::Hub::prompt_provenance(&params, conn.origin, conn.is_trigger())?;
             // The caller's own provenance: a `cmux agent message`, never an inbox item.
             let given_provenance = provenance.is_some();
-            // A person's prompt (`author.rs`): the hub stamps who sent it, also for a peer's.
-            let author = crate::author::of_prompt(&params)?;
+            // A person's prompt (`author.rs`): the hub stamps who sent it, peers' too.
+            let author = crate::author::of_person_prompt(&params)?;
             // A tool's notice (`prompt_provenance::notice_of`): never a Web client's, and a named
             // sender's message, never the person's, whatever else the prompt says.
             let notice = crate::prompt_provenance::notice_checked(&params)?;
@@ -2286,7 +2286,7 @@ async fn dispatch_method(
                 interrupt_turn: None,
                 provenance,
                 // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
-                // machine's client connection is served as Peer too, and its flag proves nothing.
+                // machine's client link is served as Peer too; its flag proves nothing.
                 human_authenticated: person_message
                     && (conn.is_person()
                         || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
@@ -2322,8 +2322,8 @@ async fn dispatch_method(
                 send_now: false,
                 thread,
                 wake_or_fail: flag("wakeOrFail") == Some(true),
-                // Only a caller that waits for the reply and prints it reads it
-                // (`hub/question_replies.rs`); an outbox delivery's open request reads nothing.
+                // Only a caller that waits for and prints the reply reads it
+                // (`hub/question_replies.rs`), not an outbox delivery.
                 reply_reader: reader.as_ref().map(super::prompt_cancel::ReaderGone::subscribe),
                 inbox: inbox_on
                     && crate::hub::inbox::plain_send(
@@ -2331,6 +2331,7 @@ async fn dispatch_method(
                         supersede_set,
                         flag("steerOnly") == Some(true),
                         given_provenance,
+                        notice.is_some(),
                     )
                     && !crate::hub::inbox::watch_wake(&params),
             };
@@ -2352,7 +2353,7 @@ async fn dispatch_method(
                 preserve_owned_uploads_for_retry(&mut owned);
                 return Err(error);
             }
-            // From here the prompt's own uploads go only if the session refuses it.
+            // From here its own uploads go only if the session refuses it.
             let saved = crate::attach::Saved::with_owned(saved, &s.id, owned.take());
             opts.on_accepted = match &saved {
                 Some(saved) => saved.watch(opts.on_accepted.take()),
@@ -2537,13 +2538,12 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), without the full
-        // status's budgeted host, disk and agent reads. A daemon before it sends the full status,
-        // which holds the same fields.
+        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
+        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(hub.status().await),
+        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2829,8 +2829,9 @@ async fn dispatch_method(
             if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
                 hub.refresh_models().await;
             } else {
-                // An old live list is probed again behind this answer (`hub/live_ages.rs`).
+                // Old or changed-binary/auth lists are probed again behind this answer.
                 hub.revalidate_live_models().await;
+                hub.revalidate_acp_models().await;
             }
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;

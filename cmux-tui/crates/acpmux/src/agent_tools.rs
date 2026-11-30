@@ -1225,7 +1225,7 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
     if !project_mcp::filling(&cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
         return Map::new();
     }
-    let Some(cmux) = project_mcp::cmux_program() else {
+    let Some(cmux) = project_mcp::cmux_program().filter(crate::peer_verbs::serves_mcp_lazy) else {
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };

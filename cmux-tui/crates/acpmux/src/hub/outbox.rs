@@ -157,6 +157,12 @@ pub struct Delivery {
     /// did not run it (no circuit, or the far daemon refused before it ran).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct_maybe: bool,
+    /// The hub answered `mesh.unknown_recipient` and the send relay, which lists its target, was
+    /// handed it (`server/outbox_broker.rs`): saved before the relay runs, cleared when the relay
+    /// provably sent nothing. Set, it may have been delivered, so it is never sent again. False
+    /// for a record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broker_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -829,6 +835,7 @@ impl OutboxState {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -1399,6 +1406,8 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 
 #[path = "outbox_cap.rs"]
 mod cap;
+#[path = "outbox_fail.rs"]
+mod fail;
 #[path = "outbox_sweep.rs"]
 mod sweep;
 pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
