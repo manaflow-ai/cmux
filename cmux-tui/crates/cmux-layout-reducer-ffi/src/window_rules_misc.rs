@@ -1,12 +1,12 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
 //! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`): their tables and refusals.
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`): their tables and refusals.
 
 use cmux_window_rules::{
     appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
-    launch, launch_recovery, notification_policy, notifications, remote, restore, screen_share,
-    server, sidebar_group_drag, tab_strip_drag, update_idle,
+    launch, launch_recovery, notification_policy, notifications, onboarding_classic, remote,
+    restore, run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 15] = [
+const DOMAINS: [&[u8]; 17] = [
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
@@ -213,6 +213,8 @@ const DOMAINS: [&[u8]; 15] = [
     b"window_crash_",
     b"window_sidebar_group_drag_",
     b"window_tab_strip_drag_",
+    b"window_run_banner_",
+    b"window_classic_import_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -813,6 +815,96 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "ids": tab_strip_drag::reordered_ids(&facts.ids, &facts.id, facts.index) })
+        }
+        // The words of a finished Run's and hand-off's banner (the app's `SandboxRunNotices.text`, `HandoffNotices.text`); the caller sends its localized labels.
+        b"window_run_banner_run_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                task: String,
+                outcome: run_banner::Outcome,
+                labels: run_banner::RunLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::run_text(&facts.task, facts.outcome, &facts.labels))?
+        }
+        b"window_run_banner_handoff_summary" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                snapshot: String,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "summary": run_banner::handoff_summary(&facts.snapshot) })
+        }
+        b"window_run_banner_handoff_text" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                summary: Option<String>,
+                task: String,
+                outcome: run_banner::Outcome,
+                chat: Option<String>,
+                labels: run_banner::HandoffLabels,
+            }
+            let facts: Facts = read(request)?;
+            value(run_banner::handoff_text(
+                facts.summary.as_deref(),
+                &facts.task,
+                facts.outcome,
+                facts.chat.as_deref(),
+                &facts.labels,
+            ))?
+        }
+        // One classic workspace's import (the app's `AppOnboardingServices+ClassicSessions`, `ClassicImportSummary`):
+        // what it leaves in classic, its tabs and blueprint, its renames and chats; the layout is the daemon's own JSON.
+        b"window_classic_import_open_plan" => {
+            let facts: onboarding_classic::WorkspaceFacts = read(request)?;
+            value(onboarding_classic::open_plan(&facts))?
+        }
+        b"window_classic_import_renames" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                layout: onboarding_classic::Layout,
+                placed: usize,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "renames": onboarding_classic::renames(&facts.layout, facts.placed) })
+        }
+        b"window_classic_import_chats" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                layout: onboarding_classic::Layout,
+                placed: usize,
+                local: bool,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "chats": onboarding_classic::chats(&facts.layout, facts.placed, facts.local) })
+        }
+        b"window_classic_import_merge" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                run: onboarding_classic::Summary,
+                workspace: onboarding_classic::Summary,
+            }
+            let mut facts: Facts = read(request)?;
+            facts.run.merge(&facts.workspace);
+            value(facts.run)?
+        }
+        b"window_classic_import_ssh_destination" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                destination: String,
+                port: Option<i64>,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "destination": onboarding_classic::ssh_destination(&facts.destination, facts.port) })
+        }
+        b"window_classic_import_progress" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                handled: usize,
+                total: usize,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
         }
         _ => return Err(ERR_INVALID),
     };
