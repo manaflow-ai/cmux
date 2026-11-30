@@ -118,6 +118,7 @@ async fn pair(
             first = serde_json::from_value(wire).expect("additive fields are compatible");
         }
         let events = SessionEvents {
+            // struct-literal-ok: live receivers have no Default
             backend: mac.events(),
             session_id: first.session_id.clone(),
             session: session.events,
