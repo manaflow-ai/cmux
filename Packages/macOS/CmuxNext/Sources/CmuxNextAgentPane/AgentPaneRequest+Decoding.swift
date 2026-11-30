@@ -9,25 +9,6 @@ extension AgentPaneRequest {
     nonisolated static func uploadStage(_ method: String, _ params: [String: Any]?) -> AgentPaneRequest {
         guard let params else { return .unsupported(method) }
         switch method {
-        // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
-        case "ready", "chat.missing", "chat.persistSession", "chat.cloudStartQueue", "chat.unsentDraft", "chat.leftover",
-             "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
-             "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
-             "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
-             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
-             "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
-             "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
-             "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
-             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
-             "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
-             "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
-             "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
-             "editors.list", "quick.dismiss", "quick.openInWindow", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState",
-             "quick.context", "composer.capture", "git.githubRepository", "transport.open", "transport.gesture.release",
-             "transport.close", "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
-             "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
-             "dictation.openSettings", "action.run":
-            self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
         case "chat.upload.begin":
             guard let name = params["name"] as? String, AgentPaneUpload.isFileName(name),
                   let size = (params["size"] as? NSNumber)?.intValue, size >= 0 else { return .unsupported(method) }
@@ -112,6 +93,25 @@ extension AgentPaneRequest {
             return
         }
         switch method {
+        // Rust's (cmux-agent-pane-policy page_request.rs): it checks the params and names the case.
+        case "ready", "chat.missing", "chat.persistSession", "chat.cloudStartQueue", "chat.unsentDraft", "chat.leftover",
+             "chat.leftoverTaken", "pane.checkpointAvailability", "pane.composerFilled", "pane.commandAvailability",
+             "pane.framePacing", "pane.setRemoteControl", "pane.noticeAction", "pane.clientReady", "pane.painted",
+             "pane.renderFailed", "pane.inputEchoed", "pane.launchSettle", "pane.renderRate", "tab.typeAhead", "harness.update",
+             "acpmux.restart", "harness.restart", "shell.run", "shell.complete", "newTab.inputReady", "newTab.touched",
+             "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
+             "sandbox.state", "cloud.handoffTurn", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
+             "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
+             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
+             "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
+             "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
+             "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
+             "editors.list", "quick.dismiss", "quick.openInWindow", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState",
+             "quick.context", "composer.capture", "git.githubRepository", "transport.open", "transport.gesture.release",
+             "transport.close", "dictation.toggle", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.handoff",
+             "dictation.sources", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
+             "dictation.openSettings", "action.run":
+            self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
         case "uiPointer.report":
             guard let params, JSONSerialization.isValidJSONObject(params),
                   let data = try? JSONSerialization.data(withJSONObject: params),
