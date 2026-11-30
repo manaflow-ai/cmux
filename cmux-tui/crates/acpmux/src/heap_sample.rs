@@ -429,9 +429,9 @@ pub fn report(top: usize) -> Value {
             "offsets": offsets,
         })
     };
-    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
     let by_live: Vec<Value> = rows.iter().filter(|r| r.1 > 0).take(top).map(&row).collect();
-    rows.sort_by(|a, b| b.3.cmp(&a.3));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.3));
     let by_total: Vec<Value> = rows.iter().take(top.min(20)).map(&row).collect();
     json!({
         "on": ON.load(Ordering::Relaxed),
@@ -543,7 +543,7 @@ fn mappings(n: usize) -> Value {
         }
     }
     flush(&mut head, &mut rss, &mut anon);
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     let top: Vec<Value> = rows
         .iter()
         .take(n)

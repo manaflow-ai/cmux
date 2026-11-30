@@ -47,6 +47,7 @@ pub(crate) const FEATURES: &[Feature] = &[
 /// One step a settled turn's `turn_result` goes through before it is written: a feature's
 /// counters or verdict onto it. `name` only tells rows apart (the uniqueness test).
 pub(in crate::hub) struct TurnEnd {
+    #[cfg(test)]
     pub name: &'static str,
     pub run: fn(&Hub, &Session, &mut Value),
 }
@@ -55,17 +56,17 @@ pub(in crate::hub) struct TurnEnd {
 /// prefetch counters, `unread` and `pendingPermissions` are on the message.
 #[rustfmt::skip]
 pub(in crate::hub) const TURN_END: &[TurnEnd] = &[
-    TurnEnd { name: "verify", run: |_, s, msg| map(msg, |o| h::verify::stamp(&s.id, o)) },
-    TurnEnd { name: "speculative", run: |_, s, m| map(m, |o| h::speculative::stamp(&s.id, o)) },
-    TurnEnd { name: "sidecars.stamp", run: |_, s, msg| h::sidecars::stamp(&s.id, msg) },
-    TurnEnd { name: "harnessMagic.enabled", run: |_, _, msg| super::stamp(msg) },
-    TurnEnd { name: "checkpoints", run: |_, _, msg| h::turn_checkpoint::count(msg) },
-    TurnEnd { name: "cacheAlarm", run: |hub, s, msg| hub.cache_alarm(s, msg) },
-    TurnEnd { name: "turnRules", run: |hub, s, msg| hub.turn_rules_end(s, msg) },
-    TurnEnd { name: "planFirst", run: |hub, s, msg| hub.plan_first_end(s, msg) },
-    TurnEnd { name: "sidecars.end", run: |hub, s, msg| hub.sidecars_end(s, msg) },
-    TurnEnd { name: "bestOfN", run: |_, s, msg| h::best_of_n::stamp(&s.id, msg) },
-    TurnEnd { name: "artifactCard", run: |_, s, msg| h::turn_artifacts::stamp(&s.id, msg) },
+    TurnEnd { #[cfg(test)] name: "verify", run: |_, s, msg| map(msg, |o| h::verify::stamp(&s.id, o)) },
+    TurnEnd { #[cfg(test)] name: "speculative", run: |_, s, m| map(m, |o| h::speculative::stamp(&s.id, o)) },
+    TurnEnd { #[cfg(test)] name: "sidecars.stamp", run: |_, s, msg| h::sidecars::stamp(&s.id, msg) },
+    TurnEnd { #[cfg(test)] name: "harnessMagic.enabled", run: |_, _, msg| super::stamp(msg) },
+    TurnEnd { #[cfg(test)] name: "checkpoints", run: |_, _, msg| h::turn_checkpoint::count(msg) },
+    TurnEnd { #[cfg(test)] name: "cacheAlarm", run: |hub, s, msg| hub.cache_alarm(s, msg) },
+    TurnEnd { #[cfg(test)] name: "turnRules", run: |hub, s, msg| hub.turn_rules_end(s, msg) },
+    TurnEnd { #[cfg(test)] name: "planFirst", run: |hub, s, msg| hub.plan_first_end(s, msg) },
+    TurnEnd { #[cfg(test)] name: "sidecars.end", run: |hub, s, msg| hub.sidecars_end(s, msg) },
+    TurnEnd { #[cfg(test)] name: "bestOfN", run: |_, s, msg| h::best_of_n::stamp(&s.id, msg) },
+    TurnEnd { #[cfg(test)] name: "artifactCard", run: |_, s, msg| h::turn_artifacts::stamp(&s.id, msg) },
 ];
 
 /// Runs `f` on the message's object, for the steps that write flat keys; a message that is not

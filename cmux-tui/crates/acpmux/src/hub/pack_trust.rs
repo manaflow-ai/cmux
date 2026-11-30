@@ -120,12 +120,6 @@ impl Hub {
         }
     }
 
-    /// Removes the seal scratch a gone daemon left in chat `id`'s pack store (module docs).
-    pub(in crate::hub) fn sweep_pack_work(&self, id: &str) {
-        let Some(chat) = self.store.session_dir(id) else { return };
-        sweep_pack_work_in(&chat.join(PACK_DIR));
-    }
-
     /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start: the evicted ones
     /// too, whose folders keep their pack stores (and whatever scratch a gone daemon left there).
     pub(in crate::hub) fn sweep_all_pack_work(&self) {

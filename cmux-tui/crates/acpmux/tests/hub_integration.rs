@@ -812,7 +812,7 @@ async fn a_fork_keeps_a_model_picked_by_option_when_the_harness_reports_models_t
                 (c["params"]["configId"] == "model").then(|| c["params"]["value"].clone())
             }
         })
-        .last();
+        .next_back();
     assert_eq!(
         last_model,
         Some(json!("claude-haiku-5-5")),

@@ -320,6 +320,7 @@ impl Hub {
         });
     }
 
+    #[cfg(test)]
     pub(super) async fn probe_one(
         self: &Arc<Self>,
         name: &str,

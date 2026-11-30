@@ -27,6 +27,7 @@ pub(super) struct Endpoints {
     pub kimi_china: String,
     pub kimi_global_api: String,
     pub kimi_china_api: String,
+    #[cfg(test)]
     pub openrouter: String,
 }
 
@@ -40,6 +41,7 @@ impl Default for Endpoints {
             kimi_china: "https://auth.kimi.com".into(),
             kimi_global_api: KimiRegion::Global.base_url().into(),
             kimi_china_api: KimiRegion::China.base_url().into(),
+            #[cfg(test)]
             openrouter: "https://openrouter.ai".into(),
         }
     }

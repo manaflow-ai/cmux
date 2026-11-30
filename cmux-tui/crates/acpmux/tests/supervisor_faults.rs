@@ -585,10 +585,7 @@ fn update_handoff_the_daemon_waits_for_the_relaunched_app_and_follows_it() {
     let stopped = exits_within(&mut daemon.child, Duration::from_secs(15));
     assert!(stopped.is_some(), "the daemon did not follow the relaunched app");
     let log = fs::read_to_string(dir.join("daemon.log")).unwrap_or_default();
-    eprintln!(
-        "update-handoff: stop line: {:?}",
-        log.lines().filter(|l| l.contains("its app quit")).last()
-    );
+    eprintln!("update-handoff: stop line: {:?}", log.lines().rfind(|l| l.contains("its app quit")));
 }
 
 /// Without a marker an owner's exit is a quit: the daemon of idle chats stops 2 s after (the

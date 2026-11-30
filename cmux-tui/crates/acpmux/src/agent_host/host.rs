@@ -37,8 +37,11 @@ async fn run() -> Result<()> {
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
     match start(&spec).await {
         Ok(started) => {
-            write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
-                .await?;
+            write_frame(
+                &mut stdout,
+                &BootstrapReply::Ready { record: Box::new(started.record.clone()) },
+            )
+            .await?;
             detach_stdio();
             started.serve(spec).await
         }

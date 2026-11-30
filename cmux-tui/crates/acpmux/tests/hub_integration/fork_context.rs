@@ -289,7 +289,7 @@ async fn a_chat_forked_onto_another_harness_keeps_its_effort() {
         .filter(|c| c["params"]["sessionId"] == agent_sid.as_str())
         .filter(|c| c["params"]["configId"] == "effort")
         .map(|c| c["params"]["value"].clone())
-        .last();
+        .next_back();
     assert_eq!(effort, Some(json!("low")), "the fork's agent runs at the chat's effort");
     let _ = std::fs::remove_file(&calls);
     hub.shutdown_all().await;

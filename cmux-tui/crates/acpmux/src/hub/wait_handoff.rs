@@ -269,7 +269,6 @@ pub(super) fn plan(command: &str, elapsed_ms: u64) -> Option<String> {
     } else if out.last().is_some_and(|s| s != ";") {
         return None;
     }
-    drop(finish);
     (waits == 1).then(|| out.join(" ").trim_end_matches(" ;").to_string())
 }
 

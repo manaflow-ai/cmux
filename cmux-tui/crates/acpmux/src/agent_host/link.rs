@@ -167,7 +167,7 @@ pub async fn spawn_with_fds(
         });
     }
     match reply {
-        BootstrapReply::Ready { record } => Ok(record),
+        BootstrapReply::Ready { record } => Ok(*record),
         BootstrapReply::SpawnFailed { message } => Err(anyhow!(message)),
     }
 }
