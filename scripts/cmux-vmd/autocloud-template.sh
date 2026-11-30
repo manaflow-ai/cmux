@@ -138,10 +138,10 @@ ids="\$(find /root/.local/state/cmux /home/cmux/.local/state/cmux -name identity
 step noise-key '! test -e /etc/cmux/daemon-layout && test -z "\$ids" && test -S "\$(head -n 1 /etc/cmux/daemon-socket)"' "a session identity or layout marker is baked in (\$ids), or the session host is down"
 step disk 'test \$(( \$(df -B1 --output=size / | tail -n 1) / 1073741824 )) -ge $(( DISK_GIB - 1 ))' "the root disk is under ${DISK_GIB} GiB"
 step updater '$HOST_CLI --help' "/opt/cmux/current/bin/cmux does not run"
-# The chat harnesses: acpmux lists claude and codex only when \`which\` finds them on its own PATH (acpmux
-# config/discover.rs), which bake.ts ACPMUX_STORE_PATH_DROPIN gives it. Run 46373502116: a clone's acpmux knew only unii.
+# The chat harnesses: acpmux lists claude only when \`which\` finds it on the PATH of the cmux-host service that runs
+# it (acpmux config/discover.rs). Run 46373502116: a clone's acpmux knew only unii.
 step harness-store 'test -x /opt/cmux/current/bin/claude && test -x /opt/cmux/current/bin/codex' "claude or codex is not in /opt/cmux/current/bin"
-step harness-path 'grep -q "/opt/cmux/current/bin" /etc/systemd/user/acpmux.service.d/10-cmux-store-path.conf' "acpmux.service has no store PATH drop-in"
+step harness-path 'systemctl show cmux-host -p Environment | grep -q "/opt/cmux/current/bin"' "cmux-host.service has no /opt/cmux/current/bin on its PATH"
 step clock 'test \$(( \$(date +%s) - $(date +%s) )) -le 30 && test \$(( $(date +%s) - \$(date +%s) )) -le 30' "guest clock is more than 30 s off the host's"
 exit \$fail
 EOF
@@ -174,8 +174,8 @@ step() { if eval "\$2" >/dev/null 2>&1; then echo "ok \$1"; else echo "FAIL \$1:
 step fork-clock 'test \$(( \$(date +%s) - $(date +%s) )) -le 30 && test \$(( $(date +%s) - \$(date +%s) )) -le 30' "clone clock is more than 30 s off the host's (cmux-vmd set_clock on restore)"
 step fork-cmux-host 'systemctl is-active cmux-host' "cmux-host is not running in the clone"
 step fork-wg-key 'test -n "\$(wg genkey | wg pubkey)"' "no wg in the clone"
-# Each acpmux running in the clone has the store on its PATH, so its harness list holds claude, not only unii.
-step fork-acpmux-path 'for p in \$(pgrep -x acpmux); do tr "\\0" "\\n" </proc/\$p/environ | grep -q "^PATH=.*/opt/cmux/current/bin" || exit 1; done' "an acpmux in the clone runs without /opt/cmux/current/bin on its PATH, so claude is an unknown harness"
+# What the chat does first: a Claude session in the clone's own acpmux. "unknown harness" means it lists no claude.
+step fork-claude-harness 'out="\$(timeout 60 /opt/cmux/current/bin/cmux-tui acp new -d -m claude -n template-probe --cwd /tmp 2>&1)"; timeout 30 /opt/cmux/current/bin/cmux-tui acp kill template-probe >/dev/null 2>&1; ! printf "%s" "\$out" | grep -q "unknown harness"' "the clone's acpmux has no claude harness (unknown harness)"
 step fork-disk 'test \$(( \$(df -B1 --output=size / | tail -n 1) / 1073741824 )) -ge $(( DISK_GIB - 1 ))' "the clone's root disk is under ${DISK_GIB} GiB"
 # A restored clone's cmux-host reseeds and restarts its session host, so the socket is briefly gone: wait for it.
 step fork-daemon-info 'for i in \$(seq 1 30); do test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && break; sleep 1; done; test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && test -s /etc/cmux/daemon.json' "the clone's daemon socket or daemon.json is missing"

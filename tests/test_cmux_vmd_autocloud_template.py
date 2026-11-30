@@ -85,7 +85,7 @@ class AutocloudTemplateTest(unittest.TestCase):
 
     def test_a_fork_is_checked_before_the_templates_move(self) -> None:
         text = script()
-        for step in ("fork-clock", "fork-cmux-host", "fork-wg-key", "fork-acpmux-path", "fork-daemon-info"):
+        for step in ("fork-clock", "fork-cmux-host", "fork-wg-key", "fork-claude-harness", "fork-daemon-info"):
             self.assertRegex(text, rf"step {step} ", step)
         self.assertLess(text.index("/fork"), text.index("/v1/templates/"))
         self.assertIn('api -X DELETE "$VMD/v1/snapshots/$sid"', text)
