@@ -768,6 +768,9 @@
         "ty": "string",
         "required": true
       },
+      "/session/ephemeral": {
+        "ty": "boolean"
+      },
       "/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -1131,6 +1134,10 @@
         "nullable": true
       },
       "/session/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/session/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -34997,6 +35004,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/session/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -35375,6 +35385,10 @@
       },
       "/data/session/pending/*": {
         "ty": "json"
+      },
+      "/data/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/session/pendingPermissions": {
         "ty": "uint64",
@@ -38395,6 +38409,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/eventCount": {
         "ty": "uint64",
         "required": true
@@ -38758,6 +38775,10 @@
         "nullable": true
       },
       "/data/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -40267,6 +40288,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
         "required": true
@@ -40630,6 +40654,10 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -42308,6 +42336,9 @@
         "ty": "string",
         "required": true
       },
+      "/data/sessions/*/ephemeral": {
+        "ty": "boolean"
+      },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
         "required": true
@@ -42671,6 +42702,10 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
