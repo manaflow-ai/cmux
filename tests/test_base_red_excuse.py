@@ -21427,5 +21427,18 @@ class TestCompileBaseVerdict(unittest.TestCase):
         self.assertLess(source.index("retargeted_red("), source.index("test_compile_base_verdict("))
 
 
+class NoDeadDictKeys(unittest.TestCase):
+    def test_no_dict_literal_repeats_a_key(self):
+        # Python keeps a repeated key's last value and drops the first silently. GUARD_WORKFLOWS held three such dead
+        # entries, and one's prose named app-store-shelf-check.sh: the CI helper walk read that as base_red_excuse.py
+        # running it, which made scripts/blacksmith-testbox-source-mtimes.py fail open to every area.
+        tree = ast.parse((ROOT / "scripts/ci/base_red_excuse.py").read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                keys = [key.value for key in node.keys if isinstance(key, ast.Constant)]
+                repeated = sorted({key for key in keys if keys.count(key) > 1})
+                self.assertEqual(repeated, [], f"dict at line {node.lineno} repeats a key")
+
+
 if __name__ == "__main__":
     unittest.main()
