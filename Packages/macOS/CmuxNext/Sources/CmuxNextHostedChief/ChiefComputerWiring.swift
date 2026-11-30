@@ -2,7 +2,6 @@ public import AppKit
 public import CmuxNextActions
 public import CmuxNextCloud
 public import CmuxNextHomeEngine
-internal import CmuxNextHomeModel
 import OSLog
 
 /// What the Chief's computer wiring reads from the app (cmux issue 31488). The composition root
@@ -64,7 +63,7 @@ public struct ChiefComputerWiring {
     /// The name of a Cloud Chief's computer: its normal Cloud machine is found by it, so it holds across relaunches.
     /// Rust's `chief_settings.computerMachineName`.
     public static func machineName(_ conversation: String) -> String {
-        let reply: NameReply? = try? HomeRules.call("chief_settings.computerMachineName", AttachedRequest(conversation: conversation, records: []))
+        let reply: NameReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineName", AttachedRequest(conversation: conversation, records: []))
         return reply?.name ?? "Chief \(conversation.suffix(8))"
     }
 
@@ -72,14 +71,14 @@ public struct ChiefComputerWiring {
     public static func attachedMachine(_ host: any ChiefComputerHost, _ conversation: String) -> String? {
         guard host.cloudChiefID(conversation) != nil else { return host.computerControl.attachedMachines[conversation] }
         let records = host.cloudMachineRecords.map { Record(id: $0.id, title: $0.machine.title, status: $0.machine.status.rawValue) }
-        let reply: MachineReply? = try? HomeRules.call("chief_settings.computerAttached", AttachedRequest(conversation: conversation, records: records))
+        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerAttached", AttachedRequest(conversation: conversation, records: records))
         return reply?.machine
     }
 
     /// Whether the card's pick (`machine:<id>`, or a bare id) names a Cloud machine the loaded list no longer has.
     /// Before the first list (`listed` false) nothing is gone, and a pick that is not a Cloud machine never is.
     public static func machineGone(_ picked: String, listed: Bool, in machines: [String]) -> Bool {
-        let reply: GoneReply? = try? HomeRules.call("chief_settings.computerMachineGone", GoneRequest(picked: picked, listed: listed, machines: machines))
+        let reply: GoneReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineGone", GoneRequest(picked: picked, listed: listed, machines: machines))
         return reply?.gone ?? false
     }
 
@@ -87,7 +86,7 @@ public struct ChiefComputerWiring {
     static func agentActs(_ host: any ChiefComputerHost, _ machine: String) -> Bool {
         let control = host.computerControl
         let request = ActsRequest(inUse: control.isInUse(machine: machine), holder: control.state(.machine(machine))?.holder.rawValue)
-        let reply: ActsReply? = try? HomeRules.call("chief_settings.computerAgentActs", request)
+        let reply: ActsReply? = try? ChiefHomeRules.rule("chief_settings.computerAgentActs", request)
         return reply?.acts ?? false
     }
 
@@ -121,7 +120,7 @@ public struct ChiefComputerWiring {
     /// The machine's state from the app's own machine list, in the words ``HomeChiefComputer`` reads.
     static func machineStatus(_ host: any ChiefComputerHost, _ machine: String) -> HomeChiefComputer.Status? {
         guard let status = host.cloudMachineRecord(machine)?.status else { return nil }
-        let reply: StateReply? = try? HomeRules.call("chief_settings.computerMachineStatus", RawRequest(raw: status.rawValue))
+        let reply: StateReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineStatus", RawRequest(raw: status.rawValue))
         let state = reply?.state ?? status.rawValue
         return HomeChiefComputer.Status(used: true, computer: (machine, state), acting: host.computerControl.isInUse(machine: machine))
     }

@@ -281,7 +281,7 @@ import os
         nonisolated struct TeamRequest: Encodable { let stackProjectId: String, userId: String?, stackTeamId: String?, managed: Bool }
         nonisolated struct TeamReply: Decodable { let team: String? }
         nonisolated struct TokenRequest: Encodable {
-            var token: String, user: String? = nil, team: String? = nil, nowMs: Double = 0
+            var token: String, user: String?, team: String?, nowMs: Double = 0
         }
         nonisolated struct ServesReply: Decodable { let serves: Bool }
         nonisolated struct FitsReply: Decodable { let fits: Bool }
@@ -289,7 +289,7 @@ import os
         nonisolated struct AccountRequest: Encodable { let last: Claims?, user: String?, team: String? }
         nonisolated struct AccountReply: Decodable { let changed: Bool, last: Claims }
         nonisolated struct TimingRequest: Encodable {
-            var expiresAtMs: UInt64 = 0, nowMs: Double = 0, failures: Int = 0, seq: UInt64 = 0, held: UInt64? = nil
+            var expiresAtMs: UInt64 = 0, nowMs: Double = 0, failures: Int = 0, seq: UInt64 = 0, held: UInt64?
         }
         nonisolated struct TimingReply: Decodable { let waitSecs: Double?, failures: Int?, seq: UInt64? }
     }

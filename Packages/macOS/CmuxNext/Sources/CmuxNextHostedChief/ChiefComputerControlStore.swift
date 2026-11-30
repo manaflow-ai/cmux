@@ -1,5 +1,4 @@
 public import CmuxNextHomeEngine
-internal import CmuxNextHomeModel
 public import Foundation
 
 /// Who drives a Chief's computer, in this app (Chief computer take-over, DESIGN "Control lease").
@@ -117,14 +116,14 @@ public final class ChiefComputerControlStore {
     /// for one no machine has (empty, too long, or with characters no Cloud machine id uses).
     /// Rust's `chief_settings.computerMachineKey`.
     public nonisolated static func machineKey(_ raw: String) -> String? {
-        let reply: MachineReply? = try? HomeRules.call("chief_settings.computerMachineKey", RawRequest(raw: raw))
+        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineKey", RawRequest(raw: raw))
         return reply?.machine
     }
 
     /// A reason as the lease keeps it: trimmed, at most 200 characters, nil when empty.
     /// Rust's `chief_settings.computerTrimmedReason`.
     public nonisolated static func trimmedReason(_ raw: String?) -> String? {
-        let reply: ReasonReply? = try? HomeRules.call("chief_settings.computerTrimmedReason", RawRequest(raw: raw))
+        let reply: ReasonReply? = try? ChiefHomeRules.rule("chief_settings.computerTrimmedReason", RawRequest(raw: raw))
         return reply?.reason
     }
 
@@ -142,7 +141,7 @@ public final class ChiefComputerControlStore {
     /// Rust's `chief_settings.computerLeaseCurrent` decides.
     private func current(_ key: Key) -> Lease? {
         guard let lease = leases[key], case .machine = key else { return leases[key] }
-        let reply: CurrentReply? = try? HomeRules.call("chief_settings.computerLeaseCurrent",
+        let reply: CurrentReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseCurrent",
                                                        LeaseRequest(lease: lease, machine: true, nowMs: now()))
         guard let reply, let next = reply.lease else { return lease }
         leases[key] = next
@@ -180,7 +179,7 @@ public final class ChiefComputerControlStore {
     /// gesture, and any run on a machine the Chief holds, pass.
     public func checkNotHeld(machine raw: String, byPerson: Bool) throws(Refusal) {
         guard !byPerson, let machine = Self.machineKey(raw) else { return }
-        let reply: RefusalReply? = try? HomeRules.call("chief_settings.computerLeaseNotHeld",
+        let reply: RefusalReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseNotHeld",
                                                        HeldRequest(byPerson: byPerson, state: state(.machine(machine)).map(Wire.init)))
         if let refusal = reply?.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
     }
@@ -197,7 +196,7 @@ public final class ChiefComputerControlStore {
     /// Whether an automated run acted on machine `raw` within ``useWindowMs``.
     public func isInUse(machine raw: String) -> Bool {
         guard let machine = Self.machineKey(raw), let last = automatedUseMs[machine] else { return false }
-        let reply: InUseReply? = try? HomeRules.call("chief_settings.computerLeaseInUse", InUseRequest(lastAutomatedMs: last, nowMs: now()))
+        let reply: InUseReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseInUse", InUseRequest(lastAutomatedMs: last, nowMs: now()))
         return reply?.inUse ?? false
     }
 
@@ -210,7 +209,7 @@ public final class ChiefComputerControlStore {
             return machine
         }
         guard !ids.isEmpty else { return }
-        let reply: MachineReply? = try? HomeRules.call("chief_settings.computerLeaseInput", InputRequest(raw: raw, held: ids))
+        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseInput", InputRequest(raw: raw, held: ids))
         guard let machine = reply?.machine else { return }
         let held = Key.machine(machine)
         guard current(held)?.state.value.holder == .human else { return }
@@ -223,7 +222,7 @@ public final class ChiefComputerControlStore {
     public func run(machine raw: String?, action rawAction: String?, reason: String?, fromAnotherClient: Bool,
                     byPerson: Bool, knows: (String) -> Bool) throws(Refusal) -> (machine: String, state: HomeChiefComputerControlState) {
         let known = raw.flatMap(Self.machineKey).map(knows) ?? false
-        let reply: RunReply? = try? HomeRules.call("chief_settings.computerLeaseRun",
+        let reply: RunReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseRun",
                                                    RunRequest(machine: raw, action: rawAction, fromAnotherClient: fromAnotherClient, knows: known))
         if let refusal = reply?.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
         guard let machine = reply?.machine else { throw .noMachine }
@@ -237,7 +236,7 @@ public final class ChiefComputerControlStore {
     public func perform(_ action: Action, machine: String, reason: String? = nil, byPerson: Bool) throws(Refusal) -> HomeChiefComputerControlState {
         let key = Key.machine(machine)
         let request = PerformRequest(lease: leases[key], action: action.rawValue, reason: reason, byPerson: byPerson, nowMs: now())
-        guard let reply: PerformReply = try? HomeRules.call("chief_settings.computerLeasePerform", request) else {
+        guard let reply: PerformReply = try? ChiefHomeRules.rule("chief_settings.computerLeasePerform", request) else {
             return state(key) ?? .chief
         }
         if let lease = reply.lease {
@@ -259,7 +258,7 @@ public final class ChiefComputerControlStore {
         // The Worker's since_ms only grows: an older answer (a status read that left before a
         // take-over's reply came back) never overwrites a newer lease. 0 is a lease the Worker reset
         // (a new sandbox), which always lands.
-        let reply: LandsReply? = try? HomeRules.call("chief_settings.computerLeaseApply",
+        let reply: LandsReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseApply",
                                                      ApplyRequest(known: leases[key]?.state, state: Wire(state)))
         guard reply?.lands ?? true else { return }
         leases[key] = Lease(state: state)
