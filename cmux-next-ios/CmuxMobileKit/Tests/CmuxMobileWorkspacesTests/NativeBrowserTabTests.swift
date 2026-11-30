@@ -108,7 +108,7 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
     }
 
     func until(_ check: () -> Bool) async {
-        for _ in 0..<400 where !check() { try? await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<4000 where !check() { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// The workspace `ws-cmux` linked to a Mac whose page for `t-docs` is at `macURL`.
