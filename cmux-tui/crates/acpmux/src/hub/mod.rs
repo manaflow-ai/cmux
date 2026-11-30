@@ -163,10 +163,10 @@ mod held_asks;
 mod held_lock;
 pub mod here;
 pub(crate) mod history_delete;
-pub(crate) mod history_search;
 mod history_fold;
 #[cfg(test)]
 mod history_fold_tests;
+pub(crate) mod history_search;
 mod history_timing;
 mod host_level;
 #[cfg(test)]
