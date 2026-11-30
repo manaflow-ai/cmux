@@ -16,7 +16,10 @@ fn group(id: &str, parent: Option<&str>, collapsed: bool, members: &[(&str, bool
         parent: parent.map(Into::into),
         collapsed,
         archived: false,
-        workspaces: members.iter().map(|(id, archived)| Member { id: (*id).into(), archived: *archived }).collect(),
+        workspaces: members
+            .iter()
+            .map(|(id, archived)| Member { id: (*id).into(), archived: *archived })
+            .collect(),
         item_archived: false,
     }
 }
@@ -38,7 +41,10 @@ fn request(sections: Vec<Section>, moving: &[&str], rows: Vec<u32>) -> Request {
 #[test]
 fn dragged_rows_come_in_document_order_with_where_they_leave() {
     let r = respond(&request(
-        vec![section(vec![ws("b"), group("g", None, false, &[("a", false), ("c", false)])]), section(vec![ws("d")])],
+        vec![
+            section(vec![ws("b"), group("g", None, false, &[("a", false), ("c", false)])]),
+            section(vec![ws("d")]),
+        ],
         &["c", "d", "b"],
         vec![0, 0, 0, 0, 1, 1],
     ));
@@ -51,11 +57,17 @@ fn dragged_rows_come_in_document_order_with_where_they_leave() {
         ]
     );
     assert_eq!(r.groups, [Place { id: "g".into(), section: 0, node: 1 }]);
-    assert_eq!(r.loose_leaving, [Leaving { section: 0, count: 1 }, Leaving { section: 1, count: 1 }]);
+    assert_eq!(
+        r.loose_leaving,
+        [Leaving { section: 0, count: 1 }, Leaving { section: 1, count: 1 }]
+    );
     // Section 1 has one node and loses it: the splice refuses.
     assert!(r.empties_a_section);
     assert!(!r.repeats);
-    assert_eq!(r.section_rows, [Run { section: 0, lower: 0, upper: 4 }, Run { section: 1, lower: 4, upper: 6 }]);
+    assert_eq!(
+        r.section_rows,
+        [Run { section: 0, lower: 0, upper: 4 }, Run { section: 1, lower: 4, upper: 6 }]
+    );
 }
 
 #[test]
@@ -74,7 +86,11 @@ fn a_workspace_listed_twice_repeats() {
 fn a_group_under_a_collapsed_one_hides_its_section() {
     let r = respond(&request(
         vec![
-            section(vec![group("p", None, true, &[]), group("c", Some("p"), false, &[]), group("d", Some("c"), false, &[])]),
+            section(vec![
+                group("p", None, true, &[]),
+                group("c", Some("p"), false, &[]),
+                group("d", Some("c"), false, &[]),
+            ]),
             section(vec![group("q", None, false, &[]), group("e", Some("q"), false, &[])]),
         ],
         &[],
@@ -88,21 +104,24 @@ fn a_group_under_a_collapsed_one_hides_its_section() {
 fn a_broken_run_has_no_rows() {
     // Section 0's rows are split by section 1's (the Archive row is Pinned's): it has no run.
     let r = respond(&request(vec![], &[], vec![0, 0, 1, 0, 2]));
-    assert_eq!(r.section_rows, [Run { section: 1, lower: 2, upper: 3 }, Run { section: 2, lower: 4, upper: 5 }]);
+    assert_eq!(
+        r.section_rows,
+        [Run { section: 1, lower: 2, upper: 3 }, Run { section: 2, lower: 4, upper: 5 }]
+    );
 }
 
 #[test]
 fn the_archive_split_and_archive_bound_groups() {
     let mut req = request(
         vec![
-            Section {
-                splits: true,
-                nodes: vec![ws("a"), archived_ws("act")],
-            },
+            Section { splits: true, nodes: vec![ws("a"), archived_ws("act")] },
             Section { splits: true, nodes: vec![archived_ws("z")] },
             Section {
                 splits: true,
-                nodes: vec![group("g", None, false, &[("m", true), ("n", true)]), group("h", Some("g"), false, &[])],
+                nodes: vec![
+                    group("g", None, false, &[("m", true), ("n", true)]),
+                    group("h", Some("g"), false, &[]),
+                ],
             },
             Section {
                 splits: false,
@@ -132,7 +151,10 @@ fn the_archive_split_and_archive_bound_groups() {
 #[test]
 fn a_group_listed_twice_keeps_the_last_place() {
     let r = respond(&request(
-        vec![section(vec![group("g", None, false, &[])]), section(vec![ws("a"), group("g", None, false, &[])])],
+        vec![
+            section(vec![group("g", None, false, &[])]),
+            section(vec![ws("a"), group("g", None, false, &[])]),
+        ],
         &[],
         vec![],
     ));

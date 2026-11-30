@@ -177,7 +177,10 @@ pub fn respond(request: &Request) -> Reply {
                     }
                     let in_bound = parent.as_deref().is_some_and(|p| bound.contains(p));
                     if request.archive
-                        && (*archived || workspaces.iter().any(|w| w.archived) || *item_archived || in_bound)
+                        && (*archived
+                            || workspaces.iter().any(|w| w.archived)
+                            || *item_archived
+                            || in_bound)
                     {
                         bound.insert(id);
                     }
