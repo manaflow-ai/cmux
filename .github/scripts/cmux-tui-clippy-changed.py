@@ -322,7 +322,11 @@ def manifest_change(before: str, after: str, workspace: dict[str, str], uses: di
     Most of its changes add a member or a `[workspace.dependencies]` entry (38 of the 3,302 feat-cmux-next
     commits on 11-25..27 touched it): those reach the new members and the members using a changed entry;
     default-members and the release and custom profiles reach none. A change to any other workspace table
-    (lints, the dev and test profiles, patches, workspace.package, exclude) reaches every member. The root package's own tables are left out here: a change there is the root package's own."""
+    (lints, the dev and test profiles, patches, workspace.package) reaches every member. A new `exclude` entry
+    reaches none unless a base member glob covered its path (then it drops a member: every member); a dropped one
+    reaches the members now under it. RFD 0240's #68624 excluded crates/cmux-rd-ffi (never a member) and linted
+    all 250 members, past the step's 25 min (job 141548535674). Members may sit outside cmux-tui
+    ("../cmux-next-ios/rust/crates/*", RFD 0240): a pattern and a member path are compared as normalized paths. The root package's own tables are left out here: a change there is the root package's own."""
     old, new = load_toml(before), load_toml(after)
     if old is None or new is None:
         return None
@@ -331,7 +335,7 @@ def manifest_change(before: str, after: str, workspace: dict[str, str], uses: di
         doc = {key: value for key, value in doc.items() if key not in PACKAGE_TABLES}
         # default-members only picks the packages a bare `cargo` command builds (this check always names them).
         doc["workspace"] = {key: value for key, value in (doc.get("workspace") or {}).items()
-                            if key not in ("members", "default-members", "dependencies")}
+                            if key not in ("members", "default-members", "dependencies", "exclude")}
         # Clippy builds with the dev profile (its log ends "Finished `dev` profile"): a release or custom
         # profile changes no unit it checks (2c789b93f17f..5af1e1c79eb2 changed only [profile.release]).
         doc["profile"] = {name: value for name, value in (doc.get("profile") or {}).items() if name in CHECK_PROFILES}
@@ -341,10 +345,21 @@ def manifest_change(before: str, after: str, workspace: dict[str, str], uses: di
         return None
     reached: set[str] = set()
     old_ws, new_ws = old.get("workspace") or {}, new.get("workspace") or {}
-    added = set(new_ws.get("members") or []) - set(old_ws.get("members") or [])
+
+    def patterns(values) -> set[str]:
+        return {posixpath.normpath(str(value)) for value in values or []}
+
+    def under(relative: str, pattern: str) -> bool:
+        return fnmatch.fnmatchcase(relative, pattern) or relative.startswith(f"{pattern}/")
+
+    old_members = patterns(old_ws.get("members"))
+    excluded = patterns(new_ws.get("exclude")) - patterns(old_ws.get("exclude"))
+    if any(under(path, member) for path in excluded for member in old_members):
+        return None
+    reach = (patterns(new_ws.get("members")) - old_members) | (patterns(old_ws.get("exclude")) - patterns(new_ws.get("exclude")))
     for path, name in workspace.items():
-        relative = path[len(ROOT) + 1:] if path.startswith(f"{ROOT}/") else ""
-        if relative and any(fnmatch.fnmatchcase(relative, pattern.rstrip("/")) for pattern in added):
+        relative = posixpath.relpath(path, ROOT)
+        if any(under(relative, pattern) for pattern in reach):
             reached.add(name)
     old_deps, new_deps = old_ws.get("dependencies") or {}, new_ws.get("dependencies") or {}
     for key in old_deps.keys() | new_deps.keys():
@@ -364,14 +379,17 @@ def lock_graph(doc: dict) -> tuple[dict[tuple, tuple], dict[tuple, set[tuple]]]:
     state: dict[tuple, tuple] = {}
     users: dict[tuple, set[tuple]] = defaultdict(set)
     for key, entry in zip(keys, entries):
-        dependencies = entry.get("dependencies") or []
-        state[key] = (entry.get("checksum", ""), tuple(sorted(dependencies)))
-        for dependency in dependencies:
+        resolved: set[tuple] = set()
+        for dependency in entry.get("dependencies") or []:
             name, _, rest = dependency.partition(" ")
             version = rest.split(" ")[0]
             for target in by_name.get(name, ()):
                 if not version or target[1] == version:
                     users[target].add(key)
+                    resolved.add(target)
+        # The resolved entries, not cargo's spelling: a second version of a crate anywhere in the lock rewrites
+        # every "rcgen" to "rcgen 0.14.8" with nothing rebuilt (#68624: 20 entries, 12 members, only that).
+        state[key] = (entry.get("checksum", ""), tuple(sorted(resolved)))
     return state, users
 
 

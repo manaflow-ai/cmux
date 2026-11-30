@@ -740,6 +740,46 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-e", *LINT]])
 
+    def test_a_new_member_outside_cmux_tui_lints_that_member_not_the_workspace(self) -> None:
+        # RFD 0240: the phone crates join from ../cmux-next-ios/rust; their pattern names a path outside cmux-tui.
+        self.change("cmux-tui/Cargo.toml", MANIFEST)
+        base = self.head()
+        self.write("phone/crates/p/Cargo.toml", '[package]\nname = "pkg-p"\nworkspace = "../../../cmux-tui"\n')
+        self.write("phone/crates/p/src/lib.rs", "pub fn p() {}\n")
+        self.members["../phone/crates/p"] = "pkg-p"
+        self.change("cmux-tui/Cargo.toml", MANIFEST.replace('"crates/d"]', '"crates/d", "../phone/crates/p"]'))
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-p", *LINT]])
+
+    def test_excluding_a_path_no_member_covered_lints_nothing(self) -> None:
+        # #68624 excluded crates/cmux-rd-ffi (another workspace's crate, never a member here) and linted all 250
+        # members, past the step's 25 min (job 141548535674).
+        self.change("cmux-tui/Cargo.toml", MANIFEST)
+        base = self.head()
+        self.change("cmux-tui/Cargo.toml", MANIFEST.replace('exclude = ["crates/ffi"]', 'exclude = ["crates/ffi", "crates/other-ffi"]'))
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_excluding_a_path_a_member_glob_covered_lints_the_whole_workspace(self) -> None:
+        # members = ["crates/*"]: excluding crates/b drops a member, whose users the narrowed set cannot name.
+        base = self.head()
+        self.change("cmux-tui/Cargo.toml", '[package]\nname = "cmux-root"\n\n[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/ffi", "crates/b"]\n')
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT]])
+
+    def test_a_lock_respelling_a_dependency_reaches_nothing(self) -> None:
+        # A second itoa elsewhere makes cargo write serde's "itoa" as "itoa 1.0.0": the same entry, nothing rebuilt.
+        registry = '"registry+https://github.com/rust-lang/crates.io-index"'
+        text = lock().replace('dependencies = ["itoa"]', 'dependencies = ["itoa 1.0.0"]') + (
+            f'\n[[package]]\nname = "itoa"\nversion = "0.4.8"\nsource = {registry}\nchecksum = "i0.4.8"\n')
+        self.change("cmux-tui/Cargo.lock", text)
+        result = self.run_check("--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_a_workspace_dependency_change_lints_its_users(self) -> None:
         # Every scratch member uses serde (write_metadata); only pkg-b uses itoa.
         self.uses["pkg-b"] = [("itoa", None)]
