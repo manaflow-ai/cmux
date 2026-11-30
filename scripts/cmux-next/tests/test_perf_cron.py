@@ -1609,7 +1609,8 @@ class WebUiTests(unittest.TestCase):
     def test_the_linux_job_cap_covers_every_run_of_the_part(self):
         # 2026-11-17: the fixed 40-minute job cap cancelled infinite-items' build-only run three ticks running, so its
         # job left no result and the part ended yielded_out.
-        self.assertEqual(cron.linux_job_minutes("infinite-items"), 160)  # build, suite, all-live, glibc-build, glibc
+        self.assertEqual(cron.linux_job_minutes("infinite-items"), 310)  # build, suite, all-live, glibc-build, glibc
+        self.assertGreaterEqual(cron.linux_run_seconds("infinite-items"), 3600)  # a cold musl build passed 1800 s (run 46295522453)
         self.assertEqual(cron.linux_job_minutes("chat-disk"), 70)
         self.assertEqual(cron.linux_job_minutes("web-ui"), 60)  # the suite\'s shared builds, then its benches
         # web-ui-god's paired rounds build the pane once, stop starting at GOD_PAIRED_DEADLINE_S, the last may run one
