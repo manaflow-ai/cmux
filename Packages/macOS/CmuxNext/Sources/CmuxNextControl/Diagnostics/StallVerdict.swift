@@ -75,6 +75,13 @@ public enum StallCause: String, Sendable, Equatable {
         }
     }
 
+    /// Whether a hang with this cause (nil: unknown) gets a hang file, written and then symbolicated.
+    /// A host-load starvation does not: other processes held the cores, so its stack shows nothing of
+    /// ours, and writing and symbolicating ~64 KB on an overloaded Mac only adds to the load it would
+    /// record (about 10% of the app's CPU on cosmic-gray at load 135-286, 2026-11-30). Its stall
+    /// record and fault line stay; ``MainThreadWatchdog/hostLoadHangFilesSkipped`` counts it.
+    public static func writesHangFile(_ cause: StallCause?) -> Bool { cause != .hostLoad }
+
     /// The hang file's explanation and where to look next.
     var explanation: String {
         switch self {
