@@ -49,6 +49,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -321,17 +322,35 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
 
 
-def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]:
+def stream(cmd: list[str], tag: str, env: dict | None = None, timeout: float | None = None) -> tuple[int, str]:
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
-    with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
+    with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124.
+    With TIMEOUT (seconds), CMD's whole process group is killed at it and the exit is 124."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                         env=env, cwd=REPO_ROOT if env is not None else None)
+                         env=env, cwd=REPO_ROOT if env is not None else None, start_new_session=timeout is not None)
+    cut = []
+    timer = None
+    if timeout is not None:
+        def kill() -> None:
+            cut.append(True)
+            try:
+                os.killpg(p.pid, 9)
+            except (ProcessLookupError, PermissionError):
+                pass
+        timer = threading.Timer(max(timeout, 0), kill)
+        timer.daemon = True
+        timer.start()
     lines = []
-    for line in p.stdout:
-        lines.append(line)
-        print(f"[{tag}] {line}", end="", file=sys.stderr, flush=True)
-    return p.wait(), "".join(lines)
+    try:
+        for line in p.stdout:
+            lines.append(line)
+            print(f"[{tag}] {line}", end="", file=sys.stderr, flush=True)
+        code = p.wait()
+    finally:
+        if timer is not None:
+            timer.cancel()
+    return (124 if cut else code), "".join(lines)
 
 
 # The controller refuses a step pinned (--target-worker) to a host a fleet registry reservation lease holds for another
@@ -383,6 +402,24 @@ def via_mode(arg: str | None, environ=os.environ) -> str:
     return v if v in ("auto", "slot", "fleet") else "auto"
 
 
+# A slot test streamed with no bound: when it hung or ran long, the verify job held its mac-gateway runner to the
+# 150 min timeout and was cancelled with no record (run 46294030573, 11-29 18:15-20:44Z; cmux ios verify jobs were
+# 61 of the 261 runner-h/day cancelled after start in 18-21Z 11-29). A slot test runs 14 min p50. Now it stops at
+# SLOT_TEST_S, or IOS_VERIFY_SLOT_LEAVE_S before the job's deadline (JOB_END_EPOCH), whichever is first; the lease
+# is dropped and the shard goes to the fleet, which detaches under IOS_VERIFY_DETACH instead of holding the runner.
+SLOT_TEST_S = int(os.environ.get("IOS_VERIFY_SLOT_TEST_S") or 2700)
+SLOT_LEAVE_S = int(os.environ.get("IOS_VERIFY_SLOT_LEAVE_S") or 600)
+
+
+def slot_bound(now: float | None = None) -> int:
+    """Seconds a slot test may run: SLOT_TEST_S, cut to SLOT_LEAVE_S before JOB_END_EPOCH when that is set."""
+    bound = SLOT_TEST_S
+    end = (os.environ.get("JOB_END_EPOCH") or "").strip()
+    if end.isdigit():
+        bound = min(bound, int(end) - int(time.time() if now is None else now) - SLOT_LEAVE_S)
+    return bound
+
+
 def slot_owner(step: dict, pr: int, attempt: str) -> str:
     digest = hashlib.sha256(step["name"].encode()).hexdigest()[:8]
     return f"ios-verify/{pr}/{digest}/{attempt}"
@@ -395,6 +432,11 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
     if step["mode"] not in ("test", "build") or not IOS_LIVE.is_file():
         return None
     env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
+    bound = slot_bound()
+    if bound < 60:
+        print(f"ios verify: {step['name']}: {bound} s left before the job's deadline, too little for a slot test; "
+              "the fleet runs it", file=sys.stderr, flush=True)
+        return None
     t0 = time.monotonic()
     try:
         take = subprocess.run([str(IOS_LIVE), "lease", "take", "120"], cwd=REPO_ROOT, env=env,
@@ -407,9 +449,14 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
               file=sys.stderr, flush=True)
         return None
     try:
-        code, text = stream([str(IOS_LIVE), "test", "--ref", head, *step["args"]], step["name"], env=env)
+        code, text = stream([str(IOS_LIVE), "test", "--ref", head, *step["args"]], step["name"], env=env,
+                            timeout=bound)
     finally:
         subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+    if code == 124 and not SLOT_DONE.search(text):
+        print(f"ios verify: {step['name']}: the slot test ran past its {bound} s bound and was stopped; the fleet "
+              "runs it", file=sys.stderr, flush=True)
+        return None
     done = SLOT_DONE.search(text)
     if not done:
         print(f"ios verify: {step['name']}: the slot gave no result (exit {code}); the fleet runs it",
@@ -1142,7 +1189,13 @@ def scrub_hosts(body: str, hosts: list[str]) -> str:
     names = {n for h in hosts if h for n in (h, h.split(".")[0]) if len(n) >= 3}
     for n in sorted(names, key=len, reverse=True):
         body = re.sub(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", "a fleet worker", body)
-    return body
+    return TAILNET_ADDR.sub("a fleet host", body)
+
+
+# A tailnet (CGNAT 100.64.0.0/10) address, with an optional scheme and port: cmux-ci's own errors name the controller
+# that way ("the queue at http://100.89.225.106:18765/status"), and a baseline-read error quoted into the proof made
+# public-body-guard refuse it on cmux#66329 (1266a3385b, 11-29), after both shards had passed.
+TAILNET_ADDR = re.compile(r"(?:https?://)?(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}(?::\d+)?(?:/\S*)?(?![\d.])")
 
 
 VISUAL_DIFF_START = "<!-- cmux-ios-visual-diff:start -->"

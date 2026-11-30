@@ -233,5 +233,39 @@ class RoundFits(unittest.TestCase):
         self.assertEqual(M.main.__module__, M.__name__)
 
 
+    def test_the_next_round_s_load_wait_counts_against_the_deadline(self):
+        self.assertTrue(M.round_fits(began=0.0, now=1300.0, slowest=60.0, deadline_s=1500.0, wait_s=120.0))
+        self.assertFalse(M.round_fits(began=0.0, now=1330.0, slowest=60.0, deadline_s=1500.0, wait_s=120.0))
+
+
+class LoadWaitBudget(unittest.TestCase):
+    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, cmux33) waited 1031 of 1359 s
+    and stopped at 15 of 48 rounds. The plan's waits now share --load-wait-total."""
+
+    def test_a_round_waits_its_own_bound_while_the_budget_lasts(self):
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=0.0), 120.0)
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=240.0), 60.0)
+
+    def test_a_spent_budget_launches_rounds_at_once(self):
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=300.0), 0.0)
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=360.2), 0.0)
+
+    def test_job_141303190061_s_waits_fit_the_budget_and_the_plan_the_deadline(self):
+        # Its 15 rounds' waits and their work (round time without the wait); the 33 rounds it never ran take the
+        # idle run's 20 s each (job 141274368830). Under the budget, all 48 rounds fit in 1500 s.
+        waits = [15.0, 120.1, 120.1, 120.1, 60.0, 0.0, 120.1, 110.1, 120.1, 120.1, 95.1, 0.0, 0.0, 25.0, 5.0]
+        spent, elapsed = 0.0, 0.0
+        for asked in waits + [120.0] * 33:
+            bound = M.round_wait(120.0, M.LOAD_WAIT_TOTAL_S, spent)
+            took = min(asked, bound)
+            spent += took
+            elapsed += took + 20.0
+        self.assertLessEqual(spent, M.LOAD_WAIT_TOTAL_S)
+        self.assertLessEqual(elapsed, M.DEADLINE_S)
+
+    def test_the_default_budget_and_flag(self):
+        self.assertEqual(M.LOAD_WAIT_TOTAL_S, 300.0)
+
+
 if __name__ == "__main__":
     unittest.main()
