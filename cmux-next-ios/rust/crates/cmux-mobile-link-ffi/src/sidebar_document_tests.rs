@@ -121,7 +121,7 @@ fn the_phone_draws_what_the_mac_draws() {
         // A stale legacy flag must not pin anything.
         legacy_pinned: vec!["k_ws_a".into()],
         rows: Some(Vec::new()),
-        pins: Some(phone_doc.pins.clone()),
+        pins: Some(phone_doc.pins),
         groups: mine.groups,
         document_rows: Some(mine.rows),
     });
@@ -159,7 +159,10 @@ fn the_phone_draws_what_the_mac_draws() {
         match node {
             Node::Workspace { reference, .. } => mac_list.push((reference.workspace_id.clone(), None)),
             Node::Group { group } => mac_list.extend(
-                group.members.iter().map(|m| (m.reference.workspace_id.clone(), Some(legacy_group_id(&group.id)))),
+                group
+                    .members
+                    .iter()
+                    .map(|m| (m.reference.workspace_id.clone(), Some(legacy_group_id(&group.id)))),
             ),
             Node::Link { .. } => {}
         }

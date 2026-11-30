@@ -10717,19 +10717,33 @@ public struct ArrangementInput: Equatable, Hashable {
     public var rows: [PhoneSidebarRow]?
     public var pins: [ArrangementPin]?
     public var groups: [PhoneWorkspaceGroup]
+    /**
+     * The Mac's sidebar document rows of this session (`sidebar_document`),
+     * none from a Mac without the document. When present they are the order
+     * and the groups, as the Mac draws them; `rows` and their group slots no
+     * longer count (https://github.com/manaflow-ai/cmux/issues/68902).
+     */
+    public var documentRows: [DocumentRow]?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(workspaces: [ArrangementWorkspace], registryId: String?, 
         /**
          * The ids the daemon flags pinned.
-         */legacyPinned: [String], rows: [PhoneSidebarRow]?, pins: [ArrangementPin]?, groups: [PhoneWorkspaceGroup]) {
+         */legacyPinned: [String], rows: [PhoneSidebarRow]?, pins: [ArrangementPin]?, groups: [PhoneWorkspaceGroup], 
+        /**
+         * The Mac's sidebar document rows of this session (`sidebar_document`),
+         * none from a Mac without the document. When present they are the order
+         * and the groups, as the Mac draws them; `rows` and their group slots no
+         * longer count (https://github.com/manaflow-ai/cmux/issues/68902).
+         */documentRows: [DocumentRow]?) {
         self.workspaces = workspaces
         self.registryId = registryId
         self.legacyPinned = legacyPinned
         self.rows = rows
         self.pins = pins
         self.groups = groups
+        self.documentRows = documentRows
     }
 
     
@@ -10753,7 +10767,8 @@ public struct FfiConverterTypeArrangementInput: FfiConverterRustBuffer {
                 legacyPinned: FfiConverterSequenceString.read(from: &buf), 
                 rows: FfiConverterOptionSequenceTypePhoneSidebarRow.read(from: &buf), 
                 pins: FfiConverterOptionSequenceTypeArrangementPin.read(from: &buf), 
-                groups: FfiConverterSequenceTypePhoneWorkspaceGroup.read(from: &buf)
+                groups: FfiConverterSequenceTypePhoneWorkspaceGroup.read(from: &buf), 
+                documentRows: FfiConverterOptionSequenceTypeDocumentRow.read(from: &buf)
         )
     }
 
@@ -10764,6 +10779,7 @@ public struct FfiConverterTypeArrangementInput: FfiConverterRustBuffer {
         FfiConverterOptionSequenceTypePhoneSidebarRow.write(value.rows, into: &buf)
         FfiConverterOptionSequenceTypeArrangementPin.write(value.pins, into: &buf)
         FfiConverterSequenceTypePhoneWorkspaceGroup.write(value.groups, into: &buf)
+        FfiConverterOptionSequenceTypeDocumentRow.write(value.documentRows, into: &buf)
     }
 }
 
@@ -12717,6 +12733,158 @@ public func FfiConverterTypeConnectOptions_lift(_ buf: RustBuffer) throws -> Con
 #endif
 public func FfiConverterTypeConnectOptions_lower(_ value: ConnectOptions) -> RustBuffer {
     return FfiConverterTypeConnectOptions.lower(value)
+}
+
+
+/**
+ * One machine section's list: its workspace rows and top-level groups.
+ */
+public struct DocumentMachine: Equatable, Hashable {
+    /**
+     * Its workspace rows, in drawn order.
+     */
+    public var rows: [DocumentRow]
+    /**
+     * Its top-level groups, in drawn order (`index` is the place).
+     */
+    public var groups: [PhoneWorkspaceGroup]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its workspace rows, in drawn order.
+         */rows: [DocumentRow], 
+        /**
+         * Its top-level groups, in drawn order (`index` is the place).
+         */groups: [PhoneWorkspaceGroup]) {
+        self.rows = rows
+        self.groups = groups
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DocumentMachine: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDocumentMachine: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DocumentMachine {
+        return
+            try DocumentMachine(
+                rows: FfiConverterSequenceTypeDocumentRow.read(from: &buf), 
+                groups: FfiConverterSequenceTypePhoneWorkspaceGroup.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DocumentMachine, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeDocumentRow.write(value.rows, into: &buf)
+        FfiConverterSequenceTypePhoneWorkspaceGroup.write(value.groups, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDocumentMachine_lift(_ buf: RustBuffer) throws -> DocumentMachine {
+    return try FfiConverterTypeDocumentMachine.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDocumentMachine_lower(_ value: DocumentMachine) -> RustBuffer {
+    return FfiConverterTypeDocumentMachine.lower(value)
+}
+
+
+/**
+ * One workspace row of this Mac's machine section, in drawn order.
+ */
+public struct DocumentRow: Equatable, Hashable {
+    /**
+     * The workspace's public id (`ws_…`).
+     */
+    public var resourceId: String
+    /**
+     * The id of the top-level group it sits under (the old personal group
+     * id: the document's `itm_g_` prefix taken off), if any.
+     */
+    public var group: String?
+    /**
+     * It draws archived (archived, or under an archived group); a live
+     * workspace the document does not place yet goes above the archived tail.
+     */
+    public var archived: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The workspace's public id (`ws_…`).
+         */resourceId: String, 
+        /**
+         * The id of the top-level group it sits under (the old personal group
+         * id: the document's `itm_g_` prefix taken off), if any.
+         */group: String?, 
+        /**
+         * It draws archived (archived, or under an archived group); a live
+         * workspace the document does not place yet goes above the archived tail.
+         */archived: Bool) {
+        self.resourceId = resourceId
+        self.group = group
+        self.archived = archived
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension DocumentRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDocumentRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DocumentRow {
+        return
+            try DocumentRow(
+                resourceId: FfiConverterString.read(from: &buf), 
+                group: FfiConverterOptionString.read(from: &buf), 
+                archived: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: DocumentRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.resourceId, into: &buf)
+        FfiConverterOptionString.write(value.group, into: &buf)
+        FfiConverterBool.write(value.archived, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDocumentRow_lift(_ buf: RustBuffer) throws -> DocumentRow {
+    return try FfiConverterTypeDocumentRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDocumentRow_lower(_ value: DocumentRow) -> RustBuffer {
+    return FfiConverterTypeDocumentRow.lower(value)
 }
 
 
@@ -15941,6 +16109,97 @@ public func FfiConverterTypeShareAsk_lift(_ buf: RustBuffer) throws -> ShareAsk 
 #endif
 public func FfiConverterTypeShareAsk_lower(_ value: ShareAsk) -> RustBuffer {
     return FfiConverterTypeShareAsk.lower(value)
+}
+
+
+/**
+ * What the Mac's sidebar document draws, for the phone.
+ */
+public struct SidebarDocument: Equatable, Hashable {
+    /**
+     * The document's revision.
+     */
+    public var revision: String
+    /**
+     * Pinned workspace items in drawn order (any machine's).
+     */
+    public var pins: [ArrangementPin]
+    /**
+     * The item id of every workspace item, by ref value (`<session>:<ws_…>`).
+     */
+    public var items: [String: String]
+    /**
+     * Each machine section's list, by session id (the phone takes the one
+     * of the Mac's `registry_id`).
+     */
+    public var machines: [String: DocumentMachine]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The document's revision.
+         */revision: String, 
+        /**
+         * Pinned workspace items in drawn order (any machine's).
+         */pins: [ArrangementPin], 
+        /**
+         * The item id of every workspace item, by ref value (`<session>:<ws_…>`).
+         */items: [String: String], 
+        /**
+         * Each machine section's list, by session id (the phone takes the one
+         * of the Mac's `registry_id`).
+         */machines: [String: DocumentMachine]) {
+        self.revision = revision
+        self.pins = pins
+        self.items = items
+        self.machines = machines
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SidebarDocument: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSidebarDocument: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SidebarDocument {
+        return
+            try SidebarDocument(
+                revision: FfiConverterString.read(from: &buf), 
+                pins: FfiConverterSequenceTypeArrangementPin.read(from: &buf), 
+                items: FfiConverterDictionaryStringString.read(from: &buf), 
+                machines: FfiConverterDictionaryStringTypeDocumentMachine.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SidebarDocument, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.revision, into: &buf)
+        FfiConverterSequenceTypeArrangementPin.write(value.pins, into: &buf)
+        FfiConverterDictionaryStringString.write(value.items, into: &buf)
+        FfiConverterDictionaryStringTypeDocumentMachine.write(value.machines, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocument_lift(_ buf: RustBuffer) throws -> SidebarDocument {
+    return try FfiConverterTypeSidebarDocument.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSidebarDocument_lower(_ value: SidebarDocument) -> RustBuffer {
+    return FfiConverterTypeSidebarDocument.lower(value)
 }
 
 
@@ -25477,6 +25736,30 @@ fileprivate struct FfiConverterOptionTypeRelayCall: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeSidebarDocument: FfiConverterRustBuffer {
+    typealias SwiftType = SidebarDocument?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSidebarDocument.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSidebarDocument.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeSizingGrid: FfiConverterRustBuffer {
     typealias SwiftType = SizingGrid?
 
@@ -25877,6 +26160,30 @@ fileprivate struct FfiConverterOptionSequenceTypeChatAttachment: FfiConverterRus
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterSequenceTypeChatAttachment.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionSequenceTypeDocumentRow: FfiConverterRustBuffer {
+    typealias SwiftType = [DocumentRow]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterSequenceTypeDocumentRow.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterSequenceTypeDocumentRow.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -26375,6 +26682,31 @@ fileprivate struct FfiConverterSequenceTypeComposerSendDone: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeComposerSendDone.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeDocumentRow: FfiConverterRustBuffer {
+    typealias SwiftType = [DocumentRow]
+
+    public static func write(_ value: [DocumentRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeDocumentRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [DocumentRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [DocumentRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeDocumentRow.read(from: &buf))
         }
         return seq
     }
@@ -27425,6 +27757,32 @@ fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
         for _ in 0..<len {
             let key = try FfiConverterString.read(from: &buf)
             let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringTypeDocumentMachine: FfiConverterRustBuffer {
+    public static func write(_ value: [String: DocumentMachine], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterTypeDocumentMachine.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: DocumentMachine] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: DocumentMachine]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterTypeDocumentMachine.read(from: &buf)
             dict[key] = value
         }
         return dict
@@ -28530,6 +28888,18 @@ public func shareApprovalSigned(draft: ShareApprovalDraft, signature: String, si
         FfiConverterTypeShareApprovalDraft_lower(draft),
         FfiConverterString.lower(signature),
         FfiConverterString.lower(signingKey),$0
+    )
+})
+}
+/**
+ * Parses a `sidebar.get` reply (the whole `cmux.protocol/2` line, or its
+ * `result`) and lists what the Mac draws. None when the reply is not a
+ * document (an older Mac, or a refusal).
+ */
+public func sidebarDocument(reply: String) -> SidebarDocument?  {
+    return try!  FfiConverterOptionTypeSidebarDocument.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_sidebar_document(
+        FfiConverterString.lower(reply),$0
     )
 })
 }
@@ -29640,6 +30010,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_share_approval_signed() != 12150) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_sidebar_document() != 45426) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_task_image_mime_type() != 24668) {

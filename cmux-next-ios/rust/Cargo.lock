@@ -530,6 +530,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cmux-action-catalog"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
@@ -722,6 +729,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-layout-reducer"
+version = "0.1.0"
+dependencies = [
+ "cmux-action-catalog",
+ "cmux-motion",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cmux-local-url"
 version = "0.1.0"
 dependencies = [
@@ -891,6 +910,7 @@ dependencies = [
  "cmux-composer-send",
  "cmux-fault",
  "cmux-follow-cam",
+ "cmux-layout-reducer",
  "cmux-local-url",
  "cmux-mobile-auto",
  "cmux-mobile-core",
@@ -942,6 +962,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "cmux-motion"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-output-paint"
