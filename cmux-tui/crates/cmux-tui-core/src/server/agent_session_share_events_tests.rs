@@ -93,7 +93,7 @@ fn expiry_the_room_ending_and_a_closed_chat_tell_the_watching_sheet() {
     let surface = agent_tab(&mux, Some(SESSION));
     let mut sheet = watcher(&mux, "share-events-ends-sheet", &[CAPABILITY]);
     let mut owner = Client::connect(&mux, "share-events-ends-owner");
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let create = json!({"cmd":"agent-session-share-create", "surface":surface, "ttl_secs":60});
     answered(&mut owner, create.clone());
     heard(&mut sheet, "create");

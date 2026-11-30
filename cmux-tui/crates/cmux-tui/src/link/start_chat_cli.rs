@@ -61,6 +61,7 @@
 
 mod ledger;
 mod pick;
+mod place;
 mod preflight;
 mod project;
 #[cfg(test)]
@@ -91,6 +92,7 @@ cmux link start-chat ensure --workspace ID --key KEY [--repo OWNER/NAME] [--proj
 cmux link start-chat import --entries JSON\n       \
 cmux link start-chat preflight --local FOLDER\n       \
 cmux link start-chat reserve|release|warm-spare --request JSON (the session credential, then the install token, on stdin), wait-copy --machine ID --provider P\n       \
+cmux link start-chat place --key KEY --account ACCOUNT --machine ID --local FOLDER [--subpath PATH] --work-root PATH...\n       \
 cmux link start-chat copy --key KEY --account ACCOUNT --machine ID --socket PATH --local FOLDER [--subpath PATH] --work-root PATH... [--acpmux-home PATH] [--store PLATFORM|default] [--on-seed-refusal copy|ask] (with --store, the cmux credential on stdin)\n       \
 cmux link start-chat trust --folder FOLDER --acpmux-home PATH";
 
@@ -207,6 +209,7 @@ pub(super) fn run(args: &[String]) -> i32 {
                 }
             })
         }),
+        "place" => place::run(&flags, &ledger),
         "import" => flags.one("--entries").map(|entries| import(&ledger, entries)),
         "preflight" => flags.one("--local").map(preflight::run),
         "trust" => trust::cli(&flags),
@@ -312,7 +315,7 @@ pub(super) fn valid_workspace(workspace: &str) -> bool {
 
 /// What `plan` reads: the send, the account it began in, the Mac workspace it
 /// came from, and the Cloud machines the App's list for that account named.
-/// A new send reuses the person's own machine (`pick::reuse`), so `user` names who is signed in.
+/// `user` names who is signed in.
 #[derive(serde::Deserialize)]
 struct PlanRequest {
     key: String,
@@ -512,8 +515,8 @@ fn plan_with_calls(
         vm.unreachable = selected.is_none() && request.unreachable.contains(&vm.id);
     }
     let planned = Ledger::update(ledger, |pins| {
-        // A send pinned to a machine it reused that then could not connect goes on without it: the pin is
-        // dropped, so the pick below reuses another machine of the person's or makes a new one. A machine made
+        // A send pinned to a machine that then could not connect goes on without it: the pin is
+        // dropped, so the pick below makes a new one. A machine made
         // for this send keeps its pin: its own start bounds and replaces it.
         if selected.is_none()
             && let Some(pinned) = pins.machine(&send)
@@ -523,7 +526,7 @@ fn plan_with_calls(
             pins.forget(&send);
         }
         let pinned = pins.machine(&send);
-        let mut destination = if let Some(id) = selected {
+        let destination = if let Some(id) = selected {
             Destination::Machine(id.clone())
         } else {
             pick::destination(
@@ -541,29 +544,8 @@ fn plan_with_calls(
         {
             return Err(anyhow::anyhow!("this send is already pinned to another provider"));
         }
-        // A new send reuses the person's own machine, unless it asks for what that machine may not
-        // be: a Cloud image of its own (`environment`: a machine boots in its image only when made),
-        // a size above the chat size, or a disk grown for the folder. Those make a new machine.
-        let reusable = request.provider.is_none()
-            && request.environment.is_none()
-            && !larger_than_chat(request.size.as_deref())
-            && preflight::grown_disk_gib(
-                request.size.as_deref(),
-                request.bytes,
-                request.plan_max.as_deref(),
-            )
-            .is_none();
-        if destination == Destination::New && reusable {
-            if let Some(id) = pick::reuse(
-                pins,
-                &request.machines,
-                &request.account,
-                workspace,
-                request.user.as_deref(),
-            ) {
-                destination = Destination::Machine(id);
-            }
-        }
+        // A new send never reuses another machine of the person's (`pick` module docs): `destination` answers
+        // `New` unless this send's own first try already took a machine.
         if let Destination::Machine(id) = &destination {
             pins.record_made_with_provider(id, &send, false, request.provider.as_deref());
             // A retry of an older send keeps its machine, never the workspace's newer one,
@@ -646,8 +628,8 @@ fn plan_with_calls(
             let ask = Ensure {
                 // The send's own create key, never the Mac workspace's id: the platform binds
                 // one machine per workspace it is named, so a second chat from the same Mac
-                // workspace would get the first chat's machine back. A send gets here only when the
-                // person has no machine to reuse (`pick::reuse`); a retry of this send names the
+                // workspace would get the first chat's machine back. A send gets here when it has no
+                // machine pinned yet (a new send never reuses one); a retry of this send names the
                 // same key and so reaches the machine its first try made.
                 workspace: keys.create.clone(),
                 create_key: keys.create,
@@ -1684,21 +1666,6 @@ impl StartCopy {
         })
     }
 
-    /// A new folder for one copy of the send, under its [`Keys::place`].
-    pub(super) fn fresh_place(&self) -> String {
-        // The first 8 hex digits of a random id (all ASCII, so 8 chars are 8 bytes).
-        let id: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
-        format!("{}/{}", Keys::of(&self.key).place, id)
-    }
-
-    /// The copied folder and the chat's folder in it, in `place` under `work_root`.
-    pub(super) fn remote(&self, work_root: &str, place: &str) -> (String, String) {
-        let folder = join(&join(work_root, place), &remote_name(&self.local));
-        let chat =
-            if self.subpath.is_empty() { folder.clone() } else { join(&folder, &self.subpath) };
-        (folder, chat)
-    }
-
     /// The copy, or the chat's folder of the one that already finished.
     ///
     /// A retry resumes: the copy that did not finish (cut off, its answer
@@ -1824,16 +1791,6 @@ impl StartCopy {
             }
         }
         last
-    }
-
-    fn cached_copy(&self, pins: &Ledger, send: &Send, chat: &str) -> Value {
-        match pins.copied_folder(send, &self.machine) {
-            Some(folder) => json!({"ok": true, "chat": chat, "folder": folder, "copied": false}),
-            None => refused(
-                "ledger_failed",
-                "the finished copy's record does not identify its root folder",
-            ),
-        }
     }
 }
 
