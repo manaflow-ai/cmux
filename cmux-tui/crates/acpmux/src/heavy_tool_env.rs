@@ -14,11 +14,11 @@
 //! - `CARGO_BUILD_JOBS`: one rustc per [`RUSTC_JOB_BYTES`] of room, at most the scope's cores.
 //!
 //! - `CLAUDE_CODE_TOOL_MEMORY_LIMIT`: the tool cgroup's share of the room, in bytes
-//!   (`session_budget::tool_room`; the tasks slice beside it gets the rest). Claude Code then
-//!   runs every command it starts (Bash, MCP and LSP servers, hooks, subagents) in its own tool cgroup beside the
-//!   harness's scope (`<session slice>/claude-code-bash`), capped there, and tells the agent a
-//!   command died at the limit. Before, they ran in the harness's `run-r*.scope` itself, so a lint
-//!   at the session's cap took the agent's room with it (p4's census, 2026-11-29: 8 kills of
+//!   (`session_budget::tool_room`; the tasks slice beside it gets the rest). Claude Code then runs
+//!   every command it starts (Bash, MCP and LSP servers, hooks, subagents) in its own tool cgroup
+//!   beside the harness's scope (`<session slice>/claude-code-bash`), capped there, and tells the
+//!   agent a command died at the limit. Before, they ran in the harness's `run-r*.scope` itself, so
+//!   a lint at the session's cap took the agent's room with it (p4's census, 2026-11-29: 8 kills of
 //!   tsgolint in vm-d6adf898's run-r scope). Other harnesses ignore it.
 //!
 //! The room is the scope's `MemoryMax` less `HARNESS_RESERVE` for the agent beside the tool
@@ -103,8 +103,11 @@ pub(crate) fn retarget_for_tasks(env: &mut std::collections::BTreeMap<String, St
     #[cfg(target_os = "linux")]
     {
         let host = crate::session_budget::this_host();
-        let get = crate::session_scope::knob_reader(env, crate::session_scope::daemon_limits());
-        let budget = Budget::read(&get, &host);
+        // The reader borrows `env`; done with it before `retarget` writes there.
+        let budget = {
+            let get = crate::session_scope::knob_reader(env, crate::session_scope::daemon_limits());
+            Budget::read(&get, &host)
+        };
         let harness = for_budget(&budget, host.cores);
         let tasks = for_tasks(&budget, host.cores);
         retarget(env, &harness, &tasks);
