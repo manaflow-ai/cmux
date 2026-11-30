@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: manaflow-ai/cmux
-          ref: feat-cmux-next
+          ref: lane/cmux-vmd-nft-eintr  # feat-cmux-next + the nft EINTR retry; back to feat-cmux-next once it lands
           path: cmux
           persist-credentials: false
       - name: Host shape
@@ -87,7 +87,7 @@ jobs:
           mem=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
           share=$(( mem - 4 ))
           sudo python3 -I .github/pack-bench/pack_microvm.py --token-file /root/vmd-token --template pack \
-            --pause-to-disk --max-agents 400 --share-gib "$share" --disk-floor-gib 8 --out "$RUNNER_TEMP/pack" --latest "$RUNNER_TEMP/latest.json" || echo "pack exit $?"
+            --pause-to-disk --max-agents 400 --share-gib "$share" --disk-floor-gib 8 --out "$RUNNER_TEMP/pack" --latest "$RUNNER_TEMP/latest.json" || { rc=$?; echo "pack exit $rc"; echo "PACK_RC=$rc" >> "$GITHUB_ENV"; }
       - name: Result
         if: always()
         run: |
@@ -95,4 +95,7 @@ jobs:
           f=$(sudo find "$RUNNER_TEMP/pack" -name result.json | head -1)
           [ -n "$f" ] && sudo cat "$f" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "host: $(nproc) threads, $(free -g | awk '/Mem/{print $2}') GiB RAM, disk $(df -h / | awk 'NR==2{print $2}')"
-          sudo journalctl -u cmux-vmd --no-pager | tail -40
+          sudo journalctl -u cmux-vmd --no-pager | tail -80
+          sudo dmesg | tail -30 || true
+          free -m; cat /proc/pressure/memory || true
+          [ "${PACK_RC:-0}" = 0 ] || { echo "::error::pack bench exited $PACK_RC"; exit 1; }

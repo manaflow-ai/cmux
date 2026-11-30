@@ -293,7 +293,7 @@ class Bench:
             self.stop_reason = "host_full"
             return None
         if st not in (200, 201) or not doc.get("vm_id"):
-            raise RuntimeError(f"create {name}: {st} {code}")
+            raise RuntimeError(f"create {name}: {st} {code}: {(doc.get('error') or {}).get('message') or doc}")
         vm = {"vm_id": doc["vm_id"], "name": name, "state": doc.get("state"), "pid": None}
         self.vms.append(vm)
         for _ in range(120):
