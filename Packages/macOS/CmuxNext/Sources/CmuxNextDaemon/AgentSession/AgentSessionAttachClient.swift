@@ -775,6 +775,13 @@ public actor AgentSessionAttachClient {
         return (session, data)
     }
 
+    /// Whether the daemon forks this attached chat through a turn on its machine
+    /// (`agent-session-fork-v1`); an observation never does.
+    public func servesFork() async -> Bool {
+        guard mode == .attach else { return false }
+        return (try? await liveConnection())?.1.fork ?? false
+    }
+
     /// Whether the daemon opens a side chat of this attached chat on its machine
     /// (`agent-session-side-v1`); an observation never does.
     public func servesSide() async -> Bool {
