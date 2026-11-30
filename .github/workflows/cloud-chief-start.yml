@@ -7,8 +7,13 @@ name: Cloud Chief start (machine.chief_start on staging)
 # and that cmux-chief.service runs. The test machine is cmux-test-<run>-chief-start, deleted in the finally path;
 # leftovers older than 3 h are swept by the next run.
 #
+# The model is the shared stub (tests/fixtures/model-stub/model_stub.py) on the machine, no real model: chief_start
+# sends a made-up Claude login and the check asserts the stub logged its SHA-256 on the Chief's turns. Leo: "id
+# rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of tools and
+# folders they expect at this point".
+#
 # Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-journey-pr.yml). Same-repo pull
-# requests only; without the pair the job fails, never skips.
+# requests only; without the pair the job fails, never skips. No model secret.
 
 on:
   workflow_dispatch:
@@ -19,6 +24,7 @@ on:
       - cmux-tui/crates/cmux-cloud-api/examples/cloud_call.rs
       - Native/OptChat/optchat-chief/src/cloud/**
       - scripts/cmux-next/cloud-chief-start-check.ts
+      - tests/fixtures/model-stub/model_stub.py
       - .github/workflows/cloud-chief-start.yml
 
 permissions:
@@ -101,8 +107,6 @@ jobs:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           bun scripts/cmux-next/cloud-chief-start-check.ts --target staging \
             --call "${{ steps.build.outputs.call }}" --binary "${{ steps.build.outputs.chief }}" \

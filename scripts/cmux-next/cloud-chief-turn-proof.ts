@@ -116,8 +116,8 @@ export const madeUpLogin = (seed = randomBytes(24).toString("hex")) => `sk-ant-o
 export function claudeWrapper(real: string, port: number, log: string): string {
   return [
     "#!/bin/sh",
-    `echo "start base_url=\${ANTHROPIC_BASE_URL:+inherited}\${ANTHROPIC_BASE_URL:-stub}" >> ${shq(log)}`,
-    `[ -n "\${ANTHROPIC_BASE_URL:-}" ] || export ANTHROPIC_BASE_URL=http://127.0.0.1:${port}`,
+    `if [ -n "\${ANTHROPIC_BASE_URL:-}" ]; then echo "start base_url=inherited" >> ${shq(log)}; ` +
+      `else echo "start base_url=stub" >> ${shq(log)}; export ANTHROPIC_BASE_URL=http://127.0.0.1:${port}; fi`,
     `exec ${shq(real)} "$@"`,
     "",
   ].join("\n");
