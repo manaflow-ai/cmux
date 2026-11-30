@@ -1618,6 +1618,13 @@ fi
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
 # summary plus the App/CLI paths. On failure we dump the log.
 RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# The fixed /tmp path is shared by every user on the Mac. A fleet step runs as
+# the CI user one time and as the GUI session's user the next, and a log the
+# other user left behind fails this script at its first write ("Permission
+# denied"). Keep the usual path when it is writable, else use one per user.
+if ! { : >>"$RELOAD_LOG"; } 2>/dev/null; then
+  RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}-$(id -un).log"
+fi
 RELOAD_START_TIME="$(date +%s)"
 : > "$RELOAD_LOG"
 
