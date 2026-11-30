@@ -184,13 +184,15 @@ public final class ScreenPresentProbe: NSObject, RTCVideoRenderer, @unchecked Se
 
     /// Adds the probe to `box`'s track (and leaves the one before). Call after the view attached
     /// its own sinks, so the probe's frame callback follows the renderer's.
-    public func attach(_ box: VideoTrackBox) {
+    /// `handle` is CmuxVNCWebRTC's `VideoTrackBox.handle` (a libwebrtc `RTCVideoTrack`).
+    public func attach(_ handle: AnyObject) {
+        guard let video = handle as? RTCVideoTrack else { return }
         let old = lock.withLock { () -> RTCVideoTrack? in
-            defer { track = box.track }
+            defer { track = video }
             return track
         }
         old?.remove(self)
-        box.track.add(self)
+        video.add(self)
     }
 
     // MARK: RTCVideoRenderer (libwebrtc's decode thread, after the view's sinks)

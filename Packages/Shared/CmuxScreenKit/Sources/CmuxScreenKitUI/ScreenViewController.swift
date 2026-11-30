@@ -232,7 +232,7 @@ public final class ScreenViewController: UIViewController, UIScrollViewDelegate,
             applyFrameSize(streamLayoutSize(for: size))
         }
         video.onFrame = { [weak self] in self?.session.perf?.streamFrame() }
-        session.onVideoTrack = { [weak video] box in video?.attach(box) }
+        session.onVideoTrack = { [weak video] box in video?.attach(box.handle) }
         session.onStreamDisplays = { [weak self] sizes, current in
             guard let self else { return }
             streamDisplays = sizes

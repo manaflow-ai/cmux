@@ -5,7 +5,6 @@ import Foundation
 import Network
 import os
 import VideoToolbox
-import WebRTC
 
 /// Viewer → host input and control on the `input` data channel. Pointer
 /// coordinates are normalized (0...1) within the display being streamed.
@@ -101,7 +100,7 @@ public enum ScreenQuality: String, Codable, Sendable, CaseIterable, Identifiable
     /// The screen sender's parameters for one quality, display size and frame rate
     /// (cmux-rd-screen `quality::Encoding`).
     struct Settings: Equatable, Decodable {
-        /// libwebrtc's `RTCDegradationPreference`, by its case name.
+        /// libwebrtc's `RTCDegradationPreference`, by its case name (CmuxScreenEngine maps it).
         enum Degradation: String, Decodable {
             /// Auto: lower the frame rate under load, keep the resolution (text stays sharp).
             case maintainResolution
@@ -109,14 +108,6 @@ public enum ScreenQuality: String, Codable, Sendable, CaseIterable, Identifiable
             case maintainFramerate
             /// The fixed presets: neither.
             case disabled
-
-            var preference: RTCDegradationPreference {
-                switch self {
-                case .maintainResolution: .maintainResolution
-                case .maintainFramerate: .maintainFramerate
-                case .disabled: .disabled
-                }
-            }
         }
 
         var degradation: Degradation

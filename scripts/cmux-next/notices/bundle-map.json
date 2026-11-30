@@ -27,6 +27,11 @@
       "notices": ["section:manual-mediaremote-adapter-now-playing"]
     },
     {
+      "path": "Contents/Frameworks/CmuxScreenEngine.framework/*",
+      "what": "first-party libwebrtc half of Mac Screen streams (Packages/Shared/CmuxVNCWebRTC, CmuxScreenEngine), dlopen'd on the first stream instead of linked at launch (CMUX-631)",
+      "notices": ["first-party"]
+    },
+    {
       "path": "Contents/Frameworks/WebRTC.framework/*",
       "what": "libwebrtc M154 (stasel/WebRTC 154.0.0, Packages/Shared/CmuxVNCWebRTC) for Mac Screen streams (CmuxScreenKit); its BoringSSL, Opus, libvpx, libsrtp, Abseil, dav1d, libaom, libyuv, protobuf-lite and PFFFT notices are in Chromium 154's CREDITS.html",
       "notices": ["section:manual-webrtc-mac-screen-streams", "file:Contents/Frameworks/Chromium Embedded Framework.framework/Resources/CREDITS.html.gz"]
