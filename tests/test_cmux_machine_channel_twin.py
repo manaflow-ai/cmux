@@ -99,6 +99,69 @@ def run_wait(api, targets, wait_s=1500):
                      now=lambda: clock[0])
 
 
+class FindBeforeItsBuild(unittest.TestCase):
+    """TWIN_BEFORE_ITS_BUILD: an ancestor's build counts before its build job is listed."""
+
+    def clock(self):
+        t = [0.0]
+        return t, (lambda s: t.__setitem__(0, t[0] + s)), (lambda: t[0])
+
+    def test_a_queued_lane_before_its_build_job_is_taken(self):
+        api = Fake(runs=[{"id": 11, "head_sha": P1}],
+                   jobs={11: [{"name": "does the machine channel need this commit", "status": "completed",
+                               "conclusion": "success"},
+                              {"name": "build-machine-channel x86_64 lane 1 / select binary targets",
+                               "status": "queued", "conclusion": None}]})
+        self.assertEqual(find(api, {SHA: "k", P1: "k"}), 11)
+
+    def test_a_cancelled_lane_is_not_taken(self):
+        api = Fake(runs=[{"id": 11, "head_sha": P1}],
+                   jobs={11: [{"name": "build-machine-channel x86_64 lane 1 / select binary targets",
+                               "status": "completed", "conclusion": "cancelled"}]})
+        self.assertIsNone(find(api, {SHA: "k", P1: "k"}))
+
+    def test_an_aarch64_lane_alone_is_not_an_x86_64_build(self):
+        api = Fake(runs=[{"id": 11, "head_sha": P1}],
+                   jobs={11: [{"name": "build-machine-channel aarch64 lane 0 / select binary targets",
+                               "status": "queued", "conclusion": None}]})
+        self.assertIsNone(find(api, {SHA: "k", P1: "k"}))
+
+    def test_a_planning_ancestor_is_read_again_until_its_lane_shows(self):
+        plan = {"name": "does the machine channel need this commit", "status": "in_progress", "conclusion": None}
+        lane = {"name": "build-machine-channel x86_64 lane 0 / select binary targets", "status": "queued",
+                "conclusion": None}
+        reads = []
+
+        class Api(Fake):
+            def __call__(self, path):
+                r = super().__call__(path)
+                if "/jobs" in path:
+                    reads.append(path)
+                    return {"jobs": [plan] if len(reads) < 3 else [dict(plan, status="completed"), lane]}
+                return r
+
+        t, sleep, now = self.clock()
+        api = Api(runs=[{"id": 11, "head_sha": P1}])
+        got = twin.find(api, SHA, key=lambda r: {SHA: "k", P1: "k"}.get(r, ""),
+                        parents=lambda r: PARENTS.get(r, []), sleep=sleep, now=now)
+        self.assertEqual(got, 11)
+        self.assertEqual(len(reads), 3)
+
+    def test_a_planning_ancestor_is_waited_for_a_bounded_time(self):
+        plan = {"name": "does the machine channel need this commit", "status": "in_progress", "conclusion": None}
+        t, sleep, now = self.clock()
+        api = Fake(runs=[{"id": 11, "head_sha": P1}], jobs={11: [plan]})
+        got = twin.find(api, SHA, key=lambda r: {SHA: "k", P1: "k"}.get(r, ""),
+                        parents=lambda r: PARENTS.get(r, []), sleep=sleep, now=now)
+        self.assertIsNone(got)
+        self.assertLessEqual(t[0], twin.PLAN_WAIT_S + twin.PLAN_POLL_S)
+        self.assertLess(twin.PLAN_WAIT_S + 30, 120)  # inside the plan step's 120 s bound
+
+    def test_the_plan_job_name_matches_the_workflow(self):
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())
+        self.assertEqual(wf["jobs"]["plan"]["name"], twin.PLAN_JOB)
+
+
 class Wait(unittest.TestCase):
     def test_returns_once_every_artifact_is_there(self):
         names = [f"{PREFIX}cmux-tui-{X86}", f"{PREFIX}cmux-tui-{ARM}"]
