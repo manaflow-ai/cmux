@@ -272,6 +272,7 @@
         "Resources/markdown-viewer/*.min.js",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/handshake_reply.json",
+        "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/path_policy.json",
         "cmux-tui/spec/",
         "schemas/agent-bridge/contract.json",
         "schemas/agent-pane/attach-params.json",
@@ -528,6 +529,7 @@
         "CmuxNextChiefMemory",
         "CmuxNextChiefPetWiring",
         "CmuxNextChromiumRuntime",
+        "CmuxNextCloud",
         "CmuxNextCloudCredentials",
         "CmuxNextCloudPlace",
         "CmuxNextCloudUI",
@@ -634,6 +636,7 @@
         "schemas/agent-pane/wake-state.json",
         "schemas/keybindings/keybinding-vectors.json",
         "schemas/layout-motion/vectors.json",
+        "schemas/pane-focus-neighbor/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
         "schemas/theme/chrome-layer-colors.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
@@ -2817,6 +2820,12 @@
     "DeviceGlyphGeneratorPlugin": {
       "kind": "plugin",
       "path": "Packages/macOS/CmuxNext/Plugins/DeviceGlyphGeneratorPlugin",
+      "targets": [],
+      "packages": []
+    },
+    "HomeRulesWireTypesPlugin": {
+      "kind": "plugin",
+      "path": "Packages/macOS/CmuxNext/Plugins/HomeRulesWireTypesPlugin",
       "targets": [],
       "packages": []
     },

@@ -266,7 +266,7 @@ try {
     const stop = async () => {
       await browser.close().catch(() => {});
       await server.close().catch(() => {});
-      daemon.stop(true);
+      await daemon.stop(true);
     };
     await context.addInitScript(() => {
       try {
