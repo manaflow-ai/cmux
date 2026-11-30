@@ -4654,3 +4654,14 @@ describe("daemon restart step: where the killed daemon ran (staging chaos run 46
     }
   });
 });
+
+describe("warmMissText", () => {
+  test("names why the warm found no spare", () => {
+    const text = journey.warmMissText({ reason: "no_spare", why: "fill_pending", fill: { wanted: 1 }, spares: 0, spare_skips: { busy: 2 } });
+    expect(text).toContain("; warm: reason no_spare");
+    expect(text).toContain("why fill_pending");
+    expect(text).toContain("spares 0");
+    expect(text).toContain("spare_skips");
+    expect(journey.warmMissText({ machine: "m-1" })).toBe("");
+  });
+});

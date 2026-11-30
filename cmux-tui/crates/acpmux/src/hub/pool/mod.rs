@@ -996,6 +996,8 @@ impl Hub {
     /// which the new session takes; None starts cold.
     /// `asked`: the answer the claim's spec asked for the person's own `cmux` entry, with its
     /// launch, whether or not a spare was found, so the session's first start reuses it.
+    /// `missed`: on None, which way the claim missed ([`claim_miss`]), so a cold start's
+    /// `startPoolWhy` says why it paid the agent boot (a Cloud start's row, goal M3 4 s p95).
     pub(super) async fn pool_claim(
         &self,
         meta: &SessionMeta,
@@ -1003,6 +1005,7 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
         asked: &mut Option<crate::agent_tools::AskedFor>,
+        missed: &mut Option<String>,
     ) -> Option<String> {
         // MDM's off as this claim begins: its one read, first, before any await or pool lock
         // (reviews 76 and 122), kept with the entry it claims (`Pooled::claimed_under`, review 121
@@ -1013,6 +1016,7 @@ impl Hub {
         self.claim_blip_seam().await;
         // REMOTE-FLOOR v3: a remote-origin chain is never served.
         if meta.remote_origin || !self.pool_enabled().await {
+            *missed = Some("pool_off".into());
             return None;
         }
         // A preset with a start mode or an approval starts cold: the approval
@@ -1024,9 +1028,13 @@ impl Hub {
         if let Some(name) = &meta.preset
             && self.config.read().await.presets.get(name).is_some_and(approved)
         {
+            *missed = Some("preset_approval".into());
             return None;
         }
-        let spec = self.pool_spec_for(meta, profile, defaults_env, credential).await.ok()?;
+        let Ok(spec) = self.pool_spec_for(meta, profile, defaults_env, credential).await else {
+            *missed = Some("no_spec".into());
+            return None;
+        };
         if spec.answer.get().is_some() {
             *asked = Some(crate::agent_tools::AskedFor {
                 cwd: spec.draft.cwd.clone(),
@@ -1063,6 +1071,7 @@ impl Hub {
                             "a pooled agent host is no longer live; it ends and the session starts on a fresh host"
                         );
                         self.pool_discard(vec![p]);
+                        *missed = Some("host_not_live".into());
                         return None;
                     }
                     // A delivery or revocation since its key was made (also
@@ -1071,12 +1080,14 @@ impl Hub {
                     if p.key.machine != crate::vault::machine_stamp() {
                         tracing::info!(harness = %spec.key.harness, "pooled session discarded: the machine's delivered secrets changed");
                         self.pool_discard(vec![p]);
+                        *missed = Some("secrets_changed".into());
                         return None;
                     }
                     // `stop_pool` may have drained the pool and the claims
                     // while the entry was out of both.
                     if self.pool.stopping.load(Ordering::SeqCst) {
                         self.pool_discard(vec![p]);
+                        *missed = Some("pool_stopping".into());
                         return None;
                     }
                     #[cfg(unix)]
@@ -1099,16 +1110,21 @@ impl Hub {
                 }
                 Take::Discard(old, fields) => {
                     tracing::info!(harness = %spec.key.harness, differing = %fields.join(","), "pooled session discarded: its key changed");
+                    *missed = Some(claim_miss_key_changed(&fields));
                     self.pool_discard(old.into_iter().collect());
                     return None;
                 }
-                Take::Miss => return None,
+                Take::Miss => {
+                    *missed = Some("no_entry".into());
+                    return None;
+                }
                 Take::Warming(mut settled) => {
                     // A live warming start is still the session the caller
                     // asked for. Wait for its process to settle; a failed or
                     // exited start notifies this watcher and the next pass
                     // falls back to a cold start.
                     if settled.changed().await.is_err() {
+                        *missed = Some("warming_ended".into());
                         return None;
                     }
                 }
@@ -1602,3 +1618,27 @@ async fn end_pooled_host_only(record: &HostRecord) {
 #[cfg(test)]
 #[path = "reaper_claim_tests.rs"]
 mod reaper_claim_tests;
+
+/// A key-changed miss as `startPoolWhy` reads it: `key_changed` then each differing
+/// [`PoolKey`] field in snake_case (`key_changed,machine,tool_servers`), within the 200 bytes
+/// cmux-tui-core's start note takes.
+pub(crate) fn claim_miss_key_changed(fields: &[&str]) -> String {
+    let mut out = String::from("key_changed");
+    for f in fields {
+        let mut snake = String::new();
+        for c in f.chars() {
+            if c.is_ascii_uppercase() {
+                snake.push('_');
+                snake.push(c.to_ascii_lowercase());
+            } else if c.is_ascii_lowercase() {
+                snake.push(c);
+            }
+        }
+        if out.len() + 1 + snake.len() > 200 {
+            break;
+        }
+        out.push(',');
+        out.push_str(&snake);
+    }
+    out
+}

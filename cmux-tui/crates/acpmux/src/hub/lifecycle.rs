@@ -397,8 +397,17 @@ impl Hub {
         // that same credential (`_acpmux/prewarm` `credentials`, cmux#45953): the key's auth
         // fingerprint hashes the credentialed spawn env, so another credential, or none, misses.
         let mut asked = None;
+        let mut missed = None;
         let pooled = if shaped {
-            self.pool_claim(&meta, &profile, &defaults.env, credential.as_ref(), &mut asked).await
+            self.pool_claim(
+                &meta,
+                &profile,
+                &defaults.env,
+                credential.as_ref(),
+                &mut asked,
+                &mut missed,
+            )
+            .await
         } else {
             None
         };
@@ -414,7 +423,9 @@ impl Hub {
             (true, false) => "cold",
             (false, false) => "unshaped",
         });
-        meta.start_pool_why = (!failed.is_empty()).then(|| failed.join(","));
+        // An unshaped start names the rules it failed; a cold one, which way its claim missed.
+        meta.start_pool_why =
+            if failed.is_empty() { missed.filter(|_| !warm) } else { Some(failed.join(",")) };
         let id =
             fixed_id.unwrap_or_else(|| pooled.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()));
         meta.id = id.clone();
