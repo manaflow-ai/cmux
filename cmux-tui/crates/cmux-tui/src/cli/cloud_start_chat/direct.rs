@@ -549,8 +549,8 @@ impl Runner for DirectRunner<'_> {
         &mut self,
         _socket: &str,
         _surface: u64,
-        _prompt_id: &str,
-        _text: &str,
+        _settings: &[link_wait::Setting],
+        _prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         Err(link_wait::SendFailure::NotSent("no app link on the direct route".into()))
@@ -619,12 +619,12 @@ pub(super) fn spare_origin(answer: &Value) -> Value {
     origin
 }
 
-/// cloud.machine.create read whole: the generated result keeps only `machine`, and the claim fields
-/// ([`spare_origin`]) ride beside it.
+/// cloud.machine.place read whole: server-owned placement (same shape as cloud.machine.create,
+/// keeping `machine` and the claim/placement fields that ride beside it).
 struct CreateWhole;
 
 impl cmux_cloud_wire::Op for CreateWhole {
-    const NAME: &'static str = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::NAME;
+    const NAME: &'static str = "cloud.machine.place";
     const CLASS: cmux_cloud_wire::WireClass =
         <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::CLASS;
     const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =
