@@ -31,6 +31,7 @@ import {
 } from "./scrollMotion";
 import { RAIL_SCROLLS_ATTRIBUTE } from "./railWheel";
 import { wheelPixels } from "../wheelPassThrough";
+import { retryIndexWhileOpen } from "./indexRetry";
 import { PreviewCard } from "./PreviewCard";
 import { RAIL_ACCESSIBILITY_ID, useRailSide } from "./railSide";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
@@ -1223,9 +1224,11 @@ function ThreadMinimapView({
   // A pending tick (model.ts pendingCount) has no prompt yet: its card shows a blank line, and the words fade in once the index or a page names it (PreviewCard `pending`).
   const showCard = railVisible && cardOpen && cardTurn !== undefined;
   // A card open on a pending tick asks for the prompt index, naming every pending tick in one read; the rail's one ask per chat (askPromptIndex) bounds it, and nothing runs per token.
+  // An ask that did not name them is asked again with capped backoff while the card stays open (RFD 0199 §5, indexRetry.ts).
   const cardPending = showCard && cardTurn?.pending === true;
   useEffect(() => {
-    if (cardPending) void askPromptIndex();
+    if (!cardPending) return;
+    return retryIndexWhileOpen(askPromptIndex);
   }, [cardPending, sessionId, askPromptIndex]);
   /// Focus is inside the card (its bookmark button): Escape there closes it, as on a row.
   // A card closed with focus in it (Escape, a click elsewhere) takes no blur: it starts unfocused.
