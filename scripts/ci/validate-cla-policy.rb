@@ -288,11 +288,11 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # the #13871 guard; any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "0aeffcf9241fbc59bd9aa744a882ddbd8c7555ca87985502b4f9545c59a31b26"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "98a97813d03c5f3a3872364cbb57e32e149b8712354cb561506fd98116accd0b"
+EXPECTED_GUARD_SCRIPT_DIGEST = "0b9ffbd7f5bee2586cba5284e16da4affde5317c66493b94a6ca124f448c76c0"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.

@@ -562,6 +562,8 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/cmux-rd-windows.yml",
     ".github/workflows/cmux-tui-artifacts.yml",
     ".github/workflows/cmux-tui.yml",
+    # feat-cmux-next only; its viewer job reads vars.CI_PR_POOL_OWNED.
+    ".github/workflows/screen-share-remote-commands-timing.yml",
     # The post-publication canary's Mac job takes the side label on attempt 1.
     ".github/workflows/nightly-next-canary.yml",
     # The post-publish launch smoke's Mac job takes the side label on attempt 1.

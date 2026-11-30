@@ -94,7 +94,7 @@ The fast pass (nightly_fast_pass.py; Leo, 2026-11-25: "when can we get the next 
 pass way to go"): when everything between nightly-next's head and the tip is a safe fix (a few small commits,
 none on the release surface, CI, build or dependency files; the diff read from this checkout, the
 surface from main's .github/release-surface.txt), the even cadence is
-FAST_PASS_CADENCE_MINUTES (5) instead of 20. Nothing else changes: a running build still holds the next start.
+FAST_PASS_CADENCE_MINUTES (5) instead of 10. Nothing else changes: a running build still holds the next start.
 
 usage: nightly_next_rolling.py --repo OWNER/NAME --tip SHA [--window-minutes 10] [--cadence-minutes 20] [--slots N]
 Writes go=true|false, fast_pass=true|false and reason=... to $GITHUB_OUTPUT when it is set.
@@ -126,9 +126,12 @@ WINDOW_MINUTES = 10.0
 # promotion that may still start one). Replaying the 97 nightly-next push starts of 2026-11-23 12:00Z to
 # 2026-11-25 12:00Z: 25 starts came under 10 min after the one before (13 under 5); with 20 none comes under 20,
 # the median gap goes 25.1 -> 29.0 min, and the newest commit a start takes waits at most 19.6 min more (p50 0).
-# The tick's 5-minute cron runs the start that falls due. vars.NIGHTLY_NEXT_CADENCE_MINUTES overrides it; 0 is
-# the rule before it.
-CADENCE_MINUTES = 20.0
+# 20 then cost a landing up to 20 min of an idle wait before its build started: 2026-11-29 22:35-23:59Z, four
+# landings waited 12-21 min with the slot free, and a 20-30 min build left no landing inside the 30 min goal
+# (ask-f1544451a4, Leo: "within 30 minutes should be too"). 10 still spaces starts (none under 10 min apart) and
+# caps that wait at 10 min. The tick's 5-minute cron runs the start that falls due.
+# vars.NIGHTLY_NEXT_CADENCE_MINUTES overrides it; 0 is the rule before it.
+CADENCE_MINUTES = 10.0
 # A promotion run is created, decides and moves nightly-next in a few minutes;
 # one older than this that has not finished is stuck, not about to start a build.
 PROMOTION_MINUTES = watch.PROMOTION_MINUTES

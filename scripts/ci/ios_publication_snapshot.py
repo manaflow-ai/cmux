@@ -17,6 +17,9 @@ APP_ID = "6791408425"
 REPO = "manaflow-ai/cmux"
 ASC = "https://api.appstoreconnect.apple.com/v1/"
 GITHUB = f"https://api.github.com/repos/{REPO}/"
+GRAPHQL = "https://api.github.com/graphql"
+OBJECT_QUERY = ("query($expression: String!) { repository(owner: \"manaflow-ai\", name: \"cmux\") "
+                "{ object(expression: $expression) { ... on Commit { oid } } } }")
 SOURCE = re.compile(r"\bfeat-cmux-next ([0-9a-f]{10,40})\b")
 YOLO_SOURCE = re.compile(r"^cmux-next iPhone[^\r\n]* YOLO, feat-cmux-next [0-9a-f]{10,40}"
                          r" \+ (?:#[0-9]+ )+\(([0-9a-f]{10,40})\)\. Internal testers only\.$")
@@ -68,6 +71,20 @@ def http_failure(url, error):
             f"{message or error.reason}" + (f" ({', '.join(limits)})" if limits else ""))
 
 
+class ReadFailure(RuntimeError):
+    """A failed read: the one-line diagnosis, plus the status and headers callers branch on."""
+    def __init__(self, message, code, headers):
+        super().__init__(message)
+        self.code = code
+        self.headers = headers
+
+
+def rate_limited(error):
+    if error.code == 429:
+        return True
+    return error.code == 403 and str((error.headers or {}).get("x-ratelimit-remaining", "")) == "0"
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -94,7 +111,24 @@ class Reader:
             with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
                 data = response.read(1_000_001)
         except urllib.error.HTTPError as error:
-            raise RuntimeError(http_failure(url, error)) from None
+            raise ReadFailure(http_failure(url, error), error.code, error.headers) from None
+        if len(data) > 1_000_000:
+            raise ValueError("publication response exceeds 1 MB bound")
+        return json.loads(data)
+
+    def graphql(self, query, variables):
+        """One POST to the fixed GraphQL endpoint: its budget is separate from REST's."""
+        headers = {"Accept": "application/json", "Content-Type": "application/json",
+                   "User-Agent": "cmux-ios-publication/1"}
+        if self.github_token:
+            headers["Authorization"] = f"Bearer {self.github_token}"
+        body = json.dumps({"query": query, "variables": variables}).encode()
+        request = urllib.request.Request(GRAPHQL, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
+                data = response.read(1_000_001)
+        except urllib.error.HTTPError as error:
+            raise ReadFailure(http_failure(GRAPHQL, error), error.code, error.headers) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
@@ -113,7 +147,20 @@ class Reader:
     def source(self, prefix):
         if not re.fullmatch(r"[0-9a-f]{10,40}", prefix):
             raise ValueError("source prefix must be hexadecimal")
-        result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
+        try:
+            result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
+        except ReadFailure as error:
+            # Every workflow shares one GITHUB_TOKEN REST budget an hour; when it is spent
+            # (403 with x-ratelimit-remaining 0, or 429) resolve the prefix over GraphQL.
+            if not rate_limited(error):
+                raise
+            try:
+                data = self.graphql(OBJECT_QUERY, {"expression": prefix})
+            except ReadFailure as fallback:
+                raise ReadFailure(f"{error}; GraphQL fallback: {fallback}", fallback.code,
+                                  fallback.headers) from None
+            obj = ((data.get("data") or {}).get("repository") or {}).get("object") or {}
+            result = obj.get("oid", "")
         if not SHA.fullmatch(result) or not result.startswith(prefix):
             raise ValueError("ASC note source does not resolve to its full repository commit")
         return result
