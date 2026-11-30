@@ -789,9 +789,9 @@ pub fn acp_servers_for(
     #[cfg(unix)]
     let servers = match (codex, servers) {
         (Some(_), Value::Array(mut list)) => {
-            let taken: std::collections::BTreeSet<String> =
-                list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
-            list.extend(shared_servers::codex(env, cwd, &taken, &crate::config::home()));
+            let taken = list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
+            let home = crate::config::home();
+            list.extend(shared_servers::codex(env, cwd, &taken, &home, session_id));
             Value::Array(list)
         }
         (_, servers) => servers,
@@ -1151,7 +1151,7 @@ pub(crate) fn claude_args_and_hooks_for(
         Map::new()
     } else {
         let taken = project_servers.keys().cloned().collect();
-        shared_servers::claude(env, cwd, &taken, &crate::config::home())
+        shared_servers::claude(env, cwd, &taken, &crate::config::home(), session_id)
     };
     #[cfg(not(unix))]
     let shared = Map::new();
@@ -1225,7 +1225,7 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
     if !project_mcp::filling(&cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
         return Map::new();
     }
-    let Some(cmux) = project_mcp::cmux_program() else {
+    let Some(cmux) = project_mcp::cmux_program().filter(crate::peer_verbs::serves_mcp_lazy) else {
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };

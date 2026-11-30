@@ -156,11 +156,12 @@ impl Hub {
                     from: from.to_owned(),
                     from_session: None,
                     asker: None,
-                    sender: sender.clone(),
+                    sender: sender.clone().into(),
                     class: PromptClass::Result,
                     report: false,
                     waited: false,
                     gather: false,
+                    supersede: None,
                     watch_due: false,
                     at: now_ms(),
                     // Every exit-0 task end waits seconds (`bg_notify.rs` `end_hold`), a
