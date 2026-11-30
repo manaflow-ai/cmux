@@ -179,6 +179,6 @@ pub fn agent_host_incompatible(
     (message, data)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "range_tests.rs"]
 mod range_tests;
