@@ -2799,9 +2799,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "restartAllLogsMs": restart_all_logs.as_ref().ok(),
         "restartAllLogsError": restart_all_logs.as_ref().err(), "restartAdopted": adopted,
         "restartSendFirstTokenUs": median(&restart_samples),
-        "restartSendSamplesUs": restart_samples, "restartSendError": restart_send_error,
-        "restartFirstSendUs": restart_first.as_ref().ok(),
-        "restartFirstSendError": restart_first.as_ref().err(),
+        "restartSendError": restart_send_error,
         "restartSendAfterUs": restart_send_after.iter()
             .map(|(after, r)| json!({"afterMs": after, "us": r.as_ref().ok(), "error": r.as_ref().err()}))
             .collect::<Vec<_>>(),
@@ -2817,6 +2815,10 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "homeBytes": home_bytes, "freeBytes": free,
     });
     result["mallocPhases"] = malloc_phases;
+    // Beside the json! above, which is at serde_json's macro recursion limit.
+    result["restartSendSamplesUs"] = json!(restart_samples);
+    result["restartFirstSendUs"] = json!(restart_first.as_ref().ok());
+    result["restartFirstSendError"] = json!(restart_first.as_ref().err());
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
