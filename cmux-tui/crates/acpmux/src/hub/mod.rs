@@ -198,7 +198,6 @@ mod lane_death_watch;
 // A closed session's exit record goes to its parent (`exit_notify.rs`).
 mod exit_notify;
 // The per-lane fan-out cap (`lane_fanout.rs`).
-pub(crate) mod create_phases;
 pub(crate) mod lane_fanout;
 mod lane_report_reads;
 mod lane_report_subagents;

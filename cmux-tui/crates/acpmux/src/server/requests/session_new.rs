@@ -18,7 +18,7 @@ pub(super) async fn create(
     {
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
-    let mut phases = crate::hub::create_phases::CreatePhases::start();
+    let mut phases = crate::create_phases::CreatePhases::start();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
     // The local app starts a preset by its id only: anything that
