@@ -208,11 +208,37 @@
   --glass-gloss: 0;
 }
 
+/* THE CONTRAST EDGE (light glass over a light wallpaper; fs-agent-lane-17's readback on cmux#59205:
+   "with the light theme over a light (snow) photo, the hover card almost disappears. It is white glass
+   over white with no visible edge"). The hairline ring sits inside the glass, over its own white tint,
+   and elevation 2 is a 6 px blur at 11%, so over snow nothing marks where the glass ends. Every
+   floating glass (a popup, menu, hover card, tooltip, dialog, a transient surface) adds one outer
+   ring of the theme's ink and a soft lift under it, on the backdrop side of its edge. Both are dark
+   and translucent, so they adapt to what is behind on their own: a dark ink at 12% over white reads
+   as a line, over a dark or busy photo it is a shade on pixels that are already dark and does not
+   show. In dark they are transparent, so the dark theme draws exactly as before. Docked chrome and
+   content cards keep their one hairline (design-system-decisions B2: docked surfaces cast no shadow).
+   The gallery's ui.glass-contrast-edge compares the candidates (ring, lift, floor, ring + lift). */
+:root {
+  --glass-contrast-ring: light-dark(color-mix(in srgb, var(--cmux-text, CanvasText) 12%, transparent), transparent);
+  --glass-contrast-lift: light-dark(color-mix(in srgb, black 14%, transparent), transparent);
+  --glass-contrast-edge: 0 0 transparent;
+}
+:is(.ui-popup, .ui-card, .ui-dialog, .ui-tooltip, .ui-title-tooltip, .ui-hint, .ui-glass-transient, .cu-tooltip).ui-glass,
+.ui-glass:is([data-glass-level="popover"], [data-glass-level="menu"], [data-glass-level="chip"]) {
+  --glass-contrast-edge:
+    0 0 0 var(--cmux-hairline, 0.5px) var(--glass-contrast-ring),
+    0 4px 14px -4px var(--glass-contrast-lift);
+}
+:root[data-borders="none"] {
+  --glass-contrast-ring: transparent;
+}
+
 .ui-glass {
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-backdrop);
   backdrop-filter: var(--glass-backdrop);
-  box-shadow: var(--glass-rim-shadow), var(--glass-elevation);
+  box-shadow: var(--glass-rim-shadow), var(--glass-elevation), var(--glass-contrast-edge);
 }
 /* CONTENT LAYER (design/glass-system.md, rule 2: glass is for floating things; a card in the
    content layer gets a near-solid surface). A card that sits in the content layer (a permission ask
@@ -297,7 +323,8 @@
     --ds-color-success: color-mix(in srgb, var(--glass-hue-ds-success) var(--ds-glass-ink-status), var(--glass-ink-text));
     --agent-status-merged: color-mix(in srgb, var(--glass-hue-merged) var(--ds-glass-ink-status), var(--glass-ink-text));
     --agent-warning: color-mix(in srgb, var(--glass-hue-agent-warning) var(--ds-glass-ink-status), var(--glass-ink-text));
-    --acpmux-needs-you-mark: var(--agent-warning, var(--agent-accent, var(--agent-text)));
+    --acpmux-needs-you-mark: var(--agent-muted);
+    --acpmux-attention-mark: var(--agent-warning, var(--agent-accent, var(--agent-text)));
     /* A link and a diff count are status inks too: a PR card's or the minimap card's blue link fell
        to 1.5-2.9:1 and a tooltip's +/- counts to 1.5-1.8:1 under dark glass on a white page. */
     --agent-link: color-mix(in srgb, var(--glass-hue-link) var(--ds-glass-ink-status), var(--glass-ink-text));
@@ -478,7 +505,8 @@
         inset -0.75px -1px 1px -0.5px var(--glass-shade),
         inset 0 0 3px 0 var(--glass-shade),
         inset 0 0 0 var(--cmux-hairline, 0.5px) var(--glass-edge),
-        var(--glass-elevation);
+        var(--glass-elevation),
+        var(--glass-contrast-edge);
     }
   }
 }
@@ -652,7 +680,7 @@
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-backdrop);
   backdrop-filter: var(--glass-backdrop);
-  box-shadow: var(--glass-rim-shadow), var(--glass-elevation);
+  box-shadow: var(--glass-rim-shadow), var(--glass-elevation), var(--glass-contrast-edge);
 }
 /* A hover card that is not a tooltip popup (the header icons' preview, the thread minimap's card) is
    the same glass: desktop.css's solid .ui-card fill never wins over it, whichever sheet loads last. */
@@ -660,7 +688,7 @@
   background: var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-backdrop);
   backdrop-filter: var(--glass-backdrop);
-  box-shadow: var(--glass-rim-shadow), var(--glass-elevation);
+  box-shadow: var(--glass-rim-shadow), var(--glass-elevation), var(--glass-contrast-edge);
 }
 /* A hover card's own class may set its border's width (a session card's hairline ring); its colour
    stays clear over one class more. */
@@ -710,6 +738,28 @@
   --glass-tint: var(--glass-opaque) !important;
   --glass-backdrop: none !important;
   --glass-rim-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--glass-edge) !important;
+}
+
+/* GLASS SCRIM: what sits between a modal dialog and the page it covers. It belongs to the glass
+   material and is not a second one: no fill, no rim, no shadow, only the page behind the dialog
+   blurred at the lens radius. The dialog itself stays on .ui-glass. The Models dialog uses it
+   (#54956's blurred backdrop, which #57226 moved to ui/). */
+/* A dialog backdrop that blurs the page behind it (Dialog backdropClassName="ui-glass-scrim"), clear under Reduce transparency. */
+.ui-glass-scrim {
+  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
+  backdrop-filter: var(--ds-glass-lens-blur);
+}
+
+:root[data-reduce-transparency] .ui-glass-scrim {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* GLASS ENGINE (ui/glass/engine/, opt-in: the Debug choice Liquid Glass > Glass Engine, or the
@@ -781,7 +831,7 @@
   --surface-group-title-font: var(--weight-emphasis) var(--text-body)/var(--text-body--line-height) var(--font-ui);
   --surface-group-body-font: var(--weight-regular) var(--text-detail)/var(--text-detail--line-height) var(--font-ui);
   --surface-group-enter: var(--cmux-motion-standard) var(--cmux-ease-out);
-  --surface-toast-radius: 9px; /* toasts: a rounded rect, never a capsule, even on one line */
+  --surface-toast-radius: 12px; /* toasts: a rounded rect, never a capsule, even on one line */
   --surface-toast-veil: light-dark(color-mix(in srgb, var(--glass-surface) 55%, transparent), color-mix(in srgb, var(--glass-surface) 42%, transparent));
   --surface-toast-rim-top: light-dark(color-mix(in srgb, var(--ds-material-rim-lit) 85%, transparent), color-mix(in srgb, var(--ds-material-rim-lit) 30%, transparent));
   --surface-toast-rim-bottom: light-dark(color-mix(in srgb, var(--ds-material-rim-shade) 10%, transparent), color-mix(in srgb, var(--ds-material-rim-lit) 6%, transparent));

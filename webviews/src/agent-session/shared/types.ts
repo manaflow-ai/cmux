@@ -11,6 +11,9 @@ export type AgentSessionTheme = {
   softText: string;
   accent: string;
   accentSoft: string;
+  /// The least share of `text` (a percentage) at which a tool row's ink reads at 4.5:1 on the window
+  /// (`ThemeTokens.toolRowInkFloor`); the rows draw at their instrument level or this, the higher.
+  toolRowInkFloor?: string;
   /// A lit (pressed, on) control's glyph or label: the accent lifted to at least the muted text's
   /// contrast (`ThemeTokens.litGlyph`); without it, `accent`.
   litGlyph?: string;
@@ -58,6 +61,10 @@ export type AgentSessionTheme = {
   /// How agent work shows (Debug Settings `status.working`, CmuxNextDesign StatusWorkingLook): sets
   /// `data-working-look` on the root. Absent means the stylesheet default, the spinner.
   workingLook?: "breathe" | "shimmer" | "spinner";
+  /// appearance.homeCardStyle (CmuxNextDesign HomeCardStyle): how Home's and the New Tab page's cards draw. Sets
+  /// `data-home-cards` on the root for `flat`, `raised` and `glass` (newtab/screen.css HOME-CARDS); absent or
+  /// `standard` leaves today's cards.
+  homeCardStyle?: "standard" | "flat" | "raised" | "glass";
   /// The theme's choice per theme slot (schemas/theme/slots.json): `{ "<slot id>": "<variant id>" }`,
   /// e.g. `{ "chat.thinkingIndicator": "counting-dots" }` (slots/registry.ts). Absent, or an id no
   /// variant has, draws each slot's default.
