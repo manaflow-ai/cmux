@@ -737,9 +737,10 @@ fn y(rect: &Value) -> f64 {
 fn the_stack_rests_bottom_center_with_the_newest_lowest() {
     let a = anchors(&[(260.0, 36.0), (300.0, 120.0), (240.0, 36.0)], &[], &[0.0, 0.0, 0.0]);
     assert_eq!(a.len(), 3);
-    assert_eq!(y(&a[2]), OVERLAY_LIFT);
-    assert_eq!(y(&a[1]), OVERLAY_LIFT + 36.0 + STACK_GAP);
-    assert_eq!(y(&a[0]), OVERLAY_LIFT + 36.0 + STACK_GAP + 120.0 + STACK_GAP);
+    // The anchor's bottom is the content's bottom; the overlay draws the toast OVERLAY_LIFT above it.
+    assert_eq!(y(&a[2]), 0.0);
+    assert_eq!(y(&a[1]), 36.0 + STACK_GAP);
+    assert_eq!(y(&a[0]), 36.0 + STACK_GAP + 120.0 + STACK_GAP);
     for rect in &a {
         assert_eq!(rect["x"], 0.0);
         assert_eq!(rect["width"], 1200.0);
@@ -761,7 +762,7 @@ fn the_stack_rests_at_or_above_its_floor() {
 fn each_toast_takes_the_floor_of_its_own_width() {
     let a = anchors(&[(500.0, 36.0), (200.0, 36.0)], &[], &[200.0, 0.0]);
     assert_eq!(y(&a[1]), 0.0);
-    assert_eq!(y(&a[0]), 200.0 - OVERLAY_LIFT);
+    assert_eq!(y(&a[0]), 200.0 - OVERLAY_LIFT + 36.0 + STACK_GAP);
 }
 
 #[test]
