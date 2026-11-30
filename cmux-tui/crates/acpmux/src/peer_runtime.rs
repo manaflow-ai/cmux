@@ -549,7 +549,7 @@ impl Peer {
         if url_port != SSH_PEER_PORT || self.stop.load(Ordering::SeqCst) {
             return None;
         }
-        if let Some(out) = self.direct_exec(LISTENER_COMMAND, self.timings.connect).await {
+        if let Some(out) = self.ssh_direct_exec(LISTENER_COMMAND, self.timings.connect).await {
             if !out.success && out.stdout.is_empty() {
                 return None;
             }
@@ -593,7 +593,7 @@ impl Peer {
         }
         // The host's in-process connection (`peer_ssh_direct.rs`), else OpenSSH.
         let direct = tokio::select! {
-            out = self.direct_exec(READ_CONFIG_COMMAND, self.timings.connect) => out,
+            out = self.ssh_direct_exec(READ_CONFIG_COMMAND, self.timings.connect) => out,
             _ = self.stop_signal.notified() => {
                 // Put the permit back for `run` and `serve`, which wait on it too.
                 self.stop_signal.notify_one();

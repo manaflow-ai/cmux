@@ -324,7 +324,7 @@ impl Peer {
         &self,
         to: std::net::SocketAddr,
     ) -> Option<(Tunnel, crate::peer::carriers::BoxDuplex, ssh_errors::Capture)> {
-        let direct = self.direct_stream(to).await?;
+        let direct = self.ssh_direct_stream(to).await?;
         let (ours, mut theirs) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(async move {
             let super::direct::DirectStream { mut stream, lease } = direct;

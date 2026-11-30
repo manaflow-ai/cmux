@@ -342,7 +342,7 @@ impl Peer {
     }
 
     /// A stream to `to` on the machine over the host's in-process connection; None: OpenSSH.
-    pub(in crate::peer) async fn direct_stream(&self, to: std::net::SocketAddr) -> Option<DirectStream> {
+    pub(in crate::peer) async fn ssh_direct_stream(&self, to: std::net::SocketAddr) -> Option<DirectStream> {
         let conn = self.direct_conn().await.ok()?;
         let channel = conn
             .handle
@@ -354,7 +354,7 @@ impl Peer {
 
     /// Run `command` on the machine over the host's in-process connection within `within`;
     /// None: OpenSSH (or a stop while it ran, which the caller sees as its own stop).
-    pub(in crate::peer) async fn direct_exec(&self, command: &str, within: Duration) -> Option<Output> {
+    pub(in crate::peer) async fn ssh_direct_exec(&self, command: &str, within: Duration) -> Option<Output> {
         let conn = self.direct_conn().await.ok()?;
         let _lease = conn.open.clone();
         let mut channel = conn.handle.channel_open_session().await.ok()?;
