@@ -2049,11 +2049,7 @@ fn run_main() {
     if let Some(code) = private_mode::run(&raw_args) {
         client_log::exit(code);
     }
-    cli::rewrite_help_word(&mut raw_args);
-    cli::hoist_leading_json(&mut raw_args);
-    // `cmux chat ls` (and `acpmux chat ls`, which hands `chat` to cmux) is `cmux chats ls`.
-    #[cfg(unix)]
-    cli::chat_start::list_spellings(&mut raw_args);
+    cli::normalize_args(&mut raw_args);
     // Private process mode used by the daemon when it launches one durable
     // terminal host per PTY. Keep this out of public help and dispatch it
     // before installing the interactive daemon's signal handlers: the host
