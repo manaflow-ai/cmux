@@ -850,6 +850,7 @@ dependencies = [
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
+ "cmux-wire-lockstep",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
@@ -1029,6 +1030,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
 ]
@@ -1220,6 +1222,14 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "cmux-wire-lockstep"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
