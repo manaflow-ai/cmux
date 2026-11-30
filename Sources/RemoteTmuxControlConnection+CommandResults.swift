@@ -36,10 +36,9 @@ extension RemoteTmuxControlConnection {
         let targetGone = errorLines.joined(separator: " ")
             .localizedCaseInsensitiveContains("find pane")
         for kind in skipped {
-            // A skipped raw query never reaches the front, so its timeout would never start.
+            // tmux will never answer a skipped raw query, so settle it now rather than at its timeout.
             if case let .rawQuery(token) = kind {
                 rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
-                queuedRawQueryTimeouts.removeValue(forKey: token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(errorLines))
                 continue
             }
@@ -59,7 +58,6 @@ extension RemoteTmuxControlConnection {
         let kind = pendingCommands.removeFirst()
         dequeuedCommandCount += 1
         let skipped = takeCommandsSkippedByQueueFailure(at: position, isError: isError)
-        armRawQueryTimeoutIfAtFront()
         #if DEBUG
         switch kind {
         case .paneRects, .listWindows, .perWindowSize:
@@ -103,7 +101,6 @@ extension RemoteTmuxControlConnection {
             }
             if case let .rawQuery(token) = kind {
                 rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
-                queuedRawQueryTimeouts.removeValue(forKey: token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(lines))
             }
             // A rejected per-window size normally means the server predates
@@ -389,7 +386,6 @@ extension RemoteTmuxControlConnection {
             classifyAndEmitReflow(paneId: paneId, rawValue: lines.first ?? "", source: "oneshot")
         case let .rawQuery(token):
             rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
-            queuedRawQueryTimeouts.removeValue(forKey: token)
             rawQueryCompletions.removeValue(forKey: token)?(.lines(lines))
         case let .activityQuery(token):
             guard let completion = activityQueryCompletions.removeValue(forKey: token) else { break }
