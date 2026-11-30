@@ -324,6 +324,75 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(seen[1][1]["description"]), 140)
 
 
+    def post_against(self, answers, env):
+        """post_status against ANSWERS (token -> list of (status, headers)), the clock moved by its sleeps."""
+        clock, slept, asked = [1000.0], [], []
+
+        def fake(req, seconds=0, **kw):
+            token = req.headers["Authorization"].split()[-1]
+            asked.append(token)
+            queue = answers[token]
+            status, headers = queue.pop(0) if len(queue) > 1 else queue[0]
+            body = b'{"message": "API rate limit exceeded for installation."}' if status == 403 else b"{}"
+            return status, body, headers
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        old = (fv.gh_http.request, fv.time.sleep)
+        fv.gh_http.request, fv.time.sleep = fake, sleep
+        try:
+            with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stderr(io.StringIO()):
+                for k in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT", "GH_HTTP_DEADLINE_S"):
+                    if k not in env:
+                        os.environ.pop(k, None)
+                ok = fv.post_status("success", "d", "o/r", "abc", list(answers), pause=0,
+                                    clock=lambda: clock[0], now=lambda: clock[0])
+        finally:
+            fv.gh_http.request, fv.time.sleep = old
+        return ok, slept, asked
+
+    def test_a_rate_limit_on_every_live_token_waits_for_its_reset(self) -> None:
+        # Jobs 141764218409, 141701361944, 141697724686: GITHUB_TOKEN refused for its hour with the reset 5-25 min
+        # out, both pool tokens 401, and the job went red at 240 s; its rerun posted.
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, asked = self.post_against({"job": [limited, (201, {})], "pool1": [(401, {})], "pool2": [(401, {})]},
+                                             {"JOB_END_EPOCH": str(1000 + 3840)})
+        self.assertTrue(ok)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 1203, delta=2)
+        self.assertEqual(asked, ["job", "pool1", "pool2", "job"])
+
+    def test_the_soonest_reset_of_several_limited_tokens_is_waited(self) -> None:
+        ok, slept, _ = self.post_against({
+            "app": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1300"}), (201, {})],
+            "job": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "2000"})]},
+            {"JOB_END_EPOCH": "5000"})
+        self.assertTrue(ok)
+        self.assertAlmostEqual(slept[0], 303, delta=2)
+
+    def test_a_reset_past_the_jobs_bound_is_not_waited(self) -> None:
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, _ = self.post_against({"job": [limited]}, {"JOB_END_EPOCH": str(1000 + 240)})
+        self.assertFalse(ok)
+        self.assertEqual(slept, [])
+
+    def test_a_non_quota_refusal_is_three_rounds(self) -> None:
+        ok, slept, asked = self.post_against({"job": [(500, {})]}, {})
+        self.assertFalse(ok)
+        self.assertEqual(asked, ["job"] * 3)
+
+    def test_status_job_waits_an_hour_and_posts_with_the_app_token_first(self) -> None:
+        for name in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            job = text[text.index("  ios-fast-status:"):]
+            job = job[:job.index("python3 -I scripts/ci/ios_fast_verdict.py status")]
+            self.assertIn("timeout-minutes: 65", job, name)
+            self.assertIn('GH_HTTP_DEADLINE_S: "3840"', job, name)
+            self.assertIn("TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }}", job, name)
+
+
 class ReuseTest(unittest.TestCase):
     """A head whose cmux/ios-fast passed on the same iOS inputs takes no Mac again (30 of 156 jobs, 405 of 2154 Mac
     min in the 4 h to 2026-11-27 23:00Z)."""
