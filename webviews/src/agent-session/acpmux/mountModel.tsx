@@ -41,8 +41,30 @@ reportChatSnapshot(postNative);
   },
 );
 
-// One transcript snapshot per display frame, however many deltas land in it.
-AcpmuxDirectClient.scheduleFrame = nextFrame;
+// One transcript snapshot per display frame, however many deltas land in it. A frame a key landed
+// in draws the key first: the snapshot waits one frame, never two in a row, so a streaming reply's
+// growth doesn't paint in the typed key's frame (composer typing bench L1, WebKit).
+// Leo: "improve performance (chat, everything related)".
+/// A key this recent (ms) at the frame's start: that frame is the key's.
+const KEY_FRAME_MS = 8;
+let keyAt = -Infinity;
+document.addEventListener("keydown", () => void (keyAt = performance.now()), { capture: true, passive: true });
+AcpmuxDirectClient.scheduleFrame = (run) => inputFirst(run);
+let yielded = false;
+function inputFirst(run: () => void): () => void {
+  let cancel = nextFrame(() => {
+    if (yielded || performance.now() - keyAt >= KEY_FRAME_MS) {
+      yielded = false;
+      return run();
+    }
+    yielded = true;
+    cancel = nextFrame(() => {
+      yielded = false;
+      run();
+    });
+  });
+  return () => cancel();
+}
 document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
 // The native context menu learns which message is under the pointer (conversation/messageMenu.ts).
 installMessageMenuReporter(document);
