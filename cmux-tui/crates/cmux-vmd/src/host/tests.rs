@@ -1,3 +1,5 @@
+//! Tests of `host.rs`: its file stays under the god-file budget.
+
 use super::*;
 use crate::health::LostReason;
 
@@ -601,4 +603,28 @@ async fn an_oom_killed_command_says_so_over_raw_output() {
 #[test]
 fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
+}
+
+/// S3 of the security review: a jailed machine's meta (pid, slot, egress the daemon trusts)
+/// is outside the chroot the jail can write, and its sockets are in the one dir it owns.
+#[test]
+fn a_jailed_machines_meta_lives_outside_its_chroot() {
+    let root = PathBuf::from("/tmp/cmux-vmd-meta-test");
+    let host = Host {
+        cfg: Config {
+            root: root.clone(),
+            jail: Some(jail::Jail::new("/usr/local/bin/jailer".into())),
+            ..Config::default()
+        },
+        state: Mutex::new(State::default()),
+        scope: cmux_scope::Scope::new("cmux-vmd meta test"),
+        warm_wanted: Arc::new(tokio::sync::Notify::new()),
+    };
+    let chroot = host.machine_dir("m1");
+    let meta = host.meta_path("m1");
+    assert_eq!(meta, root.join("jail-meta").join("m1.json"));
+    assert!(!meta.starts_with(chroot.parent().unwrap()), "{} in the jail", meta.display());
+    assert_eq!(host.api_sock(&chroot), chroot.join("run").join("api.sock"));
+    assert_eq!(host.vsock_path(&chroot), chroot.join("run").join("v.sock"));
+    assert_eq!(host.vsock_uds(), "run/v.sock");
 }

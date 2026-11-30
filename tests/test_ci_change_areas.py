@@ -6109,7 +6109,7 @@ def test_guard_python_setup_is_scoped_to_owning_groups() -> None:
         "matrix.group == 'app-host-cache' || "
         "matrix.group == 'release-notary' || matrix.group == 'release-tooling') }}"
     ) in prepare_block
-    assert "python3 -m venv" in prepare_block
+    assert "bash scripts/ci/venv-with-packages.sh \"$RUNNER_TEMP/workflow-guard-venv\"" in prepare_block
     assert "packages=(PyYAML==6.0.3)" in prepare_block
     assert 'if [[ "${{ matrix.group }}" == "release-tooling" ]]; then' in prepare_block
     assert "packages+=(bashlex==0.18)" in prepare_block

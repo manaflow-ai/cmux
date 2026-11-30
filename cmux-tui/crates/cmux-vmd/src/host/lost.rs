@@ -26,10 +26,10 @@ impl Host {
                 misses = 0;
                 continue;
             }
-            if cmd::firecracker_pid(dir).await.is_none() {
+            if cmd::firecracker_pid(&self.api_sock(dir)).await.is_none() {
                 return (Symptom::ProcessGone, last);
             }
-            match vsock::ping(&dir.join("v.sock"), self.cfg.watchdog_ping_timeout).await {
+            match vsock::ping(&self.vsock_path(dir), self.cfg.watchdog_ping_timeout).await {
                 Ok(h) => {
                     misses = 0;
                     last = h.or(last);
@@ -55,7 +55,7 @@ impl Host {
             if let Some(lost) = self.machine(id).ok().and_then(|m| m.lost) {
                 return VmdError::WorkMachineLost(Box::new(lost));
             }
-            if cmd::firecracker_pid(dir).await.is_none() {
+            if cmd::firecracker_pid(&self.api_sock(dir)).await.is_none() {
                 return self.mark_lost(id, Symptom::ProcessGone, None).await;
             }
             if start.elapsed() >= BROKEN_CALL_GRACE {
@@ -84,7 +84,7 @@ impl Host {
             })
         };
         if let Some(meta) = meta {
-            let _ = write_json(&dir.join("meta.json"), &meta).await;
+            let _ = write_json(&self.meta_path(id), &meta).await;
         }
         VmdError::WorkMachineLost(Box::new(lost))
     }

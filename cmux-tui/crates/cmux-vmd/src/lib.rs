@@ -16,6 +16,7 @@ pub mod fleet;
 pub mod forward;
 pub mod health;
 pub mod host;
+pub mod jail;
 pub mod ledger;
 pub mod net;
 pub mod ownhost;
