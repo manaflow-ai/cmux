@@ -43,6 +43,19 @@ def test_router_rule_narrows_reach():
     assert r.reaches(row, ["web/a.ts"]) is False
 
 
+def test_other_events_filters_do_not_narrow_a_run():
+    # The 2026-11-30 replay bug: AND-ing a push-only filter into a pull_request run "skipped" 726 min of runs
+    # GitHub had already admitted by their own pull_request filter.
+    row = {"family": "macos", "filters": {"pull_request": {"kind": "paths", "patterns": ["webviews/**"]},
+                                          "push": {"kind": "paths", "patterns": [".github/workflows/x.yml"]}},
+           "router": {"affects": ["Sources/**"]}}
+    assert r.reaches(row, ["webviews/a.ts"], "pull_request") is True
+    assert r.reaches(row, ["webviews/a.ts"], "push") is False
+    assert r.reaches(row, ["Sources/a.swift"], "workflow_call") is True
+    assert r.reaches(row, ["webviews/a.ts"], "workflow_call") is False
+    assert r.reaches(row, ["webviews/a.ts"], "merge_group") is True
+
+
 def test_family_of():
     assert r.family_of("cmux-next-ios-verify-auto.yml") == "ios"
     assert r.family_of("cmux-tui-spec.yml") == "tui"

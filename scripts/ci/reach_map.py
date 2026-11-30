@@ -116,9 +116,20 @@ def build(root: Path = ROOT) -> dict:
     }
 
 
-def declared(row: dict) -> list[tuple[str, list[str]]]:
-    """Every declared input set of the workflow: its event filters, then the router's rule."""
-    sets = [(f["kind"], f["patterns"]) for f in row.get("filters", {}).values()]
+def declared(row: dict, event: str | None = None) -> list[tuple[str, list[str]]]:
+    """The input sets that gate one EVENT's run: that event's own filter, plus the router's rule for a
+    `workflow_call` (pr-router.yml starts callees that way, so their `on:` filters never apply there).
+    Filters of other events say nothing about this one: a push-only filter does not narrow a pull request run.
+    EVENT None: every set (the map's static view, `reach` CLI)."""
+    filters = row.get("filters", {})
+    if event is None:
+        sets = [(f["kind"], f["patterns"]) for f in filters.values()]
+    elif event in filters:
+        return [(filters[event]["kind"], filters[event]["patterns"])]
+    else:
+        sets = []
+    if event not in (None, "workflow_call"):
+        return sets
     router = row.get("router") or {}
     for kind in ("paths", "paths-ignore"):
         if kind in router:
@@ -132,11 +143,11 @@ def admits(kind: str, patterns: list[str], files: list[str]) -> bool:
     return any(filters.admits(kind, patterns, f) for f in files)
 
 
-def reaches(row: dict | None, files: list[str] | None) -> bool:
-    """Whether FILES can reach the workflow: true unless some declared input set admits none of them."""
+def reaches(row: dict | None, files: list[str] | None, event: str | None = None) -> bool:
+    """Whether FILES can reach the workflow's EVENT run: true unless some set that gates it admits none of them."""
     if row is None or files is None:
         return True
-    return all(admits(kind, patterns, files) for kind, patterns in declared(row))
+    return all(admits(kind, patterns, files) for kind, patterns in declared(row, event))
 
 
 def pipeline_reaches(job: str, files: list[str] | None, root: Path = ROOT) -> bool:
