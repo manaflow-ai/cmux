@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 
 fn spec(dir: &Path, id: &str, command: &str, gate: bool) -> Spec {

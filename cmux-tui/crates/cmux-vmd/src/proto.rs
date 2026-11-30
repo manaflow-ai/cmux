@@ -102,6 +102,9 @@ pub enum GuestResponse {
     Pong {
         /// Guest uptime in milliseconds, from /proc/uptime.
         uptime_ms: u64,
+        /// Memory and root disk now; absent from an agent older than the field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        health: Option<GuestHealth>,
     },
     Exec {
         exit_code: i32,
@@ -109,6 +112,16 @@ pub enum GuestResponse {
         stdout: String,
         /// base64
         stderr: String,
+        /// The signal that ended the process, when one did (then `exit_code` is -1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        /// The guest kernel's OOM killer fired while the command ran (`oom_kill` in
+        /// /proc/vmstat moved).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oom_killed: bool,
+        /// The root disk was full (under 16 MiB or 0.5% free) when the command ended.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disk_full: bool,
     },
     File {
         /// base64
@@ -123,6 +136,15 @@ pub enum GuestResponse {
         exit_code: i32,
         stdout_len: u64,
         stderr_len: u64,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        oom_killed: bool,
+        /// As [`GuestResponse::Exec`]'s.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disk_full: bool,
     },
     Ok,
     /// The answer to [`GuestRequest::SetClock`]: how far the guest's clock moved (host time
@@ -133,6 +155,20 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+}
+
+/// A guest's memory and root disk, as its agent read them for one ping.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestHealth {
+    /// `MemTotal` and `MemAvailable` from /proc/meminfo.
+    pub mem_total_kib: u64,
+    pub mem_available_kib: u64,
+    /// statvfs of `/`: size and space free to unprivileged writers.
+    pub root_total_kib: u64,
+    pub root_free_kib: u64,
+    /// `oom_kill` from /proc/vmstat: OOM kills since boot.
+    #[serde(default)]
+    pub oom_kills: u64,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
@@ -315,6 +351,31 @@ mod tests {
         assert_eq!(clock_step_ns(u64::MAX, 0), i64::MIN);
     }
 
+    /// An agent older than the health fields still parses, and a new reply with none of them
+    /// set says no more than the old one did.
+    #[test]
+    fn health_fields_are_optional_on_the_wire() {
+        let old: GuestResponse =
+            serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+        assert_eq!(old, GuestResponse::Pong { uptime_ms: 5, health: None });
+        let old: GuestResponse =
+            serde_json::from_str(r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#)
+                .unwrap();
+        let new = GuestResponse::Exec {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            signal: None,
+            oom_killed: false,
+            disk_full: false,
+        };
+        assert_eq!(old, new);
+        assert_eq!(
+            serde_json::to_string(&new).unwrap(),
+            r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#
+        );
+    }
+
     /// With the raw fields off the wire is what it was, so a host without the flag sends
     /// exactly the bytes an older guest expects.
     #[test]
@@ -373,7 +434,14 @@ mod tests {
         );
         assert_eq!(GuestRequest::Ping.body_len(), 0);
         assert_eq!(GuestResponse::FileRaw { len: 5 }.body_len(), 5);
-        let exec = GuestResponse::ExecRaw { exit_code: 0, stdout_len: 3, stderr_len: 4 };
+        let exec = GuestResponse::ExecRaw {
+            exit_code: 0,
+            stdout_len: 3,
+            stderr_len: 4,
+            signal: None,
+            oom_killed: false,
+            disk_full: false,
+        };
         assert_eq!(exec.body_len(), 7);
         assert_eq!(GuestResponse::Ok.body_len(), 0);
         assert!(body_size(MAX_FRAME as u64 + 1).is_err());
@@ -402,7 +470,7 @@ mod tests {
         const { assert!(MAX_DATA_REPLY < MAX_FRAME) };
         // A pong fits; a control reply padded past its cap is refused before it is read.
         let mut buf = Vec::new();
-        write_frame(&mut buf, &GuestResponse::Pong { uptime_ms: 1 }).unwrap();
+        write_frame(&mut buf, &GuestResponse::Pong { uptime_ms: 1, health: None }).unwrap();
         read_frame_max::<_, GuestResponse>(&mut buf.as_slice(), MAX_CONTROL_REPLY).unwrap();
         let mut big = u32::try_from(MAX_CONTROL_REPLY + 1).unwrap().to_be_bytes().to_vec();
         big.extend_from_slice(b"{}");
