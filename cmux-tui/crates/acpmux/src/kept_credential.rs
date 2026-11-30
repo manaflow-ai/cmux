@@ -21,6 +21,7 @@
 use crate::agent_credentials::AgentCredential;
 
 /// A kept credential the kernel drops by itself: a chat closed or deleted while asleep.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const TIMEOUT_S: u32 = 7 * 24 * 3600;
 
 fn description(session: &str) -> String {
@@ -216,6 +217,6 @@ mod sys {
     pub(super) fn forget(_desc: &str) {}
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kept_credential_tests.rs"]
 mod tests;

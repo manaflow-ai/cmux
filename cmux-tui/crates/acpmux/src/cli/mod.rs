@@ -43,6 +43,7 @@ pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
 pub mod harness_login;
+pub mod harness_login_cloud;
 pub mod harness_registry;
 pub mod harness_run;
 pub mod harness_secret;
@@ -136,7 +137,7 @@ pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
 pub mod cmux_forward;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod skill_coverage_tests;
 pub mod ssh_join;
 pub mod stdio;

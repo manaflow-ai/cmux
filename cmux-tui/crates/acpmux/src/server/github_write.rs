@@ -90,7 +90,7 @@ pub(super) fn parse(params: &Value) -> Result<Call, RpcError> {
             given.as_object().ok_or_else(|| RpcError::invalid_params("env must be an object"))?;
         for (name, value) in given {
             if !ENV_NAMES.contains(&name.as_str()) {
-                return Err(RpcError::invalid_params(&format!(
+                return Err(RpcError::invalid_params(format!(
                     "env may name only {}; not {name}",
                     ENV_NAMES.join(", ")
                 )));
@@ -98,7 +98,7 @@ pub(super) fn parse(params: &Value) -> Result<Call, RpcError> {
             let value = value
                 .as_str()
                 .filter(|v| !v.is_empty() && !v.contains(['\0', '\n']))
-                .ok_or_else(|| RpcError::invalid_params(&format!("env {name} must be a string")))?;
+                .ok_or_else(|| RpcError::invalid_params(format!("env {name} must be a string")))?;
             env.push((name.clone(), value.to_owned()));
         }
     }
@@ -218,6 +218,6 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
 #[path = "github_write_judge.rs"]
 mod judge;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_tests.rs"]
 mod tests;

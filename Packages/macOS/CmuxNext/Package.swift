@@ -259,6 +259,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
     // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
+    // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
+    .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
@@ -801,6 +803,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
                 "CmuxNextWindowRules",
+                .product(name: "CmuxVisibleRows", package: "CmuxVisibleRows"),
+                .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -1266,6 +1270,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextAgentPane",
                 "CmuxNextCompat",
+                "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
@@ -2749,7 +2754,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/sidebar.json lists, generated from the Rust
+            // crate cmux-layout-reducer by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         .testTarget(
             name: "CmuxNextSidebarTests",

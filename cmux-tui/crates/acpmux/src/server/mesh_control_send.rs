@@ -546,12 +546,12 @@ mod unsettled {
                 book.remove(&self.0);
                 return;
             }
-            if book.len() >= MOST && !book.contains_key(&self.0) {
-                if let Some(oldest) =
+            if book.len() >= MOST
+                && !book.contains_key(&self.0)
+                && let Some(oldest) =
                     book.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
-                {
-                    book.remove(&oldest);
-                }
+            {
+                book.remove(&oldest);
             }
             book.insert(self.0.clone(), (key.to_owned(), Instant::now()));
         }
@@ -592,6 +592,6 @@ fn started(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_control_send_tests.rs"]
 mod tests;
