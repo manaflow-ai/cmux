@@ -304,6 +304,7 @@ appearance.statusIndicator.animation
 appearance.statusIndicator.color
 appearance.statusIndicator.honorStatusStyle
 appearance.statusIndicator.iconSet
+appearance.statusIndicator.pulse
 appearance.statusIndicator.showAgentWorkingOnTabs
 appearance.statusIndicator.showPageLoading
 appearance.statusIndicator.size
