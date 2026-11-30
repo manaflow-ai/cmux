@@ -2658,6 +2658,12 @@ impl Link {
     pub async fn park(&self, hold: Duration, timeout: Duration) -> Result<bool, LinkError> {
         let hold = hold.min(MAX_PARK_HOLD);
         let millis = u64::try_from(hold.as_millis()).unwrap_or(u64::MAX);
+        // An input lane still opening says hello (a ping) on both ends when
+        // it attaches: after the park, that hello wakes the parked Mac and
+        // its stream's own packets cross the silence. Let it settle first,
+        // within the same `timeout` the answer gets.
+        let mut lane = self.inner.lane.subscribe();
+        let _ = tokio::time::timeout(timeout, lane.wait_for(|state| *state != LaneState::Pending)).await;
         // Parked before the ask: this side's keepalive must not ping in the
         // round trip, since a ping ends the Mac's park as soon as it starts.
         self.inner.set_parked(hold, false);
@@ -3389,9 +3395,12 @@ async fn handle_frame(
     let mac_parked = inner.role == Role::Mac && matches!(*inner.park.borrow(), Park::Parked { .. });
     match frame.kind {
         FrameType::Ping => {
+            // The input lane's hello (nonce 0, [`Link::attach_input_lane`])
+            // is the lane opening, not the phone back: a lane that attached
+            // after the park must not end it.
+            let lane_hello = stream == INPUT && frame.payload[..] == 0u64.to_be_bytes();
             let _ = inner.push(stream, Class::Control, Frame::new(0, FrameType::Pong, frame.payload));
-            if mac_parked {
-                tracing::debug!(stream, "DBG unpark by ping");
+            if mac_parked && !lane_hello {
                 // Queue the answer before waking either backlog writer.
                 inner.unpark();
             }
@@ -3426,7 +3435,6 @@ async fn handle_frame(
             }
             // Any other new channel is an app request: the phone is awake.
             if inner.role == Role::Mac {
-                if mac_parked { tracing::debug!(service = %request.service, "DBG unpark by open"); }
                 inner.unpark();
             }
             // Replies go back on the stream the open came on, at the
@@ -3458,7 +3466,6 @@ async fn handle_frame(
         FrameType::Data | FrameType::DeflatedData => {
             if mac_parked && frame.kind == FrameType::Data {
                 // Channel data from a parked phone: it is awake.
-                tracing::debug!(channel = frame.channel, len = frame.payload.len(), "DBG unpark by data");
                 inner.unpark();
             }
             let channel = frame.channel;
