@@ -40,6 +40,7 @@ check "a miss is not fatal" '[[ $rc == 0 ]]'
 
 : > "$log"; CARGO_HOME="$work/runner-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold4" >/dev/null 2>&1; rc=$?
 check "another CARGO_HOME than the seed's skips the restore" '[[ $rc == 0 && ! -s "$log" ]]'
+check "cargo-home defaults to a path inside the checkout, one string for writer and reader on every pool runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "$work/repo/.build/clippy-seed-cargo-home" ]]'
 check "cargo-home prints the seed's CARGO_HOME" '[[ "$(CMUX_CLIPPY_SEED_CARGO_HOME=/x/cargo bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /x/cargo ]]'
 
 verdict() { bash "$work/repo/scripts/ci/clippy-base-seed.sh" verdict "$@"; }
@@ -70,5 +71,17 @@ check "verdict reads the base's own when it has one" \
   'grep -q "^r2 restore $work/v5 cmux-tui-clippy-verdict-v1-$c4 " "$log"'
 kill "$srv" 2>/dev/null
 
+prep() { CMUX_CLIPPY_SEED_NO_SUDO=1 CMUX_CLIPPY_SEED_CARGO_HOME="$1" CMUX_CLIPPY_SEED_CARGO_GROUP="$2" bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home-prepare; }
+mygroup="$(id -gn)"
+out="$(prep "$work/srv/cmux-ci/cache/cargo" "$mygroup" 2>/dev/null)"; rc=$?
+check "cargo-home-prepare makes a missing path and prints it" '[[ $rc == 0 && "$out" == "$work/srv/cmux-ci/cache/cargo" && -d "$out" ]]'
+check "cargo-home-prepare makes it group-writable and setgid for the shared group" \
+  '[[ "$(stat -c %G "$out")" == "$mygroup" && -g "$out" && "$(( 0$(stat -c %a "$out") & 020 ))" != 0 ]]'
+out="$(prep "$work/srv/cmux-ci/cache/cargo" "no-such-group-$$" 2>/dev/null)"; rc=$?
+check "an existing writable path with no shared group is used as is" '[[ $rc == 0 && "$out" == "$work/srv/cmux-ci/cache/cargo" ]]'
+mkdir -p "$work/ro"; chmod 555 "$work/ro"
+out="$(prep "$work/ro/cargo" "$mygroup" 2>"$work/prep.err")"; rc=$?
+check "a path this user cannot make or write fails with the reason" '[[ $rc == 1 && -z "$out" ]] && grep -q "is not writable here" "$work/prep.err"'
+chmod 755 "$work/ro"
 check "usage error without a mode" '! bash "$work/repo/scripts/ci/clippy-base-seed.sh" >/dev/null 2>&1'
 exit $fail
