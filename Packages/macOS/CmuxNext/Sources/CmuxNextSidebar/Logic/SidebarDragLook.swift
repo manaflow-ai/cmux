@@ -47,82 +47,52 @@ nonisolated struct SidebarDragLook {
         return shown
     }
 
-    /// One pass over the sections and the base's rows, once per drag base.
+    /// One pass over the sections and the base's rows, once per drag base: Rust reads them (cmux-layout-reducer
+    /// sidebar_drag_look.rs, the `sidebar_drag_look` op); a refused call splices no slot, so the list lays out in full.
     init(base: SidebarLayout, sections: [SidebarSection], options: SidebarLayoutOptions, moving dragged: [WorkspaceID]) {
         let wanted = Set(dragged)
         let archive = SidebarLayout.hidesArchived(options)
-        var seen = Set<WorkspaceID>(), repeats = false
+        var numbers: [SectionID: UInt32] = [:], sectionIDs: [SectionID] = []
+        let rowSections = base.rows.map { row -> UInt32 in
+            if let n = numbers[row.section] { return n }
+            let n = UInt32(sectionIDs.count)
+            numbers[row.section] = n
+            sectionIDs.append(row.section)
+            return n
+        }
+        let request = DragLookWire.Request(
+            archive: archive, active: options.activeWorkspaceID?.rawValue, moving: dragged.map(\.rawValue),
+            sections: sections.map { DragLookWire.Section($0, splits: archive && $0.id != .pinned && $0.id != .custom(SidebarDocStore.pinnedSection)) },
+            rowSections: rowSections
+        )
+        let reply = RustSidebarClient.call("sidebar_drag_look", request, as: DragLookWire.Reply.self)
         var moving: [(ws: SidebarWorkspace, section: Int, group: GroupID?)] = []
-        var groups: [GroupID: (section: Int, node: Int)] = [:]
-        var parents = Set<GroupID>(), hiding = Set<SectionID>(), bound = Set<GroupID>()
-        var looseLeaving: [Int: Int] = [:]
-        for (s, section) in sections.enumerated() {
-            var hidden = Set<GroupID>()
-            let splits = archive && section.id != .pinned && section.id != .custom(SidebarDocStore.pinnedSection)
-            var leavesWhole = Set<GroupID>()
-            for (n, node) in section.nodes.enumerated() {
-                switch node {
-                case let .workspace(ws):
-                    if splits, ws.isArchived, ws.id != options.activeWorkspaceID { hiding.insert(section.id) }
-                    if !seen.insert(ws.id).inserted { repeats = true }
-                    if wanted.contains(ws.id) {
-                        moving.append((ws, s, nil))
-                        looseLeaving[s, default: 0] += 1
-                    }
-                case let .group(group):
-                    groups[group.id] = (s, n)
-                    if let parent = group.parent {
-                        parents.insert(parent)
-                        if hidden.contains(parent) {
-                            hidden.insert(group.id)
-                            hiding.insert(section.id)
-                        }
-                    }
-                    if group.isCollapsed { hidden.insert(group.id) }
-                    if archive, group.isArchived || group.workspaces.contains(where: \.isArchived)
-                        || group.items.contains(where: \.item.isArchived) || group.parent.map(bound.contains) == true {
-                        bound.insert(group.id)
-                    }
-                    // A group the archive split takes out of its list whole (`splittingArchive`).
-                    if splits, group.isArchived || (!group.workspaces.isEmpty && group.workspaces.allSatisfy(\.isArchived))
-                        || group.parent.map(leavesWhole.contains) == true {
-                        leavesWhole.insert(group.id)
-                        hiding.insert(section.id)
-                    }
-                    for ws in group.workspaces {
-                        if !seen.insert(ws.id).inserted { repeats = true }
-                        if wanted.contains(ws.id) { moving.append((ws, s, group.id)) }
-                    }
-                case let .item(item):
-                    if splits, item.isArchived { hiding.insert(section.id) }
-                }
+        for entry in reply?.moving ?? [] {
+            guard sections.indices.contains(entry.section), sections[entry.section].nodes.indices.contains(entry.node) else { continue }
+            switch sections[entry.section].nodes[entry.node] {
+            case let .workspace(ws) where entry.member == nil: moving.append((ws, entry.section, nil))
+            case let .group(group):
+                if let m = entry.member, group.workspaces.indices.contains(m) { moving.append((group.workspaces[m], entry.section, group.id)) }
+            default: break
             }
         }
-        // Each section's rows: a section whose rows are not one run (the Archive row is Pinned's) has none.
-        var ranges: [SectionID: Range<Int>] = [:], broken = Set<SectionID>()
-        var i = 0
-        while i < base.rows.count {
-            let id = base.rows[i].section
-            var j = i + 1
-            while j < base.rows.count, base.rows[j].section == id { j += 1 }
-            if ranges[id] == nil { ranges[id] = i..<j } else { broken.insert(id) }
-            i = j
-        }
-        for id in broken { ranges[id] = nil }
+        let bound = Set((reply?.archiveBound ?? []).map(GroupID.init))
         let o = options
-        let emptiesASection = looseLeaving.contains { sections[$0.key].nodes.count == $0.value }
         self.base = base
         self.sections = sections
         self.options = options
         self.moving = moving
-        ids = wanted
-        self.groups = groups
-        subgroupParents = parents
-        hidingSections = hiding
+        self.ids = wanted
+        groups = Dictionary((reply?.groups ?? []).map { (GroupID($0.id), (section: $0.section, node: $0.node)) }, uniquingKeysWith: { _, last in last })
+        subgroupParents = Set((reply?.subgroupParents ?? []).map(GroupID.init))
+        hidingSections = Set((reply?.hidingSections ?? []).compactMap { sections.indices.contains($0) ? sections[$0].id : nil })
         archiveBound = bound
-        self.looseLeaving = looseLeaving
-        sectionRows = ranges
-        splices = !moving.isEmpty && !repeats && !emptiesASection && !moving.contains { $0.group.map(bound.contains) == true }
+        looseLeaving = Dictionary((reply?.looseLeaving ?? []).map { ($0.section, $0.count) }, uniquingKeysWith: +)
+        sectionRows = Dictionary((reply?.sectionRows ?? []).compactMap { run in
+            sectionIDs.indices.contains(Int(run.section)) ? (sectionIDs[Int(run.section)], run.lower..<run.upper) : nil
+        }, uniquingKeysWith: { first, _ in first })
+        splices = reply != nil && moving.count == reply?.moving.count
+            && !moving.isEmpty && reply?.repeats == false && reply?.emptiesASection == false && !moving.contains { $0.group.map(bound.contains) == true }
             && o.filterMatches == nil && !o.grouping.isGrouped && o.sessionTree == nil && o.chatHistory == nil && o.rowLimit == 0
             && !o.hidesWorkspaces && o.gap == nil && o.excludedWorkspaces.isEmpty && o.excludedGroup == nil && o.excludedItem == nil
             && base.gapY == nil && base.pinnedChatsY == nil && base.earlierChatsY == nil
