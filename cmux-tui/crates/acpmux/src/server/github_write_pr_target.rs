@@ -344,6 +344,6 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     Ok(Target { args: without_ack(), warning: None })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_pr_target_tests.rs"]
 mod tests;
