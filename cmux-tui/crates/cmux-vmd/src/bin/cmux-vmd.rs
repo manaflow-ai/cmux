@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--raw-guest-io]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--raw-guest-io]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
@@ -69,7 +69,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -93,6 +93,15 @@ async fn main() -> Result<()> {
             }
             // Past this much on disk, unheld snapshots go least recently used first.
             "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
+            "--jailer" => cfg.jail = Some(cmux_vmd::jail::Jail::new(value.into())),
+            "--jail-uid-base" => jail_opt(&mut cfg, "--jail-uid-base")?.uid_base = value.parse()?,
+            "--vm-cgroup-parent" => {
+                jail_opt(&mut cfg, "--vm-cgroup-parent")?.cgroup_parent =
+                    value.trim_matches('/').to_owned();
+            }
+            "--vm-mem-overhead-mib" => {
+                jail_opt(&mut cfg, "--vm-mem-overhead-mib")?.mem_overhead_mib = value.parse()?;
+            }
             "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
             "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
             "--egress-pool" => {
@@ -147,4 +156,9 @@ async fn main() -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+/// A jail option, which only means something after `--jailer`.
+fn jail_opt<'a>(cfg: &'a mut Config, flag: &str) -> Result<&'a mut cmux_vmd::jail::Jail> {
+    cfg.jail.as_mut().with_context(|| format!("{flag} needs --jailer PATH first"))
 }

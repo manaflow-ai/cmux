@@ -776,17 +776,22 @@
    NewTabScreen.tsx), the model's family and short names draw as they do in the chat's row. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button { position: relative; overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button [data-fit-part] { display: block; white-space: nowrap; }
-/* The mode's label keeps the room of its longest mode (data-widest, AccessMenu): the longest name
-   is a line of no height under the shown one, so the label is as wide as it, a mode pick never
-   resizes the chip, and the model chip beside it never moves or shortens (Leo, cmux#53226). */
-:is(.acpmux-composer-bar, .nt-pickers) .acpmux-access-trigger .acpmux-mode-text[data-widest]::after {
-  content: attr(data-widest);
-  display: block;
+/* The mode's longest name (AccessMenu's `.acpmux-mode-room`), unseen and out of the row: the row's
+   fit counts its room (composerRowFit.ts), so a mode pick never changes the row's forms and the model
+   chip never moves or shortens (Leo, cmux#53226), while the chip hugs its label and its chevron sits
+   right after it (cmux#68790: the label held that room as a blank gap, "Auto      ⌄"). Drawn from
+   `data-label`, so the label's text stays the mode's name alone. */
+.acpmux-mode-room {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
   height: 0;
   overflow: hidden;
   visibility: hidden;
+  pointer-events: none;
   white-space: nowrap;
 }
+.acpmux-mode-room::before { content: attr(data-label); }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button > span { overflow: visible; text-overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-name[data-short] { display: none; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-short { color: var(--agent-text); }
