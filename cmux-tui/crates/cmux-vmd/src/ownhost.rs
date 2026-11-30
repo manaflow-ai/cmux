@@ -1004,8 +1004,7 @@ mod tests {
             vcpus,
             mem_mib,
             egress: Egress::default(),
-            created_unix_ms: 0,
-            last_used_unix_ms: 0,
+            ..SnapshotMeta::zero()
         }
     }
 

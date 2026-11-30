@@ -289,6 +289,23 @@ pub struct SnapshotMeta {
     pub last_used_unix_ms: u64,
 }
 
+#[cfg(test)]
+impl SnapshotMeta {
+    /// A test snapshot with zero times; callers set the rest.
+    pub(crate) fn zero() -> Self {
+        Self {
+            id: String::new(),
+            source_machine: String::new(),
+            image: String::new(),
+            vcpus: 0,
+            mem_mib: 0,
+            egress: Egress::default(),
+            created_unix_ms: 0,
+            last_used_unix_ms: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CreateRequest {
     #[serde(default)]
