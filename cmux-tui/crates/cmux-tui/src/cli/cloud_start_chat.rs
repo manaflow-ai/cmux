@@ -2786,7 +2786,7 @@ fn turn_failure_message(turn: &Turn) -> String {
         message.push_str(if message.ends_with(['.', '!', '?']) { " " } else { ". " });
         message.push_str(&super::wire::sanitize_remote_text(recovery));
     }
-    message
+    direct::with_login_hint(message)
 }
 
 /// Stop reasons of a turn that ended without its reply (as the history's failed statuses).
@@ -2851,8 +2851,7 @@ fn pushed_turn(
     }
 }
 
-/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline` (the newest turn before the
-/// send) when the send answered it.
+/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline`.
 fn wait_timeout(
     request: &Request,
     machine_id: &str,
@@ -2864,7 +2863,7 @@ fn wait_timeout(
     failed(
         "chat.wait_timeout",
         format!(
-            "the turn is still running after {}s; wait on with: cmux cloud chat status \
+            "the turn is still running after {}s of --timeout (machine start counts); wait on with: cmux cloud chat status \
              --target machine:{machine_id} --session {}{after} --wait {WAIT_SLICE_SECONDS}",
             request.timeout.as_secs(),
             shell_quote(session)
