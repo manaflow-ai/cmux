@@ -1,5 +1,6 @@
 import CmuxEgress
 import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 import Network
 
@@ -204,7 +205,7 @@ actor AcpmuxHeldLine {
         let connection = CmuxEgress.connection(to: endpoint, using: .tcp, site: "CmuxNextAgentPane.AcpmuxHeldLine")
         opening = Opening(connection: connection, generation: generation, started: .now)
         // task-owner: the handshake; `drop` cancels its connection, which ends it
-        Task.detached {
+        Task.detached(priority: WorkPriority.userVisible.taskPriority) {
             let result: Result<Hello, any Error>
             do { result = .success(try await Self.handshake(connection)) } catch { result = .failure(error) }
             await self.handshook(generation: generation, connection: connection, result: result)
@@ -265,7 +266,7 @@ actor AcpmuxHeldLine {
         let generation = open.generation
         let connection = open.connection
         // task-owner: ends at the connection's EOF or error; `drop` cancels the connection
-        Task.detached {
+        Task.detached(priority: WorkPriority.userVisible.taskPriority) {
             var buffer = leftover
             do {
                 while true {  // wakeup-allow: each pass awaits socket data; EOF or error ends it
@@ -339,4 +340,3 @@ actor AcpmuxHeldLine {
         drop(generation)
     }
 }
-
