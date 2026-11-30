@@ -7383,7 +7383,22 @@ jobs:
       # Why: note-519
       state: ${{ steps.wait.outputs.state }}
     steps:
-      - name: Check out CI step scripts
+      - id: checkout
+        name: Check out CI step scripts
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci
+      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      - name: Drop the failed checkout's repository
+        if: steps.checkout.outcome == 'failure'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
+      - name: Retry the CI step scripts checkout
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -7436,7 +7451,22 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check out CI step scripts
+      - id: checkout
+        name: Check out CI step scripts
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci
+      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      - name: Drop the failed checkout's repository
+        if: steps.checkout.outcome == 'failure'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
+      - name: Retry the CI step scripts checkout
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
