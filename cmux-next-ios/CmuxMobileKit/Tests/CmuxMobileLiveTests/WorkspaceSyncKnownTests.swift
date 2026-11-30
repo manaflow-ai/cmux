@@ -11,13 +11,15 @@ import Testing
 @Suite struct WorkspaceSyncKnownTests {
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
+    /// The setup list is sent without `known` (`sendsKnown: false`), so the count does not
+    /// depend on `setupSendsKnown`, which every bind in the test process writes.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         var published = 0
         sync.onTree = { _ in published += 1 }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: false), macID: "mac")
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
@@ -172,12 +174,17 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     var wholeReplyBytes: Int { lock.withLock { lastWholeBytes } }
     var knownSent: [[String: Any]] { lock.withLock { sentKnown } }
 
-    init(workspaces: Int, advertisesKnown: Bool) {
+    /// With `chat`, the first workspace also has a chat (surface 100, agent session `sess-1`).
+    init(workspaces: Int, advertisesKnown: Bool, chat: Bool = false) {
         self.advertisesKnown = advertisesKnown
         rows = (0..<workspaces).map { index in
-            #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}]}]}]}"#
+            let chatTab = chat && index == 0 ? "," + Self.chatTab : ""
+            return #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}\#(chatTab)]}]}]}"#
         }.joined(separator: ",")
     }
+
+    /// A chat tab (surface 100) bound to the agent session `sess-1`.
+    static let chatTab = #"{"surface":100,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-1","harness":"claude"}}}"#
 
     func bumpRevision() { lock.withLock { revision += 1 } }
 
