@@ -4,6 +4,8 @@
 use clap::Subcommand;
 use std::path::PathBuf;
 
+// Parsed once per command line; boxing a variant would only reshape clap's derive.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum HarnessCmd {
     /// Install a coding agent's CLI through its vendor's own installer (claude: Claude Code's
@@ -25,7 +27,7 @@ pub enum HarnessCmd {
         #[arg(long)]
         folder: Option<PathBuf>,
     },
-    /// Write a new profile file into ~/.config/cmux/harnesses and check it.
+    /// Write a new profile file into ~/.config/cmux-next/harnesses and check it.
     #[command(after_help = crate::cli::harness::add_help())]
     Add {
         /// Profile id (file name); default: the example's id or the command's name.
@@ -61,6 +63,17 @@ pub enum HarnessCmd {
         /// anthropic-endpoint / openai-endpoint: the name the model picker shows.
         #[arg(long)]
         name: Option<String>,
+        /// An argument the harness starts with, after the profile's own; repeat it for
+        /// several (`--arg=--verbose` for one that starts with a dash).
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// KEY=VALUE in the harness's environment; repeat it for several. Never a secret: a
+        /// key or token goes in the Keychain with `cmux harness secret set ID KEY`.
+        #[arg(long = "env", value_name = "KEY=VALUE")]
+        env: Vec<String>,
+        /// The agent's home folder: CLAUDE_CONFIG_DIR for Claude Code, CODEX_HOME for Codex.
+        #[arg(long, value_name = "DIR")]
+        home: Option<String>,
         /// Replace an existing file.
         #[arg(long)]
         force: bool,

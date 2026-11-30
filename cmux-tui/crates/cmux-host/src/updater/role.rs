@@ -24,6 +24,7 @@ use super::resolve::{
     GuardStep, Resolved, guard_rollback_waits, resolve_with, timeout_rollback_waits,
 };
 use super::store::{self, STORE_DIR};
+use super::unread::{UNREAD_MAX_HOLD, UnreadHold};
 use super::{
     DOWNLOAD_DIR, Decision, Pending, Plan, clear_pending, decide, load_pending, load_state,
     off_reason, record_installed, record_rollback, save_pending, save_state,
@@ -33,7 +34,11 @@ use crate::config::Paths;
 use crate::daemon_spec::{WORK_HOME, WORK_USER};
 use machine::{Caller, Event, Refusal, Verdict};
 
+mod carrier_reads;
 pub mod machine;
+pub(crate) use carrier_reads::carrier_input_idle_within;
+#[allow(unused_imports)]
+pub(in crate::updater) use carrier_reads::*;
 
 /// The first check after `cmux host run` starts (a boot or an update's restart).
 const BOOT_DELAY: Duration = Duration::from_secs(30);
@@ -50,7 +55,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
@@ -62,6 +67,45 @@ const JITTER: Duration = Duration::from_millis(3_750);
 pub(super) fn next_look(outcome: &Outcome, draw: u64) -> Duration {
     let base = if matches!(outcome, Outcome::Busy(_)) { BUSY_RETRY } else { INTERVAL };
     base + Duration::from_millis(draw % (JITTER.as_millis() as u64 + 1))
+}
+
+/// Between looks on a machine nobody uses: no agent turn runs or waits and no
+/// carrier session is attached ([`busy_sessions`] answered empty). Leo,
+/// 2026-11-27: "we defo dont wanna waste the freestyle vms TOO much". Each
+/// [`INTERVAL`] look is a GET of the channel, outbound traffic, and the
+/// provider pauses a VM only after `idleTimeoutSeconds` (300 s) with none, so
+/// the 15 s look alone kept every idle machine that the platform did not pause
+/// itself running for days (staging, 2026-11-27: 77 running VMs showed
+/// traffic in the last 2 minutes, 23 of one team's 24 older than a day). This
+/// is longer than any provider idle timeout, so an idle machine goes quiet
+/// and pauses. A wake (`Resumed`), a bind (`Bound`) or a channel change sends
+/// [`Msg::Check`] and the worker looks at once, so a machine someone comes back
+/// to still takes a merged fix within seconds, and a busy machine keeps the
+/// 15 s look.
+pub(super) const IDLE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// Whether a look that ended in `outcome` read (or tried to read) the channel
+/// over the network: only those keep a VM awake.
+pub(super) fn read_channel_look(outcome: &Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Current(_)
+            | Outcome::Older
+            | Outcome::RolledBackBefore
+            | Outcome::Staged(_)
+            | Outcome::Failed(_)
+    )
+}
+
+/// [`next_look`] for a machine the look after `outcome` found `idle`:
+/// [`IDLE_INTERVAL`] (plus [`JITTER`]) after a look that read the channel, so
+/// its GETs stop holding the VM awake; otherwise [`next_look`].
+pub(super) fn next_look_when(outcome: &Outcome, idle: bool, draw: u64) -> Duration {
+    if idle && read_channel_look(outcome) {
+        IDLE_INTERVAL + Duration::from_millis(draw % (JITTER.as_millis() as u64 + 1))
+    } else {
+        next_look(outcome, draw)
+    }
 }
 
 /// A fresh random draw for [`next_look`] (std's per-process random hash keys).
@@ -204,6 +248,19 @@ fn hold_connects_at(paths: &Paths, now: u64, kind: HoldKind) -> bool {
     }
 }
 
+/// [`super::gate::hold_pause_wake`] at `now` (wall ms); a hold the gate can't record is kept
+/// in this process, as [`hold_connects_at`] keeps one.
+fn hold_pause_wake_at(paths: &Paths, now: u64) -> bool {
+    match super::gate::hold_pause_wake(paths, now) {
+        Ok(go) => go,
+        Err(e) => {
+            log(&format!("the pause-wake hold was not recorded ({e}); this process holds it"));
+            unrecorded_hold(now, HoldKind::Resume);
+            false
+        }
+    }
+}
+
 /// Keeps a hold of `kind` from `now` the gate failed to record.
 fn unrecorded_hold(now: u64, kind: HoldKind) {
     let event = Event::HoldNotRecorded { kind, now_ms: now };
@@ -328,8 +385,10 @@ fn hold_if_paused_past(
         return false;
     }
     // A stop is the machine's own wake (as a resume is): a person's link takes its own connect hold.
-    hold_connects_at(paths, now.1, HoldKind::Resume);
-    log("the machine was stopped (a pause or restore): no flip during the connect hold");
+    // Its hold is the pause-wake one: a paused machine that woke (a packet) is still paused for
+    // its person, and a flip in that wake restarts its agent (gate::PAUSE_WAKE_HOLD).
+    hold_pause_wake_at(paths, now.1);
+    log("the machine was stopped (a pause or restore): no flip during the pause-wake hold");
     true
 }
 
@@ -678,6 +737,7 @@ impl Role for UpdaterRole {
                 u64::MAX
             }
         };
+        LIVE_GENERATION.store(generation, Ordering::SeqCst);
         let thread = std::thread::Builder::new()
             .name("cmux-host-updater".to_owned())
             .spawn(move || {
@@ -769,11 +829,64 @@ fn run(paths: &Paths, rx: &Receiver<Msg>) {
             continue;
         }
         let (outcome, _) = check(paths, Honor::All);
-        let next = next_look(&outcome, jitter_draw());
+        // Local looks only (acpmux and the session host's admin channel): an
+        // idle machine stops reading the channel until a wake or a bind.
+        let idle = read_channel_look(&outcome)
+            && matches!(busy_sessions(paths), Ok(busy) if busy.is_empty());
+        let next = next_look_when(&outcome, idle, jitter_draw());
         if !wait_watching(paths, rx, next) {
             return;
         }
     }
+}
+
+/// The worker generation the role started last ([`UpdaterRole::start`]); `u64::MAX` while no
+/// worker ever started in this process.
+static LIVE_GENERATION: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// `realtime - boottime` and the pause count when [`adopt_before_bind`] last decided the
+/// channel's build (current, or flipped to it): a restore since moves the first by the stopped
+/// time ([`restored_between`]) on a provider whose boot clock stops, and the pause watch counts
+/// it on one whose boot clock runs through.
+static STEPPED_AT: Mutex<Option<(i128, u64)>> = Mutex::new(None);
+
+/// The Cloud role's first bind runs the step before the first bind itself, unless it already
+/// ran since this machine's last restore. A machine restored from the image's snapshot gets
+/// its bind token and its supervisor `Resumed` in the same moments, and the worker only looks
+/// after the `Resumed` reaches it: when the bind went first, its connect hold refused the step
+/// ("the restart gate: connect hold, 299 s left") and the new machine served the image's build
+/// through its first five minutes (development read-back, 2026-11-26: most guests). Here the
+/// step comes first; a flip queues the service's restart, the gate then refuses the bind, and
+/// the restarted service binds on the channel's build. It runs as the live worker's
+/// generation, so a stopped updater flips nothing ([`stopped`]), and ends by
+/// [`super::first_ready::RESTORE_BOUND`].
+pub(crate) fn before_first_bind(paths: &Paths) {
+    let generation = LIVE_GENERATION.load(Ordering::SeqCst);
+    if generation == u64::MAX {
+        return;
+    }
+    let stepped = *STEPPED_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let (offset, boot) = (crate::linux::realtime_minus_boottime_ns(), crate::linux::boottime_ns());
+    if stepped_since_restore(stepped, offset, crate::agent::PAUSES.seen(), boot) {
+        return;
+    }
+    let before = WORKER_GENERATION.with(|g| g.replace(Some(generation)));
+    let _ = adopt_before_bind(paths);
+    WORKER_GENERATION.with(|g| g.set(before));
+}
+
+/// Whether the step decided the channel's build (`stepped`, [`STEPPED_AT`]) with no stop of
+/// this machine since: `realtime - boottime` is `offset` now, the pause watch as `seen` at boot
+/// time `boot`. A watch still waking may not have counted the stop yet.
+pub(super) fn stepped_since_restore(
+    stepped: Option<(i128, u64)>,
+    offset: i128,
+    seen: PauseSeen,
+    boot: i128,
+) -> bool {
+    !seen.waking(boot)
+        && stepped
+            .is_some_and(|(at, seq)| seq == seen.pauses && !restored_between(Some(at), offset))
 }
 
 /// The channel's build at once on a machine never bound to Cloud that a
@@ -820,6 +933,10 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
         })
     });
     use super::first_ready::First;
+    if matches!(first, First::Current(_) | First::Flipped(_)) {
+        *STEPPED_AT.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((crate::linux::realtime_minus_boottime_ns(), crate::agent::PAUSES.pause_seq()));
+    }
     let outcome = match first {
         First::NotFirst(_) => return None,
         First::Current(commit) => Outcome::Current(commit),
@@ -843,6 +960,8 @@ pub enum Outcome {
     Current(String),
     Older,
     RolledBackBefore,
+    /// The channel's staged rollout does not cover this machine yet.
+    Staged(String),
     Busy(Vec<String>),
     /// The flip happened; this process is about to be restarted.
     Updating(String),
@@ -856,6 +975,7 @@ impl Outcome {
             Outcome::Current(commit) => format!("current ({commit})"),
             Outcome::Older => "the channel's build is older than the one applied here".to_owned(),
             Outcome::RolledBackBefore => "the channel's build was rolled back here".to_owned(),
+            Outcome::Staged(why) => why.clone(),
             Outcome::Busy(names) => format!("waiting for idle: {}", names.join(", ")),
             Outcome::Updating(commit) => format!("updating to {commit}"),
             Outcome::Failed(why) => format!("failed: {why}"),
@@ -870,6 +990,7 @@ impl Outcome {
             Outcome::Current(_) => "current",
             Outcome::Older => "older",
             Outcome::RolledBackBefore => "rolled-back-before",
+            Outcome::Staged(_) => "staged",
             Outcome::Busy(_) => "busy",
             Outcome::Updating(_) => "updating",
             Outcome::Failed(_) => "failed",
@@ -990,7 +1111,7 @@ fn check_inner(
         return Outcome::Failed("an update is waiting for its health check".to_owned());
     }
     let Some(target) = channel::local_target() else {
-        return Outcome::Off(format!("no build for {}", std::env::consts::ARCH));
+        return Outcome::Off(format!("no build for {}", channel::local_platform()));
     };
     let payload = match read_channel() {
         Ok(payload) => payload,
@@ -1002,6 +1123,7 @@ fn check_inner(
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     match busy_sessions(paths) {
@@ -1034,7 +1156,7 @@ fn check_inner(
     // carrier sessions' last look is inside the gate ([`flip_in_gate`]).
     let last = match off_reason(paths) {
         Some(why) => Some(Outcome::Off(why)),
-        None => match acpmux_busy_before_flip() {
+        None => match unread_bounded(acpmux_busy_before_flip()) {
             Ok(busy) if busy.is_empty() => None,
             Ok(busy) => Some(Outcome::Busy(busy)),
             Err(e) => Some(Outcome::Busy(vec![e])),
@@ -1074,6 +1196,7 @@ fn check_inner(
             short_hex(&plan.commit)
         ));
         inside.flip_restart_queued(wall_ms(), crate::linux::realtime_minus_boottime_ns());
+        note_turns_at_restart(paths, &pending);
         restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
         Ok::<(), std::io::Error>(())
     });
@@ -1117,7 +1240,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
         return Outcome::Failed("an update is waiting for its health check".to_owned());
     }
     let Some(target) = channel::local_target() else {
-        return Outcome::Off(format!("no build for {}", std::env::consts::ARCH));
+        return Outcome::Off(format!("no build for {}", channel::local_platform()));
     };
     let payload = match read_channel() {
         Ok(payload) => payload,
@@ -1129,6 +1252,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if let Err(e) = stage(paths, &plan) {
@@ -1174,6 +1298,7 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         Ok(Decision::Current) => return Outcome::Current(pinned.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if !store::has_entry(paths, &pinned.sha256, CMUX_TUI)
@@ -1196,6 +1321,10 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
 /// records the update as pending, arms the guard, relinks the work link, flips
 /// `/opt/cmux/current` and restarts the services. `what` names the verb in the log.
 fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
+    // Honors no hold, but a chat whose launch credential only acpmux's memory keeps still gets its
+    // agent woken first, so the restart does not sign it out (cmux#57418: the app's update on every
+    // reconnect, a resumed VM's, restarted acpmux under a sleeping Claude chat: "Not logged in").
+    wake_credentials_before_restart(what);
     let pending = plan.pending(now());
     if let Err(e) = save_pending(paths, &pending) {
         return Outcome::Failed(format!("recording the update: {e}"));
@@ -1234,6 +1363,7 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         short_hex(&plan.cmux_tui.sha256),
         short_hex(&plan.commit)
     ));
+    note_turns_at_restart(paths, &pending);
     restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
     drop(commit);
     Outcome::Updating(plan.commit)
@@ -1525,201 +1655,6 @@ fn acpmux(args: &[&str]) -> Option<(bool, String)> {
     Some((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-/// What a restart would cut: the attached carrier sessions ([`carrier_busy`],
-/// bounded), then [`acpmux_busy_sessions`]. Empty only when both are idle.
-fn busy_sessions(paths: &Paths) -> Result<Vec<String>, String> {
-    let carrier = carrier_busy(paths);
-    let mut busy = acpmux_busy_sessions()?;
-    busy.extend(carrier);
-    Ok(busy)
-}
-
-/// The carrier hold between looks ([`super::carrier`]).
-static CARRIER: Mutex<Option<CarrierHold>> = Mutex::new(None);
-
-/// One look at the session host's carrier sessions: why they hold the
-/// update, if they do. A new session starts the connect hold, so a claimed
-/// spare's first link is never cut, also past the carrier hold's bound.
-fn carrier_busy(paths: &Paths) -> Option<String> {
-    carrier_busy_from(paths, carrier_sessions())
-}
-
-/// [`carrier_busy`] for a rollback's wait: only sessions the list shows hold
-/// it, under the same bound. A list that can't be read holds nothing here:
-/// the session host that would answer is the build being rolled back, and
-/// keeping a broken build is worse than a restart (#37280).
-///
-/// Each wait has its own hold, started when the wait begins: the forward
-/// update's hold ([`CARRIER`]) may have passed its bound, and a session that
-/// reconnected since would get no hold at all.
-#[derive(Default)]
-pub(super) struct RollbackCarrier {
-    hold: CarrierHold,
-}
-
-impl RollbackCarrier {
-    /// One look at `now` at the sessions read.
-    pub(super) fn look(
-        &mut self,
-        paths: &Paths,
-        now: Instant,
-        sessions: Result<Vec<String>, String>,
-    ) -> Option<String> {
-        let ids = sessions.ok()?;
-        act_on_look(self.hold.look(now, Ok(ids)), || {
-            hold_connects(paths, HoldKind::Connect);
-        })
-    }
-}
-
-/// [`carrier_busy`] for the sessions one look read.
-pub(super) fn carrier_busy_from(
-    paths: &Paths,
-    sessions: Result<Vec<String>, String>,
-) -> Option<String> {
-    carrier_busy_at(paths, Instant::now(), sessions)
-}
-
-/// [`carrier_busy_from`] at `now`.
-pub(super) fn carrier_busy_at(
-    paths: &Paths,
-    now: Instant,
-    sessions: Result<Vec<String>, String>,
-) -> Option<String> {
-    carrier_look_at(now, sessions, || {
-        hold_connects(paths, HoldKind::Connect);
-    })
-}
-
-/// One look at the carrier sessions through the hold between looks
-/// ([`CARRIER`]); a new session calls `start_hold`.
-fn carrier_look(
-    sessions: Result<Vec<String>, String>,
-    start_hold: impl FnOnce(),
-) -> Option<String> {
-    carrier_look_at(Instant::now(), sessions, start_hold)
-}
-
-/// [`carrier_look`] at `now`.
-fn carrier_look_at(
-    now: Instant,
-    sessions: Result<Vec<String>, String>,
-    start_hold: impl FnOnce(),
-) -> Option<String> {
-    let mut hold = CARRIER.lock().unwrap_or_else(|e| e.into_inner());
-    let look = hold.get_or_insert_with(CarrierHold::default).look(now, sessions);
-    drop(hold);
-    act_on_look(look, start_hold)
-}
-
-/// What one carrier look does: a new session starts the connect hold
-/// (`start_hold`), the bound is logged once, and the answer is why the
-/// update waits, if it does.
-pub(super) fn act_on_look(look: CarrierLook, start_hold: impl FnOnce()) -> Option<String> {
-    if look.new_session {
-        start_hold();
-        log("a new carrier session: no flip during the connect hold");
-    }
-    if look.bound_passed {
-        log(&format!(
-            "carrier sessions held this update for {} min; it goes at the next idle gap",
-            CARRIER_MAX_HOLD.as_secs() / 60
-        ));
-    }
-    look.busy
-}
-
-/// The bound of a carrier read outside the gate.
-const CARRIER_READ: Duration = Duration::from_secs(20);
-
-/// The bound of the flip's carrier read inside the gate ([`flip_in_gate`]):
-/// the gate's flock is held meanwhile, so every bind and hold on the machine
-/// waits on it. A read that runs past it holds the flip as busy
-/// ([`Unread::TimedOut`]), never as no sessions.
-pub(super) const CARRIER_READ_IN_GATE: Duration = Duration::from_secs(4);
-
-/// Why one read of the carrier sessions has no list.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Unread {
-    /// The query ran past its bound (`timeout`'s exit status 124).
-    TimedOut(Duration),
-    /// Any other failure.
-    Failed(String),
-}
-
-impl Unread {
-    /// The failure an exited query's `status` shows, run under `limit`.
-    pub(super) fn of(status: std::process::ExitStatus, limit: Duration) -> Unread {
-        if status.code() == Some(124) {
-            Unread::TimedOut(limit)
-        } else {
-            Unread::Failed(format!("its admin channel answered {status}"))
-        }
-    }
-
-    fn why(self) -> String {
-        match self {
-            Unread::TimedOut(limit) => {
-                format!("its admin channel did not answer within {} s", limit.as_secs())
-            }
-            Unread::Failed(why) => why,
-        }
-    }
-}
-
-/// [`carrier_sessions_within`] the bound outside the gate.
-fn carrier_sessions() -> Result<Vec<String>, String> {
-    carrier_sessions_within(CARRIER_READ).map_err(Unread::why)
-}
-
-/// The attached carrier sessions, from the session host's admin channel
-/// (`cmux-tui remote enroll connections --json`, at most `limit`), run as the
-/// user and home the session host runs with (the layout marker), since the
-/// channel answers only its own user.
-fn carrier_sessions_within(limit: Duration) -> Result<Vec<String>, Unread> {
-    let stdout = connections_json_within(limit)?;
-    super::carrier::attached_sessions_in(&stdout)
-        .ok_or_else(|| Unread::Failed("its connection list is unreadable".to_owned()))
-}
-
-/// The attached carrier sessions and the least input idle time among them
-/// ([`super::carrier::attached_input_idle_in`]), read within `limit`: the
-/// supervisor's look at an old-build session host it waits to replace
-/// (`crate::machine::HostLook`).
-pub(crate) fn carrier_input_idle_within(limit: Duration) -> Result<(usize, Option<u64>), String> {
-    let stdout = connections_json_within(limit).map_err(Unread::why)?;
-    super::carrier::attached_input_idle_in(&stdout)
-        .ok_or_else(|| "its connection list is unreadable".to_owned())
-}
-
-/// The session host's `remote enroll connections --json` reply, at most `limit`.
-fn connections_json_within(limit: Duration) -> Result<String, Unread> {
-    let marker = fs::read_to_string(Paths::new("/").at(crate::config::LAYOUT_MARKER_FILE)).ok();
-    let home =
-        crate::cloud::daemon_noise_key::session_home(marker.as_deref()).ok_or_else(|| {
-            Unread::Failed("the session host's layout is not recorded yet".to_owned())
-        })?;
-    let mut cmd = Command::new("timeout");
-    cmd.arg(limit.as_secs().max(1).to_string());
-    if home != Path::new(crate::daemon_spec::ROOT_HOME) {
-        cmd.args(["runuser", "-u", WORK_USER, "--"]);
-    }
-    cmd.arg("env")
-        .arg(format!("HOME={}", home.display()))
-        .arg(super::CURRENT_CMUX_TUI)
-        .args(["remote", "enroll", "connections", "--session", crate::daemon_spec::SESSION])
-        .arg("--json");
-    let stdout = output_within(cmd, limit)?;
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
-}
-
-/// How long past its `timeout` bound a read may run before [`output_within`]
-/// kills its process group: `timeout` only sends SIGTERM and waits, so a
-/// child that ignores it (or a grandchild under `runuser` that keeps stdout
-/// open) would hold the caller, and the gate's flock with it, past the bound
-/// (review F1 on #39366 at 6ac5a558).
-pub(super) const READ_KILL_AFTER: Duration = Duration::from_secs(1);
-
 /// The stdout of `cmd` (a `timeout LIMIT ...` command line) once it exits 0,
 /// read under a hard deadline of `limit` + [`READ_KILL_AFTER`]: past it, the
 /// whole process group the command leads is killed and the read is
@@ -1810,17 +1745,41 @@ fn acpmux_busy_before_flip() -> Result<Vec<String>, String> {
     let began = Instant::now();
     CREDENTIAL_WAKES.lock().unwrap_or_else(|e| e.into_inner()).before_flip(
         acpmux_look,
-        |id| {
-            if stopped() || began.elapsed() >= WAKES_WITHIN {
-                return credential_wake::Woke::NotReached;
-            }
-            match acpmux(&["--json", "session", "wake", id]) {
-                Some((ok, reply)) => credential_wake::woke(ok, &reply),
-                None => credential_wake::Woke::Failed,
-            }
-        },
+        |id| wake_session(id, began),
         log,
     )
+}
+
+/// One round of [`acpmux_busy_before_flip`]'s wakes for a flip that waits for nothing
+/// ([`flip_and_restart`]): every chat whose launch credential only acpmux's memory holds gets its agent
+/// started on it, within [`WAKES_WITHIN`], so the new acpmux adopts that agent and reads the credential
+/// back. A wake that fails or is not reached is logged, and the flip goes anyway.
+fn wake_credentials_before_restart(what: &str) {
+    let ls = match acpmux_look() {
+        Ok((_, Some(ls))) => ls,
+        Ok((_, None)) => return,
+        Err(e) => return log(&format!("{what}: no credential wakes ({e})")),
+    };
+    let began = Instant::now();
+    let looked = CREDENTIAL_WAKES.lock().unwrap_or_else(|e| e.into_inner()).look(
+        &ls,
+        |id| wake_session(id, began),
+        log,
+    );
+    if !looked.holding.is_empty() {
+        log(&format!("{what} goes on; not woken: {}", looked.holding.join(", ")));
+    }
+}
+
+/// `acpmux session wake ID`, unless the updater was told to stop or the look's time ran out.
+fn wake_session(id: &str, began: Instant) -> credential_wake::Woke {
+    if stopped() || began.elapsed() >= WAKES_WITHIN {
+        return credential_wake::Woke::NotReached;
+    }
+    match acpmux(&["--json", "session", "wake", id]) {
+        Some((ok, reply)) => credential_wake::woke(ok, &reply),
+        None => credential_wake::Woke::Failed,
+    }
 }
 
 /// `systemctl --user is-active UNIT` in the work user's manager: its word.
@@ -1934,7 +1893,11 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
+    let turns_lost = count_turns_lost(pending);
+    state.look = Some(
+        settled_look(state.look.take(), pending, super::look::Settle::Updated)
+            .with_turns_lost(&pending.commit, turns_lost),
+    );
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
@@ -1945,6 +1908,42 @@ fn commit(paths: &Paths, pending: &Pending) {
         "updated to {} (profile {}, serving {took} s after the flip); removed profiles {profiles:?}",
         pending.commit, pending.to
     ));
+}
+
+/// Writes into the pending file the acpmux sessions mid-turn right before the flip's restarts
+/// (usually none: the flip waited for idle, so only a turn that started in the milliseconds since,
+/// or a flip that honors no idle wait, `adopt` and `install`, leaves one). One `acpmux --json ls`;
+/// when it does not answer, the count stays unknown (no `turns_lost`), the flip goes on.
+fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
+    let at_restart = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::busy_sessions_in(&ls),
+        _ => None,
+    };
+    let Some(at_restart) = at_restart else {
+        return log("the sessions before the restart are unread; turns lost stay uncounted");
+    };
+    if !at_restart.is_empty() {
+        log(&format!("{} session(s) mid-turn at the restart", at_restart.len()));
+    }
+    let noted = Pending { turns_at_restart: Some(at_restart), ..pending.clone() };
+    if let Err(e) = save_pending(paths, &noted) {
+        log(&format!("noting the sessions before the restart: {e}"));
+    }
+}
+
+/// The turns `pending`'s restarts cut ([`super::turns_lost_in`]), read once the new build serves.
+/// None when the sessions before the restart were not read, or the new acpmux's list is unread.
+fn count_turns_lost(pending: &Pending) -> Option<u32> {
+    let at_restart = pending.turns_at_restart.as_ref()?;
+    if at_restart.is_empty() {
+        return Some(0);
+    }
+    let lost = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
+        _ => None,
+    };
+    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
+    lost
 }
 
 /// The look once `pending`'s flip ended as `how`, for the Cloud report: the
@@ -2307,26 +2306,5 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-mod lock_tests {
-    use super::*;
-    use crate::updater::gate::tests::{end, forked_keeper};
-
-    /// The updater's lock is free once a commit or rollback lets go, also while a child the
-    /// service forked meanwhile still has the descriptor: else the next check fails with
-    /// "another update check runs".
-    #[test]
-    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let lock = Lock::take(&paths, false).expect("a free updater lock");
-        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
-        let child = forked_keeper();
-        drop(lock);
-        let again = Lock::take(&paths, false);
-        end(child);
-        assert!(
-            again.is_some(),
-            "a dropped updater lock stayed held through a forked child's copy"
-        );
-    }
-}
+#[path = "role_lock_tests.rs"]
+mod lock_tests;

@@ -47,8 +47,21 @@
 //! is missed. A watched name that is a symbolic link is followed: the watch
 //! is on the file it names, wherever that is.
 //!
-//! One thread owns the inotify descriptor and waits in `poll` on it and on
-//! a stop socket; dropping the handle closes the socket's other end.
+//! The process has one inotify descriptor for all its watchers (the
+//! hub). The kernel allows each user 128 of them by default
+//! (fs.inotify.max_user_instances), for all of the user's programs, and a
+//! daemon had one per watcher (settings, keybindings, projects, the acpmux
+//! socket, ...): with the instances gone, the watch of the acpmux socket
+//! could not be armed and agent chat notices fell back to a connect every
+//! 10 s for good (cmux_next_ daemon tests, 2026-11-28: parallel test daemons
+//! on one CI runner ran out). One thread reads the hub's descriptor and
+//! forwards each event to the watchers that hold its watch and asked for its
+//! kind (the kernel has one watch, and one mask, for an inode in a
+//! descriptor, whoever added it), one packet per read for each, over a
+//! socket of each watcher's own; a watch is removed when the last watcher
+//! that holds it lets it go. Each watcher's thread waits in `poll` on its
+//! socket and on a stop socket; dropping the handle closes the stop socket's
+//! other end. An event that nobody asked for wakes only the hub's thread.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{CString, OsStr, OsString, c_char, c_int, c_short, c_ulong};
@@ -58,6 +71,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -75,6 +89,7 @@ const IN_CREATE: u32 = 0x0000_0100;
 const IN_DELETE: u32 = 0x0000_0200;
 const IN_DELETE_SELF: u32 = 0x0000_0400;
 const IN_MOVE_SELF: u32 = 0x0000_0800;
+const IN_UNMOUNT: u32 = 0x0000_2000;
 const IN_Q_OVERFLOW: u32 = 0x0000_4000;
 const IN_IGNORED: u32 = 0x0000_8000;
 const IN_ONLYDIR: u32 = 0x0100_0000;
@@ -84,6 +99,19 @@ const POLLIN: c_short = 0x001;
 const POLLERR: c_short = 0x008;
 const POLLHUP: c_short = 0x010;
 const POLLNVAL: c_short = 0x020;
+// <sys/socket.h>: the same on every Linux architecture (SOCK_CLOEXEC is
+// O_CLOEXEC, as IN_CLOEXEC is).
+const AF_UNIX: c_int = 1;
+const SOCK_SEQPACKET: c_int = 5;
+const SOCK_CLOEXEC: c_int = IN_CLOEXEC;
+const MSG_DONTWAIT: c_int = 0x40;
+const MSG_NOSIGNAL: c_int = 0x4000;
+/// Event kinds the kernel queues whatever the mask asked: each watcher that
+/// holds the watch gets them.
+const ALWAYS: u32 = IN_UNMOUNT | IN_Q_OVERFLOW | IN_IGNORED;
+/// How long the hub waits before it tries again to tell a watcher whose
+/// socket was full that it missed events.
+const LOST_RETRY: Duration = Duration::from_millis(100);
 
 /// A directory that holds a watched file: its entries being created, removed
 /// or renamed, and the directory itself going away. Nothing an entry that
@@ -118,6 +146,8 @@ unsafe extern "C" {
     fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
     safe fn inotify_rm_watch(fd: c_int, wd: c_int) -> c_int;
     fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+    fn socketpair(domain: c_int, kind: c_int, protocol: c_int, fds: *mut c_int) -> c_int;
+    fn send(fd: c_int, buffer: *const u8, length: usize, flags: c_int) -> isize;
 }
 
 pub(super) struct Handle {
@@ -130,7 +160,7 @@ pub(super) fn start(
     writes: bool,
     mut on_hint: impl FnMut() + Send + 'static,
 ) -> notify::Result<Handle> {
-    let mut watches = Watches::new(writes).map_err(notify::Error::io)?;
+    let mut watches = Watches::shared(writes).map_err(notify::Error::io)?;
     watches.rearm(&files).map_err(notify::Error::io)?;
     let (stop, stopped) = UnixStream::pair().map_err(notify::Error::io)?;
     let thread = std::thread::Builder::new()
@@ -157,7 +187,10 @@ impl Drop for Handle {
 }
 
 struct Watches {
+    /// What `run` waits on and reads: the inotify descriptor itself
+    /// ([`Kernel::Own`]), or this watcher's socket from the hub.
     file: File,
+    kernel: Kernel,
     /// Watched path (a directory, or a watched file itself) -> (watch
     /// descriptor, the mask the last rearm asked of it; the kernel's mask
     /// can hold more, because a mask only grows).
@@ -254,22 +287,48 @@ fn wait(events: RawFd, stop: RawFd, timeout: Option<Duration>) -> Wake {
 }
 
 impl Watches {
-    /// A new inotify descriptor with no watch yet.
+    /// A new inotify descriptor of its own with no watch yet (the tests: what
+    /// the kernel queues for one watcher's watches).
+    #[cfg(test)]
     fn new(writes: bool) -> io::Result<Self> {
-        let fd = inotify_init1(IN_CLOEXEC);
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `fd` is a new descriptor from inotify_init1 that nothing else
-        // owns; the File closes it.
-        let file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
-        Ok(Self {
+        Ok(Self::with(new_inotify()?, Kernel::Own, writes))
+    }
+
+    /// No watch yet, on the process's one inotify descriptor.
+    fn shared(writes: bool) -> io::Result<Self> {
+        let hub = Hub::get()?;
+        let (id, file) = hub.subscribe()?;
+        Ok(Self::with(file, Kernel::Shared { hub, id }, writes))
+    }
+
+    fn with(file: File, kernel: Kernel, writes: bool) -> Self {
+        Self {
             file,
+            kernel,
             by_dir: BTreeMap::new(),
             names: HashMap::new(),
             writes,
             fault_noted: false,
-        })
+        }
+    }
+
+    /// The inotify descriptor the watches are on.
+    fn inotify(&self) -> RawFd {
+        match &self.kernel {
+            Kernel::Own => self.file.as_raw_fd(),
+            Kernel::Shared { hub, .. } => hub.file.as_raw_fd(),
+        }
+    }
+
+    /// Lets watch `wd` go: the kernel's watch is removed when no other
+    /// watcher on the hub holds it.
+    fn remove(&self, wd: c_int) {
+        match &self.kernel {
+            Kernel::Own => {
+                inotify_rm_watch(self.file.as_raw_fd(), wd);
+            }
+            Kernel::Shared { hub, id } => hub.release(*id, wd),
+        }
     }
 
     /// Reads the queued events; true when one of them matters.
@@ -319,7 +378,7 @@ impl Watches {
         }
         self.by_dir.retain(|_, (watch, _)| *watch != wd);
         if remove {
-            inotify_rm_watch(self.file.as_raw_fd(), wd);
+            self.remove(wd);
         }
         true
     }
@@ -364,7 +423,7 @@ impl Watches {
             .collect();
         for wd in dropped {
             self.names.remove(&wd);
-            inotify_rm_watch(self.file.as_raw_fd(), wd);
+            self.remove(wd);
         }
         match first_error {
             Some(error) if self.by_dir.is_empty() => Err(error),
@@ -456,9 +515,270 @@ impl Watches {
     fn add_watch(&self, path: &Path, mask: u32) -> io::Result<c_int> {
         let path = CString::new(path.as_os_str().as_bytes())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        // SAFETY: `path` is a NUL-terminated string that outlives the call.
-        let wd = unsafe { inotify_add_watch(self.file.as_raw_fd(), path.as_ptr(), mask) };
-        if wd < 0 { Err(io::Error::last_os_error()) } else { Ok(wd) }
+        let add = || {
+            // SAFETY: `path` is a NUL-terminated string that outlives the call.
+            let wd = unsafe { inotify_add_watch(self.inotify(), path.as_ptr(), mask) };
+            if wd < 0 { Err(io::Error::last_os_error()) } else { Ok(wd) }
+        };
+        match &self.kernel {
+            Kernel::Own => add(),
+            // Added and held under the hub's lock: the hub's thread forwards
+            // the first event of the watch to this watcher.
+            Kernel::Shared { hub, id } => {
+                let mut state = hub.lock();
+                let wd = add()?;
+                *state.holders.entry(wd).or_default().entry(*id).or_default() |=
+                    mask & !(IN_MASK_ADD | IN_ONLYDIR);
+                Ok(wd)
+            }
+        }
+    }
+}
+
+impl Drop for Watches {
+    fn drop(&mut self) {
+        if let Kernel::Shared { hub, id } = &self.kernel {
+            hub.unsubscribe(*id);
+        }
+    }
+}
+
+/// The inotify descriptor of a [`Watches`].
+enum Kernel {
+    /// Its own: [`Watches::file`] is the descriptor (the tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    Own,
+    /// The hub's; [`Watches::file`] reads what the hub forwards to `id`.
+    Shared { hub: Arc<Hub>, id: u64 },
+}
+
+/// The process's one inotify descriptor (the module's text says why).
+struct Hub {
+    file: File,
+    state: Mutex<HubState>,
+}
+
+#[derive(Default)]
+struct HubState {
+    /// Watch descriptor -> each watcher that holds it, with the event kinds
+    /// it asked of it (they only grow, as a watch's mask does).
+    holders: HashMap<c_int, HashMap<u64, u32>>,
+    /// Watcher -> the hub's end of its socket.
+    watchers: HashMap<u64, Forward>,
+    next_id: u64,
+    /// The hub's thread ended (a read of the descriptor failed): the next
+    /// watcher gets a new hub.
+    ended: bool,
+}
+
+struct Forward {
+    socket: OwnedFd,
+    /// A packet did not fit in the socket: the watcher gets an overflow, as
+    /// the kernel's own queue gives when it is full.
+    lost: bool,
+}
+
+/// The hub that new watchers join.
+static HUB: Mutex<Option<Arc<Hub>>> = Mutex::new(None);
+
+fn new_inotify() -> io::Result<File> {
+    let fd = inotify_init1(IN_CLOEXEC);
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a new descriptor from inotify_init1 that nothing else
+    // owns; the File closes it.
+    Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+impl Hub {
+    /// The process's hub, started on first use. A failed start is not kept:
+    /// the next watcher tries again (another program may have let an
+    /// instance go).
+    fn get() -> io::Result<Arc<Self>> {
+        let mut current = HUB.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hub) = current.as_ref().filter(|hub| !hub.lock().ended) {
+            return Ok(hub.clone());
+        }
+        let hub = Arc::new(Self { file: new_inotify()?, state: Mutex::default() });
+        let reader = hub.clone();
+        std::thread::Builder::new()
+            .name("cmux-config-inotify".to_string())
+            .spawn(move || reader.run())?;
+        *current = Some(hub.clone());
+        Ok(hub)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HubState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A new watcher: its id and its end of the socket the hub forwards on.
+    fn subscribe(&self) -> io::Result<(u64, File)> {
+        let mut fds: [c_int; 2] = [-1, -1];
+        // SAFETY: `fds` is a live array of two ints, which socketpair fills.
+        if unsafe { socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, fds.as_mut_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let [own, forward] = fds;
+        // SAFETY: both are new descriptors from socketpair that nothing else
+        // owns.
+        let (own, forward) = unsafe { (OwnedFd::from_raw_fd(own), OwnedFd::from_raw_fd(forward)) };
+        let mut state = self.lock();
+        if state.ended {
+            // `forward` is dropped: the watcher's thread sees the hang-up.
+            return Ok((u64::MAX, File::from(own)));
+        }
+        let id = state.next_id;
+        state.next_id += 1;
+        state.watchers.insert(id, Forward { socket: forward, lost: false });
+        Ok((id, File::from(own)))
+    }
+
+    /// Watcher `id` lets watch `wd` go.
+    fn release(&self, id: u64, wd: c_int) {
+        let mut state = self.lock();
+        let Some(holders) = state.holders.get_mut(&wd) else { return };
+        holders.remove(&id);
+        if holders.is_empty() {
+            state.holders.remove(&wd);
+            inotify_rm_watch(self.file.as_raw_fd(), wd);
+        }
+    }
+
+    /// Watcher `id` ended: its watches go, unless another watcher holds them.
+    fn unsubscribe(&self, id: u64) {
+        let mut state = self.lock();
+        state.watchers.remove(&id);
+        let fd = self.file.as_raw_fd();
+        state.holders.retain(|wd, holders| {
+            holders.remove(&id);
+            let held = !holders.is_empty();
+            if !held {
+                inotify_rm_watch(fd, *wd);
+            }
+            held
+        });
+    }
+
+    /// Reads the descriptor and forwards each event, for the life of the
+    /// process (or until a read fails).
+    fn run(&self) {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut packets: HashMap<u64, Vec<u8>> = HashMap::new();
+        loop {
+            let lost = self.lock().watchers.values().any(|forward| forward.lost);
+            match wait_one(self.file.as_raw_fd(), lost.then_some(LOST_RETRY)) {
+                Wake::Stop => break,
+                Wake::Timeout => {
+                    self.forward(&mut packets);
+                    continue;
+                }
+                Wake::Events => {}
+            }
+            let length = match (&self.file).read(&mut buffer) {
+                Ok(length) => length,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            };
+            let mut state = self.lock();
+            let mut rest = buffer.get(..length).unwrap_or_default();
+            while let Some((header, tail)) = rest.split_first_chunk::<EVENT_HEADER>() {
+                let [w0, w1, w2, w3, m0, m1, m2, m3, _, _, _, _, l0, l1, l2, l3] = *header;
+                let wd = c_int::from_ne_bytes([w0, w1, w2, w3]);
+                let mask = u32::from_ne_bytes([m0, m1, m2, m3]);
+                let name_length = u32::from_ne_bytes([l0, l1, l2, l3]) as usize;
+                let Some(record) = rest.get(..EVENT_HEADER + name_length) else { break };
+                rest = tail.get(name_length..).unwrap_or_default();
+                if mask & IN_Q_OVERFLOW != 0 {
+                    for id in state.watchers.keys() {
+                        packets.entry(*id).or_default().extend_from_slice(record);
+                    }
+                    continue;
+                }
+                let Some(holders) = state.holders.get(&wd) else { continue };
+                for (id, asked) in holders {
+                    if mask & (asked | ALWAYS) != 0 {
+                        packets.entry(*id).or_default().extend_from_slice(record);
+                    }
+                }
+                if mask & IN_IGNORED != 0 {
+                    // The kernel ended the watch: no one holds it now.
+                    state.holders.remove(&wd);
+                }
+            }
+            drop(state);
+            self.forward(&mut packets);
+        }
+        let mut state = self.lock();
+        state.ended = true;
+        // Each watcher's thread sees its socket hang up and ends.
+        state.watchers.clear();
+    }
+
+    /// Sends each watcher its packet; one that does not fit is lost and
+    /// becomes an overflow, sent before the next packet (or on its own).
+    fn forward(&self, packets: &mut HashMap<u64, Vec<u8>>) {
+        let mut state = self.lock();
+        for (id, forward) in &mut state.watchers {
+            let mut packet = packets.remove(id).unwrap_or_default();
+            if forward.lost {
+                // wd -1, IN_Q_OVERFLOW, no cookie, no name: the kernel's own.
+                let overflow: Vec<u8> = (-1 as c_int)
+                    .to_ne_bytes()
+                    .into_iter()
+                    .chain(IN_Q_OVERFLOW.to_ne_bytes())
+                    .chain([0u8; 8])
+                    .collect();
+                packet.splice(0..0, overflow);
+            }
+            if packet.is_empty() {
+                continue;
+            }
+            // SAFETY: `packet` is live for the call and `length` is its length.
+            let sent = unsafe {
+                send(
+                    forward.socket.as_raw_fd(),
+                    packet.as_ptr(),
+                    packet.len(),
+                    MSG_DONTWAIT | MSG_NOSIGNAL,
+                )
+            };
+            // A full socket (or another failure) loses the packet: the
+            // overflow says so. A watcher that ended meanwhile is dropped by
+            // its unsubscribe.
+            forward.lost = sent < 0
+                && !matches!(
+                    io::Error::last_os_error().kind(),
+                    io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                );
+        }
+        packets.clear();
+    }
+}
+
+/// Blocks until `events` is readable or `timeout` passes; Stop when the
+/// descriptor fails.
+fn wait_one(events: RawFd, timeout: Option<Duration>) -> Wake {
+    let mut fds = [PollFd { fd: events, events: POLLIN, revents: 0 }];
+    let millis = timeout
+        .map_or(-1, |timeout| c_int::try_from(timeout.as_millis().max(1)).unwrap_or(c_int::MAX));
+    // SAFETY: `fds` is a live array of one pollfd struct and nfds is its
+    // length; poll only writes its revents field.
+    let ready = unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, millis) };
+    if ready < 0 {
+        return match io::Error::last_os_error().kind() {
+            io::ErrorKind::Interrupted => Wake::Timeout,
+            _ => Wake::Stop,
+        };
+    }
+    let [watch] = &fds;
+    if watch.revents & (POLLERR | POLLHUP | POLLNVAL) != 0 {
+        Wake::Stop
+    } else if watch.revents & POLLIN != 0 {
+        Wake::Events
+    } else {
+        Wake::Timeout
     }
 }
 

@@ -12,20 +12,29 @@
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import { preserveScrollAnchorTop } from "../conversation/scrollAnchor";
 import { turnViewFrom, type TurnView } from "../conversation/turns";
-import { layoutConversation, type AcpmuxRow, type AcpmuxSnapshot, type ConversationLayout } from "../model";
+import {
+  layoutConversation,
+  type AcpmuxRow,
+  type AcpmuxSnapshot,
+  type ConversationLayout,
+  rowFrameKey,
+} from "../model";
 import { acpmuxSendCall } from "../conversation/acpmuxSends";
 import {
-  ROW_GAP_LOOKS,
-  TRANSCRIPT_BLOCK_GAP,
-  TRANSCRIPT_RUN_GAP,
-  TRANSCRIPT_TURN_GAP,
   MARK_STEP,
+  ROW_GAP_LOOKS,
+  ownMessagesJoin,
+  TRANSCRIPT_BLOCK_GAP,
+  TRANSCRIPT_FOOTER_GAP,
+  TRANSCRIPT_TURN_GAP,
   transcriptGap,
+  TRANSCRIPT_RUN_GAP,
 } from "../transcriptGrid";
 import { STARTED_LINE_NAMES, withSubagentLines, type DoneLineCache } from "../subagents/runningTray";
 import { SUBAGENT_STARTED } from "../subagents/subagentRows";
 import { subagentNamed } from "../subagents/subsessions";
 import { checkIntegrity, opensTurn as integrityTurnOpens, type IntegrityRule } from "./integrity";
+import { continuesTurn } from "../turnStart";
 import type { SimScenario, SimStep } from "./script";
 
 /** One drawn row as a probe sees it. */
@@ -69,6 +78,18 @@ export type RowProbe = {
   drawnGap?: number;
 };
 
+/** A closed run can split when a new row separates its members. Each old member must still be drawn or grouped. */
+export function backgroundRunRemapped(
+  previous: Pick<AcpmuxRow, "id" | "backgroundRun" | "foldOpen">,
+  drawn: ReadonlyMap<string, unknown>,
+  grouped: ReadonlySet<string>,
+): boolean {
+  if (previous.foldOpen) return false;
+  if (!previous.backgroundRun) return grouped.has(previous.id);
+  const members = previous.backgroundRun.rows;
+  return members.length > 0 && members.every((id) => drawn.has(id) || grouped.has(id));
+}
+
 /** A row that folded away or closed: when, and why that is or is not allowed. */
 export type FoldEvent = {
   id: string;
@@ -99,6 +120,7 @@ export type Violation = {
     | "d-started-lines"
     | "d-action-only"
     | "d-steer-order"
+    | "d-row-key"
     | IntegrityRule;
   step: number;
   at: number;
@@ -243,13 +265,14 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         ended = false;
       }
       if ((event.kind === "turn_end" || event.kind === "turn_result") && !turnEnds.has(turn)) turnEnds.set(turn, event);
-      if (event.kind === "turn_result") ended = true;
+      if (event.kind === "turn_result" || endsTurn(event)) ended = true;
     }
   }
   const first = scenario.steps[0]?.at ?? 0;
   let turn = 0;
   let turnEnded = true;
   let throughSeq = -Infinity;
+  const agentSent = new Set<number>();
   const settledForFolding = (own: number) =>
     own < turn || turnEnded || throughSeq >= (turnEnds.get(own)?.seq ?? Infinity);
   // Session replay never reports working (workingNow() is false while replayThrough is set), so the
@@ -301,7 +324,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         turn += 1;
         turnEnded = false;
       }
-      if (event?.kind === "turn_result") turnEnded = true;
+      if (event?.kind === "turn_result" || (event && endsTurn(event))) turnEnded = true;
+      // The agent sent the running turn something of its own (a thought, a call, a message): a turn
+      // that ends showing none of it lost its work (d-action-only). One it sent nothing draws its
+      // prompt and footer only, as map.ts's empty-turn case expects.
+      if (event?.dir === "in" && !turnEnded) agentSent.add(turn);
       const messageId = event?.kind === "agent_message_chunk" ? event.msg?.params?.update?.messageId : undefined;
       if (typeof messageId === "string") turnMessages.add(messageId);
       const status = event?.kind === "status" ? event.msg?.status : undefined;
@@ -361,6 +388,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     let prevDrawn: RowProbe | undefined;
     for (let at = stable - 1; at >= 0 && !prevDrawn; at -= 1) prevDrawn = probeAt[at];
     const now = new Map<string, { row: AcpmuxRow; fold: string; index: number }>();
+    const grouped = new Set<string>();
     for (let at = stable; at < rows.length; at += 1) {
       const row = rows[at]!;
       // A live line's id ("thinking-live") is reused by every turn: it belongs to the running one.
@@ -368,6 +396,9 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       const own = rowTurn.get(row.id)!;
       const fold = foldOf(row);
       now.set(row.id, { row, fold, index: at });
+      if (row.backgroundRun && !row.foldOpen) {
+        for (const member of row.backgroundRun.rows) grouped.add(member);
+      }
       if (measured ? !measured[at] : layout.heights[at] === 0) continue;
       const probe: RowProbe = { id: row.id, kind: row.kind, turn: own, gap: layout.gaps?.[at] ?? 0, fold };
       if (isLive(row)) probe.live = true;
@@ -389,8 +420,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         if (aboveAt >= 0 && layout.marks)
           probe.toolGap = transcriptGap(layout.marks[aboveAt]!, MARK_STEP) * (layout.scale ?? 1);
       }
-      // The turn's head: its header line, or the first row under its opening row.
-      if (!headAt.has(own) && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
+      // The turn's head: its header line, or the first row under its opening row. A person's steer typed before
+      // the turn drew anything is a second message stacked under the prompt (compact-steer's user, user,
+      // compaction, worked), not the head: the head is the header drawn under it.
+      const personSteer = continuesTurn(row) && !row.incoming && !row.received;
+      if (!headAt.has(own) && !personSteer && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
         probe.head = true;
         headAt.set(own, at);
       }
@@ -460,7 +494,16 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       // A turn's head (Thinking, Working for) under the line that opened it: the block gap under a person's
       // prompt; under another agent's notice or message, the gap "Worked for" stands under any one-line row
       // (transcriptGrid.ts ROW_GAP_LOOKS.shipped.workedAfterLine, #48591).
-      const headWant = above.received ? ROW_GAP_LOOKS.shipped.workedAfterLine : TRANSCRIPT_BLOCK_GAP;
+      // A steer of the person's right under their prompt sticks to it as one group, the footer gap apart
+      // (transcriptGrid.ts ownMessagesJoin, #61546; Leo, 2026-11-27: "potentially we can just stick the
+      // steered together").
+      const ownGroup =
+        probe.kind === "user" && above.kind === "user" && !probe.incoming && !above.received && ownMessagesJoin();
+      const headWant = ownGroup
+        ? TRANSCRIPT_FOOTER_GAP
+        : above.received
+          ? ROW_GAP_LOOKS.shipped.workedAfterLine
+          : TRANSCRIPT_BLOCK_GAP;
       if (probe.head && above.opens && gap < headWant - 0.5)
         flag(
           "a-head-gap",
@@ -542,7 +585,7 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         const answering = rows.some((row) => rowTurn.get(row.id) === own && row.assistantPhase === "final_answer");
         // acpmux replaced the message (`message_superseded`, a harness retry): its rows go by design.
         const superseded = step.type === "event" && bySeq.get(step.seq)?.kind === "message_superseded";
-        if (remapped || superseded) verdict = "remapped";
+        if (remapped || superseded || (hidden && backgroundRunRemapped(was.row, now, grouped))) verdict = "remapped";
         else if (answering) verdict = "final-answer";
         else if (was.row.kind !== "assistant" && laterSibling) verdict = "sibling";
         else verdict = "violation";
@@ -593,6 +636,17 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     // MY STEER WENT UNDER IT".
     if (rows.length > 0) drewRows = true;
     else if (drewRows) flag("d-blank", "", "the chat drew no row after it drew some");
+    // (d) two rows the transcript draws under one React key (`rowFrameKey`): React keeps one element for
+    // both, and the other stays painted where it was placed before, over the rows that took its place
+    // (cmux#59809: a second "Worked for" of one background turn drawn across a bullet of the reply).
+    {
+      const keys = new Set<string>();
+      for (const row of rows) {
+        const key = rowFrameKey(row);
+        if (keys.has(key)) flag("d-row-key", row.id, `a second row under the key ${key}`);
+        keys.add(key);
+      }
+    }
     // A prepend (including the first turn's date line appearing after an hour) moves document
     // coordinates. VirtualTranscript holds the first visible row at its old viewport position.
     // Probe from the top so a change below that row still registers as movement.
@@ -653,7 +707,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     // A turn that ended draws more than its prompt and its action row.
     if (step.type === "event" && bySeq.get(step.seq)?.kind === "turn_result") {
       const own = rows.filter((row) => ownTurn(row) === turn);
-      if (own.length > 0 && own.every((row) => row.kind === "user" || row.kind === "turnSummary"))
+      if (
+        agentSent.has(turn) &&
+        own.length > 0 &&
+        own.every((row) => row.kind === "user" || row.kind === "turnSummary")
+      )
         flag("d-action-only", own.at(-1)!.id, `turn ${turn} ended with only its prompt and action row`);
     }
 
@@ -687,7 +745,9 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
       const turnRows = rows.slice(Math.max(0, from - 1));
       for (const finding of checkIntegrity({
         rows: turnRows,
-        turnEnded: ends || turnEnded,
+        // A woken turn opens at turn_started with no prompt, so `turnEnded` never flips for it: one still
+        // working has not ended, and its typing row is the live line's (i-placeholder-after-end, #53729).
+        turnEnded: ends || (turnEnded && !working),
         messageOf: (id) => byRow.get(id),
       }))
         if (!exempt.has(finding.rule)) flag(finding.rule, finding.rowId, finding.detail);
@@ -854,6 +914,13 @@ export async function runSimulationAsync(
     if (rows) sim.check(index, await measure(rows, scenario.steps[index]!, index, sim.state()));
   }
   return sim.result();
+}
+
+/// acpmux's `turn_end` of a named turn: the pane draws the turn's end there, as its `turn_result` (logged a moment
+/// later, with the turn's git stats) will (direct.ts `endTurnId`), so the turn has ended for the reader. Rule b
+/// counts from it: a fold the end draws is the turn's end fold, not one before it.
+function endsTurn(event: EventRecord): boolean {
+  return event.kind === "turn_end" && typeof event.msg?.turnId === "string" && event.msg.turnId !== "";
 }
 
 /// A prompt that starts a turn: the person's, or another agent's message; not the inbox's notice of threads.

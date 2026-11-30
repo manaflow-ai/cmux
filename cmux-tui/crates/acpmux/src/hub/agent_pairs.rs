@@ -643,9 +643,9 @@ impl Hub {
                 Hold::Tripped(trip)
             }
         };
-        let sender_name = sender.meta().name;
+        let sender_name = sender.read_meta(|m| m.name.clone());
         if let Hold::Tripped(trip) = hold {
-            let receiver_name = session.meta().name;
+            let receiver_name = session.read_meta(|m| m.name.clone());
             let note = |peer: &str, peer_name: &str| {
                 json!({"peer": peer, "peerName": peer_name, "reason": trip.reason(),
                        "count": trip.count(), "promptId": prompt_id,
@@ -893,7 +893,7 @@ impl Hub {
 
     /// After a restart, before the guard checks an agent's message: the sender's log too. A
     /// pause the restart keeps may be only there (what the pair held for the sender), and the
-    /// receiver's log is read already (`turns.rs` `prompt_with`, `log_load.rs`).
+    /// receiver's log is read already (`turns/prompt_entry.rs` `prompt_with`, `log_load.rs`).
     pub(super) async fn pair_logs(self: &Arc<Self>, provenance: Option<&Value>) {
         if self.logs_loaded() {
             return;
@@ -1130,11 +1130,14 @@ impl Hub {
                                "resume": method::MUX_AGENT_PAIR_RESUME})
                     };
                     let sender = self.resolve(&h.from).ok();
-                    let sender_name = sender.as_ref().map(|s| s.meta().name).unwrap_or_default();
+                    let sender_name = sender
+                        .as_ref()
+                        .map(|s| s.read_meta(|m| m.name.clone()))
+                        .unwrap_or_default();
                     self.append(&session, "mux", "agent_pair_paused", note(&h.from, &sender_name));
                     self.mark_unread(&session);
                     if let Some(sender) = sender {
-                        let receiver_name = session.meta().name;
+                        let receiver_name = session.read_meta(|m| m.name.clone());
                         self.append(
                             &sender,
                             "mux",

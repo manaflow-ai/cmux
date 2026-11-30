@@ -14,7 +14,7 @@ use cmux_rd_core::flow::Rect;
 use std::ffi::{c_long, c_void, CStr};
 use std::os::fd::RawFd;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,6 +28,8 @@ const MAX_SIZE: (f64, f64) = (3840.0, 2160.0);
 /// Frames ScreenCaptureKit may have in flight. The session holds one (the newest, so a
 /// recovery keyframe can be encoded with no new capture) and encodes another.
 const QUEUE_DEPTH: c_long = 4;
+/// ScreenCaptureKit's accepted queue depths.
+const QUEUE_DEPTH_RANGE: std::ops::RangeInclusive<c_long> = 3..=8;
 /// The frame rate when the display's refresh rate cannot be read.
 pub const FALLBACK_FPS: u32 = 60;
 /// The highest refresh rate taken from a display mode (the viewer's settings allow up to 240).
@@ -622,7 +624,11 @@ unsafe fn new_stream(
             min_frame_interval(fps),
         );
         msg::<unsafe extern "C" fn(Id, Sel, u32)>()(config, sel(c"setPixelFormat:"), PIXEL_420V);
-        msg::<unsafe extern "C" fn(Id, Sel, c_long)>()(config, sel(c"setQueueDepth:"), QUEUE_DEPTH);
+        msg::<unsafe extern "C" fn(Id, Sel, c_long)>()(
+            config,
+            sel(c"setQueueDepth:"),
+            queue_depth(std::env::var("CMUX_RD_SCK_QUEUE_DEPTH").ok().as_deref()),
+        );
         // Without the cursor when the viewer draws it from metadata (cap `cursor`): one
         // cursor on the viewer's screen, not the local one over a baked-in copy.
         msg::<unsafe extern "C" fn(Id, Sel, bool)>()(config, sel(c"setShowsCursor:"), shows_cursor);
@@ -787,9 +793,143 @@ fn hz_to_fps(hz: f64) -> Option<u32> {
 /// it), else [`FALLBACK_FPS`] when it reads 0 or the display list is not available.
 pub fn refresh_fps(which: &str) -> u32 {
     let Ok((content, displays)) = shareable_displays() else { return FALLBACK_FPS };
-    let rate = pick(&displays, which).ok().and_then(|(_, id)| refresh_rate(id));
+    let rate = pick(&displays, which).ok().and_then(|(_, id)| {
+        raise_refresh_if_asked(id);
+        refresh_rate(id)
+    });
     release_all(content, &displays);
     rate.unwrap_or(FALLBACK_FPS)
+}
+
+/// The queue depth from `CMUX_RD_SCK_QUEUE_DEPTH` (measurement: does a deeper surface pool change
+/// the Screen stage's tail?), clamped to what ScreenCaptureKit accepts; [`QUEUE_DEPTH`] without it.
+fn queue_depth(asked: Option<&str>) -> c_long {
+    asked
+        .and_then(|v| v.trim().parse::<c_long>().ok())
+        .map_or(QUEUE_DEPTH, |d| d.clamp(*QUEUE_DEPTH_RANGE.start(), *QUEUE_DEPTH_RANGE.end()))
+}
+
+/// One display mode as the refresh raise compares them: pixel size, point size, Hz.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ModeShape {
+    pixels: (usize, usize),
+    points: (usize, usize),
+    hz: f64,
+}
+
+/// The index of the fastest mode with the current mode's pixel and point size, when it is faster
+/// than the current one by more than rounding (59.94 against 60 is no raise).
+fn faster_mode(current: ModeShape, modes: &[ModeShape]) -> Option<usize> {
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.pixels == current.pixels && m.points == current.points)
+        .filter(|(_, m)| m.hz.is_finite() && m.hz > current.hz + 1.0)
+        .max_by(|a, b| a.1.hz.total_cmp(&b.1.hz))
+        .map(|(index, _)| index)
+}
+
+/// The session's setup line asked for the display's fastest refresh (`raise_refresh`, the
+/// person's opt-in; off by default). Set once by `cmux rd serve` before the capture opens.
+static RAISE_REFRESH: AtomicBool = AtomicBool::new(false);
+
+/// `cmux rd serve`: the person sharing turned the faster refresh on for this session.
+pub(crate) fn set_raise_refresh(on: bool) {
+    RAISE_REFRESH.store(on, Ordering::Relaxed);
+}
+
+/// Whether to raise the refresh: the setup line's opt-in, or `CMUX_RD_MAC_MAX_REFRESH=1`.
+fn raise_refresh_asked(setup_on: bool, env: Option<&std::ffi::OsStr>) -> bool {
+    setup_on || env.is_some_and(|v| v == "1")
+}
+
+/// `raise_refresh` on the setup line or `CMUX_RD_MAC_MAX_REFRESH=1` (both off by default): switch the captured display to
+/// its fastest mode at the current pixel and point size, for this process only. The window server
+/// composites at the display's refresh, so a press waits on average half a refresh for the
+/// compositor and about a refresh more for its frame; at 120 Hz both halve. The switch uses
+/// kCGConfigureForAppOnly, so the window server puts the old mode back when the host exits. Once
+/// per display per process; the rates the display offers at its size are logged either way.
+fn raise_refresh_if_asked(display: u32) {
+    let env = std::env::var_os("CMUX_RD_MAC_MAX_REFRESH");
+    if !raise_refresh_asked(RAISE_REFRESH.load(Ordering::Relaxed), env.as_deref()) {
+        return;
+    }
+    static DONE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    {
+        let mut done = DONE.lock().unwrap_or_else(|p| p.into_inner());
+        if done.contains(&display) {
+            return;
+        }
+        done.push(display);
+    }
+    let tag = "cmux-rd host: CMUX_RD_MAC_MAX_REFRESH:";
+    // SAFETY: a display id; the copied mode and the mode list are released here, and the modes
+    // in the list are borrowed from it while it lives.
+    unsafe {
+        let shape = |mode: sys::CGDisplayModeRef| ModeShape {
+            pixels: (cg::CGDisplayModeGetPixelWidth(mode), cg::CGDisplayModeGetPixelHeight(mode)),
+            points: (cg::CGDisplayModeGetWidth(mode), cg::CGDisplayModeGetHeight(mode)),
+            hz: cg::CGDisplayModeGetRefreshRate(mode),
+        };
+        let current_mode = cg::CGDisplayCopyDisplayMode(display);
+        if current_mode.is_null() {
+            eprintln!("{tag} display {display} has no mode");
+            return;
+        }
+        let current = shape(current_mode);
+        cg::CGDisplayModeRelease(current_mode);
+        let list = cg::CGDisplayCopyAllDisplayModes(display, std::ptr::null());
+        if list.is_null() {
+            eprintln!("{tag} display {display} lists no modes");
+            return;
+        }
+        let mut refs = Vec::new();
+        let mut shapes = Vec::new();
+        for index in 0..cf::CFArrayGetCount(list) {
+            let mode = cf::CFArrayGetValueAtIndex(list, index) as sys::CGDisplayModeRef;
+            if !mode.is_null() && cg::CGDisplayModeIsUsableForDesktopGUI(mode) {
+                refs.push(mode);
+                shapes.push(shape(mode));
+            }
+        }
+        let rates: Vec<f64> = shapes
+            .iter()
+            .filter(|m| m.pixels == current.pixels && m.points == current.points)
+            .map(|m| m.hz)
+            .collect();
+        eprintln!(
+            "{tag} display {display} at {:?} px {:?} pt {} Hz; rates at this size: {rates:?}",
+            current.pixels, current.points, current.hz
+        );
+        match faster_mode(current, &shapes) {
+            Some(index) => {
+                let mut config: sys::CGDisplayConfigRef = null_mut();
+                let mut status = cg::CGBeginDisplayConfiguration(&raw mut config);
+                if status == 0 {
+                    status = cg::CGConfigureDisplayWithDisplayMode(
+                        config,
+                        display,
+                        refs[index],
+                        std::ptr::null(),
+                    );
+                    status = if status == 0 {
+                        cg::CGCompleteDisplayConfiguration(config, sys::CONFIGURE_FOR_APP_ONLY)
+                    } else {
+                        cg::CGCancelDisplayConfiguration(config);
+                        status
+                    };
+                }
+                if status == 0 {
+                    let hz = shapes[index].hz;
+                    eprintln!("{tag} display {display} now {hz} Hz (until this host exits)");
+                } else {
+                    eprintln!("{tag} display {display} mode switch failed (CGError {status})");
+                }
+            }
+            None => eprintln!("{tag} display {display} has no faster mode at this size"),
+        }
+        cf::CFRelease(list);
+    }
 }
 
 type ContentAnswer = Result<Id, String>;
@@ -1177,6 +1317,9 @@ impl Capture {
         crate::permissions::require_screen_recording()?;
         let (content, displays) = shareable_displays()?;
         let picked = pick(&displays, which);
+        if let Ok((_, id)) = picked {
+            raise_refresh_if_asked(id);
+        }
         let result = picked.and_then(|(display, id)| {
             let source = Source::Display(display, id);
             let filter = FilterGen::new(generation, 0);
@@ -1660,108 +1803,5 @@ impl Drop for Capture {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_from_before_the_newest_exclusion_list_is_dropped() {
-        // The stream opened with no list (generation 0); the app's first list is generation 1.
-        assert!(frame_current(0, 0, 0, Some(5)));
-        assert!(!frame_current(0, 0, 1, Some(5)), "the filter does not leave out list 1 yet");
-        // List 1 took effect at mach 100: frames composited before it still show the windows.
-        assert!(!frame_current(1, 100, 1, Some(99)));
-        assert!(frame_current(1, 100, 1, Some(100)));
-        assert!(frame_current(1, 100, 1, None), "no display time: the filter's generation decides");
-        assert!(!frame_current(1, 100, 2, Some(200)), "a newer list is not applied yet");
-    }
-
-    #[test]
-    fn an_older_list_never_replaces_a_newer_on_a_stream() {
-        let filter = FilterGen::new(0, 0);
-        filter.applied(2, 300);
-        filter.applied(1, 400);
-        assert_eq!(filter.generation.load(Ordering::Acquire), 2);
-        assert_eq!(filter.since_mach.load(Ordering::Acquire), 300);
-        filter.applied(3, 500);
-        assert_eq!(filter.generation.load(Ordering::Acquire), 3);
-        assert_eq!(filter.since_mach.load(Ordering::Acquire), 500);
-    }
-
-    #[test]
-    fn a_session_starts_only_on_a_frame_filtered_with_the_newest_list() {
-        let requested = requested_generation();
-        let mut shared = Shared::default();
-        assert!(!filtered_with_newest_list(&shared), "no frame yet");
-        shared.newest_generation = requested;
-        assert!(!filtered_with_newest_list(&shared), "still no frame");
-        shared.dropped = true;
-        assert!(!filtered_with_newest_list(&shared), "a dropped frame is not one");
-    }
-
-    #[test]
-    fn a_stop_from_the_menu_bar_ends_the_share() {
-        let mut at = Vec::new();
-        let ended = restart_allowed(STOPPED_BY_PERSON, "stopped", &mut at, Instant::now());
-        assert_eq!(ended.unwrap_err().to_string(), "sharing was stopped from the macOS menu bar");
-        assert!(at.is_empty());
-    }
-
-    #[test]
-    fn other_stops_restart_until_they_repeat_too_often() {
-        let start = Instant::now();
-        let mut at = Vec::new();
-        for i in 0..MAX_RESTARTS as u64 {
-            let now = start + Duration::from_secs(i);
-            assert!(restart_allowed(-3821, "display changed", &mut at, now).is_ok());
-        }
-        let now = start + Duration::from_secs(MAX_RESTARTS as u64);
-        let ended = restart_allowed(-3821, "display changed", &mut at, now).unwrap_err();
-        assert_eq!(ended.to_string(), "the screen capture keeps stopping (display changed)");
-        // Once the window has passed, a stop restarts again.
-        let later = start + RESTART_WINDOW + Duration::from_secs(MAX_RESTARTS as u64);
-        assert!(restart_allowed(-3821, "display changed", &mut at, later).is_ok());
-    }
-
-    #[test]
-    fn sizes_fit_the_decoder_and_stay_even() {
-        assert_eq!(fit(3456, 2234, None), (3342, 2160));
-        assert_eq!(fit(1920, 1080, Some(1280)), (1280, 720));
-        assert_eq!(fit(1366, 768, None), (1366, 768));
-    }
-
-    #[test]
-    fn refresh_rates_round_and_zero_means_unknown() {
-        assert_eq!(hz_to_fps(120.0), Some(120));
-        assert_eq!(hz_to_fps(119.88), Some(120));
-        assert_eq!(hz_to_fps(59.94), Some(60));
-        assert_eq!(hz_to_fps(0.0), None);
-        assert_eq!(hz_to_fps(f64::NAN), None);
-        assert_eq!(hz_to_fps(500.0), Some(MAX_REFRESH_FPS));
-    }
-
-    #[test]
-    fn the_minimum_frame_interval_stays_clear_of_the_display_cadence() {
-        let seconds = |t: CMTime| t.value as f64 / f64::from(t.timescale);
-        // 60 fps on a 120 Hz panel: below two refreshes (16.67 ms), above one (8.33 ms).
-        let at_60 = seconds(min_frame_interval(60));
-        assert!(at_60 < 2.0 / 120.0 - 0.001 && at_60 > 1.0 / 120.0, "{at_60}");
-        // At the refresh rate itself: below one refresh.
-        assert!(seconds(min_frame_interval(120)) < 1.0 / 120.0 - 0.0005);
-        assert!(seconds(min_frame_interval(0)) > 0.0);
-        assert_eq!(min_frame_interval(1000).timescale, (MAX_REFRESH_FPS * 10) as i32);
-    }
-
-    #[test]
-    fn exclusion_lists_are_sorted_unique_and_skip_zero() {
-        assert_eq!(exclusion_list([456, 0, 123, 456]), vec![123, 456]);
-        assert_eq!(exclusion_list([]), Vec::<u32>::new());
-        assert!(exclusion_list([9, 3, 7]).binary_search(&7).is_ok());
-    }
-
-    #[test]
-    fn dirty_points_become_clamped_pixels() {
-        let rect = to_pixels((10.0, 20.0, 5.0, 5.0), 2.0, (100, 100));
-        assert_eq!(rect, Some(Rect { x: 20, y: 40, width: 10, height: 10 }));
-        assert_eq!(to_pixels((60.0, 60.0, 10.0, 10.0), 2.0, (100, 100)), None);
-    }
-}
+#[path = "capture_tests.rs"]
+mod tests;
