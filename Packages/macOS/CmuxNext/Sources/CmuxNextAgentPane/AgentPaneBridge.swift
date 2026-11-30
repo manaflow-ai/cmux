@@ -27,6 +27,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // in bench fc27ac4f) into the trip here, the main actor's queue, the setup pushes and the reply itself.
         if (message.body as? [String: Any])?["method"] as? String == "ready" {
             AgentPaneLaunchTimings.shared.mark("agent_pane.ready_received")
+            view?.model.pageStamps.mark("page_ready")
         }
         guard isTrusted(message) else {
             logger.error("agent pane message rejected as untrusted name=\(message.name, privacy: .public) url=\(message.frameInfo.request.url?.absoluteString ?? "", privacy: .public)")
