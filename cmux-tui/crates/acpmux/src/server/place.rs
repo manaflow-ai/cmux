@@ -422,6 +422,7 @@ pub(super) fn with_fork(mut reply: Value, params: &Value, enabled: bool) -> Valu
     if let (Some(place), Some(obj)) =
         (crate::fork_place::decide(enabled, parent.as_ref(), key), reply.as_object_mut())
     {
+        let place = crate::fork_place::admit(place);
         if let crate::fork_place::ForkPlace::Fork { machine, client_key } = &place {
             crate::fork_spec::log(
                 &crate::fork_spec::ForkSpec::preset(crate::fork_spec::Preset::CloudPlace),

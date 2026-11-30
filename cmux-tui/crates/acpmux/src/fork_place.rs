@@ -15,6 +15,9 @@
 //! `cloud.machine.fork` and then starts the chat on the copy.
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// The hidden setting that turns fork placement on. Absent, or anything but `true`, is off.
 pub const SETTING: &str = "cloud.autoCloud";
@@ -97,6 +100,52 @@ pub fn to_json(place: &ForkPlace) -> Value {
         }
         ForkPlace::Warm { why } => json!({"at": "warm", "why": why}),
     }
+}
+
+/// The most forks of one parent in flight at once (RFD 0168): past it a new chat takes the
+/// budget's placement, a warm sibling, instead of a ninth copy.
+pub const MAX_FORKS_PER_PARENT: usize = 8;
+
+/// How long a decided fork counts as in flight: a fork answers in 30 to 60 s, and the chat then
+/// starts on it. The daemon never hears the fork's end (the app makes the call), so it ages out.
+pub const IN_FLIGHT: Duration = Duration::from_secs(120);
+
+/// Forks decided per parent machine, each under its client key, with when it was decided.
+#[derive(Debug, Default)]
+pub struct Fanout {
+    by_parent: HashMap<String, Vec<(String, Instant)>>,
+}
+
+impl Fanout {
+    /// `place` past the per-parent cap: a `Fork` of a parent with `MAX_FORKS_PER_PARENT` other
+    /// keys in flight becomes `Warm`; one admitted is counted. The same key again (a retry, which
+    /// the platform answers with the same copy) is admitted and not counted twice.
+    pub fn admit(&mut self, place: ForkPlace, now: Instant) -> ForkPlace {
+        let ForkPlace::Fork { machine, client_key } = &place else { return place };
+        self.by_parent.retain(|_, keys| {
+            keys.retain(|(_, at)| now.duration_since(*at) < IN_FLIGHT);
+            !keys.is_empty()
+        });
+        let keys = self.by_parent.entry(machine.clone()).or_default();
+        if keys.iter().any(|(key, _)| key == client_key) {
+            return place;
+        }
+        if keys.len() >= MAX_FORKS_PER_PARENT {
+            return ForkPlace::Warm {
+                why: format!(
+                    "{machine} already has {MAX_FORKS_PER_PARENT} forks starting; this chat takes a warm machine"
+                ),
+            };
+        }
+        keys.push((client_key.clone(), now));
+        place
+    }
+}
+
+/// This daemon's count of forks in flight, shared by every `_acpmux/place_chat`.
+pub fn admit(place: ForkPlace) -> ForkPlace {
+    static FANOUT: LazyLock<Mutex<Fanout>> = LazyLock::new(Default::default);
+    FANOUT.lock().unwrap_or_else(|e| e.into_inner()).admit(place, Instant::now())
 }
 
 /// A path-safe machine id: 1 to 64 of letters, digits, `_` and `-`.

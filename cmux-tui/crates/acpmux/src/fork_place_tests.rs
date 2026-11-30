@@ -65,3 +65,54 @@ fn the_parent_and_the_reply_round_trip() {
         json!({"at": "fork", "machine": "vm_a", "clientKey": "autocloud-k"})
     );
 }
+
+fn fork(key: &str) -> ForkPlace {
+    ForkPlace::Fork { machine: "vm_parent".into(), client_key: key.into() }
+}
+
+#[test]
+fn a_parent_takes_eight_forks_at_once_and_the_ninth_goes_warm() {
+    let mut fanout = Fanout::default();
+    let now = std::time::Instant::now();
+    for n in 0..MAX_FORKS_PER_PARENT {
+        assert_eq!(fanout.admit(fork(&format!("k{n}")), now), fork(&format!("k{n}")));
+    }
+    match fanout.admit(fork("k9"), now) {
+        ForkPlace::Warm { why } => assert!(why.contains("vm_parent"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // Another parent has its own eight.
+    let other = ForkPlace::Fork { machine: "vm_other".into(), client_key: "k9".into() };
+    assert_eq!(fanout.admit(other.clone(), now), other);
+}
+
+#[test]
+fn a_retry_under_the_same_key_is_admitted_and_counted_once() {
+    let mut fanout = Fanout::default();
+    let now = std::time::Instant::now();
+    for _ in 0..20 {
+        assert_eq!(fanout.admit(fork("same"), now), fork("same"));
+    }
+    for n in 1..MAX_FORKS_PER_PARENT {
+        assert_eq!(fanout.admit(fork(&format!("k{n}")), now), fork(&format!("k{n}")));
+    }
+    assert!(matches!(fanout.admit(fork("one-more"), now), ForkPlace::Warm { .. }));
+}
+
+#[test]
+fn a_fork_ages_out_of_the_count_after_its_bound() {
+    let mut fanout = Fanout::default();
+    let then = std::time::Instant::now();
+    for n in 0..MAX_FORKS_PER_PARENT {
+        fanout.admit(fork(&format!("k{n}")), then);
+    }
+    let later = then + IN_FLIGHT;
+    assert_eq!(fanout.admit(fork("fresh"), later), fork("fresh"));
+}
+
+#[test]
+fn warm_passes_through_uncounted() {
+    let mut fanout = Fanout::default();
+    let warm = ForkPlace::Warm { why: "x".into() };
+    assert_eq!(fanout.admit(warm.clone(), std::time::Instant::now()), warm);
+}
