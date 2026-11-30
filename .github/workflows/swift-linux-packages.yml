@@ -56,7 +56,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: swift-linux-packages-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: swift-linux-packages-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   # A push run finishes, so it can seed the cache; a newer PR head cancels the old one.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -511,7 +511,7 @@ jobs:
               echo "not run: $((left > 0 ? left : 0)) s of the job's time left" > "$RUNNER_TEMP/mac-rows/$n.log"
               rc=124
             else
-              timeout -s TERM -k 30 "$left" \
+              bash scripts/ci/timeout.sh --kill-after=30 "$left" \
                 python3 "$client/ci-client.py" run --class light --kinds mac \
                 --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \

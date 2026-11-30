@@ -160,6 +160,27 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(u.classify_merge({"state": "success", "description": "UI proof is off (x)"})[0], "off")
         self.assertEqual(u.classify_merge({"state": "success", "description": "gui-flows at this head"})[0], "proved")
 
+    def test_report_times_push_to_proof_to_the_posted_record(self) -> None:
+        sha, other = "a" * 40, "b" * 40
+
+        def comment(head, suite, took, pushed, posted):
+            rec = record(suite=suite, head=head)
+            rec["timing"] = {"pushed_at": pushed, "push_to_proof_s": took}
+            return {"body": proof_record.render(rec), "created_at": posted}
+
+        comments = [comment(sha, "ios-flows", 400, "2026-11-29T10:05:50Z", "2026-11-29T12:08:19Z"),
+                    comment(sha, "web-flows", 165, "2026-11-29T13:03:40Z", "2026-11-29T13:06:25Z"),
+                    comment(other, "ios-flows", 60, "2026-11-29T13:03:40Z", "2026-11-29T13:04:40Z"),
+                    {"body": "no record", "created_at": "2026-11-29T13:04:40Z"}]
+        got = u.push_to_proof(comments, sha)
+        self.assertEqual([r["suite"] for r in got], ["ios-flows", "web-flows"])
+        self.assertEqual(got[0]["s"], 7349.0)  # posted 2 h late: the wait counts, not the look's 400 s
+        self.assertEqual(got[1]["s"], 165.0)
+        summary = u.time_summary(got)
+        self.assertEqual(summary["all"]["n"], 2)
+        self.assertEqual(summary["all"]["within_5_min"], 1)
+        self.assertEqual(summary["web-flows"]["p50_min"], 2.8)
+
 
 class PixelDiffTest(unittest.TestCase):
     def test_same_and_changed(self) -> None:
@@ -405,7 +426,8 @@ class RouterTest(unittest.TestCase):
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
         route = wf["jobs"]["route"]
         self.assertIn("ui_status", route["outputs"])
-        sparse = route["steps"][0]["with"]["sparse-checkout"]
+        checkout = next(s for s in route["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        sparse = checkout["with"]["sparse-checkout"]
         self.assertIn("scripts/ci/ui_proof_verdict.py", sparse)
         self.assertIn("scripts/ci/proof_record.py", sparse)
         self.assertTrue(any(s.get("name") == "Post the UI proof status" for s in route["steps"]))
