@@ -51,18 +51,18 @@ import WebKit
     }
 
     @Test func findsASecurityKeyControlByItsLabelOrId() async throws {
-        #expect(try await run(#"<button id="next">Next</button><div id="sk" role="button" aria-label="Use your security key">🔑</div>"#).hit == "sk")
-        #expect(try await run(#"<button id="next">Next</button><button id="passkey-login-btn"><svg></svg></button>"#).hit == "passkey-login-btn")
+        #expect(try await run("<button id='next'>Next</button><div id='sk' role='button' aria-label='Use your security key'>key</div>").hit == "sk")
+        #expect(try await run("<button id='next'>Next</button><button id='passkey-login-btn'><svg></svg></button>").hit == "passkey-login-btn")
     }
 
     @Test func fallsBackToThePasskeyAutofillField() async throws {
-        let (result, hit) = try await run(#"<button id="next">Next</button><input id="user" name="user" autocomplete="username webauthn">"#)
+        let (result, hit) = try await run("<button id='next'>Next</button><input id='user' name='user' autocomplete='username webauthn'>")
         #expect(hit == "user")
         #expect(result["control"] == "autofill")
     }
 
     @Test func leavesAPageWithNoPasskeyControlAlone() async throws {
-        let (result, hit) = try await run(#"<button id="next">Next</button><a id="help" href="#">Help with passkeys</a><input id="pw" type="password">"#)
+        let (result, hit) = try await run("<button id='next'>Next</button><a id='help' href='#'>Help with passkeys</a><input id='pw' type='password'>")
         #expect(hit == nil)
         #expect(result["value"] == .bool(false))
         #expect(result["control"] == "none")
@@ -73,7 +73,7 @@ import WebKit
         let page = BrowserPageSnapshotTests.Page()
         await page.load()
         defer { page.window.isReleasedWhenClosed = false; page.window.close() }
-        try await install(#"<button id="pw">Continue</button><button id="pk">Use a passkey</button>"#, on: page)
+        try await install("<button id='pw'>Continue</button><button id='pk'>Use a passkey</button>", on: page)
         let host = BrowserPasskeyRequestsTests.Host()
         host.front.withLock { _ = $0.insert("tab_0123abcd") }
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
