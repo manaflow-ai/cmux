@@ -124,7 +124,7 @@ jobs:
     name: Cloudflare Durable Object relay
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (cmux-has-netem keeps it on a pool VM, off lane-host runners)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
     timeout-minutes: 30
     permissions:
       contents: read
@@ -212,7 +212,7 @@ jobs:
           name: cmux-cloudflare-relay-edge-hashes-${{ github.sha }}
           path: ${{ runner.temp }}/edge-hashes
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The built Worker under `wrangler dev`, driven over its wire by tests/relay_do_behavior.mjs: the
       # Router and both Durable Objects as the runtime runs them, which `cargo test` cannot reach. Without
@@ -609,7 +609,7 @@ jobs:
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux/cmux-tui
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
 
   # The staging Cloud journey (scripts/cmux-next/cloud-journey-ci.sh, as backend.yml's
@@ -725,7 +725,7 @@ jobs:
         with:
           name: relay-journey-production-baseline
           path: ${{ runner.temp }}/cloud-journey
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: warn
 
   deploy-production:
