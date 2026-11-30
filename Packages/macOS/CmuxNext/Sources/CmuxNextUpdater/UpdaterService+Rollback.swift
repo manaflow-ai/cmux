@@ -160,6 +160,7 @@ extension UpdaterService {
     public func updaterWillInstallUpdate(build: String) {
         installingBuild = build
         stopPrewarmForInstall()
+        recordAcpmuxCaller(toBuild: build)
         guard keptRunningBuild == nil else { return }
         do {
             // The install is waiting: the full check of the copy runs at the next launch (sealPending).

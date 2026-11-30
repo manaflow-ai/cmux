@@ -106,3 +106,17 @@ fn a_pushed_restarts_ledger_row_is_written_by_the_hosts_shell() {
     assert_eq!(row["who"], "host-a host update (session s1)");
     assert_eq!(row["why"], "from b1-old to b2-new");
 }
+
+/// The app's updater (`UpdateAcpmuxCaller.swift`) writes this record before Sparkle replaces the
+/// bundle's `acpmux`: sorted keys, a null session, tool `app updater`. The swap names it.
+#[test]
+fn the_apps_updater_record_names_the_caller_in_the_swap_line() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join(CALLER_FILE),
+        "{\"from\":\"101\",\"host\":\"mac-a\",\"session\":null,\"to\":\"102\",\"tool\":\"app updater\"}\n",
+    )
+    .unwrap();
+    let caller = read(home.path(), SystemTime::now()).expect("a fresh app record is read");
+    assert_eq!(swap_note(Some(&caller)), "asked by mac-a app updater, from 101 to 102");
+}

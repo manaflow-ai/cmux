@@ -65,6 +65,11 @@ umask 077
 mkdir -p "$BRAIN"/{bin,mux,acpmux,daemon,cloud,logs} "$LA"
 chmod 700 "$BRAIN" "$BRAIN"/{bin,mux,acpmux,daemon,cloud,logs}
 
+# The acpmux this replaces restarts on seeing its executable swapped; it names its caller from this record
+# (acpmux update_caller.rs: read when under ten minutes old). An evidence file, never a gate.
+{ [[ -e "$BRAIN/bin/acpmux" ]] && printf '{"from":null,"host":"%s","session":null,"to":null,"tool":"chief install.sh"}\n' \
+  "$(hostname -s 2>/dev/null | tr 'A-Z' 'a-z')" > "$BRAIN/acpmux/update.caller.$$" \
+  && mv -f "$BRAIN/acpmux/update.caller.$$" "$BRAIN/acpmux/update.caller"; } 2>/dev/null || true
 # rm before cp: overwriting a signed Mach-O in place gets it SIGKILLed.
 for pair in "optchat-chief:$CHIEF" "cmux-tui:$TUI" "cmux:$CLI" "acpmux:$ACPMUX"; do
   name="${pair%%:*}" src="${pair#*:}"
