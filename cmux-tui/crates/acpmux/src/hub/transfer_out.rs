@@ -649,7 +649,7 @@ impl Hub {
         }
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
         }
         // An Auto chat changes machine only as a holder change in the Cloud store
@@ -701,7 +701,7 @@ impl Hub {
             None
         };
         // The wait may have outlasted the chat's stay here (another move took it meanwhile).
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
         }
         self.refuse_while_history_awaited(session)?;
@@ -977,7 +977,7 @@ impl Hub {
         }
         let files: Vec<Value> =
             files.into_iter().map(|(path, size)| json!({"path": path, "size": size})).collect();
-        let schema = if session.meta().harness == "cmux-harness" {
+        let schema = if session.read_meta(|m| m.harness.clone()) == "cmux-harness" {
             DURABLE_TRANSFER_SCHEMA
         } else {
             TRANSFER_SCHEMA
@@ -999,7 +999,7 @@ impl Hub {
         let settings = crate::user_settings::text();
         let memory = crate::memory_follow::outgoing(
             settings.as_deref(),
-            &session.meta().session_env,
+            &session.read_meta(|m| m.session_env.clone()),
             self.memory_route_back(),
         );
         if let Some(memory) = memory {
@@ -1115,7 +1115,7 @@ impl Hub {
         Self::moving_as(session, transfer_id)?;
         // Committed already (by the source's own watch, or a retried commit). A stopped chat
         // is closed before its move, so the mark is where it went, not its status.
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Ok(
                 json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
             );
@@ -1146,7 +1146,7 @@ impl Hub {
         self.append(session, "mux", "transferred", moved);
         // Its close says where it went, outcome `moved`: recorded `daemon`/`unrecorded`, a lane's
         // old copy read `unfinished`, and lane-deaths restarted it on the machine it had left.
-        let why = moved_close_why(&to, &session.meta().name);
+        let why = moved_close_why(&to, &session.read_meta(|m| m.name.clone()));
         self.kill_why(session, false, why).await?;
         self.note_shipped(session, transfer_id);
         transfer_precopy::forget_prepared(&dir);
@@ -1186,7 +1186,7 @@ impl Hub {
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
         Self::moving_as(session, transfer_id)?;
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Err(transfer_error(
                 "closed",
                 "the move committed; the chat lives on the target",

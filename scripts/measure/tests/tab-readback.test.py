@@ -80,6 +80,134 @@ class ReadTest(unittest.TestCase):
     def test_a_row_with_nothing_to_click_by_is_not_clicked(self):
         self.assertIn("error", rb.press(1, {"role": "AXStaticText", "_window": 7}))
 
+    def test_a_markdown_row_is_clicked_by_snapshot_token_when_index_is_refused(self):
+        # Step 0ad27be5 (11-29): the right-click on Mango was refused "click: unknown argument
+        # element_index; accepted: ... element_token ...", so Mango stayed pinned and the pin part failed.
+        row, _ = self.read(STATE, rb.mango_row)
+        self.assertEqual(row["element_token"], "s0000077f:7")
+        clicks = []
+
+        def cua(tool, args, timeout=90):
+            if tool == "get_window_state":
+                return STATE
+            clicks.append(args)
+            if "element_index" in args:
+                return {"status": "refused", "refusal": {"code": "invalid_arguments", "message":
+                        "click: unknown argument element_index; accepted: action, button, element_token, pid, "
+                        "scope, target, window_id, x, y"}}
+            return {"ok": True}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, row, "right")
+        finally:
+            rb.lkr.cua = old
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(clicks[0]["element_token"], "s0000077f:7")
+        self.assertEqual(clicks[0]["button"], "right")
+
+    def test_a_stale_token_is_replaced_by_the_windows_newest_snapshot(self):
+        # Step 7772838f (11-29): the row's token came from a walk of every window, and the click was refused
+        # "call get_window_state again to refresh; pid ... has no current snapshot". The window is read again
+        # just before the click, the snapshot id taken from a nested answer, and the row matched by label.
+        row, _ = self.read(STATE, rb.mango_row)
+        fresh = {"content": [{"type": "text", "text": "ok"}],
+                 "structuredContent": dict(STATE, snapshot_id=None, tree_markdown=MARKDOWN.replace("[7]", "[9]"),
+                                           meta={"snapshot_id": "s00000a01"})}
+        calls = []
+
+        def cua(tool, args, timeout=90):
+            calls.append((tool, args))
+            if tool == "get_window_state":
+                return fresh
+            if args.get("element_token") == "s00000a01:9":
+                return {"ok": True}
+            return {"status": "refused", "refusal": {"message": "stale snapshot; call get_window_state again"}}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, row, "right")
+        finally:
+            rb.lkr.cua = old
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual(calls[0][0], "get_window_state")
+        self.assertEqual(calls[0][1]["window_id"], 7)
+        self.assertEqual(calls[1], ("click", {"pid": 1, "window_id": 7, "element_token": "s00000a01:9",
+                                              "button": "right"}))
+
+    def test_the_reread_and_the_click_share_one_mcp_process(self):
+        # Step 7a5e152c (11-29): a fresh read did not help, since every `cua-driver call` was a new process and the
+        # driver keeps a snapshot only in the process that read it. This stand-in driver refuses any token that
+        # its own process did not hand out, as the real one did.
+        import os, sys, tempfile, textwrap
+        tmp = tempfile.mkdtemp()
+        fake = os.path.join(tmp, "cua-driver")
+        with open(fake, "w") as out:
+            out.write("#!" + sys.executable + " -I\n" + textwrap.dedent('''
+                import json, os, sys
+                snap = None
+                for line in sys.stdin:
+                    msg = json.loads(line)
+                    if "id" not in msg:
+                        continue
+                    res = {}
+                    if msg["method"] == "tools/call":
+                        name, args = msg["params"]["name"], msg["params"]["arguments"]
+                        if name == "get_window_state":
+                            snap = "s%d" % os.getpid()
+                            res = {"structuredContent": {"snapshot_id": snap, "tree_markdown":
+                                   \'- [15] AXRow (Mango, Pinned)\\n\'}}
+                        elif args.get("element_token") == "%s:15" % snap:
+                            res = {"structuredContent": {"clicked": True, "button": args.get("button")}}
+                        else:
+                            res = {"isError": True, "content": [{"type": "text", "text": "element_token is stale; "
+                                   "pid 1 has no current snapshot"}]}
+                    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": res}), flush=True)
+            '''))
+        os.chmod(fake, 0o755)
+        old_bin, rb.lkr.cua_binary = rb.lkr.cua_binary, lambda: fake
+        rb.SESSION[:] = []
+        try:
+            reply = rb.press(1, {"role": "AXRow", "label": "Mango, Pinned", "element_index": 15,
+                                 "element_token": "sOLD:15", "_window": 7, "_markdown": True}, "right")
+        finally:
+            rb.lkr.cua_binary = old_bin
+            if rb.SESSION and rb.SESSION[0]:
+                rb.SESSION[0].close()
+            rb.SESSION[:] = []
+        self.assertEqual(reply, {"clicked": True, "button": "right"})
+
+    def test_a_snapshot_id_in_text_is_read(self):
+        self.assertEqual(rb.snapshot_of({"content": [{"text": "snapshot_id: s0000beef\n- [1] AXRow"}]}),
+                         "s0000beef")
+
+    def test_a_refused_index_falls_back_to_the_index_as_token(self):
+        clicks = []
+
+        def cua(tool, args, timeout=90):
+            clicks.append(args)
+            if "element_index" in args:
+                return {"status": "refused", "refusal": {"message": "click: unknown argument element_index; "
+                                                                    "accepted: element_token, pid, window_id"}}
+            return {"ok": True}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, {"role": "AXRow", "element_index": 15, "_window": 7})
+        finally:
+            rb.lkr.cua = old
+        self.assertEqual(reply, {"ok": True})
+        self.assertEqual([sorted(c) for c in clicks], [["element_index", "pid", "window_id"],
+                                                       ["element_token", "pid", "window_id"]])
+        self.assertEqual(clicks[1]["element_token"], "15")
+
+    def test_every_refusal_is_an_error_not_a_click(self):
+        def cua(tool, args, timeout=90):
+            return {"status": "refused", "refusal": {"message": "nope"}}
+        old, rb.lkr.cua = rb.lkr.cua, cua
+        try:
+            reply = rb.press(1, {"role": "AXRow", "element_index": 15, "_window": 7})
+        finally:
+            rb.lkr.cua = old
+        self.assertIn("refused", reply["error"])
+
     def test_an_empty_answer_keeps_the_raw_replies(self):
         found, _ = self.read({"tree_format": "markdown", "tree_markdown": ""})
         self.assertEqual(found, [])
