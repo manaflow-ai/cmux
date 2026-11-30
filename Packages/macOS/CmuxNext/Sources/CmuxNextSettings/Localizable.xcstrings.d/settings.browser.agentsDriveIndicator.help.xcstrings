@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.browser.agentsDriveIndicator.help" : {
+      "comment" : "Help text of the agent drive indicator setting",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marks a browser tab an agent controls in the agent's color, with a Stop button."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يميّز علامة التبويب التي يتحكم فيها وكيل بلونه، مع زر إيقاف."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Označava karticu kojom upravlja agent njegovom bojom, s dugmetom Zaustavi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Markerer en fane, som en agent styrer, i agentens farve med en Stop-knap."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Markiert einen Tab, den ein Agent steuert, in dessen Farbe, mit einer Stopp-Taste."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Marca con el color del agente la pestaña que controla, con un botón Detener."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Marque l'onglet piloté par un agent de sa couleur, avec un bouton Arrêter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Evidenzia con il colore dell'agente la scheda che controlla, con un pulsante Interrompi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "エージェントが操作中のタブをそのエージェントの色で示し、停止ボタンを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "សម្គាល់ផ្ទាំងដែលភ្នាក់ងារបញ្ជាដោយពណ៌របស់វា ជាមួយប៊ូតុងបញ្ឈប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "에이전트가 제어하는 탭을 에이전트 색상으로 표시하고 중지 버튼을 제공합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Markerer en fane som en agent styrer i agentens farge, med en Stopp-knapp."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oznacza kartę sterowaną przez agenta jego kolorem, z przyciskiem Zatrzymaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Marca a aba controlada por um agente com a cor dele, com um botão Parar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Отмечает вкладку, которой управляет агент, его цветом и кнопкой «Стоп»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ทำเครื่องหมายแท็บที่เอเจนต์ควบคุมด้วยสีของเอเจนต์ พร้อมปุ่มหยุด"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir ajanın yönettiği sekmeyi ajanın rengiyle ve Durdur düğmesiyle işaretler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Позначає вкладку, якою керує агент, його кольором і кнопкою «Стоп»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Đánh dấu thẻ do tác tử điều khiển bằng màu của tác tử, kèm nút Dừng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "用代理的颜色标记其控制的标签页，并提供停止按钮。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "以代理的顏色標示其控制的分頁，並提供停止按鈕。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
