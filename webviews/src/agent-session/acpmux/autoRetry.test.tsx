@@ -202,5 +202,8 @@ test("the hook keeps the stretch through an attempt in flight and asks once when
   expect(asks).toBe(0);
   Object.defineProperty(dom!.window.document, "visibilityState", { value: "visible", configurable: true });
   await act(async () => void dom!.window.document.dispatchEvent(new dom!.window.Event("visibilitychange")));
+  // The ask waits for the shown page's first frame: none inside the visibilitychange itself.
+  expect(asks).toBe(0);
+  await wait(50);
   expect(asks).toBe(1);
 });

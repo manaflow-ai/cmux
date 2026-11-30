@@ -150,6 +150,23 @@ export type AutoRetryState = {
 /// new truthy value (a fresh error from the retry) arms the next ask. `busy` is an attempt in flight;
 /// while it holds no ask starts and the failure stretch goes on, so `stillTrying` counts from the first
 /// failure to the first success, not from the latest attempt. `retry` may change identity each render.
+/// Runs `run` in a task after the next frame (rAF, then a timeout), or after a timeout where no frame
+/// clock runs; returns its cancel.
+function afterNextFrame(run: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (typeof requestAnimationFrame !== "function") {
+    timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  }
+  const frame = requestAnimationFrame(() => {
+    timer = setTimeout(run, 0);
+  });
+  return () => {
+    cancelAnimationFrame(frame);
+    if (timer !== undefined) clearTimeout(timer);
+  };
+}
+
 export function useAutoRetry(
   failed: unknown,
   retry: () => void,
@@ -168,10 +185,21 @@ export function useAutoRetry(
   useEffect(() => {
     const loop = new AutoRetryLoop(() => retryRef.current(), mountOptions);
     loopRef.current = loop;
-    const onVisibility = () => loop.wake();
+    // A page turning visible paints its rows first: the wake's ask (a redial, a re-read, its state
+    // updates) runs after that frame, not inside the visibilitychange that shows the page, where an
+    // offline chat's failing retries held the switch's first frame past one 60 Hz frame.
+    let pending: (() => void) | undefined;
+    const onVisibility = () => {
+      pending?.();
+      pending = afterNextFrame(() => {
+        pending = undefined;
+        loop.wake();
+      });
+    };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      pending?.();
       loop.dispose();
       loopRef.current = undefined;
     };
