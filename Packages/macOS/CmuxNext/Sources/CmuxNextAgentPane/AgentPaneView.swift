@@ -200,6 +200,11 @@ public final class AgentPaneView: NSView {
     var reloadCover: AgentPaneReloadCover?
     /// A paint hold has the page drawn outside the window until the hold ends (``drawUnseenForPaintHold()``).
     var drawsUnseenForHold = false
+    /// A Chromium page held away until it painted waits there, drawing, for its frame in its own window
+    /// (``holdPageAway(moved:)``); nil when none waits.
+    var paintedPageFrameWait: DemandTimer?
+    /// Run once a page held away until it painted is back in place with its frame drawn (``whenPageInPlace(_:)``).
+    var pageInPlaceWaiters: [() -> Void] = []
     /// A Chromium page moved here waits for its first layout in a window (`AgentPaneView+MoveCover`).
     var chromiumMove: ChromiumMove?
     /// The wait of a moved page held outside the window (`AgentPaneView+MoveCover`); nil when none is held.

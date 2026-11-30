@@ -93,16 +93,16 @@ struct AgentTabContent {
         // The image's limit takes it only once the page has drawn. A chat read at launch can take
         // longer than that limit (acpmux's attach, and the page holds its first frame until the
         // chat is read), and the frame it would hand the pane to is empty.
-        paneView.launchImageMayClear = { [weak view] in view?.model.hasPainted ?? true }
+        paneView.launchImageMayClear = { [weak view] in view?.pageInPlace ?? true }
         paneView.onLaunchImageCleared = { [weak view] in
             view?.pictureBelowWent()
         }
         // Once the page has faded in over it (`AgentPaneLoadingView.leave`).
-        view.loadingView.whenRevealed { [weak paneView, weak imageView] in
-            guard let imageView else { return }
-            paneView?.clearLaunchImage(ifShowing: imageView)
+        view.loadingView.whenRevealed { [weak view, weak paneView, weak imageView] in
+            view?.whenPageInPlace { guard let imageView else { return }; paneView?.clearLaunchImage(ifShowing: imageView) }
         }
-        view.whenPagePainted { [weak paneView, weak imageView] in
+        // Once the page painted and a Chromium page held away drew its frame (``AgentPaneView/whenPageInPlace(_:)``).
+        view.whenPageInPlace { [weak paneView, weak imageView] in
             guard let imageView else { return }
             paneView?.clearLaunchImage(ifShowing: imageView)
         }
