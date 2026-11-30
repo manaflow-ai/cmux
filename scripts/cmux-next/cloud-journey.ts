@@ -148,7 +148,7 @@ import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComes
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
 import { FAIL_STREAK, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
 import { clientSpans, hopDurations, mintSendTrace, modelFloor, readSendTrace, readStartTrace, sendTraceRows, sendTraceTable, slowestHop, snappyReport, snappyRun, traceMarkdown } from "./cloud-start-trace.ts";
-import { allSpentDetail, claudeLoginCandidates, type LoginPick, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
+import { allSpentDetail, claudeLoginCandidates, type LoginPick, ownLoginRefusal, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
 import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTenant, type StartPath, type StartSample, type StartTarget, startBenchMarkdown, summarize, timeStart, traceFacts } from "./cloud-start-bench.ts";
 
 // The shipped app's CloudMachineCreateFlow.named and the platform's CHAT_START_SHAPE (2/4/20, cmux-platform#1756).
@@ -465,8 +465,15 @@ export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<st
 
 /** Preclaim artifacts are public: retain only the step outcome, never an API response or identifier. */
 export function preclaimPublicStep(step: Step): Step {
-  return { ...step, detail: step.status };
+  // A failed step keeps its leading reason code (`login.all_spent`, `gateway.offline`): a fixed word list, no
+  // account, team, install or token. Without it a public preclaim failed "preclaim burst" in 2 ms reading only
+  // "fail" (runs 46283913220, 46292085312), and the cause stayed unreadable.
+  const code = step.status === "fail" ? PUBLIC_REASON_CODE.exec(step.detail)?.[1] : undefined;
+  return { ...step, detail: code ? `${step.status}: ${code}` : step.status };
 }
+
+/** A reason code at the head of a step's detail: dotted lower-case words, then a colon. */
+const PUBLIC_REASON_CODE = /^((?:login|gateway|preclaim|cloud)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*):/;
 
 /** Preclaim artifacts carry no account, team, install, or run identifiers in their metadata. */
 export function preclaimPublicMeta(): Record<string, string> {
@@ -983,6 +990,31 @@ export function installTokenTeam(token: string): string | null {
 /** The warm's reason as a bare code (`spare.none`, `not_eligible`), else null: never an id or free text. */
 function warmReasonToken(value: unknown): string | null {
   return typeof value === "string" && /^[a-z][a-z0-9_.]{0,39}$/.test(value) && !ID_SHAPE.test(value) ? value : null;
+}
+
+/**
+ * Why a warm named no spare, as the platform said it (SpareWarmRoute: reason, why, spares, spare_skips, fill), in bare
+ * codes and counts only: "reason spare.none; why no_scaler; spares 0; skips capped 2; fill not_due". Empty when the
+ * answer says nothing. Prod stub runs 46306340905 and 46306048363 (codex and claude) recorded only "warm-spare named
+ * no spare" over 11 warms in 168 s, so which gate held the pool empty was not on the row.
+ */
+export function warmMissText(warm: Record<string, unknown> | null | undefined): string {
+  if (!warm || typeof warm !== "object") return "";
+  const token = (v: unknown) => warmReasonToken(v);
+  const parts: string[] = [];
+  const reason = token(warm.reason);
+  if (reason) parts.push(`reason ${reason}`);
+  const why = typeof warm.why === "string" ? token(warm.why) : warm.why && typeof warm.why === "object" ? token((warm.why as Record<string, unknown>).code ?? (warm.why as Record<string, unknown>).reason) : null;
+  if (why) parts.push(`why ${why}`);
+  if (typeof warm.spares === "number" && Number.isFinite(warm.spares)) parts.push(`spares ${warm.spares}`);
+  if (warm.spare_skips && typeof warm.spare_skips === "object") {
+    const skips = Object.entries(warm.spare_skips as Record<string, unknown>).filter(([k, v]) => token(k) && typeof v === "number" && v > 0).map(([k, v]) => `${k} ${v}`);
+    if (skips.length) parts.push(`skips ${skips.slice(0, 8).join(", ")}`);
+  }
+  const fill = warm.fill;
+  const fillWhy = typeof fill === "string" ? token(fill) : fill && typeof fill === "object" ? token((fill as Record<string, unknown>).outcome ?? (fill as Record<string, unknown>).reason ?? (fill as Record<string, unknown>).why) : null;
+  if (fillWhy) parts.push(`fill ${fillWhy}`);
+  return parts.join("; ");
 }
 
 /** Convert the broker's ordered stage timings into the named claim-to-bound split. */
@@ -1982,7 +2014,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
  * A spare warmed for the account with the person's login copied onto it on spare.ready, as the app's SpareReady path.
  * `readyFrame` and `spareRow` time its refill to ready (preclaimRefillToReady); both null with no spare.
  */
-export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases; provider?: "claude" | "codex" };
+export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; warmMiss?: string; phases?: PreclaimPhases; provider?: "claude" | "codex" };
 
 /**
  * Where one spare's preclaim time went, each phase's own ms in order (prepareSpareLogin): the warm that names the spare,
@@ -2129,7 +2161,7 @@ export async function prepareSpareLogin(a: {
       lap("installed_warm");
     }
   }
-  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases, provider };
+  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), warmMiss: spare ? undefined : warmMissText(warm), phases, provider };
 }
 
 /**
@@ -2146,14 +2178,14 @@ export async function warmSpareOnly(a: {
   readyBudgetMs?: number;
   warm?: typeof runWarmSpare;
   ready?: (api: Api, machine: string, budgetMs?: number) => Promise<unknown>;
-}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases }> {
+}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases; warmMiss?: string }> {
   const phases: PreclaimPhases = {};
   let mark = Date.now();
   const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
   const warm = await (a.warm ?? runWarmSpare)(a.cmux, a.api, a.stateDir, a.installToken, a.request);
   lap("warm");
   const spare = typeof warm.machine === "string" ? warm.machine : null;
-  if (!spare) return { spare, ready: false, phases };
+  if (!spare) return { spare, ready: false, phases, warmMiss: warmMissText(warm) };
   const api = Object.assign(Object.create(Object.getPrototypeOf(a.api)), a.api, { team: a.wireTeam ?? a.api.team });
   const ready = await (a.ready ?? waitForSpareReady)(api, spare, a.readyBudgetMs).then(() => true, () => false);
   lap("ready_wait");
@@ -6947,10 +6979,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubLeg = modelStub && Boolean(provider);
         const action = gatewayModeAction(g.body, gatewayOnlyRoute, stubLeg);
         if (action === "keep") return { value: null, detail: `${mode}${online ? ", gateway online" : ""}` };
-        if (action === "offline") throw new Error("gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
+        if (action === "offline") throw new Error("gateway.offline: gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
-        if (r.status !== 200) throw new Error(`was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
         if (stubLeg && mode === "gateway") {
           // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
           gatewayModeBefore = mode;
@@ -6965,6 +6997,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
 
     if (preclaim) {
+      // A preclaim copies its own login onto each spare: with none usable, say why (a reason code) before any claim.
+      const ownRefusal = startBench !== undefined ? null : ownLoginRefusal(claudePick, claudeCandidates.length, claudeLogin, (l) => validLogin("claude", l));
+      if (ownRefusal) {
+        await J.step(ensureBench !== undefined ? "ensure bench" : "preclaim burst", async () => { throw new Error(ownRefusal); });
+        return 1;
+      }
       const userId = String(user?.id ?? user?.user?.id ?? "");
       const accountTeam = team ?? String(user?.personal_team ?? user?.team ?? "");
       const account = `${userId}/${accountTeam}`;
@@ -7091,7 +7129,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : "warm-spare named no spare") + waited + preclaimPhasesText(got.phases) });
+          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
         }
@@ -7120,7 +7158,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });
+          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `the login goes with the agent's start: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
@@ -7185,7 +7223,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const answer = parseWarmHomeAnswer(warm.stdout);
           J.record({ step: name, status: answer.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: answer.reason });
         } catch (error) {
-          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${String((error as Error)?.message ?? error).slice(0, 300)}` });
+          // Run 46294972515 (11-29 18:58Z): the spare took the stub's exec, then 3.8 s later answered 409
+          // vm_not_running, and create built a new VM beside it (claimed_spare false, api 24.7 s). Read the spare's row
+          // then, so the report names what took it out of running (paused, claimed, recycled) instead of only the 409.
+          const message = String((error as Error)?.message ?? error).slice(0, 300);
+          const row = /vm_not_running|HTTP 409/.test(message)
+            ? await api.read("cloud.machine.get", { machine: prepared.spare }).then(
+                (m: any) => `; spare ${prepared!.spare} now ${short({ status: m?.status, host: m?.host ?? null, owner: m?.owner_kind ?? m?.kind, claimed: m?.claimed ?? m?.claimed_by ?? null, paused_at: m?.paused_at ?? null, reason: m?.status_reason ?? m?.reason ?? null, last_op: m?.last_op ?? m?.op ?? null })}`,
+                (e: unknown) => `; spare ${prepared!.spare} row unread: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+              )
+            : "";
+          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${message}${row}` });
         }
       }
     }
