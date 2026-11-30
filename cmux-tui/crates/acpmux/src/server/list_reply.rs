@@ -133,7 +133,7 @@ async fn whole_read(
     conn: &Conn,
     params: &Value,
     tools: bool,
-    reach: crate::hub::Reach,
+    reach: crate::hub::page_replies::Reach,
     cursor: Option<Cursor>,
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
@@ -149,7 +149,12 @@ async fn whole_read(
                 let text = hub.session_list_text_in(params, tools, reach, budget)?;
                 // `page_text` writes a page's cursor first.
                 if reach.is_own() && text.starts_with("{\"nextCursor\"") {
-                    return hub.session_list_text_in(params, tools, crate::hub::Reach::ALL, budget);
+                    return hub.session_list_text_in(
+                        params,
+                        tools,
+                        crate::hub::page_replies::Reach::ALL,
+                        budget,
+                    );
                 }
                 Ok(text)
             })
@@ -160,7 +165,7 @@ async fn whole_read(
 
 /// The rows a list read by `conn` may hold (`mesh_read.rs` `list_reach`): no hub machine's row
 /// for a connection that could open none.
-fn reach(conn: &Conn) -> crate::hub::Reach {
+fn reach(conn: &Conn) -> crate::hub::page_replies::Reach {
     super::mesh_relay::read::list_reach(conn)
 }
 
@@ -289,8 +294,11 @@ pub(super) async fn watch(hub: &Hub, conn: &Conn, params: &Value) -> Result<Valu
     // The position the reply is current to, read once the watch is on: every change after it is
     // a notice on this connection (`row_log.rs`).
     let head = hub.list_cursor().0;
-    let follows =
-        if conn.origin == super::Origin::Peer { crate::hub::Reach::OWN } else { reach(conn) };
+    let follows = if conn.origin == super::Origin::Peer {
+        crate::hub::page_replies::Reach::OWN
+    } else {
+        reach(conn)
+    };
     if let Some(after) = follow_cursor(hub, params)? {
         // Rows changed after the client's cursor, never the list: its cost is the changes.
         if let Some(done) = follow(hub, conn, after, follows, tools).await {
@@ -310,7 +318,7 @@ async fn follow(
     hub: &Hub,
     conn: &Conn,
     after: u64,
-    reach: crate::hub::Reach,
+    reach: crate::hub::page_replies::Reach,
     tools: bool,
 ) -> Option<Result<Value, RpcError>> {
     let text = crate::qos::off_worker(|| {
@@ -351,7 +359,15 @@ async fn watch_list(
     // as the whole list's byte pages, whose cursor the link follows with `_acpmux/sessions`
     // (`peer.rs` `watch_pages`): every page of one order, so no row is skipped.
     if conn.origin == super::Origin::Peer && whole(params) {
-        return whole_read(hub, conn, params, tools, crate::hub::Reach::OWN, Some(cursor)).await;
+        return whole_read(
+            hub,
+            conn,
+            params,
+            tools,
+            crate::hub::page_replies::Reach::OWN,
+            Some(cursor),
+        )
+        .await;
     }
     list(hub, conn, params, Some(cursor)).await
 }

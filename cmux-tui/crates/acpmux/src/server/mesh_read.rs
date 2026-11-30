@@ -599,17 +599,17 @@ pub(crate) async fn mesh_status(
     Some(settle(conn, Some(&device), reply))
 }
 
-/// The rows a list read by `conn` may hold ([`crate::hub::Reach`]): no hub machine's row for a
+/// The rows a list read by `conn` may hold ([`crate::hub::page_replies::Reach`]): no hub machine's row for a
 /// client that may not reach the hub ([`may_reach_hub`]: a web client with the listener token and
 /// no device, or a local one without the daemon's socket), since every open of one would be
 /// refused (`device.required`); every row for any other. A peer daemon's link keeps what it read
 /// before (its watch reads this daemon's own rows, `list_reply.rs`). `may_read` decides the app
 /// and the local socket with no lock taken.
-pub(crate) fn list_reach(conn: &Conn) -> crate::hub::Reach {
+pub(crate) fn list_reach(conn: &Conn) -> crate::hub::page_replies::Reach {
     if conn.origin == Origin::Peer || may_reach_hub(conn) {
-        crate::hub::Reach::ALL
+        crate::hub::page_replies::Reach::ALL
     } else {
-        crate::hub::Reach::NO_HUB
+        crate::hub::page_replies::Reach::NO_HUB
     }
 }
 

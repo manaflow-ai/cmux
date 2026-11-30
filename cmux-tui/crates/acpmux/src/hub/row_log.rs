@@ -272,7 +272,7 @@ impl Hub {
         tools: bool,
         budget: usize,
     ) -> Option<Follow> {
-        self.list_follow_in(after, super::page_first::Reach::own_only(own_only), tools, budget)
+        self.list_follow_in(after, super::page_replies::Reach::own_only(own_only), tools, budget)
     }
 
     /// [`Self::list_follow`] of a list that holds the rows `reach` does: a list with no hub
@@ -280,7 +280,7 @@ impl Hub {
     pub(crate) fn list_follow_in(
         &self,
         after: u64,
-        reach: super::page_first::Reach,
+        reach: super::page_replies::Reach,
         tools: bool,
         budget: usize,
     ) -> Option<Follow> {
