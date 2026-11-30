@@ -67,10 +67,17 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
             if let now { waiting.resume(returning: now) }
         }
         if unanswered { throw LinkError(code: "closed", message: "the Mac closed the silent link") }
-        let holds = lock.withLock { () -> Bool in
+        let (holds, refusedSilent) = lock.withLock { () -> (Bool, Bool) in
             probes += 1
             probing += 1
-            return holdsFirstProbe && probes == 1
+            return (holdsFirstProbe && probes == 1, !accepts && parks > 0)
+        }
+        // An older Mac that refused the park closes the link on silence while the app is away,
+        // so nothing on it answers after the refusal. A probe that answered here let the kept
+        // standby beat the redial at random (run 46250789336: dials=2, first link kept, not closed).
+        if refusedSilent {
+            lock.withLock { probing -= 1 }
+            throw LinkError(code: "timeout", message: "the Mac closed the refused park's link on silence")
         }
         if holds {
             await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
