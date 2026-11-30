@@ -1862,3 +1862,7 @@ mod restart_notice_tests;
 #[cfg(test)]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;
+
+#[cfg(test)]
+#[path = "handlers_cost_bench.rs"]
+mod handlers_cost_bench;
