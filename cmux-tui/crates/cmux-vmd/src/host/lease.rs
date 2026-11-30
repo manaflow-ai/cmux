@@ -218,6 +218,7 @@ mod tests {
             on_disk: state == RunState::Paused,
             state_since_ms: since,
             shared_base: false,
+            lost: None,
         }
     }
 

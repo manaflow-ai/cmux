@@ -1020,6 +1020,7 @@ pub mod sidebar_sections;
 pub mod sidebar_session_tree;
 pub mod tab_drag_ghost;
 pub mod tab_drag_rules;
+pub mod window_membership;
 pub mod window_registry;
 pub mod window_registry_store;
 #[cfg(test)]
