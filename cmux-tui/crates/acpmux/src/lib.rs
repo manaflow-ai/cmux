@@ -225,6 +225,8 @@ pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
+#[doc(hidden)]
+pub mod joined_forward;
 mod joined_model_plane;
 pub mod terminal_autocompact;
 pub mod turns_file;
