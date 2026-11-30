@@ -69,8 +69,8 @@ enum ResizeStepLog {
         if isStreaming { ResizeCommitMarks.arm(kind: kind.rawValue, step: steps, start: begun) }
         if newGesture {
             // The mode this gesture runs in, from the app itself (a harness checks it rather than infer it).
-            // feat-cmux-next has no in-tree pages (the in-tree line is held, PR #47146): layer-hosted pages.
-            write(kind, "gesture", 0, detail: " in_tree=absent source=feat-cmux-next")
+            let pages = InTreePages.shared
+            write(kind, "gesture", 0, detail: " in_tree=\(pages.status.replacingOccurrences(of: " ", with: "_")) source=\(pages.source)")
         }
         StepStartProbe.stepBegan(kind) // bench branch only
         lastKind = kind
