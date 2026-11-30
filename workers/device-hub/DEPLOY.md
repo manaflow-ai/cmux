@@ -173,7 +173,7 @@ ssh mini-cmux15 'cd ~/device-hub-work/src && export PATH=$HOME/.local/bin:$PATH 
 ssh mini-cmux15 'cd ~/device-hub-work/src && export PATH=$HOME/.local/bin:$PATH \
   && node scripts/gen-dev-secrets.mjs .dev.vars \
   && npx wrangler dev --ip 0.0.0.0 --port 8799 --persist-to ~/device-hub-work/state'
-curl -fsS http://cmux15.tail137216.ts.net:8799/v1/health
+curl -fsS http://cmux15.example.ts.net:8799/v1/health
 ```
 
 This is plain HTTP on the tailnet. The cmux apps' App Transport Security

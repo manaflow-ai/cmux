@@ -6,7 +6,7 @@ import Foundation
 /// `default`) clears it: the build's own Cloud service again.
 ///
 /// Allowed: the shared development deployment (`dev`, its API origin, a `preview-N` Worker), a
-/// tailnet origin (`https://<machine>.tail137216.ts.net[:port]`, one tag's stack on the dev VM, on the
+/// tailnet origin (`https://<machine>.<tailnet>.ts.net[:port]`, one tag's stack on the dev VM, on the
 /// team's tailnet only) and a tag
 /// stack's public origin (`https://api.s<N>.wdev.cmux.dev`, the same stack behind the authenticating
 /// gateway, for a phone off the tailnet; SECURITY.md). Anything else is refused and changes nothing.
@@ -82,7 +82,7 @@ public struct CloudBackendOverride: Sendable, Equatable {
         if let slot = Self.publicStackSlot(host), url.port == nil {
             return URL(string: "https://\(label).\(slot).wdev.cmux.dev")
         }
-        guard host.hasSuffix(Self.teamTailnetSuffix), let port = url.port, port + offset <= 65_535 else { return nil }
+        guard let suffix = Self.teamTailnetSuffix, host.hasSuffix(suffix), let port = url.port, port + offset <= 65_535 else { return nil }
         return URL(string: "https://\(host):\(port + offset)")
     }
 
@@ -125,7 +125,7 @@ public struct CloudBackendOverride: Sendable, Equatable {
         if let slot = Self.publicStackSlot(host), host.hasPrefix("api."), port.isEmpty {
             return URL(string: "https://api.\(slot).wdev.cmux.dev")
         }
-        guard let name = host.dropSuffix(teamTailnetSuffix), isTailnetMachine(name) else { return nil }
+        guard let suffix = teamTailnetSuffix, let name = host.dropSuffix(suffix), isTailnetMachine(name) else { return nil }
         return URL(string: "https://\(host)\(port)")
     }
 
@@ -156,7 +156,22 @@ public struct CloudBackendOverride: Sendable, Equatable {
     /// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it. Any other
     /// `*.ts.net` name is refused: a Tailscale Funnel name of another tailnet is public. Rust
     /// `TEAM_TAILNET_SUFFIX` and `review_mac.py` hold the same.
-    static let teamTailnetSuffix = ".tail137216.ts.net"
+    /// The team's tailnet MagicDNS suffix (`.<tailnet>.ts.net`). It is private, so it is not in source:
+    /// the app's Info.plist key `CMUXTeamTailnetSuffix` carries the build setting
+    /// `CMUX_TEAM_TAILNET_SUFFIX` (a dev build sets it), else the launch environment's
+    /// `CMUX_TEAM_TAILNET_SUFFIX`; without either no tailnet origin is allowed. A test run uses
+    /// `.example.ts.net`.
+    static let teamTailnetSuffix: String? = {
+        let environment = ProcessInfo.processInfo.environment
+        if environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil
+            || NSClassFromString("XCTestCase") != nil {
+            return ".example.ts.net"
+        }
+        let raw = (Bundle.main.object(forInfoDictionaryKey: "CMUXTeamTailnetSuffix") as? String)
+            .flatMap { $0.isEmpty ? nil : $0 } ?? environment["CMUX_TEAM_TAILNET_SUFFIX"] ?? ""
+        let value = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        return value.hasPrefix(".") && value.hasSuffix(".ts.net") && value.count > 7 ? value : nil
+    }()
 
     /// One machine name of the team's tailnet: a single non-empty DNS label of letters, digits and hyphens.
     private static func isTailnetMachine(_ name: String) -> Bool {

@@ -116,7 +116,7 @@ fn every_fresh_build_signs_in_on_a_trusted_address() {
         ),
         (
             "tagged dev build pinned to its tag's backend",
-            "https://cmux-dev-backend-1.tail137216.ts.net:4123",
+            "https://dev-backend.example.ts.net:4123",
             tagged_bundle.as_str(),
             Some(tag),
             DEV_PROJECT_TRUSTS_STAGING,
@@ -220,9 +220,8 @@ fn a_refused_url_reads_as_its_origin() {
         Some("https://cmux-staging.vercel.app")
     );
     assert_eq!(
-        rejected_origin("https://cmux-dev-backend-1.tail137216.ts.net:4123/handler/sign-in")
-            .as_deref(),
-        Some("https://cmux-dev-backend-1.tail137216.ts.net:4123")
+        rejected_origin("https://dev-backend.example.ts.net:4123/handler/sign-in").as_deref(),
+        Some("https://dev-backend.example.ts.net:4123")
     );
     assert_eq!(rejected_origin("http://[::1]:9000/x").as_deref(), Some("http://[::1]:9000"));
     assert_eq!(rejected_origin("garbage"), None);

@@ -211,7 +211,7 @@ fn backend_origin_aliases_remain_within_the_declared_allowlist() {
     }
 }
 
-const TAILNET: &str = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
+const TAILNET: &str = "https://dev-backend.example.ts.net:3850";
 const PUBLIC_STACK: &str = "https://api.s7.wdev.cmux.dev";
 
 /// The tag hand-off's file (`backend.json` in the bundle's folder), as review.sh writes it.
@@ -269,11 +269,11 @@ fn a_tag_file_naming_anything_else_fails_closed() {
     let resolver = Resolver::new(bundle, &home.0).unwrap();
     for body in [
         r#"{"backend":"https://attacker.example"}"#,
-        r#"{"backend":"http://cmux-dev-backend-1.tail137216.ts.net:3850"}"#,
+        r#"{"backend":"http://dev-backend.example.ts.net:3850"}"#,
         r#"{"backend":"https://ts.net"}"#,
-        r#"{"backend":"https://cmux-dev-backend-1.tail137216.ts.net.attacker.example"}"#,
-        r#"{"backend":"https://cmux-dev-backend-1.tail137216.ts.net/path"}"#,
-        r#"{"backend":"https://user@cmux-dev-backend-1.tail137216.ts.net"}"#,
+        r#"{"backend":"https://dev-backend.example.ts.net.attacker.example"}"#,
+        r#"{"backend":"https://dev-backend.example.ts.net/path"}"#,
+        r#"{"backend":"https://user@dev-backend.example.ts.net"}"#,
         r#"{"backend":"https://100.70.231.80"}"#,
         r#"{"backend":7}"#,
         "{bad",
@@ -350,28 +350,26 @@ fn the_persisted_read_never_takes_the_tag_file() {
 
 #[test]
 fn tailnet_origins_are_https_machine_names_only() {
-    for origin in [
-        TAILNET,
-        "https://cmux-dev-backend-1.tail137216.ts.net",
-        "https://cmux-dev-backend-1.tail137216.ts.net/",
-    ] {
+    for origin in
+        [TAILNET, "https://dev-backend.example.ts.net", "https://dev-backend.example.ts.net/"]
+    {
         let parsed = Environment::parse(origin).unwrap();
         assert_eq!(parsed.configuration().api_origin, origin.trim_end_matches('/'), "{origin}");
     }
     for origin in [
-        "http://cmux-dev-backend-1.tail137216.ts.net:3850",
+        "http://dev-backend.example.ts.net:3850",
         "https://ts.net",
-        "https://tail137216.ts.net",
-        "https://cmux-dev-backend-1.tail137216.ts.net.attacker.example",
-        "https://cmux-dev-backend-1.tail137216.ts.net/v1",
-        "https://cmux-dev-backend-1.tail137216.ts.net?x=1",
-        "https://user@cmux-dev-backend-1.tail137216.ts.net",
-        "https://cmux_dev.tail137216.ts.net",
+        "https://example.ts.net",
+        "https://dev-backend.example.ts.net.attacker.example",
+        "https://dev-backend.example.ts.net/v1",
+        "https://dev-backend.example.ts.net?x=1",
+        "https://user@dev-backend.example.ts.net",
+        "https://cmux_dev.example.ts.net",
         // Another tailnet's machine (a Funnel name is public) or a name under ours that is no machine.
-        "https://cmux-dev-backend-1.tail9999.ts.net:3850",
+        "https://dev-backend.tail9999.ts.net:3850",
         "https://evil.ts.net",
-        "https://a.b.tail137216.ts.net",
-        "https://.tail137216.ts.net",
+        "https://a.b.example.ts.net",
+        "https://.example.ts.net",
         // Under cmux.dev but no tag stack's API host.
         "https://mobile.s7.wdev.cmux.dev",
         "https://api.s7.wdev.cmux.dev:8443",

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_sr2_supervisor_socket_means_managed_compaction() {
-    let gateway = Some("http://sr2-gateway.tail137216.ts.net:4016");
+    let gateway = Some("http://sr2-gateway.example.ts.net:4016");
     assert_eq!(compaction(Some("/tmp/sr2-claude2-1/hook.sock"), gateway), Compaction::Managed);
     assert_eq!(compaction(Some("/tmp/x/hook.sock"), None), Compaction::Managed);
     assert_eq!(compaction(Some("  "), gateway), Compaction::Unmanaged);
@@ -11,8 +11,8 @@ fn the_sr2_supervisor_socket_means_managed_compaction() {
 #[test]
 fn plain_claude_on_the_sr2_gateway_is_unmanaged() {
     for url in [
-        "http://sr2-gateway.tail137216.ts.net:4016",
-        "HTTP://SR2-GATEWAY.tail137216.ts.net:4016/",
+        "http://sr2-gateway.example.ts.net:4016",
+        "HTTP://SR2-GATEWAY.example.ts.net:4016/",
         "http://127.0.0.1:31416",
         "http://localhost:31416/v1",
     ] {

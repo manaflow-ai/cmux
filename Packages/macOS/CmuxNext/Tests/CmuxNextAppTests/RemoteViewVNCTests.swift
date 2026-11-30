@@ -44,7 +44,7 @@ struct RemoteViewVNCPolicyTests {
     let policy = RemoteViewTabPolicy()
 
     @Test(arguments: ["mock", "127.0.0.1", "100.70.231.80", "100.127.0.1", "10.0.0.5", "172.20.21.138", "192.168.1.2",
-                      "mini.tail137216.ts.net", "studio.local", "cmux10s-mac-mini"])
+                      "mini.example.ts.net", "studio.local", "cmux10s-mac-mini"])
     func privateHostsConnect(_ host: String) throws {
         let record = try #require(RemoteViewTabRecord(host: host, vncPort: 5900))
         #expect(policy.decide(record: record, source: .person, paneAvailable: true) == .connect(record))
