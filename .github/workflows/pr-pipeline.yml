@@ -72,7 +72,8 @@ on:
         value: ${{ jobs.ios-fast-runner.outputs.proof }}
       # A reused pass (ios-fast-runner found one on the same inputs, so ios-fast never took a Mac) is success.
       ios_fast_verdict:
-        value: ${{ jobs.ios-fast.outputs.verdict || (jobs.ios-fast-runner.outputs.reused == 'true' && 'success' || '') }}
+        # A Mac with no iOS 26 iPhone simulator hands the verdict to ios-fast-elsewhere (the picker's retry Mac).
+        value: ${{ jobs.ios-fast-elsewhere.outputs.verdict || jobs.ios-fast.outputs.verdict || (jobs.ios-fast-runner.outputs.reused == 'true' && 'success' || '') }}
     secrets:
       # The org's manaflow-glaeda-route App key (read-only on runners), for the ios-runner job's live read of the
       # owned simulator Macs. Optional: without it the picker reads with the run's token.
@@ -1075,9 +1076,10 @@ jobs:
       id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
+      moved: ${{ steps.simulator.outputs.moved }}
     env:
       CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.ios-fast-runner.outputs.label, 'glaeda-') && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_CI_XCODE_APP_PR || '' }}
-    steps:
+    steps: &ios-fast-steps
       # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
       # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes
       # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
@@ -1117,6 +1119,18 @@ jobs:
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      # The kit tests need an iOS 26 iPhone simulator. A sim-first Mac without one (cmux10s-mac-mini-glaeda-20, a
+      # preview host whose runner kept the label) failed the verdict on cmux#67616 four times (jobs 141591007192,
+      # 141603576921, 141626449123, 141634756719), and each red cost a rerun or an empty commit that could land on
+      # the same Mac. Here such a Mac hands the verdict to ios-fast-elsewhere, which runs these same steps on the
+      # picker's retry Mac (retry_runs_on), in this run; the steps below skip. ios-fast-elsewhere shares these steps
+      # and fails here instead. Detector: tests/test_ci_ios_fast_sim_preflight.py.
+      - name: Preflight the iOS simulator
+        id: simulator
+        env:
+          PLAN: ${{ needs.ios-fast-runner.outputs.plan }}
+          HAND_OFF: ${{ github.job == 'ios-fast' }}
+        run: bash scripts/ci/ios_fast_sim_preflight.sh
       # A hosted Mac (the picker's fallback when every owned simulator Mac is busy, or a fork) has no warm
       # xcframework and no build fleet client, so scripts/ci/ios_link_ffi.sh built the FFI here: 286 s of the 645 s
       # build on cmux#61812 (2026-11-27, blacksmith-6vcpu-macos-26). ios-link-ffi-cache-seed.yml saves that framework
@@ -1129,6 +1143,7 @@ jobs:
       # copy stamped with this tree's FFI key, not only a hosted one. Detector: tests/test_ci_ios_fast_cold_mac.py.
       - name: CmuxMobileLinkFFI.xcframework key (no warm copy)
         id: xcf-key
+        if: ${{ steps.simulator.outputs.moved != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1227,6 +1242,7 @@ jobs:
           printf '%s\n' "$key" > "$RUNNER_TEMP/link-ffi-fleet.key"
           echo "CmuxMobileLinkFFI.xcframework: the build fleet's cached copy ($key)"
       - name: Build the changed iOS target and run its tests
+        if: ${{ steps.simulator.outputs.moved != 'true' }}
         env:
           PLAN: ${{ needs.ios-fast-runner.outputs.plan }}
           # RFD 0051 route 9: the app build on the build fleet's Linux pool. Unset is shadow (the Mac's verdict, the
@@ -1238,13 +1254,13 @@ jobs:
           bash scripts/ci/ios_fast_verdict.sh
       # The pass ios-fast-runner's lookup reuses (scripts/ci/job_reuse.py): same-repository runs only.
       - name: Record this pass for the same inputs
-        if: ${{ success() && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ success() && steps.simulator.outputs.moved != 'true' && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/ci-job-pass"
           printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
       - name: Save the pass
-        if: ${{ success() && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ success() && steps.simulator.outputs.moved != 'true' && needs.ios-fast-runner.outputs.reuse_key != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -1256,10 +1272,28 @@ jobs:
       # pr-router.yml's ios-fast-status posts this as `cmux/ios-fast`.
       - name: Record the verdict
         id: verdict
-        if: ${{ success() || failure() }}
+        if: ${{ (success() || failure()) && steps.simulator.outputs.moved != 'true' }}
         env:
           STATUS: ${{ job.status }}
         run: echo "verdict=$STATUS" >> "$GITHUB_OUTPUT"
+
+  # The ios fast verdict on the picker's retry Mac (retry_runs_on, a Blacksmith pool) when the Mac ios-fast took has
+  # no iOS 26 iPhone simulator: the same steps (the ios-fast-steps anchor), in this run, so the verdict comes from a
+  # Mac that can run it and no one reruns the job or pushes an empty commit to move it.
+  ios-fast-elsewhere:
+    name: ios fast verdict (another Mac)
+    needs: [ios-fast-runner, ios-fast]
+    if: ${{ !cancelled() && needs.ios-fast.outputs.moved == 'true' }}
+    runs-on: ${{ fromJSON(needs.ios-fast-runner.outputs.retry_runs_on) }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    env:
+      CMUX_CI_XCODE_APP: ""
+    steps: *ios-fast-steps
 
   # The `mac` job: the Mac tier of a feat-cmux-next pull request, the fast tier's Swift suites, which was
   # cmux-next.yml's fast-tier job (and its build-fleet variants) on a pull request. The Swift canary is a `linux`
