@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46457747110",
+  "recorded_at": "2026-11-30T16:27:29Z",
+  "reason": "cmux-tui 96ceafde4e3c changes the image's cmux-tui (pinned 1b2c20a93858)",
+  "dry_run": false,
+  "cmux_tui": "96ceafde4e3ca1ea3f32ee74f9b7b9aa261fce1f",
+  "fixes": [
+    {
+      "sha": "359fe8905bce38a5287ce0bcf174e88eb377ea2d",
+      "mergedAt": "2026-11-30T15:21:53Z",
+      "subject": "cloud: name why a carried GitHub login fails (rejected, SSO) and add cmux github login check (#68634)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T16:27:29Z",
+    "snapshot_id": "sh-902aecbefcff4de78782ba0875d03ca8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46457747110): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fdbf7166d641d92ff1c86c426bbef28f217d2506",
+    "image": "cloud-native-auto-96ceafde-46457747110-1",
+    "revision": "ci-46457747110-1",
+    "at": "2026-11-30T16:27:29Z"
+  },
+  "rolled_back": false
+}
