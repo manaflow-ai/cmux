@@ -107,8 +107,11 @@ def case_url(item):
     path = item.get("path_or_url") or "frame.html"
     if "#" in path:
         return f"{BASE}/{path.lstrip('/')}"
-    query = urllib.parse.urlencode({k: str(v) for k, v in (item.get("params") or {}).items()})
-    return f"{BASE}/{path.lstrip('/')}" + (f"?{query}" if query else "")
+    # fontStandIn=1: the gallery draws the system font's names in its Inter stand-in here too, the face a
+    # Linux host draws (frame/systemFontStandIn.ts), so the two hosts' pixels compare.
+    params = {**(item.get("params") or {}), "fontStandIn": "1"}
+    query = urllib.parse.urlencode({k: str(v) for k, v in params.items()})
+    return f"{BASE}/{path.lstrip('/')}?{query}"
 
 
 # What a Linux render can differ by: the scale, the viewport, the faces the stage asked for and got,
@@ -130,13 +133,52 @@ READ_ENV = """(() => {
 })()"""
 
 
+def eval_value(out):
+    """The value `cmux browser eval` printed: its output is `tab <id>` and `value  <value>` lines."""
+    for line in out.splitlines():
+        if line.startswith("value"):
+            return line[len("value"):].strip()
+    return out
+
+
 def page_json(script):
     code, out = cli("browser", TARGET[0], "eval", script)
     try:
-        value = json.loads(out)
+        value = json.loads(eval_value(out))
         return json.loads(value) if isinstance(value, str) else value
     except ValueError:
         return {"eval": [code, out[:400]]}
+
+
+def viewport():
+    value = page_json("JSON.stringify([innerWidth, innerHeight])")
+    return tuple(value) if isinstance(value, list) and len(value) == 2 else None
+
+
+def fit_viewport(width, height, attempts=6):
+    """Resizes the window until the browser pane's viewport is width x height CSS px, as the Linux
+    runner's is (its context viewport). The pane is one split of the window, so each axis is solved by
+    secant steps: window size against viewport size, measured. Returns the viewport it reached."""
+    frame = (rpc("debug.window_frame") or {}).get("frame")
+    seen = viewport()
+    if not frame or not seen:
+        return seen
+    x, y, window_w, window_h = (frame[k] for k in ("x", "y", "width", "height")) if isinstance(frame, dict) else frame
+    slope = [1.0, 1.0]
+    for _ in range(attempts):
+        if seen == (width, height):
+            break
+        target_w = window_w + (width - seen[0]) * slope[0]
+        target_h = window_h + (height - seen[1]) * slope[1]
+        rpc("debug.window_frame", {"frame": [x, y, round(target_w), round(target_h)]})
+        now = wait_stable(viewport, f"viewport {width}x{height}", timeout=5, interval=0.15, raise_on_timeout=False) or viewport()
+        if not now:
+            break
+        for axis, (moved, grew) in enumerate(((target_w - window_w, now[0] - seen[0]), (target_h - window_h, now[1] - seen[1]))):
+            if moved and grew:
+                slope[axis] = max(0.5, min(abs(moved / grew), 6.0))
+        window_w, window_h, seen = target_w, target_h, now
+    return seen
 
 
 def safe(name):
@@ -154,6 +196,12 @@ def render(item, engine):
                              "key": key, "files": variants[engine].get("files"),
                              "revision": variants[engine].get("revision", variants[engine].get("rev", INPUT_KEYS.get("revision"))),
                              "store": f"{family}-mac-gallery-{engine}-{key}"}
+    params = item.get("params") or {}
+    want = (int(params.get("width", 1280)), int(params.get("height", 800)))
+    got = fit_viewport(*want)
+    row["viewport"] = {"want": list(want), "got": list(got) if got else None}
+    if got != want:
+        row["viewport_error"] = f"viewport {got} after resizing, case asks {want[0]}x{want[1]}"
     url = case_url(item)
     code, out = cli("browser", TARGET[0], "navigate", url)
     if code != 0:
