@@ -2597,6 +2597,12 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat saved before synthetic full access existed (e.g. an older or hibernated
+        // Antigravity session) still gets its synthetic Full access row on restore.
+        let family = crate::web_modes::family_of(&meta);
+        if let Some(modes) = meta.modes.as_mut() {
+            start_mode::augment_standin_modes(&family, modes);
+        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
