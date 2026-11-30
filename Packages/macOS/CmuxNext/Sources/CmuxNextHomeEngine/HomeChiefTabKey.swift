@@ -29,11 +29,6 @@ public final class HomeChiefTabKey {
         dockRule("dock.chief_tab_open", OpenRequest(chief: chief, workspaces: workspaces.map(DockWorkspace.init)), fallback: false)
     }
 
-    /// The key of the next creation: the pending one, else a new one.
-    func forCreate() -> String {
-        step(.begin(chiefTabOpen: false, fresh: pending ?? make())).send ?? ""
-    }
-
     /// The chief tab is present: the next creation takes a new key.
     func settle() { _ = step(.settle) }
 

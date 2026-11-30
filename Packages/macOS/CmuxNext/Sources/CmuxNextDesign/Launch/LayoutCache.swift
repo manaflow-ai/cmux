@@ -391,11 +391,6 @@ public nonisolated struct LayoutCacheFFI {
         return decode(LayoutCacheApplied.self, cmux_layout_cache_reconcile(cachedJSON, liveJSON))
     }
 
-    public static func reconcileStrip(_ cached: [LayoutCacheTabSlot], live: [String], defaultWidth: Double) -> LayoutCacheStripApplied? {
-        guard let cachedJSON = json(cached), let liveJSON = json(live) else { return nil }
-        return decode(LayoutCacheStripApplied.self, cmux_layout_cache_reconcile_strip(cachedJSON, liveJSON, defaultWidth))
-    }
-
     /// Wall clock ms, for `usable`'s picture age.
     public static func wallClockMs() -> UInt64 { UInt64(exactly: (Date().timeIntervalSince1970 * 1000).rounded(.down)) ?? 0 }
 }

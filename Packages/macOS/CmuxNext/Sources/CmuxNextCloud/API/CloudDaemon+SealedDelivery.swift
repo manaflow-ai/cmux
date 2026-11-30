@@ -68,15 +68,6 @@ extension CloudDaemon {
         return .failed(code: code)
     }
 
-    /// Removes the person's carried GitHub login from machine `id`.
-    public func forgetGitHubLogin(_ id: String) async -> GitHubLoginCarry {
-        let answer: [String: Any]
-        do { answer = try await sealedLine(id, ["op": "replace-git-host-token", "host": "github.com"], deadline: .seconds(60)) } catch {
-            return .failed(code: "transport")
-        }
-        return answer["ok"] as? Bool == true ? .forgotten : .failed(code: answer["error_code"] as? String ?? "transport")
-    }
-
     /// One `carrier secrets` request with its own deadline; its answer line as an object.
     private func sealedLine(_ id: String, _ fields: [String: any Sendable], deadline: Duration) async throws -> [String: Any] {
         guard let machineIO else { throw CloudAPIError.transport("this build has no bundled cmux") }

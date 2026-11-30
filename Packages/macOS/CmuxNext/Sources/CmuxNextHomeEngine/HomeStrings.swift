@@ -94,12 +94,6 @@ public nonisolated enum HomeStrings {
     public static var deleteChiefButton: String {
         String(localized: "home.chief.delete.button", defaultValue: "Delete Chief", table: "Home", bundle: .localizedModule)
     }
-    /// The welcome's call-out of Go to Workspace; the argument is its shortcut (`⌘P`).
-    static func chiefWelcomeGoTo(_ keys: String) -> String {
-        String(format: String(localized: "home.chief.welcome.goTo",
-                              defaultValue: "**Press `%@` to go anywhere.** It jumps to any open workspace, tab or agent, so it's the first shortcut to learn.",
-                              table: "Home", bundle: .localizedModule), keys)
-    }
     /// A chord in the welcome's shortcut list, as a localized Markdown format: `` `⌘J` then `S` ``
     /// (`%1$@` the first key, `%2$@` the second).
     static var chiefWelcomeChordFormat: String {

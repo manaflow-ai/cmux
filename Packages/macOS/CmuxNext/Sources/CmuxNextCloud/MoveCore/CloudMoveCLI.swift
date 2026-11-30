@@ -252,11 +252,6 @@ public nonisolated struct CloudMoveCLI: Sendable {
         return StartChatPreflight(answer: answer)
     }
 
-    /// The start's machine size for the folder `local` (``StartChatPreflight/size(folder:)``), its refusal thrown.
-    public func startChatSize(local: String) async throws -> CloudChatSize? {
-        try await startChatPreflightAnswer(local: local).size(folder: Self.shownFolder(local))
-    }
-
     /// `local` as the person reads it: under the home folder as `~/…`.
     public static func shownFolder(_ local: String, home: String = NSHomeDirectory()) -> String {
         local == home || local.hasPrefix(home + "/") ? "~" + local.dropFirst(home.count) : local
@@ -464,15 +459,6 @@ public nonisolated struct CloudMoveCLI: Sendable {
         return machine
     }
 
-    /// A start's wait on a spare warm's login copy onto `machine` (Rust's `wait-copy`, at most 80 s): returns once no
-    /// copy of `provider`'s login onto it is in flight, at once for a provider the warm does not copy.
-    public func startChatWaitCopy(machine: String, provider: String) async {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
-        let wait: [String: Any] = ["account": "wait", "waitCopy": ["machine": machine, "provider": provider]]
-        guard let payload = try? JSONSerialization.data(withJSONObject: wait, options: [.sortedKeys]) else { return }
-        _ = try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation", stdin: nil)
-    }
-
     /// The teams the Cloud wire subscribes in (Rust's `wireTeams`, the `install` token on stdin): `active` first, then
     /// the install token's team when it is another. Nil on any failure (the caller keeps `active` alone).
     public func startChatWireTeams(active: String?, install: String?) async -> [String]? {
@@ -491,18 +477,6 @@ public nonisolated struct CloudMoveCLI: Sendable {
         guard let binary else { return nil }
         let install = try? await identity.installToken()
         return await CloudMoveCLI(binary: binary).startChatWireTeams(active: active, install: install)
-    }
-
-    /// Whether a warm installed `account`'s `provider` login on `machine` recently and no newer copy onto it is in flight
-    /// (Rust's `loginReceipt`): the start then checks and passes no login of its own. False on any failure.
-    public func startChatLoginReceipt(machine: String, account: String, provider: String, scope: [String: String]? = nil) async -> Bool {
-        struct Call: Encodable { var verb = "start-chat-warm-spare"; var request: String }
-        var ask: [String: Any] = ["account": account, "loginReceipt": ["machine": machine, "provider": provider]]
-        if let scope { ask["scope"] = scope }
-        guard let payload = try? JSONSerialization.data(withJSONObject: ask, options: [.sortedKeys]),
-              let read = try? await run(Call(request: String(decoding: payload, as: UTF8.self)), reading: "reservation", stdin: nil),
-              let object = read.object, let reply = try? JSONSerialization.jsonObject(with: object) as? [String: Any] else { return false }
-        return reply["installed"] as? Bool == true
     }
 
     /// `cmux link start-chat plan --request JSON`, the cmux `access` token on stdin.
@@ -568,10 +542,6 @@ public nonisolated struct CloudMoveCLI: Sendable {
 
     public func startChatCreateRefused(key: String, account: String, createKey: String) async throws -> (Answer, Void) {
         (try await run(["verb": "start-chat-create-refused", "key": key, "account": account, "createKey": createKey]).answer, ())
-    }
-
-    public func startChatTargetPane(key: String, account: String, machine: String, pane: String) async throws -> (Answer, Void) {
-        (try await run(["verb": "start-chat-target-pane", "key": key, "account": account, "machine": machine, "pane": pane]).answer, ())
     }
 
     /// `cmux link start-chat import`: hands cmux-tui the sends this App kept itself before (`entries`, their JSON).
