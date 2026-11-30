@@ -1,0 +1,200 @@
+{
+  "version": 1,
+  "build": "4633054079301",
+  "notes": "notes/4633054079301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 68792,
+      "title": "cmux-rd encode-selftest --scale and HEVC: pixel-count and codec encode probes (measurement)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68745,
+      "title": "CI: shard the post-merge linux batch into 6 bounded legs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68009,
+      "title": "acpmux: fold a god chat's first unstarted checkpoint from the kind copies",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68905,
+      "title": "base autofix: a lib test that never built is not an ABI break",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68810,
+      "title": "cmux-vmd: leases (RFD 0100 §6): unrenewed pause to disk, max-run, delete-after",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68889,
+      "title": "cloud-journey: preclaim names why it has no Claude login (reason code)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68709,
+      "title": "cmux-window-rules: move the classic import's per-workspace rules to Rust (step A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66520,
+      "title": "cmux-tui carrier supervise-hub: every Cloud session's supervisor in one process (2N -> N+1)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68946,
+      "title": "ci: an ios verify request at a head already verifying leaves that run to finish",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68934,
+      "title": "ci(fast gates): the cmux-tui compile skips the cmux-tui/target R2 restore on a seed hit",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68960,
+      "title": "ci: run the What's New highlights validator on the pull request that changes a highlight",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68137,
+      "title": "webviews: managed card chip takes --text-detail, not a raw 12.5px (base type-scale red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68137/hv-d1fa9644ab85-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 67587,
+      "title": "Mac Screen: a minimized or covered window hides its tab, so the hidden grace ends the stream",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68856,
+      "title": "ci guards: fix 5 of the feat-cmux-next guard group reds (fetch flags, rust target helper, safe lint rows, privacy dupes)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68899,
+      "title": "fixit-handoff: a cargo check, machine patch first, then the revert",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68935,
+      "title": "fast gates: the cmux-tui compile runs parallel first and -j1 only after a rustc kill (#68707 made every PR -j1: 27 min, timeouts)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66478,
+      "title": "ci: the machine channel's x86_64 build takes a highmem-8 JIT VM so its two giants compile at once",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68729,
+      "title": "ci(cmux-next compile-status): step scripts name timeout.sh from the workspace root (fixes 40-fail base red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68897,
+      "title": "ci: clippy steps over acpmux size cargo jobs at 10 GiB, not 6",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 49718,
+      "title": "ci: artifact retention days come from .github/artifact-retention.json; a check refuses a hand-typed one",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68900,
+      "title": "cmux-next: Classic ids baseline rows go in one file per path (RFD 0212)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67683,
+      "title": "perf(sidebar): a turn-state burst at 176 machines no longer pins the main thread",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67683/hv-c6a4d6efde0e-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68438,
+      "title": "ci: every python venv site through venv-with-packages.sh (a runner without ensurepip stays green)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68660,
+      "title": "Remote desktop: log why each rd session stops or closes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68636,
+      "title": "ci: judge the workflow file size ratchet on the merge commit, and name the biggest block to split",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68105,
+      "title": "projection: a power cut can no longer tear git-mounts.config and break git",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64981,
+      "title": "ci: feat-cmux-next reads on the quota pool and cmux-bot before the controller's App",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68462,
+      "title": "Rows read their side insets from the thread, once (flag cmux.acpmux.rowInsetPx, off)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68646,
+      "title": "ci(next): five Linux runs-on stop reading a variable; next gets the linux-pickers ratchet (33 -> 11)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68641,
+      "title": "cmux-bench png-off-main: main-thread block of a PNG encode, on main vs detached",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68903,
+      "title": "mac-screens debug row: window visible/occluded/space/alpha/level, so a zero present time has a reason",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
