@@ -75,7 +75,7 @@ fn a_resized_source_gets_a_keyframe_of_its_whole_new_size() {
     );
     let first = e.start(0).expect("first frame");
     assert_eq!((first.damage.width, first.damage.height), (1920, 1080));
-    let au = Encoded { access_unit: vec![0u8; 1000], idr: true, t_capture_us: 0, ltr_token: None };
+    let au = Encoded { access_unit: vec![0u8; 1000], idr: true, ..Default::default() };
     e.encoded(&first, Some(au), 1_000).expect("sent");
     let req = e.resize_main(1440, 900, 200_000).expect("resize frame");
     assert!(req.force_idr);

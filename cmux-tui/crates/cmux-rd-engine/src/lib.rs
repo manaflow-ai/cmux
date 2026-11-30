@@ -178,7 +178,7 @@ impl IdrReason {
 }
 
 /// One encoded frame from the source.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Encoded {
     /// The access unit (Annex-B).
     pub access_unit: Vec<u8>,
