@@ -3,6 +3,8 @@
 #
 #   clippy-base-seed.sh inputs              the 16-hex key of the toolchain and lockfiles (after the pinned cargo is on PATH)
 #   clippy-base-seed.sh cargo-home          the CARGO_HOME the seed is built with and read under (the fleet step's)
+#   clippy-base-seed.sh cargo-home-prepare  make that CARGO_HOME usable by this user and every runner user on the box;
+#                                           prints it, or exits 1 with the reason on stderr
 #   clippy-base-seed.sh restore TARGET      seed an empty TARGET from the base's build; any failure is a miss, exit 0
 #   clippy-base-seed.sh verdict DIR BASE    the newest recorded whole-workspace clippy verdict at or before BASE into
 #                                           DIR/verdict.json (else the newest); any failure is a miss, exit 0
@@ -32,8 +34,49 @@ set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$repo/scripts/ci"
 mode="${1:-}"
-# The build-fleet worker's CARGO_HOME for a ci-step: its shared cache dir plus cargo (worker main.go, sharedCacheDir).
-seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-/srv/cmux-ci/cache/cargo}"
+# The CARGO_HOME the seed is built and read under: inside the checkout, so every pool runner can create it. It was the
+# build-fleet worker's /srv/cmux-ci/cache/cargo, which a cmux-runner-pool slot cannot write: the seed writer on such a
+# slot built under /home/runner/.cargo (workflow warning "is not writable here") while a reader on a slot where /srv was
+# writable built under /srv, and a reader on one where it was not skipped the seed. Either way Cargo saw every registry
+# crate "dirty: PathToSourceChanged" and the fast-gates cmux-tui compile rebuilt 834 units from serde_core up, to its
+# 25-minute limit (jobs 141577308359, 141584831249). A checkout path is one string on every pool runner (the target
+# dir, which holds path crates, already depends on that). CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
+seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-home}"
+
+# A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
+# shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
+# found it not writable and skipped the seed: job 141573963774 (hetzner-2-16, 2026-11-30) rebuilt all 231 units in
+# 12 min 26 s. So the path is made (or, when an earlier run of this step left it owned by one runner user, re-made)
+# setgid and group-writable for the box's shared cache group (pool.sh adds every runner user to cmux-cache), with a
+# default ACL so files cargo writes later stay group-writable whatever the umask. A path some other owner made (the
+# build-fleet worker's own /srv/cmux-ci) is never taken over: it is used only if this user can already write it.
+prepare_cargo_home() {
+  local want="${seed_cargo_home%/}" group="${CMUX_CLIPPY_SEED_CARGO_GROUP:-cmux-cache}" g="" owner
+  local -a sudo=(sudo -n)
+  [[ "${CMUX_CLIPPY_SEED_NO_SUDO:-}" == 1 ]] && sudo=()
+  if id -nG 2>/dev/null | tr ' ' '\n' | grep -qx -- "$group"; then g="$group"; fi
+  share() {
+    [[ -n "$g" ]] || return 0
+    "${sudo[@]}" chgrp -R "$g" "$want" && "${sudo[@]}" chmod -R g+rwX "$want" \
+      && "${sudo[@]}" find "$want" -type d -exec chmod g+s {} + || return 1
+    if command -v setfacl >/dev/null 2>&1; then
+      "${sudo[@]}" setfacl -R -d -m "g::rwX,m::rwX" "$want" 2>/dev/null || true
+    fi
+  }
+  if [[ ! -e "$want" ]]; then
+    if mkdir -p "$want" 2>/dev/null || "${sudo[@]}" install -d -o "$(id -u)" -g "$(id -g)" "$want" 2>/dev/null; then
+      share || true
+    fi
+  else
+    owner="$(stat -c %U "$want" 2>/dev/null || true)"
+    if [[ -n "$g" && "$owner" =~ ^runner[0-9]*$ && "$(stat -c %G "$want" 2>/dev/null)" != "$g" ]]; then
+      share || echo "clippy base seed: could not share $want with group $g" >&2
+    fi
+  fi
+  if [[ -d "$want" && -w "$want" ]]; then echo "$want"; return 0; fi
+  echo "$want is not writable here (owner ${owner:-?}, shared group ${g:-none})" >&2
+  return 1
+}
 
 seed_inputs() {
   { git -C "$repo" ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
@@ -68,9 +111,20 @@ restore() {
   bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
     || echo "clippy base seed: workspace delta not restored"
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
-  bash "$here/cargo-target-delta.sh" apply "$target" "$overlay" "$stamp" x86_64-unknown-linux-gnu \
-    || echo "clippy base seed: delta not applied"
+  local delta=""
+  if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \
+      && bash "$here/cargo-target-delta.sh" apply "$target" "$overlay" "$stamp" x86_64-unknown-linux-gnu; then
+    delta=applied
+  else
+    echo "clippy base seed: delta not applied"
+  fi
   rm -f -- "$stamp" "$stamp.list"
+  # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
+  # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
+  # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.
+  if [[ "$delta" == applied && -n "$(find "$target" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+    printf '%s\n' "$inputs" > "$target/.cmux-clippy-workspace-seed"
+  fi
   echo "clippy base seed: restore took $((SECONDS - start)) s into $target"
   return 0
 }
@@ -124,7 +178,8 @@ verdict() {
 case "$mode" in
   inputs) seed_inputs ;;
   cargo-home) echo "$seed_cargo_home" ;;
+  cargo-home-prepare) prepare_cargo_home ;;
   restore) shift; restore "$@" ;;
   verdict) shift; verdict "$@" ;;
-  *) echo "usage: $0 inputs | cargo-home | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
+  *) echo "usage: $0 inputs | cargo-home | cargo-home-prepare | restore TARGET | verdict DIR BASE" >&2; exit 2 ;;
 esac

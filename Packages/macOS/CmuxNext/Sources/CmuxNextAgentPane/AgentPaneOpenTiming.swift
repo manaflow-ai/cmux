@@ -27,6 +27,8 @@ public struct AgentPaneOpenTiming: Sendable {
         case cold
         /// A connected New Tab page adopting the chat (a sidebar open).
         case adopt
+        /// A New Tab spare handed to a tab before it painted (``AgentPaneView/handOutOpenTiming()``).
+        case spare
     }
 
     public init(kind: Kind, started: ContinuousClock.Instant = .now) {
@@ -77,6 +79,19 @@ extension AgentPaneView {
         timing.markReportedNotLoaded()
         loadingView.openTiming = timing
     }
+
+    /// A page made for the New Tab spare pool, or returned to it: parked off screen, it is no open until
+    /// a tab takes it. Its 10 s line counted every spare that had not drawn while parked (a window out of
+    /// sight, the person away) as a chat that never loaded: `last_step=connected`, no late paint, as the
+    /// adopt that takes it starts its own record. Leo's NIGHTLY read 9 of 27 opens so (2026-11-30).
+    public func parkOpenTiming() {
+        loadingView.openTimingTimer.cancel()
+        loadingView.openTiming = nil
+    }
+
+    /// The pool handed this spare to a tab: an open from here, when it has not painted yet. An adopt
+    /// that follows (``adoptSession(_:tab:revealTurn:place:moved:)``) starts its own in its place.
+    public func handOutOpenTiming() { beginOpenTiming(kind: .spare) }
 
     /// Ends the open record at the page's first paint.
     func endOpenTiming() {
