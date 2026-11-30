@@ -32,6 +32,8 @@ final class ResumeFromSwitchUITests: XCTestCase {
 
     @MainActor func testTerminalAway1and5() throws { try terminal(aways: [(1, 20), (5, 20)]) }
     @MainActor func testTerminalAway30() throws { try terminal(aways: [(30, 20)]) }
+    /// Phase 1 reconnect (ask-65a499bd46): "the app returns to the foreground from the background (5 s, 1 min, ...)", n=16.
+    @MainActor func testTerminalAway60() throws { try terminal(aways: [(60, 16)]) }
     @MainActor func testTerminalAway300() throws { try terminal(aways: [(300, 3)]) }
     @MainActor func testChatAway1and5() throws { try chat(aways: [(1, 20), (5, 20)]) }
 
