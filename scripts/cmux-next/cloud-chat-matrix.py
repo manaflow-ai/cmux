@@ -638,7 +638,7 @@ def stub_cell_script(agent: str, *, ask_word: bool, projection: bool, form: str)
                                "printf 'created\\n' > projection-created.txt && "
                                "mv CaseOnly.txt caseonly.tmp && mv caseonly.tmp caseonly.txt && echo done"})
     reply = form.split(" ")[0]
-    if "word=" in form:
+    if ask_word or projection:
         reply += " word=" + word % 0
     steps.append({"text": reply})
     return {"version": 1, "steps": steps}
@@ -703,6 +703,7 @@ class Matrix:
         # --model-stub: a made-up Codex sign-in, imported as a chatgpt-plan connection before the launch.
         self.codex_login = proof_model_stub.codex_login() if args.model_stub else ""
         self.codex_import = None
+        self.stub_nonce = random.token_hex(6)
         self.cached_logins: list[str] = []
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []

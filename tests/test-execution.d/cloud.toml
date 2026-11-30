@@ -53,3 +53,8 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Guardrails o
 [[test]]
 path = "tests/test_cloud_vm_attach_retry_script.py"
 lane = "legacy"
+
+[[test]]
+path = "tests/test_cloud_github_main_path_stub.py"
+lane = "manual"
+reason = "No ci-guards.yml step runs it yet. Run it yourself: python3 tests/test_cloud_github_main_path_stub.py"
