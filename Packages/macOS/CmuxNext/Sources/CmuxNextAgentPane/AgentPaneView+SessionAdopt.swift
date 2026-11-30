@@ -122,21 +122,21 @@ extension AgentPaneView {
         moved?()
         model.whenPainted { [weak self] in
             guard let self, holdsPageAway else { return }
-            guard let page, page.showsChromium, paintedPageFrameWait == nil else { return bringHeldPageBack(moved: moved) }
-            let deadline = DemandTimer(owner: "agentPane.paintedPage.frame")
-            paintedPageFrameWait = deadline
-            let back: @MainActor () -> Void = { [weak self, weak deadline] in
-                guard let self, let deadline, paintedPageFrameWait === deadline else { return }
-                deadline.cancel()
+            guard let page, page.showsChromium, paintedPageFrameWait == nil else { return bringHeldPageBack(moved: moved, waiting: []) }
+            let wait = PaintedPageFrameWait()
+            paintedPageFrameWait = wait
+            let back: @MainActor () -> Void = { [weak self, weak wait] in
+                guard let self, let wait, paintedPageFrameWait === wait else { return }
+                wait.deadline.cancel()
                 paintedPageFrameWait = nil
-                bringHeldPageBack(moved: moved)
+                bringHeldPageBack(moved: moved, waiting: wait.waiters)
             }
-            deadline.schedule(after: .seconds(3)) { @MainActor in back() }
+            wait.deadline.schedule(after: .seconds(3)) { @MainActor in back() }
             page.afterFrame(at: restingFrame(of: topBar.pageFrame(in: bounds)).size) { back() }
         }
     }
 
-    private func bringHeldPageBack(moved: (@MainActor () -> Void)?) {
+    private func bringHeldPageBack(moved: (@MainActor () -> Void)?, waiting: [() -> Void]) {
         if holdsPageAway {
             holdsPageAway = false
             pageContent.frame = topBar.pageFrame(in: bounds)
@@ -144,8 +144,6 @@ extension AgentPaneView {
             needsLayout = true
             moved?()
         }
-        let waiting = pageInPlaceWaiters
-        pageInPlaceWaiters = []
         waiting.forEach { $0() }
     }
 
@@ -153,11 +151,19 @@ extension AgentPaneView {
     /// with it drawn (``holdPageAway(moved:)``): what a picture over the page waits for to clear.
     package func whenPageInPlace(_ body: @escaping () -> Void) {
         model.whenPainted { [weak self] in
-            guard let self, paintedPageFrameWait != nil else { return body() }
-            pageInPlaceWaiters.append(body)
+            guard let self, let wait = paintedPageFrameWait else { return body() }
+            wait.waiters.append(body)
         }
     }
 
     /// Whether a picture over the page may clear: the page painted and is not waiting away for its frame.
     package var pageInPlace: Bool { model.hasPainted && paintedPageFrameWait == nil }
+}
+
+/// A Chromium page held away until it painted, waiting there for its frame in its own window (``AgentPaneView/holdPageAway(moved:)``).
+final class PaintedPageFrameWait {
+    /// Brings the page back after 3 s when its frame never came.
+    let deadline = DemandTimer(owner: "agentPane.paintedPage.frame")
+    /// Run once the page is back in place (``AgentPaneView/whenPageInPlace(_:)``).
+    var waiters: [() -> Void] = []
 }
