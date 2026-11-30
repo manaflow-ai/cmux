@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46358671145",
+  "recorded_at": "2026-11-30T05:38:38Z",
+  "reason": "cmux-tui 77be1c1d1048 changes the image's cmux-tui (pinned cd6ea23c2765)",
+  "dry_run": false,
+  "cmux_tui": "77be1c1d1048294fba8f17d3b77d6ddf6e1edb7d",
+  "fixes": [
+    {
+      "sha": "80f051943170f3904fcf3537372b40838b4ec5ec",
+      "mergedAt": "2026-11-29T20:41:08-08:00",
+      "subject": "Rust build: fix macOS cmux-projection ignore dep, Windows vm_usage cfg, and acpmux clippy/test errors (#69262)"
+    },
+    {
+      "sha": "3a040c10723a69c88c2144d30eb9958326ac2ff1",
+      "mergedAt": "2026-11-30T04:39:23Z",
+      "subject": "Swap out cmux-tui/crates/cmux-tui-core of \"cmux-tui-core: move the VM activity stream's state below server (RFD 0174 step 3f) (#67161)\" (post-merge batch: cmux-tui-spec / inventory red on feat-cmux-next) (#68553)"
+    },
+    {
+      "sha": "e235d0f8a2f7ab5f52ddc8025ac94fadb981e853",
+      "mergedAt": "2026-11-30T04:39:18Z",
+      "subject": "cmux setup: fetch with none of the computer's git config, bounded (#69043)"
+    },
+    {
+      "sha": "a99016b000248a35c1fe4a73e7fba0b7a0439b2e",
+      "mergedAt": "2026-11-29T20:37:17-08:00",
+      "subject": "fix(cmux-tui-core): suppress Antigravity finished notifications while fullyIdle is false (#69263)"
+    },
+    {
+      "sha": "d1b369eb6352f2a9fbeb2ff86c4bd6692c4da182",
+      "mergedAt": "2026-11-30T04:35:23Z",
+      "subject": "computer-use doctor: a helper whose .verified marker matches passes under a relocated HOME (#65759) (#69051)"
+    },
+    {
+      "sha": "6f840fcf8b99fac0afb764fad13333a4e2644f58",
+      "mergedAt": "2026-11-30T04:33:36Z",
+      "subject": "cmux machine keep-warm: agent keeps its machine awake N hours (break glass) (#68546)"
+    },
+    {
+      "sha": "9a4b044e28865dfc7b4795b76f01e4fb23e200c0",
+      "mergedAt": "2026-11-30T04:21:52Z",
+      "subject": "acpmux: a self-set time watch's wake keeps its due stamp (no cold batch) (#68953)"
+    },
+    {
+      "sha": "f95ec388ae9d5acbb4253cd50bb2aff9f2cdcf73",
+      "mergedAt": "2026-11-29T20:21:18-08:00",
+      "subject": "Cloud connect: never ship a mismatched cmux-tui; final image refusal; real Cloud plan in billing status; fix feat-cmux-next Rust build (#69224)"
+    },
+    {
+      "sha": "486da0b692e76ed718ce4deb221a3d52332b64e0",
+      "mergedAt": "2026-11-30T04:20:36Z",
+      "subject": "acpmux: write the turns.json heartbeat unsynced; it is rebuilt every second (#63894)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T05:38:38Z",
+    "snapshot_id": "sh-f89f52c00f4b4661bb064995c2760b67",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46358671145): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1c17f5b34df1a3c49b2d8c0a1c78f2e90a888d70",
+    "image": "cloud-native-auto-77be1c1d-46358671145-1",
+    "revision": "ci-46358671145-1",
+    "at": "2026-11-30T05:38:38Z"
+  },
+  "rolled_back": false
+}
