@@ -204,6 +204,16 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         }
     }
 
+    /// Sends one encoded frame of an active kind (a capture pipeline's
+    /// output); dropped when the kind has no consent.
+    public func sendUpstream(_ kind: RemoteUpstreamKind, frame: Data, captureMicros: UInt64, independent: Bool) {
+        queue.async { [self] in
+            guard let sender = engine.upstream?.sender(kind) else { return }
+            _ = try? sender.send(frame: frame, captureMicros: captureMicros, independent: independent, nowMicros: nowMicros())
+            pump()
+        }
+    }
+
     public func requestKeyframe() {
         requestKeyframe(stream: 0)
     }

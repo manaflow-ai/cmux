@@ -33,6 +33,10 @@ nonisolated extension CGImage {
         await Task.detached(priority: .utility) { [self] in pngData() }.value
     }
 
+    /// ``pngDataURL()`` on a detached utility task.
+    public func pngDataURLOffMain() async -> String? {
+        await Task.detached(priority: .utility) { [self] in pngDataURL() }.value
+    }
 }
 
 /// `data:` URLs of images for synchronous main-actor code (a page's context, a reply built in one pass): a

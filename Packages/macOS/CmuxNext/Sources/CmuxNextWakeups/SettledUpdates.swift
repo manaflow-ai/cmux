@@ -2,6 +2,13 @@ import Foundation
 import os
 import CmuxNextCompat
 
+/// Assigns `value` only when it differs. Observation (`@Observable`)
+/// notifies on every set, even of the same value, so a view that writes back
+/// what it just read would wake every observer again: an observation
+/// feedback loop (plans/cmux-next/idle-wakeups.md). Returns true on change.
+@discardableResult
+public func assignIfChanged<Root: AnyObject, Value: Equatable>(
+    _ root: Root, _ keyPath: ReferenceWritableKeyPath<Root, Value>, _ value: Value
 ) -> Bool {
     guard root[keyPath: keyPath] != value else { return false }
     root[keyPath: keyPath] = value
