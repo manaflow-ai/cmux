@@ -91,7 +91,7 @@ describe("team-level neverSleep setting", () => {
 
     const repo = {
       idlePauseCandidates: () => Effect.succeed([tecorienRow, customTeamRow]),
-      teamNeverSleepIds: () => Effect.succeed(new Set(["team-custom-never-sleep"])),
+      teamNeverSleepOverrides: () => Effect.succeed(new Map([["team-custom-never-sleep", true], ["team-opted-out", false]])),
       recordIdleDecision: (input: { id: string; decision: { outcome: string; reason: string } }) =>
         Effect.sync(() => {
           decisions.push({ id: input.id, outcome: input.decision.outcome, reason: input.decision.reason });
@@ -413,5 +413,43 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     expect(result).toEqual({ id: "vm-1", status: "running" });
     expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBe(true);
     expect(h.idlePauseWrites).toEqual([{ id: "row-1", minutes: 0 }]);
+  });
+});
+
+describe("never-sleep explicit override", () => {
+  test("an explicit neverSleep:false override turns the built-in default off for the idle cron", async () => {
+    const row = makeRow({
+      id: "row-tecorien-opted-out",
+      providerVmId: "vm-tecorien-opted-out",
+      ownerTeamId: TECORIEN_TEAM_ID,
+      billingTeamId: TECORIEN_TEAM_ID,
+      status: "running",
+    });
+    const probed: string[] = [];
+    const decisions: Array<{ outcome: string; reason: string }> = [];
+    const repo = {
+      idlePauseCandidates: () => Effect.succeed([row]),
+      teamNeverSleepOverrides: () => Effect.succeed(new Map([[TECORIEN_TEAM_ID, false]])),
+      recordIdleDecision: (input: { decision: { outcome: string; reason: string } }) =>
+        Effect.sync(() => {
+          decisions.push({ outcome: input.decision.outcome, reason: input.decision.reason });
+        }),
+      recordIdleObservation: () => Effect.succeed(true),
+      claimIdlePause: () => Effect.succeed(1),
+      claimIdleResume: () => Effect.succeed(1),
+    } as unknown as VmRepositoryShape;
+    const providers = {
+      exec: (_p: string, id: string) =>
+        Effect.sync(() => {
+          probed.push(id);
+          return { exitCode: 1, stdout: "", stderr: "" };
+        }),
+      pause: () => Effect.void,
+    } as unknown as VmProviderGatewayShape;
+    const layer = Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, providers));
+
+    await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(layer)));
+    expect(decisions.some((d) => d.reason === "team_never_sleep")).toBe(false);
+    expect(probed).toEqual(["vm-tecorien-opted-out"]);
   });
 });

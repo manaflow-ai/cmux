@@ -74,13 +74,14 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const limit = input.limit ?? VM_IDLE_PAUSE_BATCH_LIMIT;
     const startedAt = Date.now();
     const rows = yield* candidates({ limit });
-    const neverSleepTeamIds = repo.teamNeverSleepIds
-      ? yield* repo.teamNeverSleepIds().pipe(Effect.catchAll(() => Effect.succeed(new Set<string>() as ReadonlySet<string>)))
-      : (new Set<string>() as ReadonlySet<string>);
+    // A failed read falls back to the built-in never-sleep list; it never pauses more.
+    const neverSleepOverrides: ReadonlyMap<string, boolean> = repo.teamNeverSleepOverrides
+      ? yield* repo.teamNeverSleepOverrides().pipe(Effect.catchAll(() => Effect.succeed(new Map<string, boolean>())))
+      : new Map<string, boolean>();
     let checked = 0;
     const now = input.now ?? Date.now;
     const results = yield* Effect.forEach(rows, (vm) => Effect.gen(function* () {
-      const decision = yield* checkMachine(vm, now, neverSleepTeamIds).pipe(
+      const decision = yield* checkMachine(vm, now, neverSleepOverrides).pipe(
         Effect.catchAll((error) => Effect.sync((): CheckDecision => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
           return { outcome: "error", reason: "check_failed" };
@@ -135,16 +136,17 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
   console.warn("[VM] idle pause run saturated", JSON.stringify({ checked, limit, elapsedMs }));
 }
 
-function isVmTeamNeverSleep(vm: CloudVmRow, neverSleepTeamIds: ReadonlySet<string>): boolean {
-  return (
-    isTeamNeverSleep({ teamId: vm.ownerTeamId }) ||
-    isTeamNeverSleep({ teamId: vm.billingTeamId }) ||
-    neverSleepTeamIds.has(vm.ownerTeamId) ||
-    (vm.billingTeamId !== null && neverSleepTeamIds.has(vm.billingTeamId))
-  );
+/** A team's explicit override wins; otherwise the built-in list (teamEntitlementOverride.ts) decides. */
+function isVmTeamNeverSleep(vm: CloudVmRow, overrides: ReadonlyMap<string, boolean>): boolean {
+  const teamNeverSleep = (teamId: string | null) => {
+    if (!teamId) return false;
+    const explicit = overrides.get(teamId);
+    return explicit ?? isTeamNeverSleep({ teamId });
+  };
+  return teamNeverSleep(vm.ownerTeamId) || teamNeverSleep(vm.billingTeamId);
 }
 
-function checkMachine(vm: CloudVmRow, now: () => number, neverSleepTeamIds: ReadonlySet<string>) {
+function checkMachine(vm: CloudVmRow, now: () => number, neverSleepOverrides: ReadonlyMap<string, boolean>) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
     if (!providerVmId || vm.status === "destroyed") return { outcome: "off", reason: "machine_unavailable" } as const;
@@ -154,7 +156,7 @@ function checkMachine(vm: CloudVmRow, now: () => number, neverSleepTeamIds: Read
       return { outcome, reason: `recover_claim:${outcome}` };
     }
     if (vm.status !== "running") return { outcome: "off", reason: "not_running" } as const;
-    if (isVmTeamNeverSleep(vm, neverSleepTeamIds)) return { outcome: "off", reason: "team_never_sleep" } as const;
+    if (isVmTeamNeverSleep(vm, neverSleepOverrides)) return { outcome: "off", reason: "team_never_sleep" } as const;
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const decide = (probe: VmIdleProbe | null, at: number) => decideVmIdlePause({
