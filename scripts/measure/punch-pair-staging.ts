@@ -43,6 +43,32 @@ export function summarize(dials: Dial[]) {
   return { n: dials.length, direct, relay, none: dials.length - direct - relay, direct_share: dials.length ? direct / dials.length : null, p50_first_byte_ms: { direct: p50(ms("direct")), relay: p50(ms("relay")) }, reflexive: [...new Set(dials.flatMap((d) => d.reflexive))] };
 }
 
+type Owned = { machine?: string; install?: string };
+
+/** A refusal's body, scrubbed and cut to 300 characters, so the next failure says why. */
+export function why(body: unknown, secrets: string[]): string {
+  const text = typeof body === "string" ? body : JSON.stringify(body ?? null);
+  return scrub(text, secrets).slice(0, 300);
+}
+
+/** A cmux access token for a throwaway install of the signed-in user (revoked in cleanup via `owned.install`). */
+async function installAccess(api: Api, origin: string, tag: string, owned: Owned): Promise<string> {
+  const user = String((await api.op("user.ensure", {}))?.id ?? "");
+  if (!user) throw new Error("user.ensure: no id");
+  const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
+  const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
+  const reg = await api.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `punch pair ${tag}`, device_name: "punch-pair runner", platform: "darwin" }, `${tag}-install`);
+  owned.install = String(reg?.id ?? "");
+  if (!owned.install) throw new Error("install.register: no id");
+  const ch = await http("POST", `${origin}/v1/auth/challenge`, { user, install: owned.install }, {}, 30_000);
+  if (ch.status !== 200 || typeof ch.body?.nonce !== "string") throw new Error(`auth challenge: HTTP ${ch.status}: ${why(ch.body, [])}`);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey, new TextEncoder().encode(`${ch.body.message_prefix}${ch.body.nonce}`));
+  const tok = await http("POST", `${origin}/v1/auth/token`, { user, install: owned.install, nonce: ch.body.nonce, signature: Buffer.from(sig).toString("base64url") }, {}, 30_000);
+  const access = typeof tok.body?.access_token === "string" ? tok.body.access_token : "";
+  if (tok.status !== 200 || !access) throw new Error(`auth token: HTTP ${tok.status}: ${why(tok.body, access ? [access] : [])}`);
+  return access;
+}
+
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 
 async function main(): Promise<number> {
@@ -57,6 +83,7 @@ async function main(): Promise<number> {
   if (cleanup) {
     const owned = JSON.parse(readFileSync(path.join(cleanup, "owned.json"), "utf8"));
     if (owned.machine) await api.deleteMachine(owned.machine, `pp-cleanup-${owned.machine}`).catch((e: unknown) => console.log(`cleanup: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`cleanup: ${e}`));
     return 0;
   }
   const acpmux = arg("--acpmux") ?? "acpmux";
@@ -65,7 +92,7 @@ async function main(): Promise<number> {
   mkdirSync(out, { recursive: true });
   const tag = `pp-${Date.now().toString(36)}`;
   const secrets = [session.access];
-  const owned: { machine?: string } = {};
+  const owned: Owned = {};
   try {
     const v = await api.op("cloud.machine.create", { name: `punch pair ${tag}`, size: CHAT_START_SIZE }, `${tag}-create`);
     owned.machine = String(v.machine.id);
@@ -73,9 +100,15 @@ async function main(): Promise<number> {
     await waitRunning(api, owned.machine, 300_000);
     console.log(`machine ${owned.machine} running`);
 
-    const mint = await http("POST", `${PLATFORM_STAGING}/v1/machines/join-tokens`, { label: `punch pair ${tag}`, ttlSeconds: 600 }, { authorization: `Bearer ${session.access}` }, 30_000);
+    // The platform checks cmux-API-signed access tokens (backend.yml keeps cmux-platform-staging's JWT_PRIVATE_JWK
+    // equal to cmux-api-staging's), not the Stack session: a Stack bearer answers 401 (run 46327253997). So, as
+    // machine-join-e2e.ts does: a throwaway install, its challenge signed, its access token.
+    const access = await installAccess(api, backend.api, tag, owned);
+    secrets.push(access);
+    writeFileSync(path.join(out, "owned.json"), JSON.stringify(owned));
+    const mint = await http("POST", `${PLATFORM_STAGING}/v1/machines/join-tokens`, { label: `punch pair ${tag}`, ttlSeconds: 600 }, { authorization: `Bearer ${access}` }, 30_000);
     const token = String(mint.body?.token ?? "");
-    if (mint.status !== 200 || !token) throw new Error(`join-token mint: HTTP ${mint.status}`);
+    if (mint.status !== 200 || !token) throw new Error(`join-token mint: HTTP ${mint.status}: ${why(mint.body, secrets)}`);
     secrets.push(token);
     const home = mkdtempSync(path.join(os.tmpdir(), "pp-home-"));
     const env = { ...process.env, HOME: home, ACPMUX_PUNCH_POP_STUN: "1", CMUX_PLATFORM_ORIGIN: PLATFORM_STAGING };
@@ -113,6 +146,7 @@ async function main(): Promise<number> {
     return 0;
   } finally {
     if (owned.machine) await api.deleteMachine(owned.machine, `${tag}-delete`).catch((e: unknown) => console.log(`delete: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`install revoke: ${e}`));
   }
 }
 
