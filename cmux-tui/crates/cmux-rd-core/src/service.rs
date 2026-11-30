@@ -71,7 +71,7 @@ pub mod caps {
     /// Mac. A macOS host never offers it; a viewer that does not offer it gets its keys as sent.
     pub const KEYS_MAC: &str = "keys.mac";
     /// Every named cap.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 17] = [
         INPUT_SERVICE,
         TILE,
         UP_MEDIA,
