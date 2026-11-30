@@ -94,7 +94,8 @@ fn not_found_error(e: &anyhow::Error) -> bool {
 
 /// The wait before read `n` (0-based) of the far chat's info.
 pub(crate) fn step(n: usize) -> Duration {
-    STEPS[n.min(STEPS.len() - 1)]
+    // Past the table, the last (longest) wait repeats.
+    STEPS.get(n).or(STEPS.last()).copied().unwrap_or(Duration::from_secs(5))
 }
 
 /// Waits for the far turn that runs `prompt` (delivered as `delivery`) and reads its reply.
