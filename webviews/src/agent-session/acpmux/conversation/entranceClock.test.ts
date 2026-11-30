@@ -139,3 +139,40 @@ describe("holdEntranceForFirstFrame", () => {
     expect(clock.queued.size).toBe(0);
   });
 });
+
+describe("holdEntranceForFirstFrame batched per commit", () => {
+  test("rows one commit mounts are read with one document.getAnimations()", () => {
+    const batches: Array<() => void> = [];
+    let reads = 0;
+    const animations: Fake[] = [];
+    const doc = { getAnimations: () => (reads++, animations) };
+    const element = (parent?: object) =>
+      ({ isConnected: true, ownerDocument: doc, parentElement: parent ?? null, getAnimations: () => [] }) as object;
+    const a = element();
+    const b = element();
+    const child = element(b);
+    const on = (target: object, name: string, pseudo?: string) =>
+      Object.assign(fake(name), { effect: { ...fake(name).effect, target, pseudoElement: pseudo ?? null } });
+    const fadeA = on(a, "cv-enter-fade");
+    const popChild = on(child, "cv-send-pop");
+    const pseudoA = on(a, "cv-enter", "::before");
+    const spinner = on(a, "cv-spin");
+    animations.push(fadeA, popChild, pseudoA, spinner);
+    const clock = { ...frames(), batch: (run: () => void) => void batches.push(run) };
+    holdEntranceForFirstFrame(a as Element, clock);
+    const cancelB = holdEntranceForFirstFrame(b as Element, clock, true);
+    expect(batches.length).toBe(1);
+    expect(fadeA.playState).toBe("running");
+    batches[0]!();
+    expect(reads).toBe(1);
+    expect(fadeA.playState).toBe("paused");
+    expect(popChild.playState).toBe("paused");
+    expect(pseudoA.playState).toBe("running");
+    expect(spinner.playState).toBe("running");
+    cancelB();
+    clock.flush();
+    clock.paint();
+    expect(fadeA.playState).toBe("running");
+    expect(popChild.playState).toBe("paused");
+  });
+});
