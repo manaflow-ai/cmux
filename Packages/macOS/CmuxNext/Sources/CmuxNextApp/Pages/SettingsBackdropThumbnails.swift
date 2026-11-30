@@ -67,7 +67,7 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         let data: Data?
         if let url = selection.thumbnailURL {
             // A side-framed work's tile shows what the window shows: its painting, filled.
-            let work = selection.unplacedWork
+            let work = if case .art(let art) = selection { art.workRect } else { BackdropWorkFill.whole }
             data = await Task.detached { BackdropImageStore.thumbnailPNG(at: url, work: work) }.value
         } else {
             data = await selection.image().flatMap(Self.thumbnail)?.pngDataOffMain()

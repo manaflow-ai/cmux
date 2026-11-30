@@ -69,7 +69,7 @@ public nonisolated extension BackdropArt {
 
     /// The part of the image the window shows unplaced: a side-framed work's painting, without the
     /// blurred, darkened copy of itself beside it; else the whole image (``BackdropWorkFill``).
-    public var workRect: CGRect { entry.workRect }
+    public var workRect: CGRect { entry.work }
 
     /// Whether the full image ships in the app; the rest download on first pick.
     var isBundled: Bool { entry.bundled }
