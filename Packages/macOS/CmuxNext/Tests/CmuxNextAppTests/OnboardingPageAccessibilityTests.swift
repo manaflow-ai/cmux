@@ -32,9 +32,16 @@ import Testing
         while !queue.isEmpty, seen < 4000 {
             let next = queue.removeFirst()
             seen += 1
-            guard let element = next as? NSAccessibilityProtocol else { continue }
-            if let role = element.accessibilityRole?() { out.append(role.rawValue) }
-            if let children = element.accessibilityChildren?() { queue.append(contentsOf: children) }
+            // WebKit's remote AX elements are private NSObjects: ask by selector, as an AX client would.
+            guard let element = next as? NSObject else { continue }
+            if element.responds(to: #selector(NSView.accessibilityRole)),
+               let role = element.perform(#selector(NSView.accessibilityRole))?.takeUnretainedValue() as? String {
+                out.append(role)
+            }
+            if element.responds(to: #selector(NSView.accessibilityChildren)),
+               let children = element.perform(#selector(NSView.accessibilityChildren))?.takeUnretainedValue() as? [Any] {
+                queue.append(contentsOf: children)
+            }
         }
         return out
     }
