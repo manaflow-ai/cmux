@@ -265,6 +265,8 @@ FAKE_RUNNING_OPEN = r"""#!/bin/sh
 while [ $# -gt 0 ]; do
   case "$1" in
     --stderr|--stdout) : > "$2"; shift ;;
+    --env) shift ;;
+    --args) break ;;
     -*) ;;
     *) app="$1" ;;
   esac
@@ -376,7 +378,7 @@ exit 0
 FAKE_PROCESS_LOG = r'''#!/usr/bin/env python3
 import sys
 assert sys.argv[1] == "show", sys.argv
-assert sys.argv[sys.argv.index("--predicate") + 1] == 'subsystem BEGINSWITH "com.cmuxterm.app"', sys.argv
+assert sys.argv[sys.argv.index("--predicate") + 1] == 'subsystem BEGINSWITH "com.cmuxterm.app."', sys.argv  # APP_LOG_PREDICATE since #66146
 print("2026-11-28 14:30:40.1 E  cmux DEV ccp-test[9:1] [com.cmuxterm.app.next:launch] single instance: handing off")
 '''
 
