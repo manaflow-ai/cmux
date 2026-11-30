@@ -10,8 +10,10 @@ import Foundation
 /// where it went in. A running turn shows its work as it happens and folds when it ends.
 struct WorkedFold: Equatable, Sendable {
     var turnID: String
-    /// The line: "Worked for 1m 9s", "Failed after 40s", "You stopped after 40s", or "Worked" when
+    /// The line: "Worked for 1m 9s", "Failed after 40s", "Stopped after 40s", or "Worked" when
     /// the turn's time is unknown.
+    /// A stop reads "Stopped": the phone's turn result does not say who stopped it, and acpmux or a
+    /// capacity wait ends turns too (Leo: "this wasn't an i stopped case though").
     var label: String
     /// The rows it holds, in the turn's order, drawn under the line when it is open.
     var rows: [ChatRow]
@@ -25,11 +27,11 @@ struct WorkedFold: Equatable, Sendable {
 
     /// The line for a turn that ended `status` after `seconds` (the Mac's `turnTimeKey`).
     static func label(status: AgentTurn.Status, seconds: TimeInterval?) -> String {
-        guard let seconds, seconds >= 0 else { return status == .failed ? "Failed" : (status == .cancelled ? "You stopped" : "Worked") }
+        guard let seconds, seconds >= 0 else { return status == .failed ? "Failed" : (status == .cancelled ? "Stopped" : "Worked") }
         let time = duration(seconds)
         switch status {
         case .failed: return "Failed after \(time)"
-        case .cancelled: return "You stopped after \(time)"
+        case .cancelled: return "Stopped after \(time)"
         default: return "Worked for \(time)"
         }
     }

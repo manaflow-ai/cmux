@@ -86,7 +86,7 @@ import Testing
 
     @Test func aFailedOrStoppedTurnSaysHowItEnded() {
         #expect(Self.fold(Self.rows(ended: .failed))?.label == "Failed after 1m 9s")
-        #expect(Self.fold(Self.rows(ended: .cancelled))?.label == "You stopped after 1m 9s")
+        #expect(Self.fold(Self.rows(ended: .cancelled))?.label == "Stopped after 1m 9s")
     }
 
     @Test func aSteeredMessageStaysWhereItWentIn() throws {
