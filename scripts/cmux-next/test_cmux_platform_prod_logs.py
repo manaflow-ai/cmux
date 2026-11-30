@@ -702,6 +702,23 @@ class ProjectionTests(unittest.TestCase):
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
 
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
+
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
         # hold it was (Noise key, restart gate, unit down) as fixed tokens, never the agent's text.
@@ -758,6 +775,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("why", odd["log"])
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
+
+    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
+        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
+        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
+        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
+        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
+        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
+                                                          "search_internal": True, "options_lines": 1})
+        self.assertNotIn("tenant-corp", json.dumps(row))
+        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
+        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
+        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
 
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
@@ -1504,6 +1533,24 @@ class CountTests(unittest.TestCase):
                                ("cloud.carrier.delete", "destroy", None): 1})
         text = json.dumps(rows)
         for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
+        # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
+        def line(git, histories, why="stranded", machine=VM):
+            body = {"msg": "machine.reap_stranded", "mode": "warn", "why": why, "team": TEAM, "machine": machine,
+                    "vm": machine}
+            if git is not None:
+                body.update(count=git + histories, git=git, histories=histories,
+                            paths=["/home/user/.claude/projects/secret-project/a.jsonl"])
+            return event(body, status=200)
+        lines = [line(0, 3), line(0, 5, machine="vm_other"), line(2, 0), line(1, 4), line(None, None, "no_answer")]
+        _, rows = logs.count_totals({"machine.reap_stranded": (lines, 1, 0)}, 1)
+        got = {(r.get("why"), r.get("has_git"), r.get("has_histories")): (r["n"], r.get("sums", {}).get("histories")) for r in rows}
+        self.assertEqual(got, {("stranded", False, True): (2, 8), ("stranded", True, False): (1, 0),
+                               ("stranded", True, True): (1, 4), ("no_answer", None, None): (1, None)})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "secret-project"):
             self.assertNotIn(secret, text)
 
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):

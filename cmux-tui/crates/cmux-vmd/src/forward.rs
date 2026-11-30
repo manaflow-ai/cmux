@@ -236,6 +236,7 @@ async fn connect(upstream: Upstream) -> io::Result<TcpStream> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn connect_in_netns(netns: &str, addr: SocketAddr) -> io::Result<std::net::TcpStream> {
     use std::os::fd::AsRawFd as _;
     if netns.contains('/') || netns.is_empty() {
@@ -247,6 +248,15 @@ fn connect_in_netns(netns: &str, addr: SocketAddr) -> io::Result<std::net::TcpSt
         return Err(io::Error::last_os_error());
     }
     std::net::TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+}
+
+/// Network namespaces are Linux's; a host build elsewhere (a Mac's clippy) refuses.
+#[cfg(not(target_os = "linux"))]
+fn connect_in_netns(netns: &str, _addr: SocketAddr) -> io::Result<std::net::TcpStream> {
+    if netns.contains('/') || netns.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "bad netns name"));
+    }
+    Err(io::Error::new(io::ErrorKind::Unsupported, "network namespaces are Linux-only"))
 }
 
 #[cfg(test)]

@@ -166,6 +166,7 @@ pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
+pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -232,11 +233,13 @@ pub mod terminal_autocompact;
 pub mod turns_file;
 #[cfg(test)]
 mod unbuffered_json_reads_tests;
+pub mod update_pending;
 pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
 pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
+pub(crate) mod create_phases;
 pub mod exit_record;
 /// Hot paths for the instruction-count bench (`benches/icount.rs`); not an API.
 #[doc(hidden)]
@@ -254,6 +257,7 @@ pub mod listener_record;
 pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
+pub mod lockdown;
 pub mod log_keep;
 pub mod log_sink;
 pub mod login_env;
@@ -265,7 +269,6 @@ pub mod mac_lock;
 /// (`machine_call_service.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod machine_call_service;
-pub(crate) mod create_phases;
 #[path = "cli/machine_consent.rs"]
 pub(crate) mod machine_consent;
 /// File and command actions for another of the person's machines (`machine_call_service.rs`).
@@ -318,6 +321,7 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
+pub mod peer_verbs;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
@@ -508,6 +512,7 @@ pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;
 pub mod update_inventory;
+pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
