@@ -28,6 +28,7 @@ fn state(
         extent: extent.map(id),
         shown: shown.map(id),
         pending: BTreeSet::new(),
+        ..Default::default()
     }
 }
 
@@ -186,6 +187,7 @@ fn a_shift_arrow_grows_and_shrinks_the_range_from_the_anchor() {
         extent: grown.extent,
         shown: Some(id("c")),
         pending: BTreeSet::new(),
+        ..Default::default()
     };
     let shrunk = move_active(&next, -1, true, &rows).unwrap();
     assert_eq!(shrunk.selection, ids(&["b"]));
