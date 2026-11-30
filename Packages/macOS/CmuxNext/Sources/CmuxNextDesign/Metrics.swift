@@ -284,7 +284,7 @@ public struct Metrics {
         // the card, so its corner stays concentric with the card's (ConcentricCornerSettingTests).
         if DesignSettings.shared.paneChrome.cornerPadding != nil || cornerRadiusIsSet { return paneChromeInset }
         // A density's own end gap (the Density Playground's Strip end insets).
-        return densityToken("tabStripEndGap") ?? PaneChromeMetrics.current.pillTop(scale: 2)
+        return densityToken("tabStripEndGap") ?? PaneChromeMetrics.currentResolved(scale: 2).pillTop
     }
     /// Where the first tab's icon starts in a pane's strip: the strip's end gap plus the icon's inset in its pill.
     /// The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
@@ -295,7 +295,7 @@ public struct Metrics {
     /// strip's leading edge (`PaneChromeMetrics.pillLeading`: the pills' top
     /// inset, 0 for outlined panes). On the 2x pixel grid, where every
     /// density's default is whole points.
-    public static var paneChromeInset: CGFloat { PaneChromeMetrics.current.pillLeading(scale: 2) }
+    public static var paneChromeInset: CGFloat { PaneChromeMetrics.currentResolved(scale: 2).pillLeading }
 
     // MARK: Shape
 

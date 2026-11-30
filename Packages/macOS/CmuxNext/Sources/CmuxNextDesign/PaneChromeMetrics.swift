@@ -1,5 +1,4 @@
 public import CoreGraphics
-import Foundation
 
 /// The one set of numbers a pane's chrome lays out from (dogfood
 /// 2026-10-01: "spacing above/below tab is not perfectly equal ... left
@@ -129,21 +128,25 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     }
 
     /// `tokens.chrome_pane`'s scalars.
-    private struct Resolved: Decodable, Sendable {
+    struct Resolved: Decodable, Sendable {
         var pillTop: CGFloat
         var pillLeading: CGFloat
         var tabGap: CGFloat
         var resolvedStripHeight: CGFloat
     }
 
-    private func resolved(_ scale: CGFloat) -> Resolved {
-        ask("chrome_pane", Ask(metrics: self, scale: scale),
-            else: Resolved(pillTop: 0, pillLeading: 0, tabGap: panePadding, resolvedStripHeight: stripHeight))
+    private var unresolved: Resolved { Resolved(pillTop: 0, pillLeading: 0, tabGap: panePadding, resolvedStripHeight: stripHeight) }
+
+    private func resolved(_ scale: CGFloat) -> Resolved { ask("chrome_pane", Ask(metrics: self, scale: scale), else: unresolved) }
+
+    /// The live tokens' ``Resolved`` scalars, kept in the shared reply cache (`Metrics.memo.core`) for the
+    /// `Metrics` composites a layout reads many times a frame.
+    @MainActor static func currentResolved(scale: CGFloat) -> Resolved {
+        let metrics = current
+        return Metrics.memo.core.value("tokens.chrome_pane", Ask(metrics: metrics, scale: scale), else: metrics.unresolved)
     }
 
-    /// Runs `tokens.NAME`, through the shared reply cache (`Metrics.memo.core`) on the main thread, where layout reads it.
-    private func ask<Reply: Decodable & Sendable>(_ name: String, _ request: Ask, else fallback: Reply) -> Reply {
-        guard Thread.isMainThread else { return DesignCore.value("tokens." + name, request, else: fallback) }
-        return MainActor.assumeIsolated { Metrics.memo.core.value("tokens." + name, request, else: fallback) }
+    private func ask<Reply: Decodable>(_ name: String, _ request: Ask, else fallback: Reply) -> Reply {
+        DesignCore.value("tokens." + name, request, else: fallback)
     }
 }
