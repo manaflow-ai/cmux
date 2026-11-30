@@ -163,7 +163,7 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
   );
   // workedLine.experiment.ts: a line that says what the turn did and how it came out.
   const outcome = workedOutcomeLabel(t, row, experimentArm(workedLine));
-  if (outcome) return outcome;
+  if (outcome !== undefined) return outcome;
   let label: ReactNode;
   if (row.previous !== undefined || row.durationMs === undefined) label = workedLabel(t, row);
   else {
@@ -172,9 +172,6 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
     const after = (work || counts ? "" : workedCallsText(t, row)) + workedMessagesText(t, row);
     label = <TimedLabel text={(time) => t(key, { time }) + after} time={row.durationMs} />;
   }
-  // No time, no call count, nothing named (history paged in mid-turn): never an empty line over a
-  // bare chevron (asks c-f3b471c5d1, c-3868c53401).
-  if (label === "" && !work && !counts) label = t("turn.workedUntimed");
   if (counts && row.previous === undefined)
     return (
       <>
@@ -221,12 +218,8 @@ export function WorkedFor({
       </div>
     );
   return (
-    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
-    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
-    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      variant="ghost"
-      size="sm"
+      bare
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
@@ -606,6 +599,21 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const showsCard = failed && !waiting && !row.recovered && !dismissed;
   const promptOnly = row.toolCount === 0 && !text && !copy && !row.turnWork?.length && !row.changedFiles;
   if (!failed && promptOnly && !stoppedWord) return null;
+  // A failed turn that said nothing, whose card went (the chat went on, or its × closed it) and that
+  // offers no Retry, is that turn ended without an answer: no row, not a lone Fork glyph held open in
+  // its own line (Leo, 2026-11-30, ask-8789813421: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND
+  // ITS ICONS WOULDVE TAKEN UP").
+  if (
+    failed &&
+    promptOnly &&
+    !stoppedWord &&
+    !showsCard &&
+    !waiting &&
+    !footerRetry &&
+    !retryModels &&
+    !row.githubConnect
+  )
+    return null;
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
