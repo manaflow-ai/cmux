@@ -10,10 +10,8 @@ use super::subsession_runs::{ClaimedTurn, TurnGuard, WaitMark};
 use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
-
-#[cfg(test)]
-#[path = "after_compaction_tests.rs"]
-mod after_compaction_tests;
+pub(super) use super::queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
+use super::queue_closing::refuses_closing;
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
@@ -965,7 +963,7 @@ impl Hub {
             return Err(super::prompt_admission::restore_deadline());
         }
         // Read before the queue's lock, as every other reader of the turn takes it.
-        let behind_compact = after_compaction(session, p);
+        let behind_compact = super::queue_after_compaction::after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -1024,13 +1022,7 @@ impl Hub {
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
-        // The person's prompt next in line behind a `/compact` still compacting starts when the
-        // compaction ends: a client keeps its bubble in the transcript under the compaction, never
-        // a composer queue row that mounts and leaves a moment later and moves the composer (Leo,
-        // 2026-11-29: "when you press enter, the stuff should just start playing").
-        if behind_compact && position == 1 {
-            queued.set("afterCompaction", json!(true));
-        }
+        super::queue_after_compaction::mark(&mut queued, behind_compact, position);
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
@@ -1822,32 +1814,6 @@ impl Hub {
     }
 }
 
-/// Whether the prompt is one a closing session refuses: a lane's report.
-fn refuses_closing(p: &Slot<'_>) -> bool {
-    is_lane_report(p.provenance)
-}
-
-pub(super) fn is_lane_report(provenance: Option<&Value>) -> bool {
-    provenance.and_then(|v| v.get("kind")).and_then(Value::as_str)
-        == Some(super::lane_reports::KIND)
-}
-
-/// Whether a dequeued prompt with `provenance` is a lane's report to `session`, closing now.
-pub(super) fn refuses_closing_run(session: &Session, provenance: Option<&Value>) -> bool {
-    is_lane_report(provenance) && closing(session)
-}
-
-/// Whether `session`'s close has begun (`kill` marks it before anything else) or it is closed.
-pub(super) fn closing(session: &Session) -> bool {
-    session.closing.load(Ordering::SeqCst) || session.status() == SessionStatus::Closed
-}
-
-/// The refusal of a lane's report to a session whose close has begun.
-pub(super) fn closing_error() -> RpcError {
-    RpcError::invalid_params("the session is closing or closed: it takes no prompt")
-        .with_data(json!({"reason": "session.closing", "closing": true}))
-}
-
 /// What a queue restore that ended quiet carries into the next one (`Hub::restore_queue_after`,
 /// `restore_point.rs`): the branch, the held prompts and the order. Every other part of the read
 /// was empty at that seq.
@@ -1870,18 +1836,3 @@ fn removed_record(session: &Session, removed: &QueuedPrompt, why: Value) -> Valu
     msg
 }
 
-/// Whether `p` is the person's prompt sent while the running turn is a `/compact` that still
-/// compacts: the turn ends with the compaction, so the prompt starts then
-/// (`enqueue_admitted`'s `afterCompaction`).
-pub(super) fn after_compaction(session: &Session, p: &Slot<'_>) -> bool {
-    p.agent.is_none()
-        && !p.after_turn
-        && super::queue_origin::of(p.provenance, None) == super::queue_origin::QueueOrigin::Person
-        && session.compacting.load(Ordering::SeqCst)
-        && session
-            .turn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(|turn| super::auto_resume::resent_command(&turn.prompt_preview).is_some())
-}

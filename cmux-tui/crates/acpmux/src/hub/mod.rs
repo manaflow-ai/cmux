@@ -350,6 +350,8 @@ pub(crate) mod purge_tombstones;
 mod question_replies;
 mod queue;
 mod queue_admission;
+mod queue_after_compaction;
+mod queue_closing;
 mod queue_edit;
 pub(crate) mod queue_origin;
 mod queued_turn;
