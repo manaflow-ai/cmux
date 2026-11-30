@@ -114,6 +114,10 @@ public protocol BrowserStreamOpening: Sendable {
     func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel
     /// Compatibility spelling for loopback-only callers.
     func openLocalhost(port: UInt16) async throws -> any LinkChannel
+    /// Opens one connection to `port` on the owner's Cloud machine `machine`, through
+    /// the Mac (`localhost` with `machine`, PROTOCOL.md): only when the Mac lists
+    /// `localhost-machine-v1`, since an older Mac would connect to its own port.
+    func openLocalhost(port: UInt16, machine: String) async throws -> any LinkChannel
     /// Opens the Mac's one-shot hand-off of a browser tab's cookies and local storage
     /// for the tab's own site (`site-data` service, PROTOCOL.md): only from the
     /// person's Open on iPhone, only when the Mac lists `site-data-handoff-v1`.
@@ -136,6 +140,10 @@ extension BrowserStreamOpening {
 
     public func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         throw LinkError(code: "unknown_service", message: "This Mac does not forward localhost")
+    }
+
+    public func openLocalhost(port: UInt16, machine: String) async throws -> any LinkChannel {
+        throw LinkError(code: "unknown_service", message: "This Mac does not forward Cloud machine ports")
     }
 
     public func openSiteData(tab: String, url: String) async throws -> any LinkChannel {
