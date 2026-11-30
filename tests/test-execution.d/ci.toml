@@ -318,6 +318,10 @@ path = "tests/test_ci_fast_checks_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_compile_affected.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_gate_static_checks.py"
 lane = "linux-guard"
 
