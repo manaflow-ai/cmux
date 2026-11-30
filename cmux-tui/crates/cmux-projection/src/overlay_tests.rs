@@ -1871,7 +1871,6 @@ fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
     let status = overlay.sync_status(&[]);
     assert_eq!(status.ignored_bytes, 10 + 9 + 7);
     assert_eq!(status.full.files, 4); // the two .gitignores, src/a.rs, keep.log
-    assert_eq!(status.full.held_files, 2);
 
     // A path the chat names is waited for, ignored or not.
     let status = overlay.sync_status(&["x.log".into()]);

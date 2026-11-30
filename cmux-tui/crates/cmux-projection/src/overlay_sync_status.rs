@@ -180,7 +180,9 @@ impl Overlay {
         }
         let id = self.manifest.lookup(folder.id, ".gitignore")?;
         let entry = self.manifest.entry(id)?;
-        if entry.kind != Kind::File || entry.size > MAX_GITIGNORE || self.manifest.kept(id).is_some()
+        if entry.kind != Kind::File
+            || entry.size > MAX_GITIGNORE
+            || self.manifest.kept(id).is_some()
         {
             return None;
         }
