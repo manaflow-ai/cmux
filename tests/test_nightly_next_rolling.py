@@ -728,6 +728,29 @@ class SlotCapTests(unittest.TestCase):
             self.assertFalse(go, reason)
             self.assertIn("a second pending run would replace it", reason)
 
+    def test_superseded_pending_push_run_holds_nothing(self):
+        """2026-11-30 (tick 46523052191): push run 46511828638 of 0df778f waited at nightly-next-one with no
+        runner for an hour after dispatch run 46513535192 published 0df778f, and the rule waited on it: nightly-next
+        stood still. A pending run whose head is already in the feed holds nothing; one whose head is not still does."""
+        pending = (run(2, 70, head_sha=HEAD), ONE_PENDING)
+        runs, jobs = [pending[0]], {2: pending[1]}
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=2,
+                                    published={HEAD.lower()})
+        self.assertTrue(go, reason)
+        with self.subTest("unpublished head: still holds"):
+            self.assertFalse(self.decide([pending], 2)[0])
+        with self.subTest("nothing waits: no promotion"):
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                        oldest_waiting=None, starts=runs, slots=2, published={HEAD.lower()})
+            self.assertFalse(go, reason)
+        with self.subTest("a started nightly-next-one of a published head still holds"):
+            busy = {2: ONE_BUILDING}
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: busy[r["id"]], promotions=[],
+                                        oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=1,
+                                        published={HEAD.lower()})
+            self.assertFalse(go, reason)
+
     def test_cap_2_a_pending_run_alone_waits(self):
         """A run whose nightly-next-one waits (on a group or a runner) is the one pending run: never a second."""
         for name, jobs in (("job pending", ONE_PENDING), ("set-up still running", SET_UP),
