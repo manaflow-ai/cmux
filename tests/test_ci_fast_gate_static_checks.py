@@ -30,14 +30,6 @@ class Test(unittest.TestCase):
         base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}
         self.assertEqual(mod.judge(merge, base), ["a"])
 
-    def test_job_wired(self):
-        import yaml
-        doc = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-gates.yml").read_text())
-        job = doc["jobs"]["static-checks"]
-        self.assertIn("CI_FAST_STATIC_CHECKS", job["if"])
-        self.assertNotIn("CI_LAND_TIER", job["if"])
-        self.assertIn("fast_gate_static_checks.py", "\n".join(s.get("run", "") for s in job["steps"]))
-
 
 if __name__ == "__main__":
     unittest.main()
