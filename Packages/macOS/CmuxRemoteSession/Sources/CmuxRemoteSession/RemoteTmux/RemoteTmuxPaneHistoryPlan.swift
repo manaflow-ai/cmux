@@ -15,11 +15,14 @@ import Foundation
 /// That keeps a long, wide or colorful history from sending far more than the caller
 /// keeps.
 ///
-/// The oldest chunk starts at `-` (the start of history) rather than at a number, so
-/// rows that scrolled into history after the plan was made are still read. When the
-/// history is longer than the plan reads (``maximumRows``, the byte budget, or
-/// ``maximumChunks`` on a very wide pane) the oldest chunk starts at the cap instead and
-/// ``isTruncated`` says so.
+/// Every chunk starts at a row number, so no capture reads more than one chunk's rows
+/// however much history grows before tmux runs it. Rows can still scroll into history
+/// after the plan is made: the oldest chunk plans at most half a chunk of rows and starts
+/// a full chunk above its end, so it also reads up to ``growthRows`` rows that arrived
+/// late. When it comes back full, more may have arrived than that, and
+/// ``oldestChunkMayHaveMissedRows(returnedRows:)`` says so. When the history is longer
+/// than the plan reads (``maximumRows``, the byte budget, or ``maximumChunks`` on a very
+/// wide pane) the oldest chunk starts at the cap instead and ``isTruncated`` says so.
 ///
 /// ```swift
 /// let plan = RemoteTmuxPaneHistoryPlan(
@@ -34,13 +37,13 @@ import Foundation
 public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
     /// One `capture-pane -S <start> -E <end>` range.
     public struct Chunk: Equatable, Sendable {
-        /// The `-S` row: `-` for the start of history, otherwise a negative row number.
+        /// The `-S` row, a negative row number.
         public let start: String
         /// The `-E` row, a negative row number.
         public let end: String
 
         /// Creates a range from its `-S` and `-E` rows.
-        /// - Parameter start: The first row, `-` or a negative row number.
+        /// - Parameter start: The first row, a negative row number.
         /// - Parameter end: The last row, a negative row number.
         public init(start: String, end: String) {
             self.start = start
@@ -49,11 +52,14 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
 
         /// The `-S`/`-E` arguments for this range.
         public var captureArguments: String { "-S \(start) -E \(end)" }
+
+        /// The most rows this range reads.
+        public var rowCount: Int { max(0, (Int(end) ?? 0) - (Int(start) ?? 0) + 1) }
     }
 
-    /// The most history rows one load plans to read. When the oldest chunk starts at `-`,
-    /// rows that scroll into history after the plan is made are read too, so a load can
-    /// paint a few more rows than this without being truncated.
+    /// The most history rows one load plans to read. The oldest chunk also reads rows that
+    /// scroll into history after the plan is made (``growthRows``), so a load can paint a
+    /// few more rows than this without being truncated.
     public static let maximumRows = 100_000
     /// The most bytes one cell can take in `capture-pane -e` output. tmux 3.7 writes 55
     /// for a cell that changes bold, italic, underline, strikethrough and its 24-bit
@@ -84,6 +90,10 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
     /// ``maximumRows``, more than the byte budget is expected to hold, or more than a very
     /// wide pane fits in ``maximumChunks``.
     public let isTruncated: Bool
+    /// Rows the oldest chunk reads above the oldest row planned, for rows that scroll into
+    /// history before tmux runs it. 0 for a truncated plan, and for a pane so wide that a
+    /// chunk holds one row.
+    public let growthRows: Int
 
     /// How many of the newest rows to capture to measure a pane's row size: at most
     /// ``maximumSampleRows``, and few enough that a sample of the densest output stays
@@ -155,16 +165,45 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
             max(0, maximumBytes) / max(1, bytesPerRow)
         )
         let truncated = available > rows
-        var chunks: [Chunk] = []
-        var top = rows
-        while top > 0 {
-            let bottom = max(0, top - rowsPerChunk)
-            let start = chunks.isEmpty && !truncated ? "-" : "-\(top)"
-            chunks.append(Chunk(start: start, end: "-\(bottom + 1)"))
-            top = bottom
+        var chunks = truncated ? [] : Self.chunksWithGrowthRoom(rows: rows, rowsPerChunk: rowsPerChunk)
+        if chunks.count > Self.maximumChunks { chunks = [] }
+        if chunks.isEmpty {
+            var top = rows
+            while top > 0 {
+                let bottom = max(0, top - rowsPerChunk)
+                chunks.append(Chunk(start: "-\(top)", end: "-\(bottom + 1)"))
+                top = bottom
+            }
         }
         self.chunks = chunks
         self.historyRows = rows
         self.isTruncated = truncated
+        // The oldest chunk's rows past the ones the plan counts.
+        self.growthRows = (chunks.first?.rowCount ?? 0) - (rows - chunks.dropFirst().reduce(0) { $0 + $1.rowCount })
+    }
+
+    /// Whether the oldest chunk came back holding every row it asks for, so tmux's history
+    /// may now reach past it: more than ``growthRows`` rows scrolled in before tmux ran it.
+    /// - Parameter returnedRows: The rows tmux answered the oldest chunk with.
+    /// - Returns: false for a plan with no growth room, which reads exactly what it planned.
+    public func oldestChunkMayHaveMissedRows(returnedRows: Int) -> Bool {
+        guard growthRows > 0, let oldest = chunks.first else { return false }
+        return returnedRows >= oldest.rowCount
+    }
+
+    /// Chunks for a whole history whose oldest chunk plans at most half a chunk of rows
+    /// and starts a full chunk above its end. tmux starts a range that reaches past its
+    /// history at the oldest row, so the extra rows cost nothing when history did not grow.
+    private static func chunksWithGrowthRoom(rows: Int, rowsPerChunk: Int) -> [Chunk] {
+        guard rows > 0 else { return [] }
+        let oldestRows = (rows - 1) % max(1, rowsPerChunk / 2) + 1
+        var top = rows - oldestRows
+        var chunks = [Chunk(start: "-\(top + rowsPerChunk)", end: "-\(top + 1)")]
+        while top > 0 {
+            let bottom = max(0, top - rowsPerChunk)
+            chunks.append(Chunk(start: "-\(top)", end: "-\(bottom + 1)"))
+            top = bottom
+        }
+        return chunks
     }
 }

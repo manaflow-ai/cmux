@@ -109,12 +109,17 @@ extension RemoteTmuxControlConnection {
             emitBufferedPaneOutput(completed, paneId: paneId)
             return
         }
-        defer {
-            resolveFullHistorySeed(
-                seedID,
+        // A full-history load succeeds only once its rows reach the surface. A consumer
+        // that has to queue the seed holds it while it is being handed over, and settles
+        // it later; otherwise the seed was written to the surface by the time this returns.
+        let deliveryID: UUID? = completed.loadsHistory ? seedID : nil
+        if let deliveryID {
+            fullHistorySeeds.delivering[deliveryID] = .init(
+                paneId: paneId,
                 painted: .init(
                     historyRows: completed.paintedHistoryRows,
                     droppedRows: completed.droppedHistoryRows,
+                    mayHaveMissedOlderRows: completed.mayHaveMissedOlderHistory,
                     onAlternateScreen: completed.isOnAlternateScreen
                 )
             )
@@ -126,9 +131,13 @@ extension RemoteTmuxControlConnection {
                 discardedOutput: completed.discardedOutput,
                 snapshot: completed.snapshot,
                 catchUpOutput: completed.catchUpOutput,
-                state: state
+                state: state,
+                deliveryID: deliveryID
             )
         )
+        if let deliveryID, fullHistorySeeds.delivering[deliveryID]?.isHeld == false {
+            settlePaneSeedDelivery(deliveryID, painted: true)
+        }
     }
 
     func failPaneSeedCommand(_ kind: CommandKind, errorLines: [String]) {
@@ -234,6 +243,10 @@ extension RemoteTmuxControlConnection {
         deferredPaneVisibleRepaints.formIntersection(livePanes)
         pendingReconnectPaneIDs.removeAll { !livePanes.contains($0) }
         for seedID in removedSeedIDs { resolveReconnectSeed(seedID) }
+        // A seed the consumer still holds for a pane tmux no longer reports never paints.
+        for (seedID, delivery) in fullHistorySeeds.delivering where !livePanes.contains(delivery.paneId) {
+            settlePaneSeedDelivery(seedID, painted: false)
+        }
     }
 
     func discardPendingPaneSeeds(paneId: Int) {
@@ -271,8 +284,11 @@ extension RemoteTmuxControlConnection {
 
     func resolveReconnectSeed(_ seedID: UUID) {
         // Every seed's end passes through here, so a full-history load waiting on
-        // this seed learns it ended without the capture (a success resolved first).
-        resolveFullHistorySeed(seedID, painted: nil)
+        // this seed learns it ended without the capture. A seed handed to the consumer
+        // settles through its delivery instead.
+        if fullHistorySeeds.delivering[seedID] == nil {
+            resolveFullHistorySeed(seedID, painted: nil)
+        }
         guard pendingReconnectSeedIDs.remove(seedID) != nil else { return }
         pumpReconnectPaneSeeds()
         notifyReconnectReadyIfSeedBatchDrained()

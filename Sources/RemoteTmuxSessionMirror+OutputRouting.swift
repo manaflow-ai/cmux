@@ -115,6 +115,9 @@ extension RemoteTmuxSessionMirror {
             return
         }
         guard renderedBytes.count <= perPanePendingSeedByteCeiling else {
+            if let deliveryID = seed.deliveryID {
+                connection.settlePaneSeedDelivery(deliveryID, painted: false)
+            }
             deferFullPaneReseed(paneId: paneId, event: "pane-consumer-seed-overflow")
             return
         }
@@ -122,6 +125,9 @@ extension RemoteTmuxSessionMirror {
         let retainedWithoutPane = max(0, pendingPaneSeedTotalByteCount - previousCount)
         guard renderedBytes.count <= pendingPaneSeedByteLimit,
               retainedWithoutPane <= pendingPaneSeedByteLimit - renderedBytes.count else {
+            if let deliveryID = seed.deliveryID {
+                connection.settlePaneSeedDelivery(deliveryID, painted: false)
+            }
             deferFullPaneReseed(
                 paneId: paneId,
                 event: "pane-consumer-seed-total-backpressure"
@@ -131,6 +137,14 @@ extension RemoteTmuxSessionMirror {
 
         // A newer seed of the same strength subsumes the older pending screen
         // and output, so replace rather than stacking snapshots while the grid lags.
+        // A full-history load waiting on the replaced seed never gets its rows.
+        if let replaced = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId) {
+            connection.settlePaneSeedDelivery(replaced, painted: false)
+        }
+        if let deliveryID = seed.deliveryID {
+            connection.holdPaneSeedDelivery(deliveryID)
+            pendingPaneSeedDeliveryIDs[paneId] = deliveryID
+        }
         pendingPaneSeedBytes[paneId] = renderedBytes
         pendingPaneSeedLiveOutput[paneId] = []
         pendingPaneSeedTargetGrids[paneId] = target
@@ -179,6 +193,9 @@ extension RemoteTmuxSessionMirror {
         pendingPaneSeedKinds.removeAll(keepingCapacity: false)
         pendingPaneSeedByteCounts.removeAll(keepingCapacity: false)
         pendingPaneSeedTotalByteCount = 0
+        let deliveryIDs = Array(pendingPaneSeedDeliveryIDs.values)
+        pendingPaneSeedDeliveryIDs.removeAll(keepingCapacity: false)
+        for deliveryID in deliveryIDs { connection.settlePaneSeedDelivery(deliveryID, painted: false) }
         for task in pendingPaneSeedDeadlineTasks.values { task.cancel() }
         pendingPaneSeedDeadlineTasks.removeAll(keepingCapacity: false)
         pendingPaneSeedDeadlineIDs.removeAll(keepingCapacity: false)
@@ -287,6 +304,8 @@ extension RemoteTmuxSessionMirror {
               let seed = pendingPaneSeedBytes[paneId] else { return }
         let liveOutput = pendingPaneSeedLiveOutput[paneId] ?? []
         let seedKind = pendingPaneSeedKinds[paneId]
+        // Taken before the discard, which would report the seed dropped.
+        let deliveryID = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId)
         discardPendingPaneSeedDelivery(paneId: paneId)
         if seedKind == .fullHistory {
             deferredFullPaneReseedAttemptsBeforeGrid.remove(paneId)
@@ -295,6 +314,7 @@ extension RemoteTmuxSessionMirror {
         for data in liveOutput {
             routeCleanedOutput(paneId: paneId, data: data)
         }
+        if let deliveryID { connection.settlePaneSeedDelivery(deliveryID, painted: true) }
         startDeferredFullPaneReseedIfReady(paneId: paneId)
     }
 
@@ -310,6 +330,9 @@ extension RemoteTmuxSessionMirror {
         pendingPaneSeedDeadlineIDs[paneId] = nil
         releasePaneSeedFrameDemandIfIdle(paneId: paneId)
         releasePaneSeedReadinessSignalsIfIdle()
+        if let deliveryID = pendingPaneSeedDeliveryIDs.removeValue(forKey: paneId) {
+            connection.settlePaneSeedDelivery(deliveryID, painted: false)
+        }
     }
 
     /// How many retained bytes one pane may hold.

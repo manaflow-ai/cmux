@@ -315,6 +315,10 @@ final class RemoteTmuxSessionChannel: RemoteTmuxSessionSource {
     func queryOutcome(_ command: String, timeout: Double) async -> RemoteTmuxRawQueryOutcome {
         await underlying.queryOutcome(command, timeout: timeout)
     }
+    func holdPaneSeedDelivery(_ deliveryID: UUID) { underlying.holdPaneSeedDelivery(deliveryID) }
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool) {
+        underlying.settlePaneSeedDelivery(deliveryID, painted: painted)
+    }
     func unsubscribePanePath(paneId: Int) { underlying.unsubscribePanePath(paneId: paneId) }
     func unsubscribePaneReflow(paneId: Int) { underlying.unsubscribePaneReflow(paneId: paneId) }
     func unsubscribePaneHeader(paneId: Int) { underlying.unsubscribePaneHeader(paneId: paneId) }

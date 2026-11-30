@@ -170,6 +170,8 @@ private final class ReconnectFanOutFakeSource: RemoteTmuxSessionSource {
     @discardableResult func seedPane(paneId: Int, clearScrollback: Bool) -> UUID? { nil }
     func reseedPaneWithFullHistory(paneId: Int) async -> RemoteTmuxFullHistorySeedOutcome { .failed }
     func queryOutcome(_ command: String, timeout: Double) async -> RemoteTmuxRawQueryOutcome { .unanswered }
+    func holdPaneSeedDelivery(_ deliveryID: UUID) {}
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool) {}
     func unsubscribePanePath(paneId: Int) {}
     func unsubscribePaneReflow(paneId: Int) {}
     func unsubscribePaneHeader(paneId: Int) {}

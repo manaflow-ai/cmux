@@ -14,8 +14,8 @@ import Testing
     @Test func theScreenIsReadFirstThenHistoryNewestFirstOneReplyAtATime() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["2500 200 0"]),
-            "capture-pane -p -J -S - -E -501": .lines(["old-1", "old-2"]),
-            "capture-pane -p -J -S -500 -E -1": .lines(["recent"]),
+            "capture-pane -p -J -S -4000 -E -2001": .lines(["old-1", "old-2"]),
+            "capture-pane -p -J -S -2000 -E -1": .lines(["recent"]),
             "capture-pane -p -J -t": .lines(["$ grep needle", "", "  "]),
         ])
         let reader = RemoteTmuxPaneTextReader(query: far.query)
@@ -25,8 +25,8 @@ import Testing
         #expect(far.commands == [
             "display-message -p -t %7 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
             "capture-pane -p -J -t %7",
-            "capture-pane -p -J -S -500 -E -1 -t %7",
-            "capture-pane -p -J -S - -E -501 -t %7",
+            "capture-pane -p -J -S -2000 -E -1 -t %7",
+            "capture-pane -p -J -S -4000 -E -2001 -t %7",
         ])
         #expect(far.mostInFlight == 1)
         // Blank rows under the prompt are dropped so the bottom line is real text.
@@ -64,8 +64,8 @@ import Testing
         // (8 bytes) and the newest chunk (16 bytes) but not the oldest (10 bytes).
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["3000 200 0"]),
-            "capture-pane -p -J -S - -E -1001": .lines(["old-1", "old-2"]),
-            "capture-pane -p -J -S -1000 -E -1": .lines(["recent-1", "recent-2"]),
+            "capture-pane -p -J -S -4000 -E -2001": .lines(["old-1", "old-2"]),
+            "capture-pane -p -J -S -2000 -E -1": .lines(["recent-1", "recent-2"]),
             "capture-pane -p -J -t": .lines(["$ prompt"]),
         ])
         let budget = RemoteTmuxFindWindowTextBudget(bytes: 30)

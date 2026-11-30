@@ -204,6 +204,11 @@ protocol RemoteTmuxSessionSource: AnyObject {
     /// reply, or `.unanswered` after `timeout` seconds or a stream reset. A timeout
     /// does not reconnect.
     func queryOutcome(_ command: String, timeout: Double) async -> RemoteTmuxRawQueryOutcome
+    /// Keeps a full-history load waiting on a seed the consumer queued instead of painting,
+    /// while that seed (``RemoteTmuxPaneSeed/deliveryID``) is being handed over.
+    func holdPaneSeedDelivery(_ deliveryID: UUID)
+    /// Reports a held seed painted or dropped, which ends its full-history load.
+    func settlePaneSeedDelivery(_ deliveryID: UUID, painted: Bool)
     /// Reports a pane's terminal colors to the remote tmux (kept across reconnects).
     func setPaneColors(_ colors: RemoteTmuxPaneColors, paneId: Int)
     /// Forgets a pane's reported colors when its mirror goes away.
