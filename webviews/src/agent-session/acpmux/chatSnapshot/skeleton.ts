@@ -13,7 +13,7 @@
 // editor is up (live.ts `handOverSkeleton`). Shared by the boot script and the bundle: it imports
 // only shared.ts and the focus route (which imports nothing).
 import { focusRoute } from "../../../ui/focusRoute";
-import { SNAPSHOT_SKELETON_ATTRIBUTE } from "./shared";
+import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
 
 /// The copy's prompt: the editor's editable as the page drew it, else its root (an editor not yet up),
 /// else the prompt's box (`copyPrompt`).
@@ -95,8 +95,15 @@ export function drawSkeleton(doc: Document, copy: ParentNode, prompt: HTMLElemen
     `min-height:${rect.height}px;max-height:${Math.max(rect.height, view.innerHeight / 3)}px;` +
     "box-sizing:border-box;margin:0;border:0;outline:none;background:transparent;overflow:auto;" +
     "white-space:pre-wrap;overflow-wrap:anywhere;z-index:var(--layer-debug, 2147483000);";
+  // Each edit hides or shows both placeholders under it: the copy's, and the live prompt's (through the
+  // root's attribute) once the copy is gone and the field waits over the live composer (live.ts
+  // `handOverSkeleton`). Checked once at the handover, a word typed after it drew over the live
+  // placeholder until the live editor came, seconds in a Cloud chat
+  // (https://github.com/manaflow-ai/cmux/issues/66496).
   field.addEventListener("input", () => {
-    if (placeholder) placeholder.style.visibility = (field.textContent ?? "").length > 0 ? "hidden" : "";
+    const typed = (field.textContent ?? "").length > 0;
+    if (placeholder) placeholder.style.visibility = typed ? "hidden" : "";
+    doc.documentElement.toggleAttribute(SNAPSHOT_TYPED_ATTRIBUTE, typed);
   });
   // It never sends: Enter is held, a line only with Shift. The live composer sends once it is up.
   field.addEventListener("keydown", (event) => {

@@ -453,7 +453,10 @@ impl Hub {
         if !self.can_compact(session).await {
             return;
         }
-        let last = session.meta().last_turn.as_ref().and_then(|t| t.get("turnId").cloned());
+        let last = session
+            .read_meta(|m| m.last_turn.clone())
+            .as_ref()
+            .and_then(|t| t.get("turnId").cloned());
         let Some(last) = last.and_then(|t| t.as_str().map(str::to_owned)) else { return };
         if session.turn().is_some() || !self.cold_compact_ready(session) {
             tracing::info!(session = %session.id, tokens, "cold wake compaction skipped: chat busy");

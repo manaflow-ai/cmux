@@ -18,6 +18,7 @@
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
+pub mod card;
 pub mod chief_names;
 pub mod computer;
 pub mod engine;
@@ -74,6 +75,7 @@ pub const OPS: &[&str] = &[
     "pictureExtension",
     "pictureFileName",
     "namesPicture",
+    "avatarShown",
     "pathKey",
     "squareCrop",
     "squaredCacheName",
@@ -82,6 +84,18 @@ pub const OPS: &[&str] = &[
     "computerSection",
     "computerNote",
     "computerPoll",
+    // card and profile
+    "keepsHarness",
+    "harnessPick",
+    "modelPick",
+    "popupItems",
+    "modelMenuSelected",
+    "computerItems",
+    "nameCommit",
+    "primaryRow",
+    "profileGate",
+    "gateNote",
+    "profileControl",
 ];
 
 /// Runs `chief_settings.NAME`.
@@ -104,12 +118,14 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         | "titleMigration"
         | "selectChief" => chief_names::call(name, request),
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
-        | "pictureFileName" | "namesPicture" | "pathKey" | "squareCrop" | "squaredCacheName" => {
-            picture::call(name, request)
-        }
+        | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
+        | "squaredCacheName" => picture::call(name, request),
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
+        "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
+        | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
+        | "profileControl" => card::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }

@@ -96,3 +96,99 @@ fn a_role_goes_to_its_latest_claim() {
     assert_eq!(in_book(&b, "goal:ci"), Check::Successor("b/new".into()));
     assert!(matches!(in_book(&b, "goal:nobody"), Check::Refuse(_)));
 }
+
+#[test]
+fn an_agent_link_names_the_one_session_with_its_id_or_harness_id() {
+    let link = |session: &str, host: Option<&str>| crate::agent_link::AgentLink {
+        harness: "claude".into(),
+        session: session.into(),
+        host: host.map(str::to_owned),
+        ..Default::default()
+    };
+    let mut a = row("far", "lane", &[], &[]);
+    a.agent_session_id = Some("agent-1".into());
+    let b = book(&["far"], vec![a.clone()]);
+    assert_eq!(by_link(&b, &link("id-lane", None)), Ok("far/id-lane".into()));
+    assert_eq!(by_link(&b, &link("agent-1", None)), Ok("far/id-lane".into()));
+    assert!(by_link(&b, &link("agent-1", Some("near"))).unwrap_err().starts_with("no session"));
+    assert!(by_link(&b, &link("nobody", None)).unwrap_err().starts_with("no session: nobody"));
+    let mut c = a.clone();
+    c.host = "near".into();
+    let two = book(&["far", "near"], vec![a, c]);
+    assert!(by_link(&two, &link("agent-1", None)).unwrap_err().starts_with("no single session"));
+}
+
+/// A hub that holds every read of its book (the duress bench's `hubslow`), counting the reads.
+struct HeldBook(std::sync::atomic::AtomicUsize);
+
+impl MeshHub for HeldBook {
+    fn inbox(
+        &self,
+        _: Duration,
+        _: usize,
+    ) -> futures::future::BoxFuture<'_, Result<Vec<crate::mesh::InMessage>, crate::mesh::HubError>>
+    {
+        Box::pin(std::future::pending())
+    }
+    fn ack<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a crate::mesh::Ack,
+    ) -> futures::future::BoxFuture<'a, Result<(), crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a crate::mesh::Heartbeat,
+    ) -> futures::future::BoxFuture<'a, Result<crate::mesh::HeartbeatReply, crate::mesh::HubError>>
+    {
+        Box::pin(std::future::pending())
+    }
+    fn send<'a>(
+        &'a self,
+        _: &'a crate::mesh::OutMessage,
+    ) -> futures::future::BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn receipt<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> futures::future::BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn sessions(
+        &self,
+    ) -> futures::future::BoxFuture<'_, Result<AddressBook, crate::mesh::HubError>> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(std::future::pending())
+    }
+}
+
+/// A send's name check waits at most `BOOK_WAIT` for a held book, and the sends after it skip
+/// the book for `BOOK_QUIET` (queued unchecked at once). Before, each one waited 3 s: hubslow
+/// CLI `send --no-wait` p99 3317 ms.
+#[tokio::test(start_paused = true)]
+async fn a_held_book_costs_one_send_its_short_wait_and_the_next_ones_nothing() {
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let held = Arc::new(HeldBook(Default::default()));
+    let mesh: Arc<dyn MeshHub> = held.clone();
+    let reads = || held.0.load(std::sync::atomic::Ordering::SeqCst);
+
+    let start = tokio::time::Instant::now();
+    let Check::Queue(Some(why)) = check(&hub, &mesh, "far/lane").await else { panic!() };
+    assert_eq!(start.elapsed(), BOOK_WAIT, "{why}");
+    assert!(BOOK_WAIT <= Duration::from_millis(300));
+    assert_eq!(reads(), 1);
+
+    let start = tokio::time::Instant::now();
+    let Check::Queue(Some(why)) = check(&hub, &mesh, "far/lane").await else { panic!() };
+    assert_eq!(start.elapsed(), Duration::ZERO, "{why}");
+    assert_eq!(reads(), 1, "the quiet stretch skips the book");
+
+    tokio::time::sleep(BOOK_QUIET).await;
+    assert!(read_book(&hub, &mesh).await.is_err());
+    assert_eq!(reads(), 2, "after the quiet stretch the book is read again");
+}

@@ -496,6 +496,14 @@
   background: var(--ds-color-hover);
   transition-duration: 0s;
 }
+/* Over a picture their ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the fold's count read 4.42:1 in the muted ink. Scoped at the root's weight so the
+   later kit ghost fill cannot take it back; a hover fill still shows under the backing. */
+:root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-bg__fold.ui-btn,
+:root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-bg__more.ui-btn {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .acpmux-bg__tasks,
 .acpmux-bg__nested {
   display: flex;
@@ -573,7 +581,7 @@
 }
 .acpmux-bg__section-bar:hover .acpmux-bg__clear.ui-btn,
 .acpmux-bg__section-bar:has([data-popup-open]) .acpmux-bg__clear.ui-btn,
-.acpmux-bg__section-bar:is(:has([data-popup-open]), :focus-within) .acpmux-bg__clear.ui-btn,
+.acpmux-bg__section-bar:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-bg__clear.ui-btn,
 .acpmux-bg__clear.ui-btn:focus-visible {
   opacity: 1;
 }

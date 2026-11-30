@@ -222,11 +222,30 @@ impl Hub {
         }
     }
 
-    /// A session came (made, forked, moved here): every closed row is built again, and its row and
-    /// the rows that read it are told before the next list read: a child that came before its
-    /// parent folds under it now.
+    /// A session came (made, forked, moved here): its row and the rows that read it are told
+    /// before the next list read. A child that came before its parent folds under it now, so
+    /// every closed row is built again only when a session already names this one as its parent
+    /// (or lineage root); otherwise only its parent's row is. Before, every fork made each closed
+    /// row stale: with chats forked in a loop, every list read rebuilt them all (the bigchat
+    /// duress leg: ls 535 ms with the forks, 181 ms without).
     pub(super) fn session_came(&self, session: &Session) {
-        self.events.all_rows_stale();
+        let id = session.id.as_str();
+        let waited_on = self.session_handles().iter().any(|s| {
+            s.id != id
+                && s.read_meta(|m| {
+                    super::views::activity_parent_id(m) == Some(id)
+                        || m.lineage.as_ref().is_some_and(|l| l.root == id)
+                })
+        });
+        if waited_on {
+            self.events.all_rows_stale();
+        } else if let Some(parent) = session
+            .read_meta(|m| super::views::activity_parent_id(m).map(str::to_owned))
+            .filter(|p| p != id)
+            .and_then(|p| self.session_by_id(&p))
+        {
+            parent.summary_gen.fetch_add(1, Ordering::SeqCst);
+        }
         self.events.row_changed(session);
         self.note_rows_reading(session);
         // Synced winners kept for it while it was elsewhere (`synced.rs`).

@@ -37,7 +37,7 @@ export type QuickMenu = {
   /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
   account?: { sessionId: string; accounts: ChatAccounts };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
-  /// shows it): "SR2 token (sr2 claude)", "Claude subscription (keychain)". The Account row and card
+  /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
   /// (cmux#63167: a chat on SR2 showed "CLI login · Claude Code"). Absent when acpmux reports none.
   signIn?: string;
@@ -265,6 +265,12 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
     if ((brands.size > 1 || !brands.has(tab.key as never)) && Object.hasOwn(AGENT_BRANDS, tab.key)) {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
+    }
+    // The Gemini tab shows as Antigravity, Google's current name for its agent, with its mark
+    // (Lawrence 2026-11-27: "let's call it antigravity", "needs the new antigravity logo").
+    if (tab.key === "gemini") {
+      tab.name = AGENT_BRANDS.antigravity.name;
+      tab.mark = "antigravity";
     }
   }
   return [...tabs.values()];

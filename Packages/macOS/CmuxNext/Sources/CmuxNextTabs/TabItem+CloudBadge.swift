@@ -21,10 +21,11 @@ extension TabItem {
         (machineBadge, machineName, machineBadgeIcon) = (Strings.cloudMachineBadge, name, .cloud)
     }
 
-    /// Badges a tab that shows a Cloud machine from this Mac (its desktop) with the word "Cloud", unless it
-    /// already names a machine.
+    /// Badges a tab that shows a Cloud machine from this Mac (its desktop) with the cloud, as a Cloud chat's
+    /// tab, unless it already names a machine (https://github.com/manaflow-ai/cmux/issues/66910: the word
+    /// "Cloud" read as a stray label). The text still names it to VoiceOver.
     public mutating func setCloudBadgeIfUnbadged() {
         guard machineBadge?.isEmpty ?? true else { return }
-        (machineBadge, machineBadgeIcon) = (Strings.cloudMachineBadge, nil)
+        (machineBadge, machineBadgeIcon) = (Strings.cloudMachineBadge, .cloud)
     }
 }

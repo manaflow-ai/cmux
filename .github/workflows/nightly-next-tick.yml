@@ -116,7 +116,7 @@ jobs:
       # GH_BUDGET_WAIT_MAX_SECONDS (the job's env) in all, each wait logged. The first refusal also logs GitHub's message and the
       # token's /rate_limit headers then, to name the limiter.
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install
+        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 10
 
       # The release train (nightly-next-train.yml, docs/ci/nightly-next-train.md).
       # on: the train replaces the promotion below (a train commit is not on
