@@ -91,7 +91,7 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = false
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    public static let defaultTerminalFitToPhone = false
+    public static let defaultTerminalFitToPhone = true
     public static let defaultTerminalJumpToBottom = true
     /// Off: a shell line is not prose. On for talking to an agent CLI in
     /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
@@ -186,8 +186,9 @@ public enum CmuxMobilePreferences {
             ? defaultPredictiveEchoFullScreen : defaults.bool(forKey: Key.predictiveEchoFullScreen)
     }
 
-    /// The Mac's terminal resizes to the phone (on), or keeps its size while
-    /// the phone re-wraps it at its own width (off, the default;
+    /// The Mac's terminal resizes to the phone (on, the default: the original
+    /// phone-claimed grid, Leo 2026-11-29), or keeps its size while
+    /// the phone re-wraps it at its own width (off;
     /// `TerminalProjectingSession`). Read when a terminal page opens.
     public static func terminalFitToPhone(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.terminalFitToPhone) == nil
