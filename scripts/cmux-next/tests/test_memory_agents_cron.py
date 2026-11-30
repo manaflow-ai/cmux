@@ -549,5 +549,19 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(any("WebKit fallback" in m for m in written["incomplete"]))
 
 
+class IdleFilesWrittenTests(unittest.TestCase):
+    def test_keeps_the_worst_idle_windows_census(self):
+        quiet = {"label": "settled-launch", "measure_s": 600, "workspaces": 1,
+                 "kinds": {"app": {"disk_write_mb_per_h": 0.5}}, "files_written": {"top": [{"path": "a"}]}}
+        loud = {"label": "settled-10", "measure_s": 600, "workspaces": 10,
+                "kinds": {"app": {"disk_write_mb_per_h": 4.0}}, "files_written": {"top": [{"path": "wal"}]}}
+        got = cron.idle_files_written({"samples": [quiet, loud]})
+        self.assertEqual(got, {"window": "settled-10", "top": [{"path": "wal"}]})
+
+    def test_none_without_a_census(self):
+        s = {"label": "idle-launch", "measure_s": 30, "workspaces": 1, "kinds": {"app": {"disk_write_mb_per_h": 1.0}}}
+        self.assertIsNone(cron.idle_files_written({"samples": [s]}))
+
+
 if __name__ == "__main__":
     unittest.main()
