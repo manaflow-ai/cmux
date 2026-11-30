@@ -33,8 +33,8 @@ impl Hub {
                 if last.is_some_and(|(m, at)| m == n && now.saturating_sub(at) < heartbeat) {
                     continue;
                 }
-                crate::config::write_atomic_later(
-                    &crate::turns_file::path(),
+                crate::turns_file::write_later(
+                    crate::turns_file::path(),
                     crate::turns_file::encode(n, now),
                 );
                 last = Some((n, now));
