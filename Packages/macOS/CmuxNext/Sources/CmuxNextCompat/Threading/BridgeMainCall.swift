@@ -68,18 +68,11 @@ public enum BridgeMainCalls {
     static let opLimit = 256
 
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-    /// The process's table, beside ``BlockingViolationTable/shared`` and for the same reason: a bridge call can
-    /// happen in any module, before the composition root exists. Other modules read it through
-    /// ``BlockingDetector/bridgeCalls``.
-    static let shared = BridgeMainCallTable()
-
-    /// A test's own table: the meter in its task reports there instead of to ``shared``.
-    @TaskLocal static var scoped: BridgeMainCallTable?
-
-    /// Records one slow call (main thread, slow path only).
+    /// Records one slow call (main thread, slow path only) in the active blocking table's bridge table
+    /// (``BlockingViolationTable/bridge``: the process's, or a test's own through ``BlockingViolationTable/scoped``).
     @usableFromInline @inline(never)
     static func recordSlow(_ op: String, nanos: UInt64) {
-        (scoped ?? shared).record(op, nanos: nanos)
+        BlockingViolationTable.active.bridge.record(op, nanos: nanos)
     }
     #endif
 }

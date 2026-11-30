@@ -12,12 +12,10 @@
 public struct BlockingDetector: Sendable {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
     let table: BlockingViolationTable
-    let bridgeTable: BridgeMainCallTable
 
-    /// A detector over `table` and `bridgeTable` (tests: the checks report to them inside their task-local scopes).
-    init(table: BlockingViolationTable, bridgeTable: BridgeMainCallTable = BridgeMainCallTable()) {
+    /// A detector over `table` (tests: the checks report to it inside its task-local scope).
+    init(table: BlockingViolationTable) {
         self.table = table
-        self.bridgeTable = bridgeTable
     }
     #else
     private init() {}
@@ -29,7 +27,7 @@ public struct BlockingDetector: Sendable {
     /// - Returns: The handle to this process's detector.
     public static func forProcess() -> BlockingDetector {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        BlockingDetector(table: .shared, bridgeTable: BridgeMainCalls.shared)
+        BlockingDetector(table: .shared)
         #else
         BlockingDetector()
         #endif
@@ -86,7 +84,7 @@ public struct BlockingDetector: Sendable {
     /// main-thread time first.
     public var bridgeCalls: [BridgeMainCall] {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        bridgeTable.calls
+        table.bridge.calls
         #else
         []
         #endif
@@ -95,7 +93,7 @@ public struct BlockingDetector: Sendable {
     /// Slow main-thread bridge calls not recorded under their op: the table already held 256 ops.
     public var bridgeOverflow: Int {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-        bridgeTable.overflow
+        table.bridge.overflow
         #else
         0
         #endif
@@ -106,7 +104,7 @@ public struct BlockingDetector: Sendable {
     public func resetCounts() {
         #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
         table.resetCounts()
-        bridgeTable.resetCounts()
+        table.bridge.resetCounts()
         #endif
     }
 }
