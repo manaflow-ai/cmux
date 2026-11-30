@@ -174,6 +174,8 @@ type CloudStartShown =
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
     knowsWhatItIs: boolean;
+    /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
+    headerToolsWait: boolean;
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
@@ -498,7 +500,7 @@ export type PaneBodyDeps = NewTabShown &
 /// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
 /// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
 /// (gallery-health `agent-pane.new-tab` undeclared layout move).
-export const PARKED_DOCK_STYLE = {
+const PARKED_DOCK_STYLE = {
   visibility: "hidden",
   position: "absolute",
   right: 0,
@@ -511,6 +513,7 @@ export const PARKED_DOCK_STYLE = {
 
 export function drawPaneBody({
   knowsWhatItIs,
+  headerToolsWait,
   shortcuts,
   setShell,
   inTabRow,
@@ -1393,7 +1396,11 @@ export function drawPaneBody({
                       </span>
                     )}
                   </ChatHeaderStatus>
-                  <div className="acpmux-handoff-header-tools" ref={tabRowTools}>
+                  <div
+                    className="acpmux-handoff-header-tools"
+                    ref={tabRowTools}
+                    style={headerToolsWait ? { visibility: "hidden" } : undefined}
+                  >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
                     )}
@@ -1578,7 +1585,7 @@ export function drawPaneBody({
                     onChoose={(choice) => void callNative("chat.adoptLive", { choice }).catch(() => undefined)}
                   />
                 )}
-                {underHeader.unavailable && cloudUnavailable && (
+                {underHeader.unavailable && cloudUnavailable && cloudUnavailable.reason !== "paused" && (
                   <ChatUnavailableState
                     line
                     unavailable={cloudUnavailable}
@@ -1671,7 +1678,7 @@ export function drawPaneBody({
                       ignoreFailure(callNative("chat.handoff.get").then(() => setReviewReload((value) => value + 1)))
                     }
                   />
-                ) : cloudUnavailable && !missingRows ? (
+                ) : cloudUnavailable && cloudUnavailable.reason !== "paused" && !missingRows ? (
                   // The tab's chat is not here: which case it is, centered where the chat would be.
                   <ChatUnavailableState
                     unavailable={cloudUnavailable}
