@@ -65,6 +65,7 @@ GATE_SCRIPTS = {
     "db expand/contract": "scripts/ci/db_expand_contract.py",
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
+    "test struct literals": "scripts/ci/check_test_struct_literals.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
