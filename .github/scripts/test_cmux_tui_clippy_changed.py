@@ -368,6 +368,20 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
                                          *LINT]])
 
+    def test_a_seeded_workspace_run_leaves_out_a_base_red_the_change_never_reaches(self) -> None:
+        # pkg-b reaches no pkg-d: a `-p` run never builds it, but a seeded `--workspace` run does, and failed on the
+        # base's red (the cmux-vmd red of 2026-11-30, #68156).
+        verdict = self.record_verdict("crates/d/src/lib.rs")
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.change("cmux-tui/crates/b/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
+                                                                 "CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
+                                         *LINT]])
+
     def test_a_compile_error_in_a_touched_package_fails_and_names_it(self) -> None:
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
         result = self.run_check("--base", self.base, fail="pkg-a")

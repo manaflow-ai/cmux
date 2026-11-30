@@ -1420,6 +1420,25 @@ jobs:
       # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
       # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
       # as cold and adds 20 min.
+      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it every 30 min on feat-cmux-next, for the
+      # members the base fails to compile): a member the base already fails and this change does not touch is left out,
+      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the cmux-vmd
+      # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
+      # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
+      - name: Read the base's clippy verdict
+        id: base-verdict
+        if: ${{ steps.tree.outputs.hit != 'true' && github.repository == 'manaflow-ai/cmux' }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/clippy-base-verdict"
+          bash scripts/ci/clippy-base-seed.sh verdict "$dir" "$(git rev-parse HEAD^1)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -s "$dir/verdict.json" ]]; then echo "file=$dir/verdict.json" >> "$GITHUB_OUTPUT"; fi
+
       - name: Size the compile step's time bound
         if: ${{ steps.tree.outputs.hit != 'true' }}
         id: compile-size
@@ -1448,6 +1467,7 @@ jobs:
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
