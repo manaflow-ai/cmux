@@ -161,6 +161,18 @@ export const MACHINE_REQUEST_STEP = "break glass: machine request";
 /** The break-glass keep-warm step: `cmux machine keep-warm` holds off the idle pause for an hour (billed, its $/h said), then 0 ends it. */
 export const KEEP_WARM_STEP = "break glass: keep warm";
 
+/**
+ * True when a guest's `cmux machine VERB` answer says the image's cmux has no such verb, so its step skips. A cmux
+ * from before the verb answers `usage.invalid` "unknown or incomplete machine action" (run 46357175759: image
+ * 5231729c from before #68546 added `machine keep-warm`); older ones print usage or "unknown/unrecognized
+ * subcommand". An answer with an outcome is never "not on this image".
+ */
+export function verbNotOnImage(verb: string, out: string, outcomes: readonly string[]): boolean {
+  if (outcomes.length > 0) return false;
+  const usage = new RegExp(`usage: cmux(-tui)? machine ${verb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
+  return usage.test(out) || /unknown (command|subcommand)|unrecognized subcommand|unknown or incomplete machine action/i.test(out);
+}
+
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
   const read = `${size?.cpu ?? "?"}/${size?.memory_mb ?? "?"}/${size?.disk_mb ?? "?"}`;
@@ -7913,7 +7925,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine request|unknown (command|subcommand)|unrecognized subcommand/i.test(out) && outcomes.length === 0)
+        if (verbNotOnImage("request", out, outcomes))
           J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "fits" && outcomes[1] === "unavailable")
           J.record({ step: MACHINE_REQUEST_STEP, status: "pass", ms: Date.now() - askAt, detail: `fits, gpu unavailable` });
@@ -7935,7 +7947,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         );
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+        if (verbNotOnImage("keep-warm", out, outcomes))
           J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
         else if (outcomes[0] === "kept" && outcomes[1] === "ended")
           J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
