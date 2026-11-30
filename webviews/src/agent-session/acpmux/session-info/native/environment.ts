@@ -1,6 +1,7 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
+import { MACHINE_PLACE_KEYS, machinePlaceModes } from "../../hybrid/machinePlace";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { Translate } from "../../i18n";
 import type { AcpmuxSnapshot } from "../../model";
@@ -75,6 +76,20 @@ export function environmentSection(
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
       : undefined;
   const rows: NativeInfoRow[] = [];
+  // With AutoCloud's choices (`cloud.modes`) the machine row picks the chat's place, as the web row's
+  // MachinePlace menu: its name stays, its end is the choice, and its menu offers Local, AutoCloud and Cloud.
+  const placeModes = cloud?.modes?.length ? machinePlaceModes(cloud.modes) : [];
+  const machinePlace =
+    cloud && placeModes.length
+      ? {
+          trailing: t(MACHINE_PLACE_KEYS[cloud.view.pin]),
+          menu: placeModes.map((pin) => ({
+            label: t(MACHINE_PLACE_KEYS[pin]),
+            action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
+          })),
+          menuLabel: t("place.label"),
+        }
+      : undefined;
   rows.push({
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
@@ -82,6 +97,7 @@ export function environmentSection(
     trailing: t(
       machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
     ),
+    ...machinePlace,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
     // What a Cloud machine is and how long its files last, as the web panel's note says it
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").
@@ -179,7 +195,7 @@ export function environmentSection(
           }
         : {}),
     });
-  if (cloud) {
+  if (cloud && !machinePlace) {
     // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
     const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
     rows.push({
@@ -193,7 +209,7 @@ export function environmentSection(
       })),
       menuLabel: t("hybrid.pin"),
     });
-  } else if (remoteControl) {
+  } else if (!cloud && remoteControl) {
     const label = t("sessionInfo.environment.remoteControl");
     // The web's switch: a checkbox button that flips it.
     const toggle = actions.add("environment.remoteControl", () => remoteControl.set(!remoteControl.on));
