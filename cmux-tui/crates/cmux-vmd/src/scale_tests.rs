@@ -181,18 +181,25 @@ fn provider_answers() {
 }
 
 #[test]
-fn the_plan_resolves_against_the_workspace() {
+fn the_plan_resolves_against_its_root() {
     let reg = Path::new("/ws/machines/fleet-registry.json");
     let v = serde_json::json!({"vmd_scale": {
+        "root": "..",
         "providers": [{"name": "hetzner", "argv": ["tools/vmd_host_add.py", "--kind", "ax"], "terminal": true}],
         "release": {"argv": ["tools/vmd_host_release.py"]},
         "timeout_seconds": 99999,
     }});
     let p = plan(&v, reg).unwrap();
-    assert_eq!(p.providers[0].argv, vec!["/ws/tools/vmd_host_add.py", "--kind", "ax"]);
+    assert_eq!(p.providers[0].argv, vec!["/ws/machines/../tools/vmd_host_add.py", "--kind", "ax"]);
     assert!(p.providers[0].terminal);
-    assert_eq!(p.release.unwrap(), vec!["/ws/tools/vmd_host_release.py"]);
+    assert_eq!(p.release.unwrap(), vec!["/ws/machines/../tools/vmd_host_release.py"]);
     assert_eq!(p.budget_s, 3600);
+    // No root: programs resolve against the registry's own directory; absolute ones stay as is.
+    let bare = serde_json::json!({"vmd_scale": {"release": {"argv": ["release.sh"]},
+        "providers": [{"argv": ["/opt/add.sh"]}]}});
+    let p = plan(&bare, reg).unwrap();
+    assert_eq!(p.release.unwrap(), vec!["/ws/machines/release.sh"]);
+    assert_eq!(p.providers[0].argv, vec!["/opt/add.sh"]);
     assert!(plan(&serde_json::json!({}), reg).is_none());
     assert!(plan(&serde_json::json!({"vmd_scale": {}}), reg).is_none());
 }

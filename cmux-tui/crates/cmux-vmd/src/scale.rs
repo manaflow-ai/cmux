@@ -21,9 +21,9 @@
 //!
 //! Dry run by default: the decision record is printed and the state is saved, nothing is bought or
 //! released. `--apply` acts, and only through the fleet registry's `vmd_scale` block:
-//! `{"providers": [{"name", "argv", "terminal"}], "release": {"argv"}, "timeout_seconds"}`, argv
-//! relative to the leo-workspace checkout the registry sits in, the same convention acpmux's
-//! `lane_overflow` providers use (`acpmux/src/hub/admission_scale_up.rs`). A provider is given
+//! `{"providers": [{"name", "argv", "terminal"}], "release": {"argv"}, "timeout_seconds", "root"}`.
+//! A relative program in an argv resolves against `root`, itself relative to the registry file's
+//! directory (default: that directory); an absolute program is used as is. A provider is given
 //! `--class VxG --budget S --registry PATH` and answers `{"host": NAME}` (or `{"error": WHY}`,
 //! `"terminal": true` ending the chain) on its last stdout line. A `down` first drains the host
 //! (`POST /v1/host/drain`: it refuses new work and writes every machine to disk), then runs
@@ -267,7 +267,7 @@ impl ScaleState {
     }
 }
 
-/// The registry's `vmd_scale` block, resolved against the leo-workspace checkout.
+/// The registry's `vmd_scale` block, its programs resolved against the block's `root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub providers: Vec<Provider>,
@@ -288,19 +288,20 @@ const BUDGET_MAX: u64 = 3600;
 /// Seconds a provider gets past its budget before it is killed.
 const SLACK: u64 = 10;
 
-/// The checkout argv is relative to: the registry's `.../machines/` parent, else the registry's dir.
-fn workspace_of(registry: &Path) -> PathBuf {
+/// The directory a relative program resolves against: the block's `root`, relative to the
+/// registry file's directory, else that directory.
+fn root_of(spec: &Value, registry: &Path) -> PathBuf {
     let dir = registry.parent().unwrap_or(Path::new("."));
-    match dir.file_name() {
-        Some(n) if n == "machines" => dir.parent().unwrap_or(dir).to_path_buf(),
-        _ => dir.to_path_buf(),
+    match spec.get("root").and_then(Value::as_str) {
+        Some(root) => dir.join(root),
+        None => dir.to_path_buf(),
     }
 }
 
 /// None when the registry has no `vmd_scale` block, or the block names no provider and no release.
 pub fn plan(registry_json: &Value, registry: &Path) -> Option<Plan> {
     let spec = registry_json.get("vmd_scale")?;
-    let ws = workspace_of(registry);
+    let ws = root_of(spec, registry);
     let resolve = |v: &Value| -> Option<Vec<String>> {
         let words: Vec<&str> = v.as_array()?.iter().filter_map(Value::as_str).collect();
         let (program, rest) = words.split_first()?;
