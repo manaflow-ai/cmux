@@ -9,6 +9,11 @@ import Testing
 /// older daemon (whose Mac lane refuses a field it does not know) never gets it.
 @MainActor
 @Suite struct WorkspaceSyncKnownTests {
+    /// Each test's own Mac: `WorkspaceSync.heldKnown` is one map for the whole process, keyed
+    /// by Mac, so a shared id lets a test running alongside (Swift Testing runs them in
+    /// parallel) hand this one a held revision, and its first list sends `known` it never got.
+    let macID = "mac-known-\(UUID().uuidString)"
+
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
@@ -58,14 +63,14 @@ import Testing
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
-        await sync.bind(prepared, macID: "mac")
+        await sync.bind(prepared, macID: macID)
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 1_000)
         #expect(channel.wholeReplies == 1, "the check after setup read the whole tree again")
         #expect(channel.unchangedReplies >= 1)
         #expect(channel.knownSent.first?.isEmpty == true)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
-        await sync.bind(nil, macID: "mac")
+        await sync.bind(nil, macID: macID)
     }
 
     /// A Mac that refuses the setup list's `known` (the last Mac took it, this older one does
@@ -75,12 +80,12 @@ import Testing
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
-        await sync.bind(prepared, macID: "mac")
+        await sync.bind(prepared, macID: macID)
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.lastError == nil)
         _ = try await sync.listNow()
         #expect(channel.refusedKnown == 1)
-        await sync.bind(nil, macID: "mac")
+        await sync.bind(nil, macID: macID)
     }
 
     /// A redial to the same Mac (a foreground return, a network change) sends the revision of
@@ -133,7 +138,7 @@ import Testing
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: false), macID: "mac")
+        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: false), macID: macID)
         let lists = channel.wholeReplies
         _ = try await sync.listNow()
         _ = try await sync.listNow()
@@ -141,7 +146,7 @@ import Testing
         #expect(channel.refusedKnown == 0)
         #expect(channel.wholeReplies >= lists + 2)
         #expect(sync.tree?.workspaces.count == 3)
-        await sync.bind(nil, macID: "mac")
+        await sync.bind(nil, macID: macID)
     }
 }
 
