@@ -106,11 +106,6 @@ public final class WorkspaceSync {
     /// The live client (nil while unbound), for Chief and other daemon users.
     public var daemon: DaemonClient? { client }
 
-    /// A channel is bound and its setup answered, so what the Mac is asked now reaches a list it
-    /// serves. Edits wait for it (`LiveWorkspaceCreationBackend.canCreate`): a channel whose setup
-    /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
-    public var isBound: Bool { client != nil && !initializing }
-
     /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
     /// what the list shows for the Mac before this answer (the launch
     /// snapshot): the first live list keeps those rows' known activity times,
@@ -367,11 +362,6 @@ public final class WorkspaceSync {
                     return
                 }
                 Self.noteHeld(await projection.known, macID: macID)
-                // Checked again after that wait: only the current line's answer is published.
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
                 // A first window: draw it over the rows already held; the whole tree follows
                 // from `refresh()` below, in the background.
                 if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
@@ -708,7 +698,6 @@ public final class WorkspaceSync {
                                                           activity: activity, arrangement: arrangement)
                     guard self.client === client, !Task.isCancelled else { return }
                     if !macID.isEmpty { Self.noteHeld(await projection.known, macID: macID) }
-                    guard self.client === client, !Task.isCancelled else { return }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                     discardBeforeSnapshot()

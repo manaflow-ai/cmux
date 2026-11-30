@@ -81,18 +81,10 @@ final class MacSession {
         let id: UUID
         let link: any MacLink
         let task: Task<Void, Never>
-        /// The try under way: the list's deadline ends one that did not bring it in time.
-        var attempt: Task<Void, Never>?
     }
     var workspacesRebind: WorkspacesRebind?
-    /// The list's channel was lost on the served link and nothing has bound it since. Set by the loss;
-    /// cleared by a bind (a try's, Retry's, a new link's) and by the rebind's last try saying so.
-    /// While it is set and no rebind runs (the link went down under the rebind), the link coming back
-    /// connected binds the list again (`workspacesLinkBack`).
-    var workspacesLost = false
     /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
-    /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
-    /// `RetryBounds.workspacesRebindHeld` of that keeps counting.
+    /// came back from one: a loss within `RetryBounds.workspacesRebindHeld` of that keeps counting.
     /// A new link and a bind of the coordinator's own (a link served, Retry) start them over.
     var workspacesRebindTries = 0
     var workspacesRebindHeldSince: ContinuousClock.Instant?
