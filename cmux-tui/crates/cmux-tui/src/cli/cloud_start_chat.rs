@@ -1851,8 +1851,8 @@ fn steps(
                 }
                 if let Some(name) = applied.chat_name {
                     answer.set("chat_name", json!(name));
-                    progress.chat =
-                        Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+                    let id = machine_id.to_owned();
+                    progress.chat = Some((id, session.to_owned(), answer.clone()));
                 }
             }
         }
@@ -2060,12 +2060,12 @@ fn send_prompt(
     if deadline.passed(runner) {
         return progress.out_of_time(request, &chat, answer);
     }
-    // `--effort` and `--mode` on a chat this run started (`one_exec` is a send to a running chat): set before the
-    // prompt, never after it. A `--name` start set them already, in the exec that named it ([`steps`]).
-    let settings =
-        if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
+    // `--effort` and `--mode` on a chat this run started (`one_exec`: a send to a running chat): set
+    // before the prompt. A `--name` start set them in its exec ([`steps`]).
+    let set = one_exec || request.chat_name.is_some();
+    let settings = if set { Vec::new() } else { link_settings(request) };
     let mut settings_set = settings.is_empty();
-    // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
+    // The tab a settings-only link round trip may still use: none once tried with the prompt.
     let mut settings_tab = tab;
     // A chat this run started has its tab on the machine's daemon, and the app already holds the link to it: the
     // settings and the prompt go there in one round trip, with no `cloud exec` (two processes on the machine).
