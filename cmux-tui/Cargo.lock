@@ -3123,6 +3123,7 @@ dependencies = [
  "hyper-util",
  "iroh",
  "libc",
+ "noq",
  "rand_core 0.9.5",
  "rcgen",
  "ring",
@@ -4400,6 +4401,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "uuid",
  "zeroize",
 ]

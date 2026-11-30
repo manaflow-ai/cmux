@@ -166,6 +166,7 @@ pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
+pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
