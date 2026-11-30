@@ -1012,7 +1012,11 @@ def ci_helper_areas(
                 except OSError:
                     return every_area(f"could not read {referrer}")
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES)
+                    # A routing table or test path list runs only what it imports: the
+                    # paths in its strings are inputs it reads (base_red_excuse.py's job
+                    # description cites app-store-shelf-check.sh, and made every helper
+                    # that script reaches every area).
+                    _python_names(text, token, imports_only=referrer in _TEST_PATH_LISTS)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
