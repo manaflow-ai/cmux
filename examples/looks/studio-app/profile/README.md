@@ -43,7 +43,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Feature checklist
 
-62 features: 25 matched, 30 partial, 7 missing.
+62 features: 26 matched, 29 partial, 7 missing.
 
 | Feature | Status | How, or the gap |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Voice dictation (mod+shift+D) | matched | Shift-Command-D (`palette.toggleDictation`). `agentPane.showDictation` is off: the app's composer draws no mic button. |
 | Centered empty-thread composer (draft hero) | matched | `agentPane.emptyChatComposerPosition` `center`. |
 | Composer placeholder 'Ask anything, @tag files/folders, $use skills, or / for commands' | matched | `agentPane.composerPlaceholder` (the r29 parity capture read the reference app's box; the earlier 'Ask for changes, send follow-ups, or attach images' was not its text). |
-| Model picker with provider rail, keyboard nav, custom models | partial | Shift-Command-M; the look's `cmux.composer.model.picker/1` view adds model search; `agentPane.composerLook` `studio`. Gap: no left provider rail with arrow-key provider switching. |
+| Model picker with provider rail, keyboard nav, custom models | matched | Shift-Command-M opens the two-column picker (`agentPane.composerLook` `studio`): a provider rail with Starred first, search on top, the model list and a Reasoning column. Left and Right move between columns, and Settings > Models adds a custom provider. Polish still open: a Standard / Fast switch in the footer, the access chip in the footer, Show more after 6 models, and the model name in the Reasoning header. |
 | Reasoning effort picker, plus bindable increase/decrease effort | partial | Shift-Command-E opens effort; the model picker view's `reasoningMenu` `separate` keeps effort on its own chip, not a column inside the model list. Gap: no increase or decrease effort action. |
 | Change model or provider mid-thread (hand a Claude thread to Codex) | matched | Switch the harness or model inside a chat. |
 | Multiple accounts per provider and account switching | matched | Add and switch accounts per chat; `sidebar.profileMenu.style` `account` makes the profile button open the account menu, not the app menu. |
