@@ -1182,7 +1182,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
         barrier: Mutex::new(None),
         away: cmux_projection::away::Away::new(|_| {}),
     });
-    projections().lock().unwrap().insert(name.into(), projected.clone());
+    projections().lock().unwrap().insert(name.into(), projected);
 
     let status = sync_status::answer(&pin_line(name, None)).unwrap();
     assert_eq!(status["schema"], "cmux.sync-status.v1");
@@ -1318,10 +1318,10 @@ fn a_swap_link_out_of_the_served_home_keeps_the_projected_git() {
 #[test]
 fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
     use std::ffi::OsStr;
-    assert!(super::bulk_copy_enabled(None));
-    assert!(super::bulk_copy_enabled(Some(OsStr::new("1"))));
+    assert!(bulk_copy_enabled(None));
+    assert!(bulk_copy_enabled(Some(OsStr::new("1"))));
     for off in ["0", "false", "OFF"] {
-        assert!(!super::bulk_copy_enabled(Some(OsStr::new(off))), "{off}");
+        assert!(!bulk_copy_enabled(Some(OsStr::new(off))), "{off}");
     }
     let took = std::time::Duration::from_millis(1200);
     let mut report = cmux_projection::overlay::bulk::BulkReport {
@@ -1332,13 +1332,13 @@ fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
         ..Default::default()
     };
     assert_eq!(
-        super::bulk_copy_line(&report, took),
+        bulk_copy_line(&report, took),
         "complete; 3 files, 4096 bytes in 2 requests, 1200 ms"
     );
     report.complete = false;
     report.full = true;
-    assert!(super::bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the rest does not fit"));
     report.full = false;
     report.away = true;
-    assert!(super::bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
+    assert!(bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
 }

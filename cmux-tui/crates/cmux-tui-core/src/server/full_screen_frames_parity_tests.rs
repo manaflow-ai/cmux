@@ -63,7 +63,7 @@ impl BytesPhone {
                 self.term = Some(term);
             }
             Some("output") => {
-                self.term.as_mut().expect("vt-state first").vt_write(&decode(event, "data"))
+                self.term.as_mut().expect("vt-state first").vt_write(&decode(event, "data"));
             }
             _ => {}
         }

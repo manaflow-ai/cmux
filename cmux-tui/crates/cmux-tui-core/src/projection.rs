@@ -1300,7 +1300,7 @@ pub fn start_reaper(acpmux_socket: Option<PathBuf>) {
     if let Some(state) = crate::platform::workspace_state_dir() {
         match git_stat::heal(&state.join("projections")) {
             Ok(true) => {
-                eprintln!("cmux projection: git settings: dropped a torn mounts file's tail")
+                eprintln!("cmux projection: git settings: dropped a torn mounts file's tail");
             }
             Ok(false) => {}
             Err(error) => eprintln!("cmux projection: git settings: heal: {error}"),

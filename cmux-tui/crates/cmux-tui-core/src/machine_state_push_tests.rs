@@ -28,7 +28,7 @@ enum Conn {
 enum Seen {
     Open { conn: u64, path: String, auth: Option<String>, team: Option<String> },
     Refused { status: u16 },
-    Text { conn: u64, text: String },
+    Text { text: String },
     Closed { conn: u64 },
 }
 
@@ -80,6 +80,10 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         _ => None,
     };
     let mut opened = None;
+    #[allow(
+        clippy::result_large_err,
+        reason = "tungstenite's accept_hdr callback fixes the Err type"
+    )]
     let callback = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
         if let Some((status, location)) = refuse {
             let mut reply = tungstenite::http::Response::builder().status(status);
@@ -112,7 +116,7 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         Conn::Refuse(..) => return,
     };
     for frame in frames {
-        if socket.send(tungstenite::Message::text(frame)).is_err() {
+        if socket.send(Message::text(frame)).is_err() {
             break;
         }
     }
@@ -120,8 +124,8 @@ fn serve(conn: u64, stream: std::net::TcpStream, plan: Conn, tx: &Sender<Seen>) 
         let _ = socket.close(None);
     }
     while let Ok(message) = socket.read() {
-        if let tungstenite::Message::Text(text) = message {
-            let _ = tx.send(Seen::Text { conn, text: text.as_str().to_owned() });
+        if let Message::Text(text) = message {
+            let _ = tx.send(Seen::Text { text: text.as_str().to_owned() });
         }
     }
     let _ = tx.send(Seen::Closed { conn });
@@ -188,7 +192,7 @@ impl Fixture {
     }
 
     fn watch(&self, ids: &[&str]) {
-        let machines = ids.iter().map(|id| Machine::new(*id, Status::Running)).collect();
+        let machines = ids.iter().map(|id| Machine::new(id, Status::Running)).collect();
         let request =
             Watch { machines, platform: self.server.url.clone(), team: Some("team-a".into()) };
         self.push.watch(CLIENT, self.sink.clone(), self.host.clone(), request).unwrap();

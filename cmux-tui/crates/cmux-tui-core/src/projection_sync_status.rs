@@ -11,8 +11,6 @@ use std::sync::PoisonError;
 
 use serde_json::Value;
 
-#[cfg(test)]
-use super::SYNC_STATUS;
 use super::{Refusal, WayBackLine, projections};
 
 /// [`SYNC_STATUS`] of projection `line.name`, mounted here.

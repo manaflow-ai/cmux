@@ -212,10 +212,9 @@ fn the_shipped_store_features_cloud_first() {
     let answer = sections(&supervisor, json!({}));
     let featured = answer["sections"][0]["apps"].as_array().unwrap();
     assert_eq!(featured[..1], [json!("cmux/cloud")], "{answer}");
-    for app in ["cmux/cloud"] {
-        let detail = supervisor
-            .store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli)
-            .unwrap();
-        assert_eq!(detail["versions"][0]["version"], detail["version"], "{app}: {detail}");
-    }
+    let app = "cmux/cloud";
+    let detail = supervisor
+        .store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli)
+        .unwrap();
+    assert_eq!(detail["versions"][0]["version"], detail["version"], "{app}: {detail}");
 }
