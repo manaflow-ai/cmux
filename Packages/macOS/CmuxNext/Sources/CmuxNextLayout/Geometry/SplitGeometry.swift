@@ -22,116 +22,38 @@ public nonisolated struct SplitLayoutResult: Hashable, Sendable {
     public var dividers: [DividerGeometry] = []
 }
 
-/// Pure frame computation for split trees. Coordinates are top-left origin
-/// (views in this module are flipped).
+/// Frame computation for split trees, run by cmux-layout-reducer (`split_geometry.rs`, ops `layout_geometry_split_*`).
+/// Coordinates are top-left origin (views in this module are flipped).
 public nonisolated enum SplitGeometry {
     /// Computes pane and divider frames for `node` filling `rect`.
     /// Edges are rounded to `scale` so panes never straddle device pixels.
     public static func layout(_ node: SplitNode, in rect: CGRect, style: LayoutStyle, scale: CGFloat = 2) -> SplitLayoutResult {
+        struct Request: Encodable { var node: SplitNode, rect: SplitWire.Rect, style: SplitWire.Style, scale: Double }
+        struct Pane: Decodable { var pane: PaneID, frame: SplitWire.Rect }
+        struct Divider: Decodable {
+            var id: SplitID, axis: SplitAxis, frame, hitFrame, container: SplitWire.Rect, minimumA, minimumB: Double
+        }
+        struct Reply: Decodable { var panes: [Pane], dividers: [Divider] }
+        let request = Request(node: node, rect: SplitWire.Rect(rect), style: SplitWire.Style(style), scale: Double(scale))
+        guard let reply: Reply = LayoutRules.call("layout_geometry_split_layout", request) else { return SplitLayoutResult() }
         var result = SplitLayoutResult()
-        // Child minimums of every split in one bottom-up pass: asking
-        // `minimumSize` at each split walked its whole subtree again, so a
-        // deep tree cost O(N * depth), a same-axis chain O(N^2).
-        // A split id can repeat in one tree (`split@<firstPane>` from a daemon
-        // without split ids, LayoutHandleMap): those splits use the recursive path.
-        var minimums: [SplitID: (a: CGSize, b: CGSize)] = [:]
-        var repeated: Set<SplitID> = []
-        _ = collectMinimums(node, style: style, into: &minimums, repeated: &repeated)
-        for id in repeated { minimums[id] = nil }
-        layout(node, in: rect, style: style, scale: scale, minimums: minimums, into: &result)
+        for pane in reply.panes { result.panes[pane.pane] = pane.frame.cgRect }
+        result.dividers = reply.dividers.map {
+            DividerGeometry(id: $0.id, axis: $0.axis, frame: $0.frame.cgRect, hitFrame: $0.hitFrame.cgRect,
+                            container: $0.container.cgRect, minimumA: CGFloat($0.minimumA), minimumB: CGFloat($0.minimumB))
+        }
         return result
-    }
-
-    private static func collectMinimums(_ node: SplitNode, style: LayoutStyle, into minimums: inout [SplitID: (a: CGSize, b: CGSize)],
-                                        repeated: inout Set<SplitID>) -> CGSize {
-        switch node {
-        case .leaf:
-            return style.minimumPaneSize
-        case let .split(id, axis, _, a, b):
-            let first = collectMinimums(a, style: style, into: &minimums, repeated: &repeated)
-            let second = collectMinimums(b, style: style, into: &minimums, repeated: &repeated)
-            if minimums.updateValue((first, second), forKey: id) != nil { repeated.insert(id) }
-            return combine(first, second, axis: axis, divider: style.dividerThickness)
-        }
-    }
-
-    private static func combine(_ first: CGSize, _ second: CGSize, axis: SplitAxis, divider t: CGFloat) -> CGSize {
-        switch axis {
-        case .horizontal:
-            CGSize(width: first.width + t + second.width, height: max(first.height, second.height))
-        case .vertical:
-            CGSize(width: max(first.width, second.width), height: first.height + t + second.height)
-        }
-    }
-
-    private static func layout(_ node: SplitNode, in rect: CGRect, style: LayoutStyle, scale: CGFloat,
-                               minimums: [SplitID: (a: CGSize, b: CGSize)], into result: inout SplitLayoutResult) {
-        switch node {
-        case let .leaf(pane):
-            result.panes[pane] = rect
-        case let .split(id, axis, ratio, a, b):
-            let t = style.dividerThickness
-            let extent = axis == .horizontal ? rect.width : rect.height
-            let available = max(0, extent - t)
-            let childMinimums = minimums[id] ?? (minimumSize(of: a, style: style), minimumSize(of: b, style: style))
-            let minimumA = childMinimums.a.extent(along: axis)
-            let minimumB = childMinimums.b.extent(along: axis)
-            let aExtent = firstExtent(ratio: ratio, available: available, minimumA: minimumA, minimumB: minimumB, scale: scale)
-            let aRect: CGRect
-            let divider: CGRect
-            let bRect: CGRect
-            switch axis {
-            case .horizontal:
-                aRect = CGRect(x: rect.minX, y: rect.minY, width: aExtent, height: rect.height)
-                divider = CGRect(x: rect.minX + aExtent, y: rect.minY, width: t, height: rect.height)
-                bRect = CGRect(x: divider.maxX, y: rect.minY, width: max(0, rect.maxX - divider.maxX), height: rect.height)
-            case .vertical:
-                aRect = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: aExtent)
-                divider = CGRect(x: rect.minX, y: rect.minY + aExtent, width: rect.width, height: t)
-                bRect = CGRect(x: rect.minX, y: divider.maxY, width: rect.width, height: max(0, rect.maxY - divider.maxY))
-            }
-            let hit = DividerBand(axis: axis, center: axis == .horizontal ? divider.midX : divider.midY, lineThickness: t,
-                                  hitThickness: style.effectiveDividerHitThickness,
-                                  crossStart: axis == .horizontal ? rect.minY : rect.minX,
-                                  crossLength: axis == .horizontal ? rect.height : rect.width, scale: scale).hit
-            result.dividers.append(DividerGeometry(id: id, axis: axis, frame: divider, hitFrame: hit, container: rect,
-                                                   minimumA: minimumA, minimumB: minimumB))
-            layout(a, in: aRect, style: style, scale: scale, minimums: minimums, into: &result)
-            layout(b, in: bRect, style: style, scale: scale, minimums: minimums, into: &result)
-        }
     }
 
     /// Smallest size `node` can take with every pane at least
     /// `style.minimumPaneSize`: a same-axis chain adds its children and
     /// dividers, a perpendicular split takes the larger child.
     public static func minimumSize(of node: SplitNode, style: LayoutStyle) -> CGSize {
-        switch node {
-        case .leaf:
-            return style.minimumPaneSize
-        case let .split(_, axis, _, a, b):
-            return combine(minimumSize(of: a, style: style), minimumSize(of: b, style: style), axis: axis,
-                           divider: style.dividerThickness)
-        }
-    }
-
-    /// Extent of child `a`: `ratio` of the available space, clamped so `a`
-    /// keeps `minimumA` and `b` keeps `minimumB`. When both cannot fit (a
-    /// tree deeper than its container, built by another client), space is
-    /// shared in proportion to the minimums, so every pane shrinks evenly
-    /// and none collapses to zero. Pixel-rounded.
-    static func firstExtent(ratio: Double, available: CGFloat, minimumA: CGFloat, minimumB: CGFloat, scale: CGFloat) -> CGFloat {
-        var value = available * CGFloat(ratio)
-        if available >= minimumA + minimumB {
-            value = min(max(value, minimumA), available - minimumB)
-            // Rounding must not take a pixel from either minimum.
-            let rounded = roundToPixel(value, scale: scale)
-            if rounded < minimumA { return ceilToPixel(minimumA, scale: scale) }
-            if available - rounded < minimumB { return floorToPixel(available - minimumB, scale: scale) }
-            return rounded
-        } else if minimumA + minimumB > 0 {
-            value = available * minimumA / (minimumA + minimumB)
-        }
-        return roundToPixel(min(max(0, value), available), scale: scale)
+        if case .leaf = node { return style.minimumPaneSize }
+        struct Request: Encodable { var node: SplitNode, style: SplitWire.Style }
+        let reply: SplitWire.Size? = LayoutRules.call("layout_geometry_split_minimum",
+                                                      Request(node: node, style: SplitWire.Style(style)))
+        return reply?.cgSize ?? style.minimumPaneSize
     }
 
     /// The ratio that puts a divider under `pointer` (a coordinate along the
@@ -152,21 +74,15 @@ public nonisolated enum SplitGeometry {
         snaps: [Double] = [],
         snapDistance: CGFloat = 0
     ) -> Double {
-        let start = axis == .horizontal ? container.minX : container.minY
-        let extent = axis == .horizontal ? container.width : container.height
-        let available = extent - style.dividerThickness
-        guard available > 0 else { return 0.5 }
-        let leaf = style.minimumPaneSize.extent(along: axis)
-        let minA = minimumA ?? leaf, minB = minimumB ?? leaf
-        var aExtent = pointer - grabOffset - start
-        if available >= minA + minB {
-            aExtent = min(max(aExtent, minA), available - minB)
+        struct Request: Encodable {
+            var pointer, grabOffset: Double, container: SplitWire.Rect, axis: SplitAxis, style: SplitWire.Style
+            var minimumA, minimumB: Double?, snaps: [Double], snapDistance: Double
         }
-        let snap = snaps.map { (ratio: $0, at: CGFloat($0) * available) }
-            .filter { abs($0.at - aExtent) <= snapDistance && $0.at >= minA && available - $0.at >= minB }
-            .min { abs($0.at - aExtent) < abs($1.at - aExtent) }
-        let ratio = snap?.ratio ?? Double(aExtent / available)
-        return min(max(ratio, SplitRatio.range.lowerBound), SplitRatio.range.upperBound)
+        let request = Request(pointer: Double(pointer), grabOffset: Double(grabOffset), container: SplitWire.Rect(container),
+                              axis: axis, style: SplitWire.Style(style), minimumA: minimumA.map(Double.init),
+                              minimumB: minimumB.map(Double.init), snaps: snaps, snapDistance: Double(snapDistance))
+        let reply: Double? = LayoutRules.call("layout_geometry_split_ratio", request)
+        return reply ?? 0.5
     }
 
     public static func roundToPixel(_ value: CGFloat, scale: CGFloat) -> CGFloat {
@@ -189,5 +105,30 @@ extension CGSize {
     /// Width for a horizontal split, height for a vertical one.
     nonisolated func extent(along axis: SplitAxis) -> CGFloat {
         axis == .horizontal ? width : height
+    }
+}
+
+/// The JSON shapes of cmux-layout-reducer's split geometry ops: a rect is `{x, y, w, h}`, a size `{width, height}`.
+nonisolated enum SplitWire {
+    struct Rect: Codable, Hashable, Sendable {
+        var x, y, w, h: Double
+        init(_ rect: CGRect) { (x, y, w, h) = (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height) }
+        var cgRect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
+    }
+
+    struct Size: Codable {
+        var width, height: Double
+        init(_ size: CGSize) { (width, height) = (size.width, size.height) }
+        var cgSize: CGSize { CGSize(width: width, height: height) }
+    }
+
+    /// The parts of `LayoutStyle` split geometry reads.
+    struct Style: Encodable {
+        var minimumPaneSize: Size, dividerThickness, dividerHitThickness: Double
+        init(_ style: LayoutStyle) {
+            minimumPaneSize = Size(style.minimumPaneSize)
+            dividerThickness = Double(style.dividerThickness)
+            dividerHitThickness = Double(style.effectiveDividerHitThickness)
+        }
     }
 }
