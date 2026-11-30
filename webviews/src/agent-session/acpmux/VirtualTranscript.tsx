@@ -6720,7 +6720,7 @@ function TranscriptView({
         rowFlip.current = undefined;
         const threadNode = thread.current;
         const anchor = threadNode?.querySelector<HTMLElement>(
-          `:scope > .acpmux-row[data-row-id="${CSS.escape(rowId)}"]`,
+          `:scope > .acpmux-row[data-row-id="${cssEscape(rowId)}"]`,
         );
         if (!threadNode || !anchor || bottomStackFold.current || !(foldMs(anchor) > 0)) return;
         const moving = new Set(ids);
