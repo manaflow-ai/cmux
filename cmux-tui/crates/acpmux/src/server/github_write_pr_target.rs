@@ -269,8 +269,7 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     let flag = |names: [&str; 2]| {
         parsed
             .iter()
-            .filter(|w| w.flag.as_deref().is_some_and(|f| names.contains(&f)))
-            .next_back()
+            .rfind(|w| w.flag.as_deref().is_some_and(|f| names.contains(&f)))
             .map(|w| w.value.clone())
     };
     let repo = match flag(["-R", "--repo"]) {
