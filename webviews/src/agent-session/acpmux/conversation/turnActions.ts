@@ -22,6 +22,7 @@ import type { MessageBranch } from "./branches";
 import type { SlashCommand } from "../slashCommands";
 import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
+import { sendRetriesItself } from "../sendFailure";
 
 export type TurnActions = {
   /// Cloud chats fork their current machine and transcript into one sibling; latest-turn-only until
@@ -169,9 +170,21 @@ export const answerThrough =
       () => undefined,
       (error: unknown) => {
         if ((error as { taken?: unknown } | null)?.taken === true) return;
+        // A failed row that sends itself again (direct.ts `resendItself`, sendFailure.ts
+        // `sendRetriesItself`) is on its way, not "Not sent. Send it again.": a second press would
+        // queue the answer twice (Leo, 2026-11-30: "this doesnt disappear").
+        if (resendsItself(error)) return;
         throw error;
       },
     );
+
+/// Whether a send's error left a failed row that goes again by itself (direct.ts names it `failedRow`).
+function resendsItself(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const fields = error as { failedRow?: unknown; code?: unknown; reason?: unknown };
+  if (typeof fields.failedRow !== "string") return false;
+  return sendRetriesItself({ code: fields.code, reason: fields.reason, error });
+}
 
 /// The harness's own slash command Compact sends (Claude Code and Codex).
 /// l10n-allow: a command to the agent, not UI
