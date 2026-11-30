@@ -686,8 +686,9 @@ export function drawPaneComposer({
     (readOnlySubagent || !reviewing) && (
       <>
         <PaneNotices
-          onAction={held("notices.action", (id: string) =>
-            void callNative("pane.noticeAction", { id }).catch(() => undefined),
+          onAction={held(
+            "notices.action",
+            (id: string) => void callNative("pane.noticeAction", { id }).catch(() => undefined),
           )}
         />
         <Notice id="dictation" tier="error" when={dictation.notice?.message}>
