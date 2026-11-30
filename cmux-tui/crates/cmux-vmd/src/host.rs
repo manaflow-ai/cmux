@@ -132,6 +132,9 @@ pub struct Config {
     /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
     /// is paused to disk and kept. None (the default) is off.
     pub lease_grace: Option<Duration>,
+    /// Creates restore a base snapshot of a freshly booted machine of the same image and shape
+    /// instead of cold-booting (`--boot-from-base`, [`boot_base`]).
+    pub boot_from_base: bool,
 }
 
 impl Default for Config {
@@ -159,6 +162,7 @@ impl Default for Config {
             disk_iops: 0,
             disk_reserve_mib: 0,
             lease_grace: None,
+            boot_from_base: false,
         }
     }
 }
@@ -218,6 +222,8 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 mod paths;
 
+mod boot_base;
+pub use boot_base::BASE_LABEL;
 mod disk_reserve;
 mod drain;
 
@@ -312,6 +318,10 @@ struct State {
     lease_renewed: HashMap<String, u64>,
     /// What the last lease sweep did, for `GET /v1/leases`.
     lease_last: serde_json::Value,
+    /// Base snapshots per `image@VCPUSxMEM` ([`boot_base`]), as in `<root>/bases.json`.
+    bases: BTreeMap<String, boot_base::Base>,
+    /// Shapes whose base is being baked now.
+    baking: BTreeSet<String>,
 }
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
@@ -514,6 +524,7 @@ impl Host {
             warm_wanted: Arc::new(tokio::sync::Notify::new()),
         });
         host.reattach().await?;
+        host.load_bases().await;
         let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?;
         let weak = Arc::downgrade(&host);
         host.scope.spawn_until_cancelled("reap-firecracker", async move {
@@ -983,9 +994,32 @@ impl Host {
         }
     }
 
+    /// Make a machine from an image: from the shape's base snapshot with `--boot-from-base` once
+    /// one is baked (timing then has `"boot": "base"` and the fork's fields), else a cold boot.
+    pub async fn create(
+        self: &Arc<Self>,
+        req: CreateRequest,
+    ) -> Result<(MachineMeta, serde_json::Value)> {
+        if self.cfg.boot_from_base {
+            let image = req.image.clone().unwrap_or_else(|| self.cfg.default_image.clone());
+            if valid_name(&image) {
+                let vcpus = req.vcpus.unwrap_or(self.cfg.default_vcpus).clamp(1, 32);
+                let mem_mib =
+                    req.mem_mib.unwrap_or(self.cfg.default_mem_mib).clamp(128, 256 * 1024);
+                if let Some(made) = self.create_from_base(&req, &image, vcpus, mem_mib).await {
+                    return Ok(made);
+                }
+            }
+        }
+        self.create_cold(req).await
+    }
+
     /// Cold-boot a machine from an image. Timing: `boot_ms` runs from the first API call to the
     /// guest agent's first answer.
-    pub async fn create(&self, req: CreateRequest) -> Result<(MachineMeta, serde_json::Value)> {
+    pub async fn create_cold(
+        &self,
+        req: CreateRequest,
+    ) -> Result<(MachineMeta, serde_json::Value)> {
         let image = req.image.clone().unwrap_or_else(|| self.cfg.default_image.clone());
         if !valid_name(&image) {
             return Err(VmdError::InvalidInput(format!("bad image name {image:?}")));
