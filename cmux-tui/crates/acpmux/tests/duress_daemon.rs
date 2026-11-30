@@ -128,6 +128,10 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_DURESS_BIG_RECORDS",
     // The bigchat leg's parts left out, to find which one slows the daemon (`bigchat_off`).
     "ACPMUX_DURESS_BIGCHAT_OFF",
+    // Where a leg's daemon log and stall captures are kept (`keep_daemon_evidence`): a folder.
+    "ACPMUX_DURESS_KEEP_DIR",
+    // Where a `dhat-heap` build writes its heap profiles (`heap_sites`): a folder.
+    "ACPMUX_DURESS_DHAT_DIR",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
@@ -807,8 +811,11 @@ impl Daemon {
             // A transient scope runs the command itself, so the daemon stays this bench's child.
             Some(high) => {
                 let mut c = Command::new("/usr/bin/systemd-run");
-                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}"), "--"])
-                    .arg(pinned_bin());
+                c.args(["--user", "--scope", "--quiet", "-p", &format!("MemoryHigh={high}")]);
+                if let Ok(w) = std::env::var("ACPMUX_DURESS_EXP_CPUWEIGHT") {
+                    c.args(["-p", &format!("CPUWeight={w}")]);
+                }
+                c.arg("--").arg(pinned_bin());
                 daemon_env::apply(&mut c, scratch, daemon_env::Agents::StandIn, &[]);
                 for key in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
                     if let Ok(v) = std::env::var(key) {
@@ -2171,11 +2178,37 @@ async fn leg(name: &str, k: &Knobs) -> LegOut {
     row["summary"] = json!(summary(&row));
     let _ = external.kill();
     let _ = external.wait();
+    keep_daemon_evidence(name, &scratch, &home);
     drop(scratch_dir);
     if let Some(h) = heap {
         row["heap"] = h;
     }
     LegOut { row, removal_errors }
+}
+
+/// `ACPMUX_DURESS_KEEP_DIR`: the leg's daemon log and its runtime stall captures
+/// (`$ACPMUX_HOME/stalls/`, `daemon/runtime_stall.rs`) copied to `<dir>/<leg>/` before the
+/// scratch folder goes, so a slow leg's long lock holds and stalled workers can be read after.
+fn keep_daemon_evidence(leg: &str, scratch: &Path, home: &Path) {
+    let Some(dir) = std::env::var_os("ACPMUX_DURESS_KEEP_DIR") else { return };
+    let to = PathBuf::from(dir).join(leg);
+    // Each failure is printed: a keep that wrote nothing said nothing (bigchat, 2026-11-29).
+    if let Err(e) = std::fs::create_dir_all(to.join("stalls")) {
+        eprintln!("duress keep {leg}: {}: {e}", to.display());
+        return;
+    }
+    if let Err(e) = std::fs::copy(scratch.join("daemon.log"), to.join("daemon.log")) {
+        eprintln!("duress keep {leg}: daemon.log: {e}");
+    }
+    let mut stalls = 0;
+    if let Ok(entries) = std::fs::read_dir(home.join("stalls")) {
+        for e in entries.flatten() {
+            if std::fs::copy(e.path(), to.join("stalls").join(e.file_name())).is_ok() {
+                stalls += 1;
+            }
+        }
+    }
+    eprintln!("duress keep {leg}: daemon.log and {stalls} stall captures in {}", to.display());
 }
 
 /// The newest dhat profile in `ACPMUX_DURESS_DHAT_DIR` (a `dhat-heap` build), by site: the
