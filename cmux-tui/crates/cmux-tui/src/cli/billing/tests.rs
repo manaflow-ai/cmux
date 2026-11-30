@@ -153,3 +153,26 @@ fn japanese_strings_cover_every_message() {
     assert_ne!(english.opened_default, japanese.opened_default);
     assert_ne!(english.plan_required_team, japanese.plan_required_team);
 }
+
+#[test]
+fn status_shows_the_cloud_plan_and_its_machine_limit_not_only_stripe() {
+    let english = &crate::localization::catalog_for_locale("en").billing;
+    let unlimited = json!({
+        "planId": "free",
+        "teamPlanId": "free",
+        "cloudPlan": {"value": {"plan_id": "team", "max_machines": null}},
+    });
+    let text = status_text(&unlimited, english);
+    assert!(text.contains("Cloud plan of this team: Team, no machine limit"), "{text}");
+
+    let limited =
+        json!({"planId": "pro", "cloudPlan": {"value": {"plan_id": "pro", "max_machines": 10}}});
+    let text = status_text(&limited, english);
+    assert!(text.contains("Pro, up to 10 machines"), "{text}");
+
+    let unread = json!({"planId": "free"});
+    assert!(!status_text(&unread, english).contains("Cloud"));
+
+    let japanese = &crate::localization::catalog_for_locale("ja").billing;
+    assert_ne!(english.status_cloud, japanese.status_cloud);
+}

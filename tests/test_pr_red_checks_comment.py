@@ -384,25 +384,25 @@ def test_an_unrelated_base_red_never_excuses_an_aggregate_whose_job_was_cancelle
     size = OWN_CHANGE_JOB
     fake = FakeGitHub(
         [run("web / react-apps-check", "failure", id_=11), run("web / Web status", "failure", id_=12),
-         run("web / react-doctor", "cancelled", id_=13), run(size, "failure", id_=14), run(RAC, "success", id_=15)], [],
+         run("web / react-apps-check (2)", "cancelled", id_=13), run(size, "failure", id_=14), run(RAC, "success", id_=15)], [],
         base_runs=[run(size, "failure", id_=24), run("web / react-apps-check", "success", id_=21)],
         steps={14: [failed("Check the app size")], 24: [failed("Check the app size")]})
     lines = checks_line(fake).splitlines()
     by = {line.split(";")[0]: line for line in lines}
     assert "does not block" in by[f"red: {size}"], lines
     assert by["red: web / react-apps-check"].endswith(
-        "a job it gathers ended without a verdict (web / react-doctor: cancelled); do not merge until green; see lane-rules"), lines
+        "a job it gathers ended without a verdict (web / react-apps-check (2): cancelled); do not merge until green; see lane-rules"), lines
     assert "a job it gathers is red on this change" in by["red: web / Web status"], lines
 
 
 def test_a_cancelled_job_blocks_its_aggregate_beside_base_reds():
     fake = FakeGitHub(
         [run("web / react-apps-check", "failure", id_=11), run(RAC, "failure", id_=12),
-         run("web / react-doctor", "cancelled", id_=13)], [],
+         run("web / react-apps-check (2)", "cancelled", id_=13)], [],
         base_runs=[run(RAC, "failure", id_=22)],
         steps={12: [failed("Fail on the eager JS budget")], 22: [failed("Fail on the eager JS budget")]})
     lines = checks_line(fake).splitlines()
-    assert "ended without a verdict (web / react-doctor: cancelled)" in lines[0], lines
+    assert "ended without a verdict (web / react-apps-check (2): cancelled)" in lines[0], lines
 
 
 # OWN_CHECKS_GREEN: the caller's tracked jobs passed. Three workflows call this on every push; with
@@ -452,6 +452,20 @@ def test_the_callers_pass_whether_their_own_checks_passed():
         job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
         assert job["with"]["own_checks_green"] == (
             "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"), workflow
+
+def test_ci_yml_runs_the_comment_on_a_label_event_only_with_a_red_to_recompute():
+    # 2026-11-25: a green label-event call with no red line on the status comment changed nothing. ci.yml's call
+    # (the writer) runs on a label event only on its own red, a re-run, or when changes read a red line.
+    import yaml
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    own_red = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"
+    assert "changes" in ci["pr-red-checks"]["needs"]
+    assert "needs.web.result != 'skipped'" in ci["pr-red-checks"]["if"]
+    assert ("github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.run_attempt > 1 || "
+            f"{own_red} || needs.changes.outputs.red_line != 'false')") in ci["pr-red-checks"]["if"]
+    assert ci["changes"]["outputs"]["red_line"] == "${{ steps.red-line.outputs.red_line }}"
+    step = next(s for s in ci["changes"]["steps"] if s.get("id") == "red-line")
+    assert step["continue-on-error"] is True
 
 
 def test_one_writer_per_head_and_green_callers_start_no_runner():
@@ -629,7 +643,8 @@ def test_ci_and_cmux_next_call_only_after_their_tracked_job_ran():
     import yaml
     for workflow, need in (("ci.yml", "web"), ("cmux-next.yml", "checks")):
         job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
-        assert job["needs"] == [need], workflow
+        assert need in job["needs"], workflow
+        assert set(job["needs"]) <= {need, "changes"}, workflow  # ci.yml also reads changes' red_line
         assert f"needs.{need}.result != 'skipped'" in job["if"], workflow
     guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]["pr-red-checks"]
     assert "skipped" not in guards["if"]

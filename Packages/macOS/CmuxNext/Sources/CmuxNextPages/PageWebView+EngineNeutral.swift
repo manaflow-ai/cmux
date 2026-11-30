@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextBrowserCore
 import Foundation
 import WebKit
@@ -16,6 +17,13 @@ extension PageWebView {
     /// before it. No result.
     public func evaluate(_ script: String) {
         evaluateInPage(script)
+    }
+
+    /// Runs the fixed `body` with `text` as its string parameter `name`, in whichever engine shows
+    /// the page, after the scripts sent before it. No result. For a push at a steady rate: WebKit
+    /// keeps every distinct script text it ran, so a push of new data never builds a new script (RFD 0062).
+    public func evaluate(_ body: String, argument name: String, text: String) {
+        scriptTarget.bridge.evaluate(body, argument: name, text: text)
     }
 
     /// A picture of the page as it draws now, at the view's size in points; nil when there is none.
@@ -210,5 +218,14 @@ private final class PageMessageRelay: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let view, message.webView === view.webKitView, message.frameInfo.isMainFrame else { return }
         handler(message.body)
+    }
+}
+
+extension PageWebView: ClearAreaPicturing {
+    /// ``clearAreaSnapshot()`` as a `CGImage` (the sidebar's Updated card keeps it for the next launch).
+    public func clearAreaPicture() async -> CGImage? {
+        guard let image = await clearAreaSnapshot() else { return nil }
+        var rect = NSRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 }

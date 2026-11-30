@@ -188,6 +188,7 @@ pub(super) const MUX: &[Kind] = &[
     not("mcp_connect_decision", UNREAD),
     not("mcp_connect_request", UNREAD),
     not("mcp_connect_result", UNREAD),
+    not("mcp_listed", UNREAD),
     card("memory_offer", "memoryOffer", &[("memory_resolved", "offerId")]),
     code("memory_resolved", PATCHES),
     code("message_superseded", "hides the superseded reply (State::supersede)"),
@@ -261,6 +262,10 @@ pub(super) const MUX: &[Kind] = &[
         &[("session_offer_decision", "offerId"), ("session_offer", "groupId")],
     ),
     code("session_offer_decision", PATCHES),
+    not(
+        "sidecar_notice",
+        "a sidecar rule fired (acpmux `hub/sidecars.rs`); the chat view does not draw it yet",
+    ),
     not("start_default_skipped", UNREAD),
     page("status"),
     not("stderr", UNREAD),

@@ -48,10 +48,23 @@ public nonisolated struct GroupChipGlass: Equatable, Sendable {
     }
 
     /// Whether the chip draws as glass: the headers' rule (`SidebarGroupBackgroundStyle.drawsGlass`). The folder, chip, tree and card looks
-    /// are sidebar looks only: a tab strip has no folder, so its chips keep the automatic look.
+    /// are sidebar looks only: a tab strip has no folder, so its chips keep the automatic look
+    /// (`tokens.group_chip_glass_draws`).
     public var drawsGlass: Bool {
-        (background.drawsOnTabStrip ? background : .auto).drawsGlass(appLooksGlassy: glass != .solid)
+        Self.draws[DrawsRequest(glass: glass.rawValue, background: background.rawValue)] ?? false
     }
+
+    private nonisolated struct DrawsRequest: Encodable, Hashable, Sendable {
+        let glass: String
+        let background: String
+    }
+
+    /// Every glass and background's answer, resolved once (no glass when the op does not answer).
+    private nonisolated static let draws: [DrawsRequest: Bool] = Dictionary(uniqueKeysWithValues:
+        SidebarGroupGlass.allCases.flatMap { glass in SidebarGroupBackgroundStyle.allCases.map { background in
+            let request = DrawsRequest(glass: glass.rawValue, background: background.rawValue)
+            return (request, runGroupOp("group_chip_glass_draws", request, else: false))
+        } })
 
     /// The glass paint for a chip colored `tint` over the tab strip's chrome, `steps` (hover, press) laid over it;
     /// nil when the chip is solid or the group has no color.
