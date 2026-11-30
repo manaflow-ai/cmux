@@ -775,7 +775,8 @@ impl Daemon {
         let shutdown_ms = ms(started);
         if std::env::var_os("ACPMUX_GOD_DAEMON_LOG").is_some() {
             let text = std::fs::read_to_string(&self.log).unwrap_or_default();
-            let marks = ["shutdown took", "handoff timing", "persistence ran"];
+            let marks = ["shutdown took", "handoff timing", "persistence ran", "DIAG", "seal"];
+            println!("GOD-DAEMON-LOG bytes {}", text.len());
             for line in text.lines().filter(|l| marks.iter().any(|m| l.contains(m))) {
                 println!("GOD-DAEMON-LOG {line}");
             }
