@@ -637,6 +637,21 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
+        # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
+        # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "team": TEAM, "mesh": "mesh_secret",
+                               "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "backoff", "team": logs.base.tag(TEAM),
+                                      "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60})
+        for budget in ("has space", "x" * 65, "1abc"):
+            row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "budget": budget}))
+            self.assertNotIn("budget", row["log"])
+        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                               "unreached": 13}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
+                                      "unreached": 13})
+
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
         for msg in ("cloud.someday.new_line", "cloud.someday.new_line", "the merger closes friday",
@@ -686,6 +701,23 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(row["log"], {"msg": "cloud.spare.gateway_read", "team": logs.base.tag(TEAM),
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
+
+    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
+        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
+        for msg in ("cloud coderouter edge", "cloud platform edge"):
+            for kept in (True, False):
+                with self.subTest(msg=msg, kept=kept):
+                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
+                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
+                                                  "kept": kept})
+                    self.assertNotIn(VM, json.dumps(row))
+
+    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
+        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
+        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
+            with self.subTest(route=route):
+                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
+                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
 
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
@@ -744,6 +776,18 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
+        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
+        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
+        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
+        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
+        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
+                                                          "search_internal": True, "options_lines": 1})
+        self.assertNotIn("tenant-corp", json.dumps(row))
+        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
+        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
+        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
+
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
         # after every kick; cmux-platform#2293 logs their DNS facts as `guest`, raw text a tenant's lookups can be in.
@@ -795,6 +839,17 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(row["log"], {"msg": "cloud.submit.cut_off", "machine": logs.base.tag("vm_cutoff"),
                                       "op": "start", "ms": 25001})
         self.assertNotIn("vm_cutoff", json.dumps(row))
+
+    def test_an_exec_wake_keeps_where_it_ended(self):
+        # cmux-platform#2791: a wake that ran out of its 30 s budget names the step it was on.
+        row = logs.line(event({"msg": "cloud.machine.exec_wake", "team": TEAM, "machine": VM, "ok": False,
+                               "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                               "ended": "timeout:starting", "caller": "x"}))
+        self.assertEqual({k: row["log"][k] for k in ("ok", "ms", "budget_ms", "from", "to", "ended")},
+                         {"ok": False, "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
+                          "ended": "timeout:starting"})
+        self.assertNotIn("caller", row["log"])
+        self.assertNotIn(VM, json.dumps(row))
 
     def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
         # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
@@ -859,6 +914,19 @@ class NeverBoundTests(unittest.TestCase):
         self.assertEqual(list(row["log"]["steps"]), ["driver", "edge", "ensure"])
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
+
+    def test_a_mesh_503_keeps_its_op_kind_and_type(self):
+        """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
+        `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
+        for msg, op in (("mesh.authority.unavailable", "member_role"), ("mesh.hub.unavailable", None)):
+            fields = {"msg": msg, "kind": "overloaded", "type": "error", "retried": False}
+            if op:
+                fields["op"] = op
+            row = logs.line(event(fields))
+            self.assertEqual(row["log"]["kind"], "overloaded", msg)
+            self.assertEqual(row["log"].get("op"), op, msg)
+        odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
+        self.assertEqual(odd["log"]["op"], "other")
 
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
@@ -1151,6 +1219,15 @@ class IdleKeptTests(unittest.TestCase):
         self.assertIsNone(logs.window_needle(["cloud.idle.kept", "workload"]))
         self.assertIsNone(logs.window_needle(["hunter2 secret"]))
 
+    def test_a_piece_of_an_own_error_phrase_is_a_window_needle(self):
+        # Staging 2026-11-29: the phrase matched only after the 20,000-event cap read a sampled 0 (hq#41390-41393).
+        self.assertEqual(logs.window_needle(["tenant read did not answer"]), "tenant read did not answer")
+        self.assertEqual(logs.window_needle(["the personal VM tenant is still being confirmed"]),
+                         "the personal VM tenant is still being confirmed")
+        self.assertIsNone(logs.window_needle(["did not"]))
+        self.assertIsNone(logs.window_needle(["tenant read did not answer", "retry"]))
+        self.assertIsNone(logs.window_needle(["tenant read hunter2 secret"]))
+
 
 class QueryTests(unittest.TestCase):
     def test_the_query_filters_on_the_chosen_service_in_the_shared_account(self):
@@ -1430,6 +1507,30 @@ class CountTests(unittest.TestCase):
         _, rows = logs.count_totals({"cloud.machine.evicted": (lines, 1, 0)}, 1)
         got = {r.get("owner_kind"): r["n"] for r in rows}
         self.assertEqual(got, {"user": 2, "ours": 1, "other": 1, None: 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
+        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
+        # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
+        def line(msg, kind, machine, site=None):
+            return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,
+                          **({"site": site} if site else {}), **({"owner_kind": kind} if kind is not None else {})},
+                         status=200)
+        reaped = [line("machine.reaped", "user", VM), line("machine.reaped", "ours", "vm_other"),
+                  line("machine.reaped", "Acme Corp", VM), line("machine.reaped", None, VM)]
+        deletes = [line("cloud.carrier.delete", "ours", VM, "destroy"),
+                   line("cloud.carrier.delete", "ours", "vm_other", "destroy"),
+                   line("cloud.carrier.delete", "user", VM, "size_mismatch"),
+                   line("cloud.carrier.delete", None, VM, "destroy")]
+        _, rows = logs.count_totals({"machine.reaped": (reaped, 1, 0), "cloud.carrier.delete": (deletes, 1, 0)}, 1)
+        got = {(r["needle"], r.get("site"), r.get("owner_kind")): r["n"] for r in rows}
+        self.assertEqual(got, {("machine.reaped", None, "user"): 1, ("machine.reaped", None, "ours"): 1,
+                               ("machine.reaped", None, "other"): 1, ("machine.reaped", None, None): 1,
+                               ("cloud.carrier.delete", "destroy", "ours"): 2,
+                               ("cloud.carrier.delete", "size_mismatch", "user"): 1,
+                               ("cloud.carrier.delete", "destroy", None): 1})
         text = json.dumps(rows)
         for secret in (TEAM, VM, "vm_other", "Acme"):
             self.assertNotIn(secret, text)

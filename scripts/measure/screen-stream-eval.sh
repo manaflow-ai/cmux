@@ -24,7 +24,7 @@ presented_observer=0 presented_pid="" presented_window="" presented_marker_origi
 ocr_host_crop="" ocr_viewer_crop="" ocr_calibration=""
 video_path="" video_sha=""
 netem_rtt_ms="" netem_loss_pct=0 netem_seed=1
-stage_table="" seed_grants=0
+stage_table="" stage_table_no_signin="" seed_grants=0
 for arg in "$@"; do
   case "$arg" in
     targets=*) targets="${arg#targets=}" ;;
@@ -38,6 +38,7 @@ for arg in "$@"; do
     # stage-table=LEGS (two Macs): the stage ledger, screen-share-vs.py run --legs LEGS, in place of the targets
     # (README.md, "Stage table on two Macs"): lan= on the shared Mac, viewer-of= on the viewing Mac.
     stage-table=*) stage_table="${arg#stage-table=}" ;;
+    stage-table-no-signin=*) stage_table_no_signin="${arg#stage-table-no-signin=}" ;;
     # rig=ROOT (screen-share-vs-pair.sh): only the screen-share-vs.py rig at --root ROOT, in this Mac's grants
     # (inside the launcher app below), until the rig's quit or the step ends. No eval runs.
     rig=*) rig="${arg#rig=}" ;;
@@ -208,6 +209,13 @@ if [[ "$ltr" == 1 ]] && ! grep -q 'flag("ltr")' cmux-tui/crates/cmux-rd-host/src
   exit 2
 fi
 here="$root/scripts/measure/screen-stream-eval"
+# A stage-table host half with no hub sign-in would run the whole table and leave cmux Present and Total null
+# (pair ss-stage-45a777e72f39-83147.3, 2026-11-29, held cmux19 about 47 min for it): refuse before any build.
+# stage-table-no-signin=ok keeps the old Apple-only-past-decode run.
+if [[ -n "$stage_table" && -n "$lan" && "$stage_table_no_signin" != ok ]]; then
+  source "$here/stage-signin-check.sh"
+  host_has_signin || { echo "screen-stream-eval.sh: stage-table host has no hub sign-in, so cmux Present and Total would be null: $no_signin (stage-table-no-signin=ok runs without)" >&2; exit 2; }
+fi
 if [[ -n "$peer_serve" ]]; then
   # The viewing Mac of a pair job: peer-serve starts the bench, whose UDP to the shared Mac's LAN address
   # macOS Local Network privacy refuses a launchd step's processes at once (`sends refused: No route to

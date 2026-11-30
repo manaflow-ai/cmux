@@ -7,8 +7,10 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
-import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
-import { resizeObservers } from "./support/resizeObservers";
+import { importWithDom } from "./support/importWithDom";
+
+const { installTranscriptScrollHeight } = await importWithDom(() => import("./support/transcriptScrollHeight"));
+const { resizeObservers } = await importWithDom(() => import("./support/resizeObservers"));
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
