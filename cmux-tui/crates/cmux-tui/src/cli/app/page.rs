@@ -143,7 +143,8 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
             if verb == "fill" { "browser.page.fill" } else { "browser.page.type" }
         }
         // An agent at a passkey step asks the person: the app brings the tab forward on
-        // their click, then clicks SELECTOR (plans/cmux-next/agent-browser-passkey-DESIGN.md).
+        // their click, then clicks SELECTOR, or with none the page's own passkey control
+        // (plans/cmux-next/agent-browser-passkey-DESIGN.md).
         ("passkey", [] | [_]) => {
             if let [selector] = words.as_slice() {
                 params.insert("selector".into(), json!(selector));

@@ -147,3 +147,20 @@ fn passkey_on_right_asks_the_app_to_hand_the_ceremony_to_the_person() {
     assert_eq!(second["params"]["tab"], "tab_own");
     assert_eq!(second["params"]["agent"], "Chief");
 }
+
+/// Leo (2026-11-30): `passkey` works with no selector; the app then finds the page's passkey control.
+#[test]
+fn passkey_with_no_selector_sends_none_so_the_app_finds_the_control() {
+    let resolved = json!({ "id": 1, "ok": true, "result": { "tab": "tab_own", "created": false, "navigated": false } });
+    let asked =
+        json!({ "id": 2, "ok": true, "result": { "tab": "tab_own", "status": "triggered" } });
+    let (socket, app) = fake_app(vec![resolved, asked]);
+    let command =
+        parse(&args(&["browser", "right", "passkey", "--agent", "Chief"])).unwrap().unwrap();
+    assert_eq!(run(&global_for(&socket), command), 0);
+    let connections = app.join().unwrap();
+    let [_, second] = connections[0].as_slice() else { panic!("{connections:?}") };
+    assert_eq!(second["method"], "browser.page.passkey");
+    assert!(second["params"].get("selector").is_none(), "{second}");
+    assert_eq!(second["params"]["agent"], "Chief");
+}

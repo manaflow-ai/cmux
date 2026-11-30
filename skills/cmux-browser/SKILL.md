@@ -50,6 +50,16 @@ below do not:
   or no answer within 3 minutes fails the command; do not ask again unless the
   person tells you to. Never print cookie values. See
   [references/authentication.md](references/authentication.md).
+- Passkeys: at a passkey, security-key or Touch ID step, run
+  `cmux browser "$TAB" passkey --agent "<your name>" --reason "why"` with no
+  selector. The app finds the page's "Sign in with a passkey" (or "Security
+  key", "Touch ID") button itself, else the passkey autofill field, and
+  leaves a page that already asked be. It answers `triggered` when the tab is
+  in front of the person, else `pending`: they get a banner, and their click
+  brings the tab forward and starts the step. Pass a selector or snapshot ref
+  (`passkey e7`) only when it would pick the wrong control. Never run the
+  ceremony yourself. See
+  [references/authentication.md](references/authentication.md#passkeys).
 - Remote tabs (a page that runs on another machine) use the same tab ids and
   the same REPL calls once that machine's browser host serves them
   (`plans/cmux-next/remote-tab.md`); never assume a remote tab shares this
