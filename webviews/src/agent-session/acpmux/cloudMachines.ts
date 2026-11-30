@@ -1,8 +1,7 @@
-// The signed-in account's Cloud machines, as the app holds them (`cloudMachine.list`,
-// CmuxNextAgentPane AgentPaneCloudMachineRequest), for the composer's machine list. acpmux lists
-// only the machines it has a link to (`_acpmux/status` peers), so a paused Cloud machine, or one
-// this Mac's acpmux never linked, was missing; the list shows those too, with their stage, and a
-// pick resumes a paused one (`cloudMachine.resume`) or opens the machine (`cloudMachine.open`).
+// The signed-in account's Cloud machines as the app holds them (`cloudMachine.list`, CmuxNextAgentPane
+// AgentPaneCloudMachineRequest). acpmux lists only machines it has linked (`_acpmux/status` peers), so paused
+// or unlinked ones were missing; they show here with their stage. A pick resumes a paused one
+// (`cloudMachine.resume`) or opens it (`cloudMachine.open`).
 // Leo, 2026-10-26: "the dropdown should show the states of stuff when you've done the acp things
 // or any kind of connectivity."
 import { useSyncExternalStore } from "react";
@@ -11,9 +10,8 @@ import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
 
-/// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
-/// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
-/// machine left paused for 30 days is deleted unless it resumes; absent when the server does not say.
+/// One account machine: id, name and `CloudMachineStage` name. `evictAt` (epoch ms) is when a machine
+/// paused for 30 days is deleted unless resumed; absent if the server does not say.
 export type CloudMachine = {
   id: string;
   name: string;
@@ -22,11 +20,11 @@ export type CloudMachine = {
   size?: CloudMachineSize;
   cloudRegistryId?: string;
 };
-/// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
-/// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
+/// A machine's size per its record (`cloudMachine.list` `size`); each field absent if unstated. Named on
+/// the composer's machine card (MachineCard.tsx).
 export type CloudMachineSize = { cpu?: number; memoryMb?: number; diskMb?: number };
 
-/// The `size` of a list row: only the positive whole numbers it carries; none when it has none.
+/// The `size` of a list row: only positive whole numbers; none if it has none.
 export function cloudMachineSize(raw: unknown): CloudMachineSize | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const size: CloudMachineSize = {};
@@ -36,21 +34,18 @@ export function cloudMachineSize(raw: unknown): CloudMachineSize | undefined {
   }
   return Object.keys(size).length > 0 ? size : undefined;
 }
-/// A Cloud machine as a row of the machine list: a Cloud environment carrying its machine.
 export type CloudMachineRow = Environment & { cloudMachine: CloudMachine };
 
-/// Whether the app's Cloud account is signed in. `undefined` means the app did not provide an
-/// explicit account state (for example, a fresh home where Cloud is not available yet). The
-/// picker's Cloud row reads Sign in for Cloud only on an explicit `false` (EnvironmentPicker).
+/// Whether the app's Cloud account is signed in. `undefined` means no explicit state (e.g. a fresh home
+/// without Cloud). The picker's Cloud row reads Sign in for Cloud only on an explicit `false`
+/// (EnvironmentPicker).
 ///
-/// Whether the last answer said signed in is kept in this origin's localStorage (every agent page
-/// shares one website data store, newtab/settledCache.ts) and read when the page loads, so a menu
-/// opened before this page's own `cloudMachine.list` reply draws its settled Cloud row on its first
-/// frame. Leo, 2026-11-07, of "Sign in for Cloud" showing and then vanishing as the machine menu
-/// opened: "ideally this never happens ... The thing becomes just one state instead of rapidly
-/// switching to another." Only the yes or no is kept, never the account's machines (names or ids):
-/// a page after an account switch must never show or act on the previous account's machines, which
-/// come from this page's own reply alone. A reply replaces it; a refused read clears it.
+/// The last signed-in answer is kept in this origin's localStorage (shared by all agent pages,
+/// newtab/settledCache.ts) and read on load, so a menu opened before this page's `cloudMachine.list` reply
+/// draws its settled Cloud row on frame one. Leo, 2026-11-07, of "Sign in for Cloud" flashing: "ideally this
+/// never happens ... The thing becomes just one state instead of rapidly switching to another." Only the
+/// yes/no is kept, never machines: after an account switch the previous account's machines must never
+/// show. A reply replaces it; a refused read clears it.
 const ACCOUNT_KEY = "cmux.acpmux.cloud.signedIn";
 
 function accountStorage(): Storage | undefined {
@@ -84,11 +79,11 @@ let accountSignedIn: boolean | undefined;
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/// A row id no acpmux peer name takes (`cloud-machine:` and the machine's id).
+/// A row id no acpmux peer name takes.
 const ROW_PREFIX = "cloud-machine:";
 const MAX_ROWS = 200;
 
-/// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in account's list.
+/// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in list.
 export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   const value = reply as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
@@ -109,9 +104,8 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   return machines;
 }
 
-/// When the server last answered the list a reply carries (`lastSeenAt`, epoch ms): set only while the
-/// app, on a cold start before its first fresh read lands (control plane slow or down), answers with
-/// the list it kept from the last launch (`complete: false`). A fresh reply has none.
+/// When the server last answered the list (`lastSeenAt`, epoch ms): set only on a cold start, before the
+/// first fresh read lands, while the app answers with the last launch's list (`complete: false`).
 export function cloudLastSeenFromReply(reply: unknown): number | undefined {
   const value = reply as { signedIn?: unknown; loaded?: unknown; lastSeenAt?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true) return undefined;
@@ -124,16 +118,15 @@ export function cloudSignedInFromReply(reply: unknown): boolean | undefined {
   return typeof value?.signedIn === "boolean" ? value.signedIn : undefined;
 }
 
-/// The account's machines the list does not already have: one acpmux lists by the same name (any
-/// case) keeps acpmux's row and its live state, as the app matches a peer to a Cloud machine by its
-/// title (MachineRegistry machineName(peer:)). Each row is a Cloud row, in Cloud and VMs.
+/// Account machines the list lacks: one acpmux lists by the same name (any case) keeps acpmux's row and
+/// live state (as MachineRegistry machineName(peer:) matches). Each is a Cloud row, in Cloud and VMs.
 export function cloudMachineRows(
   machines: readonly CloudMachine[],
   listed: readonly Pick<Environment, "id" | "label">[],
 ): CloudMachineRow[] {
   const names = new Set(listed.flatMap((environment) => [environment.id, environment.label].map(lower)));
-  // Not connected: acpmux has no link to it, so it is no chat pick and takes no ⌥⌘ digit
-  // (environments.ts environmentReady); a pick runs its machine action instead.
+  // Not connected: no acpmux link, so no chat pick and no ⌥⌘ digit (environments.ts environmentReady);
+  // a pick runs its machine action.
   return machines
     .filter((machine) => !names.has(lower(machine.name)))
     .map((machine) => ({
@@ -147,10 +140,9 @@ export function cloudMachineRows(
 
 const lower = (text: string) => text.toLowerCase();
 
-/// The machine list with the account's Cloud machines merged in. A machine acpmux lists as a peer
-/// keeps acpmux's row. A row that is only the host an earlier Cloud chat ran on (not a peer) gives
-/// way to the account's machine of that name, which knows its stage and runs Resume or Open, except
-/// the row of the machine the chat is on now (`keep`).
+/// The machine list with account Cloud machines merged in. acpmux peers keep their rows. A row that is
+/// only the host of an earlier Cloud chat (not a peer) yields to the account's machine of that name, which
+/// knows its stage, except the chat's current row (`keep`).
 export function withCloudMachines<T extends Pick<Environment, "id" | "label" | "kind">>(
   listed: readonly T[],
   machines: readonly CloudMachine[],
@@ -175,26 +167,24 @@ export function withCloudMachines<T extends Pick<Environment, "id" | "label" | "
   return [...kept, ...rows];
 }
 
-/// `CloudMachineStage` names of a machine on its way up (Swift CloudMachineStage: `resuming` while
-/// the server takes a resume, then `booting` and `connecting`; a page's own Resume reads `requesting`).
+/// `CloudMachineStage` names of a machine starting up (Swift CloudMachineStage; a page's own Resume reads
+/// `requesting`).
 const STARTING_STAGES = new Set(["requesting", "resuming", "creating", "booting", "connecting"]);
 
-/// The account's one machine named `name` (any case, as the app matches a peer to a Cloud machine by
-/// its title). Two of that name give none: a Resume must never start the other one.
+/// The account's one machine named `name` (any case). Two of that name give none: Resume must never
+/// start the other.
 export function uniqueCloudMachine(machines: readonly CloudMachine[], name: string): CloudMachine | undefined {
   const named = machines.filter((machine) => lower(machine.name) === lower(name));
   return named.length === 1 ? named[0] : undefined;
 }
 
-/// What a Cloud machine acpmux lists but has no link to is, when the account says it sleeps: its
-/// link state reads `paused` or `resuming` in place of acpmux's `reconnecting` or `offline`, so the
-/// composer and the picker show a calm pause, never a broken link. With `pickable` (a new chat's
-/// list), a paused one also carries its machine, so a pick resumes it and the chat moves there once
-/// acpmux links it (ComposerContext `pickCloudMachine`); a resuming one stays greyed until then.
-/// Cloud machines are about to pause on their own when idle, and between tool calls (cmux-platform
-/// docs/agent-turn-sleep.md), so a pause has to read as an ordinary state.
-/// Whether the account's machine named `name` is paused or on its way up (a resume): a Cloud
-/// machine that sleeps, never one that is gone. Reads the page's copy of the app's list as it is.
+/// For a Cloud machine acpmux lists but has no link to, when the account says it sleeps: its link state
+/// reads `paused` or `resuming` instead of `reconnecting`/`offline`, so a pause never looks broken. With
+/// `pickable` (a new chat's list), a paused one carries its machine so a pick resumes it and the chat
+/// moves there once linked (ComposerContext `pickCloudMachine`); a resuming one stays greyed. Machines
+/// pause when idle and between tool calls (cmux-platform docs/agent-turn-sleep.md).
+/// Whether the account's machine `name` is paused or resuming; never true for a gone one. Reads the
+/// page's current list.
 export function cloudMachineAsleep(name: string | undefined, list: readonly CloudMachine[] = machines): boolean {
   if (!name) return false;
   const machine = uniqueCloudMachine(list, name);
@@ -222,20 +212,19 @@ export function isCloudMachineRow(environment: Environment): environment is Clou
   return (environment as Partial<CloudMachineRow>).cloudMachine !== undefined;
 }
 
-/// What a pick does to the machine: a paused one resumes; any other opens (its first workspace,
-/// connecting it and showing its progress while it starts).
+/// What a pick does: a paused machine resumes; any other opens (its first workspace, showing progress).
 export function cloudMachineAction(machine: CloudMachine): "resume" | "open" {
   return machine.stage === "paused" ? "resume" : "open";
 }
 
-// The page's copy of the app's list: every composer reads it, and an open machine list reads it
-// again (useMachineRefresh), one request at a time.
+// The page's copy of the app's list: every composer reads it, and an open machine list rereads it
+// (useMachineRefresh), one request at a time.
 let machines: readonly CloudMachine[] = [];
-// The page starts from the last signed-in answer kept, never from nothing; its machines are its own.
+// Starts from the last kept signed-in answer; machines are the page's own.
 accountSignedIn = readKeptSignedIn();
 const listeners = new Set<() => void>();
 let inFlight: Promise<void> | undefined;
-/// Bumped by a reset: a reply to a read asked before it is dropped.
+/// Bumped by a reset: replies to earlier reads are dropped.
 let generation = 0;
 
 function publish(next: readonly CloudMachine[]): void {
@@ -244,9 +233,9 @@ function publish(next: readonly CloudMachine[]): void {
   for (const listener of listeners) listener();
 }
 
-/// The team the account works in (the reply's `team`); the Cloud row and face no longer name it
-/// (https://github.com/manaflow-ai/cmux/issues/45695), it stays for diagnostics. Kept only
-/// in memory, from this page's own reply: an account switch never shows the previous team.
+/// The account's team (reply's `team`); no longer named in the Cloud row
+/// (https://github.com/manaflow-ai/cmux/issues/45695), kept for diagnostics. In memory only, from this
+/// page's reply, so an account switch never shows the previous team.
 let activeTeam: ActiveTeamTag | undefined;
 
 function publishTeam(next: ActiveTeamTag | undefined): void {
@@ -255,8 +244,8 @@ function publishTeam(next: ActiveTeamTag | undefined): void {
   for (const listener of listeners) listener();
 }
 
-/// The account's Cloud plan as the reply's `plan` says it (cloudPlans.ts): `unknown` until a reply names one, after
-/// a refused read, and for an older app's reply. Kept only in memory, from this page's own reply.
+/// The account's Cloud plan per the reply's `plan` (cloudPlans.ts): `unknown` until a reply names one, after
+/// a refused read, and for older apps. In memory only.
 const UNKNOWN_PLAN: CloudPlanView = { state: "unknown", id: null, maxSize: null };
 let cloudPlan: CloudPlanView = UNKNOWN_PLAN;
 
@@ -266,8 +255,8 @@ function publishPlan(next: CloudPlanView): void {
   for (const listener of listeners) listener();
 }
 
-/// The kept list's age (cloudLastSeenFromReply): set while the page shows machines from the last launch,
-/// cleared by a fresh reply, a refused read and a team change.
+/// Age of the kept list (cloudLastSeenFromReply): set while showing last-launch machines; cleared by a
+/// fresh reply, a refused read or a team change.
 let lastSeenAt: number | undefined;
 
 function publishLastSeen(next: number | undefined): void {
@@ -282,28 +271,28 @@ function publishAccount(next: boolean | undefined): void {
   for (const listener of listeners) listener();
 }
 
-/// Reads the app's list again. A read the app refused clears both snapshots: the previous
-/// account's machines and signed-in state cannot be trusted after it. With no app to ask (outside
-/// the app, or while its bridge reconnects: `native.not_connected`) the list is left as it was.
+/// Rereads the app's list. A refused read clears both snapshots: the previous account's data can't be
+/// trusted. With no app to ask (outside the app, or `native.not_connected`) the list stays.
 export function refreshCloudMachines(call: Call = postNative): Promise<void> {
   return inFlight ?? track(readList(call, false));
 }
 
-/// The plan as the server says it now (`cloudMachine.list {fresh: true}`: the app reads the plan again, past the
-/// minute it keeps an active one), published as any list read is. A Send the last plan would hold, and the pricing
-/// card's read back from checkout, ask this. A refused read, or no app to ask, is `unknown`: it never holds a send.
+/// The plan as the server says now (`cloudMachine.list {fresh: true}` rereads past the app's one-minute
+/// cache), published like any read. Asked by a Send the last plan would hold and by the pricing card after
+/// checkout. A refused read or no app is `unknown`: it never holds a send.
 export function readCloudPlanFresh(call: Call = postNative): Promise<CloudPlanView> {
   const read = readList(call, true);
   void track(read);
   return read;
 }
 
-/// Each list read's turn, and the latest fresh read's: a plain read asked before a fresh one publishes nothing after it.
+/// Each read's turn, and the latest fresh read's: a plain read asked before a fresh one publishes nothing
+/// after it.
 let readTurn = 0;
 let freshTurn = 0;
 
-/// One `cloudMachine.list` read: publishes its answer (unless a reset or a later fresh read superseded it) and
-/// resolves to the plan it read, `unknown` when it failed.
+/// One `cloudMachine.list` read: publishes its answer unless a reset or later fresh read superseded it;
+/// resolves to the plan, `unknown` on failure.
 function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
   const asked = generation;
   const turn = ++readTurn;
@@ -342,9 +331,9 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
   );
 }
 
-/// Waits before each read again of a signed-in reply whose plan is `unknown`. The app answers `unknown` while it
-/// is still loading the account (a cold start's kept list, a list not loaded yet, a plan read that failed), and the
-/// New Tab page reads only once on mount: without these the AutoCloud gate (autoCloud.ts) stays shut all session.
+/// Waits before each reread of a signed-in reply whose plan is `unknown` (the app is still loading the
+/// account). The New Tab page reads only once on mount; without these the AutoCloud gate (autoCloud.ts)
+/// stays shut all session.
 export const PLAN_REREAD_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
 type PlanRereadSchedule = (run: () => void, ms: number) => () => void;
 const timerSchedule: PlanRereadSchedule = (run, ms) => {
@@ -361,8 +350,8 @@ function cancelPlanReread(): void {
   cancelPendingReread = undefined;
 }
 
-/// After a current reply: `unknown` while signed in schedules the next read (at most PLAN_REREAD_MS.length in a
-/// row); any other answer stops and resets them. A team change or reset in between drops the pending read.
+/// After a current reply: `unknown` while signed in schedules the next read (at most PLAN_REREAD_MS.length
+/// in a row); any other answer resets. A team change or reset drops the pending read.
 function rereadUnknownPlan(call: Call, unknown: boolean): void {
   cancelPlanReread();
   if (!unknown) {
@@ -379,7 +368,7 @@ function rereadUnknownPlan(call: Call, unknown: boolean): void {
   }, wait);
 }
 
-/// The read the page's other reads wait on (`inFlight`), until it lands.
+/// The read other reads wait on (`inFlight`) until it lands.
 function track(read: Promise<CloudPlanView>): Promise<void> {
   const asked = generation;
   const done: Promise<void> = read
@@ -391,11 +380,11 @@ function track(read: Promise<CloudPlanView>): Promise<void> {
   return done;
 }
 
-/// The app's word that the account's active team changed (`AgentPaneCloudMachines.teamChangeScript`).
+/// The app's signal that the active team changed (`AgentPaneCloudMachines.teamChangeScript`).
 export const CLOUD_TEAM_CHANGE_EVENT = "cmux-cloud-team-change";
 
-/// Reads the list again on each team change, so the Cloud row and face name the new team at once.
-/// A read already in flight may carry the old team: it is dropped for a fresh one.
+/// Rereads the list on each team change; a read in flight may carry the old team, so it is dropped for a
+/// fresh one.
 export function followCloudTeamChange(call: Call = postNative, target: EventTarget = window): () => void {
   const changed = () => {
     generation += 1;
@@ -411,17 +400,15 @@ export function followCloudTeamChange(call: Call = postNative, target: EventTarg
 
 if (typeof window !== "undefined") followCloudTeamChange();
 
-/// Resumes or opens the machine (one click: the app checks the gesture and the machine), then
-/// reads the list again so its new stage shows; a resume shows as starting at once.
+/// Resumes or opens the machine (one click; the app checks the gesture), then rereads the list; a resume
+/// shows as starting at once.
 export function runCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<void> {
   const method = cloudMachineAction(machine) === "resume" ? "cloudMachine.resume" : "cloudMachine.open";
-  // A resume shows at once: the paused row reads Starting… while the app wakes the machine, not
-  // Paused · Resume until the next read (a second pick would ask again).
+  // A resume shows Starting… at once, not Paused · Resume until the next read (a second pick would ask again).
   if (method === "cloudMachine.resume")
     publish(machines.map((other) => (other.id === machine.id ? { ...other, stage: "requesting" } : other)));
-  // A list read already in flight was asked before the action: wait it out, then read again. A
-  // refused action shows as Couldn't start (the list would only say Paused again), so a pick that
-  // waits on the machine stops waiting instead of reading Starting… for ever.
+  // A read already in flight predates the action: wait it out, then reread. A refused action shows Couldn't
+  // start, so a pick waiting on the machine stops instead of reading Starting… forever.
   let refused = false;
   return call(method, { id: machine.id })
     .catch(() => {
@@ -435,13 +422,12 @@ export function runCloudMachine(machine: CloudMachine, call: Call = postNative):
     );
 }
 
-/// What a fresh read said of a kept row's machine (freshCloudMachine): listed (act on it as listed), the
-/// app still answering the kept list (cmux Cloud unreachable: nothing is done), or no longer listed.
+/// A fresh read's verdict on a kept row's machine (freshCloudMachine): listed (act on it), unreachable
+/// (cmux Cloud down, kept list again: do nothing), or gone.
 export type FreshCloudPick = { state: "fresh"; machine: CloudMachine } | { state: "unreachable" } | { state: "gone" };
 
-/// A pick of a row from the kept list (lastSeenAt set) never acts on it: one fresh read first
-/// (`{fresh: true}`: the app waits for the server rather than answering the kept list again), then
-/// the machine as that read lists it.
+/// A pick from the kept list (lastSeenAt set) never acts on it: first one fresh read (`{fresh: true}`, the
+/// app waits for the server), then the machine as listed.
 export async function freshCloudMachine(machine: CloudMachine, call: Call = postNative): Promise<FreshCloudPick> {
   await readCloudPlanFresh(call);
   if (lastSeenAt !== undefined) return { state: "unreachable" };
@@ -449,22 +435,20 @@ export async function freshCloudMachine(machine: CloudMachine, call: Call = post
   return listed ? { state: "fresh", machine: listed } : { state: "gone" };
 }
 
-/// Retry over the kept list: one fresh read, resolved once the app answered it (the server's list, or the
-/// kept one again when cmux Cloud is still unreachable).
+/// Retry over the kept list: one fresh read, resolved when the app answers (server list, or the kept one if
+/// cmux Cloud is unreachable).
 export async function retryCloudMachines(call: Call = postNative): Promise<void> {
   await readCloudPlanFresh(call);
 }
 
-/// After a pause or resume the app runs the action in the background and its list catches up
-/// when the action's own list read lands (a resume may take as long as a machine's start, up to
-/// 16 minutes): the list is read at these waits (ms) after the pick, from every second to every
-/// minute, and the reads stop once the machine's stage moved on, or after the last one (16
-/// minutes in all).
+/// After a pause or resume the app acts in the background and its list catches up later (a resume can take
+/// up to 16 minutes). The list is read at these waits (ms) after the pick, every second to every minute,
+/// stopping once the stage moves on or after the last (16 minutes total).
 export const ACTION_READS_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, ...Array<number>(15).fill(60_000)];
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/// Reads the list until `machine` (as it was when picked) shows another stage, or is gone.
+/// Reads the list until `machine` (as picked) shows another stage or is gone.
 export async function readUntilMoved(
   machine: CloudMachine,
   call: Call = postNative,
@@ -494,13 +478,13 @@ export function useCloudSignedIn(): boolean | undefined {
   return useSyncExternalStore(subscribe, accountSnapshot, accountSnapshot);
 }
 
-/// When the server last answered the list shown, while it is the one kept from the last launch.
+/// When the server last answered the shown list, while it is the last launch's kept one.
 export function useCloudLastSeenAt(): number | undefined {
   return useSyncExternalStore(subscribe, lastSeenSnapshot, lastSeenSnapshot);
 }
 
-/// The account state shown in capture diagnostics. This is deliberately read-only and mirrors the
-/// value consumed by EnvironmentPicker, including the fresh-home `undefined` state.
+/// Account state for capture diagnostics: read-only, mirrors EnvironmentPicker's value, including
+/// fresh-home `undefined`.
 export function cloudSignedInForDebug(): boolean | undefined {
   return accountSignedIn;
 }
@@ -511,7 +495,7 @@ function subscribe(listener: () => void): () => void {
 }
 const snapshot = () => machines;
 
-/// Tests: the list as if the app answered `next`; a read still in flight changes nothing after.
+/// Tests: the list as if the app answered `next`; a read in flight changes nothing after.
 export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
   inFlight = undefined;
@@ -522,26 +506,25 @@ export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   publish(next);
 }
 
-/// Tests: the list as the kept one from the last launch, last answered at `at`.
+/// Tests: the list as the kept one, last answered at `at`.
 export function setCloudLastSeenForTest(at: number | undefined): void {
   publishLastSeen(at);
 }
 
-/// Tests may seed the account state independently of the machine rows.
+/// Tests: seeds the account state apart from machine rows.
 export function setCloudMachinesForTestAccount(next: boolean | undefined): void {
   publishAccount(next);
 }
 
 const accountSnapshot = () => accountSignedIn;
 const lastSeenSnapshot = () => lastSeenAt;
-/// The kept list's age as last read (the pick guard, tests).
 export const currentCloudLastSeenAt = lastSeenSnapshot;
 const teamSnapshot = () => activeTeam;
 /// The team as last read (tests and capture diagnostics).
 export const currentCloudTeam = teamSnapshot;
 
 const planSnapshot = () => cloudPlan;
-/// The plan as last read: a Send reads it at once (App `sendToCloud`), the pricing card's wait after a read.
+/// The plan as last read: a Send reads it at once (App `sendToCloud`), the pricing card waits after a read.
 export const currentCloudPlan = planSnapshot;
 /// The plan as last read, as a hook: the Where menu's AutoCloud gate (autoCloud.ts) follows it.
 export function useCloudPlan(): CloudPlanView {
@@ -555,8 +538,8 @@ export function setCloudPlanForTest(next: CloudPlanView = UNKNOWN_PLAN): void {
   publishPlan(next);
 }
 
-/// Tests: drops a pending plan read again and its count; `schedule` (default: timers) replaces how the next read
-/// waits until the next call, so a test fires it itself.
+/// Tests: drops a pending plan reread and its count; `schedule` (default: timers) replaces the wait so a
+/// test fires it.
 export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSchedule): void {
   cancelPlanReread();
   planRereads = 0;
@@ -569,7 +552,7 @@ export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
   publishTeam(next);
 }
 
-/// Tests: the page loading again, starting from what localStorage kept (as at module load).
+/// Tests: the page reloading, restarting from localStorage as at module load.
 export function reloadKeptCloudAccountForTest(): void {
   generation += 1;
   inFlight = undefined;

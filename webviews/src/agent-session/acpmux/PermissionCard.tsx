@@ -37,23 +37,21 @@ import { Surface } from "../../ui/surface/Surface";
 
 type PermissionOption = AcpmuxPermission["options"][number];
 
-/** The single card frame used by legacy ACP asks and grouped tool permissions. */
+/** The one card frame for legacy ACP asks and grouped tool permissions. */
 type PermissionCardFrameProps = {
   title?: string;
   ariaLabel?: string;
   leading?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
-  /// The card takes focus from code (``permissionFocus``), so its keys answer.
+  /// Taken from code (`permissionFocus`), so its keys answer.
   focusable?: boolean;
 };
 
 export const PermissionCardFrame = React.forwardRef<HTMLFieldSetElement, PermissionCardFrameProps>(
   function PermissionCardFrame({ title, ariaLabel, leading, children, className, focusable }, ref) {
     const titleId = React.useId();
-    // The ask role's shell (ui/surface): the content material, the card corner, the hairline, the
-    // type and the padding are the role's, the same as every other card in the transcript. The
-    // `acpmux-permission-card` class is a hook for styles.css and the tests, with no shell rules.
+    // The ask role's shell (ui/surface) supplies material, corner, hairline, type and padding like every transcript card. The `acpmux-permission-card` class only hooks styles.css and tests.
     return (
       <Surface
         as="fieldset"
@@ -76,11 +74,10 @@ export const PermissionCardFrame = React.forwardRef<HTMLFieldSetElement, Permiss
   },
 );
 
-/// How many asks' answers a card remembers: far more than a card shows before the snapshot moves on.
+/// Answers remembered per card: far more than a card shows before the snapshot moves on.
 const KEPT_ANSWERS = 32;
 
-/// A key the card itself answers (Esc, ⌘↩), drawn as a keycap in its button: `keys` as shown,
-/// `aria` in `aria-keyshortcuts` form. `letter` is the answer's letter (y, a, n), drawn first.
+/// A key the card answers (Esc, ⌘↩), drawn as a keycap: `keys` as shown, `aria` as `aria-keyshortcuts`, `letter` (y, a, n) drawn first.
 export type CardKey = { letter?: string; keys: string[]; aria: string };
 
 /** Shared action button so grouped and legacy cards present the same localized label and key hint.
@@ -100,13 +97,11 @@ export function PermissionActionButton({
   label: string;
   shortcut?: string;
   cardKey?: CardKey;
-  /// On the ask card's actions row: the one primary, or a quiet secondary (ui/Button's solid and subtle).
-  /// Without it (the Home inbox's own answer buttons) the button keeps its caller's class styling.
+  /// On the ask card's actions row: the primary or a quiet secondary (ui/Button solid, subtle). Without it (Home inbox buttons) the caller's class styling stays.
   kind?: "primary" | "secondary";
-  /// Hold to approve (permissions/HoldButton.tsx): the button answers after a held press, with a
-  /// ring at its leading edge; its click answers nothing. Absent, the button is today's.
+  /// Hold to approve (permissions/HoldButton.tsx): answers after a held press with a leading ring; a click answers nothing.
   hold?: HoldControl;
-  /// The hold's "Hold to allow", its tooltip and accessible description.
+  /// The hold's "Hold to allow" tooltip and accessible description.
   holdDescription?: string;
 }) {
   const { className, ...buttonProps } = props;
@@ -146,26 +141,22 @@ export function PermissionActionButton({
       </Surface.Action>
     );
   return (
-    // The Home inbox's answer buttons keep their own row styling until that surface migrates.
+    // Home inbox buttons keep their own row styling until that surface migrates.
     <button {...buttonProps} {...common} className={className} type="button">
       {content}
     </button>
   );
 }
 
-// One keycap per key, as Claude desktop draws "Esc" and "⌘ ↩", after the answer's letter
-// (permissions/prompt.ts PERMISSION_LETTERS): "Y / ⌘ ↩", "A / ⌥⌘2", "N / Esc".
+// One keycap per key after the answer's letter (permissions/prompt.ts PERMISSION_LETTERS): "Y / ⌘ ↩", "A / ⌥⌘2", "N / Esc".
 const DENY_KEY: CardKey = { letter: "n", keys: ["Esc"], aria: "n Escape" };
 const ALLOW_KEY: CardKey = { letter: "y", keys: ["⌘", "↩"], aria: "y Meta+Enter" };
 const ALWAYS_KEY: CardKey = { letter: "a", keys: [], aria: "a" };
 
-/// Where Approve plan builds: here (the ask's own allow) or one of the plan's other builds.
+/// Where Approve plan builds: here (the ask's allow) or another build.
 export type PlanTarget = "here" | PlanBuildElsewhere;
 
-/// Approve plan joined to its build menu, one split button: the primary half approves here with its
-/// ⌘↩ as before; the chevron half opens a menu of where else the plan can be built: Build here (the same
-/// answer), Build in a new worktree (a sub-session on its own branch, so this chat stays free), and
-/// Build on two agents and compare (the chat's harness and another, each in its own worktree).
+/// Approve plan with its build menu as one split button: the primary approves here (⌘↩); the chevron offers Build here, Build in a new worktree (sub-session on its own branch), and Build on two agents and compare (each in its own worktree).
 export function PlanBuildSplit({
   harness,
   cardKey,
@@ -177,9 +168,7 @@ export function PlanBuildSplit({
 }: {
   harness?: string;
   cardKey?: CardKey;
-  /// Under hold to approve, no item answers itself: each picks where the held Approve plan builds
-  /// (`onPick`) and the menu closes onto Approve plan, where a held Return or press approves
-  /// (HoldButton.tsx).
+  /// Under hold to approve no item answers: each picks where the held Approve plan builds (`onPick`), then the menu closes onto Approve plan (HoldButton.tsx).
   holdFocus?: React.RefObject<HTMLButtonElement | null>;
   onPick?(target: PlanTarget): void;
   onHere(): void;
@@ -233,26 +222,12 @@ export function PlanBuildSplit({
   );
 }
 
-/// A permission ask as Claude desktop draws its "Allow Claude to use …?" card (Leo, 2026-11-05: "The
+/// A permission ask as Claude desktop's "Allow Claude to use …?" card (Leo, 2026-11-05: "The
 /// whole, like, allow whatever to use, allow for this session, or deny. And then it shows the
-/// hotkeys."): a glass card whose head, a shade lighter than the rest, holds what the call does, with
-/// the tool's glyph, and a muted reason under it; then the details, the command clamped to its first line ("Show full
-/// command" opens all of it) and what an answer covers (the folder or app, the Always allow rule) as
-/// one muted line, cut with an ellipsis and whole on hover; then the answers, short buttons sized to
-/// their labels: any other option the agent offered and Deny with its Esc keycap at the leading
-/// edge, Always allow and the filled Allow once with its ⌘ ↩ keycaps at the trailing edge, each shown only when the
-/// agent offered that kind (permissions/prompt.ts). Deny opens a field for what the agent should do instead, sent with the
-/// deny through `onDenyWithFeedback`. Keys y, a and n (drawn on the answers), 1, 2 and 3, Return and ⌘↩
-/// (Allow once) and Esc (Deny, or close the field) answer while this card is the prompt and nothing
-/// else has the keyboard; an empty composer gives it the letters, Return and Esc. In a chat
-/// running its highest mode (`fullAccessMode`), an ask still here is one the mode does not answer
-/// (acpmux hub/permissions.rs `full_access_allow`: an ask Claude Code marks as needing the person,
-/// one with no one-time allow), and one line under the title says so: Allow once lets it through
-/// this time only (Leo, 2026-11-04: "a temporary one-time sort of ask for, like if for whatever
+/// hotkeys."). Head: what the call does, tool glyph, muted reason. Details: command clamped to its first line ("Show full command" opens it) and one muted, ellipsized scope line (whole on hover). Answers: Deny (Esc keycap) and other agent options at the leading edge; Always allow and Allow once (⌘ ↩) at the trailing edge, each shown only if offered (permissions/prompt.ts). Deny opens a field for instructions, sent via `onDenyWithFeedback`. Keys y, a, n, 1, 2, 3, Return, ⌘↩ and Esc answer while this card is the prompt and nothing else has the keyboard.
+/// In `fullAccessMode`, a remaining ask is one the mode does not answer (acpmux hub/permissions.rs `full_access_allow`), and a line says Allow once passes it this time only (Leo, 2026-11-04: "a temporary one-time sort of ask for, like if for whatever
 /// reason there's the bypass permissions, it doesn't bypass every single thing").
-/// A plan approval (Claude Code's ExitPlanMode, Grok's and Cursor's plan modes) shows its plan as
-/// Markdown, the way the transcript renders a reply, with Approve plan and Keep planning, whose field
-/// says what to change (Leo, 2026-11-05: "i like these plans too... i want us to be able to render it
+/// A plan approval (ExitPlanMode, Grok and Cursor plan modes) renders the plan as Markdown with Approve plan and Keep planning (Leo, 2026-11-05: "i like these plans too... i want us to be able to render it
 /// in ours").
 export function PermissionCard({
   permission,
@@ -271,47 +246,35 @@ export function PermissionCard({
   hold: holdOverride,
 }: {
   permission: AcpmuxPermission;
-  /// Sends the answer. A promise that rejects means acpmux refused it (already answered elsewhere,
-  /// withdrawn, a policy change): the card says so and its keys answer again.
+  /// Sends the answer. A rejected promise means acpmux refused it (answered elsewhere, withdrawn, policy change): the card says so and its keys answer again.
   onAnswer(optionId: string): unknown;
-  /// Denies with `optionId`, then gives the agent `text` (empty: only denies). False when acpmux
-  /// refused the deny: the field stays, with what was typed.
+  /// Denies with `optionId`, then gives the agent `text` (empty: deny only). False if acpmux refused: the field stays with its text.
   onDenyWithFeedback?(optionId: string, text: string): Promise<boolean>;
   harness?: string;
   focusComposer?: () => void;
-  /// False while another ask takes the permission shortcuts (a waiting permission group,
-  /// permissionKeys.ts `cardTakesShortcuts`): the card then neither answers its keys nor shows them.
+  /// False while another ask takes the shortcuts (permissionKeys.ts `cardTakesShortcuts`): the card neither answers nor shows its keys.
   shortcuts?: boolean;
   /// More asks waiting behind this one, answered after it.
   waiting?: number;
-  /// A peer's chat: the peer takes only a one-time Allow and a Deny from this Mac, never a lasting
-  /// grant (acpmux mac_approvers.rs), so Always allow stays on the card, disabled, saying why,
-  /// instead of failing after the click.
+  /// A peer's chat: the peer allows only once or denies from this Mac (acpmux mac_approvers.rs), so Always allow stays, disabled with the reason.
   alwaysAtSource?: boolean;
-  /// The chat's mode label while it runs its highest mode (Bypass permissions, Full access).
+  /// The chat's mode label in its highest mode (Bypass permissions, Full access).
   fullAccessMode?: string;
-  /// Told when the deny's instructions open (true) and close, sent or not (false; also on unmount),
-  /// so the pane keeps this card up while something is typed on it (permissionKeys.ts `heldOnCard`).
+  /// Told when the deny field opens (true) and closes, sent or not (false; also on unmount), so the pane keeps this card up while typing (permissionKeys.ts `heldOnCard`).
   onDraft?(open: boolean): void;
-  /// A plan approval's other builds (`_acpmux/plan/build`): in a new worktree, or on two harnesses
-  /// to compare. With it, Approve plan is a split button whose menu offers them; acpmux answers the
-  /// ask itself, and a promise that rejects is a refusal the card shows, as for `onAnswer`.
+  /// A plan's other builds (`_acpmux/plan/build`): new worktree, or two harnesses to compare. Makes Approve plan a split button; acpmux answers the ask, and a rejection is a refusal shown as for `onAnswer`.
   onBuildPlan?(target: PlanBuildElsewhere, plan?: string): Promise<unknown>;
-  /// Approves the plan as the person edited it on the card (Leo's gap doc item 6: "an edit step
-  /// before Approve"). With it, the card offers Edit plan; an Approve after an edit sends the edit
-  /// here instead of the plain allow, and a build elsewhere starts from it.
+  /// Approves the plan as edited on the card (Leo's gap doc item 6: "an edit step
+  /// before Approve"). Enables Edit plan; Approve after an edit sends it here, and builds elsewhere start from it.
   onApproveEditedPlan?(plan: string): Promise<unknown>;
-  /// "Fork first" on a risky step of a Cloud chat (`permission.forkOffer`, acpmux fork_risky.rs):
-  /// the app forks the machine, keeps the copy as a checkpoint, then allows `optionId`. A promise
-  /// that rejects is a refusal the card shows (the fork failed: the step still waits).
+  /// "Fork first" on a risky Cloud step (`permission.forkOffer`, acpmux fork_risky.rs): forks the machine as a checkpoint, then allows `optionId`. A rejection is a refusal the card shows (fork failed, step still waits).
   onForkFirst?(optionId: string): unknown;
-  /// Hold to approve's scope and hold time, in place of the experiments' (holdToApprove.experiment.ts);
-  /// `reduced` draws the stepped ring. The pane passes none; the gallery and tests do.
+  /// Hold to approve's scope and time, replacing the experiments' (holdToApprove.experiment.ts); `reduced` draws the stepped ring. The pane passes none; gallery and tests do.
   hold?: { scope: HoldScope; durationMs: number; reduced?: boolean };
 }) {
   const t = useT();
   const command = permissionCommand(permission);
-  /// "Fork first" shows only where the pane can carry it out, and only while the ask waits.
+  /// "Fork first" only where the pane can do it, and while the ask waits.
   const forkOffer = onForkFirst && permission.pending ? permission.forkOffer : undefined;
   const preview = useMemo(() => commandPreview(command), [command]);
   const external = permission.externalAccess;
@@ -326,7 +289,7 @@ export function PermissionCard({
   } = useMemo(() => permissionAnswers(permission.options), [permission.options]);
   const alwaysScope = allowAlways && alwaysAllowScope(permission, allowAlways);
   const scopeText = external ? undefined : permissionScopeText(permission, t);
-  /// The one scope line: the target the ask covers, then the Always allow rule.
+  /// The one scope line: the covered target, then the Always allow rule.
   const scopeLine = [scopeText, alwaysScope].filter(Boolean).join(" · ") || undefined;
   const targetId = React.useId();
   const ruleId = React.useId();
@@ -355,11 +318,8 @@ export function PermissionCard({
   const [expanded, setExpanded] = useState<string>();
   const showFull = expanded === permission.permissionId;
   const fullId = React.useId();
-  // The command's box takes the full command (and back) in one frame: the stack's room changes once and
-  // the transcript's rows over it glide on the dock's own clock (no height is animated, cmuxterm-hq
-  // docs/design/transcript-motion-model.md rule 7).
-  // A one-line command longer than the two lines the preview holds is cut off: measured, so "Show
-  // full command" is offered whenever the preview does not show all of it.
+  // The command box swaps full and preview in one frame: the stack's room changes once and rows glide on the dock's clock (no height animated, cmuxterm-hq docs/design/transcript-motion-model.md rule 7).
+  // A one-line command longer than the two-line preview is cut off, so it is measured to offer "Show full command" whenever the preview hides any.
   const previewRef = useRef<HTMLElement>(null);
   const [clamped, setClamped] = useState(false);
   useLayoutEffect(() => {
@@ -372,11 +332,11 @@ export function PermissionCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, [preview.line, showFull]);
-  /// The field's text while it is open, for the ask it opened on; `sending` while its deny goes.
+  /// The open field's text for its ask; `sending` while its deny goes.
   const [draft, setDraft] = useState<{ permissionId: string; text: string; sending?: boolean }>();
   const writing = draft?.permissionId === permission.permissionId ? draft : undefined;
   const field = useRef<HTMLTextAreaElement>(null);
-  // Opening it again (Deny, its key, the deny shortcut) keeps what is typed.
+  // Reopening (Deny, its key, the shortcut) keeps the typed text.
   const openFeedback = () => {
     if (!writing) setDraft({ permissionId: permission.permissionId, text: "" });
   };
@@ -388,12 +348,12 @@ export function PermissionCard({
     draftListener.current?.(true);
     return () => draftListener.current?.(false);
   }, [fieldOpen]);
-  // Opened by the person's own click or key, so the field takes the keyboard.
+  // Opened by the person's click or key, so the field takes the keyboard.
   useEffect(() => {
     if (fieldOpen) field.current?.focus();
   }, [fieldOpen]);
   const group = useRef<HTMLFieldSetElement>(null);
-  /// Set when the field closes without sending: the keyboard goes back to Deny.
+  /// Set when the field closes unsent: the keyboard returns to Deny.
   const backToOpener = useRef(false);
   useEffect(() => {
     if (fieldOpen || !backToOpener.current) return;
@@ -405,33 +365,27 @@ export function PermissionCard({
     backToOpener.current = true;
     setDraft(undefined);
   };
-  // Each ask's answer, out or taken, by the attempt that sent it: held keys repeat, a key and a
-  // click can both land before the snapshot clears the ask, and the card can show an ask again
-  // (another before it, then it) while its answer is still out, so each ask is answered once. A
-  // refusal from acpmux (the promise `onAnswer` returns rejects) frees it again: that answer was
-  // never heard. A taken answer is kept: the card can show that ask again before the snapshot
-  // drops it. Only the newest taken answers are kept, so a long chat's card stays small; an answer
-  // still out is kept until it settles, so its reply always finds it.
+  // Each ask's answer (out or taken) is keyed by its sending attempt, so it is answered once despite held-key repeats, a key and click both landing before the snapshot clears, or the card re-showing the ask. An acpmux refusal (`onAnswer` rejects) frees it: never heard. Taken answers persist, since the card can re-show the ask before the snapshot drops it; only the newest are kept so a long chat stays small, and an answer still out is kept until it settles.
   const answers = useRef(new Map<string, { attempt: number; out: boolean }>());
   const attempts = useRef(0);
-  /// The ask shown now, read when an answer settles: only its own outcome changes what the card shows.
+  /// The ask shown now, read when an answer settles: only its own outcome changes the card.
   const shown = useRef(permission.permissionId);
   shown.current = permission.permissionId;
-  /// The plan as the person is editing it, for the ask it was opened on (Edit plan).
+  /// The plan being edited, for the ask it was opened on (Edit plan).
   const [planEdit, setPlanEdit] = useState<{ permissionId: string; text: string }>();
   const editingPlan = Boolean(plan && onApproveEditedPlan && planEdit?.permissionId === permission.permissionId);
-  /// The edit Approve sends: only a changed, non-empty one; else the plan goes as the agent wrote it.
+  /// The edit Approve sends: only if changed and non-empty; else the agent's plan goes.
   const editedText = (() => {
     if (!editingPlan || !planEdit) return undefined;
     const text = planEdit.text.trim();
     return text && text !== plan ? text : undefined;
   })();
-  /// The ask whose last answer acpmux refused: the card says so until the next answer.
+  /// The ask whose last answer acpmux refused; shown until the next answer.
   const [refused, setRefused] = useState<string>();
-  /// A refused plan build's line, in plain words, shown in place of the answer's refusal.
+  /// A refused plan build's plain-words line, shown instead of the answer's refusal.
   const [refusedWhy, setRefusedWhy] = useState<string>();
   type Sent = { permissionId: string; attempt: number };
-  /// Starts one answer for the ask shown now; undefined while one is out or taken for it.
+  /// Starts one answer for the shown ask; undefined while one is out or taken.
   const begin = (): Sent | undefined => {
     const permissionId = permission.permissionId;
     if (answers.current.has(permissionId)) return undefined;
@@ -441,13 +395,12 @@ export function PermissionCard({
     setRefusedWhy(undefined);
     return { permissionId, attempt };
   };
-  /// Whether `sent` is still its ask's answer: no newer attempt for that ask has replaced it.
+  /// Whether `sent` is still its ask's answer (no newer attempt replaced it).
   const owns = (sent: Sent) => answers.current.get(sent.permissionId)?.attempt === sent.attempt;
-  /// acpmux took the answer: it stays taken, among the KEPT_ANSWERS last taken; the ask shown is
-  /// never forgotten.
+  /// acpmux took the answer: kept among the last KEPT_ANSWERS; the shown ask is never forgotten.
   const taken = (sent: Sent) => {
     if (!owns(sent)) return;
-    // Moved to the end: the map's order is the order answers were taken in.
+    // Moved to the end: map order is the order answers were taken.
     answers.current.delete(sent.permissionId);
     answers.current.set(sent.permissionId, { attempt: sent.attempt, out: false });
     let settled = 0;
@@ -459,7 +412,7 @@ export function PermissionCard({
       settled -= 1;
     }
   };
-  /// The ask's answer was refused: its keys and buttons answer it again, and the card says so.
+  /// The answer was refused: keys and buttons answer again, and the card says so.
   const refuse = (sent: Sent, why?: string) => {
     if (!owns(sent)) return;
     answers.current.delete(sent.permissionId);
@@ -467,14 +420,13 @@ export function PermissionCard({
     setRefused(sent.permissionId);
     setRefusedWhy(why);
   };
-  // After an answer the keyboard goes back to the composer, so a stray key never answers the next
-  // ask in line.
+  // After an answer the keyboard returns to the composer, so a stray key never answers the next ask.
   const answer = (option: PermissionOption, forkFirst = false) => {
     const sent = begin();
     if (!sent) return;
     let reply: unknown;
     try {
-      // Approve plan after an edit: the edited plan goes with the approval.
+      // Approve plan after an edit sends the edited plan.
       reply =
         forkFirst && onForkFirst
           ? onForkFirst(option.id)
@@ -485,28 +437,23 @@ export function PermissionCard({
       reply = Promise.reject(error);
     }
     focusComposer?.();
-    // A refusal is never silent, and never leaves the ask unanswerable while it still waits.
+    // A refusal is never silent and never leaves a waiting ask unanswerable.
     Promise.resolve(reply).then(
       () => taken(sent),
       () => refuse(sent),
     );
   };
   const answerByKey = answer;
-  // Hold to approve (permissions/HoldButton.tsx, off unless its experiment is on): an allow of an
-  // ask the scope covers answers after a held press or key, never a click. Deny and the other
-  // answers never hold. The settings are read once per card, as the experiments' other readers do.
+  // Hold to approve (permissions/HoldButton.tsx, off unless its experiment is on): an in-scope allow answers after a held press or key, never a click; Deny and others never hold. Settings are read once per card.
   const [experimentHold] = useState(holdSettings);
   const holdConfig = holdOverride ?? experimentHold;
   const holds = permission.pending && holdApplies(holdConfig.scope, [{ kind: permission.kind, command }]);
   const holdDescription = t("permission.holdToAllow");
-  // Under hold, a plan's build menu answers nothing: it picks where the held Approve plan builds,
-  // for this ask only (a new ask starts at here).
+  // Under hold, the plan build menu answers nothing: it picks where the held Approve plan builds, for this ask only (new asks start at here).
   const [picked, setPicked] = useState<{ permissionId: string; target: PlanTarget }>();
   const planTarget: PlanTarget =
     plan && onBuildPlan && picked?.permissionId === permission.permissionId ? picked.target : "here";
-  // Each hold is bound to the ask, the answer and the plan target it was pressed on: a press on one
-  // ask never approves the ask that replaces it, nor builds where it was not pressed to (HoldButton.tsx
-  // `identity`).
+  // Each hold binds to the ask, answer and plan target it was pressed on, so a press never approves a replacement ask or builds elsewhere (HoldButton.tsx `identity`).
   const holdOnce = useHoldToApprove({
     enabled: holds && !!allowOnce && !writing,
     identity: `${permission.permissionId}\u0000${allowOnce?.id ?? ""}\u0000${planTarget}`,
@@ -524,7 +471,7 @@ export function PermissionCard({
     reducedOverride: holdOverride?.reduced,
     onComplete: () => allowAlways && answer(allowAlways),
   });
-  /// Builds the plan elsewhere: one answer for the ask, like a button's, which acpmux gives itself.
+  /// Builds the plan elsewhere: one answer for the ask, which acpmux gives itself.
   const build = (target: PlanBuildElsewhere) => {
     if (!onBuildPlan) return;
     const sent = begin();
@@ -536,12 +483,11 @@ export function PermissionCard({
       reply = Promise.reject(error);
     }
     focusComposer?.();
-    // A build refused before anything started (limits, a missing harness, a worktree error)
-    // says why: no build card exists to say it.
+    // A build refused before starting (limits, missing harness, worktree error) says why: no build card exists to.
     Promise.resolve(reply).then(
       () => taken(sent),
       (failure: unknown) => {
-        // In plain words, with the pane's reason when it words one; acpmux's text goes to the log.
+        // Plain words, with the pane's reason if it has one; acpmux's text goes to the log.
         const known = knownRefusalText(failure);
         if (!known) console.warn("agent pane: the plan was not built", failure);
         // retry-prompt-ok: building the plan again is an answer to the agent (a paid model turn).
@@ -549,16 +495,15 @@ export function PermissionCard({
       },
     );
   };
-  /// Deny: the field for what to do instead when the pane can send it, else the deny itself.
+  /// Deny: opens the instructions field when the pane can send it, else denies.
   const deny = (byKey = false) => {
-    // An answer already out or taken for the ask (a deny with feedback sending) is not given again.
+    // An answer already out or taken (e.g. a deny with feedback sending) is not repeated.
     if (!denyOption || answers.current.has(permission.permissionId)) return;
     if (feedback) openFeedback();
     else if (byKey) answerByKey(denyOption);
     else answer(denyOption);
   };
-  /// The keys' and the shortcuts' actions, read at the time of the key.
-  /// `event` is the key that asked, absent for an app shortcut's page event.
+  /// Key and shortcut actions, read at key time; `event` is the key, absent for an app shortcut's page event.
   const act = useRef<(action: PermissionKeyAction, event?: KeyboardEvent) => boolean>(() => false);
   useLayoutEffect(() => {
     act.current = (action, event) => {
@@ -577,8 +522,7 @@ export function PermissionCard({
       if (!option) return false;
       const hold = action === "allow_once" ? holdOnce : holdAlways;
       if (hold) {
-        // A held key fills the ring until it goes up; an app shortcut cannot be held, so it puts the
-        // keyboard on the button, where Return or Space held answers.
+        // A held key fills the ring until released; an app shortcut can't be held, so it focuses the button, where held Return or Space answers.
         if (event) hold.holdKey(event);
         else focusRoute(hold.ref.current, "person", "an app allow shortcut under hold to approve");
         return true;
@@ -591,9 +535,7 @@ export function PermissionCard({
   const allowChatShortcut = useShortcut(SHORTCUT_ACTIONS.permissionAllowChat);
   const denyShortcut = useShortcut(SHORTCUT_ACTIONS.permissionDeny);
   const active = permission.pending && shortcuts;
-  // The keys go to the page, not to the card: with nothing focused the card is still the prompt.
-  // Capture, so a digit is taken before the composer's typing-anywhere listener (composerFocus.ts)
-  // puts it in the prompt; permissionKeyAction leaves any key a field, menu or button owns.
+  // Keys go to the page: with nothing focused the card is still the prompt. Capture, so digits beat the composer's typing-anywhere listener (composerFocus.ts); permissionKeyAction leaves keys a field, menu or button owns.
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
@@ -605,15 +547,14 @@ export function PermissionCard({
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [active, fieldOpen]);
-  // A click on the ask's notification opens the chat with the card focused (`permissionFocus`), not
-  // the composer: the next 1, 2, 3, Return or Esc answers it.
+  // Clicking the ask's notification opens the chat with the card focused (`permissionFocus`), so 1, 2, 3, Return or Esc answers.
   useEffect(() => {
     if (!active) return;
     const focus = () => {
       takePermissionFocus();
       focusRoute(group.current, "system", "a permission request");
     };
-    // Asked just before this card mounted: the chat opened first.
+    // Asked just before mount: the chat opened first.
     if (takePermissionFocus()) focusRoute(group.current, "system", "a permission request");
     window.addEventListener("cmux-acpmux-permissionFocus", focus);
     return () => window.removeEventListener("cmux-acpmux-permissionFocus", focus);
@@ -645,17 +586,17 @@ export function PermissionCard({
     } catch {
       // A throw is a refusal too: nothing says acpmux took the deny.
     }
-    // The ask's draft is this attempt's while it sends: nothing else can open or send it.
+    // While it sends, the draft is this attempt's: nothing else can open or send it.
     const mine = owns(sent);
     const onCard = shown.current === permissionId;
     if (denied) {
       taken(sent);
       if (mine) setDraft((draft) => (draft?.permissionId === permissionId ? undefined : draft));
-      // The keyboard goes back to the composer, as a plain deny's does.
+      // The keyboard returns to the composer, as for a plain deny.
       if (mine && onCard) focusComposer?.();
       return;
     }
-    // Refused (answered elsewhere, or the connection dropped): the field stays with its text.
+    // Refused (answered elsewhere, or connection dropped): the field stays with its text.
     if (!mine) return;
     refuse(sent);
     setDraft((draft) => (draft?.permissionId === permissionId ? { permissionId, text } : draft));
@@ -728,18 +669,18 @@ export function PermissionCard({
           )}
           {plan &&
             (editingPlan && planEdit ? (
-              // The plan as text the person edits; Approve plan sends it to the agent.
+              // The plan as editable text; Approve plan sends it.
               <textarea
                 className="acpmux-permission-plan acpmux-permission-plan-editor"
                 aria-label={t("permission.plan.editLabel")}
                 value={planEdit.text}
                 rows={Math.min(16, Math.max(4, planEdit.text.split("\n").length + 1))}
                 spellCheck
-                // oxlint-disable-next-line jsx-a11y/no-autofocus -- the editor opens on the person's own click on Edit plan.
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- opens on the user's own click on Edit plan.
                 autoFocus
                 onChange={(event) => setPlanEdit({ permissionId: permission.permissionId, text: event.target.value })}
                 onKeyDown={(event) => {
-                  // Typing stays in the field; Escape closes the edit without sending it.
+                  // Typing stays in the field; Escape closes without sending.
                   event.stopPropagation();
                   if (event.key === "Escape") {
                     event.preventDefault();
@@ -842,7 +783,7 @@ export function PermissionCard({
             />
           )}
           {(allowAlways || allowOnce) && (
-            // The allows keep the trailing edge together, so a narrow card wraps them as a pair.
+            // Keeps allows together on the trailing edge so a narrow card wraps them as a pair.
             <Surface.Trailing className="acpmux-permission-allows">
               {forkOffer && allowOnce && (
                 <PermissionActionButton
@@ -933,10 +874,9 @@ export function PermissionCard({
             value={writing.text}
             readOnly={writing.sending}
             onChange={(event) => setDraft({ permissionId: permission.permissionId, text: event.target.value })}
-            // ui-allow: a text field's own Return (send) beside Shift-Return (new line), as the composer's.
+            // ui-allow: Return sends, Shift-Return adds a newline, as in the composer.
             onKeyDown={(event) => {
-              // An input method keeps its Return: WebKit can end the composition before the Return's
-              // keydown, which then only says keyCode 229.
+              // Leave IME Return alone: WebKit can end composition before keydown, which then reports keyCode 229.
               if (event.key !== "Enter" || event.shiftKey) return;
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               event.preventDefault();
