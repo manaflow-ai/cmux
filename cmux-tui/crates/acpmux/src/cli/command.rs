@@ -261,6 +261,11 @@ pub enum Command {
     /// gh's output and exits with its code (`cli/gh_write.rs`).
     #[command(name = "gh-write")]
     GhWrite(crate::cli::gh_write::GhWriteArgs),
+    /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
+    /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
+    /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
+    #[command(name = "gh-content")]
+    GhContent(crate::cli::gh_content::GhContentArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
