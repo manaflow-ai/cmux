@@ -309,18 +309,34 @@ impl Watch {
 
     /// One pass over `rows` (`(key, host, summary)`): a notice for each row that reads dead,
     /// names a starter `is_local` accepts and was not told for this death. A row that reads
-    /// alive or is gone is forgotten, so its next death is told again. A host `idle_closed`
-    /// names (its link closed because nothing used it) is not down: its rows read
-    /// `unreachable` until the next use dials it, so they are not a dead machine.
+    /// alive or is gone is forgotten, so its next death is told again.
+    ///
+    /// An `unreachable` row is only this daemon's direct link gone quiet, so its machine reads
+    /// down only once every other route is silent too: a host `answers_elsewhere` names (its
+    /// link closed because nothing used it, or the mesh hub heard its heartbeat lately) is not
+    /// down, nor is one another row of this pass reads alive (a peer daemon that still hears
+    /// it). 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not
+    /// heard from its machine") that `lane_failover` then found alive by another route.
     pub fn pass<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (&'a str, &'a str, &'a Value)>,
         now_ms: u64,
         grace_ms: u64,
         mut is_local: impl FnMut(&str) -> bool,
-        mut idle_closed: impl FnMut(&str) -> bool,
+        mut answers_elsewhere: impl FnMut(&str) -> bool,
     ) -> Vec<Notice> {
         let rows: Vec<(&str, &str, &Value)> = rows.into_iter().collect();
+        // The peer-daemon route: a host any row of which reads other than `unreachable` answers.
+        let heard: std::collections::HashSet<&str> = rows
+            .iter()
+            .filter(|(_, _, row)| row["status"].as_str() != Some("unreachable"))
+            .map(|(_, host, _)| *host)
+            .collect();
+        let mut elsewhere: HashMap<&str, bool> = HashMap::new();
+        let mut answers = |host: &'a str| {
+            heard.contains(host)
+                || *elsewhere.entry(host).or_insert_with(|| answers_elsewhere(host))
+        };
         // The second, independent read: machines that fail together are one daemon's links, not
         // that many dead machines. Their rows are not told as deaths; the caller says so once
         // ([`Watch::outage_began`]) and the rows read alive again when the links return.
@@ -329,7 +345,7 @@ impl Watch {
         for (key, host, row) in &rows {
             held.insert(*host);
             if self.dead_now(key, row, now_ms, grace_ms).is_some_and(|d| d.host_down)
-                && !idle_closed(host)
+                && !answers(host)
             {
                 down.insert(*host);
             }
@@ -344,7 +360,7 @@ impl Watch {
         for (key, host, row) in rows {
             let Some(dead) = self.dead_now(key, row, now_ms, grace_ms) else { continue };
             open.insert(key.to_owned(), (dead.why, dead.since_ms));
-            if dead.host_down && (outage.is_some() || idle_closed(host)) {
+            if dead.host_down && (outage.is_some() || answers(host)) {
                 continue;
             }
             let Some(parent) = parent_of(row).filter(|p| is_local(p)) else { continue };
