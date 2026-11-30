@@ -79,12 +79,13 @@ fn gone(pid: libc::pid_t) -> bool {
 }
 
 /// SIGKILL the Firecracker behind API socket `api` when it is still `pid`, then wait (3 s at most) for it to
-/// go.
-pub async fn kill_firecracker(api: &Path, pid: u32) {
+/// go. True when the kill was sent: from then on the process is going, however long its exit
+/// takes (see [`wait_firecracker_gone`]).
+pub async fn kill_firecracker(api: &Path, pid: u32) -> bool {
     if firecracker_pid(api).await != Some(pid) {
-        return;
+        return false;
     }
-    let Ok(p) = libc::pid_t::try_from(pid) else { return };
+    let Ok(p) = libc::pid_t::try_from(pid) else { return false };
     // SAFETY: kill(2) on the pid that serves this machine's API socket right now.
     unsafe {
         libc::kill(p, libc::SIGKILL);
@@ -92,8 +93,27 @@ pub async fn kill_firecracker(api: &Path, pid: u32) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(3) {
         if reap(pid) || gone(p) {
-            return;
+            return true;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    true
+}
+
+/// Wait (`bound` at most) until nothing answers on API socket `api`. A killed Firecracker keeps
+/// its listening socket until the kernel has torn its memory down, which for a large guest is
+/// long after its pid stopped showing (in `cgroup.procs`, to `kill(pid, 0)`): a connect that
+/// still succeeds right after the kill is a process on its way out, not one that survived.
+/// True once the socket refuses.
+pub async fn wait_firecracker_gone(api: &Path, bound: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if firecracker_pid(api).await.is_none() {
+            return true;
+        }
+        if start.elapsed() >= bound {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }

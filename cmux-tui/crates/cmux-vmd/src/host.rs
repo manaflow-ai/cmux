@@ -260,6 +260,9 @@ mod lost;
 
 /// How long a machine restored from disk has for its guest agent to answer.
 const DISK_RESUME_READY: Duration = Duration::from_secs(10);
+/// How long a write-out waits for a killed Firecracker to stop answering on its API socket
+/// before it says so loudly. The snapshot is committed either way.
+const VMM_EXIT_WAIT: Duration = Duration::from_secs(30);
 /// How long a guest call whose connection broke waits for its VM to finish dying (see
 /// `Host::broken_call`).
 const BROKEN_CALL_GRACE: Duration = Duration::from_secs(3);
@@ -1045,7 +1048,7 @@ impl Host {
             match dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
                 Some(id) if self.cfg.jail.is_some() => self.kill_vmm(id, dir, pid).await,
                 _ => cmd::kill_firecracker(&self.api_sock(dir), pid).await,
-            }
+            };
             self.lock_state().children.remove(&pid);
         }
         let _ = net::teardown(slot).await;
@@ -1214,7 +1217,8 @@ impl Host {
 
     /// Write machine `id` to `<dir>/pause` and stop its Firecracker. The caller holds its lock.
     /// The new snapshot lands in `pause.next` first and replaces `pause` only once complete, and
-    /// Firecracker is stopped only after that, so a failure leaves the machine as it was.
+    /// Firecracker is stopped only after that, so a failure to write leaves the machine as it
+    /// was. After the kill there is no way back: see [`Host::stop_and_commit`].
     async fn write_out(&self, id: &str, m: &MachineMeta) -> Result<serde_json::Value> {
         let dir = self.machine_dir(id);
         let api = self.api_sock(&dir);
@@ -1255,13 +1259,45 @@ impl Host {
             return Err(e);
         }
         let write_ms = ms(t);
-        self.kill_vmm(id, &dir, m.pid).await;
-        if cmd::firecracker_pid(&api).await.is_some() {
+        let mem_bytes = self.stop_and_commit(id, m, was_running, VMM_EXIT_WAIT).await?;
+        Ok(
+            json!({"pause_ms": pause_ms, "write_ms": write_ms, "mem_bytes": mem_bytes, "on_disk": true}),
+        )
+    }
+
+    /// The second half of [`Host::write_out`]: `pause.next` holds the complete snapshot; stop the
+    /// Firecracker and make the snapshot the machine's `pause`. Once the kill is sent the
+    /// snapshot is the only copy of the machine, so from there it is committed whatever the
+    /// process looks like: a killed VMM with a large guest answers on its socket for seconds
+    /// after the kill (its memory is still being freed), and taking that for "would not stop"
+    /// deleted the snapshot of a machine whose process was gone a moment later. Returns the
+    /// memory file's size.
+    async fn stop_and_commit(
+        &self,
+        id: &str,
+        m: &MachineMeta,
+        was_running: bool,
+        exit_wait: Duration,
+    ) -> Result<u64> {
+        let dir = self.machine_dir(id);
+        let api = self.api_sock(&dir);
+        let next = dir.join(PAUSE_NEXT_DIR);
+        let killed = self.kill_vmm(id, &dir, m.pid).await;
+        if !killed && cmd::firecracker_pid(&api).await.is_some() {
+            // No kill was sent (the socket is not this machine's pid): it is intact in memory.
             let _ = tokio::fs::remove_dir_all(&next).await;
             if was_running {
                 let _ = fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await;
             }
-            return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
+            return Err(anyhow!("firecracker for {id} was not killed; left it in memory").into());
+        }
+        if killed && !cmd::wait_firecracker_gone(&api, exit_wait).await {
+            eprintln!(
+                "cmux-vmd: ERROR: firecracker for {id} (pid {}) still answers {} s after its kill; \
+                 keeping its snapshot and taking the machine as paused on disk",
+                m.pid,
+                exit_wait.as_secs()
+            );
         }
         self.lock_state().children.remove(&m.pid);
         // The jailer leaves the cgroup behind; the resume's jailer makes a fresh one.
@@ -1294,9 +1330,7 @@ impl Host {
         {
             eprintln!("cmux-vmd: sealing the pause image of {id}: {e:#}");
         }
-        Ok(
-            json!({"pause_ms": pause_ms, "write_ms": write_ms, "mem_bytes": mem_bytes, "on_disk": true}),
-        )
+        Ok(mem_bytes)
     }
 
     pub async fn resume(&self, id: &str) -> Result<serde_json::Value> {

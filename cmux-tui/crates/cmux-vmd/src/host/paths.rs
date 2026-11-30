@@ -60,16 +60,15 @@ impl Host {
 
     /// Stop machine `id`'s Firecracker. Jailed, its whole cgroup goes (`cgroup.kill`, then the
     /// wait for it to empty), so nothing it forked lives on; else, or on a kernel without
-    /// `cgroup.kill`, the pid kill (none for pid 0).
-    pub(super) async fn kill_vmm(&self, id: &str, dir: &Path, pid: u32) {
+    /// `cgroup.kill`, the pid kill (none for pid 0). True when a kill was sent: the process is
+    /// then going and cannot be kept, even if its exit outlasts the wait here.
+    pub(super) async fn kill_vmm(&self, id: &str, dir: &Path, pid: u32) -> bool {
         if let Some(j) = &self.cfg.jail
             && j.kill(id).await
         {
-            return;
+            return true;
         }
-        if pid != 0 {
-            cmd::kill_firecracker(&self.api_sock(dir), pid).await;
-        }
+        pid != 0 && cmd::kill_firecracker(&self.api_sock(dir), pid).await
     }
 
     /// A host path in machine directory `dir` as its Firecracker names it: the same path, or
