@@ -699,6 +699,22 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Every chain in the scripts this module feeds nft has a name a real nft parsed: a keyword
+    /// (`fwd`, `dup`, `queue`, ...) as a chain name fails the whole script on a real host, which
+    /// unit tests without nft never see (the real-VM drill did, #67658).
+    #[test]
+    fn nft_chain_names_are_ones_nft_parses() {
+        const PARSED_ON_A_REAL_HOST: &[&str] =
+            &["forward", "input", "output", "postrouting", "post"];
+        for script in [host_table(&all_limits()), ns_table("vmdg1", "10.201.0.6", "fd01:cafe:1::2")]
+        {
+            for name in script.lines().filter_map(|l| l.trim().strip_prefix("chain ")) {
+                let name = name.trim_end_matches(" {").trim();
+                assert!(PARSED_ON_A_REAL_HOST.contains(&name), "chain {name:?} in:\n{script}");
+            }
+        }
+    }
+
     #[test]
     fn guest_port_rule_opens_one_port_from_guest_veths_only() {
         let r = guest_port_rule(7071);
