@@ -103,8 +103,8 @@ test("a failed call shows its readable label, failure tag and chevron in order",
     </InStep.Provider>,
   );
   // The failure tag follows the readable label and precedes the chevron.
-  expect(words(step)).toMatch(/Running tests.*failed/);
-  expect(step).toMatch(/class="cv-command__failed"[^>]*>failed<.*cv-tool__chevron/s);
+  expect(words(step)).toMatch(/Running tests.*Failed/);
+  expect(step).toMatch(/class="cv-command__failed"[^>]*>Failed<.*cv-tool__chevron/s);
   expect(step).not.toContain("make check");
   expect(step).not.toMatch(/cv-command__meta[^>]*>[^]*cv-command__failed/);
   // A lone command keeps its exit word, in the same place.
@@ -115,7 +115,7 @@ test("a failed call shows its readable label, failure tag and chevron in order",
   const background = renderToStaticMarkup(
     <CommandRow item={shell("Check both workers", { background: { state: "failed", endedAt: 3 } })} />,
   );
-  expect(background).toMatch(/class="cv-command__failed"[^>]*>failed</);
+  expect(background).toMatch(/class="cv-command__failed"[^>]*>Failed</);
   // The tag reads "Failed" on screen.
   expect(css).toMatch(
     /\.cv-command > \.cv-command__failed::first-letter,\s*\.cv-tool > \.cv-tool__failed:not\(\.cv-tool__icon\)::first-letter \{\s*text-transform: uppercase;/,
