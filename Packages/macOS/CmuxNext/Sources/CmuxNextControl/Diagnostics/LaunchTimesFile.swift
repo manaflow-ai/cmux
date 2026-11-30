@@ -258,15 +258,13 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
         }
     }
 
-    /// The marks the record waits for before it is written: the first window frame and Home's reveal.
-    public static let awaitedMarks = ["first_window_frame_committed", "reveal.home"]
-
     /// The launch marks a row keeps under ``phases``, in launch order (`cmux app launch-times --phases`).
     /// Every launch mark a stage splits into is here, so a stage's regression names its step from the file alone,
     /// outside a harness's marks pipe too (startup-tti, 2026-11-21).
     public static let phaseMarks = [
         "premain.first_initializer", "main.setup_done", "main.warmup_started",
         "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made", "main.launch_shell_made", "main.delegate.fields", "main.control.fields", "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "app.launch_snapshot_awaited", "app.cloud_env_awaited", "app.cloud_env_failed", "app.settings_awaited", "app.daemon_prestarted",
+        "settings_read.started", "settings_read.file", "settings_read.managed_reader", "settings_read.source", "settings_read.managed", "settings_read.parsed", "settings_read.merged", "settings_read.themes", "settings_read.sidebar_look", "settings_read.snapshot", "settings_read.done",
         "cloud_env.start", "cloud_env.cli_exited", "cloud_env.awaited",
         "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
         "daemon.prepare_start", "daemon.binary_resolved", "daemon.spawned", "daemon.reused", "daemon.prepare_end", "daemon.socket_connected", "daemon_connected",

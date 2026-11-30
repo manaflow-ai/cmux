@@ -1,6 +1,6 @@
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
 @testable import CmuxNextApp
 import CmuxNextCloud
 import CmuxNextCompat

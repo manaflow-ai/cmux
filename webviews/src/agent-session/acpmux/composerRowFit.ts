@@ -98,10 +98,13 @@ function shows(part: Element, forms: Forms): boolean {
   return (part.getAttribute("data-fit-forms") ?? "").split(/\s+/).includes(forms[unit]);
 }
 
-/** Whether `part` is in the row now (the CSS lays a part of another form out of it). */
+/** Whether `part` takes room in the row now (the CSS lays a part of another form out of it). Layout
+ *  alone decides: `position` and `display` never transition, while `visibility` can hold its old value
+ *  for a frame (Reduce Motion's 0.01ms clamp, shared/desktop.css), which read a part as out of the row
+ *  while it still took its room, so the fit chose a step from a row that was not there and flipped. */
 function inRow(part: Element): boolean {
   const style = getComputedStyle(part);
-  return style.position !== "absolute" && style.visibility !== "hidden" && style.display !== "none";
+  return style.position !== "absolute" && style.display !== "none";
 }
 
 /** The flex items of `container`, looking through `display: contents` wrappers. */
@@ -117,6 +120,10 @@ function items(container: Element): HTMLElement[] {
 /** The width `element` takes at `then`, from the width it takes now. */
 function widthAt(element: HTMLElement, then: Forms): number {
   if (element.classList.contains("acpmux-chips")) return row(element, then);
+  // A hidden item that may shrink (the composer status dot at rest, composerStatusDot.css) gives its
+  // box up before a label goes: it counts at its min width, not the room it holds while there is some.
+  const own = getComputedStyle(element);
+  if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
   let width = element.getBoundingClientRect().width;
   for (const part of element.querySelectorAll("[data-fit-part]")) {
     const before = inRow(part);

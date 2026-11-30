@@ -120,7 +120,7 @@ impl Hub {
         session: &Arc<Session>,
         wake: &Notify,
     ) {
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let dir = if cwd.as_os_str().is_empty() { Path::new("/").to_path_buf() } else { cwd };
         loop {
             let (floor, recheck) = {

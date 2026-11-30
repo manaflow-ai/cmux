@@ -32,7 +32,7 @@ extension PaneController {
                       newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
                       linked: Bool = false, placed: Bool = true, select: Bool = true, then: (@MainActor (String) -> Void)? = nil, failed: (@MainActor () -> Void)? = nil) -> Bool {
         BenchSpans.measure("newTab.draw") { drawIfOnScreen("new agent tab") } // Cmd-T's tab must stay listed once the store replaces its stand-in
-        let open = NewChatPlacement.opening(from: self, placed: placed && newTab == nil, select: select, then: then)
+        let open = BenchSpans.measure("newTab.placement") { NewChatPlacement.opening(from: self, placed: placed && newTab == nil, select: select, then: then) }
         return services.agentTabs.openTab(in: open.target, session: session, seed: seed, newTab: newTab, spare: spare,
                                           linked: linked, select: open.select, hidden: open.hidden, split: open.split,
                                           then: open.then, failed: failed)

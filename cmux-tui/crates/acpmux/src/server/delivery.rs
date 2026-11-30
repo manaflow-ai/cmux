@@ -9,7 +9,8 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
     if ev.remote.is_some() {
         return None;
     }
-    ev.event_params.get_or_build(|| Some(event_value(&ev.session_id, &ev.record)))
+    ev.event_params
+        .get_or_build_for(ev.row.fanout.owed(), || Some(event_value(&ev.session_id, &ev.record)))
 }
 
 /// Turn a hub record into client notifications for one connection. It is called only for the
@@ -62,14 +63,14 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
             {
                 requests::without_time_breakdown(&mut session);
             }
-            let notice = json!({"sessionId": ev.session_id, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.meta().last_seq, "listSeq": ev.list_seq});
+            let notice = json!({"sessionId": ev.session_id, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq});
             // A patch names the row it builds on, so it is never replaced in the queue.
             if session_patch::send_row(conn, &ev.session_id, full, &session, notice) {
                 return;
             }
             let msg = Message::notification(
                 method::MUX_SESSION_CHANGED,
-                json!({"sessionId": ev.session_id, "session": session, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.meta().last_seq, "listSeq": ev.list_seq}),
+                json!({"sessionId": ev.session_id, "session": session, "kind": ev.record.kind, "recordKind": ev.record.kind, "seq": s.read_meta(|m| m.last_seq), "listSeq": ev.list_seq}),
             );
             // An attached chat's row stays among its updates; a watcher's is its latest state.
             let row = if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
@@ -185,8 +186,10 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
                     // Every other connection reads the line as it is: built once per record,
                     // shared (`HubEvent::update_line`). None: too large for one frame.
                     // Held while this connection sends it ([`crate::hub::Shared`]).
-                    let line =
-                        ev.update_line.get_or_build(|| message().bounded_line_replying(None).ok());
+                    // Kept for the connections still owed it ([`crate::hub::Shared`]).
+                    let line = ev.update_line.get_or_build_for(ev.row.fanout.owed(), || {
+                        message().bounded_line_replying(None).ok()
+                    });
                     match line {
                         Some(line) => conn.send_line(&line),
                         None => conn.send(&message()),

@@ -33,6 +33,7 @@ const BACKSTOP_ENV: &str = "ACPMUX_TEST_TERM_BACKSTOP_MS";
 static WRITE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 /// The hub whose own children the hard exit ends, once there is one.
+// test-hook-allow: not a test hook; the process's one hub, a weak reference the daemon's start sets
 static HUB: Mutex<Option<Weak<crate::hub::Hub>>> = Mutex::new(None);
 
 fn backstop() -> Option<Duration> {
@@ -125,6 +126,11 @@ pub(super) fn arm() {
 /// The hub the hard exit ends the children of.
 pub(super) fn attach(hub: &Arc<crate::hub::Hub>) {
     *HUB.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(hub));
+}
+
+/// The hub the hard exit ends the children of, for the stall exit (`runtime_stall.rs`).
+pub(super) fn attached_hub() -> Weak<crate::hub::Hub> {
+    HUB.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
 }
 
 /// Debug builds only: with `ACPMUX_TEST_STOP_UNREAD` set, the stop loop that just read a

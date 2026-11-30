@@ -290,6 +290,8 @@ unicode-normalization.workspace = true
 wait-timeout.workspace = true
 zeroize.workspace = true
 regex = "1"
+# Agent session links (agent_link), shared with the web client's routes.
+cmux-web-route.workspace = true
 time.workspace = true
 # Log lines a reader passes on their head are searched, not parsed (src/store.rs `scan_heads`).
 memchr.workspace = true
@@ -410,4 +412,10 @@ required-features = ["hub-carrier"]
 [[test]]
 name = "hub_carrier_rehome"
 path = "tests/hub_carrier_rehome.rs"
+required-features = ["hub-carrier"]
+
+# RFD 0181 B7: a manifest chat's `session move --send-env` over the team hub, two hubs and a relay.
+[[test]]
+name = "hub_move_manifest_e2e"
+path = "tests/hub_move_manifest_e2e.rs"
 required-features = ["hub-carrier"]

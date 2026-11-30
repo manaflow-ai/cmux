@@ -224,6 +224,49 @@ function refusedShown(
   return { ...forced, trusted: false };
 }
 
+/// Whether the next launch's first frame draws `ask` for `cwd`: that frame seeds the question from
+/// the folder's kept answer (`seed`, ``knownTrust`` or ``agentHomeTrust``) before any read, so an ask
+/// only this page's memory holds (a refusal's, a failed save's, one read but not kept) is not drawn
+/// there. The relaunch copy leaves such an ask out (chatSnapshot/shared.ts SNAPSHOT_TRANSIENT_ATTRIBUTE):
+/// it drew one the live page dropped, and the chat jumped 91 px at the swap.
+export function askDrawnAtLaunch(
+  ask: FolderTrustAsk | undefined,
+  cwd: string | undefined,
+  seed: FolderTrust | undefined,
+  family: string | undefined,
+  canAnswer: boolean,
+  forced: boolean,
+): boolean {
+  if (!ask) return true;
+  if (forced || !seed || !cwd) return false;
+  return sameAsk(shownTrust(seed, cwd, family, canAnswer).ask, ask);
+}
+
+/// The same scope drawn: a read that answers what the pane shows draws nothing again.
+function sameScope(left: TrustScope | undefined, right: TrustScope | undefined): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.cwd === right.cwd &&
+      left.via === right.via &&
+      left.recorded === right.recorded &&
+      left.repo?.root === right.repo?.root &&
+      left.repo?.worktree === right.repo?.worktree)
+  );
+}
+
+/// The keys a chat's question is drawn under: another chat or folder, or the same one under
+/// another authority, draws its own.
+function chatKeyOf(
+  ...parts: [number, string | undefined, string | undefined, string | undefined, boolean, boolean, unknown]
+): string {
+  return JSON.stringify(parts);
+}
+function folderKeyOf(...parts: [number, string | undefined, boolean, boolean]): string {
+  return JSON.stringify(parts);
+}
+
 function sameAsk(left: FolderTrustAsk | undefined, right: FolderTrustAsk | undefined): boolean {
   return (
     left === right ||
@@ -292,14 +335,32 @@ export function useFolderTrustAsk(
   // created session before React paints; accept that one initial bind, while every already-bound
   // visit remains exact so an old chat cannot cross a later selection.
   const visitWasUnbound = visitValue === undefined;
-  const [ask, setAsk] = useState<FolderTrustAsk>();
-  const [trusted, setTrusted] = useState(false);
-  const [scope, setScope] = useState<TrustScope>();
+  // The first render starts with what the chat-change branch below would draw for it: setting that
+  // in the first render ran the pane's whole first render again (a render-phase update).
+  const [first] = useState(() => {
+    const folder = chat.cwd;
+    const trust = folder && canAnswer && local ? knownTrust().get(folder) : undefined;
+    const seeded = trust ?? (folder && local ? agentHomeTrust(folder) : undefined);
+    const shown = seeded && folder ? shownTrust(seeded, folder, gateFamily(sessionId, family), canAnswer) : undefined;
+    return {
+      ask: shown?.ask,
+      trusted: shown?.trusted ?? false,
+      scope: shown?.scope,
+      reading: Boolean(folder) && !seeded,
+      shown: {
+        chat: chatKeyOf(authorityEpoch, sessionId, folder, family, canAnswer, local, visitValue),
+        folder: folderKeyOf(authorityEpoch, folder, canAnswer, local),
+      },
+    };
+  });
+  const [ask, setAsk] = useState<FolderTrustAsk | undefined>(first.ask);
+  const [trusted, setTrusted] = useState(first.trusted);
+  const [scope, setScope] = useState<TrustScope | undefined>(first.scope);
   const [justTrusted, setJustTrusted] = useState(false);
   const [revision, setRevision] = useState(0);
   const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState(first.reading);
   /// Bumped by `recheck` (acpmux refused a prompt the pane did not hold): read the folder again.
   const [reads, setReads] = useState(0);
   /// The folder acpmux named in a trust refusal for this chat, and the prompt to send after Trust.
@@ -376,8 +437,8 @@ export function useFolderTrustAsk(
   // folder keeps its answer and is not read again (Leo 2026-10-19); another agent there takes its
   // own level from that answer. Another folder draws from its known trust, reading only when the
   // pane never read it.
-  const chatKey = JSON.stringify([authorityEpoch, sessionId, cwd, family, canAnswer, local, visitValue]);
-  const folderKey = JSON.stringify([authorityEpoch, cwd, canAnswer, local]);
+  const chatKey = chatKeyOf(authorityEpoch, sessionId, cwd, family, canAnswer, local, visitValue);
+  const folderKey = folderKeyOf(authorityEpoch, cwd, canAnswer, local);
   const owner = useRef({ key: chatKey, epoch: 0 });
   if (owner.current.key !== chatKey) owner.current = { key: chatKey, epoch: owner.current.epoch + 1 };
   const ownerEpoch = owner.current.epoch;
@@ -387,7 +448,7 @@ export function useFolderTrustAsk(
       (visitWasUnbound || (typeof visit === "function" ? visit() : visit) === visitValue),
     [ownerEpoch, visit, visitValue, visitWasUnbound],
   );
-  const [shownChat, setShownChat] = useState<{ chat: string; folder: string }>();
+  const [shownChat, setShownChat] = useState<{ chat: string; folder: string }>(first.shown);
   if (shownChat?.chat !== chatKey) {
     const sameFolder = shownChat?.folder === folderKey;
     setShownChat({ chat: chatKey, folder: folderKey });
@@ -409,7 +470,7 @@ export function useFolderTrustAsk(
       const shown = forced ?? read;
       setAsk(shown.ask);
       setTrusted(shown.trusted);
-      setScope(shown.scope);
+      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
     } else if (sameFolder) {
       const own = cwd
         ? refusedShown(refusedTrust.current.get(sessionId), cwd, undefined, undefined, familyNow.current, canAnswer)
@@ -440,7 +501,7 @@ export function useFolderTrustAsk(
           : { ask: undefined, trusted: false, scope: undefined };
       setAsk(shown.ask);
       setTrusted(shown.trusted);
-      setScope(shown.scope);
+      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
       setReading(Boolean(cwd) && !seeded);
     }
   }
@@ -503,7 +564,7 @@ export function useFolderTrustAsk(
       }
       setAsk((was) => (sameAsk(was, shown.ask) ? was : shown.ask));
       setTrusted(shown.trusted);
-      setScope(shown.scope);
+      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
     });
     return () => {
       live = false;
@@ -607,7 +668,7 @@ export function useFolderTrustAsk(
           setReading(false);
           setAsk(shown.ask);
           setTrusted(shown.trusted);
-          setScope(shown.scope);
+          setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
           return;
         }
         decidedAt.current = level === "unknown" ? undefined : prompts;
@@ -693,8 +754,18 @@ export function useFolderTrustAsk(
           ? NOT_TRUSTED
           : undefined;
 
+  // The seed a relaunch's first render draws from (the `else` branch above, with no read or refusal yet,
+  // and the agent the chat names: the gate's family map starts empty).
+  const launchSeed = cwd
+    ? ((remembers ? knownTrust().get(cwd) : undefined) ?? (local ? agentHomeTrust(cwd) : undefined))
+    : undefined;
+  const drawnAtLaunch = askDrawnAtLaunch(ask, cwd, launchSeed, family, canAnswer, askFromRefusal.current !== undefined);
+
   return {
     ask,
+    /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``); when false the
+    /// relaunch copy leaves it out.
+    drawnAtLaunch,
     revision,
     trusted,
     /// Where the folder's answer lives (its repository, a parent folder), for the trusted grant.

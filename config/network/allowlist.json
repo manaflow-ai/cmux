@@ -317,6 +317,44 @@
    }
   },
   {
+   "host": "stun.nextcloud.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); TCP binding over the punch port"
+    },
+    {
+     "port": "tcp/3478",
+     "use": "STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); TCP binding over the punch port"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "TCP STUN for the agent link's direct punch: learns the punch port's exact public address; off with ACPMUX_PUNCH_REFLEXIVE=0"
+  },
+  {
+   "host": "stun1.l.google.com",
+   "category": "stun",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "udp/19302",
+     "use": "STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); UDP fallback when no TCP server answers"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "fallback UDP STUN for the agent link's direct punch: learns the public IP; off with ACPMUX_PUNCH_REFLEXIVE=0"
+  },
+  {
    "host": "mobile-api.cmux.dev",
    "category": "signaling",
    "builds": [

@@ -23,7 +23,7 @@ import { intakeFiles, type IntakeError } from "./intakeFiles";
 import { pastesPlaced } from "./composerCopy";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
-import { type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
+import { DragMemo, type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
 import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
@@ -73,6 +73,11 @@ export type AttachmentIntakeOptions = {
   /// The chat column a file drag lifts the drop overlay over (composer/dropOverlayState.ts): over
   /// it a drop attaches; elsewhere in the pane the overlay only arms. Unset: the whole page.
   dropZone?(): Element | null;
+  /// The box a drop lands in (the composer's card), which the drop overlay rings. While it is not
+  /// shown (dropOverlayState.ts `shownForDrop`: a chat view parked under New Tab, a hidden page)
+  /// this composer draws no ring and takes no drop: only the box that takes the drop lights up.
+  /// Unset: the composer is always shown.
+  dropTarget?(): Element | null;
   /// True while the field takes nothing (the classic New Tab page while a Cloud start from it is out,
   /// NewTabScreen `cloudStarting`): a paste or a file drop stages no attachment then.
   locked?(): boolean;
@@ -1098,19 +1103,30 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       if (files.length) attachOnce(files, owned.uploads, "paste");
       if (other?.text !== undefined) pasteTextInto(event, other.text);
     };
+    // This composer's box is not on screen (a parked chat view): another composer takes the drag.
+    // Read once per drag, not per `dragover` (dropOverlayState.ts `DragMemo`).
+    const memo = new DragMemo();
+    const unseen = () => {
+      const { dropTarget } = live.current.options;
+      return dropTarget !== undefined && !memo.shown(dropTarget());
+    };
     const removeFileDropLifecycle = installFileDropLifecycle(
       (files) => {
+        const hidden = unseen();
+        memo.clear();
         if (live.current.options.locked?.()) return showDrop(HIDDEN_DROP);
+        if (hidden) return showDrop(HIDDEN_DROP);
         if (refused()) return showDrop(HIDDEN_DROP);
         showDrop(landDropOverlay(dropRef.current, files));
         attachOnce(files, true, "drop");
       },
       (active, event) => {
         const { allowImages, dropZone, locked } = live.current.options;
-        const closed = locked?.() === true || live.current.options.refusal?.() !== undefined;
+        const closed = locked?.() === true || unseen() || live.current.options.refusal?.() !== undefined;
+        if (!active) memo.clear();
         setDropping(active && !closed);
         if (closed) return showDrop(HIDDEN_DROP);
-        showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.()));
+        showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.(), memo));
       },
     );
     document.addEventListener("paste", paste);

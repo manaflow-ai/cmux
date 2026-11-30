@@ -134,7 +134,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
@@ -292,6 +293,9 @@
         "cmux-tui/crates/cmux-transport/**",
         "cmux-tui/vendor/smoltcp/**",
         "scripts/ci/ios_reliability_matrix.py",
+        "scripts/ci/fleet_ios_build.py",
+        "scripts/ci/ios_sim_public.py",
+        "scripts/ci/fleet_client_fetch.py",
         "ci/steps.toml",
         "ci/run",
         "scripts/ci/ci_steps.py",
@@ -495,6 +499,7 @@
         "scripts/ci/cmux-next-daemon-tests.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**",
         "schemas/agent-pane/stylesheet-guard.json",
+        "schemas/deeplinks/web-routes.json",
         "schemas/settings/source/general.json",
         "webviews/src/apps/scene/extTemplateScenes.json",
         "schemas/type-scale/scene-type.json",
@@ -686,7 +691,8 @@
         "schemas/settings/source/samples.json",
         "schemas/window-registry/vectors.json",
         "scripts/ci/cmux-next-daemon-tests.sh",
-        "schemas/window-registry-store/vectors.json"
+        "schemas/window-registry-store/vectors.json",
+        ".github/actions/cargo-build-r2/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

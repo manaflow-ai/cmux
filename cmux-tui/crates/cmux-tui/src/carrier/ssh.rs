@@ -64,6 +64,11 @@ const KEY_MARGIN_SECS: u64 = 60;
 /// (`client::SSH_FAILOVER_WINDOW`), so a failover that has to authorize
 /// first still fits.
 pub(super) const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
+/// The first wait before a mesh-pending key is asked again; each later wait
+/// doubles, up to [`MESH_PENDING_MAX_WAIT`], all inside one authorization's bound.
+const MESH_PENDING_FIRST_WAIT: Duration = Duration::from_millis(250);
+/// The longest wait between two asks of a mesh-pending key.
+const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(2);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
@@ -595,7 +600,24 @@ impl SshRoute {
         }
         let started = Instant::now();
         let by = self.authorize_by(started);
-        match tokio::time::timeout_at(by, self.authorize_now()).await {
+        // A mesh that does not admit the VM yet is asked again with a short
+        // backoff inside this same bound, rather than handing ssh a key whose
+        // connect times out at the WireGuard hop (an `exit_255` attempt).
+        let mut pending: Option<String> = None;
+        let admitted = async {
+            let mut wait = MESH_PENDING_FIRST_WAIT;
+            loop {
+                match self.authorize_now().await {
+                    Err(error) if error.is_mesh_pending() => {
+                        pending = Some(error.detail);
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(MESH_PENDING_MAX_WAIT);
+                    }
+                    other => return other,
+                }
+            }
+        };
+        match tokio::time::timeout_at(by, admitted).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) if !error.retryable => {
                 self.refusal.set(error.detail);
@@ -605,10 +627,16 @@ impl SshRoute {
                 "carrier ssh key: {}",
                 error.detail
             )))),
-            Err(_) => Err(ProviderError::Link(LinkError::Transport(format!(
-                "carrier ssh key: no authorization within {} ms",
-                by.saturating_duration_since(started).as_millis()
-            )))),
+            Err(_) => Err(ProviderError::Link(LinkError::Transport(match pending {
+                Some(detail) => format!(
+                    "carrier ssh key: {detail} for {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+                None => format!(
+                    "carrier ssh key: no authorization within {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+            }))),
         }
     }
 

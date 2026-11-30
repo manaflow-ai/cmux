@@ -18,7 +18,9 @@ Two halves:
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -60,6 +62,7 @@ GATE_SCRIPTS = {
     "crash-class rules": "scripts/ci/crash_class_fast_gate.py",
     "webviews checks": "scripts/ci/fast_gate_webviews_checks.py",
     "protocol skew": "scripts/ci/protocol_skew_check.py",
+    "db expand/contract": "scripts/ci/db_expand_contract.py",
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
@@ -133,10 +136,26 @@ class WorkflowShape(unittest.TestCase):
                     })
         self.assertTrue(callers)
 
+    def test_every_run_step_parses_as_bash(self):
+        # A run step that does not parse fails only when the runner reaches it: compile-swift-tests' first run
+        # (#68175, 2026-11-29) died on an apostrophe inside ${why:-...}, which bash reads as a quote even in "...".
+        for key, each in workflow()["jobs"].items():
+            for step in each.get("steps", []):
+                run = step.get("run")
+                if not isinstance(run, str) or "${{" in run:
+                    continue
+                with self.subTest(job=key, step=step.get("name")):
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
-        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "panic-ratchet", "post", "fast-gates-fail-fast",
+        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift",
+                                           "compile-swift-tests", "compile-rust", "cargo-locks",
+                                           "panic-ratchet", "post", "fast-gates-fail-fast",
+                                           "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
+                                           "compile-rust-fail-fast", "cargo-locks-fail-fast",
                                            "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
@@ -177,7 +196,10 @@ class WorkflowShape(unittest.TestCase):
             with self.subTest(job=key):
                 # The panic ratchet builds cmux-tui twice, as cmux-tui-spec.yml's clippy job (40) does once. The gates
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
-                limit = {"panic-ratchet": 40, "fast-gates": 25}.get(key, 15)
+                # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
+                # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
+                         "compile-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -360,6 +382,13 @@ class WorkflowShape(unittest.TestCase):
                 continue
             if step.get("id", "").startswith("receipt-"):
                 continue  # the base's verifier, copied out of git (test_receipt_steps_run_only_the_base_verifier)
+            if step.get("id") == "compile-route":
+                # A dispatch only, and only the checked-out base's script: HEAD must be the base, else no script runs.
+                self.assertIn("github.event_name == 'workflow_dispatch'", step["if"])
+                self.assertIn('"$(git rev-parse HEAD 2>/dev/null || true)" == "$BASE"', step["run"])
+                self.assertEqual(step["env"]["BASE"], "${{ steps.resolve.outputs.base }}")
+                self.assertIn("python3 -I scripts/ci/cmux_next_fast_gates.py compile-route", step["run"])
+                continue
             self.assertNotIn("scripts/", step.get("run", ""), step.get("name"))
         self.assertIn("steps.route.outputs.fast_gates", resolve["outputs"]["fast_gates"])
         body = step_named(resolve["steps"], "Resolve")["run"]
@@ -745,7 +774,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -754,9 +783,14 @@ class WorkflowShape(unittest.TestCase):
         # Fork pull requests have no write token: resolve says post=false, the gates still pass or fail.
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
-        # post checks nothing out and runs no repository code: one App token mint, then the post.
+        # post checks nothing out and runs no repository code: the job's deadline for rate-limit waits (#67214),
+        # one App token mint, then the post.
         self.assertEqual([s["name"] for s in poster["steps"]],
-                         ["Mint the status token", "Post the cmux-next/fast-gates status"])
+                         ["Record the job's deadline for rate-limit waits", "Mint the status token",
+                          "Post the cmux-next/fast-gates status"])
+        self.assertNotIn("uses", poster["steps"][0])
+        self.assertIn("JOB_END_EPOCH", poster["steps"][0]["run"])
+        poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -1014,7 +1048,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        self.assertEqual(node["run"], "scripts/ci/ensure-setup-node.sh 24.22.1")
+        # The version comes from .node-version, the one file every setup-node step reads (#44131).
+        self.assertTrue(node["run"].startswith("scripts/ci/ensure-setup-node.sh "))
+        self.assertIn(".node-version", node["run"])
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
@@ -1189,7 +1225,7 @@ FAKE = textwrap.dedent("""\
         log.write(json.dumps(entry) + "\\n")
     barrier = os.environ.get("FAKE_BARRIER")
     if barrier and name != "webviews checks":
-        marker = Path(barrier) / ("started-" + name.replace(" ", "-"))
+        marker = Path(barrier) / ("started-" + name.replace(" ", "-").replace("/", "-"))  # "db expand/contract"
         marker.touch()
         expected = int(os.environ.get("FAKE_BARRIER_COUNT", "1"))
         deadline = time.monotonic() + float(os.environ.get("FAKE_BARRIER_TIMEOUT", "2"))
@@ -2714,5 +2750,174 @@ class BunTmpdir(unittest.TestCase):
                 made.rmdir()
 
 
+class CargoLocksGateTest(unittest.TestCase):
+    """scripts/ci/fast_gate_cargo_locks.py: only a lock the merge makes stale fails; the base's own stale lock warns."""
+
+    # Stands in for scripts/cmux-next/cargo-locks.py: names each lock listed in the checkout's STALE file as stale.
+    FAKE = (
+        "import sys, pathlib\n"
+        "p = pathlib.Path('STALE')\n"
+        "locks = p.read_text().split() if p.exists() else []\n"
+        "code = int(pathlib.Path('CODE').read_text()) if pathlib.Path('CODE').exists() else (1 if locks else 0)\n"
+        "for lock in locks: print(f'stale: {lock}: cannot update the lock file')\n"
+        "sys.exit(code)\n"
+    )
+
+    def module(self):
+        path = ROOT / "scripts" / "ci" / "fast_gate_cargo_locks.py"
+        spec = importlib.util.spec_from_file_location("fast_gate_cargo_locks_under_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def run_gate(self, base_stale: str, merge_stale: str, merge_code: str | None = None):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, fake = Path(tmp) / "repo", Path(tmp) / "fake-locks.py"
+            fake.write_text(self.FAKE)
+            repo.mkdir()
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                                             *a], check=True, capture_output=True)
+            git("init", "-q")
+            (repo / "STALE").write_text(base_stale)
+            git("add", "-A"); git("commit", "-qm", "base")
+            base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                                  text=True, check=True).stdout.strip()
+            (repo / "STALE").write_text(merge_stale)
+            if merge_code is not None:
+                (repo / "CODE").write_text(merge_code)
+            git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", "merge")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = self.module().main(["--repo", str(repo), "--base", base, "--script", str(fake)])
+            worktrees = subprocess.run(["git", "-C", str(repo), "worktree", "list"], capture_output=True,
+                                       text=True).stdout.strip().splitlines()
+            self.assertEqual(len(worktrees), 1, "the base worktree is removed")
+            return code, out.getvalue()
+
+    def test_clean_merge_passes(self):
+        self.assertEqual(self.run_gate("", "")[0], 0)
+
+    def test_a_lock_the_merge_makes_stale_fails(self):
+        code, out = self.run_gate("", "cmux-tui/Cargo.lock")
+        self.assertEqual(code, 1)
+        self.assertIn("cmux-tui/Cargo.lock no longer matches", out)
+
+    def test_a_lock_stale_on_the_base_too_warns_and_passes(self):
+        code, out = self.run_gate("cmux-tui/Cargo.lock", "cmux-tui/Cargo.lock")
+        self.assertEqual(code, 0)
+        self.assertIn("stale on the base", out)
+
+    def test_only_the_new_stale_lock_fails_beside_a_base_red(self):
+        code, out = self.run_gate("cmux-tui/Cargo.lock", "cmux-tui/Cargo.lock daemon/Cargo.lock")
+        self.assertEqual(code, 1)
+        self.assertIn("daemon/Cargo.lock no longer matches", out)
+        self.assertNotIn("cmux-tui/Cargo.lock no longer matches", out)
+
+    def test_a_workspace_cargo_could_not_judge_passes(self):
+        self.assertEqual(self.run_gate("", "", merge_code="2")[0], 0)
+
+    def test_the_workflow_runs_it_when_a_cargo_input_changes(self):
+        doc = workflow()
+        job = doc["jobs"]["cargo-locks"]
+        self.assertEqual(job["needs"], "compile-route")
+        self.assertIn("outputs.locks == 'true'", job["if"])
+        self.assertIn("fast_gate_cargo_locks.py --base", "\n".join(s.get("run", "") for s in job["steps"]))
+        route = "\n".join(s.get("run", "") for s in doc["jobs"]["compile-route"]["steps"])
+        self.assertIn("locks=true", route)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class MergedTreeCompile(unittest.TestCase):
+    """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level shit you would've seen block
+    scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
+    stopped compiling on feat-cmux-next: the dispatch that posts cmux-next/fast-gates on the head merged with the tip
+    ran no compile, and post never read one."""
+
+    def setUp(self) -> None:
+        self.doc = workflow()
+        self.jobs = self.doc["jobs"]
+        self.module = load(SCRIPT)
+
+    def test_the_script_routes_what_the_compile_route_job_routes(self):
+        run = next(s["run"] for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
+        self.assertIn(f"grep -qE '{self.module.SWIFT_COMPILE_PATHS}'", run)
+        self.assertIn(f"grep -qE '{self.module.RUST_COMPILE_PATHS}'", run)
+
+    def test_compile_route_picks_rust_and_swift_paths(self):
+        route = self.module.compile_route
+        self.assertEqual(route(["cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs"]),
+                         {"swift": "false", "rust": "true"})
+        self.assertEqual(route(["cmux-tui/Cargo.lock"])["rust"], "true")
+        self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]), {"swift": "true", "rust": "false"})
+        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false"})
+
+    def test_no_file_list_runs_both_compiles(self):
+        self.assertEqual(self.module.compile_route(None), {"swift": "true", "rust": "true"})
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            self.assertEqual(self.module.main(["compile-route", "--changed", str(Path(tmp) / "missing"),
+                                               "--output", str(out)]), 0)
+            self.assertIn("rust=true", out.read_text(encoding="utf-8"))
+            changed = Path(tmp) / "changed"
+            changed.write_text("modified\twebviews/a.ts\t\nrenamed\tdocs/b.md\tcmux-tui/crates/x/src/lib.rs\n",
+                               encoding="utf-8")
+            # the route step's tsv rows: status, path, previous path (a rename's old side is compiled too)
+            rows = [line.split("\t") for line in changed.read_text(encoding="utf-8").splitlines()]
+            plain = Path(tmp) / "plain"
+            plain.write_text("".join(f"{r[1]}\n" + (f"{r[2]}\n" if r[2] else "") for r in rows), encoding="utf-8")
+            out.unlink()
+            self.module.main(["compile-route", "--changed", str(plain), "--output", str(out)])
+            self.assertIn("rust=true", out.read_text(encoding="utf-8"))
+
+    def test_resolve_routes_the_rust_compile_on_a_dispatch(self):
+        steps = {s.get("id"): s for s in self.jobs["resolve"]["steps"]}
+        step = steps["compile-route"]
+        self.assertIn("workflow_dispatch", step["if"])
+        self.assertIn("cmux_next_fast_gates.py compile-route", step["run"])
+        self.assertIn("python3 -I", step["run"])
+        self.assertEqual(self.jobs["resolve"]["outputs"]["rust"], "${{ steps.compile-route.outputs.rust }}")
+        # the base's router runs: the step sits after the base checkout
+        names = [s.get("name", "") for s in self.jobs["resolve"]["steps"]]
+        self.assertLess(names.index("Checkout the base for the router and the receipt verifier (dispatch)"),
+                        names.index("Route the compile on the merged tree (dispatch)"))
+
+    def test_compile_rust_merges_a_dispatch_with_the_tip_before_it_compiles(self):
+        job = self.jobs["compile-rust"]
+        self.assertIn("resolve", job["needs"])
+        self.assertIn("needs.resolve.outputs.rust == 'true'", job["if"])
+        names = [s.get("name", "") for s in job["steps"]]
+        merge = names.index("Merge with the base (dispatch)")
+        self.assertLess(merge, names.index("Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)"))
+        self.assertLess(merge, names.index("Compile the changed cmux-tui crates and their dependents"))
+        self.assertIn("prepare --event workflow_dispatch", job["steps"][merge]["run"])
+
+    def test_post_folds_the_compile_into_the_status(self):
+        post = self.jobs["post"]
+        self.assertIn("compile-rust", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["COMPILE"], "${{ needs.compile-rust.result }}")
+        verdict = self._verdict(step["run"])
+        self.assertEqual(verdict("success", "skipped", "failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "success"), "success")
+        self.assertEqual(verdict("success", "skipped", "skipped"), "success")
+        self.assertEqual(verdict("success", "skipped", "cancelled"), "pending")
+        self.assertEqual(verdict("failure", "skipped", "success"), "failure")
+
+    @staticmethod
+    def _verdict(run: str):
+        """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
+        start = run.index("          state=failure") if "          state=failure" in run else run.index("state=failure")
+        end = run.index("# A receipt audit")
+        body = textwrap.dedent(run[start:end])
+
+        def verdict(gates: str, ratchet: str, compile_: str) -> str:
+            out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
+                                  + '\necho "STATE=$state"'],
+                                 env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_,
+                                      "GITHUB_STEP_SUMMARY": "/dev/null"},
+                                 capture_output=True, text=True, check=True).stdout
+            return out.strip().splitlines()[-1].removeprefix("STATE=")
+        return verdict

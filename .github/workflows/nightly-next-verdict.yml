@@ -69,7 +69,9 @@ jobs:
       contents: read
     # A literal ephemeral label: this job holds the feed's write token.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # Long enough to wait out a spent GitHub API budget (gh_budget_wait.sh, below): the canary only
+    # dispatches this run and never waits on it.
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -82,8 +84,15 @@ jobs:
             scripts/ci/nightly-next-guard.py
             scripts/ci/nightly_next_ring.py
             scripts/ci/upload-r2-object.py
+            scripts/ci/gh_budget_wait.sh
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      # Every workflow shares the installation's REST budget; when another one has spent it, verdict-check's
+      # first read used to fail the run and drop a passed canary's verdict (run 46236422581, 2026-11-29 07:07Z:
+      # "gh: API rate limit exceeded for installation" reading run 46233794934). The same reads, after the reset.
+      - name: Wait out the API limit on every gh call
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
       - name: Check the verdict and write the document
         id: doc
