@@ -22,14 +22,14 @@
 //! it (Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the
 //! app and remove them").
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::gateway_session::HEADERS_ENV;
 
 /// `interactive` or `background`: the priority this process's requests carry.
 /// A profile may also name one of subrouter's other classes, `coordinator` or
 /// `batch` (subrouter-internal `internal/proxy/admission_class.go`; the
 /// gateway finds a `/compact` from the request body itself).
-pub const ENV: &str = "SUBROUTER_PRIORITY";
-const HEADER: &str = "X-Subrouter-Priority";
+pub const ENV: &str = cmux_gateway_wire::PRIORITY_ENV;
+const HEADER: &str = cmux_gateway_wire::PRIORITY_HEADER;
 pub const INTERACTIVE: &str = "interactive";
 pub const BACKGROUND: &str = "background";
 
@@ -169,5 +169,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> O
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "subrouter_priority_tests.rs"]
+#[path = "gateway_priority_tests.rs"]
 mod tests;

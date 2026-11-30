@@ -304,7 +304,7 @@ fn team_mode_clears_personal_credentials_and_keeps_a_routes_list() {
 #[test]
 fn team_mode_keeps_the_spawn_priority_line() {
     let mut env =
-        BTreeMap::from([(crate::subrouter_priority::ENV.to_owned(), "interactive".to_owned())]);
+        BTreeMap::from([(crate::gateway_priority::ENV.to_owned(), "interactive".to_owned())]);
     let mut argv = vec!["claude".to_owned()];
     apply_team(
         &mut env,

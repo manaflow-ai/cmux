@@ -53,7 +53,7 @@ pub mod harness {
 
     /// The team subrouter's addresses (a `claude` profile with one of them as
     /// `ANTHROPIC_BASE_URL` is the subrouter route too).
-    pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
+    pub const TEAM_GATEWAY_URLS: [&str; 3] = [
         "http://cmux-lawrences-mac-mini:31415",
         "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
         "http://100.89.225.106:31415",
@@ -73,14 +73,14 @@ pub mod harness {
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Route {
-        Subrouter,
+        Gateway,
         Direct,
     }
 
     impl Route {
         fn of(name: &str) -> Option<Route> {
             match name {
-                "claude-sr" => Some(Route::Subrouter),
+                "claude-sr" => Some(Route::Gateway),
                 "claude" => Some(Route::Direct),
                 _ => None,
             }
@@ -88,7 +88,7 @@ pub mod harness {
 
         fn command(self) -> &'static str {
             match self {
-                Route::Subrouter => "`sr claude proxy`",
+                Route::Gateway => "`sr claude proxy`",
                 Route::Direct => "`claude`",
             }
         }
@@ -97,8 +97,8 @@ pub mod harness {
             let Some(first) = argv.first() else { return false };
             let exe = basename(first);
             match self {
-                Route::Subrouter => {
-                    matches!(exe.as_str(), "sr" | "subrouter")
+                Route::Gateway => {
+                    (exe == "sr" || exe == cmux_gateway_wire::PROGRAM)
                         && argv.get(1..).is_some_and(|rest| rest == ["claude", "proxy"])
                 }
                 Route::Direct => exe == "claude",
@@ -111,7 +111,7 @@ pub mod harness {
         Route::of(requested).is_some()
     }
 
-    fn routed_to_team_subrouter(p: &Value) -> bool {
+    fn routed_to_team_gateway(p: &Value) -> bool {
         let argv = argv_of(p);
         let url = p
             .get("env")
@@ -120,7 +120,7 @@ pub mod harness {
             .map(|u| u.trim().trim_end_matches('/'));
         argv.len() == 1
             && basename(&argv[0]) == "claude"
-            && url.is_some_and(|u| TEAM_SUBROUTER_URLS.contains(&u))
+            && url.is_some_and(|u| TEAM_GATEWAY_URLS.contains(&u))
     }
 
     /// The last path component (`/a/b/sr` -> `sr`), as JavaScript splits on `/`.
@@ -205,7 +205,7 @@ pub mod harness {
         let Some(route) = Route::of(requested) else {
             return admit_profile(answer, requested);
         };
-        let routed = |p: &Value| route == Route::Subrouter && routed_to_team_subrouter(p);
+        let routed = |p: &Value| route == Route::Gateway && routed_to_team_gateway(p);
         let mut found: Vec<(&String, &Value)> = profiles(answer)
             .into_iter()
             .filter(|(_, p)| {

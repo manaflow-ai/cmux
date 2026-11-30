@@ -376,7 +376,7 @@ async fn the_daemons_turn_values_never_reach_an_agent() {
 /// preset without the opt-in (a subagent, one long session) sends none, and
 /// the daemon's own turn values never become a header.
 #[tokio::test]
-async fn a_turn_session_key_becomes_the_subrouter_session_header() {
+async fn a_turn_session_key_becomes_the_gateway_session_header() {
     let dir = scratch("srsession", "export EDITOR=vi\n");
     let route = "X-Subrouter-Agent: claude";
     let turn = json!({"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_CUSTOM_HEADERS": route,

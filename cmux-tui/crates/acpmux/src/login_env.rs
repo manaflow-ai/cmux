@@ -1124,7 +1124,7 @@ fn extra_prefix(key: &str) -> bool {
 /// when the allow-list passes them.
 const INTERNAL: [&str; 4] = [
     // The daemon's own routing and install keys (the CodeRouter route key is gone).
-    "SUBROUTER_URL",
+    cmux_gateway_wire::URL_ENV,
     "BUN_INSTALL_GLOBAL_DIR",
     "BUN_INSTALL_BIN",
     "XDG_CONFIG_HOME",

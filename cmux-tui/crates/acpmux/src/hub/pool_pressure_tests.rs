@@ -54,7 +54,7 @@ fn only_background_work_sleeps_sooner_and_only_while_the_pool_sheds() {
     let now = 5.0;
     let shed = parse(&doc("shed", now, true), now);
     let tight = parse(&doc("tight", now, true), now);
-    use crate::subrouter_priority::{BACKGROUND, INTERACTIVE};
+    use crate::gateway_priority::{BACKGROUND, INTERACTIVE};
     assert!(sleeps_sooner(shed.as_ref(), BACKGROUND));
     assert!(!sleeps_sooner(shed.as_ref(), INTERACTIVE), "person, coordinator, Chief: never");
     assert!(!sleeps_sooner(tight.as_ref(), BACKGROUND), "tight only warns");

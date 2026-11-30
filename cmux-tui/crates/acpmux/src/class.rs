@@ -29,10 +29,10 @@ impl Class {
     pub fn wire(self) -> &'static str {
         match self {
             // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-            Class::Person | Class::Interactive => crate::subrouter_priority::INTERACTIVE,
+            Class::Person | Class::Interactive => crate::gateway_priority::INTERACTIVE,
             Class::Coordinator => "coordinator",
             // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-            Class::Lane => crate::subrouter_priority::BACKGROUND,
+            Class::Lane => crate::gateway_priority::BACKGROUND,
             Class::Batch => "batch",
         }
     }

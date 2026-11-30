@@ -123,7 +123,7 @@ pub fn discover_on(input: &DiscoveryInput<'_>, platform: Platform) -> Discovery 
         }
     }
     candidates
-        .extend(subrouter_claude_homes(input).into_iter().map(|spec| (spec, RootSource::Layout)));
+        .extend(gateway_claude_homes(input).into_iter().map(|spec| (spec, RootSource::Layout)));
     candidates.extend(input.recorded.iter().cloned().map(|spec| (spec, RootSource::Recorded)));
     candidates.extend(input.user.iter().cloned().map(|spec| (spec, RootSource::User)));
 
@@ -202,10 +202,10 @@ fn push_unique(list: &mut Vec<String>, value: Option<String>) {
 /// `<SUBROUTER_STATE_DIR|~/.subrouter>/codex/claude/<profile>/projects`.
 /// Most share one physical store through symlinks; the real-path merge
 /// turns them into one root that lists every profile as an account.
-fn subrouter_claude_homes(input: &DiscoveryInput<'_>) -> Vec<RootSpec> {
-    let state = (input.env)("SUBROUTER_STATE_DIR")
+fn gateway_claude_homes(input: &DiscoveryInput<'_>) -> Vec<RootSpec> {
+    let state = (input.env)(cmux_gateway_wire::STATE_DIR_ENV)
         .filter(|value| !value.is_empty())
-        .map_or_else(|| input.home.join(".subrouter"), PathBuf::from);
+        .map_or_else(|| input.home.join(cmux_gateway_wire::STATE_DIR), PathBuf::from);
     if (input.refuse)(&state).is_some() {
         return Vec::new();
     }

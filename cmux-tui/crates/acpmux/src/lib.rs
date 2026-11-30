@@ -147,7 +147,6 @@ pub mod frame_compress;
 pub mod frame_tally;
 pub mod gateway_priority;
 pub mod gateway_session;
-pub mod gateway_wire;
 pub mod gauges;
 pub mod generic_goal;
 pub mod git_state;

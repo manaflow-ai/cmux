@@ -46,7 +46,7 @@ pub fn is_nested_claude_key(key: &str) -> bool {
     key.starts_with("CLAUDE")
         || key.starts_with("ANTHROPIC_")
         || key.starts_with("CMUX_CLAUDE_")
-        || key.starts_with("SUBROUTER_CLAUDE_")
+        || key.starts_with(cmux_gateway_wire::CLAUDE_ENV_PREFIX)
         || key == "NODE_OPTIONS"
         || is_prompt_cache_key(key)
 }
@@ -75,9 +75,9 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
 pub(crate) const TURN_SCOPED_ENV: [&str; 13] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
-    "SUBROUTER_SESSION_KEY",
-    // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
-    "SUBROUTER_SESSION_HEADER",
+    cmux_gateway_wire::SESSION_KEY_ENV,
+    // Its opt-in for acpmux to send that header itself (gateway_session.rs).
+    cmux_gateway_wire::SESSION_HEADER_ENV,
     // Codex's prompt-cache key, the same per-role key for Codex harnesses.
     "CODEX_PROMPT_CACHE_KEY",
     // A Chief turn's seal (session_env.rs): its turn session's alone.

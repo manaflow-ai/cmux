@@ -62,7 +62,7 @@ fn launcher(argv: &[String]) -> Option<(&'static str, &'static str)> {
         Some(name) if name != "sr2" && crate::sr2_priority::is_sr2_launcher(name) => {
             Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
         }
-        _ if crate::config::is_subrouter_proxy(argv) => {
+        _ if crate::config::is_gateway_proxy(argv) => {
             Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))
         }
         _ => None,

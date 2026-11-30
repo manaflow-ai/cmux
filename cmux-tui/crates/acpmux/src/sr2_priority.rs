@@ -21,18 +21,18 @@
 //! `X-Cmux-*`.
 //! Any other route gets nothing. An older priority line is dropped, so a lane
 //! never inherits one from its login, except the one acpmux itself set from
-//! [`crate::subrouter_priority::ENV`] (a coordinator's `coordinator`, a
+//! [`crate::gateway_priority::ENV`] (a coordinator's `coordinator`, a
 //! lane's `background`): until 2026-11-24 this pass dropped that one too, so
 //! on sr2 every coordinator ran as a lane and its `/compact` got the pool's
 //! 503 (Leo, 2026-11-24: "fix 529s properly with better designs"). The
 //! gateway reads the header as an admission class (subrouter
 //! `internal/proxy/admission_class.go`).
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::gateway_session::HEADERS_ENV;
 
 /// `1`: this chat is a person's. Set only by [`mark`], read and removed by the command builder.
 pub const PERSON_ENV: &str = "ACPMUX_SR2_PERSON";
-const HEADER: &str = "X-Subrouter-Priority";
+const HEADER: &str = cmux_gateway_wire::PRIORITY_HEADER;
 
 /// Set [`PERSON_ENV`] in a spawn's env for a person's chat, remove it otherwise.
 pub fn mark(env: &mut std::collections::BTreeMap<String, String>, person: bool) {
@@ -72,11 +72,11 @@ pub fn custom_headers(
     let existing = get(HEADERS_ENV).unwrap_or_default();
     let is_priority =
         |l: &str| l.split(':').next().unwrap_or("").trim().eq_ignore_ascii_case(HEADER);
-    // acpmux's own class for this session (subrouter_priority.rs), which a
+    // acpmux's own class for this session (gateway_priority.rs), which a
     // login's line must not replace and this pass must not drop.
-    let own = get(crate::subrouter_priority::ENV)
+    let own = get(crate::gateway_priority::ENV)
         .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| crate::subrouter_priority::is_known(v));
+        .filter(|v| crate::gateway_priority::is_known(v));
     let want = if person { Some("person".to_owned()) } else { own };
     let mut lines: Vec<String> = existing
         .lines()

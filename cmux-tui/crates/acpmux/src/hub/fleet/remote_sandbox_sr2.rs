@@ -10,14 +10,14 @@
 //! "operation not permitted". So a remote chain never runs the launcher: it
 //! runs what the launcher would, Claude Code on `SUBROUTER2_BASE_URL`, whose
 //! gateway picks the pooled account (tailnet identity) and ignores the client
-//! token, as `subrouter_plan` does for `sr claude proxy`.
+//! token, as `gateway_plan` does for `sr claude proxy`.
 
 use super::*;
 
 /// The gateway sr2 reaches (its env, the daemon's or the login's).
-pub(super) const ROUTE_ENV: &str = "SUBROUTER2_BASE_URL";
+pub(super) const ROUTE_ENV: &str = cmux_gateway_wire::V2_BASE_URL_ENV;
 /// The placeholder token sr2 gives Claude Code (the gateway ignores it).
-const TOKEN: &str = "subrouter2";
+const TOKEN: &str = cmux_gateway_wire::V2_AUTH_TOKEN;
 
 /// Where the sr2 launcher (`sr2 ...`, `claude-sr2`) starts in `argv`: its first
 /// word, or a later one when a wrapper execs the rest. Every Mac's `claude`

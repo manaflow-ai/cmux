@@ -14,10 +14,12 @@ pub fn verify_launchers(cfg: &mut Config) {
         return;
     }
     let servers =
-        dirs::home_dir().map(|home| home.join(".subrouter/codex/servers.json")).unwrap_or_default();
+        dirs::home_dir().map(|home| home.join(cmux_gateway_wire::SERVERS_JSON)).unwrap_or_default();
     let env_route =
-        std::env::var("SUBROUTER_URL").ok().or_else(|| crate::login_env::var("SUBROUTER_URL"));
-    let route = subrouter_route(env_route.as_deref(), &servers);
+        std::env::var(cmux_gateway_wire::URL_ENV)
+            .ok()
+            .or_else(|| crate::login_env::var(cmux_gateway_wire::URL_ENV));
+    let route = gateway_route(env_route.as_deref(), &servers);
     let cache = home().join(CHECKS_FILE);
     verify_launchers_cached(cfg, route, &cache, &launcher_ok);
 }
@@ -72,7 +74,7 @@ fn launcher_key(argv: &[String]) -> Option<String> {
 /// The subrouter server Claude traffic goes to when `sr` has no `claude proxy`:
 /// `SUBROUTER_URL`, else the default server in `sr`'s own list
 /// (`~/.subrouter/codex/servers.json`, read only). Only an http(s) URL counts.
-pub fn subrouter_route(env_url: Option<&str>, servers_json: &std::path::Path) -> Option<String> {
+pub fn gateway_route(env_url: Option<&str>, servers_json: &std::path::Path) -> Option<String> {
     let http = |url: &str| {
         let url = url.trim().trim_end_matches('/');
         (url.starts_with("http://") || url.starts_with("https://")).then(|| url.to_owned())
@@ -112,7 +114,7 @@ fn verify_launchers_checked(
         .harnesses
         .iter()
         // fleet-only-ok: the base already checks these; this only drops the CodeRouter arm.
-        .filter(|(_, p)| is_subrouter_proxy(&p.argv))
+        .filter(|(_, p)| is_gateway_proxy(&p.argv))
         .map(|(n, p)| (n.clone(), p.argv.clone()))
         .collect();
     let checked: Vec<_> = std::thread::scope(|scope| {
@@ -126,7 +128,7 @@ fn verify_launchers_checked(
         if let Err(reason) = result {
             // Only acpmux's own adapter takes over: claude-sr never becomes
             // an ACP adapter (`claude` imported from ~/.acpx, say).
-            if is_subrouter_proxy(&argv)
+            if is_gateway_proxy(&argv)
                 && let Some(url) = &route
                 && let Some(claude) = cfg
                     .harnesses
@@ -134,12 +136,12 @@ fn verify_launchers_checked(
                     .filter(|c| c.kind == HarnessKind::ClaudeStdio)
                     .cloned()
             {
-                tracing::info!(agent = %name, %url, "{reason}; routing Claude through the subrouter server");
+                tracing::info!(agent = %name, %url, "{reason}; routing Claude through the account gateway server");
                 let mut env = claude.env.clone();
                 env.insert("ANTHROPIC_BASE_URL".into(), url.clone());
                 // The server picks the pooled account and ignores the client token.
-                env.insert("ANTHROPIC_AUTH_TOKEN".into(), "subrouter".into());
-                env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Subrouter-Agent: claude".into());
+                env.insert("ANTHROPIC_AUTH_TOKEN".into(), cmux_gateway_wire::AUTH_TOKEN.into());
+                env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), cmux_gateway_wire::AGENT_HEADER_LINE.into());
                 let previous = cfg.harnesses.get(&name).cloned();
                 cfg.harnesses.insert(
                     name.clone(),
@@ -147,7 +149,7 @@ fn verify_launchers_checked(
                         kind: claude.kind,
                         argv: claude.argv.clone(),
                         env,
-                        description: Some(format!("Claude through the subrouter server {url}")),
+                        description: Some(format!("Claude through the account gateway server {url}")),
                         fallback: None,
                         family: previous
                             .as_ref()
@@ -173,7 +175,7 @@ fn verify_launchers_checked(
 }
 
 /// `sr claude proxy` (the subrouter account pool).
-pub fn is_subrouter_proxy(argv: &[String]) -> bool {
+pub fn is_gateway_proxy(argv: &[String]) -> bool {
     argv.get(1).map(String::as_str) == Some("claude")
         && argv.get(2).map(String::as_str) == Some("proxy")
 }
@@ -210,7 +212,7 @@ pub(crate) fn launcher_ok(argv: &[String]) -> std::result::Result<(), String> {
     // Warnings (a peer that could not be reached) are not failures.
     let first = cleaned.find(|l| !l.is_empty() && !l.starts_with("warning:")).unwrap_or_default();
     if !out.status.success()
-        || first.starts_with("subrouter:")
+        || first.starts_with(cmux_gateway_wire::ERROR_PREFIX)
         || text.to_lowercase().contains("unknown command")
     {
         return Err(format!(

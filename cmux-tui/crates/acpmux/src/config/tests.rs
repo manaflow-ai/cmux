@@ -116,7 +116,7 @@ fn prof(kind: HarnessKind, argv: &[&str]) -> HarnessProfile {
 }
 
 #[test]
-fn an_sr_without_claude_proxy_routes_claude_sr_through_the_subrouter_server() {
+fn an_sr_without_claude_proxy_routes_claude_sr_through_the_gateway_server() {
     let dir = std::env::temp_dir().join(format!("acpmux-route-old-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let old = dir.join("sr-old");

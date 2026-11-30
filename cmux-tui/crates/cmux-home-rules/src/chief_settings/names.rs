@@ -122,7 +122,7 @@ pub fn harness_items(route_configured: bool, listed: &[String], strings: &String
         .collect()
 }
 
-const ROUTES: &[(&str, &str)] = &[("cr", "CodeRouter"), ("sr", "Subrouter")];
+const ROUTES: &[(&str, &str)] = &[("cr", "CodeRouter"), ("sr", "Account gateway")];
 const BUILTINS: &[(&str, &str)] = &[
     ("aider", "Aider"),
     ("gemini", "Antigravity"),

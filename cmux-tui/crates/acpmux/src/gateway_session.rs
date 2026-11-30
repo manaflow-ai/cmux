@@ -13,12 +13,12 @@
 //! Chief's subagents are not all pinned to one account.
 
 /// The key of the conversation (`optchat-<chief>-turn`, …).
-pub const KEY_ENV: &str = "SUBROUTER_SESSION_KEY";
+pub const KEY_ENV: &str = cmux_gateway_wire::SESSION_KEY_ENV;
 /// `1`: send [`KEY_ENV`] as the `X-Subrouter-Session` request header.
-pub const HEADER_ENV: &str = "SUBROUTER_SESSION_HEADER";
+pub const HEADER_ENV: &str = cmux_gateway_wire::SESSION_HEADER_ENV;
 /// Claude Code's extra request headers, one `Name: value` per line.
 pub const HEADERS_ENV: &str = "ANTHROPIC_CUSTOM_HEADERS";
-const HEADER: &str = "X-Subrouter-Session";
+const HEADER: &str = cmux_gateway_wire::SESSION_HEADER;
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a process whose final env is
 /// `get`: the existing lines (any older `X-Subrouter-Session` line dropped)
@@ -50,5 +50,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "subrouter_session_tests.rs"]
+#[path = "gateway_session_tests.rs"]
 mod tests;

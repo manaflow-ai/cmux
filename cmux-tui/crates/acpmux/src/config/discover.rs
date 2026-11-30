@@ -252,7 +252,7 @@ pub fn discover_harnesses_from(
                     argv,
                     env: BTreeMap::new(),
                     description: Some(if bin == "sr" {
-                        "Claude through the subrouter account pool".into()
+                        "Claude through the account gateway pool".into()
                     } else {
                         "found on PATH".into()
                     }),
