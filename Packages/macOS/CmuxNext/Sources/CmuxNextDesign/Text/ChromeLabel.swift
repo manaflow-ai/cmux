@@ -363,6 +363,13 @@ open class ChromeLabel: NSView {
 
     override open var mouseDownCanMoveWindow: Bool { !isSelectable }
 
+    /// A press on a label acts at once in a window that is not key, as on the `NSTextField` label it replaced
+    /// (`NSControl` answers yes). As a plain `NSView` the label said no, so a press on the title of a row that takes the
+    /// first click (the sidebar's Chief row) only made the window key, and the row needed a second click (cmux#65795,
+    /// from 2297c2d89fb5). AppKit asks only the hit view, so the label answers for the view it sits in: its press goes on up
+    /// the responder chain to that view, which acts on it.
+    override open func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override open func resetCursorRects() {
         if isSelectable { addCursorRect(bounds, cursor: .iBeam) }
     }

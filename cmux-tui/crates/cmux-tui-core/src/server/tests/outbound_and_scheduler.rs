@@ -479,12 +479,13 @@ fn hung_up_pool_is_bounded_by_the_connection_limit() {
 #[test]
 fn server_stats_report_lock_writer_and_connection_metrics() {
     let mux = test_mux();
-    let unix_client = mux.control_clients.register(ClientTransport::Unix, test_writer());
-    let websocket_client = mux.control_clients.register(ClientTransport::WebSocket, test_writer());
+    let unix_client = mux.control_clients().register(ClientTransport::Unix, test_writer());
+    let websocket_client =
+        mux.control_clients().register(ClientTransport::WebSocket, test_writer());
     let identity = handle_command(
         &mux,
         mux.local_test_client(0),
-        Command::Identify { machine_metadata: false, revisions: false },
+        Command::Identify { machine_metadata: false, revisions: false, restore_progress: false },
         &test_writer(),
     )
     .unwrap();
@@ -493,9 +494,13 @@ fn server_stats_report_lock_writer_and_connection_metrics() {
     );
     // Any registry use records a hold at its call site.
     let _ = mux.registry_identity();
-    let stats =
-        handle_command(&mux, unix_client, Command::ServerStats { include: None }, &test_writer())
-            .unwrap();
+    let stats = handle_command(
+        &mux,
+        unix_client,
+        Command::ServerStats { include: None, restore_progress: false },
+        &test_writer(),
+    )
+    .unwrap();
     assert_eq!(stats["schema"].as_u64(), Some(crate::diagnostics::SERVER_STATS_SCHEMA as u64));
     assert!(stats["uptime_ms"].is_u64());
     let lock = &stats["registry_lock"];
@@ -507,7 +512,7 @@ fn server_stats_report_lock_writer_and_connection_metrics() {
     let error = handle_command(
         &mux,
         websocket_client,
-        Command::ServerStats { include: None },
+        Command::ServerStats { include: None, restore_progress: false },
         &test_writer(),
     )
     .expect_err("remote clients must not receive internal server stats");
@@ -593,7 +598,7 @@ fn clear_history_rejection_reports_known_not_delivered_delivery() {
     let mux = test_mux();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
 
     assert!(handle_message(
         &mux,
@@ -947,11 +952,11 @@ fn connection_close_cancels_a_wait_queued_after_clear_history() {
 /// answered while the admitted waits are pending. Closing the connection ends every wait
 /// and returns its permit.
 #[test]
-fn wait_for_off_dispatch_refuses_over_capacity_without_queueing() {
+fn wait_for_off_dispatch_admits_past_the_old_cap_without_queueing() {
     let mux = test_mux();
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let wait = |id: usize| {
@@ -964,24 +969,17 @@ fn wait_for_off_dispatch_refuses_over_capacity_without_queueing() {
         })
         .to_string()
     };
-    for id in 0..RESOURCE_WAITS_PER_CLIENT_CAPACITY {
+    // Past the old cap of 8 waits per connection: no count refuses a wait.
+    let waits = 9;
+    for id in 0..waits {
         assert!(handle_connection_message(&mux, client, &wait(id), &writer, &scheduler));
     }
-    let over = RESOURCE_WAITS_PER_CLIENT_CAPACITY;
-    assert!(handle_connection_message(&mux, client, &wait(over), &writer, &scheduler));
     // A request that goes through the connection's queue, as the waits do: a plain `identify`
-    // is answered on the reader before the queue (#33273), so it would race the refusal and
-    // prove nothing about the queue.
+    // is answered on the reader before the queue (#33273), so it would not prove the waits
+    // left the queue.
     let later = json!({"id":"later","cmd":"list-workspaces"}).to_string();
     assert!(handle_connection_message(&mux, client, &later, &writer, &scheduler));
 
-    let refused = pop_json(&outbound);
-    assert_eq!(refused["id"], json!(over), "the wait over capacity was not answered first");
-    assert_eq!(refused["ok"], false, "a wait over capacity was admitted: {refused}");
-    assert!(
-        refused["error"].as_str().is_some_and(|error| error.contains("wait-for")),
-        "the refusal does not name wait-for: {refused}"
-    );
     let answered = pop_json(&outbound);
     assert_eq!(answered["id"], "later", "a queued request waited behind pending waits");
     assert_eq!(answered["ok"], true, "{answered}");
@@ -1004,13 +1002,13 @@ fn wait_for_off_dispatch_refuses_over_capacity_without_queueing() {
         "a one-shot wait-for must check the screen, not take a wait worker: {checked}"
     );
     assert_eq!(
-        mux.control_clients.resource_wait_admission.active(),
-        RESOURCE_WAITS_PER_CLIENT_CAPACITY,
+        mux.control_clients().resource_wait_admission.active(),
+        waits,
         "each pending wait-for must hold one terminal-wait worker permit"
     );
 
     let drained = scheduler.close_and_wait(Duration::from_secs(2));
-    let leaked = mux.control_clients.resource_wait_admission.active();
+    let leaked = mux.control_clients().resource_wait_admission.active();
     disconnect_client(&mux, client, false);
     mux.close_surface(surface.id).unwrap();
 
@@ -1398,9 +1396,9 @@ fn client_detach_purges_attach_backlog_before_terminal_event() {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
     let stream = writer.start_stream(&attach_overflow_json(41)).unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    mux.control_clients.attach_surface(client, 41, stream.clone()).unwrap();
-    mux.control_clients.commit_surface(client, 41, stream.id, None).unwrap();
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    mux.control_clients().attach_surface(client, 41, stream.clone()).unwrap();
+    mux.control_clients().commit_surface(client, 41, stream.id, None).unwrap();
     writer.send_initial(&json!({"event": "vt-state", "surface": 41}), &stream).unwrap();
     writer.send_stream(&json!({"event": "output", "surface": 41}), &stream).unwrap();
 

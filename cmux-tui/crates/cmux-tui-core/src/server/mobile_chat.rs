@@ -52,10 +52,10 @@ pub(super) fn try_handle(
         return None;
     }
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(refuse(writer, id, "not_trusted", "mobile chat relay is local only"));
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(refuse(writer, id, "unavailable", "acpmux is unavailable"));
     };
     let params = Value::Object(object);
@@ -444,7 +444,6 @@ fn link_error(error: LinkError) -> (&'static str, String) {
         LinkError::Rpc(message, _) => ("acpmux_refused", message),
         LinkError::MethodNotFound(message) => ("unsupported", message),
         LinkError::Timeout => ("timeout", "acpmux did not answer in time".into()),
-        LinkError::Busy => ("busy", "acpmux is busy".into()),
         LinkError::Closed => ("unavailable", "acpmux connection closed".into()),
         LinkError::BadList(message) => ("acpmux_invalid", message),
     }
