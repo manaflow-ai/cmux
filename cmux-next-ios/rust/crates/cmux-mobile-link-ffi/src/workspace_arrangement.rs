@@ -86,7 +86,13 @@ fn sorted_rows(rows: &[PhoneSidebarRow]) -> Vec<&PhoneSidebarRow> {
 #[uniffi::export]
 pub fn workspace_arrangement_apply(input: ArrangementInput) -> Vec<ArrangementPlace> {
     let ArrangementInput { workspaces, registry_id, legacy_pinned, rows, pins, groups, document_rows } = input;
-    let legacy: HashSet<&str> = legacy_pinned.iter().map(String::as_str).collect();
+    // With the document its Pinned section is the whole truth: a stale legacy flag (one the
+    // Mac's unpin no longer clears) must not pin a workspace the Mac shows unpinned.
+    let legacy: HashSet<&str> = if document_rows.is_some() {
+        HashSet::new()
+    } else {
+        legacy_pinned.iter().map(String::as_str).collect()
+    };
     let mut pin_index: HashMap<&str, (i64, &str)> = HashMap::new();
     for (offset, pin) in pins.iter().flatten().enumerate() {
         pin_index.entry(pin.value.as_str()).or_insert((offset as i64, pin.item_id.as_str()));

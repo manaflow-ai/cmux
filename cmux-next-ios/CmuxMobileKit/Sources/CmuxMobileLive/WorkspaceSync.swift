@@ -735,9 +735,10 @@ public final class WorkspaceSync {
             next.rooms = SidebarArrangement.rooms(personal: reply)
             next.roomPins = SidebarArrangement.roomPins(personal: reply)
         }
-        if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
+        if let document, let doc = SidebarArrangement.document(line: document) {
             next.pins = doc.pins
             next.documentItems = doc.items
+            next.documentLists = doc.lists
         } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }

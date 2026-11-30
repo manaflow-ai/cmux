@@ -137,6 +137,8 @@ extension SidebarArrangement {
     /// empty), in the Mac's group order: the groups a phone may change and move
     /// this Mac's workspaces into (a Mac group holds one machine's workspaces).
     public func ownGroups(registryID: String) -> [MacWorkspaceGroup] {
+        // A machine section's groups hold that machine's workspaces only.
+        if let list = documentList(registryID: registryID) { return list.groups }
         #if os(iOS)
         workspaceGroupOwn(rows: phoneRows, groups: groups.map(\.phone), registryId: registryID).map { groups[Int($0)] }
         #else

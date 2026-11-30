@@ -110,15 +110,60 @@ public struct SidebarArrangement: Equatable, Sendable {
     /// legacy flag no longer counts, and Pin / Unpin go through `sidebar.pin` /
     /// `sidebar.unpin` with these ids.
     public var documentItems: [String: String]?
+    /// Each machine section's list as the Mac's sidebar document draws it, by session id;
+    /// nil when the Mac answered no document. With the document, this Mac's list is the
+    /// order and the groups (the Mac's own list reads nothing else); `rows` and the
+    /// personal groups are the old stores the daemon writes back to, which drift from it
+    /// (https://github.com/manaflow-ai/cmux/issues/68902). Read by Rust's `sidebar_document`.
+    public var documentLists: [String: DocumentList]?
+
+    /// One machine's workspace list in the sidebar document.
+    public struct DocumentList: Equatable, Sendable {
+        /// One workspace row, in drawn order.
+        public struct Row: Equatable, Sendable {
+            /// The workspace's public id (`ws_…`).
+            public var resourceID: String
+            /// Its top-level group's id, if any.
+            public var group: String?
+            /// It draws archived.
+            public var archived: Bool
+
+            public init(resourceID: String, group: String? = nil, archived: Bool = false) {
+                self.resourceID = resourceID
+                self.group = group
+                self.archived = archived
+            }
+        }
+
+        public var rows: [Row]
+        /// The section's top-level groups, in drawn order.
+        public var groups: [MacWorkspaceGroup]
+
+        public init(rows: [Row], groups: [MacWorkspaceGroup]) {
+            self.rows = rows
+            self.groups = groups
+        }
+    }
 
     public init(rows: [Row]? = nil, pins: [Pin]? = nil, groups: [MacWorkspaceGroup] = [], rooms: [Room] = [], roomPins: [RoomPin] = [],
-                documentItems: [String: String]? = nil) {
+                documentItems: [String: String]? = nil, documentLists: [String: DocumentList]? = nil) {
         self.rows = rows
         self.pins = pins
         self.groups = groups
         self.rooms = rooms
         self.roomPins = roomPins
         self.documentItems = documentItems
+        self.documentLists = documentLists
+    }
+
+    /// This Mac's list in the document (nil: no document, or none for this session yet).
+    public func documentList(registryID: String?) -> DocumentList? {
+        registryID.flatMap { documentLists?[$0] }
+    }
+
+    /// The groups this Mac's list draws: the document's when the Mac answered one.
+    public func drawnGroups(registryID: String?) -> [MacWorkspaceGroup] {
+        documentList(registryID: registryID)?.groups ?? groups
     }
 
     public static let pinnedSectionID = "sec_pinned"
@@ -145,9 +190,31 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
+    /// Parses a `sidebar.get` reply line with the reducer's own `view` (Rust's
+    /// `sidebar_document`, the rows the Mac's list draws): Pinned in drawn order, every
+    /// workspace item's id, each machine's rows and groups. Nil when the reply is not a
+    /// document. Where the Rust library does not link, the Swift reading below (pins and
+    /// items only; the order stays the personal one).
+    public static func document(line: Data) -> (pins: [Pin], items: [String: String], lists: [String: DocumentList]?)? {
+        #if os(iOS)
+        guard let text = String(data: line, encoding: .utf8), let doc = sidebarDocument(reply: text) else { return nil }
+        var lists: [String: DocumentList] = [:]
+        for (session, machine) in doc.machines {
+            lists[session] = DocumentList(
+                rows: machine.rows.map { DocumentList.Row(resourceID: $0.resourceId, group: $0.group, archived: $0.archived) },
+                groups: machine.groups.map(MacWorkspaceGroup.init(phone:)))
+        }
+        return (doc.pins.map { Pin(itemID: $0.itemId, value: $0.value) }, doc.items, lists)
+        #else
+        guard let reply = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              reply["ok"] as? Bool != false, let doc = document(reply) else { return nil }
+        return (doc.pins, doc.items, nil)
+        #endif
+    }
+
     /// Parses a `sidebar.get` response (`result` is `{revision, sections, items}`): the
-    /// Pinned section's workspace items in `order`, and every workspace item's id by ref
-    /// value. Nil when the reply is not a document (an older Mac, or a refusal).
+    /// Pinned section's top-level workspace items in `order`, and every workspace item's id
+    /// by ref value. Nil when the reply is not a document (an older Mac, or a refusal).
     public static func document(_ reply: [String: Any]) -> (pins: [Pin], items: [String: String])? {
         let doc = reply["result"] as? [String: Any] ?? reply
         guard doc["revision"] != nil, let rows = doc["items"] as? [[String: Any]] else { return nil }
@@ -177,14 +244,17 @@ public struct SidebarArrangement: Equatable, Sendable {
         // With the document, its Pinned section is the whole truth: a stale legacy flag (one the
         // Mac's unpin no longer clears) must not pin a workspace the Mac shows unpinned.
         let legacyPinned = documentItems == nil ? legacyPinned : []
-        // The rule is Rust's (`workspace_arrangement_apply`, groups by `workspace_group_slots`);
-        // Swift maps in and out.
+        // The rule is Rust's (`workspace_arrangement_apply`: with the document, its drawn
+        // rows; else groups by `workspace_group_slots`); Swift maps in and out.
         #if os(iOS)
+        let list = documentList(registryID: registryID)
+        let groups = list?.groups ?? groups
         let places = workspaceArrangementApply(input: ArrangementInput(
             workspaces: workspaces.map { ArrangementWorkspace(id: $0.id, resourceId: $0.resourceID) },
             registryId: registryID, legacyPinned: Array(legacyPinned), rows: rows?.map(\.phone),
             pins: pins?.map { ArrangementPin(itemId: $0.itemID, value: $0.value) },
-            groups: groups.map(\.phone)))
+            groups: groups.map(\.phone),
+            documentRows: list?.rows.map { DocumentRow(resourceId: $0.resourceID, group: $0.group, archived: $0.archived) }))
         let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (i, place) in zip(workspaces.indices, places) {
             workspaces[i].isPinned = place.isPinned

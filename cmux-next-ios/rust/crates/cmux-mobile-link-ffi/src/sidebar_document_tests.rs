@@ -66,13 +66,14 @@ fn reply() -> String {
 
 #[test]
 fn reads_pins_rows_and_groups_in_drawn_order() {
-    let doc = sidebar_document(reply(), REG.into()).expect("a document");
+    let doc = sidebar_document(reply()).expect("a document");
     assert_eq!(doc.revision, "12705");
     let pins: Vec<&str> = doc.pins.iter().map(|p| p.value.as_str()).collect();
     assert_eq!(pins, vec!["reg:ws_p2", "reg:ws_p1"]);
     assert_eq!(doc.pins[0].item_id, "itm_w_reg_ws_p2");
+    let mine = &doc.machines[REG];
     let rows: Vec<(&str, Option<&str>)> =
-        doc.rows.iter().map(|r| (r.resource_id.as_str(), r.group.as_deref())).collect();
+        mine.rows.iter().map(|r| (r.resource_id.as_str(), r.group.as_deref())).collect();
     assert_eq!(
         rows,
         vec![
@@ -86,16 +87,16 @@ fn reads_pins_rows_and_groups_in_drawn_order() {
         ]
     );
     let groups: Vec<(&str, &str, i64)> =
-        doc.groups.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.index)).collect();
+        mine.groups.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.index)).collect();
     assert_eq!(groups, vec![("grp_new", "made here", 0), ("grp_old", "migrated", 1)]);
     assert_eq!(doc.items.get("reg:ws_h").map(String::as_str), Some("itm_w_reg_ws_h"));
 }
 
 #[test]
 fn not_a_document_is_none() {
-    assert!(sidebar_document(r#"{"ok":true,"result":{}}"#.into(), REG.into()).is_none());
-    assert!(sidebar_document(r#"{"ok":false,"error":{"code":"x"}}"#.into(), REG.into()).is_none());
-    assert!(sidebar_document("not json".into(), REG.into()).is_none());
+    assert!(sidebar_document(r#"{"ok":true,"result":{}}"#.into()).is_none());
+    assert!(sidebar_document(r#"{"ok":false,"error":{"code":"x"}}"#.into()).is_none());
+    assert!(sidebar_document("not json".into()).is_none());
 }
 
 /// The parity test: what the phone draws for this Mac (the document read
@@ -106,7 +107,8 @@ fn not_a_document_is_none() {
 #[test]
 fn the_phone_draws_what_the_mac_draws() {
     let text = reply();
-    let phone_doc = sidebar_document(text.clone(), REG.into()).unwrap();
+    let phone_doc = sidebar_document(text.clone()).unwrap();
+    let mine = phone_doc.machines[REG].clone();
     // The phone's tree, in an order unlike the Mac's (the daemon's), plus a
     // new workspace the document does not place yet.
     let tree = ["ws_d", "ws_h", "ws_p1", "ws_c", "ws_g2", "ws_b", "ws_new", "ws_a", "ws_g1", "ws_p2"];
@@ -120,8 +122,8 @@ fn the_phone_draws_what_the_mac_draws() {
         legacy_pinned: vec!["k_ws_a".into()],
         rows: Some(Vec::new()),
         pins: Some(phone_doc.pins.clone()),
-        groups: phone_doc.groups.clone(),
-        document_rows: Some(phone_doc.rows.clone()),
+        groups: mine.groups,
+        document_rows: Some(mine.rows),
     });
     let mut phone_pinned: Vec<(i64, &str)> = tree
         .iter()

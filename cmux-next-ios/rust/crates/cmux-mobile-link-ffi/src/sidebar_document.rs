@@ -12,11 +12,11 @@
 //! `view` over the same document, and reads the answer here:
 //!
 //! - Pinned: the workspace rows of `sec_pinned`, at any depth, in drawn order.
-//! - This Mac's workspace list: the workspace rows of its machine section in
+//! - Each machine's workspace list: the workspace rows of its section in
 //!   drawn order, each with the top-level group it sits under (a nested
 //!   group's members belong to their top group, so the phone's group stays
 //!   one run, as the Mac draws it).
-//! - The groups of that section, top level, in drawn order.
+//! - The groups of each machine section, top level, in drawn order.
 //!
 //! Every workspace the document places counts as live here: the phone only
 //! maps rows of workspaces in its own tree, and a live workspace the
@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cmux_layout_reducer::sidebar_doc::view::{LiveWorkspace, ViewRequest, view};
-use cmux_layout_reducer::sidebar_doc::{Body, Doc, PINNED_SECTION_ID, machine_section_id};
+use cmux_layout_reducer::sidebar_doc::{Body, Doc, MACHINE_SECTION_PREFIX, PINNED_SECTION_ID};
 use serde_json::Value;
 
 use crate::workspace_arrangement::ArrangementPin;
@@ -44,6 +44,15 @@ pub struct DocumentRow {
     pub archived: bool,
 }
 
+/// One machine section's list: its workspace rows and top-level groups.
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct DocumentMachine {
+    /// Its workspace rows, in drawn order.
+    pub rows: Vec<DocumentRow>,
+    /// Its top-level groups, in drawn order (`index` is the place).
+    pub groups: Vec<PhoneWorkspaceGroup>,
+}
+
 /// What the Mac's sidebar document draws, for the phone.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SidebarDocument {
@@ -53,10 +62,9 @@ pub struct SidebarDocument {
     pub pins: Vec<ArrangementPin>,
     /// The item id of every workspace item, by ref value (`<session>:<ws_…>`).
     pub items: HashMap<String, String>,
-    /// This Mac's workspace rows, in drawn order.
-    pub rows: Vec<DocumentRow>,
-    /// This Mac's top-level groups, in drawn order (`index` is the place).
-    pub groups: Vec<PhoneWorkspaceGroup>,
+    /// Each machine section's list, by session id (the phone takes the one
+    /// of the Mac's `registry_id`).
+    pub machines: HashMap<String, DocumentMachine>,
 }
 
 /// The old personal group id of a document group item (`itm_g_<id>` is an
@@ -72,10 +80,10 @@ fn ref_value(session: &str, workspace: &str) -> String {
 }
 
 /// Parses a `sidebar.get` reply (the whole `cmux.protocol/2` line, or its
-/// `result`) and lists what the Mac of session `registry_id` draws. None
-/// when the reply is not a document (an older Mac, or a refusal).
+/// `result`) and lists what the Mac draws. None when the reply is not a
+/// document (an older Mac, or a refusal).
 #[uniffi::export]
-pub fn sidebar_document(reply: String, registry_id: String) -> Option<SidebarDocument> {
+pub fn sidebar_document(reply: String) -> Option<SidebarDocument> {
     let value: Value = serde_json::from_str(&reply).ok()?;
     if value.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
@@ -85,20 +93,18 @@ pub fn sidebar_document(reply: String, registry_id: String) -> Option<SidebarDoc
         return None;
     }
     let doc: Doc = serde_json::from_value(result).ok()?;
-    Some(read(&doc, &registry_id))
+    Some(read(&doc))
 }
 
 /// [`sidebar_document`] on a parsed document.
-pub fn read(doc: &Doc, registry_id: &str) -> SidebarDocument {
+pub fn read(doc: &Doc) -> SidebarDocument {
     let mut items = HashMap::new();
     let mut live = Vec::new();
     let mut seen = HashSet::new();
-    for item in doc.items_unordered() {
+    for item in doc.items_in_order() {
         let Some(reference) = item.body.workspace() else { continue };
         items.insert(ref_value(&reference.session_id, &reference.workspace_id), item.id.clone());
-        if reference.session_id == registry_id
-            && seen.insert(reference.workspace_id.clone())
-        {
+        if seen.insert((reference.session_id.clone(), reference.workspace_id.clone())) {
             live.push(LiveWorkspace {
                 session_id: reference.session_id.clone(),
                 workspace_id: reference.workspace_id.clone(),
@@ -109,10 +115,8 @@ pub fn read(doc: &Doc, registry_id: &str) -> SidebarDocument {
     // Every group and section open: the phone folds groups itself (the
     // group's own `collapsed` comes with it).
     let request = ViewRequest { live, collapsed: Some(Vec::new()), ..ViewRequest::default() };
-    let machine = machine_section_id(registry_id);
     let mut pins = Vec::new();
-    let mut rows = Vec::new();
-    let mut groups = Vec::new();
+    let mut machines: HashMap<String, DocumentMachine> = HashMap::new();
     // The top-level group the rows below sit under, while depth > 0.
     let mut top_group: Option<String> = None;
     for row in view(doc, &request) {
@@ -125,9 +129,11 @@ pub fn read(doc: &Doc, registry_id: &str) -> SidebarDocument {
             }
             continue;
         }
-        if row.section != machine {
+        let Some(session) = row.section.strip_prefix(MACHINE_SECTION_PREFIX) else { continue };
+        if row.kind == "section" {
             continue;
         }
+        let machine = machines.entry(session.to_string()).or_default();
         if row.depth == 0 {
             top_group = None;
         }
@@ -137,12 +143,12 @@ pub fn read(doc: &Doc, registry_id: &str) -> SidebarDocument {
                 if let Some(Body::Group { name, color, collapsed, profile, .. }) = item.map(|i| &i.body) {
                     let id = legacy_group_id(&row.key);
                     top_group = Some(id.clone());
-                    groups.push(PhoneWorkspaceGroup {
+                    machine.groups.push(PhoneWorkspaceGroup {
                         id,
                         name: name.clone(),
                         color: color.clone(),
                         is_collapsed: *collapsed,
-                        index: groups.len() as i64,
+                        index: machine.groups.len() as i64,
                         top_index: None,
                         room: profile.clone(),
                         is_pinned: Some(false),
@@ -152,16 +158,13 @@ pub fn read(doc: &Doc, registry_id: &str) -> SidebarDocument {
             continue;
         }
         let Some(reference) = &row.reference else { continue };
-        if reference.session_id != registry_id {
-            continue;
-        }
-        rows.push(DocumentRow {
+        machine.rows.push(DocumentRow {
             resource_id: reference.workspace_id.clone(),
             group: if row.depth > 0 { top_group.clone() } else { None },
             archived: row.archived,
         });
     }
-    SidebarDocument { revision: doc.revision.to_string(), pins, items, rows, groups }
+    SidebarDocument { revision: doc.revision.to_string(), pins, items, machines }
 }
 
 /// Each workspace's place in the Mac's drawn order and its group, as indices
