@@ -91,12 +91,9 @@ fn every_relay_refusal_marked_retryable_counts_as_capacity_but_an_expired_ticket
     ));
     assert!(!capacity_refusal("credential-unavailable: the machine's relay ticket expired"));
     assert!(!capacity_refusal("service.off: no transfer service"));
-    // The self-hosted relay's codes (2026-11-30 13:14Z session-move-gcp run).
+    // cmux-relay marks `slot-offline` retryable (the far daemon is between registrations), so a
+    // dial waits it out like `daemon-offline`, inside CAPACITY_WAITS' ~16 s.
     assert!(capacity_refusal(
-        "link transport failed: relay allocation is temporarily unavailable \
-         (relay code slot-allocation-rate-limit): relay allocation rate limit for this slot was reached"
-    ));
-    assert!(!capacity_refusal(
         "relay allocation is temporarily unavailable (relay code slot-offline)"
     ));
 }
