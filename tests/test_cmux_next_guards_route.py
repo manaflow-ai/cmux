@@ -411,7 +411,9 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
             ("pull_request", "cmux-tui/crates/cmux-tui-core/src/server/client_kick.rs", "true"),
             ("pull_request", "cmux-tui/scripts/check-spec-inventory.py", "true"),
             ("pull_request", "scripts/ci/spec_checks.py", "true"),
-            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "false"),
+            # #67711: the daemon capability checks read every crate's Rust, so any crate source routes.
+            ("pull_request", "cmux-tui/crates/acpmux/src/lib.rs", "true"),
+            ("pull_request", "cmux-tui/crates/acpmux/README.md", "false"),
             ("pull_request", "docs/cmux-next-ios.md", "false"),
             ("pull_request", "webviews/src/App.tsx", "false"),
             ("push", "docs/cmux-next-ios.md", "true"),
