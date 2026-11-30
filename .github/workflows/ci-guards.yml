@@ -3411,6 +3411,12 @@ jobs:
           python3 scripts/lint-hidden-words-keep-retry.py --self-test
           python3 scripts/lint-hidden-words-keep-retry.py
 
+      - name: Validate camera and microphone requests check for a device
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: |
+          python3 scripts/lint-capture-access.py --self-test
+          python3 scripts/lint-capture-access.py
+
       - name: Validate no short fixed gates on Cloud and daemon slow paths
         if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
         run: |
