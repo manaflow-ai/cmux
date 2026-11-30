@@ -591,6 +591,9 @@ SIDE_WORKFLOW_PATHS = frozenset({
     # feat-cmux-next only (#68025): its viewer job takes the owned gui pool on attempt 1 while
     # CI_PR_POOL_OWNED is 1, as cloud-chat-proof.yml's proof jobs do, and the macos_26 pool after.
     ".github/workflows/screen-share-remote-commands-timing.yml",
+    # feat-cmux-next only (#68675): its pair job takes vars.CI_SIDE_LANE_LABELS (the side Mac
+    # label) unless CI_BLACKSMITH_MACOS is on, and the macos_26 pool otherwise.
+    ".github/workflows/punch-pair-staging.yml",
 })
 # Side workflows whose Mac jobs take an owned label on every attempt (feat-cmux-next only), so no
 # re-run moves them off the minis (bot_rerun_leaves_owned()). This includes workflows whose
