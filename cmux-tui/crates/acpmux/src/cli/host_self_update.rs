@@ -62,7 +62,7 @@ use rd::{RdOutcome, RdPaths};
 #[path = "host_self_update_controller.rs"]
 mod controller;
 pub(super) use controller::Controller;
-use controller::{Marker, newer_than_marker};
+use controller::marker_skip;
 
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
@@ -110,7 +110,7 @@ pub(crate) struct Channel {
     #[serde(default)]
     pub(super) rollout: cmux_rollout::Rollout,
     /// The commit's committer time (RFC 3339). With the controller marker's own, the
-    /// later one decides acpmux's build ([`newer_than_marker`]). Missing in channel files
+    /// later one decides acpmux's build ([`controller::newer_than_marker`]). Missing in channel files
     /// from before the field: the marker decides, as before.
     #[serde(default)]
     pub(super) committed_at: Option<String>,
@@ -457,47 +457,41 @@ pub(super) async fn prepare(
         None => NO_CONTROLLER.to_owned(),
         Some(ctl) => match ctl.marker(channel, paths.target).await {
             Err(why) => why,
-            Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| f.revokes(&marker.sha256, Some(marker.commit.as_str()))) =>
-            {
-                format!("the marker names a revoked build ({why})")
-            }
-            Ok(marker)
-                if let Some(why) = feed
-                    .as_ref()
-                    .ok()
-                    .and_then(|f| newer_than_marker(f, &marker, paths.target)) =>
-            {
-                why
-            }
+            // A match arm's `if let` guard needs Rust 1.95; the workspace MSRV is 1.91.
             Ok(marker) => {
-                let picked = Picked {
-                    source: Source::Controller,
-                    marker_skipped: None,
-                    kept_installed: None,
-                };
-                let sha = marker.sha256.clone();
-                let from = Origin::Controller(ctl);
-                match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await? {
-                    Ok(Some(step)) => {
-                        return Ok(Prepared::Ready(Plan {
-                            commit: marker.commit,
-                            sha256: sha,
-                            step,
-                            rd,
-                            picked,
-                            allow_downgrade,
-                            revoked_installed,
-                            tui_source,
-                            dir: downloads.join(&marker.sha256),
-                            lease,
-                        }));
+                match marker_skip(feed.as_ref().ok(), &marker, paths.target, installed.as_deref()) {
+                    Some(why) => why,
+                    None => {
+                        let picked = Picked {
+                            source: Source::Controller,
+                            marker_skipped: None,
+                            kept_installed: None,
+                        };
+                        let sha = marker.sha256.clone();
+                        let from = Origin::Controller(ctl);
+                        match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from)
+                            .await?
+                        {
+                            Ok(Some(step)) => {
+                                return Ok(Prepared::Ready(Plan {
+                                    commit: marker.commit,
+                                    sha256: sha,
+                                    step,
+                                    rd,
+                                    picked,
+                                    allow_downgrade,
+                                    revoked_installed,
+                                    tui_source,
+                                    dir: downloads.join(&marker.sha256),
+                                    lease,
+                                }));
+                            }
+                            Ok(None) => {
+                                return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
+                            }
+                            Err(why) => why,
+                        }
                     }
-                    Ok(None) => return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked)),
-                    Err(why) => why,
                 }
             }
         },

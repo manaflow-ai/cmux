@@ -106,6 +106,22 @@ fi
 # onto-merge below needs. A hand-rolled origin-then-URL fetch here still died (step 0a796e7a, 2026-11-29).
 # shellcheck source=fetch-commit.sh
 source "$root/scripts/measure/fetch-commit.sh"
+# The plan's own fork (the head's merge base with origin/feat-cmux-next, which hot-verify plan takes as the change's
+# start when the nightly lags) needs the history between the nightly and that fork. In a shallow step source the
+# merge base stopped at the shallow edge and came out as the nightly's commit, so a PR that had merged a newer base
+# planned every commit since the nightly as its change and was refused for their FFI (cmux#67096, step 902ad4ca).
+# All history since a day before the nightly's commit, for the head and the tip, makes that merge base exact; it runs
+# before measure_merge_base so a deeper fork that needs older history is still fetched after it.
+if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
+  tip="$(git -C "$root" rev-parse --verify -q 'refs/remotes/origin/feat-cmux-next^{commit}' || true)"
+  measure_fetch_commit "$root" "$commit" 2>>"$out/fetch.err" || true
+  since="$(python3 -I -c 'import sys, datetime; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) - 86400, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' \
+    "$(git -C "$root" show -s --format=%ct "$commit" 2>/dev/null || date +%s)")"
+  git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
+    --shallow-since="$since" origin "$head" ${tip:+"$tip"} 2>>"$out/fetch.err" \
+    && echo "UPL history since $since fetched for the head's own fork" \
+    || echo "UPL could not fetch history since $since; the plan's own fork may stop at the shallow edge"
+fi
 fork="$(measure_merge_base "$root" "$commit" "$head" 2>"$out/fetch.err")" \
   || { echo "UPL cannot fetch $commit and $head with a shared history:"; cat "$out/fetch.err"; exit 3; }
 echo "UPL merge base of the nightly commit and the head: $fork"

@@ -131,7 +131,7 @@ final class CloudMachineUpdates {
 
     /// Whether the Cloud API runs commands on the machine of `session` (the legacy update's channel).
     private static func allowsExec(_ session: CloudMachineSession?) -> Bool {
-        session?.machine.allows(.exec) == true
+        session?.allows(.exec) == true
     }
 
     /// The machine's daemon as the app sees it: on a live handshake (its build and level), refused
