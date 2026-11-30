@@ -53,7 +53,7 @@ export function why(body: unknown, secrets: string[]): string {
 
 /** A cmux access token for a throwaway install of the signed-in user (revoked in cleanup via `owned.install`). */
 async function installAccess(api: Api, origin: string, tag: string, owned: Owned): Promise<string> {
-  const user = String((await api.op("user.ensure", {}))?.id ?? "");
+  const user = String((await api.op("user.ensure", {}, `${tag}-user`))?.id ?? "");
   if (!user) throw new Error("user.ensure: no id");
   const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
@@ -83,7 +83,7 @@ async function main(): Promise<number> {
   if (cleanup) {
     const owned = JSON.parse(readFileSync(path.join(cleanup, "owned.json"), "utf8"));
     if (owned.machine) await api.deleteMachine(owned.machine, `pp-cleanup-${owned.machine}`).catch((e: unknown) => console.log(`cleanup: ${e}`));
-    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`cleanup: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }, `pp-revoke-${owned.install}`).catch((e: unknown) => console.log(`cleanup: ${e}`));
     return 0;
   }
   const acpmux = arg("--acpmux") ?? "acpmux";
@@ -146,7 +146,7 @@ async function main(): Promise<number> {
     return 0;
   } finally {
     if (owned.machine) await api.deleteMachine(owned.machine, `${tag}-delete`).catch((e: unknown) => console.log(`delete: ${e}`));
-    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`install revoke: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }, `pp-revoke-${owned.install}`).catch((e: unknown) => console.log(`install revoke: ${e}`));
   }
 }
 

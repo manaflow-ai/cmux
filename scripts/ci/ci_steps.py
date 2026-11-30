@@ -1163,6 +1163,9 @@ def main(argv: list[str] | None = None) -> int:
         shard = parse_shard(args.shard)
     except ValueError as err:
         parser.error(str(err))
+    # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
+    # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
+    os.environ.pop("CI_RUN_SHARD", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
