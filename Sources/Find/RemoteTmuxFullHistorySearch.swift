@@ -28,6 +28,10 @@ final class RemoteTmuxFullHistorySearch {
     }
 
     private(set) var state: State = .notLoaded
+    /// Whether the running load's own rows have reached the surface.
+    @ObservationIgnored private var loadRowsPainted = false
+    /// Whether another seed repainted the scrollback after the running load's rows did.
+    @ObservationIgnored private var loadRowsReplaced = false
     @ObservationIgnored private let reseed: @MainActor () async -> RemoteTmuxFullHistorySeedOutcome
     /// Runs the surface's open search again over the new rows. The find bar sets it each
     /// time it is built, since the search it reruns belongs to that find session.
@@ -50,7 +54,15 @@ final class RemoteTmuxFullHistorySearch {
     func load() async -> Bool {
         guard state != .loading else { return false }
         state = .loading
+        loadRowsPainted = false
+        loadRowsReplaced = false
         let outcome = await reseed()
+        // The surface now holds a newer seed's rows, so this load's counts describe
+        // history that is gone.
+        if loadRowsReplaced {
+            state = .notLoaded
+            return false
+        }
         switch outcome {
         case let .loaded(historyRows, truncated):
             state = .loaded(historyRows: historyRows, truncated: truncated)
@@ -66,10 +78,21 @@ final class RemoteTmuxFullHistorySearch {
     }
 
     /// Forgets how the last load ended, because another seed (a reconnect, or a reattach)
-    /// repainted the pane's scrollback with its newest rows. A running load is left alone:
-    /// its own seed reaches the mirror before the load returns.
+    /// repainted the pane's scrollback with its newest rows. During a load, a repaint
+    /// before the load's own rows is painted over by them and changes nothing; one after
+    /// them leaves the load ending as not loaded.
     func historyWasReseeded() {
-        guard state != .loading else { return }
+        guard state != .loading else {
+            if loadRowsPainted { loadRowsReplaced = true }
+            return
+        }
         state = .notLoaded
+    }
+
+    /// Notes that the running load's own rows reached the surface. The mirror calls this
+    /// when it paints the load's seed.
+    func loadRowsWerePainted() {
+        guard state == .loading else { return }
+        loadRowsPainted = true
     }
 }

@@ -56,7 +56,7 @@ struct SurfaceSearchFullHistoryButton: View {
         case .alternateScreen:
             return String(
                 localized: "search.fullTmuxHistory.alternateScreen.help",
-                defaultValue: "This pane is showing a full-screen app, which has no tmux history"
+                defaultValue: "Full tmux history can't be loaded while this pane shows a full-screen app"
             )
         case .failed:
             return String(

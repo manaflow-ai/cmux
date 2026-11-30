@@ -36,10 +36,10 @@ extension RemoteTmuxControlConnection {
     ///
     /// Nothing is sent for a pane on the alternate screen, which has no history.
     ///
-    /// It returns `.loaded` only once the seed's rows reach the surface. A mirror whose
-    /// surface has not reached the pane's grid queues the seed and holds its delivery
-    /// (``RemoteTmuxPaneSeed/deliveryID``); the load then ends when that seed paints, or
-    /// fails when the mirror drops it.
+    /// It returns `.loaded` only once a mirror reports the seed's rows on the surface
+    /// (``RemoteTmuxPaneSeed/deliveryID``). A mirror whose surface has not reached the
+    /// pane's grid queues the seed and holds its delivery; the load then ends when that
+    /// seed paints, or fails when the mirror drops it. A seed no mirror took fails it too.
     func reseedPaneWithFullHistory(paneId: Int) async -> RemoteTmuxFullHistorySeedOutcome {
         guard connectionState == .connected else { return .failed }
         let reply = await queryOutcomeWithTimeout(
