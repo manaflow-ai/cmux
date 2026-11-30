@@ -108,6 +108,9 @@ pub struct Request {
     /// (`conversation-tab-split-v1`).
     #[serde(default)]
     pub tab_split: bool,
+    /// What started the run (the app's `ActionOrigin`); a person's when absent.
+    #[serde(default)]
+    pub origin: Origin,
 }
 
 /// The answer: the op, and how the item gets there.
@@ -117,6 +120,10 @@ pub struct Plan {
     #[serde(flatten)]
     pub op: Op,
     pub make: Make,
+    /// The kind's own create runs (`make` in place, unless an automated browser must be marked first).
+    pub own_create: bool,
+    /// The tab made here is marked agent-driven before its first load.
+    pub agent_driven: bool,
 }
 
 /// The layout op of `placement` (the fork's mapping, `TerminalForkPlacement`).
@@ -162,13 +169,15 @@ pub fn plan(request: &Request) -> Plan {
     } else {
         Make::MadeThenMoved
     };
-    Plan { op, make }
+    let (own_create, agent_driven) = route(request.kind, op, make, request.origin);
+    Plan { op, make, own_create, agent_driven }
 }
 
 /// What started the run: the app's `ActionOrigin` raw values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Origin {
+    #[default]
     User,
     Cli,
     Mcp,
@@ -179,36 +188,14 @@ pub enum Origin {
     Other,
 }
 
-/// One route question (`new_placement_route`): `kind` (any string; only `browser` is
-/// agent-driven) reaching a plan's `op` for a run from `origin`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RouteRequest {
-    pub kind: String,
-    #[serde(flatten)]
-    pub op: Op,
-    pub made_in_place: bool,
-    pub origin: Origin,
-}
-
-/// How the kind reaches the place: by its own create (`own_create`), else made here and moved;
-/// and whether the tab made here is marked agent-driven before its first load.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Route {
-    pub own_create: bool,
-    pub agent_driven: bool,
-}
-
-/// A browser from the CLI, MCP or a script is agent-driven; its own create at a new tab
-/// (openBrowser) marks it, so only there does it keep the own create. Split Browser does not mark.
-pub fn route(request: &RouteRequest) -> Route {
-    let agent_driven = request.kind == "browser"
-        && matches!(request.origin, Origin::Cli | Origin::Mcp | Origin::Script);
-    Route {
-        own_create: request.made_in_place && !(agent_driven && request.op != Op::Tab),
-        agent_driven,
-    }
+/// How `kind` reaches `op` for a run from `origin`: `(own_create, agent_driven)`. A browser from
+/// the CLI, MCP or a script is agent-driven (marked before its first load, so no saved password
+/// fills in it); its own create at a new tab (openBrowser) marks it, Split Browser does not, so
+/// anywhere else it is made here, marked, then moved.
+fn route(kind: Kind, op: Op, make: Make, origin: Origin) -> (bool, bool) {
+    let agent_driven =
+        kind == Kind::Browser && matches!(origin, Origin::Cli | Origin::Mcp | Origin::Script);
+    (make == Make::InPlace && !(agent_driven && op != Op::Tab), agent_driven)
 }
 
 #[cfg(test)]

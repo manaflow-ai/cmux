@@ -83,17 +83,19 @@ struct NewAtPlacementTests {
     /// first load (no saved password fills in it); only a new tab uses openBrowser, which marks it itself.
     @Test func anAutomatedBrowserIsMarkedAgentDrivenAtEveryPlace() throws {
         for place in ForkConversationTests.destinations.map(\.1.rawValue) {
-            let plan = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true) ?? NewPlacementPlan.fallback(place: place))
             for origin in [ActionOrigin.cli, .mcp, .script] {
-                let route = NewAtPlacement.route("browser", plan, origin: origin)
+                let route = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true, origin: origin.rawValue))
                 #expect(route.agentDriven, "\(place) from \(origin)")
                 #expect(route.ownCreate == (place == "tab"), "\(place) from \(origin)")
             }
             // A person's browser keeps the fast path and is not marked.
-            let person = NewAtPlacement.route("browser", plan, origin: .user)
-            #expect(!person.agentDriven && person.ownCreate == plan.madeInPlace, "\(place)")
+            let person = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true, origin: ActionOrigin.user.rawValue))
+            #expect(!person.agentDriven && person.ownCreate == person.madeInPlace, "\(place)")
             // Only browsers are marked.
-            #expect(!NewAtPlacement.route("terminal", plan, origin: .cli).agentDriven)
+            #expect(NewPlacementPlan(kind: "terminal", place: place, tabSplit: true, origin: ActionOrigin.cli.rawValue)?.agentDriven == false)
+            // Without the reducer's answer, an automated browser is still marked and moved.
+            let fallback = try #require(NewPlacementPlan.fallback(place: place, agentDriven: true))
+            #expect(fallback.agentDriven && fallback.ownCreate == (place == "tab"), "\(place)")
         }
     }
 

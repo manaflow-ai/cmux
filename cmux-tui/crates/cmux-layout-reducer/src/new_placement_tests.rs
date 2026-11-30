@@ -131,43 +131,43 @@ fn the_wire_uses_the_apps_names() {
 }
 
 // Parity with the Swift `NewAtPlacement.route` this replaces: the old Swift rule, written out
-// here, against the Rust op on every kind x placement x tabSplit x origin.
-fn swift_route(kind: &str, op: Op, made_in_place: bool, origin: Origin) -> (bool, bool) {
+// here, against the plan's `ownCreate`/`agentDriven` on every kind x placement x tabSplit x origin.
+fn swift_route(kind: &str, op: Op, made_in_place: bool, origin: &str) -> (bool, bool) {
     // let agentDriven = kind == "browser" && [.cli, .mcp, .script].contains(origin)
     // return (plan.madeInPlace && !(agentDriven && plan.op != .tab), agentDriven)
-    let agent_driven =
-        kind == "browser" && [Origin::Cli, Origin::Mcp, Origin::Script].contains(&origin);
+    let agent_driven = kind == "browser" && ["cli", "mcp", "script"].contains(&origin);
     (made_in_place && !(agent_driven && op != Op::Tab), agent_driven)
 }
 
 #[test]
 fn route_matches_the_swift_rule_everywhere() {
-    let origins =
-        [Origin::User, Origin::Cli, Origin::Mcp, Origin::Script, Origin::Remote, Origin::Page];
-    let kinds = [
-        ("terminal", Kind::Terminal),
-        ("browser", Kind::Browser),
-        ("agentChat", Kind::AgentChat),
-        ("newTabPage", Kind::NewTabPage),
+    let kinds = ["terminal", "browser", "agentChat", "newTabPage"];
+    let places = [
+        "right",
+        "left",
+        "up",
+        "down",
+        "columnRight",
+        "columnLeft",
+        "row",
+        "tab",
+        "workspace",
+        "window",
     ];
-    for (name, kind) in kinds {
-        for placement in Placement::ALL {
+    for kind in kinds {
+        for placement in places {
             for tab_split in [false, true] {
-                let plan = plan(&Request { kind, placement, tab_split });
-                let made = plan.make == Make::InPlace;
-                for origin in origins {
-                    let request = RouteRequest {
-                        kind: name.into(),
-                        op: plan.op,
-                        made_in_place: made,
-                        origin,
-                    };
-                    let got = route(&request);
-                    let want = swift_route(name, plan.op, made, origin);
+                for origin in ["user", "cli", "mcp", "script", "remote", "page"] {
+                    let request: Request = serde_json::from_value(serde_json::json!({
+                        "kind": kind, "placement": placement, "tabSplit": tab_split, "origin": origin,
+                    }))
+                    .unwrap();
+                    let plan = plan(&request);
+                    let want = swift_route(kind, plan.op, plan.make == Make::InPlace, origin);
                     assert_eq!(
-                        (got.own_create, got.agent_driven),
+                        (plan.own_create, plan.agent_driven),
                         want,
-                        "{name} {placement:?} {origin:?} {tab_split}"
+                        "{kind} {placement} {origin} {tab_split}"
                     );
                 }
             }
@@ -176,17 +176,24 @@ fn route_matches_the_swift_rule_everywhere() {
 }
 
 #[test]
-fn route_reads_the_app_wire() {
-    let wire: RouteRequest = serde_json::from_str(
-        r#"{"kind":"browser","op":"split","edge":"left","madeInPlace":true,"origin":"script"}"#,
-    )
-    .unwrap();
+fn an_automated_browser_is_marked_and_moved_unless_a_tab() {
+    let wire = |placement: &str, origin: &str| {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "kind": "browser", "placement": placement, "tabSplit": true, "origin": origin,
+        }))
+        .unwrap();
+        serde_json::to_value(plan(&request)).unwrap()
+    };
     assert_eq!(
-        serde_json::to_value(route(&wire)).unwrap(),
-        serde_json::json!({"ownCreate": false, "agentDriven": true})
+        wire("right", "script"),
+        serde_json::json!({"op": "split", "edge": "right", "make": "in_place", "ownCreate": false, "agentDriven": true})
     );
-    let tab: RouteRequest =
-        serde_json::from_str(r#"{"kind":"browser","op":"tab","madeInPlace":true,"origin":"mcp"}"#)
-            .unwrap();
-    assert_eq!(route(&tab), Route { own_create: true, agent_driven: true });
+    assert_eq!(
+        wire("tab", "mcp"),
+        serde_json::json!({"op": "tab", "make": "in_place", "ownCreate": true, "agentDriven": true})
+    );
+    assert_eq!(
+        wire("right", "user"),
+        serde_json::json!({"op": "split", "edge": "right", "make": "in_place", "ownCreate": true, "agentDriven": false})
+    );
 }
