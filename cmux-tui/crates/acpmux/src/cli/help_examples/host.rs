@@ -40,6 +40,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine echo",
+        &[
+            ("Time 20 round trips to a hub machine", "acpmux machine echo mini-3"),
+            ("Time 200 round trips for steadier percentiles", "acpmux machine echo mini-3 -n 200"),
+        ],
+    ),
+    (
         "machine pick",
         &[
             ("See where a new agent session should go, and why", "acpmux machine pick"),

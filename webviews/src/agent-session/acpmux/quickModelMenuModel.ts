@@ -3,6 +3,7 @@ import type { HarnessUpdates } from "./harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
 import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
+import { agentKey } from "../shared/agentKey";
 import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
@@ -188,6 +189,9 @@ export type QuickFamily = {
   logInLabel?: string;
   /// Sets up a harness this machine does not have (its Install… row).
   setUp?(): void;
+  /// True when the harness is not installed on this machine (hidden from "Other accounts" when
+  /// another installed route already serves the tab).
+  notInstalled?: boolean;
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;
@@ -216,21 +220,26 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   if (family.starred) return family.id;
   if (family.group) return family.group;
   const brand = agentBrand(family.mark ?? family.id);
-  return (brand && TAB_OF_BRAND[brand]) ?? brand ?? family.id;
+  return tabOfAgent(family.id) ?? brand ?? family.id;
 };
 
-/// Brands whose harnesses run another brand's models as a route of that brand's tab: Antigravity is
+/// Harnesses that run another brand's models as a route of that brand's tab: Antigravity is
 /// Google's agent for Gemini models, so it is a route of the Gemini tab beside Gemini CLI, never a
-/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol").
-const TAB_OF_BRAND: Readonly<Record<string, string>> = { antigravity: "gemini" };
+/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol"). Keyed by the
+/// harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark: both draw Gemini's.
+const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
-/// The brand whose tab a harness of `mark` is a route of, when that is another brand's
+const tabOfAgent = (id: string | undefined) => {
+  const agent = agentKey(id);
+  return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
+};
+
+/// The brand whose tab the harness `id` is a route of, when that is another product's
 /// (Antigravity: Gemini). Its menu then lists only that brand's models there: agy also serves
 /// Claude Opus and Sonnet and GPT-OSS, which are no Gemini models (Lucas 2026-11-25: "no bleeding
 /// through other harnesses").
-export function hostTabBrand(mark: string | undefined): string | undefined {
-  const brand = mark ? agentBrand(mark) : undefined;
-  return brand ? TAB_OF_BRAND[brand] : undefined;
+export function hostTabBrand(id: string | undefined): string | undefined {
+  return tabOfAgent(id);
 }
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
@@ -266,14 +275,31 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent, with its mark
-    // (Lawrence 2026-11-27: "let's call it antigravity", "needs the new antigravity logo").
-    if (tab.key === "gemini") {
-      tab.name = AGENT_BRANDS.antigravity.name;
-      tab.mark = "antigravity";
+    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
+    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
+    // logo everywhere instead of the antigravity logo").
+    if (tab.key === GEMINI_TAB) {
+      tab.name = "Antigravity";
+      tab.mark = GEMINI_TAB;
     }
   }
-  return [...tabs.values()];
+  return geminiUnderCodex([...tabs.values()]);
+}
+
+const GEMINI_TAB = "gemini";
+/// Codex's tab: its harnesses draw the OpenAI mark.
+const CODEX_TAB = "openai";
+
+/// The default rail puts Gemini (Antigravity) directly under Codex, above GitHub Copilot, OpenCode
+/// and the rest, whatever order the catalog and this machine's installs gave (cmux#57125: "lets
+/// move gemini above github copilot and on top of opencode as well.. under codex"). A person's own
+/// drag order (modelPickerOrder.ts) still wins over this.
+function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
+  const gemini = tabs.findIndex((tab) => tab.key === GEMINI_TAB);
+  if (gemini < 0 || !tabs.some((tab) => tab.key === CODEX_TAB)) return tabs;
+  const [tab] = tabs.splice(gemini, 1);
+  tabs.splice(tabs.findIndex((other) => other.key === CODEX_TAB) + 1, 0, tab!);
+  return tabs;
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
