@@ -2,8 +2,9 @@
 //! (a Cloud VM, a Mac with a mapped port) relays for that user's other
 //! devices, with the same frame and the same sealing as the PoP relay.
 //!
-//! This is the first piece: what a device advertises ([`PeerRelayOffer`])
-//! and how a link dial picks a relay ([`choose`]). A peer relay carries only
+//! What a device advertises ([`PeerRelayOffer`], carried in its hub
+//! presence), what another device has heard ([`PeerRelayBook`]) and how a
+//! link dial picks a relay ([`choose`]). A peer relay carries only
 //! sealed datagrams it cannot open, like the PoP, so trusting it adds no
 //! key; the dial still prefers the PoP unless a same-user peer is clearly
 //! nearer to both ends (by [`MARGIN_MS`] and [`MARGIN_PERCENT`]).
@@ -24,6 +25,20 @@ pub const SWITCH_ENV: &str = "CMUX_MOBILE_PEER_RELAY";
 pub const MARGIN_MS: u32 = 10;
 /// ...and by at least this share of the PoP path's round trip.
 pub const MARGIN_PERCENT: u32 = 20;
+/// The wire capability that gates the `peer_relay` frame and presence's `peerRelay`
+/// (`cmux-tui/spec/wire/mobile-link.json`): a Worker before it refuses the frame, and a device
+/// before it ignores the field.
+pub const CAPABILITY: &str = "peer-relay-v1";
+/// The wire names [`CAPABILITY`] gates.
+pub const WIRE_NAMES: &[&str] = &[
+    "event:peer_relay",
+    "field:mac#peerRelay",
+    "field:mac.peerRelay#atMs",
+    "field:mac.peerRelay#deviceId",
+    "field:mac.peerRelay#url",
+    "field:mac.peerRelay#userId",
+    "field:peer_relay#url",
+];
 /// An offer older than this is not used (the machine may have slept or moved).
 pub const OFFER_TTL_MS: u64 = 10 * 60 * 1000;
 
@@ -161,6 +176,63 @@ pub fn endpoint_for(
         endpoint.base_url.clone_from(url);
     }
     endpoint
+}
+
+/// The peer relay offers a device has heard over hub presence (`hello` and `presence`,
+/// [`crate::signaling::MacPresence::peer_relay`]), latest per device. An offer leaves the book
+/// when its device goes offline or stops offering; one device's offer naming another is not held.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PeerRelayBook {
+    offers: std::collections::BTreeMap<String, PeerRelayOffer>,
+}
+
+impl PeerRelayBook {
+    /// A `hello`: its Macs are the whole list, so offers from devices it leaves out go.
+    pub fn hello(&mut self, macs: &[crate::signaling::MacPresence]) {
+        self.offers.clear();
+        for mac in macs {
+            self.presence(mac);
+        }
+    }
+
+    /// A `presence` (or one Mac of a `hello`).
+    pub fn presence(&mut self, mac: &crate::signaling::MacPresence) {
+        match &mac.peer_relay {
+            Some(offer) if mac.online && offer.device_id == mac.device_id && !offer.url.is_empty() => {
+                self.offers.insert(mac.device_id.clone(), offer.clone());
+            }
+            _ => {
+                self.offers.remove(&mac.device_id);
+            }
+        }
+    }
+
+    /// Every offer held, by device id.
+    pub fn offers(&self) -> impl Iterator<Item = &PeerRelayOffer> {
+        self.offers.values()
+    }
+
+    /// Pick the relay for `user_id`'s devices `a` and `b` from the offers held, given each end's
+    /// round trip to the PoP and `measured`, each end's round trip to an offered peer (`None`:
+    /// not measured, so not a candidate). [`RelayChoice::Pop`] unless [`enabled`]; then as [`choose`].
+    pub fn choose(
+        &self,
+        user_id: &str,
+        a: &str,
+        b: &str,
+        (pop_a_ms, pop_b_ms): (u32, u32),
+        measured: impl Fn(&PeerRelayOffer) -> Option<(u32, u32)>,
+        now_ms: u64,
+    ) -> RelayChoice {
+        if !enabled() {
+            return RelayChoice::Pop;
+        }
+        let candidates: Vec<_> = self
+            .offers()
+            .filter_map(|offer| measured(offer).map(|(a_ms, b_ms)| PeerCandidate { offer, a_ms, b_ms }))
+            .collect();
+        choose_on(user_id, a, b, pop_a_ms, pop_b_ms, &candidates, now_ms)
+    }
 }
 
 #[cfg(test)]
