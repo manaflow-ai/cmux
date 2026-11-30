@@ -259,6 +259,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
     // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
+    // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
+    .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
