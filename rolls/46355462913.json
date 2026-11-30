@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46355462913",
+  "recorded_at": "2026-11-30T05:18:26Z",
+  "reason": "cmux-tui cd6ea23c2765 changes the image's cmux-tui (pinned 5231729c615f)",
+  "dry_run": false,
+  "cmux_tui": "cd6ea23c2765220bca3127ecc35fe4f34bfc6c9b",
+  "fixes": [
+    {
+      "sha": "cd6ea23c2765220bca3127ecc35fe4f34bfc6c9b",
+      "mergedAt": "2026-11-30T04:08:39Z",
+      "subject": "acpmux test: the refused-start expectation includes New Tab's own start (#63966) (#68970)"
+    },
+    {
+      "sha": "04552213edb9444617b337f8f247cdf07c0b143f",
+      "mergedAt": "2026-11-30T04:05:59Z",
+      "subject": "acpmux: a session's task scopes share one ceiling; Claude's commands leave the harness scope (#68923)"
+    },
+    {
+      "sha": "67282e0aab98c7599f3f4b728c47f84d60bfe55f",
+      "mergedAt": "2026-11-30T04:02:58Z",
+      "subject": "screen-stream-eval: Screen ends at the ScreenCaptureKit callback; budgets Screen 22, Capture 1, Send 6, Network 1 (#68881)"
+    },
+    {
+      "sha": "5ad6c52b12194cfb7ce7a813578c15355064f6c1",
+      "mergedAt": "2026-11-30T04:02:53Z",
+      "subject": "acpmux: read the beside cmux-tui's verbs before running one (peer needs update) (#67460)"
+    },
+    {
+      "sha": "f4e143c396cc827a8677784de2e6e3fdb0277cab",
+      "mergedAt": "2026-11-30T04:02:08Z",
+      "subject": "acpmux: gh-write asks a named judge before a merge or run cancel (gh_quota series: merge/cancel guards) (#69017)"
+    },
+    {
+      "sha": "cc5735e4b415039ca8a5a7ebdaef081f5550ee7a",
+      "mergedAt": "2026-11-30T04:01:22Z",
+      "subject": "cmux-host: retry a deferred Linux package update; status replies carry update_pending (#67627)"
+    },
+    {
+      "sha": "8a8547a552022ad72d3eab0b581fb63c5cb1988e",
+      "mergedAt": "2026-11-30T03:57:56Z",
+      "subject": "chat index bench at 10,789 chats and a 1 GB transcript, on PRs by path (RFD 0225 gap 4) (#68857)"
+    },
+    {
+      "sha": "8717f5a976682cf01162b3e34a57e4a484490110",
+      "mergedAt": "2026-11-30T03:52:03Z",
+      "subject": "acpmux: a slow new tells its starter how it ended (#68583)"
+    },
+    {
+      "sha": "a78ea7386206c2efd2f1a99e2638c0c7ae9d11fd",
+      "mergedAt": "2026-11-30T03:51:28Z",
+      "subject": "store: check a copied segment's lines without building their msg trees (~6 GB less churn at 1G) (#68838)"
+    },
+    {
+      "sha": "a0d3f575ae4548d20d8166b1b1ad78ca25ecc78d",
+      "mergedAt": "2026-11-30T03:51:21Z",
+      "subject": "acpmux: admit a machine that joined after this one's Register answer (#68748)"
+    },
+    {
+      "sha": "0a064d24d41483ea3595ab563cb112d235a5a59d",
+      "mergedAt": "2026-11-30T03:49:05Z",
+      "subject": "acpmux: a send to a name nothing lists fails when called; a refused start bounces its sends once; new with no id is a refusal (#68250)"
+    },
+    {
+      "sha": "e58bed87f3179dd860f800beee9f04a1c61bb4c4",
+      "mergedAt": "2026-11-30T03:44:39Z",
+      "subject": "acpmux: hold plain remote.pipe circuits across the far daemon's swap (#68801)"
+    },
+    {
+      "sha": "60b9445b6a038a441208a845d2d2dff0a54f90f8",
+      "mergedAt": "2026-11-30T03:44:20Z",
+      "subject": "cmux-next: rip CodeRouter Connect/Remove out of Accounts (#63131)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T05:18:26Z",
+    "snapshot_id": "sh-e82c94f366704e91842357bd6d717b92",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46355462913): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0dddb4648139e0e863b996fe2e1972435fbae5ff",
+    "image": "cloud-native-auto-cd6ea23c-46355462913-1",
+    "revision": "ci-46355462913-1",
+    "at": "2026-11-30T05:18:26Z"
+  },
+  "rolled_back": false
+}
