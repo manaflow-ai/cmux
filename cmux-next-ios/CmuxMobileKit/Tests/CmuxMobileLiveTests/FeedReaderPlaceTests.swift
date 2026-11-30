@@ -2,6 +2,7 @@
 import CmuxMobileAgentChat
 import QuartzCore
 @testable import CmuxMobileFeed
+@testable import CmuxMobileMarkdown
 import Foundation
 import SwiftUI
 import Testing
@@ -70,6 +71,22 @@ import UIKit
         }
         func next(_ id: String) -> String { ids[ids.firstIndex(of: id)! + 1] }
         func layout(_ id: String) -> FeedRowLayout? { (table.cellForRow(at: indexPath(id)) as? FeedRowCell)?.layout }
+        /// Until the row's web body has drawn (the list lends it a web view once the Feed is still): its own height
+        /// is in, so a height a test reports for it after this is not followed by the drawing's.
+        func drawn(_ id: String) async {
+            func host(in view: UIView) -> WebMarkdownUIView? {
+                if let host = view as? WebMarkdownUIView { return host }
+                for subview in view.subviews { if let host = host(in: subview) { return host } }
+                return nil
+            }
+            let start = ContinuousClock.now
+            while ContinuousClock.now - start < .seconds(10) {
+                window.layoutIfNeeded()
+                guard let cell = table.cellForRow(at: indexPath(id)), let web = host(in: cell), !web.isPainted else { break }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            await settle()
+        }
         /// The list's DEBUG trace (what moved it), oldest first.
         var trace: [String] { (table.accessibilityValue ?? "").split(separator: "\n").map(String.init) }
 
@@ -589,6 +606,7 @@ import UIKit
         defer { host.close() }
         await host.settle()
         await host.place(Self.math, above: 20)
+        await host.drawn(Self.math)
         let shown = host.layout(Self.math)?.body.frame.height ?? 0
         await Self.check(host, Self.math, "the web body is measured taller", holds: .rowTop) { host.list.rowWebHeight(Self.math, shown + 120) }
         await Self.check(host, Self.math, "the web body is measured shorter", holds: .rowTop) { host.list.rowWebHeight(Self.math, shown + 30) }
@@ -605,6 +623,7 @@ import UIKit
         let above = body.maxY + 20
         #expect(host.height(Self.math) > above + 20, "the row (\(host.height(Self.math)) pt) is too short to leave its footer on screen")
         await host.place(Self.math, above: above)
+        await host.drawn(Self.math)
         await Self.check(host, Self.math, "the web body above the screen is measured", holds: .nextRowTop) {
             host.list.rowWebHeight(Self.math, body.height + 120)
         }
