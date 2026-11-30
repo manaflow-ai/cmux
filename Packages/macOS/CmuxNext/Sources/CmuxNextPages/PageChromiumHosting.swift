@@ -62,8 +62,6 @@ extension PageChromiumPage {
 
     public func restartRenderer() { reload() }
 
-    public func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void) { body(false) }
-
     public var isUnresponsive: Bool { false }
 }
 
@@ -152,9 +150,6 @@ public protocol PageChromiumPage: AnyObject {
     var hasKeys: Bool { get }
     /// Shows or hides and pauses the page.
     func setVisible(_ visible: Bool)
-    /// Runs `body` once the window shows the page's next frame where its view is now (`true`), or at the host's
-    /// deadline or at once when it cannot tell (`false`). The default: at once, `false`.
-    func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void)
     /// Makes the page see-through (true) or gives it its opaque page color back: where the document
     /// draws no background of its own, the view under the page shows, as under a WebKit page that
     /// draws no background.
@@ -195,8 +190,12 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// was cancelled). Page script cannot make one; only a drop backs the page's drop message.
     case dragEnded(dropped: Bool)
     /// A real key or mouse event reached the page (its `systemUptime`): what backs a page call as the
-    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one.
-    case userInput(TimeInterval)
+    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one. `press`:
+    /// a mouse down or a key down the page itself receives, the only input its health listener
+    /// answers (`pageHealth.ts` counts keydown and pointerdown), so the only one App health may time:
+    /// a release, drag, menu pick, drop or a key the host kept, timed, left a resting page silent,
+    /// and health reloaded it 10 s later, blank for a moment (#66860).
+    case userInput(TimeInterval, press: Bool)
     /// The person right-clicked in the page: the host shows its own menu (``PageChromiumContextMenu``).
     case contextMenu(PageChromiumContextMenu)
     /// The person pressed Cmd-V in the page, before Chromium pastes (an AppKit key event is in

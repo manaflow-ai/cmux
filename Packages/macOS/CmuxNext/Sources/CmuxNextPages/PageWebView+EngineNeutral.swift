@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import CmuxNextBrowserCore
 import Foundation
 import WebKit
@@ -164,14 +165,6 @@ extension PageWebView {
         }
     }
 
-    /// Runs `body` once the window shows the Chromium page's next frame where this view is now: the page's GPU frame
-    /// and the window's commit show together (the window's resize fence, `CEFLayerHosting.whenNextFrameShown`). At
-    /// once for a WebKit page, and at the fence's deadline when no frame came.
-    public func whenNextFrameShown(_ body: @escaping () -> Void) {
-        guard let page = chromiumSession?.page else { return body() }
-        page.whenNextFrameShown { _ in body() }
-    }
-
     /// Tells the Chromium page's window to follow this view now (it moved or was laid out again
     /// elsewhere): the window follows its view only when told (`CEFHostView.pagesNeedUpdate`).
     public func chromiumWindowMoved() {
@@ -225,5 +218,14 @@ private final class PageMessageRelay: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let view, message.webView === view.webKitView, message.frameInfo.isMainFrame else { return }
         handler(message.body)
+    }
+}
+
+extension PageWebView: ClearAreaPicturing {
+    /// ``clearAreaSnapshot()`` as a `CGImage` (the sidebar's Updated card keeps it for the next launch).
+    public func clearAreaPicture() async -> CGImage? {
+        guard let image = await clearAreaSnapshot() else { return nil }
+        var rect = NSRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 }

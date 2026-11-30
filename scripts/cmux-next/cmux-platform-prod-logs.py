@@ -6,7 +6,7 @@ Workers Logs query against cmux-platform-production (its deploy credential has n
 cmux-platform Workers live in the same account as cmux-api (cmux-platform-production binds cmux-api's Durable
 Objects by script name), so this reads them with cmux-api-prod-logs.yml's credential and its private store.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer, as in cmux-api-prod-logs.py,
+The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer, as in cmux-api-prod-logs.py,
 whose private-store writer, hashing and typed projection this reuses. On top of it:
 - The service is one of SERVICES, exactly. Anything else refuses before a credential is read.
 - The id is one exact `vm_...` (a machine) or `team_...` (a team), else nothing is queried. An event belongs to it
@@ -279,6 +279,9 @@ PLATFORM_MSGS = frozenset({
     "inference.call_shared",
     "inference.config_invalid",
     "inference.finish_failed",
+    # cmux-platform#2648 (InferenceGatewayRoute.ts staleTokenRetry): a machine token just past its expiry, answered 503
+    # and retried instead of 401; the line says which route and how many seconds stale.
+    "inference.gateway_token_stale",
     "inference.request",
     "inference.settle_failed",
     "inference.spend.read_failed",
@@ -377,6 +380,7 @@ PLATFORM_MSGS = frozenset({
     "mesh.device.intent_pending",
     "mesh.device.mesh_unknown",
     "mesh.device.unavailable",
+    "mesh.authority.unavailable",
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
@@ -482,6 +486,7 @@ PLATFORM_MSGS = frozenset({
 })
 
 INT, TOKEN, ID = base.INT, base.TOKEN, base.ID
+MESH_BUDGET_OK = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,63}$")
 # Typed fields a kept line may keep; everything else on the line is dropped.
 PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm": ID, "vmId": ID, "user": ID,
                  "outcome": TOKEN, "code": TOKEN, "type": TOKEN, "step": TOKEN, "op": TOKEN, "kind": TOKEN,
@@ -510,11 +515,22 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
-                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
+                 "stale_s": INT,
+                 # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
+                 # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
+                 # a mesh whose every pass is refused names the limit it hits.
+                 "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
+                 "carried": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
+# cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
+# refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
+STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
@@ -905,6 +921,39 @@ def edge_dns_addr_kind(text):
     return "public"
 
 
+# guest.resolv (cmux-platform#2777 NeverBoundProbe.ts edge_dns_resolv): `link:TARGET` or `file`, then /etc/resolv.conf's
+# nameserver, search and options lines, joined by `|`. Only which known resolv.conf owner the link points at, the
+# nameservers' count and address kinds, and flags leave; the search and options words stay on the machine.
+EDGE_DNS_RESOLV_LINKS = (
+    ("stub", "/run/systemd/resolve/stub-resolv.conf"),
+    ("uplink", "/run/systemd/resolve/resolv.conf"),
+    ("resolvconf", "/run/resolvconf/resolv.conf"),
+    ("networkmanager", "/run/NetworkManager/resolv.conf"),
+)
+
+
+def edge_dns_resolv(text):
+    """guest.resolv's typed projection: the link kind, nameserver count and kinds, and search/options flags."""
+    lines = [x.strip() for x in text.split("|") if x.strip()]
+    head = lines[0] if lines else ""
+    if head == "file":
+        link = "file"
+    elif head.startswith("link:"):
+        target = head[5:].strip()
+        link = next((k for k, t in EDGE_DNS_RESOLV_LINKS if target.endswith(t.lstrip("/")) or target == t), "other")
+    else:
+        link = "none"
+    servers = [x.split()[1] for x in lines if x.startswith("nameserver") and len(x.split()) > 1]
+    search = " ".join(x for x in lines if x.startswith("search"))
+    return {
+        "link": link,
+        "nameservers": len(servers),
+        "nameserver_kinds": sorted({edge_dns_addr_kind(x) for x in servers})[:6],
+        "search_internal": "cmux.internal" in search,
+        "options_lines": sum(1 for x in lines if x.startswith("options")),
+    }
+
+
 def edge_dns_guest(g):
     """cloud.machine.edge_dns `guest`'s typed projection: counts and flags, never the guest's text."""
     out = {}
@@ -925,6 +974,9 @@ def edge_dns_guest(g):
         out["status_internal_scope"] = "~cmux.internal" in status
         out["status_current_server"] = any("Current DNS Server:" in x for x in lines)
         out["status_servers"] = len(EDGE_DNS_IPV4.findall(" ".join(x for x in lines if "DNS Servers:" in x)))
+    resolv = g.get("resolv")
+    if isinstance(resolv, str):
+        out["resolv"] = edge_dns_resolv(resolv)
     journal = g.get("journal")
     if isinstance(journal, str):
         lines = [x for x in journal.split("|") if x.strip()]
@@ -989,6 +1041,11 @@ WORK_MACHINE_FIELDS = {"team": ID, "machine": ID, "work": ID, "cpu": INT, "memor
 WORK_MACHINE_SKIPPED = frozenset({"no_plan", "agent_is_enough", "max_active", "max_machines", "rate", "budget"})
 # PausePolicy.ts PAUSE_POLICY_NAMES, plus "deployment" when the policy write was refused.
 WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deployment"})
+
+
+# cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
+# reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
+MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
 
 
 def work_machine(j):
@@ -1308,6 +1365,29 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 OWNER_KINDS = frozenset({"ours", "user"})
 
 
+# machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
+# and session-history files, as ints and has_* flags, so a `count` reads how many held VMs had each with no id. In
+# warn mode the reaper deletes right after the line, so each line is one VM. The paths (file names) are dropped.
+# Leo, 2026-11-25: "what if data gets stranded?" (RFD 0218 rollout step 1: VMs with count>0, git vs histories).
+REAP_STRANDED_FIELDS = {"team": ID, "machine": ID, "vm": ID, "mode": TOKEN, "why": TOKEN}
+REAP_STRANDED_COUNTS = ("count", "git", "histories")
+
+
+def reap_stranded(j):
+    """machine.reap_stranded's typed projection: tagged ids, mode, why, the three counts and a flag for each > 0."""
+    out = {"msg": "machine.reap_stranded"}
+    for k, kind in REAP_STRANDED_FIELDS.items():
+        v = base.typed(kind, j.get(k))
+        if v is not None:
+            out[k] = v
+    for k in REAP_STRANDED_COUNTS:
+        v = base.typed(INT, j.get(k))
+        if v is not None:
+            out[k] = v
+            out[f"has_{k}"] = v > 0
+    return out
+
+
 def machine_event(j):
     """The kept fields of a MACHINE_EVENTS line: its event, tagged ids, fixed words and ints only."""
     out = {"event": j["event"]}
@@ -1346,6 +1426,8 @@ def public_log(j):
         return idle_kept(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
+    if msg == "machine.reap_stranded":
+        return reap_stranded(j), None
     out = {"msg": msg}
     for k, kind in PUBLIC_FIELDS.items():
         if k in j:
@@ -1355,6 +1437,9 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
+    if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
+        out["budget"] = j["budget"]
     # A gateway mode the claim could not read is null on the line; kept as "null", told apart from no field.
     if msg == "cloud.spare.gateway_read" and "mode" in j and j["mode"] is None:
         out["mode"] = "null"
@@ -1365,6 +1450,8 @@ def public_log(j):
         power = power_split(j.get("power"))
         if power is not None:
             out["power"] = power
+    if msg == "mesh.authority.unavailable" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
@@ -1389,6 +1476,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "inference.gateway_token_stale" and "route" in j:
+        out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:

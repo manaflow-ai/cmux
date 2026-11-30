@@ -23,14 +23,12 @@ struct ChromiumNewTabFrameTests {
     /// A size no other test stores a New Tab frame at (the frames are the app's, shared).
     private static let size = NSSize(width: 813, height: 611)
 
-    /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium; a chat's
-    /// page (a relaunched chat over its last frame) when `chat`.
-    private func chromiumNewTabPage(chat: Bool = false) async throws -> (AgentPaneView, FakeChromiumHosting) {
+    /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium.
+    private func chromiumNewTabPage() async throws -> (AgentPaneView, FakeChromiumHosting) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let model = chat ? AgentPaneModel(host: NoHost(), sessionId: "relaunched-chat") : AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
-        let view = try #require(AgentPaneView(model: model,
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
                                               source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
         view.frame = NSRect(origin: .zero, size: Self.size)
@@ -74,13 +72,8 @@ struct ChromiumNewTabFrameTests {
         #expect(page.calls.filter { $0.method == "Page.captureScreenshot" }.count == 1, "a frame already held is not pictured again")
     }
 
-    /// A relaunched chat in Chromium over its last frame is held the same way: left in place, its paint report took the
-    /// picture while Chromium had not drawn the chat there, and the pane showed blank for 150 to 460 ms (relaunch-shift
-    /// frames, run eb16d28784c6; Leo, paraphrased: the loading after restarting is really bad).
-    @Test(arguments: [false, true])
-    func aChromiumPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints(chat: Bool) async throws {
-        let (view, _) = try await chromiumNewTabPage(chat: chat)
-        #expect((view.model.newTab == nil) == chat)
+    @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {
+        let (view, _) = try await chromiumNewTabPage()
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -91,55 +84,14 @@ struct ChromiumNewTabFrameTests {
         view.layoutSubtreeIfNeeded()
         let place = view.pageContent.frame
         #expect(!view.model.hasPainted)
-        // Asked before the hold, as a launch picture set up before its page showed in Chromium asks (frames b267b0e3).
-        var inPlace = false
-        view.whenPageInPlace { inPlace = true }
         view.holdChromiumPageUntilPainted()
         view.layoutSubtreeIfNeeded()
         #expect(!view.pageContent.frame.intersects(view.bounds), "the page lies outside the pane until it paints: \(view.pageContent.frame)")
         #expect(!view.debugPageOnScreen)
         view.model.markPainted()
         view.layoutSubtreeIfNeeded()
-        // The paint report can be the saved copy's: Chromium has drawn nothing in the page's window yet. The page
-        // stays away, shown to Chromium so it draws there, and the picture over it stays (relaunch-shift frames
-        // bc10457b at 4a987b7e: blank for 300 to 450 ms after the picture cleared on that report).
-        #expect(view.holdsPageAway, "the page waits away for its frame in its own window")
-        #expect(!view.pageContent.frame.intersects(view.bounds))
-        #expect(!view.pageInPlace && !inPlace, "a picture over the page stays until that frame")
-        for _ in 0..<300 where !inPlace { try await Task.sleep(for: .milliseconds(10)) }
-        view.layoutSubtreeIfNeeded()
-        #expect(inPlace, "the page's frame came: the picture may clear")
-        #expect(view.pageContent.frame == place, "the page is back in place with its frame drawn")
-        #expect(!view.holdsPageAway && view.pageInPlace)
-    }
-
-    /// The frame the page drew away was headless (a page parked away is detached), so the window has none of it: the
-    /// page comes back in place under the picture, and the picture stays until the window shows the page's frame there
-    /// (frames d790eb02: white for 450 to 680 ms when it cleared at the headless frame).
-    @Test func aHeldChromiumPageComesBackUnderThePictureUntilTheWindowShowsItsFrame() async throws {
-        let (view, hosting) = try await chromiumNewTabPage(chat: true)
-        let page = try #require(hosting.made.last)
-        page.holdsNextFrameShown = true
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let host = NSView(frame: NSRect(origin: .zero, size: Self.size))
-        window.contentView = host
-        host.addSubview(view)
-        view.frame = host.bounds
-        view.layoutSubtreeIfNeeded()
-        let place = view.pageContent.frame
-        var inPlace = false
-        view.whenPageInPlace { inPlace = true }
-        view.holdChromiumPageUntilPainted()
-        view.model.markPainted()
-        for _ in 0..<300 where page.nextFrameWaiters.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        view.layoutSubtreeIfNeeded()
-        #expect(!page.nextFrameWaiters.isEmpty, "the page asks for the window's next frame of it")
-        #expect(view.pageContent.frame == place && !view.holdsPageAway, "the page is in place, under the picture")
-        #expect(!view.pageInPlace && !inPlace, "the picture stays until the window shows the page's frame")
-        page.showNextFrame()
-        #expect(inPlace && view.pageInPlace, "the window showed the page's frame: the picture may clear")
+        #expect(view.pageContent.frame == place, "the page is back in place in the turn it painted")
+        #expect(!view.holdsPageAway)
     }
 }
 #endif

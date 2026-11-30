@@ -89,20 +89,20 @@ struct AgentTabContent {
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
         guard let imageView = paneView.launchImageView, let view else { return }
-        view.standOverPicture(); view.holdChromiumPageUntilPainted() // a Chromium page draws over its picture only whole, once it painted: a relaunched chat, a New Tab page, a chat built again for its renderer
+        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) // a Chromium New Tab page, or a chat built again for its renderer, draws over the picture only whole, once it painted
         // The image's limit takes it only once the page has drawn. A chat read at launch can take
         // longer than that limit (acpmux's attach, and the page holds its first frame until the
         // chat is read), and the frame it would hand the pane to is empty.
-        paneView.launchImageMayClear = { [weak view] in view?.pageInPlace ?? true }
+        paneView.launchImageMayClear = { [weak view] in view?.model.hasPainted ?? true }
         paneView.onLaunchImageCleared = { [weak view] in
             view?.pictureBelowWent()
         }
         // Once the page has faded in over it (`AgentPaneLoadingView.leave`).
-        view.loadingView.whenRevealed { [weak view, weak paneView, weak imageView] in
-            view?.whenPageInPlace { guard let imageView else { return }; paneView?.clearLaunchImage(ifShowing: imageView) }
+        view.loadingView.whenRevealed { [weak paneView, weak imageView] in
+            guard let imageView else { return }
+            paneView?.clearLaunchImage(ifShowing: imageView)
         }
-        // Once the page painted and a Chromium page held away drew its frame (``AgentPaneView/whenPageInPlace(_:)``).
-        view.whenPageInPlace { [weak paneView, weak imageView] in
+        view.whenPagePainted { [weak paneView, weak imageView] in
             guard let imageView else { return }
             paneView?.clearLaunchImage(ifShowing: imageView)
         }

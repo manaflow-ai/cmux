@@ -32,7 +32,7 @@ fn drive(
     for t in (from..=until).step_by(100) {
         feed(h, t);
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            out.extend(h.tick(at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
+            out.extend(tick_hung(h, at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
         }
     }
     out
@@ -168,7 +168,7 @@ fn a_stall_restarts_its_renderer_at_most_max_repairs_times_with_backoff() {
             }
         }
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            for a in h.tick(at) {
+            for a in tick_hung(&mut h, at) {
                 if a.action == RestartRenderer {
                     loads.push((at + 10_000, a.id.clone()));
                 }

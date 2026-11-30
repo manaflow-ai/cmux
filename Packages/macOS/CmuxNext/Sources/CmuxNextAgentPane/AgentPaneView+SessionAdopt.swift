@@ -1,7 +1,6 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextSettings
-import CmuxNextWakeups
 
 /// A prewarmed New Tab page opens an existing chat (a sidebar click, Open in Tab, a subagent's
 /// pane): the page is loaded, mounted and connected to acpmux already, so it switches to the
@@ -109,73 +108,19 @@ extension AgentPaneView {
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-pane-tab', {detail: \(json)}))")
     }
 
-    /// Lays the page outside the window now, before the pane shows this view, and back in place once
-    /// it reports the chat drawn (or the loading state's give-up marks it painted). A Chromium page
-    /// stays away for one more wait: its paint report can be the saved copy's, and Chromium had not
-    /// drawn a frame in the page's own window yet, which drew nothing while out of sight; the pane
-    /// showed blank there for 300 to 450 ms once the launch picture cleared (relaunch-shift frames
-    /// bc10457b at 4a987b7e). So the page draws away (``PageWebView/afterFrame(at:_:)`` keeps it
-    /// shown to Chromium) and comes back with its frame drawn, or after 3 s all the same.
+    /// Lays the page outside the window now, before the pane shows this view, and back in place in
+    /// the turn it reports the chat drawn (or the loading state's give-up marks it painted).
     func holdPageAway(moved: (@MainActor () -> Void)?) {
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: topBar.pageFrame(in: bounds))
         moved?()
-        // Taken now, not at the paint: a picture whose paint waiter runs before this hold's (one set up
-        // before the page showed in Chromium) waits all the same (frames b267b0e3: it cleared at the paint).
-        let wait = paintedPageFrameWait ?? PaintedPageFrameWait()
-        paintedPageFrameWait = wait
-        model.whenPainted { [weak self, weak wait] in
-            guard let self, let wait, paintedPageFrameWait === wait, !wait.started else { return }
-            wait.started = true
-            let back: @MainActor () -> Void = { [weak self, weak wait] in
-                guard let self, let wait, paintedPageFrameWait === wait else { return }
-                wait.deadline.cancel()
-                paintedPageFrameWait = nil
-                bringHeldPageBack(moved: moved, waiting: wait.waiters)
-            }
-            guard holdsPageAway, let page, page.showsChromium else { return back() }
-            wait.deadline.schedule(after: .seconds(3)) { @MainActor in back() }
-            // The page drew that frame parked away, detached and headless: the window has none of it. So it moves in
-            // under the picture first, and the picture clears once the window shows its frame there (the window's
-            // resize fence; frames d790eb02: white 450 to 680 ms when it cleared at the headless frame).
-            page.afterFrame(at: restingFrame(of: topBar.pageFrame(in: bounds)).size) { [weak self, weak page] in
-                guard let self, let page, paintedPageFrameWait === wait else { return }
-                bringHeldPageBack(moved: moved, waiting: [])
-                page.whenNextFrameShown { back() }
-            }
-        }
-    }
-
-    private func bringHeldPageBack(moved: (@MainActor () -> Void)?, waiting: [() -> Void]) {
-        if holdsPageAway {
+        model.whenPainted { [weak self] in
+            guard let self, holdsPageAway else { return }
             holdsPageAway = false
             pageContent.frame = topBar.pageFrame(in: bounds)
             applyNativeRects() // the tab row's holes, taken while it was away, follow it back
             needsLayout = true
             moved?()
         }
-        waiting.forEach { $0() }
     }
-
-    /// Runs `body` once the page painted and, when it was held away for its frame, is back in place
-    /// with it drawn (``holdPageAway(moved:)``): what a picture over the page waits for to clear.
-    package func whenPageInPlace(_ body: @escaping () -> Void) {
-        model.whenPainted { [weak self] in
-            guard let self, let wait = paintedPageFrameWait else { return body() }
-            wait.waiters.append(body)
-        }
-    }
-
-    /// Whether a picture over the page may clear: the page painted and is not waiting away for its frame.
-    package var pageInPlace: Bool { model.hasPainted && paintedPageFrameWait == nil }
-}
-
-/// A Chromium page held away until it painted, waiting there for its frame in its own window (``AgentPaneView/holdPageAway(moved:)``).
-final class PaintedPageFrameWait {
-    /// Brings the page back after 3 s when its frame never came.
-    let deadline = DemandTimer(owner: "agentPane.paintedPage.frame")
-    /// Run once the page is back in place (``AgentPaneView/whenPageInPlace(_:)``).
-    var waiters: [() -> Void] = []
-    /// The page painted: its frame wait began.
-    var started = false
 }

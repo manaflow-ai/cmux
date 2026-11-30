@@ -46,6 +46,9 @@ The gates, each the same invocation as its push-time job:
                   (ENTRY_LOGS) grows only as one new file per entry in its directory, so two PRs never conflict on it
   huge files      scripts/ci/check_huge_files.py check --base BASE --head MERGE: no Swift or Rust source file in NOW's
                   code_shape scope newly over 100,000 bytes, and none already over it grows (`list` is the burn-down)
+  test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
+                  the PR adds names every field of a struct from another file only with `..Default::default()` or a
+                  `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -520,6 +523,11 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         ("entry logs", [py, "-I", "scripts/ci/entry_logs.py", "check", "--base", base, "--head", merge]),
         # Every pull request, git objects only: no Swift or Rust source file newly over 100,000 bytes, none over it grows.
         ("huge files", [py, "-I", "scripts/ci/check_huge_files.py", "check", "--base", base, "--head", merge]),
+        # Every pull request, Rust text only: a new test literal names every field of another file's struct only with a
+        # `..Default::default()` rest or a `// struct-literal-ok` comment; a field another pull request adds then breaks
+        # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
+        ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
+                                  "--base", base, "--head", merge]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).
@@ -861,15 +869,18 @@ def run(args: argparse.Namespace) -> int:
 SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.swift|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
+# Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
+LOCKS_PATHS = r"(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/"
 
 
 def compile_route(paths: list[str] | None) -> dict[str, str]:
-    """{"swift", "rust"}: "true" when a path needs that compile. PATHS None (the file list could not be read) routes
-    both on: a compile that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not build."""
+    """{"swift", "rust", "locks"}: "true" when a path needs that check. PATHS None (the file list could not be read)
+    routes all on: a check that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not
+    build."""
     if paths is None:
-        return {"swift": "true", "rust": "true"}
+        return {"swift": "true", "rust": "true", "locks": "true"}
     return {name: "true" if any(re.search(rx, p) for p in paths) else "false"
-            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS))}
+            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
 
 
 def route_compile(args: argparse.Namespace) -> int:
@@ -880,7 +891,7 @@ def route_compile(args: argparse.Namespace) -> int:
         paths = [row[-1] for row in rows if row and row[-1]] or None
     out = compile_route(paths)
     log("compile route: " + " ".join(f"{k}={v}" for k, v in out.items())
-        + ("" if paths is not None else " (no file list: both compiles run)"))
+        + ("" if paths is not None else " (no file list: every check runs)"))
     write_outputs(args.output, out)
     return 0
 
@@ -908,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument("--repo", type=Path, default=Path.cwd())
     gate.add_argument("--budget-seconds", type=int,
                       help="stop a gate still running this long after the run began, and report it stalled")
-    route = sub.add_parser("compile-route", help="which compiles (swift, rust) CHANGED's paths need; write swift, rust")
+    route = sub.add_parser("compile-route", help="which checks (swift, rust, locks) CHANGED's paths need; write them")
     route.add_argument("--changed", type=Path, help="changed paths, one per line (git diff --name-status or bare)")
     route.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
     args = parser.parse_args(argv)
