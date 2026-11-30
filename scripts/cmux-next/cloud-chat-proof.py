@@ -121,8 +121,6 @@ CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
 # --model-stub: a made-up login (no real credential exists); the stub checks it reached the agent process.
 CLAUDE_TOKEN = ((proof_model_stub.claude_login() if args.model_stub else claude_login_cache.token_from(os.environ))
                 if CACHE_CLAUDE_LOGIN else "")
-if args.model_stub and args.empty_folder:
-    parser.error("--model-stub plays the browser and folder-read turn; --empty-folder's this_folder turn is not scripted")
 if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
@@ -1343,8 +1341,10 @@ if args.model_stub:
     if not running:
         kill_titled(stub_machine, args.tag)
         finish("fail: the model stub's machine never reached running")
-    turn_script = proof_model_stub.script(BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
-                                          FOLDER_PROOF_FILE if FOLDER_PROOF_DIR else None)
+    turn_script = proof_model_stub.script(
+        BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
+        FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
+        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script)
     code, out_text, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in parsed(r[1]).get("stdout", "") else None)(
         cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", install, "--json", timeout=120))) \
