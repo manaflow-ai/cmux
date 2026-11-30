@@ -10,8 +10,9 @@ import Foundation
 /// and at most one chunk per reader is ever in flight on the stream.
 ///
 /// Rows can scroll into history between two chunks. The search this feeds can
-/// then see a row twice or miss one at a chunk edge; it never reads past the
-/// pane's history.
+/// then see a row twice or miss one at a chunk edge, and the oldest chunk reads at most
+/// ``RemoteTmuxPaneHistoryPlan/growthRows`` rows past the history planned; it never
+/// reads past the pane's history.
 @MainActor
 struct RemoteTmuxPaneTextReader {
     /// Sends one command and returns its reply.
@@ -23,8 +24,21 @@ struct RemoteTmuxPaneTextReader {
     ///
     /// The screen is read first and history newest first, so a pane that runs out of
     /// budget keeps its newest text and is marked truncated. Returns nil if the pane
-    /// could not be read or its screen alone does not fit.
+    /// could not be read, the read was cancelled, or its screen alone does not fit; the
+    /// bytes it took are then given back, since none of its text is kept.
     func read(paneId: Int, budget: RemoteTmuxFindWindowTextBudget) async -> RemoteTmuxPaneText? {
+        var taken = 0
+        let text = await read(paneId: paneId, budget: budget, taken: &taken)
+        if text == nil { budget.release(taken) }
+        return text
+    }
+
+    /// The read itself, adding every byte it takes from `budget` to `taken`.
+    private func read(
+        paneId: Int,
+        budget: RemoteTmuxFindWindowTextBudget,
+        taken: inout Int
+    ) async -> RemoteTmuxPaneText? {
         let shapeReply = await query(RemoteTmuxControlConnection.paneHistoryShapeQueryCommand(paneId: paneId))
         guard let line = shapeReply.lines?.first,
               let shape = RemoteTmuxPaneHistoryShape(reply: line) else { return nil }
@@ -41,6 +55,7 @@ struct RemoteTmuxPaneTextReader {
         let screen = await query("capture-pane -p -J -t %\(paneId)")
         guard let screenRows = screen.lines.map(Self.droppingTrailingBlankRows),
               budget.take(Self.byteCount(of: screenRows)) else { return nil }
+        taken += Self.byteCount(of: screenRows)
         // Newest chunk first; the first one that does not fit ends the read.
         var newestFirst: [[String]] = []
         var isCut = false
@@ -52,6 +67,7 @@ struct RemoteTmuxPaneTextReader {
                 isCut = true
                 break
             }
+            taken += Self.byteCount(of: rows)
             newestFirst.append(rows)
         }
         let lines = newestFirst.reversed().flatMap { $0 } + screenRows

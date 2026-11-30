@@ -18,4 +18,9 @@ final class RemoteTmuxFindWindowTextBudget {
         remaining -= count
         return true
     }
+
+    /// Gives back bytes taken for text that was then thrown away.
+    func release(_ count: Int) {
+        remaining += max(0, count)
+    }
 }
