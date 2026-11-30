@@ -756,12 +756,13 @@ fn a_notice_replaces_every_notice_of_its_kind_in_stack_order() {
     assert!(stack.push(4, "recovery:1", false, false, None).is_empty());
     assert!(stack.push(5, "recovery:2", false, false, None).is_empty());
     assert_eq!(stack.serials, [3, 4, 5]);
+    // An id match and a kind match leave together, in stack order (the id one is older here).
     let mut stack = ToastStack::default();
-    stack.push(1, "x", false, false, Some("k"));
-    stack.push(2, "y", false, false, None);
-    stack.push(3, "z", false, false, Some("k"));
-    assert_eq!(stack.push(4, "y", false, false, Some("k")), [1, 2, 3]);
-    assert_eq!(stack.serials, [4]);
+    stack.push(1, "y", false, false, None);
+    stack.push(2, "z", false, false, Some("k"));
+    stack.push(3, "w", false, false, None);
+    assert_eq!(stack.push(4, "y", false, false, Some("k")), [1, 2]);
+    assert_eq!(stack.serials, [3, 4]);
     // A toast with a real action of the same kind is not folded (no kind held for it).
     let mut stack = ToastStack::default();
     stack.push(1, "r:1", false, false, None);
