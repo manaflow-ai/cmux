@@ -1044,6 +1044,8 @@ jobs:
           SPARE_READ_TOKEN: ${{ steps.read-token.outputs.token && github.token || '' }}
           DEBOUNCE: ${{ inputs.promote_nightly_next_debounce && 'true' || 'false' }}
           MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_NEXT_MIN_INTERVAL_HOURS || '2' }}
+          # The tick gap (guard.tickGapWait): the fast-pass cadence, the shorter of the rolling rule's two.
+          TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}
         with:
           github-token: ${{ steps.read-token.outputs.token || github.token }}
           script: |
@@ -1065,6 +1067,7 @@ jobs:
               surfaceText: fs.readFileSync(`${process.env.GITHUB_WORKSPACE}/.github/release-surface.txt`, 'utf8'),
               debounce: process.env.DEBOUNCE === 'true',
               minIntervalHours: Number(process.env.MIN_INTERVAL_HOURS),
+              minGapMinutes: Number(process.env.TICK_GAP_MINUTES),
               // G1' for a train commit: main's train script rebuilds its tree.
               verifyTrain: guard.trainVerifier(`${process.env.GITHUB_WORKSPACE}/scripts/ci/nightly_next_train.py`, { cwd: process.env.GITHUB_WORKSPACE }),
             });
