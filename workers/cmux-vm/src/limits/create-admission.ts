@@ -57,18 +57,26 @@ export const DEFAULT_CREATE_CONCURRENCY = 3;
  */
 export const DEFAULT_CREATE_QUEUE_WAIT_MS = 25_000;
 
+/** cmux-platform's call for a create (CloudProvider CREATE_TIMEOUT_MS). The wait is counted from this try's arrival, not from the machine's deadline, which is the 300 s of the whole journey. */
+export const CREATE_CALL_MS = 270_000;
+
 /**
  * What a create needs after its slot comes: the provider create at its staging median (14.4 s at 1 to 3 in flight),
  * reads and records, and the platform's attach after it. A create that names its deadline (`x-cmux-create-deadline`)
  * waits for a slot until this long before it, so an admitted create still has time to finish.
+ *
+ * 75 s = PROVIDER_CREATE_BUDGET_MS (the send, which may go unanswered its whole 45 s) + 30 s for reads, records and
+ * the attach. It was 30 s, less than the send alone: production 2026-11-29 20:03Z (vm_e138e83c552df7f001a7, cmux run
+ * 46300449309) waited up to 240 s for a slot and then sent for 45 s, past the platform's 270 s call, so the call was
+ * cut with no answer and tries 2-8 met the first try's claim until create_overdue at 300 s.
  */
-export const CREATE_DEADLINE_MARGIN_MS = 30_000;
+export const CREATE_DEADLINE_MARGIN_MS = 75_000;
 
 /**
  * The longest a create that names its deadline waits for a slot: under the platform's 270 s call (CloudProvider
  * CREATE_TIMEOUT_MS) less the margin above.
  */
-export const CREATE_QUEUE_WAIT_CEILING_MS = 240_000;
+export const CREATE_QUEUE_WAIT_CEILING_MS = CREATE_CALL_MS - CREATE_DEADLINE_MARGIN_MS;
 
 /**
  * How long this create may wait for a slot. With no deadline: the configured wait. With one: the time left before it
@@ -147,9 +155,11 @@ export const CreateRefused = Schema.Struct({
   /**
    * queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time;
    * address_reserve: ours or a spare, and the network's free addresses are down to the customer reserve
-   * (limits/address-reserve.ts).
+   * (limits/address-reserve.ts); past_deadline: the create's own deadline (`x-cmux-create-deadline`, less
+   * CREATE_DEADLINE_MARGIN_MS) has already passed, so no create sent now, or on any later try under that deadline, could
+   * finish: the caller should stop retrying it.
    */
-  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve"),
+  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve", "past_deadline"),
   waitedMs: Schema.Number,
   inFlight: Schema.Number,
   queued: Schema.Number,
@@ -269,9 +279,12 @@ export class CreateAdmissionQueue {
       this.take(slots, holder, held.startedMs, now, settings, held.background === true, held.tenant, held.start === true);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
-    // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent.
+    // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent, and the
+    // refusal says so in its own reason. It used to be queue_full, which the platform retried: staging 2026-11-29
+    // 11:41-17:40Z, 127 of 512 refusals were these (retryAfterMs 0, 1 to 3 held, often 0 queued), each one more retry
+    // of a create whose deadline had passed, up to attempt 8.
     if (settings.queueWaitMs < 0) {
-      return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 };
+      return { admitted: false, reason: "past_deadline", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 };
     }
     // Serve eligible older waiters first. A tenant at its share cannot block other tenants.
     this.pump(slots, now);
@@ -310,6 +323,14 @@ export class CreateAdmissionQueue {
   async release(holder: string): Promise<void> {
     const slots = await this.load();
     const now = this.clock.now();
+    // A create still queued whose caller gave up leaves the queue now, not when its wait ends: it would otherwise
+    // take a slot for nobody and keep the key's claim.
+    const waiting = this.waiters.findIndex((w) => w.holder === holder);
+    if (waiting >= 0) {
+      const [waiter] = this.waiters.splice(waiting, 1);
+      waiter!.cancel();
+      waiter!.answer({ admitted: false, reason: "wait_expired", waitedMs: now - waiter!.arrivedMs, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 });
+    }
     const held = slots.get(holder);
     if (held !== undefined) {
       slots.delete(holder);

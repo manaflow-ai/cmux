@@ -99,6 +99,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { chromium, webkit } from "./browsers";
+import { type HostLoad, loadedRounds, readHostLoad } from "./hostBusy";
 import type { Browser, Page } from "playwright";
 import {
   PAGE_STYLE_ID,
@@ -2422,10 +2423,13 @@ try {
   };
 
   const byMode = new Map<Mode, Round[]>(MODES.map((mode) => [mode, []]));
+  const hostLoads = new Map<Mode, HostLoad[]>(MODES.map((mode) => [mode, []]));
   for (let round = 0; round < ROUNDS; round += 1)
     // Each relaunch draws the copy its own warm load wrote; modes alternate order so drift hits each alike.
     for (const mode of round % 2 ? [...MODES].reverse() : MODES) {
       const copy = await warm();
+      // What else this machine is doing, read just before the relaunch (bench/hostBusy.ts).
+      hostLoads.get(mode)!.push(await readHostLoad());
       byMode.get(mode)!.push(await relaunch(mode, copy));
     }
 
@@ -2562,6 +2566,7 @@ try {
     // Restart to settled (bench/restartSettled.ts), what scripts/measure/restart-settled-linux.sh sets beside the
     // terminal's reattach under the same LINK: medians over the rounds.
     const settled = rounds.map((r) => restartSettled(r.frames, r.metrics, r.liveLatestMs, OPEN_ENDS_MS > 0));
+    const loads = hostLoads.get(mode) ?? [];
     const settledRow = {
       link: LINK_NAME,
       mode,
@@ -2588,6 +2593,14 @@ try {
       zlib: LINK_ZLIB,
       rowStore: rounds.every((r) => r.rowsTaken > 0),
       settledEach: settled.map((one) => one.settledMs),
+      // The machine beside the rounds (bench/hostBusy.ts): a loaded round is not this change's time.
+      browser: browser.version(),
+      cores: os.cpus().length,
+      firstContentEach: settled.map((one) => one.firstContentMs),
+      hostBusyCoresEach: loads.map((one) => (one.busyCores === null ? null : Math.round(one.busyCores * 100) / 100)),
+      hostStealPctMax: max(loads.map((one) => one.stealPct).filter((v): v is number => v !== null)),
+      spinMsEach: loads.map((one) => Math.round(one.spinMs * 10) / 10),
+      loadedRounds: loadedRounds(loads, os.cpus().length),
     };
     console.log(`RESTART_SETTLED_JSON ${JSON.stringify(settledRow)}`);
     json[`${mode}.settled`] = settledRow;
