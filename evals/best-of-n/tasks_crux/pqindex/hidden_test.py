@@ -137,3 +137,66 @@ def test_operations_are_logarithmic():
         nxt += 1
         q.pop()
     assert time.perf_counter() - start < 2.0
+
+
+def test_pushpop_matches_push_then_pop():
+    rng = random.Random(11)
+    for _ in range(300):
+        a, b = PQIndex(), PQIndex()
+        for i in range(rng.randrange(0, 6)):
+            p = rng.randrange(4)
+            a.push(i, p)
+            b.push(i, p)
+        k, p = 100, rng.randrange(4)
+        b.push(k, p)
+        assert a.pushpop(k, p) == b.pop()
+        assert drain(a) == drain(b)
+
+
+def test_pushpop_tie_pops_queued_item():
+    q = PQIndex()
+    q.push("old", 2)
+    assert q.pushpop("new", 2) == ("old", 2)
+    assert drain(q) == [("new", 2)]
+
+
+def test_pushpop_duplicate_raises():
+    q = PQIndex()
+    q.push("a", 5)
+    try:
+        q.pushpop("a", 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("pushpop of a queued key did not raise ValueError")
+    assert drain(q) == [("a", 5)]
+
+
+def test_merge_order_and_stamps():
+    a, b = PQIndex(), PQIndex()
+    a.push("a1", 1)
+    b.push("b1", 1)
+    b.push("b0", 0)
+    b.push("b2", 1)
+    b.update("b1", 1)
+    a.push("a2", 1)
+    a.merge(b)
+    assert len(b) == 0 and "b1" not in b
+    assert [k for k, _ in drain(a)] == ["b0", "a1", "a2", "b1", "b2"]
+    b.push("b1", 3)  # b is usable and empty after the merge
+    assert drain(b) == [("b1", 3)]
+
+
+def test_merge_clash_changes_nothing():
+    a, b = PQIndex(), PQIndex()
+    a.push("x", 1)
+    b.push("y", 2)
+    b.push("x", 3)
+    try:
+        a.merge(b)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("merge with a clashing key did not raise ValueError")
+    assert drain(a) == [("x", 1)]
+    assert drain(b) == [("y", 2), ("x", 3)]

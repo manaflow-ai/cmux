@@ -10,7 +10,12 @@ Contract (the module docstring says the same):
 - `update(key, priority)` works whether the new priority is smaller or larger than the old one.
 - `remove(key)` removes any item, wherever it sits in the heap, and returns its priority; the order of everything
   else is unaffected.
-- `push` of a key that is already queued raises `ValueError`; `update`, `remove` and `priority` of a key that is not
+- `pushpop(key, priority)` is `push` followed by `pop` as one step: it returns exactly what that pair would, and
+  leaves the queue exactly as that pair would (including which key pops on a tie).
+- `merge(other)` moves every item of `other` into this queue with its priority and empties `other`. Merged items
+  get fresh tie stamps after every item already queued here, and keep their pop order from `other` among
+  themselves. If any key of `other` is already queued here, it raises `ValueError` and changes neither queue.
+- `push` (and `pushpop`) of a key that is already queued raises `ValueError`; `update`, `remove` and `priority` of a key that is not
   queued raise `KeyError`; `pop` and `peek` on an empty queue raise `IndexError`.
 - `pop`, `push`, `update` and `remove` stay O(log n): 200,000 mixed operations on a queue of 20,000 keys must finish
   in under two seconds.

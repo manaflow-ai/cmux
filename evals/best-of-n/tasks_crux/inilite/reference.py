@@ -1,15 +1,4 @@
-"""A small INI reader for cmux profile files.
-
-parse(text) returns {section: {key: value}}, sections and keys in file order, every value a str. Lines:
-
-- `[name]` starts a section. Keys that come before any section header belong to the section "".
-- `key = value` or `key: value` sets a key; the separator is whichever of "=" and ":" comes first on the line, and
-  key and value are stripped of surrounding whitespace.
-- A line whose first non-space character is "#" or ";" is a comment line.
-- Anything else is a ParseError naming its 1-based line number.
-
-get(conf, section, key, default=None) reads one value; key names are case-insensitive.
-"""
+"""A small INI reader for cmux profile files: parse(text) -> {section: {key: value}}; get(conf, section, key)."""
 from __future__ import annotations
 
 

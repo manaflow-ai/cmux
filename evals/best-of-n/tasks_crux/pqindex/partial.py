@@ -96,6 +96,22 @@ class PQIndex:
         if i < len(self._heap):
             self._down(i)
 
+    def pushpop(self, key, priority):
+        """Push KEY then pop, as one step: returns the (key, priority) that pops."""
+        if not self._heap or priority <= self._heap[0][0]:
+            return key, priority
+        out = self._heap[0]
+        self._heap[0] = [priority, next(self._stamps), key]
+        self._pos[key] = 0
+        self._down(0)
+        return out[2], out[0]
+
+    def merge(self, other):
+        """Move every item of OTHER into this queue, emptying OTHER."""
+        for p, _, k in list(other._heap):
+            self.push(k, p)
+        other._heap.clear()
+
     def items(self):
         """(key, priority) pairs in pop order, without changing the queue."""
         return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: (e[0], e[1]))]

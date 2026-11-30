@@ -102,6 +102,29 @@ class PQIndex:
             self._up(i)
             self._down(i)
 
+    def pushpop(self, key, priority):
+        """Push KEY then pop, as one step: returns the (key, priority) that pops."""
+        if key in self._pos:
+            raise ValueError(f"{key!r} is already queued")
+        if not self._heap or priority < self._heap[0][0]:
+            return key, priority
+        out = self._heap[0]
+        self._pos[key] = 0
+        del self._pos[out[2]]
+        self._heap[0] = [priority, next(self._stamps), key]
+        self._down(0)
+        return out[2], out[0]
+
+    def merge(self, other):
+        """Move every item of OTHER into this queue, emptying OTHER."""
+        clash = [k for k in other._pos if k in self._pos]
+        if clash:
+            raise ValueError(f"already queued: {clash!r}")
+        for p, _, k in sorted(other._heap, key=lambda e: (e[0], e[1])):
+            self.push(k, p)
+        other._heap.clear()
+        other._pos.clear()
+
     def items(self):
         """(key, priority) pairs in pop order, without changing the queue."""
         return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: (e[0], e[1]))]

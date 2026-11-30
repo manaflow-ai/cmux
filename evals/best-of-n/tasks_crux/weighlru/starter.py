@@ -1,0 +1,77 @@
+"""A least-recently-used cache with a byte budget.
+
+`put(key, value, size)` stores an entry of `size` bytes; `used` is the sum of held sizes and never exceeds
+`capacity`. Replacing a key drops its old size and makes it most recent. To make room, `put` evicts the least
+recently used unpinned entries other than the key being put; if the entry cannot fit even then, `put` returns False
+and changes nothing. `put` and a successful `get` refresh recency; `peek`, `in`, `pin`, `unpin` do not.
+`on_evict(key, value)` runs once per entry evicted to make room, oldest first, after the new entry is stored; never
+for `delete`, a replaced entry, or a rejected `put`.
+"""
+from __future__ import annotations
+
+from collections import OrderedDict
+
+
+class WeighLRU:
+    def __init__(self, capacity, on_evict=None):
+        if capacity < 0:
+            raise ValueError("capacity must be >= 0")
+        self.capacity = capacity
+        self.on_evict = on_evict
+        self._data = OrderedDict()  # key -> (value, size); first is least recently used
+        self._pinned = set()
+        self.used = 0
+
+    def __len__(self):
+        return len(self._data)
+
+    def __contains__(self, key):
+        return key in self._data
+
+    def get(self, key, default=None):
+        if key not in self._data:
+            return default
+        self._data.move_to_end(key)
+        return self._data[key][0]
+
+    def peek(self, key, default=None):
+        if key not in self._data:
+            return default
+        return self.get(key)
+
+    def pin(self, key):
+        if key not in self._data:
+            raise KeyError(key)
+        self._pinned.add(key)
+
+    def unpin(self, key):
+        self._pinned.discard(key)
+
+    def put(self, key, value, size):
+        if size < 0:
+            raise ValueError("size must be >= 0")
+        if size > self.capacity:
+            return False
+        while self.used + size > self.capacity:
+            k = next((k for k in self._data if k not in self._pinned), None)
+            if k is None:
+                return False
+            v, s = self._data.pop(k)
+            self.used -= s
+            if self.on_evict:
+                self.on_evict(k, v)
+        self._data[key] = (value, size)
+        self._data.move_to_end(key)
+        self.used += size
+        return True
+
+    def delete(self, key):
+        entry = self._data.pop(key, None)
+        if entry is None:
+            return False
+        self.used -= entry[1]
+        return True
+
+    def keys(self):
+        """Keys from least to most recently used."""
+        return list(self._data)
