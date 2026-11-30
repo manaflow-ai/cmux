@@ -180,15 +180,31 @@ fn the_pack_lines_are_pinned_to_their_rules() {
     let hub = hub(&root.path().join("sessions"));
     let session = chat(&hub, "reuse-rules");
     let records = [
-        ("in", "agent_message_chunk", json!({"jsonrpc": "2.0", "method": "session/update",
+        (
+            "in",
+            "agent_message_chunk",
+            json!({"jsonrpc": "2.0", "method": "session/update",
             "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": "hi é \u{1F600}"}}}})),
-        ("out", "prompt", json!({"jsonrpc": "2.0", "id": 1, "method": "session/prompt",
-            "params": {"sessionId": "s", "prompt": [{"type": "text", "text": "go"}]}})),
-        ("in", "response", json!({"jsonrpc": "2.0", "id": 1, "result": {"stopReason": "end_turn"}})),
-        ("in", "tool_call", json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "content": {"type": "text", "text": "hi é \u{1F600}"}}}}),
+        ),
+        (
+            "out",
+            "prompt",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "session/prompt",
+            "params": {"sessionId": "s", "prompt": [{"type": "text", "text": "go"}]}}),
+        ),
+        (
+            "in",
+            "response",
+            json!({"jsonrpc": "2.0", "id": 1, "result": {"stopReason": "end_turn"}}),
+        ),
+        (
+            "in",
+            "tool_call",
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "t",
-            "title": "ls", "kind": "execute", "status": "pending"}}})),
+            "title": "ls", "kind": "execute", "status": "pending"}}}),
+        ),
     ];
     for (dir, kind, msg) in records {
         hub.append(&session, dir, kind, msg);

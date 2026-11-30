@@ -42,6 +42,7 @@
 //! note: the history is still on the source, whose copy of a moved chat keeps its log, and
 //! steps 4 to 6 can run again. A chat that awaits its history does not move on.
 
+use super::pack_counters;
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
@@ -52,10 +53,10 @@ pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 
 #[path = "pack_as_it_grows.rs"]
 mod pack_as_it_grows;
-#[path = "pack_trust.rs"]
-mod pack_trust;
 #[path = "pack_reuse.rs"]
 mod pack_reuse;
+#[path = "pack_trust.rs"]
+mod pack_trust;
 #[path = "pack_whole.rs"]
 mod pack_whole;
 pub(in crate::hub) use pack_reuse::{pack_reuse, unchanged_stats};
@@ -516,7 +517,7 @@ impl Hub {
         store: &pack::Store,
         work: &Path,
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
-        let _timer = crate::hub::pack_counters::PackTimer::start();
+        let _timer = pack_counters::PackTimer::start();
         crate::home_fs::create_dirs(work)?;
         if let Some(kept) = self.pack_kept_through(session, through, store, work)? {
             return Ok(kept);
@@ -563,8 +564,7 @@ impl Hub {
                 .map_err(|e| anyhow::anyhow!("{}", e.message))?
                 .ok_or_else(|| anyhow::anyhow!("the log here holds no record at seq {through}"))?;
             if self.store.log_stamp(&session.id)? == stamp {
-                crate::hub::pack_counters::PACKS_UNCHANGED
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                pack_counters::PACKS_UNCHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let stats = unchanged_stats(&manifest);
                 return Ok(Some((manifest, stats, digest)));
             }
@@ -572,7 +572,7 @@ impl Hub {
         let keep = if trusted {
             candidates.len()
         } else {
-            crate::hub::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
@@ -956,8 +956,8 @@ mod emit_lines_tests;
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;
 #[cfg(all(test, acpmux_tests_hub))]
-#[path = "transfer_history_tests.rs"]
-mod tests;
-#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_reuse_tests.rs"]
 mod reuse_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_history_tests.rs"]
+mod tests;
