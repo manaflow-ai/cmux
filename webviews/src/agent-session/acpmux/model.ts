@@ -4476,7 +4476,8 @@ export function layoutConversation(
     if (previous?.layout !== carry.layout) carried.fill(0, 0, start);
     else if (carryLimit < start) carried.fill(0, carryLimit, start);
   }
-  const messages = new MessagePlacement(rows, previous?.layout ?? carryFrom);
+  // The latest message is known for the layout rows are carried from, by the same rows.
+  const messages = new MessagePlacement(rows, carryFrom ?? previous?.layout);
   const { gaps, marks, tops, heights } = buffers
     ? buffers.take(keeps ? previous.layout : undefined, start, rows.length)
     : freshLayoutArrays(keeps ? previous.layout : undefined, start, rows.length);
@@ -4506,8 +4507,8 @@ export function layoutConversation(
   }
   // The last two rows with height above the current one in the layout rows are carried from: a carried
   // row's mark holds only under the same two.
-  let carryContent = -1;
-  let carryBefore = -1;
+  let carryContent = previousContent;
+  let carryBefore = beforeContent;
   let carriedRows = 0;
   let afterCarried = false;
   for (let index = start; index < rows.length; index += 1) {
@@ -4550,7 +4551,11 @@ export function layoutConversation(
       previousContent >= 0 ? rows[previousContent] : prevDrawn,
       beforeContent >= 0 ? rows[beforeContent] : undefined,
     );
-    messages.visit(row, index, previous ? previous.rows[index] : index < carryLimit ? carryRows?.[index] : undefined);
+    messages.visit(
+      row,
+      index,
+      carryFrom ? (index < carryLimit ? carryRows![index] : undefined) : previous?.rows[index],
+    );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
       while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
