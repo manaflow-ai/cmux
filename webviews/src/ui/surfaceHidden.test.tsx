@@ -76,7 +76,9 @@ afterEach(async () => {
   dom = undefined;
 });
 
-const flush = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
+/// Lets React finish what the last change scheduled (its effects, the popover's close report):
+/// a settled scheduler, not a fixed time.
+const flush = () => act(async () => await settleReact());
 
 /// The pane's shape: New Tab in an Activity the Harnesses page hides, with `SurfaceHidden` beside it.
 function Page({ covered, children }: { covered: boolean; children: React.ReactNode }) {
