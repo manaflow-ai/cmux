@@ -136,6 +136,8 @@ struct ForkApi {
   void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
   void* (*browser_in_tree_content_view)(int) = nullptr;
   int (*browser_in_tree_widget_drawing)(int) = nullptr;
+  // API version 37: an in-tree page's frame at its new size starts now (shim_in_tree.mm).
+  int (*browser_in_tree_draw_now)(int) = nullptr;
 };
 
 struct Host {
