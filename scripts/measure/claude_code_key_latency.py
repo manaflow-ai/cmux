@@ -282,9 +282,15 @@ def prepare(env):
 
 
 def start_samples(part: str, app_pid: int) -> list[tuple[str, subprocess.Popen]]:
-    """`sample` (30 s, 1 ms) of the app and of each WebContent process, started as the keys start (sample=1)."""
+    """`sample` (30 s, 1 ms) of the app, its Chromium helpers (the chat page may draw in Chromium: its
+    renderer and GPU process) and each WebContent process, started as the keys start (sample=1)."""
     found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
     targets = [("app", app_pid)] + [(f"webcontent-{pid}", int(pid)) for pid in found]
+    for row in subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, comm = (row.split(None, 2) + ["", "", ""])[:3]
+        kind = next((k for k in ("Renderer", "GPU") if f"Helper ({k})" in comm), None)
+        if kind and ppid == str(app_pid):
+            targets.append((f"{kind.lower()}-{pid}", int(pid)))
     started = []
     for name, pid in targets:
         path = str(Path(out) / f"sample-{part}-{name}.txt")
@@ -294,8 +300,14 @@ def start_samples(part: str, app_pid: int) -> list[tuple[str, subprocess.Popen]]
     return started
 
 
+# Leaf frames of a waiting thread: `sample`'s top-of-stack list is mostly these, and they name no cost.
+SAMPLE_WAITS = ("mach_msg2_trap", "__workq_kernreturn", "__psynch_cvwait", "kevent", "semaphore_wait_trap", "poll  (",
+                "read  (", "__select", "__semwait_signal", "__psynch_mutexwait", "__ulock_wait")
+
+
 def report_samples(started: list[tuple[str, subprocess.Popen]]):
-    """Prints the main thread's busiest frames of each sample (its 'Sort by top of stack' list, the first lines)."""
+    """Prints each sample's busiest leaf frames that are not a wait (its 'Sort by top of stack' list less
+    SAMPLE_WAITS): the work each process did while the keys were typed."""
     for path, process in started:
         try:
             process.wait(timeout=120)
@@ -307,8 +319,9 @@ def report_samples(started: list[tuple[str, subprocess.Popen]]):
             print(f"KEYLAT-SAMPLE {Path(path).name}: no report", flush=True)
             continue
         tail = text.split("Sort by top of stack", 1)
-        lines = [line.strip() for line in (tail[1].splitlines()[1:30] if len(tail) > 1 else []) if line.strip()]
-        for line in lines:
+        rows = tail[1].split("Binary Images", 1)[0].splitlines()[1:] if len(tail) > 1 else []
+        lines = [line.strip() for line in rows if line.strip() and not any(w in line for w in SAMPLE_WAITS)]
+        for line in lines[:20]:
             print(f"KEYLAT-SAMPLE {Path(path).name}: {line[:220]}", flush=True)
 
 
