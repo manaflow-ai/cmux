@@ -507,7 +507,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         // Under the cap again (a host that went took this one with it, or the ready pool was full): a host waiting
         // for one gets one now, not when another comes free.
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { WebMarkdownRenderer.shared.serveWaiters() }
+            MainActor.assumeIsolated { _ = WebMarkdownRenderer.shared } // MUTATION no-serve-waiters
         }
     }
 
