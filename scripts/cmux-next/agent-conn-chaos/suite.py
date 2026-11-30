@@ -61,15 +61,21 @@ CASES = ["update-midturn", "daemon-sigterm", "daemon-sigkill", "app-sigkill", "s
 BOUND = {"update-midturn": 60, "app-sigkill": 60, "daemon-sigterm": 30, "daemon-sigkill": 30,
          "sleep-wake-sim": 30, "daemon-hung": 45, "socket-gone": 30, "ws-port-block": 30}
 # Expected failures until an open PR lands: case -> the PR. Each mark comes off when its PR merges (an XPASS fails).
-XFAIL: dict[str, str] = {
-    # The app does not start its own daemon again when a reconnect finds it gone.
-    "daemon-sigterm": "cmux#60429 (lane/gui-agent-connection-dictator)",
-    "daemon-sigkill": "cmux#60429 (lane/gui-agent-connection-dictator)",
-    # An update's hand-off: the successor daemon takes the staged path's listener (acpmux daemon expect-relaunch).
-    "update-midturn": "cmux#60430 (lane/agent-conn-update-handoff)",
-    # A daemon that holds its lock but never answers is not replaced.
-    "daemon-hung": "cmux#60685 (lane/agent-conn-hung-lock-holder)",
-}
+# Empty since cmux#60429, cmux#60430 and cmux#60685 merged: every case is judged plainly.
+XFAIL: dict[str, str] = {}
+# chat_state's `connection` is the label of the page's last update, not a link state: "connected" or "disconnected"
+# when the update came from the socket opening or closing, else the event that caused it ("agent_message_chunk",
+# "history", "turn_started"). These labels say the link is down or say nothing about it; any other label is an
+# update the daemon delivered, so the link is up.
+LINK_DOWN = ("disconnected", "connecting", "reconnecting")
+LINK_SILENT = ("session changed",)
+
+
+def link_up(label) -> bool:
+    label = str(label or "")
+    return bool(label) and label not in LINK_DOWN and label not in LINK_SILENT and not label.startswith("waiting")
+
+
 FORBIDDEN = [re.compile(p, re.I) for p in (r"agent service stopped", r"didn'?t answer in time", r"not connected",
                                            r"service stopped")]
 RETRY = re.compile(r"^\s*Retry\b")  # a Retry control: an element whose own text starts with Retry
@@ -107,7 +113,7 @@ class Run:
             time.sleep(5)  # test script: the app is still starting (bench_memory.FakeChats)
         if added.get("error") or added.get("code"):
             raise SystemExit(f"conn-chaos: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.cli_env = bm.acpmux_cli_env(bm.FakeChats.acpmux_socket(self.bundle), home=self.acpmux_home)
+        self.cli_env = bm.acpmux_cli_env(bm.FakeChats.acpmux_socket(self.bundle, home=self.acpmux_home), home=self.acpmux_home)
 
     def pane(self, action: str, timeout: float = 30, **params) -> dict:
         result = bp.rpc(self.sock, "debug.agent_pane", dict(params, action=action), timeout=timeout)
@@ -162,11 +168,28 @@ class Watch(threading.Thread):
                 self.seen.append({"at": at, "pattern": hit, "text": text[:160]})
 
     def connected_since(self, start: float) -> float | None:
-        """The first moment at or after `start` the shown chat was this session's and connected."""
+        """The first moment at or after `start` the shown chat was this session's and its link was up (link_up)."""
         for sample in self.samples:
-            if sample["at"] >= start and sample.get("connection") == "connected" and sample.get("session") == self.session:
+            if sample["at"] >= start and link_up(sample.get("connection")) and sample.get("session") == self.session:
                 return sample["at"]
         return None
+
+
+    def tally_since(self, start: float, origin: float) -> list[dict]:
+        """What the samples at or after `start` showed, one row per distinct reading in the order first seen, so
+        a case with no recovery says which reading it sat in: a connection word, another session, or an error."""
+        rows: dict[tuple, dict] = {}
+        for sample in self.samples:
+            if sample["at"] < start:
+                continue
+            key = (sample.get("connection"), sample.get("session") == self.session, sample.get("working"),
+                   sample.get("unavailable"), sample.get("missing"), sample.get("error"))
+            row = rows.setdefault(key, {"connection": key[0], "this_session": key[1], "working": key[2],
+                                        "unavailable": key[3], "missing": key[4], "error": key[5], "count": 0,
+                                        "first_s": round(sample["at"] - origin, 1)})
+            row["count"] += 1
+            row["last_s"] = round(sample["at"] - origin, 1)
+        return list(rows.values())[:12]
 
 
 def words_of(text: str, tag: str) -> list[int]:
@@ -352,6 +375,7 @@ def run_case(run: Run, case: str) -> dict:
         cleanup()
     connected = watch.connected_since(fault_end)
     result["recovery_s"] = None if connected is None else round(connected - fault_end, 1)
+    result["post_fault"] = watch.tally_since(fault_end, fault_end)
     if connected is None or connected - fault_end > BOUND[case]:
         result["failures"].append(f"no recovery within {BOUND[case]} s (connected after {result['recovery_s']})")
     late = watch.seen  # CONTRACT.md: never, at any moment of the case
