@@ -73,8 +73,11 @@ later and its attach answers 1677 ms later).
 Cause of the second gap (trace run 45010103014, profile run 45017801378): the swap from the copy to the live page
 waited for the chat's saved draft to be read (`_acpmux/draft_get`, or its 2 s limit in `draftSettleHold.ts`) even
 when the copy's prompt was empty, and under load that read answers about 2 s after the kept tail is drawn. Dropping
-the kept tail (`NO_TAIL=1`) changed nothing (6256 ms). Fix: a copy whose prompt is empty waits for nothing
-(`chatSnapshot/live.ts` `chatSnapshotShowsDraft`); a copy that shows a draft waits as before.
+the kept tail (`NO_TAIL=1`) changed nothing (6256 ms). Fix (measured on the branch as first written, a
+`chatSnapshotShowsDraft` check in `chatSnapshot/live.ts`): a copy whose prompt is empty waits for nothing. The same cut
+is on `feat-cmux-next` as `promptShown` in `draftSettleHold.ts` (the wait ends once the composer shows what the copy
+showed, checked as the composer changes), which replaces that check here; the numbers below are the branch's, from
+before that landed, and have not been rerun on the base's.
 
 | Case (medians of 5) | Before | After | No copy, same run | Run |
 |---|---|---|---|---|
