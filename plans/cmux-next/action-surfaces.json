@@ -39637,6 +39637,11 @@
           "kind" : "string",
           "name" : "model",
           "required" : false
+        },
+        {
+          "kind" : "string",
+          "name" : "connection",
+          "required" : false
         }
       ],
       "cli" : "offered",

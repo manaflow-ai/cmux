@@ -390,10 +390,10 @@ impl DetachedChildGuard {
 
     /// The child's exit status, if it has exited. An emptied guard (only `release` empties it, and it
     /// consumes the guard) reads as a status-query error, which the caller settles without waiting.
-    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
         match self.0.as_mut() {
             Some(child) => child.try_wait(),
-            None => Err(std::io::Error::other("detached child guard is empty")),
+            None => Err(io::Error::other("detached child guard is empty")),
         }
     }
 
