@@ -4,7 +4,7 @@
 use super::*;
 use serde_json::json;
 
-fn hub() -> Hub {
+fn hub() -> std::sync::Arc<Hub> {
     let cfg: crate::config::Config =
         serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
     Hub::new(
