@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "build": "4647052461301",
+  "notes": "notes/4647052461301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69690,
+      "title": "cmux-next: debug.key sequences carry their intended time on macOS 27",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69340,
+      "title": "projection: sync status counts gitignored files apart (ignored_bytes)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69362,
+      "title": "WindowRegistry.violations reads Rust's registry_apply violations",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69362/hv-ec049f9d5bde-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69748,
+      "title": "cmux-remote: a refused relay ticket or grant names its code and retries with a fresh pair",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69860,
+      "title": "acpmux: a subagent retry its chat answered and left stopped is not asked again",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69170,
+      "title": "acpmux: an explicit Cloud Claude start waits for a young machine's team origin to resolve",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69170/hv-3e8d189aad84-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69597,
+      "title": "acpmux: the adoption fold keeps the checkpoint's folds once, not four copies",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68046,
+      "title": "Cloud spare: write the person's agent instructions, skills and git identity before its agents warm",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68046/hv-4680a84351ee-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 68156,
+      "title": "cmux-vmd: work-machine loss drill on real Firecracker (OOM, disk, wedge, crash)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68809,
+      "title": "acpmux: split hub_carrier.rs (150 KB) into dial, kept, circuit, serving, incoming modules (next-no-huge-files)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68863,
+      "title": "Readers ignore what they don't know: remote rpc and machine-provider kinds get a catch-all (tolerant readers 57 -> 50)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68863/hv-d75fc58161aa-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69603,
+      "title": "cmux-next checks: state-roots, motion-tokens and connection-notices base reds",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69603/hv-8d1763ebea86-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69711,
+      "title": "ci: fixed build stamps in the PR compile check so acpmux stays fresh in the clippy seed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69358,
+      "title": "Workspace blueprint: move blueprint and builder rules to Rust (step A)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 39685,
+      "title": "Claim checks: a failed chain blames only its check; an older page keeps the live stamp target",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/39685/hv-e6768a420373-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69852,
+      "title": "ci: only a pool runner saves the clippy base seed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69930,
+      "title": "chats-felt-fleet: make the fresh-home copy key before driving; a drive that never scrolled is unreadable",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69291,
+      "title": "acpmux: shrink the process table at SHRINK_AT, before its Vec doubles",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69291/hv-f2a06a6161f7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69672,
+      "title": "perf(chat-markdown): allocate each line's scalars once at their final size",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69398,
+      "title": "cmux-vmd: boot creates from a base snapshot (--boot-from-base)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69670,
+      "title": "acpmux: a link that went silent is a new outage; a young outage redials within 1 s",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69212,
+      "title": "cmux-vmd: jailed disk resume, credproxy v4 guests, guest ports through host INPUT DROP",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69769,
+      "title": "acpmux: a bulk move outlives a daemon restart",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69568,
+      "title": "acpmux: a command waits across a managed-unit restart; a self-update swap holds for chat starts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69623,
+      "title": "acpmux: a guarded move takes a Claude chat's subagent transcripts past 8 files",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
