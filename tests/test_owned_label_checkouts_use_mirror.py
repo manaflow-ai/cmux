@@ -26,15 +26,50 @@ PENDING = {
     "auto-resume-nightly-notarization.yml": "its own mirror pack and serve steps land in #67733",
     "nightly-next-tick.yml": "its own mirror steps land in #68012; convert to the action after",
     "nightly-sign.yml:admit": "a shadow job: its test allows only a pinned actions/checkout and main's admit tool",
-    "nightly.yml": "its steps are shared YAML anchors (&step / *step across jobs); it needs an anchor-aware conversion",
     "cmux-tui-artifacts.yml:publish": "its steps are the &publish-steps anchor that publish-windows reuses",
     "cmux-tui-artifacts.yml:publish-tree": "its steps come from the &publish-steps anchor",
     "ios-asc-subscription-records.yml": "iOS workflow, held by the iOS merge pause",
     "ios-internal-nightly.yml": "iOS workflow, held by the iOS merge pause",
     "ios-internal-submit.yml": "iOS workflow, held by the iOS merge pause",
     "ios-review-gate.yml": "iOS workflow, held by the iOS merge pause",
-    "nightly.yml:promote-nightly-next": "nightly.yml's build jobs serve inline; the promote jobs follow",
-    "nightly.yml:promote-nightly-next-acked": "nightly.yml's build jobs serve inline; the promote jobs follow",
+    "nightly.yml:attest-nightly-remote-daemon": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-live-code-variant": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-app": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-ghostty-cli-helper": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-inputs": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-nightly-remote-daemon": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:build-sign-notarize-nightly": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:decide": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:find-nightly-next-recovery": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:generate-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-hedge": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-one": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-pkg": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-prebuild": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:nightly-next-variant-from-r2": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:pick-nightly-build-runner": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:pick-nightly-next-signer": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:prepare-nightly-variant": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:prepare-nightly-variant-primary": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:publish-nightly": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:publish-nightly-next-github": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:recover-nightly-next-notarization": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:report-nightly-failure": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:report-nightly-fix-forward": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:republish-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:republish-nightly-next": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:resolve-nightly-cmux-tui-client": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:resolve-nightly-ghostty-cli-helper": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:restore-historical-notes": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:retry-nightly-next": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:route-visual-gate-nightly": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:runner-preflight": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:sign-live-code-variant": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:sign-release-notes": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:visual-gate-nightly-verdict": "not converted yet: a github.com fetch on an owned label",
+    "nightly.yml:wake-nightly-next-tick": "not converted yet: a github.com fetch on an owned label",
 }
 ACTION = "./.github/actions/mirror-checkout"
 
@@ -87,7 +122,9 @@ def main() -> int:
                     failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
                 gated.add(k)
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
-                       for s in steps) and any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts):
+                       for s in steps) and (any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts)
+                                            or any(str((s.get("with") or {}).get("keep-git", "")).lower() == "true"
+                                                   for s in steps if s.get("uses") == ACTION)):
                 failures.append(f"{where}: no always() step drops the mirror-borrowing .git")
     for f in failures:
         print("FAIL:", f)
