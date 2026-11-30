@@ -1,8 +1,7 @@
 //! Part of `Peer` (`peer.rs`). A second read of whether a peer's machine is up, over a route the
 //! peer's link does not use: one fresh ssh login, with no shared master and no link.
 //!
-//! Coord: "false lane deaths ... fs-agent-lane-20 answers `tools/reach` now (up 3 days, load 0.9),
-//! so the machine is fine and it's cosmic-gray's peer route that drops." A row marked
+//! Coord: "false lane deaths ... the machine is fine and it's the peer route that drops." A row marked
 //! `unreachable` says this daemon's link is down, not that the machine is. The answer is one of
 //! two, never three: it answered (the machine is up and the link is this daemon's to repair), or
 //! it did not (unknown: a failed probe is not a death, `a-liveness-probe-failure-read-as-death`).
