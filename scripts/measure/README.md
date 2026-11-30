@@ -57,6 +57,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | bench | wraps (script) | what |
 |---|---|---|
+| png-off-main | `png-off-main.sh` → `png-off-main.swift` (fleet Mac, no app, no build) | Longest main-thread block of a 2800×1800 PNG encode on the main thread (before) vs a detached task (after), idle and under `memory_pressure -l warn` (hang-watch 3cbda935f7). |
 | localization-discovery | `localization-discovery.py` (anywhere, checkout source) | Swift source discovery with 2,000 excluded dependency directories: directory reads and wall time; compare `--arg algorithm=baseline` with `--arg algorithm=current`. |
 | local-summary | `local_summary_gate.py` (`local-summary-gate.sh` as a fleet Mac step) | Smallest installed on-device model (ollama, llama.cpp, mlx_lm) writing the sidebar's one-line session summary for 30 labeled, redacted sessions: warm/cold p95, first token, length, key-fact recall, unsupported status claims, against the deterministic baseline; verdict pass, fail or no-runtime (hq finding 2026-11-20-local-model-session-summary). |
 | coordinator-cpu | `chat-open.sh --coordinator-cpu` | Whole-renderer CPU on a 10,000-row chat with twenty ACP children updating at 1 Hz. Saves raw CPU intervals, daemon tick receipts, a JavaScript profile and a macOS sample. |
@@ -120,6 +121,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `dev-loop/bound.py` | Each loop's p50 over the Monte Carlo critical path of its stage floors; writes report.json. | goal dev-loop-ceiling | 2026-11-21 | active |
 | `app-try-plan.py` | Times hot-verify.py's snapshot() of the checkout itself, throwaway vs kept index copy vs status-led add (app-try-plan bench). | goal team-dev-build-is-swap | 2026-11-28 | active |
 | `app-try-apply.py` | Times a repeat `app try dir:`'s web apply of an unchanged tree: key hash plus bundle copy vs the kept tree id. | goal team-dev-build-is-swap | 2026-11-29 | active |
+| `app-try-phases.sh` | A cold `cmux app try channel` (and `app try <pointer sha>`) on a side copy of the published NIGHTLY, per-phase ms from `app try status` per run (fetch after cmux#68161). | Leo, "improve the shit out of cmux app try" | 2026-11-30 | active |
 
 ## Launch and update
 
