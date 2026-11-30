@@ -41,8 +41,8 @@ permissions:
   actions: write
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -216,7 +216,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -536,7 +538,7 @@ jobs:
           name: rustfmt-${{ matrix.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/rustfmt.patch
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: cargo clippy
         working-directory: cmux-tui
@@ -568,7 +570,7 @@ jobs:
           name: panic-clippy-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # cmux-rd-ffi is in the app FFI workspace (cmux-app-ffi, outside
       # cmux-tui's --workspace), so the cmux-tui lint/test steps never build it. Its tests pin the C header
@@ -1005,7 +1007,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -1238,7 +1242,7 @@ jobs:
           name: optchat-chief-lock-${{ inputs.commit }}
           path: Native/OptChat/optchat-chief/Cargo.lock
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Require committed Chief lockfile
         run: git diff --exit-code -- Native/OptChat/optchat-chief/Cargo.lock
@@ -1537,6 +1541,7 @@ jobs:
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
       - name: Optional Iroh route and auth tests
+        timeout-minutes: 15
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1554,6 +1559,7 @@ jobs:
           done
 
       - name: crossterm parser tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1566,6 +1572,7 @@ jobs:
           cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1577,6 +1584,9 @@ jobs:
           cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
+        # Bounded: after a red `cargo test` it ran on to the 90 min job timeout (run 46346178470, test (linux)
+        # cancelled at 90 min against a 9.3 min mean). A hang ends at this step, and the job reports the red.
+        timeout-minutes: 20
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1588,6 +1598,7 @@ jobs:
           python3 scripts/smoke-tui.py
 
       - name: Detach/reattach smoke test
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -2013,7 +2024,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
