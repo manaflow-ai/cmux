@@ -77,6 +77,22 @@ pub struct Divider {
     pub minimum_b: f64,
 }
 
+impl Divider {
+    /// Every field, in order; the tree and the test baseline both build dividers through this.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: String,
+        axis: SplitAxis,
+        frame: Rect,
+        hit_frame: Rect,
+        container: Rect,
+        minimum_a: f64,
+        minimum_b: f64,
+    ) -> Self {
+        Self { id, axis, frame, hit_frame, container, minimum_a, minimum_b }
+    }
+}
+
 /// What one change moved: the panes whose rect changed (with the new rect), the dividers whose geometry
 /// changed, and what a structural change removed. A pane not listed keeps its frame and its shape.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
