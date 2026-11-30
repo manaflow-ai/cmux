@@ -111,6 +111,49 @@ fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
     last.and_then(turn_evidence)
 }
 
+impl Hub {
+    /// This host's broken harness sign-ins for its health's `signIn` (`placement::sign_in`):
+    /// each chat's newest turn that says something of its agent's own login, and each harness
+    /// check that read it signed out or expired. A failure on an API key is that key's, not the
+    /// host's login, and says nothing here; so does a check that reads it signed in.
+    pub(crate) fn sign_in_census(&self) -> Value {
+        use crate::placement::sign_in::{Evidence, Seen, census};
+        let mut evidence = Vec::new();
+        for s in self.session_handles() {
+            let seen = s.read_meta(|meta| {
+                let turn = session_evidence(meta)?;
+                if turn.credential.is_some_and(|c| c != Credential::Login) {
+                    return None;
+                }
+                let seen = match turn.state {
+                    State::Ready => Seen::Ready,
+                    State::SignedOut => Seen::SignedOut,
+                    State::Expired => Seen::Expired,
+                    State::Unknown => Seen::Changed,
+                    _ => return None,
+                };
+                Some(Evidence {
+                    harness: meta.harness.clone(),
+                    at: turn.at,
+                    seen,
+                    detail: turn.detail,
+                })
+            });
+            evidence.extend(seen);
+        }
+        for row in self.health.rows() {
+            let seen = match row.auth {
+                Auth::SignedOut => Seen::SignedOut,
+                Auth::Expired => Seen::Expired,
+                Auth::SignedIn | Auth::Unknown => continue,
+            };
+            let detail = row.auth_detail.unwrap_or_else(|| "its harness check".into());
+            evidence.push(Evidence { harness: row.id, at: row.checked_at, seen, detail });
+        }
+        census(evidence, now_ms())
+    }
+}
+
 /// Terminal logins do not call agent_login/finish. A dedicated credential file written after
 /// the failed turn is evidence of a replacement, never evidence that the replacement works.
 /// Read metadata only; settings files and the keychain are deliberately not probed here.
@@ -841,6 +884,6 @@ fn target_home(
     picked.and_then(|(r, _)| r.file.account_home.as_ref().map(PathBuf::from)).or(pinned)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_auth_tests.rs"]
 mod tests;
