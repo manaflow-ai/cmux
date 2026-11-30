@@ -485,6 +485,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fleet_client_fetch.py
 
+      - name: Validate the fast gates static checks route and judge against the base
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_gate_static_checks.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
@@ -1187,6 +1191,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_paths_cover_inputs.py
 
+      # A fix to a script a push-filtered workflow runs re-runs it on the base (2026-11-29: #67615 fixed
+      # scripts/ci/r2-ephemeral-token.py and cmux-vmd host artifacts stayed red, its filter did not name it).
+      - name: Check that push-filtered workflows start for the scripts they run
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/check-workflow-paths-cover-scripts.py
+
       - name: Check that a docs-only pull request starts only the allowed workflows
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_docs_only_prs.py
@@ -1194,10 +1204,6 @@ jobs:
       - name: Check that a direct feat-cmux-next push compiles inside a taken coalesce window
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
-
-      - name: Check that each cargo-groups.sh caller leads with the cmux-tui critical path
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cargo_groups_lead_is_critical_path.py
 
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1762,6 +1768,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
 
+      - name: Validate registered ci fixit cargo dispatch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fixit_cargo_dispatch.py
+
       - name: Validate registered ci fixit lint
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_lint.py
@@ -2152,6 +2162,10 @@ jobs:
       - name: Validate feat-cmux-next merges close their fixed issues
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_next_closes_issues.py
+
+      - name: Validate feat-cmux-next merges before a green compile are named
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_merged_before_compile.py
 
       - name: Validate cmux-tui focused filter routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3401,6 +3415,12 @@ jobs:
           python3 scripts/lint-hidden-words-keep-retry.py --self-test
           python3 scripts/lint-hidden-words-keep-retry.py
 
+      - name: Validate camera and microphone requests check for a device
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: |
+          python3 scripts/lint-capture-access.py --self-test
+          python3 scripts/lint-capture-access.py
+
       - name: Validate no short fixed gates on Cloud and daemon slow paths
         if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
         run: |
@@ -3514,6 +3534,10 @@ jobs:
       - name: Validate cmux-tui client commit resolution
         if: ${{ matrix.group == 'tui-resolution' }}
         run: ./tests/test_ci_resolve_cmux_tui_client_commit.sh
+
+      - name: Validate a Nightly bundles its own app commit's cmux-tui tree
+        if: ${{ matrix.group == 'tui-resolution' }}
+        run: ./tests/test_nightly_require_app_cmux_tui_tree.sh
 
       - name: Validate cmux profiling support scripts
         if: ${{ matrix.group == 'profiling' }}

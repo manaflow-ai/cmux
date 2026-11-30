@@ -62,3 +62,22 @@ fn a_move_the_cloud_did_not_answer_says_why_and_can_be_asked_again() {
     let retryable = silent.data.as_ref().and_then(|data| data.get("retryable"));
     assert_eq!(retryable, Some(&json!(true)));
 }
+
+/// A move this computer could not send for want of a cmux sign-in says so, and can be asked
+/// again once signed in: not "the Cloud did not answer" (chat-move readback pass 5, run
+/// 46331554035, read `auto.unreachable` for a copy that had not signed in yet).
+#[test]
+fn a_move_with_no_sign_in_says_sign_in_and_can_be_asked_again() {
+    let unsigned = AutoCloudError::signed_out("cmux is not signed in");
+    let error = move_error(&unsigned, MoveTo::Cloud);
+    assert_eq!(reason(&error), Some("auto.signed_out"));
+    assert!(error.message.contains("not signed in"), "{}", error.message);
+    assert!(!error.message.contains("did not answer"), "{}", error.message);
+    let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
+    assert_eq!(retryable, Some(&json!(true)));
+    let request = super::super::tasks::cloud_error(&unsigned);
+    assert_eq!(reason(&request), Some("auto.signed_out"));
+    // No answer at all is still the Cloud's silence.
+    let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Cloud);
+    assert_eq!(reason(&silent), Some("auto.unreachable"));
+}
