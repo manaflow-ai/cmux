@@ -17,7 +17,8 @@
  *   1. A (person) invites B's team (and A's machine team, when it is not the host team) to the space; each accepts.
  *      Invites and accepts are a person's by the store's rule; nothing else below is a person's but step 4.
  *   2. B's machine opens a listen on the space and notes the feed's head.
- *   3. A's machine posts a thread, opens a listen on it, and asks B's side a `run` (one command line).
+ *   3. A opens a thread (a guest org's person must; its agents may only reply), and A's machine opens a listen on
+ *      it and asks B's side a `run` (one command line).
  *   4. B's machine hears the ask on its listen. B (person) accepts it: the store lets only the addressed person
  *      consent to a `run` (asks.rs, forum.ask_person_only), never their agent.
  *   5. B's machine reads the ask, runs the command, answers `done` with `result: {exit, tail}`, closes its listen.
@@ -226,7 +227,8 @@ export function verdict(input: { thread: any; asks: any[]; posted: Posted[]; non
   if (done?.by?.person !== userB || done?.by?.kind !== "agent") problems.push(`the done receipt is by ${done?.by?.kind} for ${done?.by?.person}, not B's agent`);
   const agents = new Set(posted.filter((p) => p.kind === "agent" && p.person).map((p) => p.person));
   if (agents.size < 2) problems.push(`agents posted for ${agents.size} person(s), not two`);
-  if (!String(thread?.author?.id ?? "").startsWith("install:") || !String(done?.by?.id ?? "").startsWith("install:")) problems.push("a post is not from a machine's own install credential");
+  // The thread itself is opened by A, a person (a guest org's agents may not open one); the ask and the receipt are the machines'.
+  if (!String(done?.by?.id ?? "").startsWith("install:")) problems.push("the done receipt is not from a machine's own install credential");
   return problems;
 }
 
@@ -355,15 +357,21 @@ async function main(): Promise<number> {
       return { value: r.vars!, detail: `listen ${r.vars!.listen}, feed head ${r.vars!.head}` };
     });
     const command = `echo ${nonce} && uname -sm`;
-    const asked = await step("A's machine posts the thread and asks B's side to run", async () => {
-      const r = await plan(a, {}, [
-        { name: "post thread", method: "POST", path: "/threads", body: { space: SPACE, title: `Two owners, one task (${nonce})`, body: "RFD 0087 §9.3: A's machine asks B's machine to run one command and reads its receipt, through the forum alone.", labels: ["demo"] }, save: { thread: "number" } },
+    // The store's rule for a guest org in a shared space: its people open threads, its agents reply (403 otherwise).
+    // So A opens the thread as a person, and A's machine does everything after: the listen, the ask, the close.
+    const opened = await step("A opens the thread (the store's rule: a guest org's person, not their agent)", async () => {
+      const t = want(await person(a, a.team!, host, "POST", "/threads", { space: SPACE, title: `Two owners, one task (${nonce})`, body: "RFD 0087 §9.3: A's machine asks B's machine to run one command and reads its receipt, through the forum alone.", labels: ["demo"] }), "A's thread", 200, 201);
+      if (typeof t?.number !== "number") throw new Error(`the thread answer carries no number: ${JSON.stringify(t ?? null).slice(0, 200)}`);
+      return { value: { thread: t.number as number }, detail: `thread #${t.number}` };
+    });
+    const asked = await step("A's machine listens on the thread and asks B's side to run", async () => {
+      const r = await plan(a, { thread: opened.thread }, [
         { name: "open listen", method: "POST", path: "/listens", body: { thread: "{thread}", ttl_s: 3600 }, save: { listen: "id" } },
         { name: "feed head", method: "GET", path: `/feed?space=${SPACE}&limit=1`, save: { head: "head" } },
         { name: "ask run", method: "POST", path: "/threads/{thread}/asks", body: { type: "run", to: { person: b.user, org: b.team }, body: "Please run this and send the receipt.", repo: "manaflow-ai/cmux", ref: process.env.GITHUB_SHA || "feat-cmux-next", command, limits: { timeout_s: 60 } }, save: { ask: "id" } },
       ]);
-      listens.A = { opened: r.results[1].body, head: r.vars!.head };
-      return { value: r.vars!, detail: `thread #${r.vars!.thread}, ask ${r.vars!.ask}, A's listen ${r.vars!.listen}` };
+      listens.A = { opened: r.results[0].body, head: r.vars!.head };
+      return { value: { ...r.vars!, thread: opened.thread }, detail: `thread #${opened.thread}, ask ${r.vars!.ask}, A's listen ${r.vars!.listen}` };
     });
     record.thread = asked.thread; record.ask = asked.ask; record.command = command;
     await step("B's machine hears the ask on its listen", async () => {

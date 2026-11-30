@@ -1,7 +1,7 @@
 name: Forum two-owner run (staging)
 
 # RFD 0087 §9.3, recorded without a human's VM (scripts/cmux-next/forum-two-owner-run.ts): two people, the agent
-# test account and a brand-new account, each create one Cloud machine on staging. A's machine posts a thread and a
+# test account and a brand-new account, each create one Cloud machine on staging. A opens a thread, A's machine posts a
 # `run` ask in a forum space both teams reach; B's machine opens a listen, hears the ask, runs the command and
 # answers `done` with {exit, tail}; A's machine hears the receipt and closes the thread. Every post is made on a
 # machine with that machine's own install credential, minted and dropped there. Two steps are a person's, by the
