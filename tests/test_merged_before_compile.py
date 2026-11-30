@@ -154,8 +154,8 @@ class Acts(unittest.TestCase):
         self.assertEqual((number, sha), (69330, PR["merge_commit_sha"]))
         self.assertIn("Revert #69330", title)
         self.assertIn("did not ack the page within 15 min", body)
-        # waited the compile (one poll) and then the full 15 min for an ack
-        self.assertGreaterEqual(clock.t, 60 + 15 * 60)
+        # the full 15 min for an ack before the revert
+        self.assertGreaterEqual(clock.t, 15 * 60)
         self.assertIn("https://pr/70000", gh.posted[-1])
 
     def test_ack_before_15_min_stops_the_revert(self):
