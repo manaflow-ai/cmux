@@ -130,26 +130,32 @@ extension WindowManager {
     /// An action run without view-change permission shows nothing. The window
     /// swaps its content in this turn, not on its observation hop (I6).
     func show(workspaceID: String, in state: WindowState, from origin: ShowOrigin = .anywhere) {
-        guard ActionRunScope.viewChangeAllowed() else { return }; if let mac = services.agentTabs.frontedChats.mac(showingWorkspace: workspaceID) { return CloudFrontedChats.show(mac, in: state, from: origin, windows: self) } // a Cloud chat a Mac tab shows in place shows there (CloudFrontedChats)
-        let value = registry.value
+        let value = registry.value, fronted = services.agentTabs.frontedChats.mac(showingWorkspace: workspaceID), thisWindow = origin == .thisWindow
+        let owner = value.owner(of: workspaceID).flatMap { $0 == state.id ? nil : $0 }, ownerTarget = owner.flatMap { liveController(for: $0) }
+        // window_membership_show: a Mac tab's in-place chat, its open window, a refused sidebar pick (cmux#37371), or a claim here.
+        let route = WindowMembershipRules.show(viewChangeAllowed: ActionRunScope.viewChangeAllowed(), fronted: fronted != nil, thisWindow: thisWindow, guestHere: value.isGuest(workspaceID, in: state.id), otherOwner: owner != nil,
+                                               ownerOpen: owner.map { value.window($0)?.isOpen == true } ?? false, ownerLive: ownerTarget != nil, heldCloud: isHeldCloudWorkspace(workspaceID), windowIncognito: value.isIncognito(state.id),
+                                               ephemeral: EphemeralWorkspaces.isEphemeral(workspaceID, self), normalOpen: value.mostRecentOpen(incognito: false) != nil)
+        if route == .fronted, let fronted { return CloudFrontedChats.show(fronted, in: state, from: origin, windows: self) } // a Cloud chat a Mac tab shows in place (CloudFrontedChats)
+        if route == .refuse { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
+        guard route == .owner || route == .claim else { return }
         if DebugWorkspaceSwitch.timer.isRecording, let timed = controller(for: value.owner(of: workspaceID) ?? state.id) ?? controller(for: state.id) {
             DebugWorkspaceSwitch.began(timed)
         }
-        if origin == .anywhere, !value.isGuest(workspaceID, in: state.id), let owner = value.owner(of: workspaceID), owner != state.id, value.window(owner)?.isOpen == true,
-           let target = liveController(for: owner) {
+        if route == .owner, let target = ownerTarget {
             select(workspaceID, in: target.state, via: "show")
             target.showWorkspace(requested: target.state.workspaceID)
             bringToFront(target)
             return
         }
-        // A sidebar pick never files a held normal Cloud workspace into another open window (cmux#37371).
-        if origin == .thisWindow, isHeldCloudWorkspace(workspaceID), value.isIncognito(state.id), !EphemeralWorkspaces.isEphemeral(workspaceID, self), value.mostRecentOpen(incognito: false) != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
         let openBefore = Set(value.openWindows.map(\.id))
         claim(workspaceID: workspaceID, in: state)
         // An unowned ephemeral workspace went to its own incognito window: that window shows it.
-        if !registry.value.isGuest(workspaceID, in: state.id), let owner = registry.value.owner(of: workspaceID), owner != state.id, let target = liveController(for: owner) {
+        let after = registry.value, newOwner = after.owner(of: workspaceID).flatMap { $0 == state.id ? nil : $0 }, target = newOwner.flatMap { liveController(for: $0) }
+        let plan = WindowMembershipRules.showAfterClaim(thisWindow: thisWindow, guestHere: after.isGuest(workspaceID, in: state.id), otherOwnerLive: target != nil, ownerWasOpen: newOwner.map(openBefore.contains) ?? false)
+        if plan.inOwner, let target {
             target.showWorkspace(requested: target.state.workspaceID)
-            if origin.raisesOwner(ownerWasOpen: openBefore.contains(owner)) { bringToFront(target) }
+            if plan.raises { bringToFront(target) }
             return
         }
         liveController(for: state.id)?.showWorkspace(requested: state.workspaceID)
@@ -181,17 +187,16 @@ extension WindowManager {
     /// showing it.
     func reveal(workspaceID: String) -> WindowController? {
         let value = registry.value
-        let shows = ActionRunScope.viewChangeAllowed()
-        if let owner = actingWindow(for: workspaceID), value.window(owner)?.isOpen == true, let target = controller(for: owner) {
-            if shows { select(workspaceID, in: target.state, via: "reveal") }
+        let target = actingWindow(for: workspaceID).flatMap { value.window($0)?.isOpen == true ? controller(for: $0) : nil }
+        let plan = WindowMembershipRules.reveal(viewChangeAllowed: ActionRunScope.viewChangeAllowed(), ownerOpen: target != nil, hasActive: active != nil)
+        if plan.route == .owner, let target {
+            if plan.shows { select(workspaceID, in: target.state, via: "reveal") }
             return target
         }
-        if let active {
-            claim(workspaceID: workspaceID, in: active.state, select: shows)
-            // An unowned ephemeral workspace went to its own incognito window, not the active one.
-            return registry.value.owner(of: workspaceID).flatMap { controller(for: $0) } ?? active
-        }
-        return openWindow(workspaces: [workspaceID])
+        guard plan.route == .claimActive, let active else { return openWindow(workspaces: [workspaceID]) }
+        claim(workspaceID: workspaceID, in: active.state, select: plan.shows)
+        // An unowned ephemeral workspace went to its own incognito window, not the active one.
+        return registry.value.owner(of: workspaceID).flatMap { controller(for: $0) } ?? active
     }
 
     /// Moves `workspaceID` into `state`'s window and selects it there. Use
@@ -202,38 +207,30 @@ extension WindowManager {
     /// `select` false files it into the window without showing it
     /// (Option on a drop, or a move this client's user did not start).
     func claim(workspaceID: String, in state: WindowState, select requested: Bool = true) {
-        // An action run without view-change permission never shows it.
-        let shows = requested && ActionRunScope.viewChangeAllowed()
-        if registry.value.crossesIncognito([workspaceID], to: state.id) {
-            services.registry.refuse(RefusalStrings.incognitoMismatch)
-            return
-        }
-        // A held Cloud workspace (its machine nobody had opened here) enters only a window of its
-        // kind: an ephemeral one an incognito window, a normal one a normal window.
-        if isHeldCloudWorkspace(workspaceID), EphemeralWorkspaces.isEphemeral(workspaceID, self) != registry.value.isIncognito(state.id) {
-            fileHeldWorkspace(workspaceID, select: shows)
-            return
-        }
+        let value = registry.value, viewChangeAllowed = ActionRunScope.viewChangeAllowed()
+        // A workspace of another room, asked only of a shown claim with spaces off (#48355).
+        let room = requested && viewChangeAllowed && !spacesOn ? WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) : nil
+        let target = room == nil ? nil : openOwner(of: workspaceID).flatMap { controller(for: $0) }
+        // window_membership_claim: an incognito crossing is refused; a held Cloud workspace enters only a window of its kind; one listed here is selected,
+        // never taken; another room's shows in its open window, else a window of its own on that room; unshown and not reported yet, it lands quietly.
+        let plan = WindowMembershipRules.claim(requested: requested, viewChangeAllowed: viewChangeAllowed, crossesIncognito: value.crossesIncognito([workspaceID], to: state.id), heldCloud: isHeldCloudWorkspace(workspaceID),
+                                               ephemeral: EphemeralWorkspaces.isEphemeral(workspaceID, self), windowIncognito: value.isIncognito(state.id), pending: claims.pending[workspaceID] != nil,
+                                               unknown: services.machines.workspace(id: workspaceID) == nil, listed: value.lists(workspaceID, in: state.id), spacesOn: spacesOn, otherRoom: room != nil, openOwner: target != nil)
+        let shows = plan.shows
+        if plan.route == .refuse { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
+        if plan.route == .fileHeld { return fileHeldWorkspace(workspaceID, select: shows) }
         protectIfUnknown([workspaceID], window: state.id)
-        // Not reported yet: it lands when the daemon reports it, shown only
-        // when asked (reconcileMembership).
-        if !shows, claims.pending[workspaceID] != nil { claims.quiet.insert(workspaceID) }
-        // Listed here, as its own or as a view of another window's (a shared space): selected, never taken.
-        if registry.value.lists(workspaceID, in: state.id) {
-            if shows { select(workspaceID, in: state, via: "claim") }
+        if plan.quiet { claims.quiet.insert(workspaceID) }
+        if plan.route == .listed || plan.route == .ownerSelects {
+            if let shown = plan.route == .listed ? (shows ? state : nil) : target?.state { select(workspaceID, in: shown, via: "claim") }
             return
         }
-        // A workspace of another room: the window enters that room first, so the selection repair
-        // after the move finds it shown there and picks it (Home took a second click otherwise).
-        // Spaces off (#48355): this window keeps its view. A workspace of another space shows in its open window, else
-        // opens in a window of its own on its space.
-        if shows, !spacesOn, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
-            if let owner = openOwner(of: workspaceID), let target = controller(for: owner) { return select(workspaceID, in: target.state, via: "claim") }
+        if plan.route == .openInRoom, let room {
             let windowID = UUID().uuidString.lowercased()
             self.state(for: windowID).enterProfile(room)
-            openWindow(id: windowID, workspaces: [workspaceID])
-            return
+            openWindow(id: windowID, workspaces: [workspaceID]); return
         }
+        // The window enters the workspace's room first, so the selection repair after the move finds it shown.
         if shows { enterProfile(of: workspaceID, in: state) }
         transition(select: shows ? [state.id: [workspaceID]] : [:], gesture: true) { $0.move([workspaceID], to: state.id) }
         fileOpenedMachine(of: workspaceID, into: state.id)
@@ -255,13 +252,14 @@ extension WindowManager {
     /// window; a normal one joins the most recent open normal window, else opens one.
     func fileHeldWorkspace(_ workspaceID: String, select: Bool) {
         // Placed meanwhile (opening its machine's other workspace re-ran reconcile): it stays there.
-        guard registry.value.owner(of: workspaceID) == nil, !services.agentTabs.frontedChats.workspaceIDs.contains(workspaceID) else { return } // nor one a Mac tab shows in place (CloudFrontedChats)
-        if EphemeralWorkspaces.isEphemeral(workspaceID, self) {
-            openWindow(workspaces: [workspaceID], incognito: true, behind: !select)
-        } else if let normal = registry.value.mostRecentOpen(incognito: false), let state = states[normal] {
-            claim(workspaceID: workspaceID, in: state, select: select)
-        } else {
-            openWindow(workspaces: [workspaceID], behind: !select)
+        // Nor one a Mac tab shows in place (CloudFrontedChats).
+        let normal = registry.value.mostRecentOpen(incognito: false).flatMap { states[$0] }
+        let placed = registry.value.owner(of: workspaceID) != nil || services.agentTabs.frontedChats.workspaceIDs.contains(workspaceID)
+        switch WindowMembershipRules.fileHeld(placed: placed, ephemeral: EphemeralWorkspaces.isEphemeral(workspaceID, self), normalWindow: normal != nil) {
+        case .none: return
+        case .incognitoWindow: openWindow(workspaces: [workspaceID], incognito: true, behind: !select)
+        case .claimNormal: if let normal { claim(workspaceID: workspaceID, in: normal, select: select) }
+        case .newWindow: openWindow(workspaces: [workspaceID], behind: !select)
         }
     }
 
@@ -295,23 +293,20 @@ extension WindowManager {
     /// window and a normal one is refused with a message).
     @discardableResult
     func moveWorkspaces(_ ids: [String], toWindow windowID: String, select: Bool = true, keepingSpace: Bool = false) -> Bool {
-        let select = select && ActionRunScope.viewChangeAllowed()
-        guard registry.value.window(windowID)?.isOpen == true, !ids.isEmpty else { return false }
-        if registry.value.crossesIncognito(ids, to: windowID) {
-            services.registry.refuse(RefusalStrings.incognitoMismatch)
-            return false
-        }
+        let state = states[windowID], windowOpen = registry.value.window(windowID)?.isOpen == true
+        let room = state.flatMap { state in ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first }
+        let plan = WindowMembershipRules.move(select: select, viewChangeAllowed: ActionRunScope.viewChangeAllowed(), windowOpen: windowOpen, empty: ids.isEmpty, crossesIncognito: windowOpen && !ids.isEmpty && registry.value.crossesIncognito(ids, to: windowID),
+                                              spacesOn: spacesOn, incognitoSpace: incognitoSpaces[windowID] != nil, hasState: state != nil, keepingSpace: keepingSpace, firstRoom: room)
+        let select = plan.select
+        if plan.route == .refuse { services.registry.refuse(RefusalStrings.incognitoMismatch) }
+        guard plan.route == .move else { return false }
         // Before the move, so the selection repair after it finds them shown there. A window on another space
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
         // Spaces off (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if !spacesOn, incognitoSpaces[windowID] == nil, let state = states[windowID] {
-            pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
-        } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
-           let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {
-            state.enterProfile(room)
-        }
+        if plan.space == .pin, let state { pin(ids, to: state.profileID, selectIn: select ? windowID : nil) }
+        if plan.space == .enterRoom, let state, let room { state.enterProfile(room) }
         transition(select: select ? [windowID: ids] : [:], gesture: true) { $0.move(ids, to: windowID) }
         return true
     }
@@ -328,21 +323,18 @@ extension WindowManager {
     @discardableResult
     func openWindow(id: String = UUID().uuidString.lowercased(), workspaces: [String], frame: CGRect? = nil,
                     incognito: Bool = false, behind: Bool = false) -> WindowController? {
-        // A window an action run without view-change permission opens
-        // appears behind, never key.
-        let behind = behind || !ActionRunScope.viewChangeAllowed()
-        // Ephemeral workspaces no window lists (an unopened Cloud machine's) open an incognito window.
-        let incognito = incognito || (!workspaces.isEmpty && workspaces.allSatisfy(holdsUnownedEphemeral))
-        // Held Cloud workspaces of the other kind (a mixed batch) go to a window of their own kind after.
-        let misfits = workspaces.filter { isHeldCloudWorkspace($0) && EphemeralWorkspaces.isEphemeral($0, self) != incognito }
-        let workspaces = workspaces.filter { !misfits.contains($0) }
+        // window_membership_open: a window an action run without view-change permission opens appears behind; ephemeral workspaces no window lists open an
+        // incognito window; held Cloud workspaces of the other kind go to a window of their own kind after; a mix of incognito and normal windows' opens nothing.
+        let value = registry.value, plan = WindowMembershipRules.open(workspaces.map { id in
+            WindowMembershipRules.OpenWorkspace(id: id, unownedEphemeral: holdsUnownedEphemeral(id), heldCloud: isHeldCloudWorkspace(id), ephemeral: EphemeralWorkspaces.isEphemeral(id, self), ownerIncognito: value.owner(of: id).map(value.isIncognito))
+        }, incognito: incognito, behind: behind, viewChangeAllowed: ActionRunScope.viewChangeAllowed())
+        let (behind, incognito, misfits, workspaces) = (plan.behind, plan.incognito, plan.misfits, plan.workspaces)
         guard !workspaces.isEmpty else {
             for id in misfits { fileHeldWorkspace(id, select: !behind) }
             return misfits.first.flatMap { registry.value.owner(of: $0) }.flatMap { controller(for: $0) }
         }
         defer { for id in misfits { fileHeldWorkspace(id, select: false) } }
-        let kinds = Set(workspaces.compactMap { registry.value.owner(of: $0) }.map(registry.value.isIncognito))
-        if kinds.count > 1 || (incognito && kinds == [false]) {
+        if plan.refuse {
             services.registry.refuse(RefusalStrings.incognitoMismatch)
             return nil
         }
@@ -560,7 +552,7 @@ extension WindowManager {
     /// holds them, in no sidebar. Returns the workspaces of each Cloud machine in `machines` (its
     /// live workspace ids) that has none `opened` and `opensMachine` (not only agent chats: a Cloud chat's own joins alone; cmux#45947).
     static func unopenedCloudWorkspaces(_ machines: [[String]], opensMachine: (String) -> Bool = { _ in true }, opened: (String) -> Bool) -> Set<String> {
-        Set(machines.filter { !$0.contains { opened($0) && opensMachine($0) } }.joined().filter { !opened($0) })
+        Set(WindowMembershipRules.unopenedCloud(machines.map { $0.map { WindowMembershipRules.CloudWorkspace(id: $0, opened: opened($0), opensMachine: opensMachine($0)) } }))
     }
 
     func opensMachine(_ id: String) -> Bool { services.machines.workspace(id: id)?.0.holdsOnlyAgentChats != true }
@@ -573,17 +565,14 @@ extension WindowManager {
     /// True when `id` is known gone: its machine is loaded and lacks it, or
     /// it was never seen and every machine that could hold it has loaded.
     func isDead(_ id: String) -> Bool {
-        if claims.pending[id] != nil || services.machines.workspace(id: id) != nil { return false }
-        if let machine = seenMachine[id] {
-            // Its machine connected and loaded without it: gone. Connecting or paused: it waits.
-            if let daemon = services.machines.daemon(machine: machine) { return daemon.store.isLoaded }
-            // An SSH machine or server with no session this run was forgotten (it is in no Cloud list).
-            guard MachineRegistry.isCloudMachineID(machine) else { return cloudSettled }
-            // A Cloud machine with no daemon this run is gone only if it left the account, never because
-            // the Cloud is not connected (signed out, turned off, its list not loaded; P-AUSTIN B7b).
-            return cloudList(services.cloud).machineLeft(listed: services.machines.anyDaemon(machine: machine) != nil)
-        }
-        return services.machines.local.store.isLoaded && cloudSettled
+        // window_membership_dead: its machine connected and loaded without it; an SSH machine or server with no session this run once the Cloud settled; a Cloud
+        // machine with no daemon only if it left the account, never because the Cloud is not connected (P-AUSTIN B7b); never seen, once every machine loaded.
+        let alive = claims.pending[id] != nil || services.machines.workspace(id: id) != nil, machine = alive ? nil : seenMachine[id]
+        let daemon = machine.flatMap { services.machines.daemon(machine: $0) }, cloud = daemon == nil && machine.map(MachineRegistry.isCloudMachineID) == true
+        let seen: WindowMembershipRules.SeenMachine = machine == nil ? .unseen : daemon != nil ? .daemon : cloud ? .cloud : .forgotten
+        let left = cloud && cloudList(services.cloud).machineLeft(listed: machine.flatMap { services.machines.anyDaemon(machine: $0) } != nil)
+        let member = WindowMembershipRules.Member(id: id, alive: alive, seen: seen, loaded: daemon?.store.isLoaded == true, machineLeft: left)
+        return !WindowMembershipRules.dead([member], localLoaded: services.machines.local.store.isLoaded, cloudSettled: !alive && cloudSettled).isEmpty
     }
 
     /// Where a previous launch last saw each saved workspace (`WindowStateDocument.workspaceMachines`),
