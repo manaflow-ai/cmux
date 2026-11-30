@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46325139165",
+  "recorded_at": "2026-11-30T00:00:42Z",
+  "reason": "cmux-tui c929d8e6152d changes the image's cmux-tui (pinned 41836566fad7)",
+  "dry_run": false,
+  "cmux_tui": "c929d8e6152d3a61233e6b427b552d865806b049",
+  "fixes": [
+    {
+      "sha": "036a7945c7762eb9726bd229848078d11c90e88f",
+      "mergedAt": "2026-11-29T15:14:03-08:00",
+      "subject": "screen share: images and files over the clipboard (proto, Mac and X11 hosts, viewer FFI) (#67773)"
+    },
+    {
+      "sha": "0f6b52ae7c6128f259d4db6cea7525c3556ca5dd",
+      "mergedAt": "2026-11-29T15:10:53-08:00",
+      "subject": "Cloud: every new Cloud chat makes its own machine, never reuses one (#68875)"
+    },
+    {
+      "sha": "c74dfdb7857a65df6381a2d9d76a238ab7c7b4a5",
+      "mergedAt": "2026-11-29T23:10:22Z",
+      "subject": "cmux-vmd: jail review follow-ups (#67046 F1-F3, #67622 F1-F4) (#67793)"
+    },
+    {
+      "sha": "32e519b7d67481d8f1c8588da9a6eb4bbc890feb",
+      "mergedAt": "2026-11-29T23:08:56Z",
+      "subject": "Auto-update for a busy person: a staged update installs at a natural break after two hours (#61533)"
+    },
+    {
+      "sha": "cdd3d9160bdae7b4826d590044d4ef06e847a597",
+      "mergedAt": "2026-11-29T15:08:08-08:00",
+      "subject": "base red: cmux-tui-lib back inside its panic ratchet row"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T00:00:42Z",
+    "snapshot_id": "sh-deb288c5401e43ca8d94c2b58526d43f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46325139165): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2a2b2c1800985fc869efba74f1e8537a6ca092bd",
+    "image": "cloud-native-auto-c929d8e6-46325139165-1",
+    "revision": "ci-46325139165-1",
+    "at": "2026-11-30T00:00:42Z"
+  },
+  "rolled_back": false
+}
