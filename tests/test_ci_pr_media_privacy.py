@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -405,6 +407,41 @@ class ScanTests(RepoCase):
         self.assertEqual(report["marker"], third)
         self.assertEqual([item["path"] for item in report["files"]], ["2/leak.png"])
         self.assertEqual(privacy.chunk_boundaries(self.work, start, third)[-1], third)
+
+    def test_files_in_a_chunk_are_read_in_parallel(self) -> None:
+        start = self.commit({"README.md": "hi"})
+        end = self.commit({f"{n}/x.png": str(n) for n in range(6)})
+        live, peak, lock = [0], [0], threading.Lock()
+
+        def slow(ocr, repo, commit, path):
+            with lock:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+            time.sleep(0.05)
+            with lock:
+                live[0] -= 1
+            return ["ok"]
+
+        with mock.patch.dict(os.environ, {"PR_MEDIA_SCAN_WORKERS": "4"}), \
+                mock.patch.object(privacy, "ocr_lines", side_effect=slow):
+            report, _ = self.scan(start, end, apply=False)
+        self.assertGreater(peak[0], 1)
+        self.assertEqual(report["files"], [])
+
+    def test_a_failed_read_is_reported_and_the_rest_still_scan(self) -> None:
+        start = self.commit({"README.md": "hi"})
+        end = self.commit({"1/bad.png": "x", "2/leak.png": "y"})
+        real = privacy.ocr_lines
+
+        def flaky(ocr, repo, commit, path):
+            if "bad" in path:
+                raise RuntimeError("OCR exited 2")
+            return real(ocr, repo, commit, path)
+
+        with mock.patch.object(privacy, "ocr_lines", side_effect=flaky):
+            report, _ = self.scan(start, end, apply=False)
+        self.assertEqual([item["path"] for item in report["unscanned"]], ["1/bad.png"])
+        self.assertEqual([item["path"] for item in report["files"]], ["2/leak.png"])
 
     def test_no_marker_scans_nothing(self) -> None:
         end = self.commit({"5/leak.png": "x"})

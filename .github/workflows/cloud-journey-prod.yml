@@ -79,17 +79,24 @@ on:
         description: "Run acpmux exec-router conformance on the journey's machine, every routed side on a run VM (dispatch only: it forks one run VM per case)"
         type: boolean
         default: false
+      mac_back:
+        description: "Times the Mac side is cut mid-turn and the reconnect timed to the client catching up with the turn the VM finished (0-100; 0 skips it). p50/p95 land in summary.md under Time until useful work without your computer"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
 
+# A schedule queues behind its own cron. A dispatch queues only behind a dispatch asking the same thing: GitHub keeps one
+# pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
+# journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || 'dispatch' }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref) }}
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   journey:
@@ -166,6 +173,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          MACHINE_ROUTE_MODEL: ${{ vars.CMUX_JOURNEY_MACHINE_ROUTE_MODEL }}
         run: |
           set -uo pipefail
           verdict=""
@@ -189,71 +197,148 @@ jobs:
             # probe.json cuts its error at 300 characters, before the turn_error that names the limit (run 46099930567
             # ends "... usage_limi"), so the limit is read from journey.json and summary.md too, which keep the whole step.
             full="$(unzip -p "$RUNNER_TEMP/real-probe.zip" probe.json journey.json summary.md 2>/dev/null || true)"
-            if printf '%s' "$probe" | grep -q '"first_text"'; then replied=yes
+            if grep -q '"first_text"' <<<"$probe"; then replied=yes
             # Claude Code's own words for a spent login: "Claude AI usage limit reached", "You've hit your (weekly) limit",
             # "5-hour limit reached ∙ resets 3pm".
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
             # "claude.system.api_retry: attempt N/14 rate_limit" and a usage_limits record, then no reply in 300 s;
             # the gate read "reply no" and kept the login, so the next hour spent another 300 s on it).
-            elif printf '%s' "$full" | grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]"; then replied=spent
+            # A login run whose every slot was spent goes on to the team's model route by itself (claude-login-pool.ts's
+            # team-mode fallback; run 46235291578 replied that way at 06:47Z). When that fallback found no team upstream
+            # (team gateway offline: run 46239718110, 07:49Z, "team-mode fallback: infra: team upstream missing") its
+            # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
+            # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
+            # no sample. That run says the team route was down; the login route is the one that tries it again.
+            elif grep -q "team-mode fallback: infra: team upstream missing" <<<"$full"; then replied=team-down
+            elif grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]" <<<"$full"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
           done
           echo "newest real run on the login: ${verdict:-none found}"
           case "$verdict" in *"reply spent"*)
             echo "route=machine" >> "$GITHUB_OUTPUT"
-            echo "Hourly real tick on the machine's own model route: the newest real run on the login hit the usage limit (${verdict})." >> "$GITHUB_STEP_SUMMARY"
+            # The machine route answers only once the test team has a model there (a gateway or the house route): until
+            # then every machine-route tick took a machine for 25 min and failed at the reply with no model (runs
+            # 46059370159 and every hourly tick 11-26 to 11-28: model-plane.env team=none, gateway off, "Not logged in").
+            # While the repository variable CMUX_JOURNEY_MACHINE_ROUTE_MODEL is not 1 the tick ends here as a skip
+            # (no machine, no probe row, not judged), the way a spent login's tick was a skip before #58192.
+            if [ "${MACHINE_ROUTE_MODEL:-}" != 1 ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Hourly real tick skipped: no model: the login is spent (${verdict}) and the machine route has no model (CMUX_JOURNEY_MACHINE_ROUTE_MODEL is not 1)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Hourly real tick on the machine's own model route: the newest real run on the login hit the usage limit (${verdict})." >> "$GITHUB_STEP_SUMMARY"
+            fi
             ;; *)
             echo "route=login" >> "$GITHUB_OUTPUT"
             ;;
           esac
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: journey-checkout
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
           ref: ${{ inputs.journey_ref || 'refs/heads/feat-cmux-next' }}
           submodules: recursive
+      # The gate's REST fallback outlives a rate-limited job token: spare App tokens, as the failure report below
+      # (run 46272230052: git failed twice, then the compare got 403 on the spent job token). Optional: without
+      # these files or Apps the fallback asks with the job token alone.
+      - name: Check out the journey gate tools
+        if: env.SELECTED == 'true' && inputs.journey_ref != ''
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          path: .gate-tools
+          sparse-checkout: |
+            /.github/actions/spare-issue-tokens/
+            /scripts/ci/gh-spare
+          sparse-checkout-cone-mode: false
+      - name: Mint spare tokens for the journey gate
+        id: gate-spare
+        if: env.SELECTED == 'true' && inputs.journey_ref != ''
+        continue-on-error: true
+        uses: ./.gate-tools/.github/actions/spare-issue-tokens
+        with:
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       # A dispatch's journey_ref runs with the production account, so it must already be on feat-cmux-next.
       - name: The journey commit is on feat-cmux-next
         if: env.SELECTED == 'true' && inputs.journey_ref != ''
+        # Bounded: an unbounded unshallow fetch hung 70 min here until the job timeout (run 46154385519).
+        # Two 150 s fetches, then the compare with at most 60 s of rate-limit wait.
+        timeout-minutes: 8
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_SPARE_TOKENS: ${{ steps.gate-spare.outputs.cmux-bot }} ${{ steps.gate-spare.outputs.glaeda-route }}
+          GH_SPARE_WAIT_SECONDS: "60"
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          # Asked of git, not the REST compare endpoint: a spent installation REST budget failed this gate before any
-          # journey step ran (run 46107610051). Commits only (tree:0), unshallowed so merge-base can walk history.
+          # Asked of git first, not the REST compare endpoint: a spent installation REST budget failed this gate before
+          # any journey step ran (run 46107610051). Commits only (tree:0), the whole branch so merge-base can walk history.
+          # A stalled transfer aborts (low-speed limit) and retries once; only then is REST compare asked.
+          # Into a fresh, empty bare repository, never this checkout: a filtered fetch into a repository that already
+          # holds objects repacks its "local links" into the promisor pack, and git 2.56.1 aborted that repack on both
+          # tries ("BUG: builtin/pack-objects.c:5098: should_include_obj should only be called on existing objects",
+          # run 46272230052, runner cmux-gha-runner-sj-1127-091904-b8fc4d). An empty repository has no local objects.
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          deepen=()
-          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
-          git -c "http.https://github.com/.extraheader=$auth" fetch --quiet --no-tags --filter=tree:0 "${deepen[@]}" \
-            origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
-          if git merge-base --is-ancestor "$sha" refs/remotes/origin/feat-cmux-next; then
-            echo "journey commit $sha is on feat-cmux-next"
-          else
+          hist="$RUNNER_TEMP/journey-ref-history.git"
+          fetch_tip() {
+            rm -rf "$hist" && git init -q --bare "$hist" || return 1
+            timeout 150 git -C "$hist" -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+          }
+          if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
+            # The whole branch's commits are here, so a journey_ref that is absent is not on it either.
+            if git -C "$hist" merge-base --is-ancestor "$sha" refs/remotes/origin/feat-cmux-next 2>/dev/null; then
+              echo "journey commit $sha is on feat-cmux-next"; exit 0
+            fi
             echo "::error::journey_ref $sha is not on feat-cmux-next"; exit 1
           fi
+          echo "::warning::git could not fetch feat-cmux-next twice; asking the REST compare endpoint"
+          # Through gh-spare: the job token, then the spare App tokens, then the reset (bounded above).
+          gh_spare="$GITHUB_WORKSPACE/.gate-tools/scripts/ci/gh-spare"
+          [ -x "$gh_spare" ] || gh_spare=gh
+          status="$("$gh_spare" api "repos/$GITHUB_REPOSITORY/compare/feat-cmux-next...$sha" --jq .status)" || status=""
+          case "$status" in
+            behind|identical) echo "journey commit $sha is on feat-cmux-next (REST compare: $status)" ;;
+            "") echo "::error::could not tell whether journey_ref $sha is on feat-cmux-next: git fetch failed twice and REST compare did not answer"; exit 1 ;;
+            *) echo "::error::journey_ref $sha is not on feat-cmux-next (REST compare: $status)"; exit 1 ;;
+          esac
       # The shipped Linux cmux-tui, for the app's part on a warm spare (--preclaim-login: warm-spare, ready, installed
       # and the login receipt), built as the staging preclaim job below builds it.
       - name: Install Linux cmux-tui build dependencies
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config
       - name: Set up cmux-tui Rust
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
         run: echo "version=$(bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
+          # Its own cache saved a ~260 MB `setup-zig-cache-journey-...-<run_id>` entry every hourly run, which kept
+          # the repository's 10 GB cache store churning (every entry evicted within ~35 min on 2026-11-28).
+          # zig-global-cache keys it by job, Zig version and week, and saves once per key.
+          use-cache: false
+      - name: Restore the Zig global cache
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
+        uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         with:
           save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           workspaces: cmux-tui
@@ -261,19 +346,26 @@ jobs:
           cache-bin: false
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         working-directory: cmux-tui
         env:
+          # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
+          # a failed submodule fetch in the gate dropped the mirror's objects and build.rs could not resolve HEAD;
+          # run 46234700257: a stale squash dropped this pin and the panic came back).
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          # A journey_ref from before the script (cmux#65402) builds as it did.
+          if [[ -f "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh" ]]; then source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"; fi
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: env.SELECTED == 'true'
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         with:
           bun-version: "1.4.4"
       - name: Cloud journey (prod, ${{ matrix.agent == 'codex' && 'codex, ' || '' }}${{ matrix.model }} model)
@@ -287,11 +379,20 @@ jobs:
           # its weekly limit turned the real leg into skips (run 44649399953). Falls back while it is not set.
           # The hourly tick's gate picks route=machine when the login is spent: no login, the machine's own model route.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && (secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN) || '' }}
+          # The login pool (feat-cmux-next scripts/cmux-next/claude-login-pool.ts): CMUX_JOURNEY_CLAUDE_OAUTH_POOL is one
+          # setup-token per line, asked first; then the login above, then the repository's. The run takes the first slot
+          # with quota (one max_tokens 1 request each, before any machine) and writes only the slot index to probe.json;
+          # with every slot spent the run falls back to team mode (no login copied, the team's model route, login_kind=team
+          # in probe.json); a team with no route there reads as an infra skip in NOW. Unset: the login above alone.
+          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN_FALLBACK: ${{ matrix.agent == 'claude' && matrix.model == 'real' && steps.gate.outputs.route != 'machine' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           REAL_ROUTE: ${{ steps.gate.outputs.route || 'login' }}
+          NO_MODEL: ${{ steps.gate.outputs.skip }}
           CODEX_AUTH_JSON: ${{ matrix.agent == 'codex' && matrix.model == 'real' && secrets.CODEX_AUTH_JSON || '' }}
           AGENT: ${{ matrix.agent }}
           MODEL: ${{ matrix.model }}
           CMUX_TUI: ${{ steps.build-cmux-tui.outputs.path }}
+          MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells and, with the real model, the agent's. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -313,19 +414,29 @@ jobs:
             echo "$REAL_ROUTE" > "$out/route.txt"
             echo "Real model route: $REAL_ROUTE" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ "${NO_MODEL:-}" = true ]; then
+            printf '%s\n' '| result | step | ms | detail |' '|---|---|---:|---|' '| skip | real model route | 0 | no model: the login is spent and the machine route has no model; no production machine was created |' > "$out/summary.md"
+            exit 0
+          fi
           probe=cloud-chat-replies-production
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then probe=cloud-chat-replies-production-codex-stub; elif [ "$AGENT" = codex ]; then probe=cloud-chat-replies-production-codex; elif [ "$MODEL" = real ]; then probe=cloud-chat-replies-production-real-model; fi
           home_chat_args=()
-          if [ "$MODEL" = stub ]; then home_chat_args+=(--home-chat reserved); fi
+          # The stub leg replays a real run's model time to first token (CAPTURED_FIRST_TOKEN_TRACE in cloud-journey.ts),
+          # so its first text has a real-sized model term and our_path_ms (first text minus the guest's model term) is
+          # judged every hour without the journey's Claude login; the six-hourly real legs check the model term itself.
+          if [ "$MODEL" = stub ]; then home_chat_args+=(--home-chat reserved --stub-replay captured); fi
           # The "cold create (asked size)" cell is a second machine create per run, and the test team may create 20
           # an hour (cloud.rate_limited took 7 of 12 red runs on 2026-11-26). The codex stub's four runs an hour skip it;
           # the claude stub (hourly) and the real legs still prove a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
+          # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
+          case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
+          if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
-            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" "${home_chat_args[@]}"
+            --preclaim-login "$CMUX_TUI" --spare-wait 180 --cmux "$CMUX_TUI" ${home_chat_args[@]+"${home_chat_args[@]}"}
           code=$?
           { echo "### Production, $AGENT, $MODEL model"; echo; cat "$out/summary.md" 2>/dev/null || echo "(no summary written)"; } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
@@ -345,7 +456,7 @@ jobs:
       - name: Check out the failure report tools
         if: always() && env.SELECTED == 'true' && steps.gate.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -367,7 +478,7 @@ jobs:
           route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           route-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       - name: Open, update or close the red-journey issue
-        if: always() && env.SELECTED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        if: always() && env.SELECTED == 'true' && steps.gate.outputs.skip != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           GH_SPARE_TOKENS: ${{ steps.spare.outputs.cmux-bot }} ${{ steps.spare.outputs.glaeda-route }}
           GH_SPARE_WAIT_SECONDS: "600"  # after the journey, inside the job's 75 min
@@ -446,6 +557,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: preclaim-checkout
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
@@ -462,15 +574,21 @@ jobs:
       - uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Restore the Zig global cache
+        uses: ./.github/actions/zig-global-cache
       - name: Build the shipped Linux cmux-tui
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui --locked
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"

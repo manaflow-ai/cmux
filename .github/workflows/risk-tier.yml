@@ -31,7 +31,8 @@ permissions:
 env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   evidence:
@@ -53,7 +54,8 @@ jobs:
     # grade of the push before stands. 2026-11-27 14:34-15:07Z they were 33 of 147 graded runs on this job's
     # secret-jit pool (each a second grade of a head already graded, and each cancelling the push's grade in
     # flight), while risk evidence waited p50 4.5 min (peak 7-12) in that pool's queue for a 0.3 min grade.
-    if: ${{ !(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) }}
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
     name: ${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) && 'risk evidence label (ignored)' || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) && 'risk evidence title edit (ignored)' || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')) && 'risk evidence review bot edit (ignored)' || 'risk evidence' }}
     concurrency:
       group: risk-evidence-${{ github.event.pull_request.number }}${{ (((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) && format('-ignored-{0}', github.run_id) || '' }}
@@ -72,6 +74,15 @@ jobs:
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
     steps:
+      # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
+      # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
+      # 10 min limit, and the cancel took the label and freeze steps with it (7 of 7 timeouts 04:55Z 11-29,
+      # job 141231053842: the regrade ended 04:53:43Z, the job was cancelled at 04:55:00Z). The runner starts the
+      # job's clock before this step; 60 s covers that set-up. (tests/test_ci_risk_tier_rate_limit_wait.py)
+      - name: Note this job's deadline
+        timeout-minutes: 1
+        run: echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))" >> "$GITHUB_ENV"
+
       # The tip of feat-cmux-next (the branch filter makes base.ref that branch), not base.sha: base.sha
       # is the base as of the pull request's last push, so a label or description event on an older pull
       # request would grade it with an older classifier, or find none from before #21718.
@@ -128,6 +139,7 @@ jobs:
       # tests/test_ci_checkout_branch_ref_exact.py keeps every checkout on main this way.
       - name: Checkout the classifier at the tip of the pull request's base branch
         if: steps.raw.outputs.ok != 'true'
+        timeout-minutes: 3  # a stalled fetch fails the grade with this step named, not a silent 10 min cancel
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
@@ -251,9 +263,13 @@ jobs:
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
           GH_TOKEN: ${{ github.token }}
+          # The CI pool (CI_POOL_TOKEN_1/2), each its own hour: tried when the App's and GITHUB_TOKEN's are both spent.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           RATE_LIMIT_WAIT_S: '420'
+          # The regrade, the label and the freeze steps after the wait, at their measured worst (~150 s).
+          AFTER_WAIT_S: '180'
         run: |
           grade() {
             : > "$RUNNER_TEMP/grade.out"; : > "$RUNNER_TEMP/grade.md"
@@ -281,16 +297,45 @@ jobs:
               if [ -n "$app_reset" ] && { [ -z "$reset" ] || [ "$app_reset" -lt "$reset" ]; }; then
                 token="$READ_TOKEN" reset="$app_reset"
               fi
-              if [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+              # Every token so far was refused for budget alone: grade on each CI pool token, its own hour, before
+              # waiting. A pool grade that ends red with a tier is that verdict, never waited on. Before
+              # this the step waited only on the App and GITHUB_TOKEN, both spent together for ~18 min at a time:
+              # 6 false reds in 24 h on 2026-11-29 (job 141397102153: resets 15:46Z and 15:52Z, 343 s left).
+              pool_verdict=""
+              if [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+                read -r -a pool <<< "${POOL_TOKENS:-}"
+                if [ "${#pool[@]}" = 2 ] && [ $(( ${GITHUB_RUN_ID:-0} % 2 )) = 1 ]; then pool=("${pool[1]}" "${pool[0]}"); fi
+                for p in "${pool[@]}"; do
+                  echo "::notice::risk evidence: the App's and GITHUB_TOKEN's budgets refused the grade; grading on a CI pool token"
+                  rc=0
+                  GH_TOKEN="$p" grade || rc=$?
+                  [ "$rc" != 0 ] || break
+                  r="$(refused_until)"
+                  if [ -z "$r" ]; then
+                    # A held tier is the verdict. No tier at all (a revoked or expired pool token, a network error)
+                    # is that token's failure, not the PR's: try the next one, then the wait on the App or GITHUB_TOKEN.
+                    if grep -q '^tier=.' "$RUNNER_TEMP/grade.out"; then pool_verdict=1; break; fi
+                    echo "::warning::risk evidence: a CI pool token's grade failed without a tier; trying the next token"
+                    continue
+                  fi
+                  if [ "$r" -lt "$reset" ]; then token="$p" reset="$r"; fi
+                done
+              fi
+              if [ "$rc" != 0 ] && [ -z "$pool_verdict" ] && [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
                 wait=$(( reset - $(date +%s) + 5 ))
                 [ "$wait" -ge 1 ] || wait=1
-                if [ "$wait" -le "$RATE_LIMIT_WAIT_S" ]; then
+                room="$RATE_LIMIT_WAIT_S"
+                if [ -n "${JOB_END_EPOCH:-}" ]; then
+                  left=$(( JOB_END_EPOCH - $(date +%s) - AFTER_WAIT_S ))
+                  [ "$left" -ge "$room" ] || room="$left"
+                fi
+                if [ "$wait" -le "$room" ]; then
                   echo "::notice::risk evidence: every token's budget refused the grade; grading again in ${wait}s, after the reset at $(date -u -d "@$reset" +%H:%M:%SZ)"
                   sleep "$wait"
                   rc=0
                   GH_TOKEN="$token" grade || rc=$?
                 else
-                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${RATE_LIMIT_WAIT_S}s wait; rerun after it"
+                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${room}s this job can wait; rerun after it"
                 fi
               fi
             fi
@@ -372,9 +417,12 @@ jobs:
       # next-autoland's LIVE_CHECKED still treats it as advisory (the merge paths read the freezes again
       # right before merging). Same checker (main's merge_freeze.py), same exit codes, same draft skip.
       # A red here never turns risk evidence red. vars.MERGE_FREEZE_OWN_RUNNER=1 restores the own job.
+      # A sparse blobless checkout's promisor fetch has no deadline of its own; when it stalled it held the job to its
+      # 10 min timeout (5 of 12 sampled risk evidence timeouts, 2026-11-28). The status is advisory, so it fails fast.
       - name: Checkout the merge freeze checker from main
         if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft }}
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/main
@@ -400,7 +448,14 @@ jobs:
         # Exit 0 clear, 1 frozen (red), 2 unreadable (red), 3 rate limited twice (a warning, green), as
         # merge-freeze.yml's check reads them.
         run: |
-          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry 120)
+          # The retry wait fits the job's time left (JOB_END_EPOCH), so a rate-limited read ends as exit 3, not a cancel.
+          retry=120
+          if [ -n "${JOB_END_EPOCH:-}" ]; then
+            left=$(( JOB_END_EPOCH - $(date +%s) - 45 ))
+            [ "$left" -ge "$retry" ] || retry="$left"
+            [ "$retry" -ge 0 ] || retry=0
+          fi
+          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry "$retry")
           if [ -n "$CHANGED_FILES" ]; then
             args+=(--changed-files "$CHANGED_FILES")
           fi
@@ -415,9 +470,14 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
+          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
+          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
+            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          fi
 
       # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
       # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
@@ -439,3 +499,20 @@ jobs:
             exit 1
           fi
           echo "::warning::risk:$TIER has a review verdict to address (the job summary says which). The lander refuses a BLOCK at the head; this check does not."
+
+  person-pass:
+    # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
+    # agent job above skips it, and this same-named check passes at once, so a newer green replaces an older red
+    # run of `risk evidence` on that head (scripts/gh-merge-green keeps the newest non-skipped run per name).
+    # Only on an open pull request's push-like events: a label event changes no verdict of a person's PR, and a closed
+    # PR needs no check (tests/test_ci_fix_cause_labels_start_no_jobs.py).
+    if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !(github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/')) }}
+    name: risk evidence
+    concurrency:
+      group: risk-evidence-person-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-pr-control-jit-x64' }} # ephemeral-required: pull_request_target, no token, no checkout
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - run: echo "A person's pull request, so the agent gate 'risk evidence' does not apply."

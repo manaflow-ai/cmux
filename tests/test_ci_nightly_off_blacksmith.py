@@ -123,7 +123,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                                       "vars.CI_CLASSIC_NIGHTLY_MINI": ""}),
                                          expected)
         # NEXT's push bootstrap uses the owned nightly control runner only on
-        # its first attempt; retries keep the paid fallback route.
+        # its first attempt; retries keep the paid fallback route. The label is
+        # written out (linux-pickers-gone): no variable moves it, set or not.
         for attempt in ("1", "2"):
             for configured in ("", "blacksmith-2vcpu-ubuntu-2404", "glaeda-nightly-light-xcode-26.6"):
                 with self.subTest(next_attempt=attempt, configured=configured):
@@ -135,9 +136,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           # One-mini mode off (tests/test_classic_nightly_one_mini.py).
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     if attempt == "1":
-                        self.assertTrue(label.startswith("glaeda-nightly-"), label)
-                        self.assertEqual(label, configured if configured.startswith("glaeda-nightly-")
-                                         else "glaeda-nightly-std-xcode-26.6")
+                        self.assertEqual(label, "mac-nightly")
                     else:
                         self.assertEqual(label, "blacksmith-2vcpu-ubuntu-2404")
         self.assertNotIn("secrets.", body)
