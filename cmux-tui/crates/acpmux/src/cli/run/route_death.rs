@@ -41,12 +41,14 @@ fn every_route_says(seen: Value, given: &Value, probe: impl FnOnce(&str) -> Othe
     }
     let mut seen = seen;
     if probe(&host) == OtherRoutes::Answered {
-        seen["host_down"] = json!(false);
         if let Some(m) = seen.as_object_mut() {
+            m.insert("host_down".to_owned(), json!(false));
             m.remove("dead_seconds");
+            m.insert(
+                "host_down_why".to_owned(),
+                json!("this hub's link is down, but the host answered reach on another route"),
+            );
         }
-        seen["host_down_why"] =
-            json!("this hub's link is down, but the host answered reach on another route");
     }
     seen
 }
