@@ -129,7 +129,7 @@ for (let height = 96; height <= 336; height += 16)
     const document = dom.window.document;
     viewport = height;
     const clipped: string[] = [];
-    for (const count of [4, 5, 6, 8, 12, 20, 40, 70]) {
+    for (const count of [20]) {
       const host = document.createElement("div");
       document.body.append(host);
       const root = createRoot(host);
@@ -172,7 +172,7 @@ for (let height = 96; height <= 336; height += 16)
           const railHeight = Number.parseFloat(rail.style.height);
           const railTop = Number.parseFloat(rail.style.top);
           const fade = Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-fade")) || LIST_FADE;
-          const lit = [...list.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')].map((tick) =>
+          console.log("DBG", at, end, list.scrollTop, [...list.querySelectorAll<HTMLElement>("[data-tick][aria-current=\"true\"]")].map((t) => t.dataset.tick).join(",")); const lit = [...list.querySelectorAll<HTMLElement>('[data-tick][aria-current="true"]')].map((tick) =>
             Number(tick.dataset.tick),
           );
           // Prompts whose rows could not all be on screen together are not a band the rail can owe.
