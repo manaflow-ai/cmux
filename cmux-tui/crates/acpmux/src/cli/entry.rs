@@ -284,8 +284,10 @@ pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
         return true;
     }
     if group == "sessions" && (next.is_none() || next.is_some_and(|w| w.starts_with('-'))) {
-        argv[at] = "ls".into();
-        return true;
+        if let Some(slot) = argv.get_mut(at) {
+            *slot = "ls".into();
+            return true;
+        }
     }
     false
 }
