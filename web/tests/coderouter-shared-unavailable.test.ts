@@ -17,7 +17,7 @@ describe("shared accounts when the hosted service cannot be reached", () => {
 
   test("unreachable maps to its own state; anything else stays a load error", () => {
     expect(sharedAccountsFailureState(new HostedGatewayUnreachableError())).toEqual({ kind: "unavailable" });
-    expect(sharedAccountsFailureState(new HostedGatewayError("hosted Account gateway request failed", 500))).toEqual({ kind: "error" });
+    expect(sharedAccountsFailureState(new HostedGatewayError("hosted account gateway request failed", 500))).toEqual({ kind: "error" });
     expect(sharedAccountsFailureState(new Error("boom"))).toEqual({ kind: "error" });
   });
 });

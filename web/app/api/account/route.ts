@@ -102,6 +102,7 @@ import {
   deleteVmPublicationsForAccountDeletion,
 } from "../../../services/vm-publications/accountDeletion";
 import { vmModelPlaneRevoker } from "../../../services/vms/modelPlaneGateway";
+import { GATEWAY_ENV } from "@/services/gateway/wireNames";
 
 
 const VAULT_OBJECT_DELETE_BATCH_SIZE = 100;
@@ -258,11 +259,11 @@ export async function DELETE(request: Request): Promise<Response> {
 
 /**
  * Vercel Cron entrypoint. Finishes account deletions that stopped at the
- * hosted Account gateway tenant step without asking the user to request deletion
+ * hosted account gateway tenant step without asking the user to request deletion
  * again. Everything before that step already completed once, and every step
  * is idempotent, so a resume replays the same path with a server-side Stack
  * user. The hosted step needs the user's own Stack token, so resumes run only
- * while hosted Account gateway is not configured (it is retired).
+ * while hosted account gateway is not configured (it is retired).
  */
 export async function GET(request: Request): Promise<Response> {
   const auth = authorizeCronRequest(request);
@@ -915,14 +916,14 @@ function reportAccountDeletionFailure(
 }
 
 /**
- * Hosted Account gateway tenant deletion runs only while a deployment names the
+ * Hosted account gateway tenant deletion runs only while a deployment names the
  * service. The hosted deployments (sr.cmux.com, staging.sr.cmux.com) were
  * retired on 2026-09-30, and a deployment without SUBROUTER_HOSTED_URL has no
  * tenant to delete, so the step completes as a no-op. A named service with a
  * missing control token still fails closed before any mutation.
  */
 function hostedGatewayServiceConfigured(): boolean {
-  return Boolean(process.env.SUBROUTER_HOSTED_URL?.trim());
+  return Boolean(process.env[GATEWAY_ENV.hostedUrl]?.trim());
 }
 
 async function deleteHostedGatewayTenantsForAccount(input: {
@@ -1029,7 +1030,7 @@ async function markAccountDeletionTombstonePending(userId: string): Promise<Acco
         hostedGatewayDeletionStarted:
           existing.status === "hosted_delete_pending" ||
           uniqueNonEmptyStrings(existing.hostedGatewayDeletedTeamIds ?? []).length > 0,
-        // The legacy Account gateway is retired, so a legacy_delete_pending
+        // The legacy account gateway is retired, so a legacy_delete_pending
         // tombstone from an older deployment resumes at the same retryable
         // post-cleanup checkpoint as a hosted one.
         resumeCheckpoint: "hosted",

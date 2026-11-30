@@ -1324,7 +1324,7 @@ describe("account deletion route", () => {
     );
   });
 
-  test("deletes an account with mapped legacy tenants without calling the retired legacy Account gateway", async () => {
+  test("deletes an account with mapped legacy tenants without calling the retired legacy account gateway", async () => {
     listedPersonalVmIds = [];
     revokedIdentityLeaseCount = 0;
     legacyTenantRows = [{ tenantId: "legacy-personal" }];
@@ -1339,7 +1339,7 @@ describe("account deletion route", () => {
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("deletes an account with mapped legacy tenants when legacy Account gateway configuration is absent", async () => {
+  test("deletes an account with mapped legacy tenants when legacy account gateway configuration is absent", async () => {
     legacyTenantRows = [{ tenantId: "legacy-personal" }];
     delete process.env.SUBROUTER_ADMIN_TOKEN;
     delete process.env.SUBROUTER_BASE_URL;
@@ -1391,7 +1391,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("completes a managed deployment's deletion when hosted Account gateway is retired", async () => {
+  test("completes a managed deployment's deletion when hosted account gateway is retired", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     try {
@@ -1411,7 +1411,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("finishes a hosted_delete_pending tombstone when hosted Account gateway is retired", async () => {
+  test("finishes a hosted_delete_pending tombstone when hosted account gateway is retired", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     try {
@@ -1439,7 +1439,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("deletes an account when hosted Account gateway has never been enabled", async () => {
+  test("deletes an account when hosted account gateway has never been enabled", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
@@ -3440,7 +3440,7 @@ describe("account deletion resume cron", () => {
     expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "hosted_delete_pending" });
   });
 
-  test("does nothing while hosted Account gateway is still configured", async () => {
+  test("does nothing while hosted account gateway is still configured", async () => {
     process.env.SUBROUTER_HOSTED_URL = "https://sr.example.test";
     selectResults = [[resumeRow("hosted_delete_pending")], ...selectResults];
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { hostedGatewayCutoverReadyForTeam } from "../services/gateway/cutover";
 
-describe("hosted Account gateway cutover gate", () => {
+describe("hosted account gateway cutover gate", () => {
   test("allows new teams with no legacy mapping", async () => {
     await expect(
       hostedGatewayCutoverReadyForTeam("team-new", async () => undefined),

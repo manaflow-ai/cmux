@@ -88,7 +88,7 @@ describe("CLI config route", () => {
     });
   });
 
-  test("publishes CodeRouter and the hosted Account gateway POST contract", async () => {
+  test("publishes CodeRouter and the hosted account gateway POST contract", async () => {
     await withCliConfigEnvironment(testEnvironment, async () => {
       const response = GET(new Request("https://cmux.com/api/cli/config"));
       expect(response.status).toBe(200);
@@ -216,7 +216,7 @@ describe("CLI config route", () => {
     );
   });
 
-  test("omits the hosted Account gateway when it isn't configured", async () => {
+  test("omits the hosted account gateway when it isn't configured", async () => {
     await withCliConfigEnvironment(
       { ...testEnvironment, SUBROUTER_HOSTED_URL: undefined, VERCEL_ENV: "production" },
       async () => {
@@ -228,7 +228,7 @@ describe("CLI config route", () => {
     );
   });
 
-  test("returns 503 for an invalid hosted Account gateway URL", async () => {
+  test("returns 503 for an invalid hosted account gateway URL", async () => {
     await withCliConfigEnvironment(
       { ...testEnvironment, SUBROUTER_HOSTED_URL: "http://gateway.example.test" },
       async () => {

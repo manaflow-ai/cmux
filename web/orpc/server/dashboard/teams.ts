@@ -28,6 +28,7 @@ import {
   teamDetailSchema,
   teamRoleSchema,
 } from "./schemas/teams";
+import { GATEWAY_API_PREFIX } from "@/services/gateway/wireNames";
 
 const teamId = z.string().trim().min(1).max(200);
 const teamInput = z.object({ teamId });
@@ -40,7 +41,7 @@ const catalog = authed
   .handler(async ({ context }) =>
     teamCatalogSchema.parse(await callRoute(context, teamCatalogRoute, {
       method: "GET",
-      path: "/api/subrouter/teams",
+      path: `${GATEWAY_API_PREFIX}/teams`,
       // A dashboard page loading its team picker is a real view.
       headers: { [CODEROUTER_VIEW_OPEN_HEADER]: "1" },
     }))
@@ -52,7 +53,7 @@ const select = authed
   .output(z.object({ selectedTeamId: z.string() }))
   .handler(async ({ context, input }) =>
     z.object({ selectedTeamId: z.string() }).parse(
-      await callRoute(context, selectTeamRoute, { method: "PATCH", path: "/api/subrouter/teams", body: { teamId: input.teamId } }),
+      await callRoute(context, selectTeamRoute, { method: "PATCH", path: `${GATEWAY_API_PREFIX}/teams`, body: { teamId: input.teamId } }),
     )
   );
 
