@@ -52,7 +52,7 @@ impl ActivitySubscriber for MessageWriter {
 /// attached to a surface whose `set-client-info` kind is a person's client. Agents and
 /// automation (no attach, or another kind) never count, so they cannot keep a machine awake.
 fn is_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
     state.clients.get(&client).is_some_and(|c| {
         c.origin.derive() == RequestOrigin::User
             || (!c.attached.is_empty()
@@ -64,7 +64,7 @@ fn is_person(mux: &Mux, client: u64) -> bool {
 /// one whose `set-client-info` kind is a person's client or a person's chat client. An observer,
 /// an agent, a timer or automation (no kind, or another kind) never counts.
 pub(super) fn is_chat_person(mux: &Mux, client: u64) -> bool {
-    let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
     state.clients.get(&client).is_some_and(|c| {
         c.origin.derive() == RequestOrigin::User
             || c.kind
@@ -103,7 +103,7 @@ pub(super) fn note_resource_input(
 /// marks after them (crate::activity_stream).
 fn snapshot(mux: &Mux, (user_input_ms, agent_action_ms): (Option<u64>, Option<u64>)) -> Value {
     let attached_clients = {
-        let state = mux.control_clients.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = mux.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
         state
             .clients
             .values()

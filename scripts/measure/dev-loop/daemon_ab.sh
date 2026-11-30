@@ -15,7 +15,7 @@
 set -uo pipefail
 out="${1:?usage: daemon_ab.sh OUT [N] [ARMS]}"
 n="${2:-5}"
-arms="${3:-base=|units-profile=CMUX_RUST_LIVE_CODEGEN_UNITS=|deps-s=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.package.\"*\".opt-level=\"s\"|strip=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"debuginfo\"}"
+arms="${3:-base=|units-profile=CMUX_RUST_LIVE_CODEGEN_UNITS=|deps-s=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.package.\"*\".opt-level=\"s\"|strip=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"debuginfo\"|strip-symbols=CMUX_RUST_LIVE_CARGO_CONFIG=profile.dev.strip=\"symbols\"}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"

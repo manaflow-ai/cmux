@@ -18,6 +18,10 @@ concurrency:
   group: cloud-wake-echo-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}${{ github.event.action == 'edited' && github.event.changes.body == null && format('-noop-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   wake-echo:
     if: >-
@@ -67,9 +71,19 @@ jobs:
           # run 46249026786: 0 of 8 holds held), so its wakes time a machine that never slept.
           provider=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider: *\([a-z][a-z0-9-]\{0,31\}\) *$/\1/p' | head -n 1)
           provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
-          bun scripts/cmux-next/cloud-journey.ts --backend staging --out "$out" --model stub \
+          # `wake-echo-backend: dev` alone on a body line runs against cmux-platform-development, whose own-host settings
+          # (cmux-platform dev-own-host-settings.yml) point at a live host; staging lists no test team on
+          # CLOUD_OWN_HOST_TEAMS (run 46257058268: cloud.provider.unavailable). Only staging or dev; default staging.
+          backend=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-backend: *\(dev\|staging\) *$/\1/p' | head -n 1)
+          backend=${backend:-staging}; echo "wake-echo: backend ${backend}"; echo "$backend" > "$out/backend"
+          # `wake-echo-team: team_ID` alone on a body line creates in that team (cloud-journey.ts --team): a create with no
+          # team goes out as the personal team, which no CLOUD_OWN_HOST_TEAMS lists (run 46271354559).
+          team=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-team: *\(team_[a-z0-9]\{1,40\}\) *$/\1/p' | head -n 1)
+          team_arg=""; if [ -n "$team" ]; then team_arg="--team $team"; echo "wake-echo: team ${team}"; fi
+          printf '%s' "$team" > "$out/team"
+          bun scripts/cmux-next/cloud-journey.ts --backend "$backend" --out "$out" --model stub \
             --wake-cleanup-record "$out/created-machine.json" \
-            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet $provider_arg
+            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet $provider_arg $team_arg
       - name: Delete this run's machine
         if: always()
         timeout-minutes: 6
@@ -84,7 +98,9 @@ jobs:
             echo "wake cleanup: no returned machine ID recorded"
             exit 0
           fi
-          bun scripts/cmux-next/cloud-journey.ts --backend staging --cleanup-wake-record "$out/created-machine.json"
+          backend=$(cat "$out/backend" 2>/dev/null || echo staging)
+          team=$(cat "$out/team" 2>/dev/null || true); team_arg=""; if [ -n "$team" ]; then team_arg="--team $team"; fi
+          bun scripts/cmux-next/cloud-journey.ts --backend "$backend" --cleanup-wake-record "$out/created-machine.json" $team_arg
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -96,4 +112,4 @@ jobs:
             ${{ runner.temp }}/${{ env.WAKE_ECHO_SUBDIR }}/summary.md
             ${{ runner.temp }}/${{ env.WAKE_ECHO_SUBDIR }}/guest-updater.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
