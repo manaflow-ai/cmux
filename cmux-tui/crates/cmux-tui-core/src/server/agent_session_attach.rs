@@ -1,7 +1,9 @@
-//! Tab-scoped acpmux session attach for trusted Unix clients and the Native
-//! owner carrier (other remote clients refused): bounded replay, live
-//! records, prompts, cancels, permission answers. Bounded throughout; lag
-//! closes with a replay cursor.
+//! Remote agent session attachment for trusted local Unix clients. It streams
+//! a store tab's bound acpmux session with bounded replay and live records,
+//! and can drive prompts, cancels and permission answers. Every request is
+//! scoped to the tab's stored session. The explicit Native owner carrier also
+//! reaches these handlers; other remote relay and WebSocket clients are refused. Attachments have bounded pages, calls and outbound buffering, and
+//! close with a replay cursor when acpmux or the client falls behind.
 
 use crate::panic_free::JsonFields;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -31,6 +33,7 @@ pub(super) mod agent_session_link;
 pub(super) mod agent_session_observe;
 #[path = "agent_session_start.rs"]
 pub(super) mod agent_session_start;
+#[cfg(all(test, unix))]
 pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
 mod agent_session_trust;
@@ -71,77 +74,102 @@ pub use agent_session_trust::{
 };
 
 pub const AGENT_SESSION_ATTACH_CAPABILITY: &str = "agent-session-attach-v1";
-/// Withdrawal by saved binding (moves too).
+/// Withdrawal by saved connection binding, including bindings carried by an owner move.
 pub(super) const CREDENTIAL_WITHDRAWAL_CAPABILITY: &str = "agent-session-credential-withdrawal-v1";
-/// Ordered ACP content (else `text`).
+/// Ordered ACP content on `agent-session-prompt`; older clients keep sending `text`.
 pub const AGENT_SESSION_CONTENT_CAPABILITY: &str = "agent-session-content-v1";
-/// Cloud mobile carrier: tab-scoped agent-session verbs over an authed
-/// remote link, never a raw acpmux socket.
+/// A Cloud mobile carrier connection may use the native agent-session JSON
+/// verbs over an authenticated remote link. The carrier is still constrained
+/// to tab-scoped attach/events/prompt/cancel/detach; it never receives a raw
+/// acpmux socket.
 pub const CLOUD_MOBILE_CHAT_CAPABILITY: &str = "cloud-mobile-chat-v1";
-/// Fork at the last completed turn.
+/// `agent-session-fork`: fork the attached chat through its latest completed turn.
 pub const AGENT_SESSION_FORK_CAPABILITY: &str = "agent-session-fork-v1";
-/// Side chat, `/side [prompt]` (`agent_session_side.rs`).
+/// `agent-session-side`: New side chat and `/side [prompt]` of the attached chat, on this machine
+/// (`agent_session_side.rs`).
 pub const AGENT_SESSION_SIDE_CAPABILITY: &str = "agent-session-side-v1";
-/// Typing/view verbs and presence event (hq#4389) via `_acpmux/typing`,
-/// `view`, `presence`. Event only to echoers in `set-client-info`: older
-/// apps end on unknown events.
+/// `agent-session-typing` and `agent-session-view`, and the `agent-session-presence` event: who
+/// is in the attached chat (chat multiplayer, hq#4389), through acpmux's `_acpmux/typing`,
+/// `_acpmux/view` and `_acpmux/presence`. The event goes only to a connection that echoed the
+/// capability in `set-client-info`: an older app ends its attachment on an event it does not know.
 pub const AGENT_SESSION_PRESENCE_CAPABILITY: &str = "agent-session-presence-v1";
-/// `attending`/`seen_seq` on view, to `_acpmux/view`: turns stay unread
-/// while away (`hub/seen.rs`); answer has `lastReturn`.
+/// `attending` and `seen_seq` on `agent-session-view`: whether the person attends the chat their
+/// window shows, passed to acpmux's `_acpmux/view`, so a chat on this machine keeps its turns
+/// unread while they are away from it (acpmux `hub/seen.rs`), and the answer's `lastReturn`.
 pub const AGENT_SESSION_ATTENTION_CAPABILITY: &str = "agent-session-attention-v1";
-/// Model, mode, option picks as ACP `session/set_model`, `set_mode`,
-/// `set_config_option` on the tab's session; else app says update cmux-tui.
+/// `agent-session-set-model`, `agent-session-set-mode` and `agent-session-set-config`: the
+/// person's model, mode and option picks for the attached chat, as acpmux's ACP
+/// `session/set_model`, `session/set_mode` and `session/set_config_option` on the tab's own
+/// session. An app without it says the picks need that machine's cmux-tui updated.
 pub const AGENT_SESSION_SETTINGS_CAPABILITY: &str = "agent-session-settings-v1";
-/// Cloud chat sign-in card via `_acpmux/agent_login/{start,finish,api_key,cancel}`;
-/// owner only, writable. Refusal returns as `refused.reason`.
+/// `agent-session-login`: a Cloud chat's own sign-in on this machine (the app's sign-in card), as
+/// acpmux's `_acpmux/agent_login/{start,finish,api_key,cancel}`. Only the chat's owner, never a
+/// teammate or link guest and never a read-only attachment. acpmux's refusal reason comes back
+/// in the answer (`refused.reason`), so the card can say why.
 pub const AGENT_SESSION_LOGIN_CAPABILITY: &str = "agent-session-login-v1";
-/// `subscribe` event on share/invite changes, so an open Invite People sheet
-/// rereads, not polls. Only owner connections that may share and echoed it.
+/// The `agent-session-share-changed` event on `subscribe`: a chat's link shares or invites
+/// changed (made, invited, uninvited, joined, kicked, revoked, expired, ended by the room or the
+/// chat), so the owner's open Invite People sheet reads its rows again instead of polling. Only
+/// to the owner's own connections that may run the share verbs and echoed it in
+/// `set-client-info`.
 pub const AGENT_SESSION_SHARE_EVENTS_CAPABILITY: &str = "agent-session-share-events-v1";
-/// Login for an unbound tab (start refused, agent signed out, hq#11225): runs
-/// on this acpmux without `sessionId`. Gated as `agent-session-start`
-/// (`vm_kind: "owner"` on Cloud VMs); else `agent_session.not_attached`.
+/// `agent-session-login` for an unbound agent tab of this store (a new chat whose start was refused
+/// because its agent is not signed in, hq#11225): the step runs on this machine's acpmux with no
+/// `sessionId`, so the sign-in is this machine's own. Gated as `agent-session-start` is: a trusted
+/// carrier, the same host check (`vm_kind: "owner"` on a Cloud VM), never a teammate or link guest.
+/// A daemon without it answers such a step `agent_session.not_attached`.
 pub const AGENT_SESSION_LOGIN_MACHINE_CAPABILITY: &str = "agent-session-login-machine-v1";
-/// Owner Cloud Claude login, no chat.
+/// Settings can sign Claude Code in on an owner Cloud machine without opening a chat.
 pub const AGENT_SESSION_LOGIN_SETTINGS_CAPABILITY: &str = "agent-session-login-settings-v1";
-/// Owner-only context and overrides.
+/// Owner-only context inventory and cmux-added overrides on the attached session.
 pub const AGENT_SESSION_CONTEXT_CAPABILITY: &str = "agent-session-context-v1";
-/// `/btw` via inline `_acpmux/btw` (`hub/btw.rs`), leaving the chat untouched.
-/// It approves reads, so owner only: no teammate, guest, mobile carrier
-/// (widens Web asking) or read-only attach.
+/// `agent-session-btw`: the composer's `/btw <question>` on a Cloud chat, as acpmux's inline
+/// `_acpmux/btw` on the attached session (`hub/btw.rs`): a read-only answer about the chat that
+/// never touches it. The side question approves reads on this machine, so only the chat's owner
+/// asks one: never a teammate or link guest, the Cloud mobile carrier (its prompts keep the Web's
+/// asking policy, which this would widen) or a read-only attachment.
 pub const AGENT_SESSION_BTW_CAPABILITY: &str = "agent-session-btw-v1";
-/// Page byte budget (`maxBytes`, ≤ [`MAX_PAGE_BYTES`]). The pane asks 128 KiB;
-/// acpmux's 1 MiB default made Cloud reads 8x local (hq#14027).
+/// `max_bytes` on `agent-session-attach` and `agent-session-events`: the page's byte budget,
+/// passed to acpmux as `maxBytes` (at most [`MAX_PAGE_BYTES`]). The agent pane asks 128 KiB for a
+/// chat's open page and read-ahead; without it acpmux answers its 1 MiB default, so a Cloud
+/// chat's open, read-ahead and reconnect each read up to 8x what a local chat's do (hq#14027).
 pub const AGENT_SESSION_PAGE_BYTES_CAPABILITY: &str = "agent-session-page-bytes-v1";
-/// Above acpmux's 110 s inline limit.
+/// How long a side question may wait for its answer: acpmux gives an inline one 110 seconds.
 const BTW_TIMEOUT: Duration = Duration::from_secs(120);
-/// Longest side question, bytes.
+/// The longest side question, in bytes (a question about the chat, not a prompt).
 const MAX_QUESTION_BYTES: usize = 16 * 1024;
-/// Codex waits for browser approval.
+/// How long a login's finish may wait: Codex's waits for the person's approval in the browser.
 const LOGIN_FINISH_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The longest login id, code or API key a login step carries, in bytes.
 const MAX_LOGIN_BYTES: usize = 4096;
 
-// No count cap: each tab costs one socket and a [`THREAD_STACK_BYTES`] thread.
+// Attached tabs are not capped by count: each holds one acpmux link (a unix socket, two
+// descriptors here) and its reader thread with a [`THREAD_STACK_BYTES`] stack, a constant cost.
 /// Records per attach or events page.
 pub(crate) const MAX_PAGE: u64 = 500;
 pub(crate) const MAX_PROMPT_BYTES: usize = 64 * 1024;
-/// Cap on `answers` JSON; acpmux bounds items.
+/// The most bytes of a question's `answers` (as JSON) one permission answer
+/// carries; acpmux bounds each item itself.
 const MAX_ANSWERS_BYTES: usize = 64 * 1024;
 /// Permission ids remembered per attachment (announced, not yet answered).
 const MAX_PERMISSIONS: usize = 64;
-/// The pane asks 9 kinds (since cx-kpd0v); room to grow.
+/// Record kinds or categories one page may ask for: the agent pane asks for all
+/// the kinds it draws (9 since prompt bookmarks, cx-kpd0v), with room to grow.
 const MAX_KINDS: usize = 32;
 /// Worker calls (pages, prompts, permission answers) per attachment.
 const MAX_CALLS: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-/// A fresh chat's first prompt waits for log and adoption: over 5 s on a new
-/// Cloud machine (cloud-start-matrix run 42617701877 timed out at 1.4 s),
-/// while the turn may still run. Bounded as login start.
+/// How long a prompt waits for acpmux's `prompt_accepted`. acpmux accepts before it starts the
+/// agent, but the first prompt of a chat started a moment ago first waits for that chat's log and
+/// adoption on a daemon that just started, which took over 5 s on a fresh Cloud machine (HQ's
+/// cloud-start-matrix phone-start row, run 42617701877: `agent_session.timeout` 1.4 s after the
+/// start). The prompt was already sent then, so a refusal there was a turn that might still run
+/// while the phone said it failed. Bounded as the login start is.
 pub(super) const PROMPT_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Notifications held while the attach call waits for its reply.
 const MAX_EARLY: usize = 256;
-/// Older records past it wait for the next page (`hasMore`).
+/// Largest attach or events page sent to the client (a control message);
+/// older records past it are left for the next page (`hasMore`).
 pub(crate) const MAX_PAGE_BYTES: usize = 8 << 20;
 /// Bytes of notifications held while the attach call waits.
 const MAX_EARLY_BYTES: usize = 16 << 20;
@@ -159,24 +187,29 @@ pub(crate) struct AgentSessions {
     pub(super) inventory_reads: AtomicUsize,
     pub(super) inventory_watches: super::agent_inventory::watch::Watches,
     state: Mutex<AttachState>,
-    /// Host proxy WhoIs attestations per link. Every line checks it, so with
-    /// publishing on (R-DAEMON-STATE S1) reads never wait on a bind or disconnect.
+    /// WhoIs attestations from the same-user host proxy, fixed for each link. Every line of every connection asks
+    /// whether it is a proxy's link, so with publishing on (R-DAEMON-STATE stage S1) that read loads the published
+    /// copy and never waits for a bind or for another client's disconnect.
     proxy_authors: crate::published::Published<HashMap<u64, Value>, HashMap<u64, Value>>,
     /// Link shares for guests (`agent-session-share-*`, agent_session_shares.rs).
     link_shares: proxy::shares::LinkShares,
     /// Unix connections past their first line: a proxy binds only on its first.
     spoken: Mutex<HashSet<u64>>,
-    /// Teammates whose bind asked presence (`labs.chatMultiplayer`); bind only.
+    /// Bound tailnet teammates whose bind asked for presence (`labs.chatMultiplayer`): their
+    /// typing and view reach acpmux as their own. Set only by the bind, never by `set-client-info`.
     proxy_presence: Mutex<HashSet<u64>>,
-    /// Rebinds write-lock; teammate writes read-lock from tab check to write.
+    /// A tab's session changes under the write side; every write to or for a teammate's
+    /// attachment checks the tab under the read side, so none lands after a rebind.
     rebinding: RwLock<()>,
     /// `agent-session-start-v1`: the acpmux starter and the tabs starting.
     starts: agent_session_start::AgentSessionStarts,
-    /// Descendants a `registry:` tab may show.
+    /// `agent-session-children-v1`: the descendants acpmux answered, which
+    /// a `registry:` tab of this store may show.
     pub(crate) known_children: agent_session_children::KnownChildren,
-    /// Side chats opened or seen tagged; owner-only, not in the team list.
+    /// `agent-session-side-v1`: the side chats this daemon opened or saw tagged. The owner's
+    /// alone: no teammate attaches to one, and the team list leaves them out.
     pub(crate) sides: side_known::SideSessions,
-    /// Agent calls to the app showing its chat.
+    /// `agent-session-host-call-v1`: calls an agent here made to the app that shows its chat.
     host_calls: host_call::HostCalls,
 }
 
@@ -188,14 +221,14 @@ struct AttachState {
 }
 
 impl AttachState {
-    /// Attached+reserved tabs, for trust; no cap.
+    /// The client's attached and reserved tabs (the proxy-author trust check reads it; no cap does).
     fn count(&self, client: u64) -> usize {
         self.attachments.keys().chain(self.reserved.iter()).filter(|(c, _)| *c == client).count()
     }
 }
 
 impl AgentSessions {
-    /// `publish_proxy_authors`: R-DAEMON-STATE S1.
+    /// The attachments of a daemon whose stage S1 switch (R-DAEMON-STATE) is `publish_proxy_authors`.
     pub(crate) fn new(publish_proxy_authors: bool) -> Self {
         Self {
             proxy_authors: crate::published::Published::new(
@@ -223,17 +256,17 @@ impl AgentSessions {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// While a tab's session changes.
+    /// Held while a tab's session changes (`bind-conversation-tab-session`, a start's bind).
     pub(super) fn rebinding(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
         self.rebinding.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Teammate write, tab check to write.
+    /// Held by a write to or for a teammate's attachment, from its tab check to the write.
     pub(super) fn shared(&self) -> std::sync::RwLockReadGuard<'_, ()> {
         self.rebinding.read().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// No proxy bind after the first line.
+    /// The connection's first line was handled: it can no longer bind a proxy identity.
     pub(crate) fn first_line_done(&self, client: u64) {
         self.spoken.lock().unwrap_or_else(|e| e.into_inner()).insert(client);
     }
@@ -252,9 +285,10 @@ impl AgentSessions {
         self.inventory_watches.disconnect(client);
         {
             let mut authors = self.proxy_authors.lock().unwrap_or_else(|e| e.into_inner());
-            // Never bound: nothing to publish.
+            // A client that never bound (all but a proxy's links) changes nothing, so it publishes nothing.
             if let Some(author) = authors.get(&client) {
-                // Note the end first (`LinkShares::present`).
+                // A link guest's end is noted first, so a prune never sees it neither bound nor
+                // just gone (`LinkShares::present`).
                 self.link_shares.left(author);
                 authors.remove(&client);
             }
@@ -299,10 +333,13 @@ struct Attachment {
     surface: SurfaceId,
     /// The acpmux session id (resolved by acpmux from the record's session).
     session: String,
-    /// Record's session; changes end the attach.
+    /// The session the tab's store record named at attach; the attachment
+    /// ends when the record changes or the tab closes.
     record_session: String,
     read_only: AtomicBool,
-    /// Opened by the Cloud mobile carrier: prompts carry Web asking policy.
+    /// This attachment was opened by the authenticated Cloud mobile carrier.
+    /// Prompt dispatch carries the Web asking policy under the same native
+    /// attachment/session lock; ordinary local clients never inherit it.
     cloud_mobile: bool,
     mux: Weak<Mux>,
     link: Arc<AcpmuxLink>,
@@ -310,18 +347,24 @@ struct Attachment {
     outbound: OutboundStream,
     /// Calls running on worker threads (at most [`MAX_CALLS`]).
     calls: AtomicUsize,
-    /// Unfiltered local streams are contiguous; filtered or peer (`MUX_UNSENT`) skip.
+    /// An unfiltered stream of a chat this machine's acpmux owns has a
+    /// contiguous sequence. Filtered streams, and a peer's chat (its link is
+    /// not sent every record: `MUX_UNSENT`), have holes and skip the check.
     ordered_stream: bool,
-    /// Next expected seq; 0 until seeded.
+    /// The seq the next live record should have; 0 until the page's
+    /// `lastSeq` or the first live record seeds it.
     next_stream_seq: AtomicU64,
     ended: AtomicBool,
     /// Permission ids acpmux announced on this attachment, oldest first.
     permissions: Mutex<VecDeque<String>>,
-    /// Prompts awaiting `prompt_accepted`; `session/prompt` reply first is a refusal.
+    /// Prompt ids waiting for `_acpmux/prompt_accepted`, with their reply slot: the acceptance
+    /// (`Ok`), or the `session/prompt` reply itself when that comes first (a refusal).
     prompts: Mutex<HashMap<String, std::sync::mpsc::SyncSender<Result<Value, LinkError>>>>,
-    /// Followed descendants; their changes stream too.
+    /// The session's descendants this attachment follows
+    /// (`agent-session-children-v1`): their changes are streamed too.
     children: Mutex<HashSet<String>>,
-    /// Person's writable chat: attach and first record are echo marks.
+    /// A person's writable chat (`activity::is_chat_person`): its attach and its prompts' first
+    /// streamed record are the wake-to-first-echo marks (`activity::ECHO_CAPABILITY`).
     person: bool,
     /// This attachment's key in the echo marks, unique in the daemon.
     echo_key: u64,
@@ -363,8 +406,10 @@ impl Attachment {
         })
     }
 
-    /// Presence goes to the owner app echoing `agent-session-presence-v1` or a
-    /// teammate whose bind asked (`labs.chatMultiplayer`); never guests or members.
+    /// Whether acpmux's who-is-here set goes to this attachment: the owner's app that echoed
+    /// `agent-session-presence-v1`, or a tailnet teammate whose bind asked for presence
+    /// (`labs.chatMultiplayer`, design chat-multiplayer phase 1b), so both people see each
+    /// other's face. A link guest and a Cloud member hear it on no path here.
     fn hears_presence(&self) -> bool {
         match &self.author {
             None => self.wants_presence(),
@@ -382,7 +427,8 @@ impl Attachment {
         params
     }
 
-    /// Teammates get no `composer` records, and nothing after a rebind.
+    /// A page as this attachment may see it: a proxied teammate gets no `composer` records, and
+    /// nothing once the tab shows another chat than the shared one (a rebind while acpmux answered).
     fn private(&self, page: Value) -> Result<Value, Refusal> {
         if self.author.is_none() {
             return Ok(page);
@@ -413,7 +459,8 @@ impl Attachment {
         self.permissions.lock().unwrap_or_else(|e| e.into_inner()).retain(|known| known != id);
     }
 
-    /// Owner: now. Teammate: only while tab shows the shared chat (`AgentSessions::shared`).
+    /// Runs `write` for this attachment: at once for the owner's; for a teammate's, only while
+    /// its tab still shows the shared chat, with no rebind in between (`AgentSessions::shared`).
     fn while_shared<T>(&self, write: impl FnOnce() -> T) -> Result<T, Refusal> {
         if self.author.is_none() {
             return Ok(write());
@@ -433,7 +480,9 @@ impl Attachment {
         })
     }
 
-    /// Once; `reason` goes as `agent-session-closed`, maybe before queued records.
+    /// Ends the attachment once; `reason` (when the client should hear it)
+    /// goes out as `agent-session-closed`, a control message that can arrive
+    /// before records still queued (those may be dropped; the client replays).
     fn end(&self, reason: Option<&str>) {
         if self.ended.swap(true, Ordering::AcqRel) {
             return;
@@ -448,15 +497,20 @@ impl Attachment {
         }
     }
 
-    /// Client always hears why: the queued `overflow` notice or `send_failed`. A
-    /// silent end left a dead chat (cloud-carrier-chaos-staging, drop 60 s).
+    /// Ends the attachment after a push to its stream failed. The client always hears it: the
+    /// stream's own `overflow` notice when the queue already sent it, else `send_failed`. A
+    /// silent end left a client holding a dial that answered requests and a chat that never
+    /// moved, with nothing that told it to attach again (cloud-carrier-chaos-staging, drop 60 s).
     pub(super) fn end_unsent(&self) {
         self.end(unsent_reason(&self.outbound));
     }
 
-    /// A seq gap is unrecoverable: end so after-seq replay refills it. Seqs at
-    /// or below coverage are overlaps the client drops. `deliver` is serial, so
-    /// load-then-store doesn't race.
+    /// A newer live record arriving before an older one leaves the client with
+    /// no way to recover the gap from the stream. End the attachment so its
+    /// normal after-seq replay fetches the missing records. A record at or
+    /// below what the stream already covers (one written while the attach read
+    /// its page) is an overlap the client drops: it passes and moves nothing.
+    /// `deliver` runs one record at a time, so load-then-store does not race.
     pub(super) fn accepts_stream_seq(&self, seq: u64) -> bool {
         if !self.ordered_stream || seq == 0 {
             return true;
@@ -472,12 +526,15 @@ impl Attachment {
     }
 }
 
-/// Client got a gap-free prefix; it reattaches with its newest `after_seq`.
+/// The attachment ended. Records queued for it may be dropped, but what
+/// the client received is always a gap-free prefix, so it attaches again
+/// with `after_seq` = the newest seq it holds.
 fn closed_event(surface: SurfaceId, reason: &str) -> Value {
     json!({"event": "agent-session-closed", "surface": surface, "reason": reason})
 }
 
-/// None if the overflow notice is queued (`terminal_enqueued`).
+/// The close reason the client still needs after a failed push to `stream`: none when the
+/// stream's own overflow notice is already queued (`terminal_enqueued`), else `send_failed`.
 fn unsent_reason(stream: &OutboundStream) -> Option<&'static str> {
     (!stream.terminal_enqueued.load(Ordering::Acquire)).then_some("send_failed")
 }
@@ -500,7 +557,9 @@ struct PageParams {
     max_bytes: Option<u64>,
 }
 
-/// Params that would retarget a verb: refused, unlike other unknown params.
+/// Params no agent-session verb takes because they would name another session, folder,
+/// program or ACP request: refused (a bad request) even though other unknown params are
+/// ignored.
 const REDIRECT_PARAMS: &[&str] =
     &["session", "sessionId", "cwd", "command", "initial_command", "mcpServers", "_meta"];
 
@@ -528,8 +587,12 @@ enum AgentSessionCommand {
 }
 
 impl AgentSessionCommand {
-    /// Undeclared params are dropped unread, so newer fields never refuse;
-    /// [`REDIRECT_PARAMS`] stay a bad request on every verb.
+    /// The command of one frame object without `id` and `cmd`. A param no
+    /// struct declares (a newer page's field) is dropped unread: no request
+    /// is refused over a field this daemon does not know. The names that
+    /// would aim a verb somewhere else ([`REDIRECT_PARAMS`]: a session id, cwd,
+    /// command, MCP servers or ACP `_meta`) are never a new field: they stay a
+    /// bad request on every verb.
     fn parse(cmd: &str, params: Value) -> Option<Self> {
         use serde_json::from_value;
         if params.as_object()?.keys().any(|key| REDIRECT_PARAMS.contains(&key.as_str())) {
@@ -574,41 +637,43 @@ struct ForkParams {
     name: Option<String>,
 }
 
-/// Typing starts (`on`) or stops.
+/// `agent-session-typing`: the person starts (`on`) or stops typing in the attached chat.
 #[derive(Deserialize)]
 struct TypingParams {
     surface: SurfaceId,
     on: bool,
 }
 
-/// Whether the window shows the chat.
+/// `agent-session-view`: whether the person's window shows the attached chat now.
 #[derive(Deserialize)]
 struct ViewParams {
     surface: SurfaceId,
     visible: bool,
-    /// `hub/seen.rs` attention; absent means attending.
+    /// Whether the person attends the chat it shows (`agent-session-attention-v1`, acpmux
+    /// `hub/seen.rs`); absent, acpmux counts them attending.
     #[serde(default)]
     attending: Option<bool>,
-    /// Log seq at last input: where it's left off.
+    /// The chat's log seq at the person's last input, where a chat they stopped attending is left
+    /// off.
     #[serde(default)]
     seen_seq: Option<u64>,
 }
 
-/// Model from the next turn on.
+/// `agent-session-set-model`: the model the attached chat uses from its next turn.
 #[derive(Deserialize)]
 struct SetModelParams {
     surface: SurfaceId,
     model_id: String,
 }
 
-/// A mode the agent reported.
+/// `agent-session-set-mode`: one of the modes the attached chat's agent reported.
 #[derive(Deserialize)]
 struct SetModeParams {
     surface: SurfaceId,
     mode_id: String,
 }
 
-/// A reported config option's value.
+/// `agent-session-set-config`: one value of a config option the attached chat's agent reported.
 #[derive(Deserialize)]
 struct SetConfigParams {
     surface: SurfaceId,
@@ -623,8 +688,9 @@ struct BtwParams {
     question: String,
 }
 
-/// One sign-in step: `start` (`agent`), `finish` (`login_id`, `code`),
-/// `api_key`, `cancel`.
+/// `agent-session-login`: one step of the chat's agent's own sign-in on this machine (`op`
+/// `start` with `agent`, `finish` with `login_id` and Claude's `code`, `api_key` with `agent` and
+/// `key`, `cancel` with `login_id`).
 #[derive(Deserialize)]
 struct LoginParams {
     surface: SurfaceId,
@@ -641,13 +707,15 @@ struct LoginParams {
     reauthenticate: bool,
     #[serde(default)]
     recovery_session: Option<String>,
-    /// Cloud `vmKind`, read only for a sessionless tab's start-gated sign-in.
+    /// The Cloud API's `vmKind` for the caller, as `agent-session-start` takes it: read only for a
+    /// tab with no session (`agent-session-login-machine-v1`), whose sign-in is gated as a start.
     #[serde(default, deserialize_with = "crate::server::command_args::present_nullable")]
     vm_kind: Option<Option<String>>,
 }
 
-/// acpmux params for a step on `session`'s machine (none: this one);
-/// `None` if fields are missing or out of bounds.
+/// acpmux's params of one login step, each naming the attached `session` (acpmux runs the sign-in
+/// on the machine that chat lives on, and restarts its agent signed in), or none for a new chat's
+/// sign-in on this machine; `None` for a step whose fields are missing or out of bounds.
 fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, Value, Duration)> {
     let scoped = matches!(params.op.as_str(), "recover_start" | "recover_finish");
     if scoped != params.recovery_session.is_some() || (scoped && session.is_some()) {
@@ -656,7 +724,9 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
     fn text(value: &Option<String>) -> Option<&str> {
         value.as_deref().filter(|v| (1..=MAX_LOGIN_BYTES).contains(&v.len()) && !v.contains('\0'))
     }
-    // Any id: acpmux's `agent_login::Agent` decides; local lists fell behind.
+    // Any agent id: acpmux's `agent_login::Agent` decides which it signs in and how
+    // (`unsupported_agent`, `unsupported`), so an agent it gains needs no change here (a list here
+    // fell behind acpmux's more than once).
     let agent = || {
         text(&params.agent).filter(|a| {
             a.len() <= 32
@@ -665,8 +735,8 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
     };
     let (mut body, timeout) = match params.op.as_str() {
         "start" | "recover_start" => (json!({"agent": agent()?}), CALL_TIMEOUT * 6),
-        "status" | "logout" if agent() == Some("claude") => {
-            (json!({"agent": "claude"}), CALL_TIMEOUT * 6)
+        "status" | "logout" if matches!(agent(), Some("claude" | "gemini" | "antigravity")) => {
+            (json!({"agent": agent()?}), CALL_TIMEOUT * 6)
         }
         "finish" | "recover_finish" => {
             let login_id = text(&params.login_id)?;
@@ -685,14 +755,16 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
         body["sessionId"] = json!(session);
     }
     if let Some(session) = params.recovery_session {
-        // Older acpmux ignores unknown fields; new methods make it refuse.
+        // Older acpmux daemons ignore unknown fields on start and finish. Distinct
+        // recovery methods let them refuse before signing in to the machine.
         body["recoverySession"] = json!(session);
     }
     Some((format!("_acpmux/agent_login/{}", params.op), body, timeout))
 }
 
-/// Refusal is an answer (`refused.reason`, `unsupported` on old acpmux); code
-/// and key never logged.
+/// One login step on the attached session's acpmux. acpmux's refusal is an answer, not an error:
+/// `{"refused": {"reason": ...}}` with its `data.reason` (`unsupported` from an acpmux without the
+/// method), so the card words why. The code and key are never logged.
 fn login(attachment: &Attachment, params: LoginParams) -> Result<Value, Refusal> {
     let (method, body, timeout) =
         login_request(Some(&attachment.session), params).ok_or(Refusal::BadRequest)?;
@@ -712,11 +784,16 @@ fn login_answer(answer: Result<Value, LinkError>) -> Result<Value, Refusal> {
     }
 }
 
-/// The person's side question on acpmux, answered inline (`{text}`). A refusal is an answer:
-/// `{"refused": {"reason": ...}}` from `data.reason` (`btw.no_read_only_mode`, `trust.pending`,
-/// `unsupported`); acpmux's message stays here. Asked `via: app`, so the folder-trust gate
-/// (`trust_gate.rs`) blocks pending or untrusted folders. An older acpmux ignoring `inline`
-/// opens a side session (`{sessionId}`): ended at once, answered `unsupported`.
+/// The person's side question on the attached session's acpmux, answered inline (`{text}`).
+/// acpmux's refusal is an answer, as a login step's is: `{"refused": {"reason": ...}}` with its
+/// `data.reason` (`btw.no_read_only_mode`, `trust.pending`, `unsupported` from an acpmux without
+/// the method). acpmux's message stays in this daemon.
+///
+/// It is the app's pane asking (`via: app`), so acpmux's folder-trust gate holds it as it holds
+/// the app's own inline `/btw` (`trust_gate.rs`): no side question starts an agent in a folder
+/// that is pending or untrusted. An acpmux from before inline answers ignores `inline` and opens
+/// a lasting side session (`{sessionId}`): that session is ended at once and the answer is
+/// `unsupported`, so no hidden work is left running.
 fn btw(attachment: &Attachment, question: String) -> Result<Value, Refusal> {
     let question = question.trim();
     if question.is_empty() || question.len() > MAX_QUESTION_BYTES {
@@ -742,11 +819,13 @@ fn btw(attachment: &Attachment, question: String) -> Result<Value, Refusal> {
     }
 }
 
-/// Max bytes of a setting's id or value.
+/// The longest model id, mode id, option id or option value a setting carries, in bytes.
 const MAX_SETTING_BYTES: usize = 256;
 
-/// 1 to [`MAX_SETTING_BYTES`] ASCII letters, digits or `._-/:@[]+`, no leading `-`
-/// (the app's `AcpmuxPaneMethods.isModelID`).
+/// One id or value of a setting as agents name them (`claude-opus-5-5[1m]`, `provider/model:tag`,
+/// `acceptEdits`, `high`): 1 to [`MAX_SETTING_BYTES`] ASCII letters, digits and `._-/:@[]+`, not
+/// starting with `-`. No whitespace, control, quote, shell or template character (the app's
+/// `AcpmuxPaneMethods.isModelID` rule).
 fn is_setting_id(value: &str) -> bool {
     (1..=MAX_SETTING_BYTES).contains(&value.len())
         && !value.starts_with('-')
@@ -757,13 +836,14 @@ fn is_setting_id(value: &str) -> bool {
 struct MediaParams {
     surface: SurfaceId,
     path: String,
-    /// First byte (`media_range`); none: whole image.
+    /// A video's byte range (`agent_session_media.rs` `media_range`): its first byte; none for a
+    /// whole image.
     #[serde(default)]
     offset: Option<u64>,
     /// The range's most bytes, at most `MAX_RANGE` (the default).
     #[serde(default)]
     length: Option<u64>,
-    /// Earlier range's open file, reused.
+    /// The open file an earlier range answered, so the next range reads the same file.
     #[serde(default)]
     handle: Option<String>,
 }
@@ -774,13 +854,16 @@ struct PromptParams {
     prompt_id: String,
     text: Option<String>,
     content: Option<Vec<Value>>,
-    /// Steer the running turn (`agent-session-steer-v1`); acpmux may still hold or queue it.
+    /// Steer into the running turn (acpmux `_meta.acpmux.steer`) instead of queueing behind
+    /// it (`agent-session-steer-v1`). acpmux still decides: a prompt that waits for the owner
+    /// (a link guest's) is held whatever this says, and a chat that cannot steer now queues it.
     #[serde(default)]
     steer: bool,
 }
 
-/// Owner-only `agent-session-queue-approve`/`-decline` of a held guest prompt
-/// (`_acpmux/queue_approve`/`_decline`).
+/// `agent-session-queue-approve`: the owner runs a prompt held for them (a link guest's) in
+/// its queue place; `agent-session-queue-decline` drops it. acpmux's `_acpmux/queue_approve`
+/// and `_acpmux/queue_decline` on the tab's own session. The owner's only.
 #[derive(Deserialize)]
 struct QueueDecisionParams {
     surface: SurfaceId,
@@ -796,18 +879,23 @@ struct PermissionParams {
     surface: SurfaceId,
     permission_id: String,
     option_id: String,
-    /// Answers (`hub/questions.rs`), as-is; proof-covered.
+    /// A question's answers (a JSON object, acpmux `hub/questions.rs`):
+    /// passed to acpmux unchanged; the decision proof covers them.
     #[serde(default)]
     answers: Option<Value>,
-    /// Annotations (`questions::check_annotations`), as-is; proof-covered.
+    /// A question's annotations beside its answers (Claude Code's chosen
+    /// preview and notes, acpmux `questions::check_annotations`): passed to
+    /// acpmux unchanged; the decision proof covers them too.
     #[serde(default)]
     annotations: Option<Value>,
-    /// Decision proof (`hub/person.rs`, cx-0q7o); acpmux decides.
+    /// The person's decision proof for this answer (acpmux `hub/person.rs`,
+    /// cx-0q7o): passed to acpmux unchanged, and acpmux decides.
     #[serde(default)]
     decision_nonce: Option<String>,
     #[serde(default)]
     person_decision: Option<String>,
-    /// Device; recorded only with a valid proof.
+    /// Which device the person answered on: acpmux records it only with a
+    /// proof that counts.
     #[serde(default)]
     answered_by: Option<AnsweredBy>,
 }
@@ -818,7 +906,8 @@ struct AnsweredBy {
     feed_item: String,
 }
 
-/// acpmux `answered_by`: 1-128 of `[A-Za-z0-9_.:-]`.
+/// An `answered_by` field as acpmux takes it (`hub/person.rs` answered_by):
+/// 1 to 128 characters of `[A-Za-z0-9_.:-]`.
 fn is_answer_id(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
@@ -831,7 +920,8 @@ fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// `agent-session-*` frames, else `None`; remote: Native-owner subset.
+/// Handles an `agent-session-*` frame of a local connection; `None` for any
+/// other frame. The remote path admits only its explicit Native-owner subset.
 pub(super) fn try_handle(
     mux: &Arc<Mux>,
     client: u64,
@@ -847,13 +937,14 @@ pub(super) fn try_handle(
     if object.get("cmd").and_then(Value::as_str) == Some("agent-session-proxy-bind") {
         return Some(proxy::bind(mux, client, object, writer));
     }
-    // Only the preface's identity, for the pinned chat.
+    // A peer cannot self-attribute: only the preface's fixed identity is accepted, for the chat
+    // the share pinned.
     let (author, pinned) = match proxy::check(mux, client, &mut object) {
         Ok(Some(teammate)) => (Some(teammate.author), teammate.pinned),
         Ok(None) => (None, None),
         Err(refusal) => return Some(refuse(writer, object.remove("id"), refusal)),
     };
-    // Bound links reach only their verbs.
+    // A bound link reaches its own verbs only; the owner's own verbs are answered there.
     if let Some(handled) = proxy::scope(mux, client, &mut object, author.as_ref(), writer) {
         return Some(handled);
     }
@@ -866,7 +957,8 @@ pub(super) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
-    // Agent-app host calls (cmux#66086): owner only.
+    // An agent's call to the app that shows its chat, and that app's answer (cmux#66086): never
+    // a teammate's, guest's or member's link.
     if cmd == "agent-session-host-call" || cmd == "agent-session-host-reply" {
         if author.is_some() {
             return Some(refuse(writer, id, Refusal::NotTrusted));
@@ -880,14 +972,14 @@ pub(super) fn try_handle(
     if cmd == "agent-session-start" {
         return Some(start(mux, client, id, object, writer));
     }
-    // Owner's prewarm (cmux#45953): owner only.
+    // The owner's coming start, warmed ahead (cmux#45953): never a teammate's, guest's or member's link.
     if cmd == "agent-session-prewarm" {
         if author.is_some() {
             return Some(refuse(writer, id, Refusal::NotTrusted));
         }
         return Some(prewarm(mux, client, id, object, writer));
     }
-    // Owner's credential refresh: owner only.
+    // The owner's refreshed model credential: never a teammate's, guest's or member's link.
     if cmd == "agent-session-credentials" {
         if author.is_some() {
             return Some(refuse(writer, id, Refusal::NotTrusted));
@@ -931,8 +1023,10 @@ pub(super) fn try_handle(
     let Some(command) = AgentSessionCommand::parse(&cmd, Value::Object(object)) else {
         return Some(refuse(writer, id, Refusal::BadRequest));
     };
-    // Trust: verified Cloud mobile peer (not declared capability), or a member's signed
-    // Native dial (`member.rs`).
+    // Remote trust comes from the verified Cloud mobile peer
+    // (`cloud_mobile_client`), never from the declared capability alone.
+    // A Cloud team member's signed Native dial reaches its member verbs (`member.rs`), stamped
+    // with the member the link token names.
     let member = author.as_ref().is_some_and(proxy::is_member) && mux.is_native_team_member(client);
     if !mux.agent_carrier_allowed(client) && !mux.cloud_mobile_client(client) && !member {
         return Some(refuse(writer, id, Refusal::NotTrusted));
@@ -983,11 +1077,14 @@ pub(super) fn try_handle(
     })
 }
 
-/// `agent-session-login` with no attachment (`agent-session-login-machine-v1`): an unbound
-/// agent tab here (start refused, not signed in, hq#11225) signs in this machine's acpmux,
-/// no `sessionId`, no restart. Gated as `agent-session-start`: trusted carrier, not proxied,
-/// [`Mux::agent_host_gate`] on `vm_kind`. Other tabs need attachment (`not_attached`).
-/// Runs on a worker; code and key never logged.
+/// `agent-session-login` for a tab with no attachment (`agent-session-login-machine-v1`): an
+/// unbound agent tab of this store (a new chat whose start was refused because its agent is not
+/// signed in, hq#11225) runs the step on this machine's acpmux with no `sessionId`, so the sign-in
+/// is this machine's own and no chat restarts. Gated exactly as `agent-session-start`: a trusted
+/// carrier (never a teammate's or link guest's proxied link), the same host check
+/// ([`Mux::agent_host_gate`] on the caller's `vm_kind`) and the same unbound tab of this store. Any
+/// other tab (one with a session, another store's) still needs its attachment (`not_attached`).
+/// The step runs on a worker, never on the connection's reader. The code and key are never logged.
 fn machine_login(
     mux: &Arc<Mux>,
     client: u64,
@@ -1075,7 +1172,7 @@ fn run_machine_login(
     true
 }
 
-/// `agent-session-prewarm`, start's checks.
+/// `agent-session-prewarm` (agent_session_prewarm.rs), with the start's trust and acpmux checks.
 fn prewarm(
     mux: &Arc<Mux>,
     client: u64,
@@ -1096,7 +1193,8 @@ fn prewarm(
     agent_session_start::prewarm(mux, client, id, socket, params, writer)
 }
 
-/// `agent-session-start`, with attach checks.
+/// `agent-session-start` (agent_session_start.rs), with the attach verbs'
+/// trust and acpmux checks.
 fn start(
     mux: &Arc<Mux>,
     client: u64,
@@ -1117,9 +1215,11 @@ fn start(
     agent_session_start::start(mux, client, id, socket, params, writer)
 }
 
-/// `agent-session-credentials`: owner's refreshed credential (ChatGPT token) as
-/// `agent/credentials.update`; agent restarts, chat resumes.
-/// Own VM only ([`agent_session_start::credentials_admitted`]).
+/// `agent-session-credentials {surface, session, env, vm_kind}`: the owner's refreshed model credential
+/// for the chat tab `surface` shows (a refreshed ChatGPT token), relayed to acpmux as
+/// `agent/credentials.update` on that tab's own session, which restarts its agent on it and
+/// resumes the chat. Only the owner's own app on the owner's own Cloud VM
+/// ([`agent_session_start::credentials_admitted`]), through the start verb's trust checks.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CredentialsParams {
@@ -1165,7 +1265,7 @@ fn credentials(
     {
         return bad_field::refuse_field(writer, id, Some("session"));
     }
-    // Restarts reuse surfaces: check identity.
+    // Check the durable identity when the client sent it. A daemon restart can reuse the surface.
     let session =
         mux.surface(surface).and_then(|runtime| match mux.conversation_tab_of(&runtime) {
             Some(ConversationTabRecord::AgentSession { host, session: Some(session), .. })
@@ -1190,7 +1290,7 @@ fn credentials(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WithdrawCredentialsParams {
-    // Withdrawal is machine-scoped.
+    // Attach clients include their surface on every request. Withdrawal is machine-scoped.
     #[serde(rename = "surface")]
     _surface: Option<SurfaceId>,
     withdraw_bindings: Vec<String>,
@@ -1267,7 +1367,7 @@ fn forward_credential_update(
     true
 }
 
-/// Agent restarts between turns.
+/// A credential update restarts the agent between turns and waits for its new process.
 const CREDENTIALS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `agent-session-trust` (agent_session_trust.rs), with the same checks.
@@ -1290,7 +1390,8 @@ fn trust(
     agent_session_trust::trust(mux, client, id, socket, params, writer)
 }
 
-/// `agent-session-folders`, trust's checks, no acpmux.
+/// `agent-session-folders` (agent_session_folders.rs), with the same checks
+/// as `agent-session-trust` (no acpmux needed).
 fn folders(
     mux: &Arc<Mux>,
     client: u64,
@@ -1342,13 +1443,14 @@ fn command_surface(command: &AgentSessionCommand) -> SurfaceId {
     }
 }
 
-/// Teammate's bound proxy link.
+/// True when `client` is a host proxy's link for a teammate (`agent-session-proxy-bind`).
 pub(super) fn proxy_bound(mux: &Mux, client: u64) -> bool {
     proxy::author(mux, client).is_some()
 }
 
-/// Owner's share-verb connection (unix, unbound, local) that echoed
-/// [`AGENT_SESSION_SHARE_EVENTS_CAPABILITY`]; read per event.
+/// Whether `client` hears `agent-session-share-changed`: one of the owner's connections that may
+/// run the share verbs (same-user unix, not bound, not a remote relay) and echoed
+/// [`AGENT_SESSION_SHARE_EVENTS_CAPABILITY`]. Read at each event, as a bind can come later.
 pub(super) fn hears_share_events(mux: &Mux, client: u64) -> bool {
     mux.control_clients().is_unix(client)
         && !mux.is_remote_client(client)
@@ -1356,7 +1458,8 @@ pub(super) fn hears_share_events(mux: &Mux, client: u64) -> bool {
         && mux.control_clients().supports_capability(client, AGENT_SESSION_SHARE_EVENTS_CAPABILITY)
 }
 
-/// A teammate link's frame: [`try_handle`] verbs, else refused.
+/// A frame of a teammate's link: the agent-session verbs [`try_handle`] allows it, and a refusal
+/// for anything else the daemon serves (pages, resources, workspaces, terminals).
 pub(super) fn handle_bound(
     mux: &Arc<Mux>,
     client: u64,
@@ -1378,8 +1481,11 @@ pub(super) fn tab_session(mux: &Mux, surface: SurfaceId) -> Option<String> {
     }
 }
 
-/// A teammate reads only `transcript` kinds (`paging.rs`): no drafts or raw protocol;
-/// acpmux filters live records the same.
+/// acpmux page params from the client's, with the session pinned and the
+/// limit and kinds bounded.
+/// The record kinds a teammate (a bound proxy author) may read, whatever it asked for:
+/// the chat's transcript (acpmux `paging.rs` `transcript`), which holds no drafts and no raw
+/// protocol traffic. acpmux filters the attachment's live records by the same kinds.
 fn teammate_kinds(params: &mut Value) {
     params["kinds"] = json!(["transcript"]);
 }
@@ -1412,8 +1518,9 @@ fn page_params(session: &str, params: &PageParams, attach: bool) -> Result<Value
     }
     if attach {
         out.insert("eventStream", json!(true));
-        // Skip `waitLogs` like `direct.ts` `sendAttach`: a long chat's restore outlasted
-        // `CALL_TIMEOUT`, opening empty.
+        // The page opening the chat asks for its newest records at once, as the app's local
+        // attach does (`direct.ts` `sendAttach`): waiting for a restarted daemon's log restore
+        // of a long chat outlasted `CALL_TIMEOUT`, and the remote chat opened empty.
         out.insert("waitLogs", json!(false));
     }
     Ok(out)
@@ -1447,7 +1554,8 @@ fn attach(
     let Some(session) = tab_session(mux, params.surface) else {
         return refuse(writer, id, Refusal::UnknownTab);
     };
-    // Only the chat `proxy::check` pinned; rebinds refused.
+    // A teammate attaches to the chat its share pinned, as `proxy::check` saw it: a rebind since
+    // then is refused, never followed.
     if author.is_some() && pinned.as_deref() != Some(session.as_str()) {
         return refuse(writer, id, Refusal::NotShared);
     }
@@ -1460,10 +1568,11 @@ fn attach(
         Ok(value) => value,
         Err(refusal) => return refuse(writer, id, refusal),
     };
-    // Stamp the accepted author; the worker stamps the watch too, surviving disconnect.
+    // The author `proxy::check` accepted for this request: the worker stamps it on the session
+    // watch too, so a disconnect (which forgets the binding) never leaves a call unstamped.
     if let Some(author) = &author {
         acpmux_params["_meta"]["acpmux"]["author"] = author.clone();
-        // Teammates: transcript only.
+        // A teammate reads the transcript only, never raw wire records or other kinds, live or replayed.
         teammate_kinds(&mut acpmux_params);
     }
     {
@@ -1503,15 +1612,18 @@ fn attach(
     true
 }
 
-/// Notifications wait (bounded) until the attach reply queues: none overtakes it, and
-/// the reader carrying it never blocks.
+/// What the link's reader thread hands notifications to. Until the attach
+/// reply is queued, notifications wait here (bounded) so a record never
+/// overtakes the reply (control messages leave before stream messages) and
+/// the reader never blocks: the attach reply itself comes through it.
 #[derive(Default)]
 struct ReaderSlot {
     attachment: Option<Arc<Attachment>>,
     early: VecDeque<Inbound>,
     early_bytes: usize,
     overflowed: bool,
-    /// Resolved session; other sessions' aren't held.
+    /// The resolved session once the attach answered: other sessions'
+    /// notifications (the watch) are not held.
     session: Option<String>,
 }
 
@@ -1576,7 +1688,8 @@ use stream::connect_and_attach;
 mod call;
 use call::call;
 
-/// Runs acpmux waits off-thread; the link bounds concurrency.
+/// Runs a call that waits on acpmux off the connection thread. Calls of one
+/// attachment may run side by side; the link bounds how many wait.
 fn run_on_worker(
     mux: &Arc<Mux>,
     attachment: Arc<Attachment>,
@@ -1584,7 +1697,8 @@ fn run_on_worker(
     command: AgentSessionCommand,
     writer: &MessageWriter,
 ) -> bool {
-    // Closed or rebound tabs detach.
+    // The tab must still show the attached session (closed or rebound tabs
+    // end their attachment).
     if tab_session(mux, attachment.surface).as_deref() != Some(attachment.record_session.as_str()) {
         mux.control_clients().agent_sessions.remove(&attachment);
         attachment.end(Some("detached"));
@@ -1611,9 +1725,12 @@ fn run_on_worker(
     {
         return refuse(writer, id, Refusal::ReadOnly);
     }
-    // Authors never set model, mode or options (a mode can stop asking before acting on the
-    // owner's machine), sign in, or read context. A side question approves reads unasked, and
-    // would widen the Cloud mobile Web policy.
+    // A teammate or link guest never changes the owner's chat's model, mode or options: a mode
+    // can stop the agent asking before it acts on the owner's machine. Nor does it sign the
+    // owner's agent in: that sets whose account the machine's agent runs as. Context includes
+    // the owner's instructions and saved overrides, beyond what sharing a chat grants. A side
+    // question approves reads on the owner's machine without asking, which a guest's prompt
+    // never does; for the Cloud mobile carrier it would widen the Web's asking policy.
     if (attachment.author.is_some()
         && matches!(
             &command,
@@ -1628,17 +1745,19 @@ fn run_on_worker(
     {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    // Teammates never answer host asks (design section 7) nor, without presence, type or
-    // view; a guest's carry its author.
+    // A teammate (a bound proxy author) never answers the host's asks: an allow
+    // would run a tool on the owner's machine (design section 7). Without presence it does not
+    // say it types or views either. A link guest's typing and view carry its author.
     let guest = attachment.author.as_ref().is_some_and(proxy::is_guest);
-    // Members' presence carries their author.
+    // A Cloud team member's typing and view carry its own author (acpmux presence), like a guest's.
     let member = attachment.author.as_ref().is_some_and(proxy::is_member);
-    // Teammates binding with presence (`labs.chatMultiplayer`, 1b) too.
+    // A tailnet teammate whose bind asked for presence (`labs.chatMultiplayer`, design
+    // chat-multiplayer phase 1b) types and views as its own author too; without it, as before.
     let teammate_presence = attachment.author.is_some()
         && !guest
         && !member
         && mux.control_clients().agent_sessions.proxy_presence(attachment.client);
-    // Owner only (acpmux also refuses).
+    // Only the owner answers an ask or decides a held prompt (acpmux refuses an author too).
     if attachment.author.is_some()
         && matches!(
             &command,
@@ -1708,7 +1827,8 @@ fn run_on_worker(
     true
 }
 
-/// `session/set_model|mode|config_option` with pinned `sessionId`, if `valid`.
+/// One setting (`session/set_model`, `session/set_mode` or `session/set_config_option`) on the
+/// attached session: `params` beside the pinned `sessionId`, sent only when its ids are `valid`.
 fn setting(
     attachment: &Attachment,
     valid: bool,
@@ -1722,7 +1842,7 @@ fn setting(
     attachment.link.call(method, attachment.stamp(params), CALL_TIMEOUT).map_err(Refusal::of)
 }
 
-/// Content only, no routing; order kept.
+/// Only content fields, never ACP routing or provenance. Preserve the ordered blocks verbatim.
 fn valid_prompt_block(block: &Value) -> bool {
     let Some(object) = block.as_object() else { return false };
     let nonempty =
@@ -1750,7 +1870,9 @@ fn valid_prompt_id(prompt_id: &str) -> bool {
         && prompt_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Answers once acpmux records the prompt; not at turn end.
+/// Sends one prompt and answers once acpmux recorded it. The turn's
+/// reply streams as records; the `session/prompt` result (at the end of the
+/// turn) is not waited for.
 fn prompt(
     attachment: &Attachment,
     prompt_id: String,
@@ -1775,14 +1897,16 @@ fn prompt(
     }) {
         return Err(Refusal::BadRequest.into());
     }
-    // Authors: text only, no host files.
+    // Guests previously supplied text only. Do not grant access to files on the owner's host.
     if attachment.author.is_some() && blocks.iter().any(|block| block["type"] != "text") {
         return Err(Refusal::NotTrusted.into());
     }
     submit_steering_prompt(attachment, &attachment.session, blocks, prompt_id, steer)
 }
 
-/// Answers on `_acpmux/prompt_accepted`, else refuses: never reported sent untaken.
+/// Sends `blocks` to `session` (the attached chat, or a side chat it opened) as prompt
+/// `prompt_id` and answers once acpmux accepted it (`_acpmux/prompt_accepted`), or refuses: a
+/// prompt acpmux never took is never reported sent.
 fn submit_prompt(
     attachment: &Attachment,
     session: &str,
@@ -1792,7 +1916,8 @@ fn submit_prompt(
     submit_steering_prompt(attachment, session, blocks, prompt_id, false)
 }
 
-/// [`submit_prompt`], steering (`agent-session-steer-v1`).
+/// [`submit_prompt`], with `steer`: into the running turn instead of behind it
+/// (`agent-session-steer-v1`).
 fn submit_steering_prompt(
     attachment: &Attachment,
     session: &str,
@@ -1800,8 +1925,11 @@ fn submit_steering_prompt(
     prompt_id: String,
     steer: bool,
 ) -> Result<Value, Refused> {
-    // Acceptance + request's reply: a refused prompt only errors; dropping it timed
-    // out the phone (cloud-start-matrix, run 43626610988).
+    // One slot for the acceptance, one for the request's own reply: a prompt acpmux refuses
+    // (its remote guard, a mode that does not ask, a chat it does not run) is answered with an
+    // error and never accepted. Dropping that reply told the phone `agent_session.timeout`
+    // `PROMPT_ACCEPT_TIMEOUT` later for every refused prompt (HQ's cloud-start-matrix
+    // phone-start row, run 43626610988).
     let (sender, receiver) = std::sync::mpsc::sync_channel(2);
     {
         let mut prompts = attachment.prompts.lock().unwrap_or_else(|e| e.into_inner());
@@ -1815,23 +1943,24 @@ fn submit_steering_prompt(
         "prompt": blocks,
         "_meta": {"acpmux": {"promptId": prompt_id}},
     });
-    // Cloud mobile keeps the Web asking policy; typed path only, never from the phone.
-    if attachment.cloud_mobile {
-        if let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-            meta.insert("via".to_owned(), json!("cloud-mobile"));
-            // Admitted phone (owner_phone.rs): D13, no Full access (RFD 0135 gate 4).
-            #[cfg(unix)]
-            if let Some(device) =
-                attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
-            {
-                meta.insert(
-                    "ownerPhone".to_owned(),
-                    json!({"device": device, "fullAccess": false}),
-                );
-            }
+    // The native daemon connection is Local, but the authenticated Cloud
+    // mobile carrier must retain the Web asking policy for this prompt. This
+    // marker is inserted by the typed agent-session path, never accepted from
+    // the phone or forwarded as arbitrary ACP metadata.
+    if attachment.cloud_mobile
+        && let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+    {
+        meta.insert("via".to_owned(), json!("cloud-mobile"));
+        // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
+        // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
+        #[cfg(unix)]
+        if let Some(device) =
+            attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
+        {
+            meta.insert("ownerPhone".to_owned(), json!({"device": device, "fullAccess": false}));
         }
     }
-    // Owner and members steer; guests queue.
+    // Only the owner and team members steer. Even a Drive invite submits ordinary prompts.
     let guest = attachment.author.as_ref().is_some_and(proxy::is_guest);
     if steer
         && !guest
@@ -1839,10 +1968,12 @@ fn submit_steering_prompt(
     {
         meta.insert("steer".to_owned(), json!(true));
     }
-    // Its echo ends a wake; armed early, records may beat acceptance.
+    // A person's prompt is the input whose echo, the first record streamed back to them, ends a
+    // wake (armed before the send: a record may come before the acceptance).
     attachment.arm_echo();
-    // Listen for the reply only until acceptance, so queued prompts free call slots; at most
-    // [`MAX_CALLS`].
+    // The request's own reply comes at the end of the turn: it is listened to only until the
+    // acceptance and forgotten then, so a queued prompt holds no call slot past it (permission
+    // answers stay possible while turns queue). At most [`MAX_CALLS`] listen at once.
     let sent = attachment
         .while_shared(|| {
             attachment
@@ -1868,9 +1999,10 @@ fn submit_steering_prompt(
             "prompt_id": prompt_id,
             "turn_id": accepted.get("turnId").cloned().unwrap_or(Value::Null),
             "queued": accepted.get("queued").cloned().unwrap_or(json!(false)),
-            // acpmux's state; null if older.
+            // `steered`, `queued` or `started` (acpmux's own word; null from an older acpmux).
             "state": accepted.get("state").cloned().unwrap_or(Value::Null),
-            // Missing marker: Talk guests await owner.
+            // A replay or older acpmux may omit the marker. A Talk prompt still awaits the owner
+            // until its queue decision is observed.
             "awaiting_owner": accepted.get("awaitingOwner").and_then(Value::as_bool)
                 .unwrap_or_else(|| attachment.author.as_ref().is_some_and(|author|
                     proxy::is_guest(author) && author.get("role").and_then(Value::as_str) != Some("drive"))),
@@ -1880,7 +2012,8 @@ fn submit_steering_prompt(
     }
 }
 
-/// Prompt refusal with acpmux's `data.reason` (`remote.local_claude_session`) if any.
+/// A prompt's refusal, with acpmux's reason code when it gave one (`data.reason`, such as
+/// `remote.local_claude_session`), so the client can say why acpmux did not take the prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Refused {
     pub(super) refusal: Refusal,
@@ -1894,7 +2027,8 @@ impl From<Refusal> for Refused {
 }
 
 impl Refused {
-    /// Passes on acpmux's short code, never its message.
+    /// The `session/prompt` reply's error. Only a short code of acpmux's is passed on, never
+    /// its message text.
     fn of_prompt(error: LinkError) -> Self {
         let reason = match &error {
             LinkError::Rpc(_, data) => data.get("reason").and_then(Value::as_str).filter(|code| {
@@ -1906,7 +2040,8 @@ impl Refused {
         Self { reason: reason.map(str::to_owned), refusal: Refusal::of(error) }
     }
 
-    /// Reply to `id`, reason in text and `data.reason`.
+    /// The refusal as the reply to request `id`: its code, its text with acpmux's reason, and
+    /// that reason as `data.reason`.
     fn send(self, writer: &MessageWriter, id: Option<Value>) -> bool {
         let Some(reason) = self.reason else { return refuse(writer, id, self.refusal) };
         send_response(
@@ -1951,7 +2086,8 @@ fn refuse(writer: &MessageWriter, id: Option<Value>, refusal: Refusal) -> bool {
     )
 }
 
-/// Refusal with typed `data` (`needs_keyed_start`); `refused` names the reason.
+/// A refusal with its typed reason in `data` (`needs_keyed_start`). The generic `refused` also
+/// names acpmux's reason code in its text, as a prompt's refusal does ([`Refused::send`]).
 fn refuse_with_data(
     writer: &MessageWriter,
     id: Option<Value>,
@@ -1971,8 +2107,10 @@ fn refuse_with_data(
     )
 }
 
-/// `refused` names `data.reason`, `data.step` (`StartTimings::at`); bad requests
-/// `data.field` ([`bad_field`]); others keep their own text.
+/// The text of `refusal` with `data`: the generic `refused` names `data.reason` (acpmux's code)
+/// and a bad request `data.field` (the param, [`bad_field`]), so a reader of the error alone sees
+/// why; every other refusal's text is its own. A start's `refused` also names `data.step`, the
+/// phase acpmux refused in (`agent_session_start` `StartTimings::at`).
 fn refusal_text(refusal: Refusal, data: &Value) -> String {
     let text = |key: &str| data.get(key).and_then(Value::as_str);
     match (refusal, text("reason"), text("field")) {
@@ -1996,28 +2134,38 @@ fn refusal_text(refusal: Refusal, data: &Value) -> String {
 }
 
 impl Mux {
-    /// acpmux socket (as `cmux acp`); none: no `agent-session-attach-v1`, verbs refused.
+    /// This machine's acpmux unix socket (the binary resolves it at start
+    /// like `cmux acp`). Without one the daemon does not advertise
+    /// `agent-session-attach-v1` and refuses the verbs.
     pub fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
         self.control_clients().agent_sessions.set_socket(socket);
     }
 
-    /// A socket path resolved. A dead socket answers `agent_session.unavailable`: acpmux
-    /// runs on its own schedule.
+    /// True when the daemon resolved an acpmux socket path at start. The
+    /// capability says the verbs exist; an attach while nothing listens there
+    /// answers `agent_session.unavailable` (acpmux starts and stops on its own
+    /// schedule, so the socket's presence at `identify` time proves nothing).
     pub(crate) fn serves_agent_session_attach(&self) -> bool {
         self.control_clients().agent_sessions.socket().is_some()
     }
 
-    /// Starts acpmux (`cmux acp daemon start`); none: `agent_session.acpmux_unavailable`.
+    /// How this daemon starts its machine's acpmux when an
+    /// `agent-session-start` finds nothing on the socket (the binary's
+    /// `cmux acp daemon start`). Without one a start answers
+    /// `agent_session.acpmux_unavailable` while acpmux is down.
     pub fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
         self.control_clients().agent_sessions.starts.set_starter(starter);
     }
 
-    /// Reads machine kind per start; unset: `agent_session.host_unverified`.
+    /// How the binary reads this machine's kind from its own identity (at
+    /// each `agent-session-start`). Until it is set, the verb refuses
+    /// (`agent_session.host_unverified`).
     pub fn set_agent_start_host(&self, host: AgentStartHostSource) {
         self.control_clients().agent_sessions.starts.set_host(host);
     }
 
-    /// As attach; no starter needs acpmux running.
+    /// True when the daemon serves `agent-session-start` (as attach: an
+    /// acpmux socket path; without a starter a start needs acpmux running).
     pub(crate) fn serves_agent_session_start(&self) -> bool {
         self.serves_agent_session_attach()
     }
@@ -2026,8 +2174,11 @@ impl Mux {
         self.control_clients().agent_sessions.starts.endpoint_harnesses()
     }
 
-    /// Starts any agent on owner word: Cloud VM, no team evidence. Else no
-    /// `agent-session-start-owner-cloud-v1`; Codex/opencode can't send.
+    /// True when `agent-session-start` starts any agent here on the
+    /// caller's owner word: this machine reads as a Cloud VM with no team
+    /// evidence. A Mac, an SSH host and a team VM never advertise
+    /// `agent-session-start-owner-cloud-v1`, so the app never lets a Codex
+    /// or opencode chat send to a session there.
     pub(crate) fn serves_owner_cloud_start(&self) -> bool {
         self.serves_agent_session_start()
             && self.control_clients().agent_sessions.starts.owner_cloud(true)
