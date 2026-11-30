@@ -95,14 +95,14 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     }
     // A background task's runner (`bg_run.rs`): one task, no CLI.
     if args.first().is_some_and(|a| a == crate::bg_run::RUN_ARG) {
-        crate::oom_rank::raise_agent();
+        crate::oom_rank::raise_task();
         crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
         return crate::bg_run::main();
     }
     // Every background task of this build, on one thread (`bg_supervisor.rs`): no CLI.
     #[cfg(unix)]
     if args.first().is_some_and(|a| a == crate::bg_supervisor::SUPERVISE_ARG) {
-        crate::oom_rank::raise_agent();
+        crate::oom_rank::raise_task();
         crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
         return crate::bg_supervisor::main(&args);
     }
