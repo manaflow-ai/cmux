@@ -58,7 +58,7 @@ jobs:
     # The fleet controller is tailnet-only, so the job that reads the fleet's app runs on the gateway runner; the
     # Blacksmith VM below is not on the tailnet and takes the app as an Actions artifact.
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (first-run-setup-check.yml)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The scheme-debug read waits up to 10 min for the head's app; the fetch is then about a minute.
     timeout-minutes: 20
     outputs:
@@ -69,7 +69,7 @@ jobs:
     env:
       SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || inputs.pr || '' }}
-        steps:
+    steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
