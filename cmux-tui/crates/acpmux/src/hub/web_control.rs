@@ -191,7 +191,7 @@ impl Hub {
                     }
                     ModeWrite::ConfigOptions(v) => {
                         // A harness naming its levels in model ids gets acpmux's level option.
-                        let v = super::level_variants::with_levels(v, m.models.as_ref());
+                        let v = super::model_options::level_variants::with_levels(v, m.models.as_ref());
                         m.config_options = Some(v.into());
                     }
                 }
@@ -724,7 +724,7 @@ pub enum Control {
     Peer,
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "web_control_mode_write_tests.rs"]
 mod mode_write_tests;
 

@@ -4,7 +4,7 @@
 pub(crate) mod grok_hook;
 mod oauth;
 pub(crate) mod openrouter;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::{
@@ -440,6 +440,16 @@ impl Service {
 
     pub async fn cancel(&self, id: &str) -> Result<Status, Failure> {
         Ok(Self::stop(self.attempt(id)?.as_ref()).await)
+    }
+
+    pub async fn token(
+        &self,
+        provider: Provider,
+        home: &Path,
+        id: &str,
+        margin: i64,
+    ) -> Result<(String, i64), Failure> {
+        self.grant(provider, home, id, margin).await.map(|(value, expiry, _)| (value, expiry))
     }
 
     pub async fn grant(

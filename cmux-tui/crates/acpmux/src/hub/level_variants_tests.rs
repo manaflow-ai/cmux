@@ -65,7 +65,8 @@ fn rewrites_are_idempotent_and_skip_plain_models() {
     let once = with_levels(agy_options("gemini-4-neon"), Some(&models));
     let twice = with_levels(once.clone(), Some(&models));
     assert_eq!(once, twice);
-    let plain = with_levels(agy_options("gpt-oss-120b-medium"), Some(&agy_models("gpt-oss-120b-medium")));
+    let plain =
+        with_levels(agy_options("gpt-oss-120b-medium"), Some(&agy_models("gpt-oss-120b-medium")));
     assert!(ours(&plain).is_none());
 }
 

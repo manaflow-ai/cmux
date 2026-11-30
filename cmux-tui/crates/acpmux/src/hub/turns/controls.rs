@@ -41,10 +41,10 @@ impl Hub {
         // to the agent as `session/set_model`.
         let level_model = (m == method::SESSION_SET_CONFIG_OPTION
             && params.get("configId").and_then(Value::as_str)
-                == Some(super::level_variants::LEVEL_ID))
+                == Some(super::model_options::level_variants::LEVEL_ID))
         .then(|| {
             let level = params.get("value").and_then(Value::as_str)?;
-            super::level_variants::model_for(session.meta().config_options.as_deref(), level)
+            super::model_options::level_variants::model_for(session.meta().config_options.as_deref(), level)
         });
         let m = match level_model {
             Some(Some(model)) => {
@@ -52,7 +52,9 @@ impl Hub {
                 method::SESSION_SET_MODEL
             }
             Some(None) => {
-                return Err(RpcError::invalid_params("that reasoning level is not one of this model's"));
+                return Err(RpcError::invalid_params(
+                    "that reasoning level is not one of this model's",
+                ));
             }
             None => m,
         };

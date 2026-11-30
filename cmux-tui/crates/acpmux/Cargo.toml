@@ -38,6 +38,11 @@ harness = false
 name = "icount"
 harness = false
 
+# A harness's stderr cleaned line by line, wall time per line (benches/stderr_clean.rs).
+[[bench]]
+name = "stderr_clean"
+harness = false
+
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
