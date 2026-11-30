@@ -34,8 +34,14 @@ set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$repo/scripts/ci"
 mode="${1:-}"
-# The build-fleet worker's CARGO_HOME for a ci-step: its shared cache dir plus cargo (worker main.go, sharedCacheDir).
-seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-/srv/cmux-ci/cache/cargo}"
+# The CARGO_HOME the seed is built and read under: inside the checkout, so every pool runner can create it. It was the
+# build-fleet worker's /srv/cmux-ci/cache/cargo, which a cmux-runner-pool slot cannot write: the seed writer on such a
+# slot built under /home/runner/.cargo (workflow warning "is not writable here") while a reader on a slot where /srv was
+# writable built under /srv, and a reader on one where it was not skipped the seed. Either way Cargo saw every registry
+# crate "dirty: PathToSourceChanged" and the fast-gates cmux-tui compile rebuilt 834 units from serde_core up, to its
+# 25-minute limit (jobs 141577308359, 141584831249). A checkout path is one string on every pool runner (the target
+# dir, which holds path crates, already depends on that). CMUX_CLIPPY_SEED_CARGO_HOME overrides it.
+seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-home}"
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
