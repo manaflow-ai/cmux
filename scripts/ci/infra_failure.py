@@ -174,6 +174,7 @@ def _run(script: str, out) -> tuple[int, str]:
         out.write(line)
         out.flush()
         kept.append(line)
+    proc.stdout.close()
     return proc.wait(), "".join(kept)
 
 
