@@ -70,7 +70,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/migrate_journey_key.py
             .gitmodules
           sparse-checkout-cone-mode: false
