@@ -43,19 +43,15 @@ import UIKit
 /// not, so a set that moves the rows on screen mid-fling shows as a shift instead of passing as scroll.
 ///
 /// A deceleration that undoes the list's correction reads as the scroll's own move, so the shift
-/// would cancel out. Deceleration is smooth and one-way (UIKit slows it by `decelerationRate` each
-/// millisecond): a frame that moves back against it (at any speed, the tail too), drops below half
-/// the last frame's speed, or moves 2 pt more than its speed gives once the list looks still (under `stillSpeed`) is
-/// a jump against the deceleration and counts as a shifted frame of its own. Every decelerating
-/// frame's velocity is logged (category `feed-shift`), so such a frame shows in the app log's timeline.
-/// A stall is not a jump: a decelerating frame at least `stallFrames` display intervals long, in which
-/// the list did nothing (no apply, no correction), is judged with the frame after it, as one span (its
-/// move and its time added). A held main thread can only delay the deceleration's motion, never add
-/// to it, so over such a span a move back or a move 2 pt past what the speed gives is a jump, as in
-/// any frame, and falling short of the speed is the stall's (UIKit's deceleration may not make up the
-/// time it was held). The read row is judged in every frame as before. A stall counts as `stalls=`,
-/// its length in the notes (a21175ed's Fling pressure84: three tail frames of 2.1 to 4.2 pt "against"
-/// with the row unmoved and nothing set; under 60 pt/s a frame needs 53 ms or more for that).
+/// would cancel out: ``FeedDecelerationJudge`` judges each decelerating frame against the deceleration
+/// (a move back, a drop below half its speed, a move off its speed once the list looks still), but only
+/// after something other than UIKit's step moved the list (the list acted, a set that is not the step, a
+/// content height change), and with each move timed by UIKit's steps; such a jump counts as a shifted
+/// frame of its own. Every judged decelerating frame's velocity is logged (category `feed-shift`), so such
+/// a frame shows in the app log's timeline. A stall (a held main thread) is judged with the frame after it
+/// (``FeedDecelerationJudge``). The read row is judged in every frame as before. A stall counts as
+/// `stalls=`, its length in the notes (a21175ed's Fling pressure84: three tail frames of 2.1 to 4.2 pt
+/// "against" with the row unmoved and nothing set; under 60 pt/s a frame needs 53 ms or more for that).
 ///
 /// `rest=` counts the shifted frames in which the list looked still: no finger travel, or a
 /// deceleration under `stillSpeed` (a point a frame), or no motion at all. That is the jump in
@@ -287,9 +283,10 @@ final class FeedShiftProbe {
             // Deceleration, the rubber band: UIKit's own motion, only when its deceleration step set the
             // offset (the list's own corrections are not here: `correcting` took them out already). Any
             // other set while it decelerates is not the scroll's: judged on screen like a set at rest.
-            let credit = Self.decelerationCredit(move: move, step: decelerationStepSetThis())
+            let step = decelerationStepSetThis()
+            let credit = Self.decelerationCredit(move: move, step: step)
             explained += credit.explained
-            deceleration.step(credit.explained, at: CACurrentMediaTime())
+            if step { deceleration.step(move, at: CACurrentMediaTime()) }
             unexplained += credit.unexplained
         } else {
             // At rest no scroll moves the list: what moves on screen moved for another reason.
