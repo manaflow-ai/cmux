@@ -4,8 +4,30 @@ use super::*;
 fn only_the_known_agents_install() {
     assert_eq!(agent("claude").unwrap().0, "Claude Code");
     assert_eq!(agent("codex").unwrap().0, "Codex");
-    let err = agent("gemini").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex"), "{err}");
+    assert_eq!(agent("gemini").unwrap().0, "Gemini CLI");
+    let err = agent("aider").unwrap_err().to_string();
+    assert!(err.contains("installs claude, codex, antigravity, opencode, gemini, pi"), "{err}");
+}
+
+/// Every harness the model picker offers an Install for has one here (lifecycle audit part 1:
+/// opencode, gemini and pi had none, so `acpmux harness install` refused them).
+#[test]
+fn every_picker_harness_installs() {
+    for id in ["claude", "codex", "antigravity", "opencode", "gemini", "pi"] {
+        assert!(agent(id).is_ok(), "{id}");
+    }
+}
+
+/// The program each npm install ends on is the one discovery turns into the profile, and pi
+/// installs its CLI with the adapter that spawns it.
+#[test]
+fn npm_installs_end_on_the_program_discovery_runs() {
+    let last = |id| npm_packages(id).last().unwrap().0;
+    assert_eq!(last("opencode"), "opencode");
+    assert_eq!(last("gemini"), "gemini");
+    assert_eq!(last("pi"), "pi-acp");
+    assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
+    assert!(npm_packages("claude").is_empty());
 }
 
 #[cfg(unix)]
@@ -55,6 +77,9 @@ fn every_host_an_install_dials_is_listed_in_the_privacy_doc() {
         CLAUDE_INSTALLER,
         // Antigravity's installer script (200, no redirect; 2026-11-30)
         ANTIGRAVITY_INSTALLER,
+        // OpenCode's installer and where it redirects (307, measured 2026-11-30)
+        OPENCODE_INSTALLER,
+        "https://raw.githubusercontent.com/anomalyco/opencode/refs/heads/v1/install",
         // where `https://claude.ai/install.sh` answers 302 (measured 2026-11-29)
         "https://downloads.claude.ai/claude-code-releases/bootstrap.sh",
         // managed Codex's pinned archives
