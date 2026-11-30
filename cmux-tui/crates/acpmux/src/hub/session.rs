@@ -306,6 +306,9 @@ pub struct Session {
     /// The owner's Cloud credential its agent launches with (`agent_credentials.rs`): in memory
     /// only, never in its meta, log, transcript or events; None runs the machine's own route.
     pub(super) credential: StdMutex<Option<crate::agent_credentials::AgentCredential>>,
+    /// Woken each time the owner's Mac sets `credential` (`hub/credentials.rs`): a start that
+    /// waits for it (`owner_credential_ready`) goes on at once.
+    pub(super) credential_set: Notify,
     /// The chat's route changed during a turn: restart the harness on it when
     /// the turn ends (`route_switch.rs`).
     pub(super) route_switch: AtomicBool,
@@ -360,6 +363,9 @@ pub struct Session {
     /// start values or a client's set), so a repeated set is no new pick
     /// (`start_defaults.rs`).
     pub(super) applied: OnFirstUse<StdMutex<Applied>>,
+    /// The resolved first-start effort, set before publishing a newly created session. Memory
+    /// only: restored and adopted chats must never borrow a current start default.
+    pub(super) pending_start_effort: std::sync::OnceLock<String>,
     /// Set once the session is purged, so late events do not recreate its
     /// files while the directory is being removed. Shared with the audit writer, which drops an
     /// entry of this copy that reaches it after the purge, even once a new chat took the id.
