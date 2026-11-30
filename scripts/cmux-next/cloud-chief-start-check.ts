@@ -142,6 +142,34 @@ export async function saveReplyEvidence(exec: Exec, outDir: string | null, secre
   return `guest evidence: ${file}`;
 }
 
+/**
+ * The owner credential's own usage window is spent: the turn reached the model with it and the provider refused the
+ * account (Claude's `rate_limit_event` with status "rejected", run 46486461241: seven_day at 100%, out_of_credits).
+ * That proves the credential reached the Chief; no code here can make the reply arrive, so the reply steps skip with
+ * the window and its reset time instead of failing as if the Chief were broken.
+ */
+export function spentWindow(eventLines: string): { window: string; resetsAt: number | null } | null {
+  for (const line of eventLines.split("\n").reverse()) {
+    if (!line.includes("rate_limit_event")) continue;
+    try {
+      const info = JSON.parse(line)?.msg?.rate_limit_info;
+      if (info?.status === "rejected") return { window: String(info.rateLimitType ?? "unknown"), resetsAt: typeof info.resetsAt === "number" ? info.resetsAt : null };
+    } catch {
+      // a line cut mid-object by tail/cut: read the next one
+    }
+  }
+  return null;
+}
+const SPENT_EVENTS = "for f in /home/cmux/.cmux/chief/acpmux/sessions/*/events/*.ndjson; do grep -h rate_limit_event \"$f\" | tail -n 3; done 2>/dev/null | tail -n 20";
+class CredentialSpent extends Error {}
+async function credentialSpent(exec: Exec): Promise<string | null> {
+  const r = await exec(asRoot(SPENT_EVENTS), 60_000).catch(() => null);
+  const spent = r ? spentWindow(r.stdout) : null;
+  if (!spent) return null;
+  const at = spent.resetsAt ? new Date(spent.resetsAt * 1000).toISOString() : "an unknown time";
+  return `the turn reached the model with the owner credential and the provider refused it: its ${spent.window} usage window is spent until ${at} (rate_limit_event rejected); refresh CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN or set ANTHROPIC_API_KEY`;
+}
+
 const REPLY_DEADLINE_MS = 240_000;
 const rowText = (m: any): string =>
   (Array.isArray(m?.parts) ? m.parts : []).filter((p: any) => p?.type === "text").map((p: any) => String(p.text ?? "")).join("\n") || String(m?.text ?? "");
@@ -343,17 +371,31 @@ async function main(): Promise<number> {
         return { value: null, detail: `first read ${w.first}, owner after ${w.tries} tries, ${Math.round(w.waitedMs / 1000)} s` };
       });
     }
-    await J.step("a message from the app gets the Chief's reply (message.send, as the Mac and iPhone send)", async () => {
+    const appStep = "a message from the app gets the Chief's reply (message.send, as the Mac and iPhone send)";
+    const webStep = "a message from the phone's web page gets the reply (POST /v1/chief/messages with chiefId)";
+    // A spent owner credential is read before the step records, so the step is one skip with its time, never a
+    // fail (the Chief answered nothing because the provider refused the account) and never a pass (no reply read).
+    let spent: string | null = null;
+    const appT0 = Date.now();
+    await J.step(appStep, async () => {
       if (!conversation) throw new Error(`chief_start answered no conversation: ${JSON.stringify(done)}`);
       const word = `pong-${run}`;
       await seedChiefRows(api, conversation, chief, seen);
       const sentAt = Date.now();
       await api.op("message.send", { conversation, client_msg_id: `chief-start-${run}-app`, parts: [{ type: "text", text: `Reply with only the word ${word}` }] }, `chief-start-${run}-app`);
       const reply = await chiefReply(api, conversation, chief, seen, word, REPLY_DEADLINE_MS, J.secrets);
-      if (!reply) throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s; newest rows ${await rowsSeen(api, conversation)}`);
+      if (!reply) {
+        spent = await credentialSpent(exec);
+        if (spent) throw new CredentialSpent(spent);
+        throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s; newest rows ${await rowsSeen(api, conversation)}`);
+      }
       return { value: null, detail: `reply in ${Math.round((Date.now() - sentAt) / 1000)} s: ${JSON.stringify(reply.text.slice(0, 200))}` };
+    }, (e) => e instanceof CredentialSpent).catch((e) => {
+      if (!(e instanceof CredentialSpent)) throw e;
+      J.record({ step: appStep, status: "skip", ms: Date.now() - appT0, detail: e.message });
+      J.skip(webStep, "the owner credential's usage window is spent (above)");
     });
-    await J.step("a message from the phone's web page gets the reply (POST /v1/chief/messages with chiefId)", async () => {
+    if (!spent) await J.step(webStep, async () => {
       await seedChiefRows(api, conversation, chief, seen);
       const sentAt = Date.now();
       const r = await api.raw("POST", "/v1/chief/messages", { chiefId: chief, text: "Reply with only the word again", clientMessageId: `chief-start-${run}-web` }, 30_000);

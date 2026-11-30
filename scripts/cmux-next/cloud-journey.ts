@@ -498,7 +498,8 @@ export class Journey {
   /** Earlier runs' useful-work samples (--useful-work-log), folded into the summary's p50 and p95. */
   usefulPast: UsefulWorkSample[] = [];
   constructor(readonly backend: Backend, private readonly outDir: string | null, readonly meta: Record<string, string>, private readonly publicSafe = false) {}
-  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>): Promise<T> {
+  /** `unrecorded`: a throw the caller records itself (as a skip), so the step leaves no fail row for it. */
+  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, unrecorded?: (error: unknown) => boolean): Promise<T> {
     const t0 = Date.now();
     // Notes the API client adds while this step runs (a retried answer), so a retry stays visible in the step's detail.
     const notes: string[] = [];
@@ -508,6 +509,7 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
+      if (unrecorded?.(error)) throw error;
       this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: withNotes(String((error as Error)?.message ?? error)).slice(0, 1000) });
       if (error !== null && typeof error === "object") this.recordedThrows.add(error);
       throw error;

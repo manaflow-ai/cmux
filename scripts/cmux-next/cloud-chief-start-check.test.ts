@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chiefReply, chiefStartAuth, replyEvidence, saveReplyEvidence } from "./cloud-chief-start-check";
+import { chiefReply, chiefStartAuth, replyEvidence, saveReplyEvidence, spentWindow } from "./cloud-chief-start-check";
 
 test("guest evidence preserves late daemon diagnostics and scrubs credentials before saving", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chief-evidence-"));
@@ -123,4 +123,18 @@ test("owner mode keeps API-key preference and OAuth fallback", () => {
 
 test("owner mode still fails when no Claude credential is available", () => {
   expect(() => chiefStartAuth({})).toThrow(/ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN/);
+});
+
+// Run 46486461241: the Chief's turn reached Anthropic with the owner credential and the account's weekly window was spent.
+const REJECTED = JSON.stringify({ seq: 36, at: 1796070295312, dir: "in", kind: "claude.rate_limit_event", msg: { rate_limit_info: { isUsingOverage: false, overageDisabledReason: "out_of_credits", overageStatus: "rejected", rateLimitType: "seven_day", resetsAt: 1796180400, status: "rejected" } } });
+
+test("spentWindow reads a rejected rate_limit_event as the spent window and its reset", () => {
+  expect(spentWindow(`noise\n${REJECTED}\n`)).toEqual({ window: "seven_day", resetsAt: 1796180400 });
+});
+
+test("spentWindow ignores allowed windows, cut lines and logs without one", () => {
+  expect(spentWindow(REJECTED.replace('"status":"rejected"', '"status":"allowed"'))).toBeNull();
+  expect(spentWindow(REJECTED.slice(0, 120))).toBeNull();
+  expect(spentWindow('{"kind":"turn_retrying","msg":{"error":"rate_limit"}}')).toBeNull();
+  expect(spentWindow("")).toBeNull();
 });
