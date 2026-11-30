@@ -22,7 +22,6 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "conversation/AgentCallCard.tsx": "running work: an agent call",
   "conversation/BackgroundTurnLine.tsx": "running work: a background turn",
   "conversation/CapacityWaitCard.tsx": "a long queue wait with its own card",
-  "conversation/CompactionNote.tsx": "running work: compaction",
   "conversation/Thinking.tsx": "running work: the turn's start mark",
   "conversation/VersionSwitcher.tsx": "running work: the shown version still streams",
   "session-info/ChildSessionRows.tsx": "running work: a child session working",
