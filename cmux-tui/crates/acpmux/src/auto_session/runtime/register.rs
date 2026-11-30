@@ -45,8 +45,11 @@ impl<C: AutoCloud + 'static> Loop<C> {
             Ok(view) => Some(view.clone()),
             Err(error) => error.session().cloned(),
         };
-        if let (Some(tracked), Some(view)) = (self.chats.get_mut(id), view) {
-            tracked.note_view(view);
+        if let Some(tracked) = self.chats.get_mut(id) {
+            tracked.register_error = result.as_ref().err().cloned();
+            if let Some(view) = view {
+                tracked.note_view(view);
+            }
         }
         let event = Event::from_registration(request, &self.ctx.me, &result);
         self.step(id, event).await;

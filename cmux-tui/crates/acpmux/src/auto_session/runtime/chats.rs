@@ -88,6 +88,9 @@ pub(super) struct Tracked {
     /// The store was asked to switch Auto off for a chat set to this machine only, and has not
     /// answered yet (`moves.rs` `leave_when_home`): it is not asked twice.
     pub leaving: bool,
+    /// Why the store's last answer to this chat's registration was not a yes, until one is:
+    /// a move asked for meanwhile answers with it (`moves.rs`), not a guess.
+    pub register_error: Option<cmux_auto_session::cloud::AutoCloudError>,
 }
 
 impl Tracked {
@@ -112,6 +115,7 @@ impl Tracked {
             settling: false,
             give: super::give::Stopped::default(),
             leaving: false,
+            register_error: None,
         }
     }
 

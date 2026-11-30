@@ -25,7 +25,6 @@ use super::run::Loop;
 use super::switch::answer;
 use super::tasks::{Ctx, answered, row};
 use super::{Command, Reply};
-use crate::auto_session::HolderHandle;
 use crate::rpc::RpcError;
 
 /// Where a move goes, in the person's words.
@@ -75,7 +74,14 @@ fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
         (None, None) if error.status().is_some() => {
             ("auto.refused", format!("the Cloud refused ({error})"))
         }
-        (None, None) => ("auto.unreachable", "the Cloud did not answer; try again".to_owned()),
+        (None, None) => match error {
+            AutoCloudError::Transport { message } | AutoCloudError::Decoding { message } => {
+                ("auto.unreachable", format!("the Cloud did not answer ({message}); try again"))
+            }
+            AutoCloudError::Http { .. } => {
+                ("auto.unreachable", "the Cloud did not answer; try again".to_owned())
+            }
+        },
     };
     let text = format!("This chat was not moved to {}: {why}. {stays}", place(to));
     refused(reason, error.retryable(), text)
@@ -102,6 +108,18 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
         if !self.chats.get(id).is_some_and(|tracked| auto(&tracked.chat)) {
             return answer(Some(reply), Err(auto_is_off(to)));
+        }
+        if let Some(tracked) = self.chats.get(id)
+            && matches!(tracked.chat.state, State::Registering)
+            && to == MoveTo::Cloud
+        {
+            // The store does not have the chat yet, so it would refuse in words that fit a chat
+            // the person never set to Cloud. The registration's own answer says why.
+            let why = tracked
+                .register_error
+                .clone()
+                .unwrap_or_else(|| AutoCloudError::transport("the Cloud did not answer in time"));
+            return answer(Some(reply), Err(move_error(&why, to)));
         }
         let request = match to {
             MoveTo::Cloud => MoveRequest::cloud(),
@@ -243,16 +261,6 @@ impl<C: AutoCloud + 'static> Loop<C> {
             tracked.leaving = true;
         }
         self.step(id, Event::AutoOff).await;
-    }
-}
-
-impl HolderHandle {
-    /// What a request to run a chat in the Cloud answers when the Cloud has not said yet that
-    /// the chat is an Auto chat (its registration got no answer): the words of a move the
-    /// Cloud did not answer, which can be asked again.
-    pub(crate) fn cloud_did_not_answer() -> RpcError {
-        let silent = AutoCloudError::transport("the Cloud did not answer in time");
-        move_error(&silent, MoveTo::Cloud)
     }
 }
 

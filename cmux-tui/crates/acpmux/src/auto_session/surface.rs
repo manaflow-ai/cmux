@@ -143,15 +143,9 @@ async fn to_cloud(
         return holder.move_to(id, MoveTo::Cloud).await;
     }
     holder.set_auto(id, true, Some(true)).await?;
-    // With no answer from the store the chat has Auto on and is not in the Cloud yet (the
-    // record names no epoch). The store would refuse to move a chat it does not know, in words
-    // that fit a chat the person never set to Cloud.
-    let record = hub.auto_record(session).filter(|record| record.auto);
-    let moved = if record.is_some_and(|record| record.epoch == 0) {
-        Err(HolderHandle::cloud_did_not_answer())
-    } else {
-        holder.move_to(id, MoveTo::Cloud).await
-    };
+    // With no answer from the store the chat has Auto on and is not in the Cloud yet: the loop
+    // answers the move with why its registration was not taken (`moves.rs`).
+    let moved = holder.move_to(id, MoveTo::Cloud).await;
     if moved.is_err()
         && let Err(error) = holder.set_auto(id, false, None).await
     {
