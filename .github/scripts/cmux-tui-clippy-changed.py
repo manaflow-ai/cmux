@@ -51,6 +51,10 @@ chain. With `--examples` the run is fresh and cargo replays it. Example units' m
 and the ratchet skips them, so it still counts lib and bin code only. Leo: "de facto, im asking for 99% fewer
 minutes of ci time, period." "whatever we need to cut, we cut."
 
+After a clippy step that linted the base seed's target as `--workspace` (seeded_scope), the ratchet lints the same
+`--workspace` resolve too (ratchet_scope) and keeps only the members a `-p` run would have built (ratchet_reach), so
+its units stay Fresh: with `-p` it rebuilt ~52 dependency units and ~52 members after every such step.
+
 --compare-base (with --panic-ratchet and a base): when HEAD is over the baseline, it lints
 the same packages at the base too, then judges HEAD with the ratchet's --base-clippy-json:
 a crate the base already has over its row is red only for hits HEAD adds. A HEAD within the
@@ -436,6 +440,10 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 SEED_MARKER = ".cmux-clippy-workspace-seed"
 # cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
 HACK = "cmux-workspace-hack"
+# Written beside the target's seed marker when the clippy step consumes it: the panic ratchet's run after it, in the
+# same job, lints the same resolve (ratchet_scope: `workspace`, or `hack` for the selection plus HACK), and consumes
+# this in turn.
+SEED_SCOPE = ".cmux-clippy-workspace-scope"
 
 
 def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) -> list[str]:
@@ -457,11 +465,17 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
     `--workspace` did, and cargo checks only the selection. `--workspace` checked every member in the same graph
     (dependents' test targets too): after #68986 the step's median went 850 s to 1,227 s, 77 of 217 jobs failed, and
     seeded runs took 12 to 35 min of cargo, with killed compilers in 4 of 12 sampled (jobs 141614199298,
-    141623898236, 141630802534), against about 12 min for `-p` (job 141501601792)."""
+    141623898236, 141630802534), against about 12 min for `-p` (job 141501601792).
+
+    Consuming the marker leaves SEED_SCOPE for the panic ratchet's run after it (ratchet_scope); a run without the
+    marker clears it."""
     target = os.environ.get("CARGO_TARGET_DIR", "")
     marker = Path(target) / SEED_MARKER if target else None
     if marker is None or not marker.is_file():
+        if target:
+            (Path(target) / SEED_SCOPE).unlink(missing_ok=True)
         return packages
+    (Path(target) / SEED_SCOPE).write_text("hack\n" if hack else "workspace\n")
     # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
     # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
     # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
@@ -474,6 +488,76 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
+
+
+def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
+    """The panic ratchet's cargo package arguments: the clippy step's own, so its run finds the clippy step's units
+    Fresh. When that step linted the seeded target as `--workspace` (SEED_SCOPE, seeded_scope), a `-p` ratchet run
+    resolved other dependency features and rebuilt ~52 dependency units and ~52 members after it, in 20 of the 24
+    seeded pool clippy-changed steps that reached the ratchet on 2026-11-30 01:25-05:00Z (3m48s of job 34a58e9c);
+    after an unseeded `-p` clippy step the ratchet rebuilt none in all 32. The run's JSON then holds every member's
+    messages, and panic_ratchet keeps only those a `-p` run would have built (ratchet_reach)."""
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    handoff = Path(target) / SEED_SCOPE if target else None
+    if handoff is None or not handoff.is_file():
+        return packages
+    seeded = handoff.read_text(encoding="utf-8", errors="replace").strip()
+    handoff.unlink(missing_ok=True)
+    if seeded == "hack":
+        print(f"cmux-tui-clippy-changed: the clippy step linted this target as the selection plus {HACK} (its base "
+              "seed): the panic ratchet lints the same resolve", flush=True)
+        return packages if HACK in packages else [*packages, "-p", HACK]
+    print("cmux-tui-clippy-changed: the clippy step linted this target as --workspace (its base seed): the panic "
+          "ratchet lints the same resolve and judges only the selected packages and the members they build",
+          flush=True)
+    return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
+
+
+def ratchet_reach(repo: Path, selected: list[str]) -> set[str]:
+    """The workspace members `cargo clippy -p SELECTED --lib --bins --examples` builds, so lints in: the selected
+    packages, the members their normal and build dependencies reach, and for a selected package with an example
+    the members its dev-dependencies reach (an example builds with them)."""
+    meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"],
+                                     cwd=repo / ROOT, check=True, stdout=subprocess.PIPE, text=True).stdout)
+    ids = set(meta["workspace_members"])
+    packages = [package for package in meta["packages"] if package["id"] in ids]
+    by_dir = {Path(package["manifest_path"]).resolve().parent: package["name"] for package in packages}
+    normal: dict[str, set[str]] = defaultdict(set)
+    dev: dict[str, set[str]] = defaultdict(set)
+    examples = set()
+    for package in packages:
+        if any("example" in target.get("kind", []) for target in package.get("targets", [])):
+            examples.add(package["name"])
+        for dependency in package["dependencies"]:
+            member = by_dir.get(Path(dependency["path"]).resolve()) if dependency.get("path") else None
+            if member and member != package["name"]:
+                (dev if dependency.get("kind") == "dev" else normal)[package["name"]].add(member)
+    reach = set(selected)
+    todo = [*selected, *(member for name in selected if name in examples for member in dev[name])]
+    while todo:
+        name = todo.pop()
+        reach.add(name)
+        todo.extend(member for member in normal[name] if member not in reach)
+    return reach
+
+
+def keep_packages(path: Path, only: set[str]) -> None:
+    """Drop from the cargo JSON at PATH the artifacts and messages of packages outside ONLY (other lines stay)."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return
+    kept = []
+    for line in lines:
+        if line.startswith("{") and '"package_id"' in line:
+            try:
+                package = artifact_package(json.loads(line).get("package_id", ""))
+            except (json.JSONDecodeError, AttributeError):
+                package = None
+            if package is not None and package not in only:
+                continue
+        kept.append(line)
+    path.write_text("".join(kept), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -563,6 +647,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         packages = [arg for name in selected for arg in ("-p", name)]
         if args.panic_ratchet:
+            if (scope_args := ratchet_scope(packages, skipped)) != packages:
+                return panic_ratchet(repo, scope_args, True, ", ".join(selected), args.panic_ratchet, compare, libs,
+                                     only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped, HACK in workspace.values()), *args_for_lint]
@@ -1150,7 +1237,7 @@ def ratchet_targets(has_lib):
 
 
 def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, out: Path, compare: str = "",
-                  libs: set[str] | None = None) -> int:
+                  libs: set[str] | None = None, only: set[str] | None = None) -> int:
     """Lint the production targets of `packages` with the ratchet's flags into `out`, then let
     the ratchet judge them. Cargo refuses `--lib` when no selected package has a library.
     With `compare` (a base commit) a HEAD the baseline already passes is green as it stands:
@@ -1159,7 +1246,9 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
     counts the base does not reach. On a green PR that skips one lint of the changed packages
     (80 s of the job's 6 min on #37445, run 42334950081).
     An optional member the clippy step before it left out (ci-oops, CMUX_OOPS_DROPPED_CARGO_MEMBER) is left out here
-    too: it does not compile, and the ratchet keeps its baseline row."""
+    too: it does not compile, and the ratchet keeps its baseline row.
+    With `only` (a `--workspace` run, ratchet_scope) the JSON keeps just those packages' artifacts and messages, so
+    the ratchet judges what the `-p` run would have."""
     if (oops := load_isolate(repo)) and (gone := oops.dropped_from_env("cargo-member")):
         print(f"cmux-tui-clippy-changed: leaving out {', '.join(gone)} (ci-oops: it does not compile on this pull "
               "request; the clippy step filed its follow-up)", flush=True)
@@ -1190,6 +1279,8 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
             lock = lock or stale_lock(line, repo)
         sys.stderr.flush()
         process.wait()
+    if only is not None:
+        keep_packages(out, only)
     # The ratchet refuses a run with no build-finished success line, so a failed build is red there.
     if compare:
         strict = subprocess.run(judge, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -1235,6 +1326,8 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
                 subprocess.run(base_command, cwd=repo / ROOT, stdout=handle)
         finally:
             fmt_changed.git(repo, "checkout", "--quiet", "--detach", head)
+        if only is not None and base_command is command:
+            keep_packages(base_out, only)
         judge += ["--base-clippy-json", str(base_out)]
     rc = subprocess.run(judge).returncode
     if rc and lock:
