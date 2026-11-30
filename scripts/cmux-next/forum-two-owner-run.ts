@@ -38,7 +38,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitMachine, waitRunning, type Exec } from "./cloud-journey.ts";
 import { createWithProviderRetry } from "./cloud-resume-matrix.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
@@ -314,6 +314,10 @@ async function main(): Promise<number> {
         o.machine = made.machine.id;
         (o.made ??= []).push(made.machine.id);
         await waitRunning(o.api, o.machine!, 300_000);
+        // No idle pause: this machine waits on the other owner's create (one 300 s wait plus retries), and a brand-new
+        // team's cloud.idlePause is on, so the platform paused B while A's create was asked again (run 46485712574:
+        // client-session HTTP 409 cloud.machine.paused). wake-echo turns it off the same way.
+        await o.api.op("cloud.machine.idle_policy.set", { machine: o.machine, idle_seconds: 0 }, `${nonce}-${o.label}-idle${suffix}`);
       }, { latestStartAt: t0 + CREATE_LATEST_START_MS, log: (l) => console.log(`${o.label}: ${l}`) });
       o.api.bearer = await bearer(o);
       o.exec = directExec(o.api, o.machine!, journey);
@@ -336,6 +340,16 @@ async function main(): Promise<number> {
     record.host_team = host;
     // Each machine says who it is with its own credential; nothing is posted yet.
     await Promise.all(owners.map((o) => step(`${o.label}'s machine mints its own credential`, async () => {
+      // A machine paused before its idle policy took hold is started again, not failed on (run 46485712574).
+      let m = await o.api.read("cloud.machine.get", { machine: o.machine });
+      if (m?.status === "pausing") m = await waitMachine(o.api, o.machine!, (x) => x.status !== "pausing", 120_000);
+      if (m?.status === "paused") {
+        console.log(`${o.label}: machine ${o.machine} is paused; starting it`);
+        await o.api.op("cloud.machine.start", { machine: o.machine }, `${nonce}-${o.label}-wake`);
+        await waitRunning(o.api, o.machine!, 300_000);
+        o.api.bearer = await bearer(o);
+        o.exec = directExec(o.api, o.machine!, journey);
+      }
       const r = await o.exec!(machineCommand({ forum: forum.origin, host, steps: [] }), 120_000);
       const answer = parseMachineAnswer(r.stdout);
       if (!answer) throw new Error(`no answer (exit ${r.code}): ${(r.stderr || r.stdout).slice(-300)}`);
