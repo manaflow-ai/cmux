@@ -45,9 +45,6 @@ def unified(a_text: str, b_text: str, a_name: str = "a", b_name: str = "b", cont
     script = ops(a, b)
     if a_nl != b_nl and script:
         # the last line differs in its newline: it is a change even when its text is equal
-        k = len(script) - 1
-        while k >= 0 and script[k][0] == "+":
-            k -= 1
         last_a = max((x for x in range(len(script)) if script[x][0] != "+"), default=None)
         last_b = max((x for x in range(len(script)) if script[x][0] != "-"), default=None)
         if last_a is not None and last_a == last_b:

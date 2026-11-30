@@ -101,3 +101,44 @@ def translate(pattern: str) -> str:
 
 def match(pattern: str, path: str) -> bool:
     return re.fullmatch(translate(pattern), path, re.S) is not None
+
+
+def _rule(line: str):
+    """(negated, regex, dir_only) for one ignore-file line, or None for a blank or comment line."""
+    k = len(line)
+    while k > 0 and line[k - 1] == " " and not (k >= 2 and line[k - 2] == "\\"):
+        k -= 1
+    line = line[:k]
+    if not line or line.startswith("#"):
+        return None
+    neg = line.startswith("!")
+    if neg:
+        line = line[1:]
+    elif line.startswith("\\#") or line.startswith("\\!"):
+        line = line[1:]
+    dir_only = line.endswith("/") and len(line) > 1
+    if dir_only:
+        line = line[:-1]
+    if line.startswith("/"):
+        line = line[1:]
+    elif "/" not in line:
+        line = "**/" + line
+    return neg, re.compile(_tr(line, True), re.S), dir_only
+
+
+def _decide(rules, path: str, is_dir: bool) -> bool:
+    hit = False
+    for neg, rx, dir_only in rules:
+        if (is_dir or not dir_only) and rx.fullmatch(path):
+            hit = not neg
+    return hit
+
+
+def ignored(lines: list[str], path: str, is_dir: bool = False) -> bool:
+    """Whether an ignore file made of LINES ignores PATH (a file, or a directory when IS_DIR)."""
+    rules = [r for r in map(_rule, lines) if r]
+    parts = path.split("/")
+    for n in range(1, len(parts)):
+        if _decide(rules, "/".join(parts[:n]), True):
+            return True
+    return _decide(rules, path, is_dir)

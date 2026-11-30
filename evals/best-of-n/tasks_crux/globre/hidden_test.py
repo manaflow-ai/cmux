@@ -102,3 +102,39 @@ def test_escape_inside_class():
     yes("[\\]]", "]")
     yes("[a\\-z]", "a", "-", "z")
     no("[a\\-z]", "m")
+
+
+def test_ignored_last_rule_wins_and_negation():
+    rules = ["*.log", "!keep.log", "# comment", "", "/tmp"]
+    from globre import ignored
+    assert ignored(rules, "a.log") and ignored(rules, "d/b.log")
+    assert not ignored(rules, "keep.log") and not ignored(rules, "d/keep.log")
+    assert ignored(rules, "tmp", True) and not ignored(rules, "x/tmp", True)
+    assert ignored(["!keep.log", "*.log"], "keep.log")
+
+
+def test_ignored_directory_only_rules():
+    from globre import ignored
+    assert ignored(["build/"], "build", True)
+    assert not ignored(["build/"], "build")
+    assert ignored(["build/"], "build/x/y.o")
+    assert ignored(["build/"], "src/build/y.o")
+    assert not ignored(["build/"], "src/buildx/y.o")
+
+
+def test_ignored_parent_excluded_cannot_be_reincluded():
+    from globre import ignored
+    assert ignored(["dist/", "!dist/keep.txt"], "dist/keep.txt")
+    assert not ignored(["dist/*", "!dist/keep.txt"], "dist/keep.txt")
+    assert ignored(["dist/*", "!dist/keep.txt"], "dist/other.txt")
+    assert ignored(["/a", "!a/b/c"], "a/b/c")
+    assert not ignored(["a/b/*", "!a/b/c"], "a/b/c")
+
+
+def test_ignored_escapes_and_trailing_spaces():
+    from globre import ignored
+    assert ignored(["\\#notes"], "#notes")
+    assert ignored(["\\!bang"], "!bang")
+    assert ignored(["x.txt   "], "x.txt")
+    assert ignored(["sp\\ "], "sp ")
+    assert not ignored(["sp\\ "], "sp")

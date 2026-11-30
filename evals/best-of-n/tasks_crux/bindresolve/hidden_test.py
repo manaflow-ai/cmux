@@ -75,3 +75,28 @@ def test_unmatched_keys_dropped():
     r = Resolver([("global", "j", "down")])
     assert r.feed("z") == []
     assert r.feed("j") == ["down"]
+
+
+def test_none_unbinds_global_in_pane():
+    r = Resolver([("global", "ctrl+w", "close"), ("pane", "ctrl+w", None)])
+    assert r.feed("ctrl+w", "pane") == []
+    assert r.feed("ctrl+w", "global") == ["close"]
+
+
+def test_none_binding_does_not_make_prefix_wait():
+    r = Resolver([("global", "ctrl+k", "clear"), ("global", "ctrl+k ctrl+s", "save"), ("pane", "ctrl+k ctrl+s", None)])
+    assert r.feed("ctrl+k", "pane") == ["clear"]
+    assert run(r, "ctrl+k ctrl+s", "global") == ["save"]
+
+
+def test_scope_change_flushes_pending_in_old_scope():
+    r = Resolver([("pane", "ctrl+k", "pclear"), ("pane", "ctrl+k ctrl+s", "psave"), ("global", "ctrl+s", "gs")])
+    assert r.feed("ctrl+k", "pane") == []
+    assert r.feed("ctrl+s", "global") == ["pclear", "gs"]
+
+
+def test_scope_change_drops_unmatched_pending():
+    r = Resolver([("global", "g g", "top"), ("pane", "g", "pg"), ("pane", "g x", "pgx")])
+    assert r.feed("g", "global") == []
+    assert r.feed("g", "pane") == []
+    assert r.feed("q", "pane") == ["pg"]

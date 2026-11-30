@@ -53,6 +53,7 @@ class PQIndex:
             i = small
 
     def push(self, key, priority):
+        """Queue KEY with a fresh tie stamp. ValueError if KEY is already queued."""
         self._heap.append([priority, next(self._stamps), key])
         self._pos[key] = len(self._heap) - 1
         self._up(len(self._heap) - 1)
@@ -64,6 +65,7 @@ class PQIndex:
         return key, priority
 
     def pop(self):
+        """Remove and return the first (key, priority). IndexError if empty."""
         if not self._heap:
             return None
         priority, _, key = self._heap[0]
@@ -74,6 +76,8 @@ class PQIndex:
         return self._heap[self._pos[key]][0]
 
     def update(self, key, priority):
+        """Change KEY's priority, up or down. A different priority gives KEY a fresh tie stamp; the same priority
+        changes nothing. KeyError if KEY is not queued."""
         i = self._pos[key]
         entry = self._heap[i]
         entry[0] = priority
@@ -81,6 +85,7 @@ class PQIndex:
         self._down(self._pos[key])
 
     def remove(self, key):
+        """Remove KEY from anywhere in the heap and return its priority, O(log n). KeyError if not queued."""
         i = next(n for n, e in enumerate(self._heap) if e[2] == key)
         priority = self._heap[i][0]
         self._take(i)
@@ -97,7 +102,8 @@ class PQIndex:
             self._down(i)
 
     def pushpop(self, key, priority):
-        """Push KEY then pop, as one step: returns the (key, priority) that pops."""
+        """`push(key, priority)` then `pop()` as one step: returns what that pair returns and leaves the queue as
+        that pair leaves it, a tie included. ValueError if KEY is already queued."""
         if not self._heap or priority <= self._heap[0][0]:
             return key, priority
         out = self._heap[0]
@@ -107,7 +113,9 @@ class PQIndex:
         return out[2], out[0]
 
     def merge(self, other):
-        """Move every item of OTHER into this queue, emptying OTHER."""
+        """Move every item of OTHER into this queue with its priority, emptying OTHER (it stays usable). The moved
+        items get fresh tie stamps after everything already here, in OTHER's pop order. ValueError, and neither
+        queue changes, if any key of OTHER is already queued here."""
         for p, _, k in list(other._heap):
             self.push(k, p)
         other._heap.clear()

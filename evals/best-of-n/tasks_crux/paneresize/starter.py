@@ -6,14 +6,14 @@
 from __future__ import annotations
 
 
-def drag(sizes: list[int], mins: list[int], divider: int, delta: int) -> list[int]:
+def drag(sizes: list[int], mins: list[int], divider: int, delta: int, locked=()) -> list[int]:
     out = list(sizes)
     out[divider] += delta
     out[divider + 1] -= delta
     return out
 
 
-def fit(sizes: list[int], mins: list[int], total: int) -> list[int]:
+def fit(sizes: list[int], mins: list[int], total: int, locked=()) -> list[int]:
     out = list(sizes)
     diff = total - sum(out)
     out[-1] += diff

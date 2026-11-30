@@ -21,20 +21,30 @@ def _take(out: list[int], floors: list[int], order, want: int) -> int:
     return got
 
 
-def drag(sizes: list[int], mins: list[int], divider: int, delta: int) -> list[int]:
+def drag(sizes: list[int], mins: list[int], divider: int, delta: int, locked=()) -> list[int]:
     if not 0 <= divider <= len(sizes) - 2:
         raise IndexError(divider)
+    locked = set(locked)
     out = list(sizes)
     if delta > 0:
-        got = _take(out, mins, range(divider + 1, len(out)), delta)
-        out[divider] += got
+        grow = next((i for i in range(divider, -1, -1) if i not in locked), None)
+        give = [i for i in range(divider + 1, len(out)) if i not in locked]
     elif delta < 0:
-        got = _take(out, mins, range(divider, -1, -1), -delta)
-        out[divider + 1] += got
+        grow = next((i for i in range(divider + 1, len(out)) if i not in locked), None)
+        give = [i for i in range(divider, -1, -1) if i not in locked]
+    else:
+        return out
+    if grow is None:
+        return out
+    out[grow] += _take(out, mins, give, abs(delta))
     return out
 
 
-def fit(sizes: list[int], mins: list[int], total: int) -> list[int]:
+def fit(sizes: list[int], mins: list[int], total: int, locked=()) -> list[int]:
     out = list(sizes)
-    out[-1] += total - sum(out)
+    diff = total - sum(out)
+    if diff >= 0:
+        out[-1] += diff
+        return out
+    _take(out, mins, range(len(out) - 1, -1, -1), -diff)
     return out

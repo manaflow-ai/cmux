@@ -25,3 +25,14 @@ Contract:
   is not special-cased as slash-free since it contains a `/`).
 - Inside `[...]`, `\` makes the next character a literal member (`[\]]` is the set of `]`, `[a\-z]` is `a`, `-`,
   `z`).
+
+`ignored(lines, path, is_dir=False)` reads an ignore file (a list of its lines) and says whether it ignores `path`
+(a directory when `is_dir`):
+- Trailing spaces are cut unless escaped (`a\ ` keeps one space, as a literal). Then blank lines and lines starting
+  with `#` are skipped. A leading `!` negates the rule (it re-includes); a leading `\#` or `\!` is a literal `#`/`!`.
+- Each remaining rule is a glob with the anchoring rules above, except a trailing `/`: here it means the rule matches
+  only directories (`build/` matches the directory `build` itself, and through the next rule everything in it).
+- A path is ignored when the last rule that matches it is not negated. But a path inside an ignored directory is
+  ignored whatever later rules say: check each parent directory (`a`, then `a/b`, ... as directories) first, and if
+  one is ignored, so is the path (`dist/` then `!dist/keep.txt` still ignores `dist/keep.txt`; `dist/*` then
+  `!dist/keep.txt` does not).

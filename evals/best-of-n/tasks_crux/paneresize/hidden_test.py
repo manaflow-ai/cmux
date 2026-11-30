@@ -58,3 +58,27 @@ def test_fit_below_sum_of_minimums():
     assert fit([30, 20, 40], M, 25) == [10, 10, 5]
     assert fit([30, 20, 40], M, 8) == [8, 0, 0]
     assert fit([3, 30, 40], M, 21) == [10, 10, 1]
+
+
+def test_drag_skips_locked_panes_when_giving():
+    assert drag([30, 20, 40], M, 0, 25, locked={1}) == [55, 20, 15]
+
+
+def test_drag_grows_nearest_unlocked():
+    assert drag([30, 20, 40], M, 1, 10, locked={1}) == [40, 20, 30]
+    assert drag([30, 20, 40, 10], M + [10], 1, -10, locked={2}) == [30, 10, 40, 20]
+    assert drag([30, 20, 40], M, 0, 10, locked={0}) == [30, 20, 40]
+
+
+def test_fit_grow_goes_to_last_unlocked():
+    assert fit([30, 10, 40], M, 100, locked={2}) == [30, 30, 40]
+
+
+def test_fit_shrink_skips_locked():
+    assert fit([30, 20, 40], M, 70, locked={2}) == [20, 10, 40]
+
+
+def test_fit_locked_give_last():
+    assert fit([30, 20, 40], M, 30, locked={2}) == [0, 0, 30]
+    assert fit([30, 20, 40], M, 50, locked={2}) == [10, 0, 40]
+    assert fit([30, 20], [10, 10], 40, locked={0, 1}) == [30, 10]

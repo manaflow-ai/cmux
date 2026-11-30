@@ -40,3 +40,18 @@ def translate(pattern: str) -> str:
 
 def match(pattern: str, path: str) -> bool:
     return re.fullmatch(translate(pattern), path, re.S) is not None
+
+
+def ignored(lines: list[str], path: str, is_dir: bool = False) -> bool:
+    """Whether an ignore file made of LINES ignores PATH (a file, or a directory when IS_DIR)."""
+    hit = False
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("!"):
+            if match(line[1:], path):
+                hit = False
+        elif match(line, path):
+            hit = True
+    return hit

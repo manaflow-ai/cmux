@@ -33,6 +33,7 @@ class PrefixTrie:
         return node
 
     def insert(self, key, weight=0):
+        """Hold KEY with WEIGHT. Inserting a held key replaces its weight; `len` and every count stay as they were."""
         node = self._root
         node.count += 1
         for ch in key:
@@ -49,10 +50,12 @@ class PrefixTrie:
         return node is not None and node.weight is not None
 
     def count_prefix(self, prefix):
+        """How many held keys start with PREFIX (every key starts with ""), in O(len(PREFIX)): no subtree walk."""
         node = self._find(prefix)
         return 0 if node is None else node.count
 
     def delete(self, key):
+        """Remove exactly KEY; return whether it was held. No other key changes."""
         if key not in self:
             return False
         node = self._root
@@ -64,6 +67,8 @@ class PrefixTrie:
         return True
 
     def delete_prefix(self, prefix):
+        """Remove every key starting with PREFIX, PREFIX itself and "" included; return how many. No other key
+        changes."""
         if not prefix:
             return 0
         parent = self._find(prefix[:-1])
@@ -77,7 +82,25 @@ class PrefixTrie:
             node.count -= n
         return n
 
+    def move_prefix(self, src, dst):
+        """Rekey every held key that starts with SRC to DST + the rest of the key, keeping its weight; a moved key
+        replaces any key already held under its new name. Returns how many keys moved. SRC and DST may overlap
+        (one may start with the other). Counts and pruning hold afterwards exactly as after `delete` and `insert`."""
+        if not src or not dst:
+            return 0
+        parent = self._find(src[:-1])
+        if parent is None or src[-1] not in parent.kids:
+            return 0
+        sub = parent.kids.pop(src[-1])
+        node = self._root
+        for ch in dst[:-1]:
+            node = node.kids.setdefault(ch, _Node())
+            node.count += sub.count
+        node.kids[dst[-1]] = sub
+        return sub.count
+
     def complete(self, prefix, limit=10):
+        """Up to LIMIT held keys starting with PREFIX: highest weight first, then alphabetical on equal weight."""
         node = self._find(prefix)
         if node is None:
             return []

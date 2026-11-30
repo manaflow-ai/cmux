@@ -125,3 +125,58 @@ def test_count_prefix_is_fast():
     for _ in range(20000):
         assert t.count_prefix("k") == 30000
     assert time.perf_counter() - start < 0.5
+
+
+def test_move_prefix_basic():
+    t = PrefixTrie()
+    for k, w in [("git", 1), ("gitk", 2), ("go", 3)]:
+        t.insert(k, w)
+    assert t.move_prefix("git", "jj") == 2
+    assert t.get("jj") == 1 and t.get("jjk") == 2 and "git" not in t
+    assert t.count_prefix("g") == 1 and t.count_prefix("j") == 2
+    same_as_fresh(t, ["jj", "jjk", "go"])
+
+
+def test_move_prefix_collision_replaces_and_counts_once():
+    t = PrefixTrie()
+    for k, w in [("ab", 1), ("abc", 2), ("x", 7), ("xc", 9)]:
+        t.insert(k, w)
+    assert t.move_prefix("ab", "x") == 2
+    assert t.get("x") == 1 and t.get("xc") == 2 and len(t) == 2
+    same_as_fresh(t, ["x", "xc"])
+
+
+def test_move_prefix_overlapping():
+    t = PrefixTrie()
+    for k, w in [("a", 1), ("ab", 2), ("b", 3)]:
+        t.insert(k, w)
+    assert t.move_prefix("a", "aa") == 2
+    assert t.get("aa") == 1 and t.get("aab") == 2 and "a" not in t and "ab" not in t
+    same_as_fresh(t, ["aa", "aab", "b"])
+    assert t.move_prefix("aa", "a") == 2
+    same_as_fresh(t, ["a", "ab", "b"])
+    assert t.move_prefix("", "z") == 3
+    same_as_fresh(t, ["za", "zab", "zb"])
+
+
+def test_move_prefix_random_against_model():
+    rng = random.Random(9)
+    for _ in range(200):
+        t, model = PrefixTrie(), {}
+        for _ in range(12):
+            k = "".join(rng.choice("ab") for _ in range(rng.randrange(0, 4)))
+            w = rng.randrange(5)
+            t.insert(k, w)
+            model[k] = w
+        src = "".join(rng.choice("ab") for _ in range(rng.randrange(0, 3)))
+        dst = "".join(rng.choice("abc") for _ in range(rng.randrange(0, 3)))
+        moving = {m: w for m, w in model.items() if m.startswith(src)}
+        for m in moving:
+            del model[m]
+        for m, w in moving.items():
+            model[dst + m[len(src):]] = w
+        assert t.move_prefix(src, dst) == len(moving)
+        for m, w in model.items():
+            assert t.get(m) == w
+        same_as_fresh(t, list(model))
+        assert t.complete("", 4) == sorted(model, key=lambda m: (-model[m], m))[:4]

@@ -11,7 +11,7 @@ _MODS = ("cmd", "ctrl", "alt", "shift")
 def _norm(key: str) -> str:
     parts = key.lower().split("+")
     mods = sorted({p for p in parts[:-1]}, key=_MODS.index)
-    return key
+    return "+".join(mods + [parts[-1]])
 
 
 class Resolver:
@@ -28,7 +28,8 @@ class Resolver:
         for s, k, a in self.bindings:
             if s == scope and s != "global":
                 table.setdefault(k, {})["pane"] = a
-        return {k: v.get("pane", v.get("global")) for k, v in table.items()}
+        merged = {k: v.get("pane", v.get("global")) for k, v in table.items()}
+        return merged
 
     def _resolve(self, keys, final):
         """Resolve a key list; returns (actions, still-pending keys). final=True: nothing more is coming."""
@@ -46,15 +47,16 @@ class Resolver:
                     break
             if best:
                 out.append(table[tuple(keys[:best])])
-                keys = []
+                keys = keys[best:]
             else:
                 keys = keys[1:]
         return out, []
 
     def feed(self, key: str, scope: str = "global") -> list:
+        out = []
         self.scope = scope
-        out, self.pending = self._resolve(self.pending + [_norm(key)], final=False)
-        return out
+        more, self.pending = self._resolve(self.pending + [_norm(key)], final=False)
+        return out + more
 
     def flush(self) -> list:
         out, self.pending = self._resolve(self.pending, final=True)

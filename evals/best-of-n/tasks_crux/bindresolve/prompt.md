@@ -18,4 +18,10 @@ focus and returns a list of actions to run, possibly empty):
   return `[action of a]` and then whatever `b x` resolves to.
 - `flush()` (the chord timeout) runs the pending exact match, if any, and resolves the rest the same way; with no
   pending match it drops the pending keys. Keys that match nothing are dropped silently.
+- An action of `None` unbinds: a pane binding `("pane", keys, None)` hides the global binding of the same sequence
+  while the pane scope has focus, and a `None` binding counts as no binding at all, both for running and for
+  waiting (a sequence bound only to `None` is never an exact match and never makes a shorter binding wait).
+- Pending keys belong to the scope they were pressed in. When `feed` is called with a different scope than the
+  pending keys', the pending keys are first resolved as by `flush()` in their own scope, then the new key is fed in
+  the new scope; the actions of both are returned, in that order.
 - Keep the public API as it is.

@@ -21,29 +21,42 @@ def _take(out: list[int], floors: list[int], order, want: int) -> int:
     return got
 
 
-def drag(sizes: list[int], mins: list[int], divider: int, delta: int) -> list[int]:
+def drag(sizes: list[int], mins: list[int], divider: int, delta: int, locked=()) -> list[int]:
     if not 0 <= divider <= len(sizes) - 2:
         raise IndexError(divider)
+    locked = set(locked)
     out = list(sizes)
     if delta > 0:
-        got = _take(out, mins, range(divider + 1, len(out)), delta)
-        out[divider] += got
+        grow = next((i for i in range(divider, -1, -1) if i not in locked), None)
+        give = [i for i in range(divider + 1, len(out)) if i not in locked]
     elif delta < 0:
-        got = _take(out, mins, range(divider, -1, -1), -delta)
-        out[divider + 1] += got
+        grow = next((i for i in range(divider + 1, len(out)) if i not in locked), None)
+        give = [i for i in range(divider, -1, -1) if i not in locked]
+    else:
+        return out
+    if grow is None:
+        return out
+    out[grow] += _take(out, mins, give, abs(delta))
     return out
 
 
-def fit(sizes: list[int], mins: list[int], total: int) -> list[int]:
+def fit(sizes: list[int], mins: list[int], total: int, locked=()) -> list[int]:
+    locked = set(locked)
+    n = len(sizes)
     out = list(sizes)
+    free = [i for i in range(n) if i not in locked]
+    back = [i for i in range(n - 1, -1, -1) if i not in locked]
     diff = total - sum(out)
     if diff >= 0:
-        out[-1] += diff
+        out[free[-1] if free else n - 1] += diff
         return out
-    if sum(mins) <= total:
-        _take(out, mins, range(len(out) - 1, -1, -1), -diff)
-        # panes already under their minimum keep their width; the rest gave down to their minimum
+    zeros = [0] * n
+    if sum(mins[i] for i in free) + sum(out[i] for i in locked) <= total:
+        _take(out, mins, back, -diff)
         return out
-    out = list(mins)
-    _take(out, [0] * len(out), range(len(out) - 1, -1, -1), sum(out) - total)
+    for i in free:
+        out[i] = mins[i]
+    need = sum(out) - total
+    need -= _take(out, zeros, back, need)
+    _take(out, zeros, [i for i in range(n - 1, -1, -1) if i in locked], need)
     return out

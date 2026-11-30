@@ -28,7 +28,8 @@ class Resolver:
         for s, k, a in self.bindings:
             if s == scope and s != "global":
                 table.setdefault(k, {})["pane"] = a
-        return {k: v.get("pane", v.get("global")) for k, v in table.items()}
+        merged = {k: v.get("pane", v.get("global")) for k, v in table.items()}
+        return {k: a for k, a in merged.items() if a is not None}
 
     def _resolve(self, keys, final):
         """Resolve a key list; returns (actions, still-pending keys). final=True: nothing more is coming."""
@@ -52,9 +53,12 @@ class Resolver:
         return out, []
 
     def feed(self, key: str, scope: str = "global") -> list:
+        out = []
+        if self.pending and scope != self.scope:
+            out = self.flush()
         self.scope = scope
-        out, self.pending = self._resolve(self.pending + [_norm(key)], final=False)
-        return out
+        more, self.pending = self._resolve(self.pending + [_norm(key)], final=False)
+        return out + more
 
     def flush(self) -> list:
         out, self.pending = self._resolve(self.pending, final=True)

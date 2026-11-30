@@ -33,6 +33,7 @@ class PrefixTrie:
         return node
 
     def insert(self, key, weight=0):
+        """Hold KEY with WEIGHT. Inserting a held key replaces its weight; `len` and every count stay as they were."""
         node = self._find(key)
         if node is not None and node.weight is not None:
             node.weight = weight
@@ -53,6 +54,7 @@ class PrefixTrie:
         return node is not None and node.weight is not None
 
     def count_prefix(self, prefix):
+        """How many held keys start with PREFIX (every key starts with ""), in O(len(PREFIX)): no subtree walk."""
         node = self._find(prefix)
         return 0 if node is None else node.count
 
@@ -72,12 +74,15 @@ class PrefixTrie:
         node.weight = None
 
     def delete(self, key):
+        """Remove exactly KEY; return whether it was held. No other key changes."""
         if key not in self:
             return False
         self._remove(key, 1, False)
         return True
 
     def delete_prefix(self, prefix):
+        """Remove every key starting with PREFIX, PREFIX itself and "" included; return how many. No other key
+        changes."""
         node = self._find(prefix)
         if node is None or node.count == 0:
             return 0
@@ -88,7 +93,28 @@ class PrefixTrie:
         self._remove(prefix, n, True)
         return n
 
+    def move_prefix(self, src, dst):
+        """Rekey every held key that starts with SRC to DST + the rest of the key, keeping its weight; a moved key
+        replaces any key already held under its new name. Returns how many keys moved. SRC and DST may overlap
+        (one may start with the other). Counts and pruning hold afterwards exactly as after `delete` and `insert`."""
+        node = self._find(src)
+        if node is None or node.count == 0:
+            return 0
+        moved = []
+        stack = [("", node)]
+        while stack:
+            s, n = stack.pop()
+            if n.weight is not None:
+                moved.append((s, n.weight))
+            for ch, kid in n.kids.items():
+                stack.append((s + ch, kid))
+        self.delete_prefix(src)
+        for rest, w in moved:
+            self.insert(dst + rest, w)
+        return len(moved)
+
     def complete(self, prefix, limit=10):
+        """Up to LIMIT held keys starting with PREFIX: highest weight first, then alphabetical on equal weight."""
         node = self._find(prefix)
         if node is None:
             return []
