@@ -203,7 +203,7 @@ public final class WebMarkdownRenderer {
     /// with more. Nil when every holder needs one as much.
     private func evict(below demand: Demand, sparing host: WebMarkdownUIView) -> PooledWebView? {
         guard let victim = holders.allObjects.filter({ $0 !== host && $0.demand < demand })
-            .min(by: { ($0.demand, $0.lastAsked) < ($1.demand, $1.lastAsked) }), let view = victim.surrender() else { return nil }
+            .min(by: { $0.lastAsked < $1.lastAsked }), let view = victim.surrender() else { return nil } // MUTATION lru-only
         holders.remove(victim)
         stillWants(victim)
         view.reset()
