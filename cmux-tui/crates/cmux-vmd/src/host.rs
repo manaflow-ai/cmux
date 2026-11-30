@@ -1283,7 +1283,7 @@ impl Host {
         let api = self.api_sock(&dir);
         let next = dir.join(PAUSE_NEXT_DIR);
         let killed = self.kill_vmm(id, &dir, m.pid).await;
-        if !killed && cmd::firecracker_pid(&api).await.is_some() {
+        if cmd::firecracker_pid(&api).await.is_some() {
             // No kill was sent (the socket is not this machine's pid): it is intact in memory.
             let _ = tokio::fs::remove_dir_all(&next).await;
             if was_running {
