@@ -182,6 +182,11 @@ pub fn run_delete(cmd: &StoreCommand) -> Result<()> {
 fn run_status(cmd: &StoreCommand, left: &str) -> Result<std::process::ExitStatus> {
     use std::process::{Command, Stdio};
     use wait_timeout::ChildExt;
+    // A locked keychain makes `security` raise macOS's unlock prompt, which on an unattended Mac nobody
+    // answers, and which outlives this process if it dies first: refuse instead of asking.
+    if cmd.program().ends_with("/security") && crate::vault::store::keychain_locked() {
+        bail!("the login keychain is locked; {left} (unlock it, then try again)");
+    }
     let mut child = Command::new(&cmd.argv[0])
         .args(&cmd.argv[1..])
         .stdin(Stdio::piped())

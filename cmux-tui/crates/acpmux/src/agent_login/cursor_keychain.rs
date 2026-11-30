@@ -6,7 +6,9 @@ use std::time::Duration;
 pub(super) fn cursor_login_keychain_item_exists(refresh: bool) -> bool {
     static CACHE: CursorProbeCache = CursorProbeCache(StdMutex::new(None));
     CACHE.check(refresh, std::time::Instant::now, || {
-        probe_status(
+        // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+        !crate::vault::store::keychain_locked()
+            && probe_status(
             Command::new("/usr/bin/security").args([
                 "find-generic-password",
                 "-s",
