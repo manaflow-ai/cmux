@@ -376,6 +376,22 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
                                          "cmux-workspace-hack", *LINT]])
 
+    def test_a_seeded_change_to_the_workspace_hack_names_it_once(self) -> None:
+        # Job 141684274763 (cmux#69312) changed only the hack and ran `-p cmux-workspace-hack -p cmux-workspace-hack`.
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = "cmux-workspace-hack"
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.change("cmux-tui/crates/hack/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "cmux-workspace-hack", *LINT]])
+
     def test_a_seeded_workspace_run_still_leaves_out_a_base_red(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")
         target = self.tmp / "seeded-target"
