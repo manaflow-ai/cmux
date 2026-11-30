@@ -141,6 +141,9 @@ pub(super) struct OpenWork {
     /// `keep_processes`): the adoption rebuilds the table from it (`recover_work`).
     #[serde(skip)]
     pub(super) processes: Option<super::processes::SavedProcesses>,
+    /// The first record this fold read: past a resumed checkpoint's, or 0 for the whole log.
+    #[serde(skip)]
+    pub(super) read_from: u64,
 }
 
 impl OpenWork {
