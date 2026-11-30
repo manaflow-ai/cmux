@@ -314,9 +314,17 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { await r($0, "claude") } })
-            : readMachineLogin.map { r in { await r($0, agent) } }
+        // Spelled out step by step: the one-expression ternary of nested
+        // closures crashed the Swift type checker in debug test builds.
+        let reader: (@MainActor (String) async -> Bool)?
+        if agent == "claude", let claude = readClaudeMachineLogin {
+            reader = claude
+        } else if let read = readMachineLogin {
+            let readAgent = agent
+            reader = { @MainActor (machineID: String) async -> Bool in await read(machineID, readAgent) }
+        } else {
+            reader = nil
+        }
         guard let reader else { return [] }
         let scope = accountScope?()
         await loadCloudMachines?()
