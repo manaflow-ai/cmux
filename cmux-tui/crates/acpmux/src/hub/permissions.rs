@@ -48,7 +48,7 @@ pub(super) mod settled;
 
 /// The person-readable line on a request (`toolCall._meta.acpmux.display`).
 mod display;
-pub(crate) use display::{ChildTags, drop_display_lines};
+pub(crate) use display::{ChildTags, display_may_change, drop_display_lines};
 
 pub(super) mod external;
 mod inbound;
@@ -247,7 +247,7 @@ impl Hub {
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("path is required"))?;
         let p = std::path::PathBuf::from(raw);
-        let p = if p.is_absolute() { p } else { session.meta().cwd.join(p) };
+        let p = if p.is_absolute() { p } else { session.read_meta(|m| m.cwd.clone()).join(p) };
         // Rules match the path text: resolve `.` and `..` first so
         // `src/../../secret` is judged (and written) as where it lands.
         Ok(normalize_path(&p))
@@ -277,7 +277,7 @@ impl Hub {
             .to_owned();
         // Show the path relative to the session directory; the harness may
         // hand back the canonical form (/private/var vs /var on macOS).
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let cwd_canon = cwd.canonicalize().unwrap_or_else(|_| cwd.clone());
         let shown = path
             .strip_prefix(&cwd)
@@ -285,7 +285,7 @@ impl Hub {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| path.to_string_lossy().into_owned());
         let request = json!({
-            "sessionId": session.meta().agent_session_id.clone().unwrap_or_else(|| session.id.clone()),
+            "sessionId": session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_else(|| session.id.clone()),
             "toolCall": {"toolCallId": format!("fs-{}", uuid::Uuid::now_v7()), "title": format!("Write {shown}"), "kind": "edit", "status": "pending", "rawInput": {"path": path, "bytes": content.len()}, "locations": [{"path": path}]},
             "options": [
                 {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
@@ -347,7 +347,7 @@ impl Hub {
         // The remote floor: a Web turn judges, asks about and reads the
         // resolved file; outside its folder it asks first.
         let target = if Self::web_turn(session) {
-            let t = super::remote_floor::read_target(&path, &session.meta().cwd);
+            let t = super::remote_floor::read_target(&path, &session.read_meta(|m| m.cwd.clone()));
             if let Some(t) = &t {
                 path.clone_from(&t.real);
             }
@@ -361,14 +361,16 @@ impl Hub {
         let config_policy = self.config.read().await.permission_policy;
         let policy = Self::stored_policy_for(session, config_policy);
         let probe = json!({"toolCall": {"title": format!("Read {}", path.display()), "kind": "read", "rawInput": {"path": path}}});
-        let rule =
-            session.meta().permission_rules.as_ref().and_then(|r| super::rules::decide(r, &probe));
+        let rule = session
+            .read_meta(|m| m.permission_rules.clone())
+            .as_ref()
+            .and_then(|r| super::rules::decide(r, &probe));
         let mut denied = matches!(rule, Some(super::rules::RuleDecision::Deny))
             || (rule.is_none() && policy == PermissionPolicy::DenyAll);
         if !denied && (outside || matches!(rule, Some(super::rules::RuleDecision::Ask))) {
             // An `ask` rule prompts for the read like any other tool call.
             let request = json!({
-                "sessionId": session.meta().agent_session_id.clone().unwrap_or_else(|| session.id.clone()),
+                "sessionId": session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_else(|| session.id.clone()),
                 "toolCall": {"toolCallId": format!("fs-{}", uuid::Uuid::now_v7()), "title": format!("Read {}", path.display()), "kind": "read", "status": "pending", "rawInput": {"path": path}, "locations": [{"path": path}]},
                 "options": [
                     {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
@@ -515,7 +517,7 @@ impl Hub {
         if !matches!(
             request.pointer("/toolCall/kind").and_then(Value::as_str),
             Some("read" | "search" | "think" | "fetch" | "switch")
-        ) && super::repo_sync::wait(session, session.meta().cwd, || {
+        ) && super::repo_sync::wait(session, session.read_meta(|m| m.cwd.clone()), || {
             session.permission_epoch.load(Ordering::SeqCst) != epoch
                 || stale_turn(session, &turn_id)
         })
@@ -566,6 +568,21 @@ impl Hub {
                 _ => None,
             }
         };
+        // Full access's stand-in (`start_mode.rs` `FULL_ACCESS_STANDINS`): a harness with no
+        // full-access mode (Antigravity) runs its mode that asks least, and still asks before
+        // each MCP tool call, cmux's own `cmux_exec` included, with no "always" answer. While the
+        // person's start level is full access and the chat has no narrower policy, full access
+        // answers those asks as it does for a real full-access mode. A narrower mode cmux set
+        // (the person's pick: Default, Accept edits, Plan) keeps asking. Judged here, as it reads
+        // the settings; under the permission lock the policy is read again and
+        // `full_access_allow` reads the mode again.
+        let start_standin = {
+            let meta = session.meta();
+            match crate::web_modes::mode_of(&meta) {
+                Some(mode) if self.is_start_standin(&meta, &mode).await => Some(mode),
+                _ => None,
+            }
+        };
         // RFD 0158 §14 (`approval_review.rs`, off by default): a cheap model's verdict on a prompt
         // the chat's policy leaves to the person, judged before the lock (it waits on a model).
         // Under the lock only a clear allow, with no rule, policy, deny or Web turn deciding,
@@ -573,6 +590,7 @@ impl Hub {
         let auto_review = if !needs_person
             && !off.off()
             && start_full_access.is_none()
+            && start_standin.is_none()
             && super::approval_review::offers_allow_once(&request)
             && super::approval_review::enabled()
         {
@@ -710,7 +728,22 @@ impl Hub {
             // off is looked at again here (memory only): a push since the read above answers
             // nothing.
             let full_access = (full_access_on && !off.off() && rule.is_none() && !denied)
-                .then(|| full_access_allow(session, &request, start_full_access.as_deref()))
+                .then(|| {
+                    full_access_allow(
+                        session,
+                        &request,
+                        start_full_access.as_deref(),
+                        // A policy set since the read above holds: the stand-in is no
+                        // full-access mode, so `policy_mode.rs` moves nothing out of it.
+                        start_standin.as_deref().filter(|_| {
+                            super::policy_mode::narrow_policy(
+                                &session.meta(),
+                                cfg.permission_policy,
+                            )
+                            .is_none()
+                        }),
+                    )
+                })
                 .flatten();
             // The reviewer's allow (above): only for what nothing else here decided.
             let reviewed = auto_review
@@ -809,7 +842,10 @@ impl Hub {
             // A tool prompt in a chat an agent or a script started is refused once nobody
             // attended it for the bound (`unattended_ask.rs`).
             let unattended = (!needs_person
-                && super::unattended_ask::applies(session.meta().created_by.as_ref(), policy))
+                && super::unattended_ask::applies(
+                    session.read_meta(|m| m.created_by.clone()).as_ref(),
+                    policy,
+                ))
             .then(super::unattended_ask::bound)
             .flatten()
             .map(|bound| (policy, bound));
@@ -1316,23 +1352,31 @@ fn full_access_mode(m: &SessionMeta) -> Option<String> {
 /// deny-all, rules and Web turns ahead of it. `start`: the full-access mode new chats of its
 /// profile start in now, when the chat ran it as the ask began (`Hub::plain_session_is`), which
 /// counts as cmux's own while the chat still runs it and no narrower mode cmux set stands.
+/// `standin`: full access's stand-in the chat ran as the ask began (`Hub::is_start_standin`), on a
+/// harness with no full-access mode; it counts while the chat still runs it.
 fn full_access_allow(
     session: &Session,
     request: &Value,
     start: Option<&str>,
+    standin: Option<&str>,
 ) -> Option<(String, String)> {
     if !super::permission_groups::plain_tool_ask(request) {
         return None;
     }
     let meta = session.meta();
-    let mode = full_access_mode(&meta).or_else(|| {
-        // Only with no mark at all: a narrower mode cmux set (the person's pick) still holds.
-        meta.mode_set_by_cmux
-            .is_none()
-            .then(|| crate::web_modes::mode_of(&meta))
-            .flatten()
-            .filter(|now| start == Some(now.as_str()))
-    })?;
+    let mode = full_access_mode(&meta)
+        .or_else(|| {
+            // Only with no mark at all: a narrower mode cmux set (the person's pick) still holds.
+            meta.mode_set_by_cmux
+                .is_none()
+                .then(|| crate::web_modes::mode_of(&meta))
+                .flatten()
+                .filter(|now| start == Some(now.as_str()))
+        })
+        .or_else(|| {
+            let now = crate::web_modes::mode_of(&meta)?;
+            (standin == Some(now.as_str())).then_some(now)
+        })?;
     Some((mode, super::permission_groups::option(request, "allow_once")?))
 }
 

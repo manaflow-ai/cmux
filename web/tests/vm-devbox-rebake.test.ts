@@ -8,6 +8,7 @@ import {
   REBAKE_SLUG_PREFIX,
   listAllSnapshots,
   pruneSelection,
+  rebakeVersionOfRow,
   rebakeInputFiles,
   rebakeInputsKey,
   rebakeVersion,
@@ -15,7 +16,7 @@ import {
   settledAwaiting,
   type SnapshotRow,
 } from "../scripts/devbox-rebake";
-import { DERIVE_MAX_RETRIED_ROWS, DEVBOX_BAKE_DOWNLOAD_STEP_BUDGET_MS, DEVBOX_BAKE_STEP_BUDGET_MS, devboxAgentPins, devboxBakeStepBudgetMs, devboxBubblewrapInstallCommand, deriveRowFailureAction, isFreestyleGuestUnresponsive, isFreestyleTransient, readDevboxAwaitingRebake, repoRoot, retryFreestyleOverload, startAnsweringVm, type DevboxAwaitingRebake } from "../scripts/devbox-image-common";
+import { DERIVE_MAX_RETRIED_ROWS, isFreestyleStartRetryable, DEVBOX_BAKE_DOWNLOAD_STEP_BUDGET_MS, DEVBOX_BAKE_STEP_BUDGET_MS, devboxAgentPins, devboxBakeStepBudgetMs, devboxBubblewrapInstallCommand, deriveRowFailureAction, isFreestyleGuestUnresponsive, isFreestyleTransient, readDevboxAwaitingRebake, repoRoot, retryFreestyleOverload, startAnsweringVm, type DevboxAwaitingRebake } from "../scripts/devbox-image-common";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Bun's YAML parser; web/tests are typed by tests/bun-test.d.ts, which has no Bun global.
@@ -64,6 +65,28 @@ describe("pruneSelection", () => {
 
   test("refuses a keep below one", () => {
     expect(() => pruneSelection(snapshots, [{ images: [] }], 0)).toThrow();
+  });
+
+  test("a rebake snapshot that lost its slug is still pruned, by the slug its display name carries", () => {
+    const [old, , newest] = versions;
+    const rows: SnapshotRow[] = [
+      // the bake's slug moved to a later snapshot (--replace-slug blanks the old holder)
+      { id: "sh-lost-bake", slug: "", displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old} (epoch 2026-09-01-r3, abcdef0123)` },
+      // a size whose slug collided and was never assigned
+      { id: "sh-lost-md", slug: null, displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old}-md (4 vCPU · 8192 MiB · 40960 MiB)` },
+      { id: "sh-new", slug: `${REBAKE_SLUG_PREFIX}${newest}` },
+      // never the rebake's: a hand bake's name, a pointer slug, an unnamed snapshot
+      { id: "sh-hand", slug: null, displayName: "cmux devbox cmux-devbox-agents-1014b-md (4 vCPU · 8192 MiB · 40960 MiB)" },
+      { id: "sh-pointer", slug: "cmux-devbox", displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old} (epoch 2026-09-01-r3, abcdef0123)` },
+      { id: "sh-unnamed", slug: null, displayName: null },
+    ];
+    expect(rebakeVersionOfRow(rows[0])).toBe(old);
+    expect(rebakeVersionOfRow(rows[1])).toBe(old);
+    expect(rebakeVersionOfRow(rows[4])).toBeNull();
+    expect(pruneSelection(rows, [{ images: [] }], 1).map((row) => row.id).sort()).toEqual(["sh-lost-bake", "sh-lost-md"]);
+    // a manifest row is kept, slug or not
+    const manifest = { images: [{ imageId: "sh-lost-md", defaultForKind: false }] } as never;
+    expect(pruneSelection(rows, [manifest], 1).map((row) => row.id)).toEqual(["sh-lost-bake"]);
   });
 });
 
@@ -150,6 +173,7 @@ describe("rebake inputs", () => {
       "web/scripts/devbox-agent-launch.ts",
       "web/scripts/devbox-agent-launch.py",
       "web/scripts/check-devbox-image-reachable.ts",
+      "web/services/vms/images/rebake-state.json",
     ]);
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
     // The account and the devbox-rebake/* PRs are shared: one canonical branch bakes.
@@ -243,6 +267,20 @@ describe("retryFreestyleOverload", () => {
     calls = 0;
     await expect(retryFreestyleOverload("t", async () => { calls += 1; throw conflict; }, 1_000, 1)).rejects.toBe(conflict);
     expect(calls).toBe(1);
+  });
+
+  test("asks again after a 5xx start, and rethrows a 4xx", async () => {
+    // Rebake runs 46168557029 and 46169870249: vms.create answered 503 INTERNAL_ERROR.
+    const internal = Object.assign(new Error("Internal server error"), { status: 503, code: "INTERNAL_ERROR" });
+    let calls = 0;
+    const vm = await retryFreestyleOverload("t", async () => {
+      calls += 1;
+      if (calls < 2) throw internal;
+      return "vm-3";
+    }, 1_000, 1);
+    expect(vm).toBe("vm-3");
+    expect(calls).toBe(2);
+    expect(isFreestyleStartRetryable(Object.assign(new Error("bad request"), { status: 400 }))).toBe(false);
   });
 
   test("an ask that outlasts the budget in Freestyle's queue is still asked again", async () => {

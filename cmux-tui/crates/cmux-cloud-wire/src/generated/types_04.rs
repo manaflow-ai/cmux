@@ -4,6 +4,33 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    SsoConnectionJitDefaultRole {
+        Member = "member",
+        Admin = "admin",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionJit {
+    pub enabled: bool,
+    pub default_role: SsoConnectionJitDefaultRole,
+}
+
+pub type SsoConnectionId = String;
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Step {
+    Sleep(StepSleep),
+    Note(StepNote),
+    Op(StepOp),
+    Machine(StepMachine),
+    Agent(StepAgent),
+    /// A member this build does not know (a newer backend), kept verbatim.
+    Unknown(Value),
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StepSleep {
     pub r#type: LitSleep,
@@ -705,6 +732,24 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -851,56 +896,4 @@ wire_enum! {
         Store = "store",
         Task = "task",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
-}
-
-wire_enum! {
-    TriggerInputContinueUntilItem {
-        GoalMet = "goal_met",
-        Budget = "budget",
-        Stop = "stop",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputContinue {
-    pub r#type: LitContinue,
-    pub until: Vec<TriggerInputContinueUntilItem>,
-    pub cooldown_seconds: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_runs: Option<i64>,
-}
-
-wire_enum! {
-    TriggerInputPresenceWhen {
-        UserActive = "user_active",
-        UserReturnsAfter = "user_returns_after",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputPresence {
-    pub r#type: LitPresence,
-    pub when: TriggerInputPresenceWhen,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub idle_minutes: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub earliest: Option<CronSpec>,
 }

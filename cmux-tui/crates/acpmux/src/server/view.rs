@@ -31,14 +31,36 @@ fn settle_idle(hub: &Hub, s: &crate::hub::Session, opts: &mut SubOpts) {
     }
 }
 
+/// Whether an `_acpmux/attach` from `conn` that says `visible` (None: says nothing) is the person
+/// showing the chat, which reads it (`hub/seen.rs`). Only the person attending a chat may read it
+/// (cmux#66105): an agent's CLI or tool, another daemon's link and an acpmux CLI's read
+/// (`acpmux last`, `tail`, `log`, `cmux agents chat ...`) hold it hidden, whatever they say. A
+/// person's client that says nothing (the phone) shows it, as before; the person's own CLI shows it
+/// only when it says so (`acpmux attach`, the TUI).
+pub(super) fn shows_person(conn: &Conn, visible: Option<&Value>) -> bool {
+    match visible {
+        Some(Value::Bool(false)) => false,
+        _ if !a_person(conn) => false,
+        Some(Value::Bool(true)) => true,
+        _ => {
+            conn.declared().is_none() && *conn.name.lock_or_recover() != crate::cli_caller::CLI_NAME
+        }
+    }
+}
+
 /// Subscribes for `_acpmux/attach`, counting a new attachment and a changed
-/// visibility of an existing one.
-pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, opts: SubOpts) {
+/// visibility of an existing one. A connection that is not a person's never shows the chat
+/// (`shows_person`).
+pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, mut opts: SubOpts) {
+    if !a_person(conn) {
+        opts.hidden = true;
+        opts.idle = false;
+    }
     let hidden = opts.hidden;
     conn.bind_mailbox_receipt(crate::session_identity::SessionReceipt::new(
         crate::session_identity::LOCAL_HOST_ID,
         s.id.clone(),
-        s.meta().agent_session_id,
+        s.read_meta(|m| m.agent_session_id.clone()),
         hub.started_at,
     ));
     // A person's client shows it, here or through a peer's link (whose own subscriptions are
@@ -60,7 +82,7 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, s: &crate::hub::Session, opts: SubO
     conn.interest.attach(&s.id);
     // Its live stream starts after the chat's last record now; read under the subscriptions'
     // lock, so a lap's catch-up never reads from before it (`stream_cursor.rs`).
-    conn.stream_cursors.start(&s.id, s.meta().last_seq);
+    conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
     match subs.insert(s.id.clone(), opts) {
         // A peer's chat of the same raw id counted nothing here: this attachment is new.
         None => count_new(hub),
@@ -161,15 +183,18 @@ pub(super) fn subscribe_local(hub: &Hub, conn: &Conn, s: &crate::hub::Session) {
         None => {
             // A lap catches this ACP subscription up from here too (`stream_cursor.rs`); a
             // later prompt keeps the cursor where its stream stands.
-            conn.stream_cursors.start(&s.id, s.meta().last_seq);
-            subs.insert(s.id.clone(), SubOpts::default());
-            hub.attach_count_from(s, 1, true, a_person(conn));
+            conn.stream_cursors.start(&s.id, s.read_meta(|m| m.last_seq));
+            // A prompt, load, resume or fork is no look at the chat: held hidden, so it neither
+            // reads the chat nor makes a turn that ends while it is attached a seen one
+            // (cmux#66105). The person's pane says what it shows by its own attach and views.
+            subs.insert(s.id.clone(), SubOpts { hidden: true, ..SubOpts::default() });
+            hub.attach_count_from(s, 1, false, a_person(conn));
         }
         Some(opts) if opts.remote => {
             conn.outgoing_presence.detach(hub, &s.id);
             // A chat that came back from the peer it moved to goes on from the last record of
             // it sent (`follow.rs`), not from the log's end.
-            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.meta().last_seq);
+            let at = conn.follows.to_local(&s.id).unwrap_or_else(|| s.read_meta(|m| m.last_seq));
             conn.stream_cursors.start(&s.id, at);
             opts.remote = false;
             opts.remote_peer = None;
@@ -269,12 +294,14 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
             cutover,
         )?;
     }
-    if author.is_none() && visible {
+    if author.is_none() && visible && a_person(conn) {
         hub.recap_person_shows(&s);
     }
     let mut back = None;
     if author.is_none() {
         let before = look(sub);
+        // Only a person's client shows the chat to its owner (`shows_person`, cmux#66105).
+        let visible = visible && a_person(conn);
         sub.hidden = !visible;
         sub.idle = visible && !attending;
         // Shown again after its stream was left out (`SubOpts::quiet_hidden`): one lag notice,

@@ -16,6 +16,24 @@ fn only_a_claude_retry_of_a_refused_sign_in_ends_its_turn() {
     assert!(!sign_in_refused(&codex), "Codex's own retries are its to end");
 }
 
+#[test]
+fn a_retry_is_a_busy_model_or_an_unavailable_one() {
+    let claude = |status: u64, error: &str| {
+        retry_line(&claude_retry(&json!({"attempt": 1, "max_retries": 14,
+        "error_status": status, "error": error})))
+    };
+    assert_eq!(claude(529, "overloaded_error"), "busy");
+    assert_eq!(claude(429, "x"), "busy");
+    assert_eq!(claude(400, "rate_limit_error"), "busy");
+    // Leo's chat, 2026-11-26: a gateway answering 502 is the model API out of reach.
+    assert_eq!(claude(502, "server_error"), "unavailable");
+    assert_eq!(claude(503, "server_error"), "unavailable");
+    assert_eq!(retry_line(&json!({"cause": "dns", "error": "overloaded"})), "unavailable");
+    let codex = codex_retry(&json!({"message": "Reconnecting... 2/5",
+        "codexErrorInfo": {"serverOverloaded": {}}}));
+    assert_eq!(retry_line(&codex), "busy");
+}
+
 /// A session of a test hub whose turn `turn-1` runs, and a refused retry at `attempt`.
 async fn running_turn() -> (Arc<Hub>, Arc<Session>) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -137,4 +155,123 @@ fn attempt_is_the_last_count() {
     assert_eq!(attempt_of("retrying (3/10)…"), Some((3, 10)));
     assert_eq!(attempt_of("see /v1/responses"), None);
     assert_eq!(attempt_of("6/5"), None);
+}
+
+fn unanswered(attempt: u64) -> Value {
+    // Run 46208856682's lines: no status, Claude's `"error": "unknown"`.
+    claude_retry(&json!({"attempt": attempt, "max_retries": 14, "retry_delay_ms": 8000,
+        "error": "unknown"}))
+}
+
+#[test]
+fn only_an_unanswered_claude_retry_reads_as_a_dead_route() {
+    assert!(route_unanswered(&unanswered(5)));
+    let status = |s: u64| claude_retry(&json!({"attempt": 5, "error_status": s}));
+    assert!(route_unanswered(&status(502)));
+    assert!(route_unanswered(&status(504)));
+    assert!(!route_unanswered(&status(429)), "a busy provider answered");
+    assert!(!route_unanswered(&status(529)), "an overloaded provider answered");
+    assert!(!route_unanswered(&status(401)), "a refused sign-in has its own end");
+    assert!(!route_unanswered(&status(400)));
+    let codex = codex_retry(&json!({"message": "Reconnecting... 5/5"}));
+    assert!(!route_unanswered(&codex), "Codex's own retries are its to end");
+}
+
+/// Four retries ride out a blip; the fifth of a model that never answered ends the turn, once,
+/// naming the route the agent was launched with.
+#[tokio::test]
+async fn an_unanswered_route_ends_its_turn_at_the_fifth_retry() {
+    let (hub, session) = running_turn().await;
+    *session.launch_env.lock().unwrap() = Some(
+        [("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal/v1".to_owned())]
+            .into(),
+    );
+    for attempt in 1..=4 {
+        hub.end_route_unanswered(&session, &unanswered(attempt));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none(), "four retries end nothing");
+    hub.end_route_unanswered(&session, &unanswered(5));
+    hub.end_route_unanswered(&session, &unanswered(6));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (turn, answer) = session.steer_end.borrow().clone().expect("the fifth ends the turn");
+    assert_eq!(turn, "turn-1");
+    let ended = answer.pointer("/_meta/acpmux/routeUnanswered").unwrap();
+    assert_eq!(ended["attempt"], 5, "one end, the fifth's");
+    assert_eq!(ended["route"], "coderouter.cmux.internal");
+    let e = Hub::route_unanswered_error(&answer).unwrap();
+    assert!(e.message.starts_with("The model route isn't answering (coderouter.cmux.internal)"));
+    assert_eq!(e.data.as_ref().unwrap()["detail"], "route_unanswered");
+    assert_eq!(
+        crate::turn_errors::transient_cause(&e.message),
+        None,
+        "the daemon does not resend it into the same silence: {}",
+        e.message
+    );
+}
+
+/// An agent whose model answered before rides out a later outage on its own retries.
+#[tokio::test]
+async fn an_unanswered_route_spares_an_agent_that_was_heard() {
+    let (hub, session) = running_turn().await;
+    session.last_model_at.store(1, Ordering::SeqCst);
+    hub.end_route_unanswered(&session, &unanswered(9));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none());
+    session.last_model_at.store(0, Ordering::SeqCst);
+    session.heard.store(3, Ordering::SeqCst);
+    hub.end_route_unanswered(&session, &unanswered(9));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none(), "this turn's model answered");
+}
+
+#[test]
+fn the_route_is_named_by_host_only() {
+    assert_eq!(
+        url_host("https://user:k@gw.example:8443/v1?x=1").as_deref(),
+        Some("gw.example:8443")
+    );
+    let argv = vec![
+        "claude".to_owned(),
+        "--settings".to_owned(),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://model-plane.cmux.dev/anthropic"}}"#.to_owned(),
+    ];
+    assert_eq!(
+        settings_base_url(&argv).and_then(|u| url_host(&u)).as_deref(),
+        Some("model-plane.cmux.dev")
+    );
+    let named = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"routeUnanswered":
+        {"attempt": 5, "cause": "dns", "route": "api.anthropic.com"}}}});
+    let e = Hub::route_unanswered_error(&named).unwrap();
+    assert!(e.message.contains("(api.anthropic.com): its host does not resolve;"), "{}", e.message);
+    assert!(Hub::route_unanswered_error(&json!({"stopReason": "cancelled"})).is_none());
+}
+
+/// Lane VMs 2026-11-29 02:08Z: a joined Claude whose 401 ended its turn stranded `auth.signed_out`
+/// with "create a new key". Its refusal reads as the route's, is never a sign-in kind, and is
+/// continued (`transport`, waited out as a refused connection is).
+#[test]
+fn a_route_refusal_is_continued_never_signed_out() {
+    let id = "joined-route-refusal-test";
+    let headers = crate::joined_model_plane::claude_headers("");
+    crate::claude_auth::remember(
+        id,
+        &[("ANTHROPIC_CUSTOM_HEADERS".to_owned(), headers)],
+        false,
+        None,
+        true,
+    );
+    assert!(crate::claude_auth::joined_route(id));
+    let claude = "Failed to authenticate. API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid machine credential\"}}";
+    assert!(route_refusal(id, claude));
+    assert!(!route_refusal("not-joined-route-test", claude));
+    // An outage in the same words is the outage's, not a refusal.
+    assert!(!route_refusal(id, "API Error: 502 Bad Gateway authentication_error"));
+    let text = crate::turn_errors::route_refused_text();
+    assert!(crate::turn_errors::is_route_refused(&text));
+    assert_eq!(crate::recovery::auth_kind(&text), None);
+    assert!(!crate::turn_errors::is_limit_error(&text), "{text}");
+    assert_eq!(crate::turn_errors::resume_cause(&text, &text), Some("transport"));
+    assert_eq!(crate::hub::pause_state::cause(&text), "transport");
+    crate::claude_auth::forget(id);
 }

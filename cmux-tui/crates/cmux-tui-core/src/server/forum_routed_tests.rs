@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{AnyTransport, ForumOwner};
+use crate::forum_owner::{AnyTransport, ForumOwner};
 use crate::server::origin_gate::{
     set_peer_key_for_test, set_role_for_test, set_verified_app_for_test,
 };
@@ -59,7 +59,7 @@ struct Conn {
 fn connect(mux: &Arc<Mux>, role: &str, verified: bool) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     set_role_for_test(mux, client, role);

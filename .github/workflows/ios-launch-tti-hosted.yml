@@ -45,7 +45,7 @@ jobs:
   measure:
     name: launch TTI (${{ matrix.leg }})
     if: ${{ github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'launch-tti') || (github.event.action != 'labeled' && (contains(github.event.pull_request.labels.*.name, 'launch-tti') || contains(github.event.pull_request.title, '[measure') || contains(github.event.pull_request.title, 'launch tti') || contains(github.event.pull_request.title, 'hosted tti'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -66,7 +66,9 @@ jobs:
           persist-credentials: false
           ref: 3281c18ad94f0e8ba5d8ddffeaa7ab5227c8015c
           path: .harness
-          sparse-checkout: scripts/ci/cmux-next-ios-sim.sh
+          sparse-checkout: |
+            scripts/ci/cmux-next-ios-sim.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # The simctl arm's script from this workflow's own commit (a leg's ref may predate it).
@@ -75,7 +77,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .measure
-          sparse-checkout: scripts/measure/ios-first-connect-simctl.sh
+          sparse-checkout: |
+            scripts/measure/ios-first-connect-simctl.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - name: One harness for both legs
@@ -92,7 +96,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/select-ci-xcode.sh
-          echo "DEVELOPER_DIR=$(xcode-select -p)" >> "$GITHUB_ENV"
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -170,5 +173,7 @@ jobs:
             artifacts/ios-sim/simctl-first-connect.json
             artifacts/ios-sim/simctl-launch-marks.ndjson
             artifacts/ios-sim/simctl.log
-          retention-days: 3
+            artifacts/ios-sim/simctl-launch-cold.png
+            artifacts/ios-sim/simctl-launch-warm.png
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn

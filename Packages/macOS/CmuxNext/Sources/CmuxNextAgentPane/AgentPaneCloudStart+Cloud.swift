@@ -1,6 +1,7 @@
 public import CmuxNextCloud
 import CmuxNextCompat
 public import Foundation
+import os
 
 // The Cloud side of a start the App runs (CloudStartChat): what it may copy, and the steps and
 // size its card shows. Pure values; the App keeps the machine, the copy and the chat.
@@ -119,6 +120,30 @@ extension AgentPaneCloudStart {
                                      details: details, retryable: false, origin: "native")
     }
 
+    /// Whether one of this Mac's connections serves this start's agent now (``CloudSetup/Choice/connection(id:family:credentialInstance:)``):
+    /// a start that reached a machine with no model route carrying no connection then ran on a read of this Mac's
+    /// connections that came back unread (``CloudSetup/Choice/fallback``), and runs again on that connection instead
+    /// of ending with "aren't routed through the Cloud service" (cmux#66059). Never for a start held on a machine's own login.
+    @MainActor public func servedNow(setup: CloudSetup) async -> Bool {
+        guard !usesMachineLogin else { return false }
+        return await setup.choose(harness: harness, model: model, account: account).connectionID != nil
+    }
+
+    /// Whether a start the route check ended because its agent reaches no model on its machine (`refusal`:
+    /// `CloudMachineRoute.NeedsConnection` or `NeedsClaudeLogin`) runs once more, as Retry would: it carried no
+    /// connection while one of this Mac's serves its agent now (``servedNow(setup:)``), and it is not that rerun
+    /// already (`rerun`). The reason is logged either way: the card's "aren't routed through the Cloud service" was
+    /// the start's only trace (cmux#66059).
+    @MainActor public func runsAgainOnConnection(after refusal: any Error, rerun: Bool, setup: CloudSetup) async -> Bool {
+        let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud"), why = String(describing: type(of: refusal))
+        guard !rerun, await servedNow(setup: setup) else {
+            logger.error("cloud start chat: \(why, privacy: .public): its agent reaches no model on its machine and the chat carries no connection")
+            return false
+        }
+        logger.error("cloud start chat: \(why, privacy: .public) on a start that carried no connection while one serves its agent now; running it again on that connection")
+        return true
+    }
+
     /// Offer setup only after the machine reports no usable sign-in and the local connection
     /// list confirms an addable connection is missing.
     @MainActor public func needsConnectionReply(_ message: String, machine: String? = nil, setup: CloudSetup) async -> [String: Any] {
@@ -161,6 +186,7 @@ extension CloudSetup {
         let ready = await readyClaudeMachines(for: start)
         // Keep the approved launch choice while the planner reconnects the pinned machine.
         if start.usesMachineLogin { return (.claudeMachineLogin, Set(ready)) }
+        // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
         let choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
         return (choice, Set(ready))
     }

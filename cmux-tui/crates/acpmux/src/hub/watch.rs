@@ -263,7 +263,7 @@ impl Hub {
     /// Starts showing `session`'s watched transcript and following it (a new watch, or one a
     /// daemon restart found in the store).
     pub(super) fn start_watch(self: &Arc<Self>, session: &Arc<Session>) {
-        if session.meta().watching.is_none() {
+        if session.read_meta(|m| m.watching.clone()).is_none() {
             return;
         }
         // A restored chat whose app the registry names reads disconnected once it exits, or at
@@ -276,7 +276,7 @@ impl Hub {
             let check = hub.watch_ticker.register(&session);
             hub.follow_terminal(&session);
             let over = || {
-                session.meta().watching.is_none()
+                session.read_meta(|m| m.watching.clone()).is_none()
                     || session.purged.load(std::sync::atomic::Ordering::SeqCst)
                     || session.status() == SessionStatus::Closed
             };
@@ -297,7 +297,7 @@ impl Hub {
                 if over() {
                     return;
                 }
-                let Some(watching) = session.meta().watching else { return };
+                let Some(watching) = session.read_meta(|m| m.watching.clone()) else { return };
                 let file = watching.file.clone();
                 #[cfg(test)]
                 idle_cost::blocking();
@@ -335,7 +335,7 @@ impl Hub {
     /// Claude read. A write failure keeps the reader out of the older transcript
     /// until its seed has a durable journal marker (start_watch retries).
     async fn seek_watch_to_page(self: &Arc<Self>, session: &Arc<Session>) -> bool {
-        let Some(watching) = session.meta().watching else { return true };
+        let Some(watching) = session.read_meta(|m| m.watching.clone()) else { return true };
         if watching.offset != 0 || watching.family != "claude" {
             return true;
         }
@@ -490,17 +490,17 @@ impl Hub {
         {
             return true;
         }
-        let Some(mut watching) = session.meta().watching else { return true };
+        let Some(mut watching) = session.read_meta(|m| m.watching.clone()) else { return true };
         let refused = session.append_errors.load(std::sync::atomic::Ordering::SeqCst);
         let open = &mut watching.open;
-        let agent_sid = session.meta().agent_session_id.unwrap_or_default();
+        let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
         // What this batch takes from the delivery registry: given back if the journal refuses it.
         let mut claims = Vec::new();
         // The terminal's queue is read only with Write to a Chat a Terminal Runs on: off, but
         // preserve queue/unshown state already captured while writable. Clearing it here would
         // make a prompt shown at enqueue appear a second time when its later user line arrives.
         let queue_read = self.terminal_chat_writable();
-        let bridged = session.meta().tags.contains_key("bridge");
+        let bridged = session.read_meta(|m| m.tags.clone()).contains_key("bridge");
         for line in lines {
             let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
             let at = record_time(&record);
@@ -825,11 +825,11 @@ impl Hub {
         session: &Arc<Session>,
         if_live: IfLive,
     ) -> Result<Value, RpcError> {
-        let Some(watching) = session.meta().watching else {
+        let Some(watching) = session.read_meta(|m| m.watching.clone()) else {
             return Err(RpcError::invalid_params("this chat is not watching a conversation"));
         };
         let family = watching.family.clone();
-        let Some(id) = session.meta().agent_session_id else {
+        let Some(id) = session.read_meta(|m| m.agent_session_id.clone()) else {
             return Err(RpcError::internal("a watched chat has no conversation id"));
         };
         if if_live == IfLive::Fork && family != "claude" {
@@ -863,7 +863,7 @@ impl Hub {
         // complete journal append and checkpoint before removing watch ownership;
         // hold the gate through watch_taken_over so later tails see no watch.
         let _turn = session.turn_lock.lock().await;
-        if session.meta().watching.is_none() {
+        if session.read_meta(|m| m.watching.clone()).is_none() {
             return Err(RpcError::invalid_params("this chat is no longer watching a conversation"));
         }
         let fork = if_live == IfLive::Fork;

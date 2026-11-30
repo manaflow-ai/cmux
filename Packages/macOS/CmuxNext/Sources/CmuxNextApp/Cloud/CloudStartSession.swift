@@ -190,17 +190,18 @@ struct CloudStartSession {
     private func recorded(_ original: Request, _ invocation: ActionInvocation, _ context: AppActionContext, account: [String?], byPerson: Bool, capCard: Bool, askedBy: String?,
                           revealing: Bool) async throws -> [String: ActionResultValue] {
         let still = { [services] (machine: String) throws in try Self.checked(account, now: services.cloud.account, original.asked(machine: machine)) }
+        let request: Request, cloud = services.cloud, steps = CloudStartSteps(logger: services.cloud.logger) // from the run's first step: `stages_ms` counts the preflight too
         try still(original.name ?? original.machineID ?? "")
-        let request: Request, cloud = services.cloud
+        let sizing = original.sizing(cli: cloud.move.cli); defer { sizing?.cancel() } // the folder's size check (a CLI spawn) runs beside the setup checks
         do {
             request = try await original.preflight(setup: cloud.setup, scheme: services.linkScheme, refreshNamed: {
-                try await original.requireFreshNamedList(isFresh: { cloud.hasCurrentList(within: Self.listFresh) }, refresh: { _ = await cloud.refresh() }, check: { try still(original.destinationName) })
+                try await original.requireFreshNamedList(isFresh: { cloud.hasCurrentList(within: Self.listFresh) }, refresh: { _ = await cloud.refresh() }, check: { try still(original.destinationName) }, failure: { cloud.unavailableReason ?? cloud.lastError })
             }, heldRefusal: { cloud.computerControl.heldRefusal(invocation, machine: $0) })
         } catch let refusal as Request.Refusal { throw ActionFailure(message: refusal.message) }
         try still(request.name ?? request.machineID ?? "")
         if let local = request.fromFolder, let refused = await services.cloud.move.refusedSource(local, home: NSHomeDirectory(), acpmuxHome: QuitAgents.environment(services)?.home.path, message: { Self.message($0, folder: local) }) { throw ActionFailure(message: refused) } // before any machine
-        if let local = request.fromFolder, let cli = services.cloud.move.cli { do { _ = try await CloudMoveCLI(binary: cli).startChatSize(local: local) } catch let refusal as CloudMoveCLI.StartChatPreflightRefusal { throw ActionFailure(message: refusal.message) } } // past the copy's limits, or past the largest machine
-        let steps = CloudStartSteps(logger: services.cloud.logger)
+        if let refused = await request.sizeRefusal(sizing) { throw ActionFailure(message: refused) } // past the copy's limits, or past the largest machine
+        steps.done("preflight") // the setup and Claude login checks, the folder's source and size checks
         let gateway = services.cloud.gateway.onlineBeside(within: .seconds(10)) { [setup = services.cloud.setup, agent = request.agent, model = request.model] in await setup.choose(harness: agent, model: model, account: nil) } // No login step: only the first turn needs this Mac's gateway, so it comes up beside the steps; a chat its connection, the organization's key or another gateway of the person's serves waits for none (PersonalGateway.servedElsewhere)
         let (session, made) = try await machine(request, invocation, account: account, byPerson: byPerson, capCard: capCard, askedBy: askedBy)
         steps.done("machine") // the list read and the take, or the create's answer
@@ -223,7 +224,7 @@ struct CloudStartSession {
         let chatKey = "cloud-start-session-" + UUID().uuidString.lowercased()
         // The keyed restart leaves the tab's cmux-tui running. Prepare approvals beside the
         // connect on a claimed spare, then create the unbound tab beside the restart when supported.
-        let preparation = made ? AgentPaneRemoteApprovals.Preparation.daemonSaidSafe : .checkStatus
+        let ahead = session.effectiveStatus == .running && daemon.liveIdentity != nil ? Task { await request.launchReadiness(setup: setup, machine: id) } : nil; defer { ahead?.cancel() } // task-owner: on a linked machine the launch's readiness runs beside the connect (else after it: it reads over the link)
         let (copy, early, choice, capability) = try await RemoteApprovalPreparations.owned(
             early: !made && daemon.connection != nil,
             connect: {
@@ -231,11 +232,9 @@ struct CloudStartSession {
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] early in
-                await services.cloud.restartWithApprovalsIfIdle(session, preparation, proceed: { account == services.cloud.account }, cacheBusy: !early)
-            }
+            prepare: { [services] _ in await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }) } // read once: the early answer stands
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
-            let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id)
+            let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
             if let refusal { throw ActionFailure(message: request.setupRequired(refusal, scheme: services.linkScheme, machine: id)) }
             let connection = await setup.launchConnection(choice.connectionID)
@@ -272,13 +271,13 @@ struct CloudStartSession {
             let tabs = services.agentTabs; services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: id, harness: agent, claudeAuth: choice.claudeAuth)
             await Self.trust(copy, surface: opened.surface.rawValue, on: session) // before the start, as the composer's: it refuses an untrusted folder
             let credentials = services.cloud.agentCredentials, logger = services.cloud.logger, model = request.model
-            CloudAgentPrewarm.begin(cwd: cwd, harness: agent, model: model, mode: nil,
-                                    supports: { choice.claudeAuth == nil && daemon.supports($0) }, surface: opened.surface.rawValue,
+            CloudAgentPrewarm.begin(cwd: cwd, harness: agent, model: model, mode: nil, claudeAuth: choice.claudeAuth,
+                                    supports: { daemon.supports($0) }, surface: opened.surface.rawValue,
                                     endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
                                     permissionMode: tabs.startPermissionMode(), credentials: {
                 guard account == services.cloud.account else { throw CancellationError() }
                 let credential = try await (choice.connectionID != nil
-                    ? credentials.launchCredential(for: choice, harness: agent, model: model)
+                    ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
                 return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
@@ -293,7 +292,7 @@ struct CloudStartSession {
                 // Each restart and start try is for the account that asked, checked right before it.
                 let command = request.command, model = request.model
                 started = try await Self.starting(name: name, id: id, agent: agent, account: account, now: { services.cloud.account }, asked: request.asked(machine: name)) {
-                    try await CloudWait.retriedOnce({ try await remote.startNow(cwd: cwd, harness: agent, model: model) { @MainActor [services] in
+                    try await CloudWait.retriedThroughRestart({ try await remote.startNow(cwd: cwd, harness: agent, model: model) { @MainActor [services] in
                         try Self.check(account, now: services.cloud.account, CloudStartSessionStrings.Asked(machine: name, agent: agent, command: command))
                     } }, closed: CloudWait.linkDropped, relinkAfter: { await CloudWait.relinked(after: $0, link: { [daemon = session.daemon] in daemon.connection }, drop: { session.reconnectAfterUpdate(restarted: true) }, refused: { session.resumeFailure != nil || session.linkRefusal.refused }) { await session.linkUp(within: Self.connectWait) && session.linkHeld() } })
                 }
@@ -401,7 +400,7 @@ struct CloudStartSession {
         switch (CloudStartCore().launchFailure(code: refusal?.code, message: message, folderNeeded: AgentRemoteStartRefusal.folderNeededCode, named: CloudStartSessionStrings.namedRefusals), refusal) {
         case (.needsFolder, _): return CloudStartSessionStrings.needsFolder(name, id: id, agent: agent)
         case (.named(let code), let refusal?): // never "its agent didn't (agent_session.refused)" (hq#11225)
-            return CloudStartSessionStrings.namedRefusal(code, name, id: id, agent: agent, agentName: refusal.agentName ?? agent.chiefHarnessName, expired: refusal.signInExpired, harness: refusal.harness ?? agent)
+            return refusal.namingGate(CloudStartSessionStrings.namedRefusal(code, name, id: id, agent: agent, agentName: refusal.agentName ?? agent.chiefHarnessName, expired: refusal.signInExpired, harness: refusal.harness ?? agent))
         case (.failed(let reason), _): return CloudStartSessionStrings.agentFailed(name, id: id, agent: agent, reason: reason)
         case (.named, nil): return CloudStartSessionStrings.agentFailed(name, id: id, agent: agent, reason: CloudStartCore.reason(message))
         }
@@ -418,7 +417,7 @@ struct CloudStartSession {
                 let kept = CloudStartSessionStrings.newMachineKept(name, id: id), failure = ended as? ActionFailure
                 throw ActionFailure(message: (failure?.message ?? CloudStrings.errorText(ended)) + " " + kept, isNotFound: failure?.isNotFound ?? false, isQuiet: failure?.isQuiet ?? false)
             }
-            throw ended
+            throw (ended as? ActionFailure).flatMap { f in CloudStartSessionStrings.newMachineDeleted(name, id: id, after: f.message).map { ActionFailure(message: $0, isNotFound: f.isNotFound, isQuiet: f.isQuiet) as Error } } ?? ended
         }
     }
 

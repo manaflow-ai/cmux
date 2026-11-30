@@ -38,6 +38,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/leo-session-archive-bucket.py
             scripts/ci/deadline_http.py
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Check, or create and seal
         env:
@@ -57,5 +58,5 @@ jobs:
         with:
           name: leo-sessions-credential.sealed
           path: ${{ runner.temp }}/leo-sessions-credential.sealed
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
