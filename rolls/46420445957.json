@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46420445957",
+  "recorded_at": "2026-11-30T13:02:33Z",
+  "reason": "cmux-tui 6be5387a1410 changes the image's cmux-tui (pinned efbb2b734693)",
+  "dry_run": false,
+  "cmux_tui": "6be5387a14104821e4514dab84b4152541fe7f1c",
+  "fixes": [
+    {
+      "sha": "b30f1eebdd01d4ebbcfaaf80b18c93f4f48b0c98",
+      "mergedAt": "2026-11-30T11:57:19Z",
+      "subject": "mobile link: peer relay offers ride hub presence, off by default (RFD 0142 T-d) (#69256)"
+    },
+    {
+      "sha": "37872279072dbdd114c82fe85234a5b374f86f16",
+      "mergedAt": "2026-11-30T11:52:28Z",
+      "subject": "Cloud usage: show the plan's machine minutes under This month (#66657)"
+    },
+    {
+      "sha": "8cc896ef81d8e5c056915fb8eb6917611bda7cd6",
+      "mergedAt": "2026-11-30T11:40:19Z",
+      "subject": "cmux-vmd: fleet scale grows and shrinks the host fleet with load (dry run unless --apply) (#69554)"
+    },
+    {
+      "sha": "dd0cb4dd6d8f6a40dce0799d3a6e866049007fcc",
+      "mergedAt": "2026-11-30T11:36:43Z",
+      "subject": "app health: a visible live page that misses its probe is busy, not dead; ring names every reload's cause (#69211)"
+    },
+    {
+      "sha": "e64aa37de093a602694c7a702835723b09fe0ce5",
+      "mergedAt": "2026-11-30T11:35:23Z",
+      "subject": "Cloud chat: a journal that went backwards replaces the pane's stale rows (#39518)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T13:02:33Z",
+    "snapshot_id": "sh-2db7f09ef6d84cc4bcc3beabd71495b7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46420445957): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e5c4350bae2582bfa44fe04825b163ee3988ae58",
+    "image": "cloud-native-auto-6be5387a-46420445957-1",
+    "revision": "ci-46420445957-1",
+    "at": "2026-11-30T13:02:33Z"
+  },
+  "rolled_back": false
+}
