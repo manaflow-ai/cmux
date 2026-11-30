@@ -2,7 +2,8 @@ import Foundation
 
 /// Listed Cloud machines start their carrier serve on first use, not at the list read (`CMUX_CLOUD_LAZY_CARRIERS=1`;
 /// default off until real-machine tested). Off, every listed live machine connects at once, as before.
-public enum CloudLazyCarriers {
+public struct CloudLazyCarriers {
+    public init() {}
     public static var enabled: Bool { ProcessInfo.processInfo.environment["CMUX_CLOUD_LAZY_CARRIERS"] == "1" }
 }
 
