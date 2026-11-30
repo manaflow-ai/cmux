@@ -147,6 +147,22 @@ pub fn choose_on(
         })
 }
 
+/// The relay endpoint a join uses for `choice`: `endpoint` as it is for
+/// [`RelayChoice::Pop`] (and always while not [`enabled`]); for a peer, the same
+/// device id, token and egress at the peer's URL.
+pub fn endpoint_for(
+    mut endpoint: crate::dial::relay::RelayEndpoint,
+    choice: &RelayChoice,
+) -> crate::dial::relay::RelayEndpoint {
+    if let RelayChoice::Peer { url, .. } = choice
+        && enabled()
+        && !url.is_empty()
+    {
+        endpoint.base_url.clone_from(url);
+    }
+    endpoint
+}
+
 #[cfg(test)]
 #[path = "peer_relay_tests.rs"]
 mod tests;
