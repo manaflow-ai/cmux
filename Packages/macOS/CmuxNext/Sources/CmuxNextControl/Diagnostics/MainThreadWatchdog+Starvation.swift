@@ -51,7 +51,8 @@ extension MainThreadWatchdog {
     /// using `cpuNanos` meanwhile on a host at `host` load (`memoryAt`: the host's memory when it
     /// was sent, the base of the hang file's memory line; `processCores`: this process's CPU in cores
     /// since it was sent, read off the main thread, which tells our own queues from the host's load). A delay past the hang threshold (2 s)
-    /// with a `starved` verdict is recorded: a stall record, a fault line and a hang file. A
+    /// with a `starved` verdict is recorded: a stall record, a fault line and, unless other processes held the
+    /// cores (``StallCause/writesHangFile(_:)``), a hang file. A
     /// `blocked` delay is the stall path's to record, and a hang reported meanwhile already has
     /// its record. Check for overlap at answer time so a later hang cannot suppress this one.
     func noteProbeAnswered(sentAt: UInt64, delayNanos: UInt64, cpuNanos: UInt64?, memoryAt: HostMemory? = nil,
@@ -83,6 +84,10 @@ extension MainThreadWatchdog {
         }
         let record = log.append(startUptimeNanos: sentAt, duration: duration, cpu: cpu ?? .zero, addresses: [], details: details)
         logger.fault("main thread starved: the main queue answered after \(duration.fractionalMilliseconds, format: .fixed(precision: 0)) ms with \(cpu?.fractionalMilliseconds ?? -1, format: .fixed(precision: 0)) ms of main-thread cpu, host load \(host?.one ?? -1, format: .fixed(precision: 1)) on \(host?.cores ?? 0) cores (\(cause == .ownQueues ? "our own threads held the cores" : "the Mac, not our code", privacy: .public); hang \(record.sequence))")
+        guard StallCause.writesHangFile(cause) else {
+            hostLoadSkips.add(1, ordering: .relaxed)  // the Mac, not our code: the record above is the evidence
+            return
+        }
         if let recorder = episodes {
             // Below the nested runs' keys (which count down from the top), far above heartbeat beats.
             let key = UInt64.max / 2 - probeSequence.add(1, ordering: .relaxed).newValue

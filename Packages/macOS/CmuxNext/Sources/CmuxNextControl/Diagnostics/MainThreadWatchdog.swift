@@ -222,6 +222,8 @@ public final class MainThreadWatchdog: Sendable {
     let watchdogWakes = Atomic<UInt64>(0)
     /// Busy hangs logged past `hangAssertThreshold` (tests read the count).
     let busyHangFaults = Atomic<UInt64>(0)
+    /// Tests and the hang-file bench: the verdict and cause a hang is judged by in place of the measured ones.
+    let hangVerdictForTesting = Mutex<(verdict: StallVerdict, cause: StallCause?)?>(nil)
     #endif
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "hangs")
     /// `uptime()` when a hang (a stall past `hangThreshold`, or a parked nested run) was last
@@ -235,6 +237,26 @@ public final class MainThreadWatchdog: Sendable {
     let probeOutstanding = Atomic<Bool>(false)
     /// Starvation records so far: their hang files' keys (+Starvation).
     let probeSequence = Atomic<UInt64>(0)
+    /// Hangs and starvation records judged host-load starvation, which open no hang file (``StallCause/writesHangFile(_:)``).
+    let hostLoadSkips = Atomic<UInt64>(0)
+
+    /// Hangs and starvation records that wrote no hang file because other processes held the cores
+    /// (``StallCause/hostLoad``): each is still a stall record and a fault line. `perf.hangs` and
+    /// `debug.hangs` report it as `host_load_hang_files_skipped`.
+    public var hostLoadHangFilesSkipped: UInt64 { hostLoadSkips.load(ordering: .relaxed) }
+
+    /// The hang-file counters `perf.hangs` and `debug.hangs` add to their counters: hang files skipped for host
+    /// load, and the recorder's files, bytes, symbolications and queue CPU since launch (zeros with no recorder).
+    public var hangFileCounters: [String: JSONValue] {
+        let recorder = episodes?.counters ?? HangEpisodeRecorder.Counters()
+        return [
+            "host_load_hang_files_skipped": JSONValue(Int(clamping: hostLoadHangFilesSkipped)),
+            "hang_files_written": JSONValue(recorder.filesWritten),
+            "hang_file_bytes_written": JSONValue(recorder.bytesWritten),
+            "hang_symbolications": JSONValue(recorder.symbolications),
+            "hang_queue_cpu_ms": .number(Double(recorder.queueCPUNanos) / 1_000_000),
+        ]
+    }
 
     public convenience init(configuration: Configuration = Configuration()) {
         self.init(configuration: configuration, uptime: { MainThreadWatchdog.now() })

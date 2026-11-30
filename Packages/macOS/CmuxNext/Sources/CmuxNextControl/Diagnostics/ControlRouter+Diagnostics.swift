@@ -47,7 +47,7 @@ extension ControlRouter {
                     "records": .array(records.map(\.json)),
                     "over_budget_count": JSONValue(overBudgetCount),
                     "over_budget": .array(overBudget.map(\.json)),
-                ]
+                ].merging(watchdog.hangFileCounters) { $1 }
             },
             .snapshot("debug.queue") { [weak self] call in
                 guard let self else { throw Self.stopped }

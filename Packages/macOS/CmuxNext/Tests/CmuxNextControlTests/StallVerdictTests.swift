@@ -199,3 +199,49 @@ struct StallVerdictTests {
         #expect(watchdog.log.records().count == 2)
     }
 }
+
+/// A host-load starvation (other processes held the cores) writes no hang file and symbolicates
+/// nothing: on an overloaded Mac that work only added to the load it recorded (Leo, 2026-11-30: his
+/// computer lagged badly; ~10% of the app's CPU went to the hang queues at load 135-286).
+struct HostLoadHangFileTests {
+    private let overloaded = HostLoad(one: 205, five: 172, fifteen: 144, cores: 10)
+
+    @Test func onlyAHostLoadStarvationSkipsItsHangFile() {
+        #expect(!StallCause.writesHangFile(.hostLoad))
+        #expect(StallCause.writesHangFile(.ownQueues))
+        #expect(StallCause.writesHangFile(.ownWork))
+        #expect(StallCause.writesHangFile(.syscallWait))
+        #expect(StallCause.writesHangFile(nil))  // unknown: keep the evidence
+    }
+
+    @Test @MainActor func aHostLoadProbeRecordKeepsItsStallRecordButWritesNoFile() throws {
+        let watchdog = MainThreadWatchdog(configuration: .init(threshold: .milliseconds(50), sampleStacks: false, logStalls: false,
+                                                               hangAssertThreshold: nil), uptime: ManualUptime().read)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "host-load-hang-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HangEpisodeRecorder(directory: directory, symbolicate: { $0.map { String($0) } })
+        watchdog.episodes = recorder
+
+        // This process used 0.4 of 10 cores: other processes held them.
+        watchdog.noteProbeAnswered(sentAt: 1, delayNanos: 3_000_000_000, cpuNanos: 0, processCores: { 0.4 },
+                                   host: { [overloaded] in overloaded })
+        watchdog.probeReportQueue.sync {}
+        recorder.drain()
+        let record = try #require(watchdog.log.records().first)
+        #expect(record.details["cause"] == JSONValue.string("host-load"))
+        #expect(recorder.entries.isEmpty)
+        #expect(recorder.counters == HangEpisodeRecorder.Counters())
+        #expect(watchdog.hostLoadHangFilesSkipped == 1)
+        #expect(watchdog.hangFileCounters["host_load_hang_files_skipped"] == 1)
+
+        // Our own queues held the cores: ours to fix, so it keeps its file.
+        watchdog.noteProbeAnswered(sentAt: 20, delayNanos: 3_000_000_000, cpuNanos: 0, processCores: { 6 },
+                                   host: { [overloaded] in overloaded })
+        watchdog.probeReportQueue.sync {}
+        recorder.drain()
+        #expect(recorder.entries.count == 1)
+        #expect(watchdog.hostLoadHangFilesSkipped == 1)
+        #expect(recorder.counters.filesWritten >= 1)
+        #expect(watchdog.hangFileCounters["hang_files_written"] == JSONValue(recorder.counters.filesWritten))
+    }
+}
