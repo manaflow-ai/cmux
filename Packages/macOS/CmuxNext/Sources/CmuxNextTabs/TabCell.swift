@@ -100,6 +100,8 @@ final class TabCell {
     var closingVisibility: TabChromeVisibility?
     /// The parts following a moving width (`TabCell+InnerPath`); nil at rest.
     var innerPath: InnerPath?
+    /// While the tab opens, its parts at rest are revealed by its growing pill (`TabCell+InnerPath`); nil otherwise.
+    var openClip: CALayer?
     /// The title's geometry of the last `layoutParts(onPath: true)` sample; nil when it hides there.
     var pathTitle: TitleFade.Sample?
     /// Created on the first occlusion (`occlude(visible:)`).
