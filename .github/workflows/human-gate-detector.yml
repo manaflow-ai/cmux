@@ -29,7 +29,7 @@ jobs:
       contents: read
       pull-requests: read
       statuses: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # One rules read per branch plus one status read for each of 15 pull requests; the budget wait below may hold
     # up to 20 minutes on a spent API hour.
     timeout-minutes: 30
