@@ -22,12 +22,11 @@
 //! minutes, `hub/idle.rs`), so its summary says `credentialOnlyHere` meanwhile and a machine update
 //! wakes it before it restarts this daemon (`hub/credentials.rs` `credential_only_here`, cmux-host
 //! `updater/credential_wake.rs`). A daemon that ends any other way while the agent sleeps (a
-//! crash, a rollback's restart, a take-over) finds it in the kernel's user keyring, kept there
-//! for as long as the chat holds it (`kept_credential.rs`; Linux only): asleep, and also before
-//! its first start and after an agent crash (cmux#57418: a fresh Cloud chat whose daemon ended
-//! before its first start said "lost the Claude sign-in"). Left open: a keyring-less host (not
-//! Linux, a sandbox without keyrings) and a closed chat. Without one the agent keeps today's
-//! coderouter route.
+//! crash, a rollback's restart) finds it in the kernel's user keyring, kept there from the
+//! hibernation to the wake (`kept_credential.rs`; Linux only). Left open: a keyring-less host
+//! (not Linux, a sandbox without keyrings), a closed chat, and a session that holds a credential
+//! with no agent and no hibernation (its agent crashed, or its first start failed or has not run
+//! yet). Without one the agent keeps today's coderouter route.
 //! with [`MARKER`]). Copilot is delivered again by the owner. Its OpenCode files are never a
 //! credential source for the daemon.
 //!

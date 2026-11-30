@@ -131,8 +131,6 @@ public final class CloudSpareReadiness {
     /// When a key ahead of `machine` last did not key it: not tried again for ``keyRetry``, so a spare whose daemon is
     /// busy or too old is not read (or restarted) on every app activation.
     private var keyMissed: [String: ContinuousClock.Instant] = [:]
-    /// Machines the platform said were ready while a prime ran for them: primed again when it ends (``prime(_:team:dials:ready:)``).
-    private var readyAgain: Set<String> = []
     /// Counts ``reset()``: a prime that started before one records nothing after it, neither a key nor a link.
     private var resets = 0
     /// How long after a key ahead that keyed nothing the next one waits.
@@ -159,10 +157,7 @@ public final class CloudSpareReadiness {
     /// `dials`: a prime that also dials the machine on the link: the warm's and a reserve's (the person is about to
     /// start a chat). Two dialing primes of one machine name one team, so the second joins the first. One that joins
     /// a prime that does not dial links and dials beside it.
-    /// `ready`: the platform says the spare's daemon is up now (``CloudMachineWire/onSpareReady``). A key, warm or
-    /// route ahead that missed before it (the warm's answer comes before the spare's daemon is up) is tried again at once
-    /// instead of after ``keyRetry``; one that arrives while a prime runs primes again when it ends.
-    public func prime(_ machine: String, team: String? = nil, dials: Bool = false, ready: Bool = false) {
+    public func prime(_ machine: String, team: String? = nil, dials: Bool = false) {
         let scope = dependencies.scope()
         sweep()
         let resets = resets
@@ -172,12 +167,6 @@ public final class CloudSpareReadiness {
             return
         }
         let running = primes[machine].flatMap { $0.resets == resets ? $0 : nil }
-        if ready {
-            keyMissed[machine] = nil
-            warmMissed[machine] = nil
-            routeMissed[machine] = nil
-            if running != nil { readyAgain.insert(machine) }
-        }
         if let running, running.dials || !dials { return }
         lastPrime += 1
         let id = lastPrime
@@ -193,8 +182,6 @@ public final class CloudSpareReadiness {
             if self?.primes[machine]?.id == id {
                 self?.primes[machine] = nil
                 self?.asked.remove(machine)
-                // The spare came up while this prime ran (its key ahead may have missed on a daemon not up yet): once more.
-                if self?.readyAgain.remove(machine) != nil { self?.prime(machine, team: team, ready: true) }
             }
         })
     }
@@ -233,7 +220,6 @@ public final class CloudSpareReadiness {
         links = [:]
         keyed = [:]
         keyMissed = [:]
-        readyAgain = []
         routes = [:]
         routeMissed = [:]
         warmed = [:]

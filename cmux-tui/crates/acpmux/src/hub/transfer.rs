@@ -501,7 +501,6 @@ impl Hub {
             // the turn it continues starts signed in. Held in memory only, as `session/new`'s.
             if let Some(credential) = credential {
                 *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = Some(credential);
-                self.keep_held_credential(&session);
             }
             self.restore_queue(&session);
             // A bundle from a daemon that wrote none moves the chat without them.

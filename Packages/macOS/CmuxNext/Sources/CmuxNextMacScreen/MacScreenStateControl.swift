@@ -3,7 +3,6 @@ public import CmuxNextControl
 import CmuxNextDevices
 import CmuxNextRemoteView
 import Foundation
-import QuartzCore
 import CmuxNextSettings
 
 /// `mac_screen.state` (every build; `cmux app mac-screens [--tab TAB]`): one row per Mac Screen
@@ -257,31 +256,8 @@ extension MacScreenPages {
         }
         let main = NSScreen.screens.first { screenID($0) == CGMainDisplayID() }
         let onMain = main.map { screenID(window.screen) == CGMainDisplayID() && $0.frame.contains(window.frame) } ?? false
-        // The rest says why a window on the main display can still get no presented time from macOS (every
-        // drawable's handler reports 0): ordered out, covered, on another Space, see-through, app not active.
         return ["window_pid": .number(Double(ProcessInfo.processInfo.processIdentifier)),
-                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain),
-                "window_frame_points": .string(NSStringFromRect(window.frame)),
-                "primary_screen_frame_points": main.map { .string(NSStringFromRect($0.frame)) } ?? .null,
-                "window_visible": .bool(window.isVisible),
-                "window_occluded": .bool(!window.occlusionState.contains(.visible)),
-                "window_on_active_space": .bool(window.isOnActiveSpace),
-                "window_miniaturized": .bool(window.isMiniaturized),
-                "window_alpha": .number(Double(window.alphaValue)),
-                "window_level": .number(Double(window.level.rawValue)),
-                "app_active": .bool(NSApp.isActive),
-                "metal_layers": .array(metalLayers(in: window.contentView?.layer).map { (layer: CAMetalLayer) -> JSONValue in
-                    .object(["display_sync": .bool(layer.displaySyncEnabled), "hidden": .bool(layer.isHidden),
-                             "opacity": .number(Double(layer.opacity)),
-                             "drawable_size": .string(NSStringFromSize(layer.drawableSize))])
-                })]
-    }
-
-    /// Every `CAMetalLayer` under `layer`: whether each one is composited (display sync on, not hidden, opaque enough).
-    private static func metalLayers(in layer: CALayer?) -> [CAMetalLayer] {
-        guard let layer else { return [] }
-        let own = (layer as? CAMetalLayer).map { [$0] } ?? []
-        return own + (layer.sublayers ?? []).flatMap { metalLayers(in: $0) }
+                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain)]
     }
 
     private static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {

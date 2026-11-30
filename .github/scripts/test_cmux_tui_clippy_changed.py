@@ -744,15 +744,6 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-b", *LINT]])
         self.assertIn("the workspace manifest or Cargo.lock change reaches pkg-b", result.stdout)
 
-    def test_size_out_counts_the_selection_without_linting(self) -> None:
-        # The workflow sizes the compile step time bound from this count (a fixed bound killed a 10-crate fan-out).
-        self.change("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
-        out = self.tmp / "size"
-        result = self.run_check("--base", self.base, "--size-out", str(out))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(out.read_text().strip(), "1")
-        self.assertEqual(self.calls(), [])
-
     def test_a_members_own_lock_entry_reaches_it_and_its_dependents(self) -> None:
         # pkg-a gained serde (its Cargo.toml changed too, so it is selected either way); pkg-c and pkg-d use pkg-a.
         text = lock().replace('name = "pkg-a"\nversion = "0.1.0"\n', 'name = "pkg-a"\nversion = "0.1.0"\ndependencies = ["serde"]\n')

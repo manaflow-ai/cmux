@@ -412,10 +412,7 @@ private final class ReopeningHost: UpdateActionDelegate {
     /// Whether a click's install reopens too (an app launched in a custom home).
     var clickReopens = false
     var clickAsked: [String] = []
-    /// Whether Sparkle's own relaunch would leave the launch home (an app launched in a custom home).
-    var leavesHome = false
     init(reopens: Bool) { self.reopens = reopens }
-    func updaterSparkleRelaunchLeavesLaunchHome() -> Bool { leavesHome }
     func updaterRequestsRetryCheckForUpdates() {}
     func updaterWillRelaunchApplication() {}
     func updaterRelaunchBlockers() -> UpdateRelaunchBlockers { .empty }
@@ -492,22 +489,6 @@ private final class ReopeningHost: UpdateActionDelegate {
         harness.controller.restageAfterDeclinedQuit()
         #expect(ready.choice == nil, "once")
         #expect(harness.controller.stagedUpdate == nil)
-    }
-
-    /// cmuxterm-hq#40488: in an app launched in a custom home no path hands the install to Sparkle
-    /// to relaunch (LaunchServices would start the new build with launchd's HOME). A click while the
-    /// app waits to quit for an automatic install, and the user coming into the app, both used to.
-    @Test func noInstallRelaunchesThroughSparkleInACustomHome() {
-        let harness = Harness()
-        let host = ReopeningHost(reopens: true)
-        host.leavesHome = true
-        let ready = stage(harness, host: host, automatic: true)
-        #expect(ready.choice == nil)
-        harness.controller.installStagedUpdate()
-        #expect(ready.choice == nil, "a click while the quit waits must not relaunch through Sparkle")
-        harness.controller.relaunchHeldInstallThroughSparkle()
-        #expect(ready.choice == nil, "the user coming in must not relaunch through Sparkle")
-        #expect(harness.controller.stagedUpdate?.versionString == "0.64.17", "the update waits for a click that reopens in the home")
     }
 
     @Test func aHostThatDoesNotReopenRelaunchesThroughSparkle() {
