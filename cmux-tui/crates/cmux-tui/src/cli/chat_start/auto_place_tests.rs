@@ -1,4 +1,3 @@
-mod tests {
 use super::*;
 use serde_json::json;
 
@@ -91,8 +90,7 @@ fn two_auto_starts_with_autocloud_on_land_on_the_same_agent_vm() {
     assert!(why.ends_with("on your agent VM"), "{why}");
     assert_eq!(start().0, first);
     let (route, why) = pick(Ok(verdict(true)), signed_in, false);
-    let off =
-        on_agent_vm(route, why, false, false, || panic!("read the list with AutoCloud off"));
+    let off = on_agent_vm(route, why, false, false, || panic!("read the list with AutoCloud off"));
     assert_eq!(off.0, Some(Route::Cloud(Machine::New)));
     // Room here: here, and the list is never read.
     let (route, why) = pick(Ok(verdict(false)), || panic!("account"), true);
@@ -135,8 +133,7 @@ fn an_agent_vm_being_made_keeps_the_chat_here() {
     assert_eq!(route, None);
     assert!(why.contains("still being made"), "{why}");
     let (route, why) = pick(Ok(verdict(true)), signed_in, true);
-    let unread =
-        on_agent_vm(route, why, true, false, || Err(json!({"code": "app.unavailable"})));
+    let unread = on_agent_vm(route, why, true, false, || Err(json!({"code": "app.unavailable"})));
     assert_eq!(unread.0, Some(Route::Cloud(Machine::New)));
 }
 

@@ -90,3 +90,7 @@ pub(super) fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Valu
         ))
     })
 }
+
+#[cfg(test)]
+#[path = "cloud_vm_tests.rs"]
+mod tests;
