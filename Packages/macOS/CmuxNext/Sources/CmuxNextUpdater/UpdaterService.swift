@@ -673,6 +673,16 @@ public final class UpdaterService {
         // The bundle may have been replaced since the last read (an update cycle or activation).
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
+        // A command would start the download that asks for the password on the main thread, with maybe nobody at
+        // this Mac to answer it (``UpdateInstallAuthorization``). A staged or downloading update asked already.
+        if !byPerson, installNeedsPassword() {
+            switch flow.phase {
+            case .ready, .downloading, .installing: break
+            case .hidden, .checking, .available, .note:
+                log.append("install command refused: installing needs an administrator's password; it waits for a click")
+                throw UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)
+            }
+        }
         guard let controller, disabledReason == nil else { throw UpdaterUnavailable(reason: disabledReason) }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("install_clicked")
