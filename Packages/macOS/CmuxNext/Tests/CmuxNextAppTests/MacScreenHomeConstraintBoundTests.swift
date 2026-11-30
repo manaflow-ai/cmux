@@ -1,4 +1,5 @@
 import AppKit
+@testable import CmuxNextDevices
 @testable import CmuxNextDesign
 @testable import CmuxNextMacScreen
 import CmuxNextWakeups
