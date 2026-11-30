@@ -692,6 +692,17 @@ class ProjectionTests(unittest.TestCase):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
 
+    def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
+        # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
+        # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
+        line = {"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480, "named": 2,
+                "team": TEAM, "user": "user_secret"}
+        head, rows = logs.window_totals([event(line), event(line)], ["cloud.spare.no_shape"])
+        self.assertEqual([(r["log"], r["n"]) for r in rows],
+                         [({"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480,
+                            "named": 2}, 2)])
+        self.assertNotIn("user_secret", json.dumps(rows))
+
     def test_the_spare_gateway_read_keeps_its_booleans_and_mode(self):
         # cmux-platform#1629: the 2026-11-22 09:13Z gateway claim's line was dropped unlisted (hq#18324).
         for mode, kept in (("gateway", "gateway"), (None, "null"), ("unread", "unread")):
@@ -1533,6 +1544,24 @@ class CountTests(unittest.TestCase):
                                ("cloud.carrier.delete", "destroy", None): 1})
         text = json.dumps(rows)
         for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
+        # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
+        def line(git, histories, why="stranded", machine=VM):
+            body = {"msg": "machine.reap_stranded", "mode": "warn", "why": why, "team": TEAM, "machine": machine,
+                    "vm": machine}
+            if git is not None:
+                body.update(count=git + histories, git=git, histories=histories,
+                            paths=["/home/user/.claude/projects/secret-project/a.jsonl"])
+            return event(body, status=200)
+        lines = [line(0, 3), line(0, 5, machine="vm_other"), line(2, 0), line(1, 4), line(None, None, "no_answer")]
+        _, rows = logs.count_totals({"machine.reap_stranded": (lines, 1, 0)}, 1)
+        got = {(r.get("why"), r.get("has_git"), r.get("has_histories")): (r["n"], r.get("sums", {}).get("histories")) for r in rows}
+        self.assertEqual(got, {("stranded", False, True): (2, 8), ("stranded", True, False): (1, 0),
+                               ("stranded", True, True): (1, 4), ("no_answer", None, None): (1, None)})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "secret-project"):
             self.assertNotIn(secret, text)
 
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
