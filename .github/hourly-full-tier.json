@@ -102,7 +102,6 @@
         ".github/workflows/cmux-vnc.yml"
       ]
     },
-    "ios-e2e.yml": {},
     "iroh-v2.yml": {
       "paths": [
         "workers/iroh-v2/**",

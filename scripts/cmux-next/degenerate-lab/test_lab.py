@@ -111,6 +111,11 @@ class GodSmall(unittest.TestCase):
 
 
 class Jobs(unittest.TestCase):
+    def test_the_daemon_benches_run_one_at_a_time(self):
+        """Run 46312553805: the god restart gate, timed beside chat_size_sweep and two churn benches, read 4290 ms."""
+        cmd = lab.daemon_command(type("Args", (), {"heap": False})())
+        self.assertEqual(cmd[cmd.index("--"):], ["--", "--ignored", "--nocapture", "--test-threads=1"])
+
     def test_a_panic_reaches_the_job_log(self):
         log = "\n".join(["compiling"] * 50 + ["thread 'god_and_small' panicked at tests/god_daemon.rs:1418:9:",
                                                  "god attach p95 over budget", "test result: FAILED. 0 passed; 1 failed"])
@@ -180,6 +185,51 @@ class Jobs(unittest.TestCase):
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue((t / "out" / "summary.md").exists())
+
+
+
+done_today = load("done_today")
+
+
+class DoneToday(unittest.TestCase):
+    KEY = "cmux-next-degenerate-lab-2026-11-28"
+
+    def art(self, **kw):
+        a = {"name": self.KEY, "expired": False, "workflow_run": {"head_branch": "nightly-next"}}
+        a.update(kw)
+        return a
+
+    def test_tonights_nightly_artifact_counts(self):
+        self.assertTrue(done_today.done({"artifacts": [self.art()]}, self.KEY))
+
+    def test_another_day_branch_or_expired_does_not(self):
+        for a in (self.art(name="cmux-next-degenerate-lab-2026-11-27"), self.art(workflow_run={"head_branch": "lane/x"}),
+                  self.art(expired=True)):
+            self.assertFalse(done_today.done({"artifacts": [a]}, self.KEY), a)
+        self.assertFalse(done_today.done({}, self.KEY))
+
+    def test_cli_reads_a_bad_listing_as_not_done(self):
+        r = subprocess.run([sys.executable, "-I", str(HERE / "done_today.py"), self.KEY], input="not json",
+                           capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "false")
+
+    def test_marking_run_is_the_newest_nightly_marker(self):
+        listing = {"artifacts": [
+            self.art(created_at="2026-11-29T00:50:00Z", workflow_run={"head_branch": "nightly-next", "id": 1}),
+            self.art(created_at="2026-11-29T02:24:00Z", workflow_run={"head_branch": "nightly-next", "id": 2}),
+            self.art(created_at="2026-11-29T03:00:00Z", workflow_run={"head_branch": "lane/x", "id": 3}),
+            self.art(created_at="2026-11-29T03:00:00Z", expired=True, workflow_run={"head_branch": "nightly-next", "id": 4}),
+        ]}
+        self.assertEqual(done_today.marking_run(listing, self.KEY), 2)
+        self.assertIsNone(done_today.marking_run({"artifacts": [self.art()]}, self.KEY))
+
+    def test_cli_run_id(self):
+        listing = json.dumps({"artifacts": [self.art(workflow_run={"head_branch": "nightly-next", "id": 46207768846})]})
+        cmd = [sys.executable, "-I", str(HERE / "done_today.py"), self.KEY, "--run-id"]
+        r = subprocess.run(cmd, input=listing, capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "46207768846")
+        r = subprocess.run(cmd, input="not json", capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.strip(), "")
 
 
 class PrivateTmp(unittest.TestCase):
