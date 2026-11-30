@@ -34,6 +34,10 @@ export interface CreateInput {
 
 export interface SandboxProvider {
   readonly id: string
+  /** The env var holding this provider's hands-only key; a team's own key stands in for it (withProviderKey). */
+  readonly keyVar?: keyof Env
+  /** One cheap read with the key (a team key's test): ok, and the provider's HTTP status (null: no answer). */
+  probe?(env: Env): Promise<{ readonly ok: boolean; readonly status: number | null }>
   /** The provider's key and image are set on this deployment (it can make sandboxes). */
   ready(env: Env): boolean
   /** The provider's key is set (it can list and delete what was made, even with no image now). */
@@ -46,6 +50,16 @@ export interface SandboxProvider {
   remove(env: Env, id: string): Promise<boolean>
   /** Machines with a hand tag and this deployment's name prefix. */
   list(env: Env, prefix: string): Promise<ReadonlyArray<MadeMachine>>
+}
+
+/**
+ * The environment with a team's own key in place of the deployment's for `provider` (team-provider-keys.ts):
+ * every adapter call reads its key from the env, so a sandbox made, run and deleted with this env is on
+ * the team's account. Unknown providers, or ones with no key var, get the env unchanged.
+ */
+export const withProviderKey = (env: Env, provider: string, key: string): Env => {
+  const v = PROVIDERS[provider]?.keyVar
+  return v ? ({ ...env, [v]: key } as Env) : env
 }
 
 /** A provider whose adapter is not written yet: it answers that no key is configured (docs/chief-hands.md). */
