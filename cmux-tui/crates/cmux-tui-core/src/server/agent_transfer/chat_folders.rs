@@ -159,7 +159,7 @@ pub(super) fn try_handle(
         _ => return None,
     }
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
     if !mux.on_cloud_host() {
@@ -174,7 +174,7 @@ pub(super) fn try_handle(
         Ok(add) => add,
         Err(refusal) => return Some(reply(writer, id, Err(refusal))),
     };
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Refusal::Unavailable)));
     };
     let worker_writer = writer.clone();
