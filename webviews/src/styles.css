@@ -1550,12 +1550,54 @@ body[data-loading="true"] #status::before {
 .file-review-controls[data-viewed-state="viewed"] .file-review-viewed {
   color: var(--cmux-diff-text-muted);
 }
+.file-actions {
+  position: relative;
+  display: inline-flex;
+}
+.file-actions-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cmux-diff-text-muted);
+  cursor: pointer;
+}
+.file-actions-button:hover,
+.file-actions-button[aria-expanded="true"] {
+  background: var(--cmux-diff-hover-bg);
+  color: var(--cmux-diff-fg);
+}
+.file-actions-button svg {
+  width: 14px;
+  height: 14px;
+  fill: currentcolor;
+}
+.file-actions-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--cmux-diff-border);
+  border-radius: 7px;
+  background: var(--cmux-diff-sidebar-bg);
+  box-shadow: 0 8px 24px color-mix(in lab, var(--cmux-diff-fg) 18%, transparent);
+}
 /* Octicon-backed icons are filled 16px glyphs. These selectors outrank every
    stroke-icon rule above (all `<container> svg`) without !important. */
 .toolbar-icon svg[data-icon-fill],
 .menu-item svg[data-icon-fill],
 .files-filter-button svg[data-icon-fill],
 .file-review-checkbox svg[data-icon-fill],
+.file-actions-button svg[data-icon-fill],
 #file-search-toggle svg[data-icon-fill],
 .base-picker-button svg[data-icon-fill],
 .base-picker-search svg[data-icon-fill],
