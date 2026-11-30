@@ -16,4 +16,9 @@ for i in 1 2 3; do
   grep -n "made no progress\|timed out\|did not finish\|Stack sample\|^ *[0-9]* .*Thread_\|DispatchQueue_1\|com.apple.main-thread" "$out/kit-$i.log" | head -80
   tail -15 "$out/kit-$i.log"
 done
+for i in $(seq 1 20); do
+  python3 scripts/ci/hung_test_watchdog.py --stall-seconds 120 --sample-seconds 5 --label "fwd-$i" -- \
+    swift test --package-path cmux-next-ios/CmuxMobileKit --filter LocalhostForwarderTests > "$out/fwd-$i.log" 2>&1 || { hung=1; tail -40 "$out/fwd-$i.log"; }
+done
+echo "forwarder runs done, hung=$hung"
 exit $hung

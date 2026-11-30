@@ -373,14 +373,27 @@ public final class LocalhostForwarder {
     }
 
     /// Cancels a listener and returns once it gave up its address.
+    ///
+    /// The handler swap and the state check run on the listener's own queue, where Network
+    /// delivers its state updates, so none lands between them. Before, `suspend()` had already
+    /// cancelled the listener; its `.cancelled` reached the old handler between the main
+    /// actor's state read and the new handler's install, nothing resumed this wait, the port's
+    /// `closing` never ended and every later bind of the route waited on it for good (ios macos
+    /// run 46344262185 timed out at 2700 s; LocalhostForwarderTests'
+    /// privateProxyConcurrentCallersKeepPublishedEndpointAcrossResume hung 2 of 3 full kit runs).
     nonisolated static func closed(_ listener: NWListener) async {
-        if case .cancelled = listener.state { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let once = OnceFlag()
-            listener.stateUpdateHandler = { state in
-                if case .cancelled = state, once.take() { continuation.resume() }
+            queue.async {
+                listener.stateUpdateHandler = { state in
+                    if case .cancelled = state, once.take() { continuation.resume() }
+                }
+                if case .cancelled = listener.state {
+                    if once.take() { continuation.resume() }
+                    return
+                }
+                listener.cancel()
             }
-            listener.cancel()
         }
     }
 
