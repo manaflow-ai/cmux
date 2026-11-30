@@ -89,7 +89,8 @@ fn a_sessions_tasks_share_one_slice_inside_its_slice_at_the_total_less_the_reser
     assert_eq!(tasks_slice_name("--"), None);
 
     let gib = 1u64 << 30;
-    let total = Total { memory_max: 16 * gib, tasks_max: Some(512), cpu_quota: 2400 };
+    let total =
+        Total { memory_max: 16 * gib, tasks_max: Some(512), cpu_quota: 2400, ..Default::default() };
     let tasks = tasks_total(&total);
     // 14 GiB of room: 4 tenths for the tasks, 6 for Claude Code's tool cgroup, never more.
     assert_eq!(tasks.memory_max, 14 * gib - 14 * gib / 10 * 6);
