@@ -326,7 +326,9 @@ The park display sits below and right of the person's displays, touching the bot
 (macOS keeps displays contiguous), for this login session only. It goes when the copy stops (`side-instance.sh stop`
 or the copy's pid ending). Windows there still draw, so a window shot (`screencapture -l WINDOW`, CuaDriver's
 `get_window_state`) and a window recording (`media/record-window.swift`) see them; a capture of the main display
-does not. Where the copy opens:
+does not. A person who reopens a parked copy (a click on its SIM icon in the Dock, or an open of the running app)
+takes it over: its windows move to their screen, and it activates and takes the keys as any app does
+(`WindowPlacement.unparkForPerson`; only the park display, by its name). Where the copy opens:
 
 | | windows | focus |
 |---|---|---|

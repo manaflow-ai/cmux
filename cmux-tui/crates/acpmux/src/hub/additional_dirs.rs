@@ -197,9 +197,11 @@ impl Hub {
         if params.get(FIELD).is_none_or(Value::is_null) {
             return Err(refused("is required (an empty list clears them)"));
         }
-        let dirs = without_cwd(requested(params).await?, &session.meta().cwd);
+        let dirs = without_cwd(requested(params).await?, &session.read_meta(|m| m.cwd.clone()));
         let expected = match params.get("expectedAdditionalDirectories") {
-            Some(value) => Some(expected_directories(value, &session.meta().cwd)?),
+            Some(value) => {
+                Some(expected_directories(value, &session.read_meta(|m| m.cwd.clone()))?)
+            }
             None => None,
         };
         let changed = {

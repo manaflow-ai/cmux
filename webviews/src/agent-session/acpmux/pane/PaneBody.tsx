@@ -58,7 +58,6 @@ import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
 import { BackgroundTasksPanel } from "../lazyScreens";
-import { backgroundTasksLook } from "../backgroundTasks/backgroundTasksLook.experiment";
 import { AgentTonesContext } from "../subagents/agentTones";
 import { WorkflowSideTab } from "../summary/WorkflowSideTab";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
@@ -98,7 +97,6 @@ import { ReplayScreen } from "../replay/ReplayScreen";
 import { recordSteer, type SteerAct } from "../steerQueue/log";
 import { SteerQueue, type SteerActions } from "../steerQueue/SteerQueue";
 import { StatusIsland } from "../statusIsland/StatusIsland";
-import { experimentArm } from "../../../experiments/experiment";
 import { sandboxRetryable, type SandboxTab, type RunModeRows, type SandboxRun } from "../sandboxRun";
 import { SandboxRunView } from "../lazyScreens";
 import { PaneFeatureTips } from "../featureTips";
@@ -176,6 +174,8 @@ type CloudStartShown =
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
     knowsWhatItIs: boolean;
+    /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
+    headerToolsWait: boolean;
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
@@ -494,8 +494,26 @@ export type PaneBodyDeps = NewTabShown &
   };
 
 /// The pane's body: clear until it knows what it is, then the New Tab page or the chat view.
+
+/// The stack of a chat view parked under a New Tab page, out of the page's flow at the pane's foot,
+/// where the floating stack lies (bottomStack.css `[data-dock=float] > .acpmux-dock`). The dock is
+/// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
+/// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
+/// (gallery-health `agent-pane.new-tab` undeclared layout move).
+const PARKED_DOCK_STYLE = {
+  visibility: "hidden",
+  position: "absolute",
+  right: 0,
+  bottom: 0,
+  left: 0,
+  display: "flex",
+  flexDirection: "column",
+  pointerEvents: "none",
+} as const satisfies React.CSSProperties;
+
 export function drawPaneBody({
   knowsWhatItIs,
+  headerToolsWait,
   shortcuts,
   setShell,
   inTabRow,
@@ -1378,7 +1396,11 @@ export function drawPaneBody({
                       </span>
                     )}
                   </ChatHeaderStatus>
-                  <div className="acpmux-handoff-header-tools" ref={tabRowTools}>
+                  <div
+                    className="acpmux-handoff-header-tools"
+                    ref={tabRowTools}
+                    style={headerToolsWait ? { visibility: "hidden" } : undefined}
+                  >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
                     )}
@@ -1742,7 +1764,7 @@ export function drawPaneBody({
               <div
                 ref={setDock}
                 className="acpmux-dock"
-                style={parkStyle}
+                style={parked ? PARKED_DOCK_STYLE : undefined}
                 inert={parked || undefined}
                 // The stack holds the composer, whose card always draws its quiet row (ComposerFoot):
                 // bottomStack.css gives the transcript up first for it, from this, not from a
@@ -1813,7 +1835,6 @@ export function drawPaneBody({
                   backgroundTaskOutput !== undefined
                 }
                 views={snapshot.subagentViews}
-                look={experimentArm(backgroundTasksLook)}
                 expanded={backgroundPanel.expanded}
                 focus={backgroundFocus}
                 stopsAgents={stopSubagent !== undefined}

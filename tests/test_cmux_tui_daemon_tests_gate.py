@@ -52,7 +52,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 SHADOW_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-daemon-macos-shadow.yml"
 JOB_NAME = "cmux_next_ daemon tests"
 SHADOW = "cmux-next-daemon-macos-shadow"
-MAC_ONLY_TESTS = ("no_keychain", "router_no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
+MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
 
 
 def jobs() -> dict:
@@ -179,6 +179,9 @@ class DaemonTestsGateTests(unittest.TestCase):
         # The key output stays set, so publish-tree-tested and the request still run.
         self.assertNotIn("steps.marked", str(daemon["steps"][ids.index("key")].get("if")))
         for later in daemon["steps"][ids.index("key") + 1:]:
+            # The mirror-checkout cleanup runs always(): it only drops a borrowed .git.
+            if later.get("name") == "Drop the mirror-borrowing git store":
+                continue
             self.assertIn("steps.marked.outputs.marked != 'true'", str(later.get("if")), later.get("name"))
 
         key, legacy = "a" * 40, "b" * 40

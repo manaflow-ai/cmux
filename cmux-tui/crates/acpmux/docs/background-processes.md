@@ -171,6 +171,15 @@ harness itself exited. Its last output is kept and its command is shown with
   the `processId`, `origin` `background`), so the hub's registry folds it as
   it folds Claude's. A later `item/completed` ends it (`exited` or `failed`,
   with its `exitCode`).
+- Codex starts no turn when a background terminal ends, so such an end (it
+  exited or failed on its own: not killed, not lost) comes to the chat as a
+  daemon task's does (`hub/harness_end_wake.rs`, cmux#66011): the bridge
+  marks the update `endWakes` with `outputTail`, the last 4 KiB of its
+  `aggregatedOutput`, and while no turn runs the hub sends an `acpmux`
+  notice, prompt id `bg-done-codex-<processId>`, naming the command, its exit
+  and its last 20 lines. One that went well waits five minutes in an idle
+  chat's inbox (`OWN_END_HOLD_MS`); a failure wakes it at once. Before, an
+  agent that ended its turn on a CI wait in a terminal never heard of it.
 - At session load, `thread/backgroundTerminals/list` (experimental) rebuilds
   the set. Not built: the hub rebuilds from the session log, and a
   terminal left running at a daemon restart stays `running` until the
@@ -325,7 +334,9 @@ The regression detectors are `a_recent_reply_refuses_running_rows_that_only_fit_
   the person, once, also when Codex ends the item before answering; a
   subagent's terminal is terminated on its own thread; a terminal Codex no
   longer has is refused and ended; an interrupted turn lists nothing; the
-  app-server's exit marks it `lost`; `process/tail` on one is refused.
+  app-server's exit marks it `lost`; `process/tail` on one is refused; a
+  wait that fails after its turn wakes the chat once with its output, and a
+  killed one wakes nothing.
 
 ## Open questions
 

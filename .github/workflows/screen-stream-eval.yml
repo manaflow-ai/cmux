@@ -55,8 +55,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   eval:
@@ -82,6 +82,7 @@ jobs:
           sparse-checkout: |
             /scripts/measure/screen-stream-eval/
             /scripts/measure/budget_gate/
+            /docs/benches/relevance-map.toml
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: the last daily run with results
@@ -91,15 +92,20 @@ jobs:
           TARGETS: ${{ inputs.targets || 'rd,webrtc' }}
         run: |
           python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os, urllib.request
+          import json, os, subprocess
           # The daily runs: main's screen-stream-eval-dispatch.yml starts them (scheduled workflows run only
           # from the default branch), so they are workflow_dispatch runs by github-actions[bot]. A run the
           # budget gate failed still measured, so the newest completed run with the same targets (its
           # name, this workflow's run-name) whose results artifact is still kept counts, whatever its conclusion.
-          api = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+          # Through `gh api`, as the other mac-gateway jobs read the API: a bare urllib request from this
+          # runner got "HTTP Error 403: Forbidden" on every daily run of 2026-11-28 (46180501019,
+          # 46180773625, 46196062879) and dropped the body that names why; gh's error keeps it.
+          api = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
           def get(path):
-              request = urllib.request.Request(f"{api}/{path}", headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
-              return json.load(urllib.request.urlopen(request, timeout=30))
+              done = subprocess.run(["gh", "api", f"{api}/{path}"], capture_output=True, text=True, timeout=60)
+              if done.returncode != 0:
+                  raise RuntimeError(f"gh api {path.split('?')[0]}: {(done.stderr or done.stdout).strip()[:300]}")
+              return json.loads(done.stdout)
           targets = os.environ["TARGETS"]
           title = "screen stream eval" if targets == "rd,webrtc" else f"screen stream eval ({targets})"
           found = ""
@@ -126,6 +132,7 @@ jobs:
           run-id: ${{ steps.previous.outputs.run }}
           github-token: ${{ github.token }}
       - name: eval on a fleet Mac
+        id: eval
         env:
           TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
           SAMPLES: ${{ inputs.samples || '200' }}
@@ -279,6 +286,36 @@ jobs:
             [[ "$status" -eq 0 ]] && status=2
           fi
           exit "$status"
+      # The board reads only pass, a fail naming the stage, or run failed, never no record: when a run with
+      # rd in its targets ends with no gate.json (the client missing, the checkout or init failing, the step
+      # cut before init), this writes the fail-by-default record naming why, the upload below keeps it,
+      # and the last step fails the job.
+      - name: gate.json kept
+        id: gatefile
+        if: always()
+        env:
+          TARGETS: ${{ inputs.targets || 'rd,webrtc,iphone-sim' }}
+          BUDGET: ${{ inputs.budget || '' }}
+          EVAL_OUTCOME: ${{ steps.eval.outcome }}
+        run: |
+          set -uo pipefail
+          out=artifacts/screen-stream-eval
+          [[ ",${TARGETS// /}," == *",rd,"* ]] || { echo "no rd target: no budget gate"; exit 0; }
+          [[ -s "$out/gate.json" ]] && { echo "gate.json kept"; exit 0; }
+          echo "missing=1" >> "$GITHUB_OUTPUT"
+          mkdir -p "$out"
+          gate_py=scripts/measure/screen-stream-eval/budget_gate.py
+          overrides=()
+          for pair in $BUDGET; do overrides+=(--budget "$pair"); done
+          if [[ -f "$gate_py" ]]; then
+            python3 "$gate_py" init --out "$out/gate.json" ${overrides[@]+"${overrides[@]}"} &&
+              python3 "$gate_py" mark-stage "gate.json missing at the job's end (eval step ${EVAL_OUTCOME:-not run})" --out "$out/gate.json"
+          fi
+          if ! [[ -s "$out/gate.json" ]]; then
+            # The gate script itself is missing: the same fail-by-default record, written here.
+            printf '{"schema": "cmux.screen-share-budget-gate/1", "probe": "screen-share", "rows": [], "over": [], "overrides": {}, "verdict": "fail", "stage": "unknown", "last_stage_reached": "gate.json missing at the job'"'"'s end (eval step %s; budget_gate.py missing)", "judged": false, "reason": "the run wrote no gate.json"}\n' "${EVAL_OUTCOME:-not run}" > "$out/gate.json"
+          fi
+          cat "$out/gate.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
@@ -289,7 +326,12 @@ jobs:
             artifacts/screen-stream-eval/probe.json
             artifacts/screen-stream-eval/gate.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
+      - name: the run wrote its gate.json
+        if: always() && steps.gatefile.outputs.missing == '1'
+        run: |
+          echo "::error title=screen share budget::the run ended with no gate.json; a fail-by-default record naming the eval step's end was uploaded in its place"
+          exit 1
 
   # A runner that dies (run 46185238418: "runner lost communication") never reaches the upload above, so
   # its run keeps no gate.json. This job runs after eval whatever its end and, when the run has no artifact,
@@ -320,8 +362,11 @@ jobs:
           submodules: false
           filter: blob:none
           sparse-checkout: |
+            /.gitmodules
             /scripts/measure/screen-stream-eval/
             /scripts/measure/budget_gate/
+            /docs/benches/relevance-map.toml
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: a fail naming the last step reached
         if: steps.kept.outputs.artifacts == '0'
@@ -351,4 +396,4 @@ jobs:
           name: screen-stream-eval
           path: artifacts/screen-stream-eval/gate.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
