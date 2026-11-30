@@ -26,6 +26,8 @@ on:
       - .github/cloud-staging-test-sweep/request
       - .github/workflows/cloud-staging-test-sweep.yml
       - scripts/cmux-next/cloud-*.ts
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/toolchain-r2.sh
 
 permissions:
   contents: read
