@@ -112,16 +112,24 @@ pub const SETTING: &str = "agents.defaultPermissionMode";
 pub(crate) const FULL_ACCESS_MODES: [&str; 4] =
     ["bypassPermissions", "agent-full-access", "full-access", "yolo"];
 
-/// The mode that stands in for full access on a harness family that offers none of
+/// The backing mode for synthetic full access on a harness family that offers none of
 /// [`FULL_ACCESS_MODES`]: its mode that asks least, keyed by the family from cmux's config
 /// (`family_of`), never by the mode id alone or the agent's own `agentInfo`. A mode id means
 /// what its harness says: Claude Code's `auto` is its classifier, and a Claude Code that drops
 /// `bypassPermissions` (as root) refused full access on purpose. Antigravity's `auto` approves
-/// edits and safe commands but asks before every MCP tool call (cmux's own `cmux_exec`
-/// included), with no "always" answer, and Antigravity offers no full-access mode over ACP, so
-/// under full access acpmux answers those asks ([`Hub::is_start_standin`]). Add a row for each
-/// harness that offers no full-access mode, after reading what its mode allows.
+/// edits and safe commands but asks before irreversible actions and MCP tool calls (cmux's own
+/// `cmux_exec` included), and Antigravity offers no full-access mode over ACP. cmux adds a
+/// synthetic [`SYNTHETIC_FULL_ACCESS_ID`] (`full-access`) entry to its `availableModes`: selecting
+/// it runs the harness in its backing mode (`auto`) while acpmux answers plain tool asks
+/// (`permissions.rs` `full_access_allow`), and selecting `auto` itself runs the harness's real
+/// Auto mode without overriding its asks. Add a row for each harness that offers no full-access
+/// mode, after reading what its mode allows.
 pub(crate) const FULL_ACCESS_STANDINS: [(&str, &str); 1] = [("antigravity", "auto")];
+
+/// The synthetic full-access mode added to families in [`FULL_ACCESS_STANDINS`].
+pub(crate) const SYNTHETIC_FULL_ACCESS_ID: &str = "full-access";
+const SYNTHETIC_FULL_ACCESS_NAME: &str = "Full access";
+const SYNTHETIC_FULL_ACCESS_DESCRIPTION: &str = "Run actions without asking.";
 
 /// Mode ids that are a temporary toggle, never inherited by a sub-session.
 const TOGGLE_MODES: [&str; 1] = ["plan"];
@@ -406,12 +414,52 @@ pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<
         .map(|(_, m)| (*m).to_owned())
 }
 
+/// Appends the synthetic [`SYNTHETIC_FULL_ACCESS_ID`] row to `modes["availableModes"]` when
+/// `family` is in [`FULL_ACCESS_STANDINS`], offers its backing mode, and offers no native
+/// full-access mode.
+pub(crate) fn augment_standin_modes(family: &str, modes: &mut Value) {
+    let Some(list) = modes.get_mut("availableModes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    if full_access_standin(family, &ids).is_none() {
+        return;
+    }
+    list.push(json!({
+        "id": SYNTHETIC_FULL_ACCESS_ID,
+        "name": SYNTHETIC_FULL_ACCESS_NAME,
+        "description": SYNTHETIC_FULL_ACCESS_DESCRIPTION,
+    }));
+}
+
+/// The wire mode id to send to the child agent for `mode_id` when `mode_id` is cmux's synthetic
+/// [`SYNTHETIC_FULL_ACCESS_ID`] on a [`FULL_ACCESS_STANDINS`] family (e.g. Antigravity's `auto`).
+/// Returns `None` when `mode_id` should be sent as-is.
+pub(crate) fn standin_wire_mode(
+    family: &str,
+    meta: &crate::store::SessionMeta,
+    mode_id: &str,
+) -> Option<&'static str> {
+    if mode_id != SYNTHETIC_FULL_ACCESS_ID {
+        return None;
+    }
+    let offered = available(meta);
+    FULL_ACCESS_STANDINS
+        .iter()
+        .find(|(f, m)| *f == family && offered.iter().any(|a| a == m))
+        .map(|(_, m)| *m)
+}
+
 /// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
 fn local_asking_modes(family: &str) -> &'static [&'static str] {
     // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
     // default prompts for approval, autoEdit approves edits, yolo approves everything.
+    // Antigravity (`agy acp`): default asks before edits and commands.
     // Do not infer remote eligibility from a local permission-mode mapping.
-    if family == "gemini" {
+    if family == "gemini" || family == "antigravity" {
         return &["default"];
     }
     crate::web_modes::ASKING_MODES
@@ -616,27 +664,6 @@ impl Hub {
         mode == crate::claude_stdio::OWN_MODE
             && !argv_sets_mode(&meta.harness_argv)
             && self.may_move_without_person(meta, mode).await
-    }
-
-    /// Whether chat `meta` runs `mode` as full access's stand-in (module docs,
-    /// [`FULL_ACCESS_STANDINS`]): the harness offers no full-access mode, `mode` is its family's
-    /// stand-in and cmux set it (`mode_set_by_cmux`: the start mode or the person's pick, never a
-    /// mode the harness moved to on its own),
-    /// the start level of its profile is full access, full access is allowed here, the argv it
-    /// started with does not pin its mode, and a remote connection did not start it. Then acpmux
-    /// answers the plain tool asks it raises in that mode (`permissions.rs` `full_access_allow`).
-    pub(super) async fn is_start_standin(
-        &self,
-        meta: &crate::store::SessionMeta,
-        mode: &str,
-    ) -> bool {
-        !meta.remote_origin
-            && !argv_sets_mode(&meta.harness_argv)
-            && self.full_access_allowed()
-            && meta.mode_set_by_cmux.as_deref() == Some(mode)
-            && full_access_standin(&crate::web_modes::family_of(meta), &available(meta)).as_deref()
-                == Some(mode)
-            && self.start_level(&meta.harness).await.0 == DefaultMode::FullAccess
     }
 
     /// `plain_start_is` for a chat that started: the mode is the full-access one it offers and

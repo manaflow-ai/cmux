@@ -403,11 +403,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NewTabClosed.wire(services.agentTabs, services: services)
         // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
         CmuxToastCenter.shared.causeOfUntagged = { ActionRunScope.isPersonsAction() ? .person : .background }
-        // Settings > Advanced > Experiments > Toasts v2 (`experiments.toastsV2`) follows into the one toast center.
+        // Experiments > Toasts v2 (`experiments.toastsV2`) and Quiet Toasts (`experiments.quietToasts`: a plain confirmation goes to the log) follow into the one toast center.
         Task { [weak settings] in
             guard let settings else { return }
             await settings.waitForLoad(atLeast: 1)
-            for await on in ObservationStream({ settings.snapshot.experimentSwitches["toastsV2"] == true }) { CmuxToastCenter.shared.v2 = on }
+            for await on in ObservationStream({ ["toastsV2", "quietToasts"].map { settings.snapshot.experimentSwitches[$0] == true } }) { (CmuxToastCenter.shared.v2, CmuxToastCenter.shared.quietToasts) = (on[0], on[1]) }
         }
         // macOS posts no notification when an MDM profile changes; activation is the event-driven backstop next to the
         // managed-file watchers. A full-screen window an update relaunch kept back enters once the user is in cmux (`enterRestoredFullScreens`).
