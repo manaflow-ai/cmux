@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Verified trigger turns use the shared quiet renderer but never a person's notifications.
 use super::*;
 use std::time::Duration;

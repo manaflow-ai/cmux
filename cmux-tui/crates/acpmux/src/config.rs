@@ -782,7 +782,7 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -821,7 +821,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_input_tests {
     use super::*;
 
