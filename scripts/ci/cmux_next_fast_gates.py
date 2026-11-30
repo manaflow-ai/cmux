@@ -877,10 +877,27 @@ def compile_route(paths: list[str] | None) -> dict[str, str]:
     """{"swift", "rust", "locks"}: "true" when a path needs that check. PATHS None (the file list could not be read)
     routes all on: a check that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not
     build."""
+    affected = _affected_workspaces()
     if paths is None:
-        return {"swift": "true", "rust": "true", "locks": "true"}
-    return {name: "true" if any(re.search(rx, p) for p in paths) else "false"
-            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+        return {"swift": "true", "rust": "true", "locks": "true",
+                "affected": ",".join(ws.name for ws in affected.WORKSPACES)}
+    out = {name: "true" if any(re.search(rx, p) for p in paths) else "false"
+           for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+    # The TS and cargo workspaces no other compile job covers (compile-affected), comma-joined; empty skips the job.
+    out["affected"] = ",".join(affected.affected(paths))
+    return out
+
+
+def _affected_workspaces():
+    """scripts/ci/fast_compile_affected.py, beside this file (python3 -I puts no directory on sys.path)."""
+    import importlib.util
+    path = Path(__file__).resolve().with_name("fast_compile_affected.py")
+    spec = importlib.util.spec_from_file_location("fast_compile_affected", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    sys.modules.setdefault("fast_compile_affected", module)
+    spec.loader.exec_module(module)
+    return module
 
 
 def route_compile(args: argparse.Namespace) -> int:
