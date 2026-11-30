@@ -920,6 +920,12 @@
         "ty": "uint64",
         "required": true
       },
+      "/session/ranOn": {
+        "ty": "array"
+      },
+      "/session/ranOn/*": {
+        "ty": "string"
+      },
       "/session/rateLimitParked": {
         "ty": "uint64",
         "nullable": true
@@ -25274,6 +25280,12 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/session/ranOn": {
+        "ty": "array"
+      },
+      "/data/session/ranOn/*": {
+        "ty": "string"
+      },
       "/data/session/rateLimitParked": {
         "ty": "uint64",
         "nullable": true
@@ -26958,6 +26970,12 @@
         "ty": "uint64",
         "required": true
       },
+      "/data/sessions/*/ranOn": {
+        "ty": "array"
+      },
+      "/data/sessions/*/ranOn/*": {
+        "ty": "string"
+      },
       "/data/sessions/*/rateLimitParked": {
         "ty": "uint64",
         "nullable": true
@@ -28278,6 +28296,12 @@
       "/data/sessions/*/queued": {
         "ty": "uint64",
         "required": true
+      },
+      "/data/sessions/*/ranOn": {
+        "ty": "array"
+      },
+      "/data/sessions/*/ranOn/*": {
+        "ty": "string"
       },
       "/data/sessions/*/rateLimitParked": {
         "ty": "uint64",
