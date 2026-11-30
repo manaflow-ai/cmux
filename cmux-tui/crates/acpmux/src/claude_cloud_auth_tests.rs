@@ -416,6 +416,38 @@ fn no_plane_drops_nothing() {
     assert!(env.is_empty());
 }
 
+/// The cmux-vm image's managed settings, byte for byte, and the route lines of its model plane
+/// (`testdata/cmux_vm_image`; not the whole generated file, which stays out of git), pinned to
+/// `web/scripts/cmux-vm-image/bake.ts` `agentModelRouteFiles` and `vmGuestModelPlaneEnv` by
+/// `web/tests/vm-image-cmux-vm-model-route.test.ts`: an explicit Cloud Claude start on that
+/// image takes the team route. #54956's gate refused exactly this pair for 20+ h of production
+/// probes (2026-11-28 05:20Z on) while each side's own tests passed; a bake change or a gate
+/// change that refuses it again fails here, before an image ships.
+#[tokio::test]
+async fn the_cmux_vm_images_own_managed_route_is_a_team_start() {
+    const MANAGED: &str = include_str!("testdata/cmux_vm_image/managed-settings.json");
+    const PLANE: &str = include_str!("testdata/cmux_vm_image/model-plane-route.env");
+    for kind in ["owner", "team"] {
+        let m = machine(kind);
+        std::fs::write(m.root.join("etc/cmux/model-plane.env"), PLANE).unwrap();
+        std::fs::create_dir_all(m.root.join("etc/claude-code")).unwrap();
+        std::fs::write(m.root.join("etc/claude-code/managed-settings.json"), MANAGED).unwrap();
+        let var = |_: &str| None;
+        let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
+        let got = required_team_pair(&inputs, |_| async { true })
+            .await
+            .unwrap_or_else(|gate| panic!("{kind}: the image's own route refused: {gate}"));
+        assert_eq!(
+            got,
+            [
+                ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned()),
+                ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()),
+            ],
+            "{kind}"
+        );
+    }
+}
+
 #[test]
 fn own_launch_drops_a_plane_host_base_url_in_another_form() {
     let mut env = BTreeMap::new();

@@ -68,6 +68,8 @@ required-features = ["hotpatch"]
 
 [dependencies]
 tempfile = "3"
+# The daemon handshake's protocol window (session/remote.rs validate_remote_identity).
+cmux-daemon-conn-core.workspace = true
 ignore.workspace = true
 cmux-json.workspace = true
 cmux-intent.workspace = true
