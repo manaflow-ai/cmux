@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Hello and attach latency at 50, 500 and 5,000 chats, with a long chat on disk and concurrent
 //! heavy opens running: the harness behind the numbers of the attach-scan fix (Leo, 2026-11-18,
 //! "Waiting for the agent service": `acpmux daemon status` answered in 4.9 to 11.8 s).
