@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46534925105",
+  "recorded_at": "2026-11-30T23:41:01Z",
+  "reason": "cmux-tui 3bda315a7700 changes the image's cmux-tui (pinned 1b670cbf3ea7)",
+  "dry_run": false,
+  "cmux_tui": "3bda315a770025242b5b5200f86b0b06ba173849",
+  "fixes": [
+    {
+      "sha": "d9d25c8112ee041cd9c2d56a684bc801aad38211",
+      "mergedAt": "2026-11-30T14:32:44-08:00",
+      "subject": "cmux-design-core: toast catch-up: one card per notice kind, undo step performed event and real action name (PR A) (#70294)"
+    },
+    {
+      "sha": "ac94cfc71792a776bf01fb77d8b33b6ae157597f",
+      "mergedAt": "2026-11-30T14:25:58-08:00",
+      "subject": "Screen Sharing: Open Terminal and Run Command on the machine you view (#67638)"
+    },
+    {
+      "sha": "37a35ba0548bdbc81622a044524aa50501126392",
+      "mergedAt": "2026-11-30T14:24:30-08:00",
+      "subject": "cmux-tui: resolve /etc/cmux/daemon-socket on Cloud VMs (#70478)"
+    },
+    {
+      "sha": "920222408e316ec47b7f8777670704ca5b3b76b2",
+      "mergedAt": "2026-11-30T22:23:38Z",
+      "subject": "cmux-tui fmt: format crossterm's cmux patch imports that `cargo fmt --all` now reaches (#70364)"
+    },
+    {
+      "sha": "14a571895d4fdcf487d5d33c1334639b7bf16df6",
+      "mergedAt": "2026-11-30T22:12:23Z",
+      "subject": "cmux-layout-reducer: sidebar_layout_ops, LayoutOpPlanner's rules in Rust (#69684)"
+    },
+    {
+      "sha": "3947e26283107387b91704a904b4b40a01cc3f63",
+      "mergedAt": "2026-11-30T14:09:12-08:00",
+      "subject": "base autofix: land the phone API contract past acpmux moves that leave its inputs alone (#70353)"
+    },
+    {
+      "sha": "7ebee9a4312eeffbd0af651c6043bab90c91e621",
+      "mergedAt": "2026-11-30T14:07:59-08:00",
+      "subject": "acpmux tests: the unreachable-peer redial bound counts past the young outage"
+    },
+    {
+      "sha": "db0913678cf71de88b194e381c738bcf89f2c1e8",
+      "mergedAt": "2026-11-30T22:07:36Z",
+      "subject": "base red fix: overlay-glass, connection-notices, retry-prompts guards (#63553)"
+    },
+    {
+      "sha": "65b68c7f9fbe9bf4a482edd3f199df1d78ca2d1a",
+      "mergedAt": "2026-11-30T22:07:01Z",
+      "subject": "acpmux gh-merged: the merge line for a gh wrapper on PATH (#70169)"
+    },
+    {
+      "sha": "b65f9583e9d69e27c06083d6899270db84230f41",
+      "mergedAt": "2026-11-30T22:03:22Z",
+      "subject": "cmux-remote: the acpmux relay reads acpmux's answers to the end after the client's EOF (#69241)"
+    },
+    {
+      "sha": "94827ad0f92f187dbeaa03c8b75c7e18678f25b1",
+      "mergedAt": "2026-11-30T22:02:00Z",
+      "subject": "version skew: the last exact-version gates become range rules (#69134)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T23:41:01Z",
+    "snapshot_id": "sh-06006e48d4ad4b0685063cbb0013ef89",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46534925105): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "738bc8b82696ce968ea22412cc72ec64ca54c7de",
+    "image": "cloud-native-auto-3bda315a-46534925105-1",
+    "revision": "ci-46534925105-1",
+    "at": "2026-11-30T23:41:01Z"
+  },
+  "rolled_back": false
+}
