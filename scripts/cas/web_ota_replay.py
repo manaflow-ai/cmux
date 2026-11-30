@@ -70,7 +70,10 @@ def api(path, token, raw=False, budget=None):
     """GET one GitHub API path. The token goes only to GitHub, never to the blob storage an
     artifact download redirects to (it rejects a Bearer header with 401). A rate-limit 403/429
     waits for its reset while `budget` (seconds of total waiting, shared across calls) lasts,
-    then raises RateLimited; any other HTTP error exits with GitHub's message."""
+    then raises RateLimited. A GitHub-side 5xx (the artifact store's 503 "ServerBusy: Egress is
+    over the account limit" turned feat-cmux-next red, run 46502152080) is transient too: it backs
+    off 10, 20, 40 s ... on the same budget, then raises RateLimited, so the row is skipped, not
+    red. Any other HTTP error exits with GitHub's message."""
     budget = budget if budget is not None else [WAIT_BUDGET]
     url = path if "://" in path else f"https://api.github.com/{path}"
     req = urllib.request.Request(url, headers={
@@ -78,7 +81,7 @@ def api(path, token, raw=False, budget=None):
         "X-GitHub-Api-Version": "2022-11-28",
     })
     req.add_unredirected_header("Authorization", f"Bearer {token}")
-    for _ in range(8):
+    for attempt in range(8):
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 body = r.read()
@@ -88,15 +91,21 @@ def api(path, token, raw=False, budget=None):
             h = e.headers
             limited = e.code == 429 or (e.code == 403 and (
                 h.get("retry-after") or h.get("x-ratelimit-remaining") == "0" or "rate limit" in msg))
-            if not limited:
+            busy = 500 <= e.code < 600
+            if not (limited or busy):
                 raise SystemExit(f"GET {url}: HTTP {e.code}: {msg}")
-            wait = int(h.get("retry-after") or 0) or max(5, int(h.get("x-ratelimit-reset") or 0) - int(time.time()))
+            if busy:
+                wait = int(h.get("retry-after") or 0) or 10 * 2 ** attempt
+                what = "GitHub busy"
+            else:
+                wait = int(h.get("retry-after") or 0) or max(5, int(h.get("x-ratelimit-reset") or 0) - int(time.time()))
+                what = "rate limited"
             if wait > budget[0]:
-                raise RateLimited(f"GET {url}: rate limited (HTTP {e.code}), reset in {wait}s: {msg[:200]}")
+                raise RateLimited(f"GET {url}: {what} (HTTP {e.code}), retry in {wait}s: {msg[:200]}")
             budget[0] -= wait
-            print(f"GET {url}: rate limited (HTTP {e.code}), retrying in {wait}s", file=sys.stderr)
-            job_deadline.sleep(wait, "GitHub read (rate limit)")
-    raise RateLimited(f"GET {url}: still rate limited after 8 tries")
+            print(f"GET {url}: {what} (HTTP {e.code}), retrying in {wait}s", file=sys.stderr)
+            job_deadline.sleep(wait, f"GitHub read ({what})")
+    raise RateLimited(f"GET {url}: still refused after 8 tries")
 
 
 def fetch(repo, token, count, work):
@@ -224,13 +233,14 @@ def main():
         try:
             run_dirs = fetch(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"], a.count, a.work)
         except RateLimited as e:
-            # The repo's GITHUB_TOKEN budget (1000/h, shared by every job) is spent: this run has
-            # no row, which is a gap in a report, not a failure of the code under test.
+            # The repo's GITHUB_TOKEN budget (1000/h, shared by every job) is spent, or GitHub stayed
+            # busy (5xx) past the wait budget: this run has no row, which is a gap in a report, not a
+            # failure of the code under test.
             print(f"::warning::W1 replay skipped: {e}", file=sys.stderr)
             summary = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary:
                 with open(summary, "a") as f:
-                    f.write(f"### RFD 0166 W1: skipped\n\nThe API budget is spent: {e}\n")
+                    f.write(f"### RFD 0166 W1: skipped\n\nGitHub refused past the wait budget: {e}\n")
             print(json.dumps({"row": "W1", "skipped": str(e)}))
             return 0
     if len(run_dirs) < 2:
