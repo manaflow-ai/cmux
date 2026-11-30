@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46338184147",
+  "recorded_at": "2026-11-30T02:54:25Z",
+  "reason": "cmux-tui 1547386a2538 changes the image's cmux-tui (pinned 7dba922ec71b)",
+  "dry_run": false,
+  "cmux_tui": "1547386a253856056e36e0040b87a140958c4d44",
+  "fixes": [
+    {
+      "sha": "1547386a253856056e36e0040b87a140958c4d44",
+      "mergedAt": "2026-11-30T01:17:55Z",
+      "subject": "design system: un-hardcode fixed spacing and SDK widget spacing (value-equivalent swap) (#66225)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T02:54:25Z",
+    "snapshot_id": "sh-053b7b73ce484965bfafdde255473b78",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46338184147): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d92e57467015ad502e9a808f1957902cc1bc97d8",
+    "image": "cloud-native-auto-1547386a-46338184147-1",
+    "revision": "ci-46338184147-1",
+    "at": "2026-11-30T02:54:25Z"
+  },
+  "rolled_back": false
+}
