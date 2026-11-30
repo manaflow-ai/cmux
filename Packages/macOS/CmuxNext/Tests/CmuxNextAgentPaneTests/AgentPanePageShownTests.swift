@@ -63,6 +63,8 @@ struct AgentPanePageShownTests {
     func aPageHeldAwayDoesNotClearThePicture() async throws {
         let (view, _, window) = try await pane()
         defer { view.page?.close(); window.close() }
+        view.model.markPainted()
+        try await waitUntil(.seconds(10)) { view.loadingView.superview == nil }
         view.holdsPageAway = true
         var cleared = false
         view.whenPageDrawsInPlace(limit: .seconds(30)) { cleared = true }
@@ -71,6 +73,36 @@ struct AgentPanePageShownTests {
         view.holdsPageAway = false
         try await waitUntil(.seconds(10)) { cleared }
         #expect(cleared)
+    }
+
+    /// A WebKit page that painted while it did not show yet (at alpha 0, as under its loading state before the fade)
+    /// does not clear the picture; its frames once it shows do. Before, a WebKit page cleared it at the paint report,
+    /// and the bare ground showed for 3 to 4 frames of a relaunch (cmux#68720's frames, 2026-11-30).
+    @Test(.timeLimit(.minutes(1)))
+    func aWebKitPageThatDoesNotShowYetDoesNotClearThePicture() async throws {
+        _ = NSApplication.shared
+        let file = try #require(AgentPageTestRoot.page)
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "relaunched-chat"),
+                                              source: .bundled(file), pageHost: true, testRoot: true, chromium: nil))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        window.contentView = view
+        window.orderFrontRegardless()
+        view.layoutSubtreeIfNeeded()
+        defer { view.page?.close(); window.close() }
+        try #require(view.page != nil && !view.debugShowsChromium, "the page shows in WebKit")
+        view.model.markPainted()
+        try await waitUntil(.seconds(10)) { view.loadingView.superview == nil }
+        view.pageContent.alphaValue = 0
+        var cleared = false
+        view.whenPageDrawsInPlace(limit: .seconds(30)) { cleared = true }
+        try await waitUntil(.milliseconds(400)) { cleared }
+        #expect(!cleared, "a WebKit page that did not show yet cleared the picture")
+        view.pageContent.alphaValue = 1
+        try await waitUntil(.seconds(10)) { cleared }
+        #expect(cleared, "the picture stayed after the WebKit page showed")
     }
 
     /// A page that never shows in place gives the picture up at the bound all the same.

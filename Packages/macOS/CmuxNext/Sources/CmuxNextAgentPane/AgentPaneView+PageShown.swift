@@ -34,13 +34,15 @@ extension AgentPaneView {
         }
     }
 
-    /// Runs `body` once the page reports frames (an animation frame and a task, ``PageWebView/afterNextFrame(_:)``)
-    /// begun while it lay where it shows: in a window, not hidden, not held away (``holdsPageAway``, a move's wait),
-    /// inside the window, and, in Chromium, drawing in that window (``PageChromiumPage/drawsInWindow``). Two such
-    /// frames in a row: the first can be the one Chromium hands the window as it attaches. At `limit` it runs all the
-    /// same; at once for a page in WebKit (its frames draw in this view's own layer) or with no page.
+    /// Runs `body` once the page reports frames (an animation frame and a task, ``PageWebView/afterNextFrame(_:)``;
+    /// in WebKit, its presentation too) begun while it lay where it shows: in a window, not hidden, not held away
+    /// (``holdsPageAway``, a move's wait), revealed (its loading state left, its fade done), inside the window, and, in
+    /// Chromium, drawing in that window (``PageChromiumPage/drawsInWindow``). In Chromium two such frames in a row: the
+    /// first can be the one it hands the window as it attaches. At `limit` it runs all the same; at once with no page.
+    /// WebKit waits too: a relaunched chat's WebKit page reported its paint at alpha 0, under its loading state, and
+    /// the picture going then left 3 to 4 frames of the bare ground (2026-11-30, cmux#68720's frames).
     package func whenPageDrawsInPlace(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
-        guard let page, page.showsChromium else { return body() }
+        guard page != nil else { return body() }
         let wait = PageShownWait(body)
         wait.deadline.schedule(after: limit) { @MainActor [wait] in wait.finish() }
         nextFrameInPlace(wait, counted: 0)
@@ -48,12 +50,12 @@ extension AgentPaneView {
 
     private func nextFrameInPlace(_ wait: PageShownWait, counted: Int) {
         guard !wait.done else { return }
-        guard let page, page.showsChromium else { return wait.finish() }
+        guard let page else { return wait.finish() }
         let inPlace = pageLiesInPlace
         page.afterNextFrame { [weak self, wait] in
             guard let self else { return wait.finish() }
             let shown = inPlace && pageLiesInPlace ? counted + 1 : 0
-            if shown >= 2 { wait.finish() } else { nextFrameInPlace(wait, counted: shown) }
+            if shown >= (page.showsChromium ? 2 : 1) { wait.finish() } else { nextFrameInPlace(wait, counted: shown) }
         }
     }
 
@@ -61,7 +63,7 @@ extension AgentPaneView {
     var pageLiesInPlace: Bool {
         guard let window, !isHiddenOrHasHiddenAncestor, !holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil else { return false }
         let content = pageContent
-        guard content.window === window else { return false }
+        guard content.window === window, content.alphaValue > 0, loadingView.superview == nil else { return false }
         let rect = content.convert(content.bounds, to: nil)
         guard !rect.isEmpty, rect.intersects(CGRect(origin: .zero, size: window.frame.size)) else { return false }
         return page?.chromiumPage?.drawsInWindow ?? true
