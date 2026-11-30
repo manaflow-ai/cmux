@@ -155,6 +155,8 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var relativeTimes = false
     /// Age labels this pass made, shared by its rows (a label per row was most of a 10k group's layout).
     var ages = AgeTextCache()
+    /// Each row's base content, kept by the model across passes (``RowContentCache``); a fresh one when none is handed in.
+    var rowContents = RowContentCache()
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per
@@ -242,6 +244,12 @@ nonisolated extension SidebarLayoutOptions {
     }
 
     private func baseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
+        let key = RowContentCache.Key(workspace: ws, machine: machine, asTabs: workspacesAsTabs, preferences: workspaceRow,
+                                      expanded: expanded, now: now, relative: relativeTimes)
+        return rowContents.content(key) { makeBaseRowContent(ws, machine: machine) }
+    }
+
+    private func makeBaseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
         // Workspaces as tabs: one line at any density; attention states (the needs-you mark) still show.
         if workspacesAsTabs {
             var content = WorkspaceRowContent(ws, preferences: Self.tabRow, now: now, ages: ages, relative: relativeTimes)
