@@ -1,4 +1,3 @@
-import { harnessFamily } from "./agentRuns";
 import type { SenderIconBadge } from "./senderIconLook";
 
 /// The type label is already established by a list heading or a harness mark. Keep it out of
