@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.composerLookOnNewTab.help" : {
+      "comment" : "Settings > Agent Chat > Composer Look on New Tab: what the toggle does",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "يستخدم مربع الرسائل في صفحة علامة التبويب الجديدة مظهر مربع الكتابة أيضًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Polje za poruke na stranici nove kartice također koristi izgled polja za pisanje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Beskedfeltet på siden Ny fane bruger også skrivefeltets udseende."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Auch das Nachrichtenfeld im neuen Tab nutzt den Eingabefeld-Look."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The New Tab page's message box uses the composer look too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "El cuadro de mensaje de la página Nueva pestaña también usa este aspecto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La zone de message de la page Nouvel onglet utilise aussi ce style."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Anche il riquadro dei messaggi della pagina Nuova scheda usa questo aspetto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新規タブページの入力欄にもこの見た目を使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ប្រអប់សារនៃទំព័រផ្ទាំងថ្មីក៏ប្រើរូបរាងនេះដែរ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "새 탭 페이지의 메시지 상자에도 이 모양을 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Meldingsfeltet på siden Ny fane bruker også dette utseendet."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pole wiadomości na stronie nowej karty też używa tego wyglądu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A caixa de mensagem da página Nova aba também usa essa aparência."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Поле сообщения на странице новой вкладки тоже использует этот вид."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ช่องข้อความในหน้าแท็บใหม่ใช้รูปลักษณ์นี้ด้วย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni Sekme sayfasındaki mesaj kutusu da bu görünümü kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Поле повідомлення на сторінці нової вкладки теж використовує цей вигляд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ô tin nhắn trên trang Thẻ mới cũng dùng giao diện này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新标签页的消息框也使用此外观。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新分頁的訊息框也使用此外觀。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -3,7 +3,8 @@
 // composer refresh (composerV2.ts). `studio` is opt-in, set only by Settings (`agentPane.composerLook`
 // "studio", composerSettings.ts): the in-box row laid out as a coding studio's composer draws it, the
 // model, effort and access chips on the row's left, the attach paperclip and a round accent Send on
-// its right (composerLook.css `data-composer-variant="studio"`). The New Tab page keeps Claude's.
+// its right (composerLook.css `data-composer-variant="studio"`). The New Tab page keeps Claude's unless
+// `agentPane.composerLookOnNewTab` is on, so a profile's new thread starts in its own composer.
 import { useContext, useSyncExternalStore } from "react";
 import { composerSettingsSnapshot, subscribeComposerSettings } from "./composerSettings";
 import { OnNewTab } from "./newTabComposer";
@@ -48,8 +49,14 @@ export function setPreviewComposerLook(look?: ComposerLook) {
   for (const listener of listeners) listener();
 }
 
+/// `agentPane.composerLookOnNewTab`: the New Tab page draws the set look too.
+function newTabFollowsLook(): boolean {
+  return composerSettingsSnapshot().composerLookOnNewTab;
+}
+
 export function useComposerLook(): ComposerLook {
   const onNewTab = useContext(OnNewTab);
   const look = useSyncExternalStore(subscribe, current, current);
-  return onNewTab ? defaultLook : look;
+  const lookOnNewTab = useSyncExternalStore(subscribe, newTabFollowsLook, newTabFollowsLook);
+  return onNewTab && !lookOnNewTab ? defaultLook : look;
 }

@@ -48,8 +48,9 @@
 // `newChatsIn` is `agentPane.newChatsIn` ("Start New Chats In", "local" by default): "cloud" makes a
 // new chat's run location Cloud unless its composer picks another (runLocationDefault.ts).
 // `composerLook` is `agentPane.composerLook` ("auto" by default): "studio" draws Studio's look in
-// every chat (composerLook.ts); "auto" keeps the app's own. The New Tab page always draws Claude's
-// look. Anything else reads as "auto".
+// every chat (composerLook.ts); "auto" keeps the app's own. The New Tab page draws Claude's look
+// unless `composerLookOnNewTab` (`agentPane.composerLookOnNewTab`, off by default) is on. Anything
+// else reads as "auto".
 // `emptyChatComposerPosition` is `agentPane.emptyChatComposerPosition` ("bottom" by default): "center"
 // sits a chat's composer in the middle of the pane until its first message (styles.css,
 // [data-empty-chat-composer="center"]). Anything else reads as "bottom".
@@ -98,6 +99,7 @@ export type ComposerSettings = {
   newChatsIn: NewChatPlace;
   composerRing: ComposerRing;
   composerLook: ComposerLookSetting;
+  composerLookOnNewTab: boolean;
   emptyChatComposerPosition: EmptyChatComposerPosition;
   composerPlaceholder: string;
   followUpMode: FollowUpMode;
@@ -123,6 +125,7 @@ export const DEFAULT_COMPOSER: ComposerSettings = {
   newChatsIn: "local",
   composerRing: "context",
   composerLook: "auto",
+  composerLookOnNewTab: false,
   emptyChatComposerPosition: "bottom",
   composerPlaceholder: "",
   followUpMode: "steer",
@@ -133,6 +136,7 @@ const KEYS = Object.keys(DEFAULT_COMPOSER) as (keyof ComposerSettings)[];
 type ComposerFlag =
   | "showContextUsage"
   | "showDictation"
+  | "composerLookOnNewTab"
   | "spellChecking"
   | "composerVimKeys"
   | "reasoningSlider"
@@ -174,6 +178,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     newChatsIn: raw.newChatsIn === "cloud" ? "cloud" : "local",
     composerRing: raw.composerRing === "planUsage" ? "planUsage" : "context",
     composerLook: raw.composerLook === "studio" ? "studio" : "auto",
+    composerLookOnNewTab: flag("composerLookOnNewTab"),
     emptyChatComposerPosition: raw.emptyChatComposerPosition === "center" ? "center" : "bottom",
     followUpMode: readFollowUpMode(raw.followUpMode),
     cloudEnvironments: flag("cloudEnvironments"),

@@ -20,6 +20,7 @@ pub const SURFACE_KEYS: &[(&str, &[&str])] = &[
         "composer",
         &[
             "agentPane.composerLook",
+            "agentPane.composerLookOnNewTab",
             "agentPane.composerRing",
             "agentPane.emptyChatComposerPosition",
         ],

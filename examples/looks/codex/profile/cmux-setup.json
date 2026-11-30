@@ -45,6 +45,8 @@
 
     // The composer (codex/composer): the prompt on its own line over the controls row.
     "agentPane.composerLook": "studio",
+    // A new thread starts in the same composer (parity table, composer): the New Tab page draws this look too.
+    "agentPane.composerLookOnNewTab": true,
     // The empty message box's text, as in a Codex thread.
     "agentPane.composerPlaceholder": "Ask for follow-up changes",
     // No context ring at the row's end (parity table, composer): the reference app's composer draws none.

@@ -498,6 +498,28 @@
           }
         },
         {
+          "key": "agentPane.composerLookOnNewTab",
+          "note": "Whether the New Tab page's composer draws the look agentPane.composerLook sets (composerLook.ts). Off by default: the New Tab page keeps its own composer, as before. A profile whose reference app starts a new thread in the same composer turns it on (examples/looks/studio-app).",
+          "title": {
+            "key": "settings.agentPane.composerLookOnNewTab",
+            "text": "Composer Look on New Tab"
+          },
+          "help": {
+            "key": "settings.agentPane.composerLookOnNewTab.help",
+            "text": "The New Tab page's message box uses the composer look too."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "composer",
+            "look",
+            "new tab",
+            "studio",
+            "message box",
+            "agent"
+          ]
+        },
+        {
           "key": "agentPane.emptyChatComposerPosition",
           "note": "Where an empty chat's composer sits (agentPane.emptyChatComposerPosition): bottom, docked as always, or center, the middle of the pane with the hero over it, as the New Tab page sets it (styles.css, [data-empty-chat-composer=\"center\"]).",
           "title": {
