@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46483406616",
+  "recorded_at": "2026-11-30T18:50:45Z",
+  "reason": "cmux-tui 391ba7f514b2 changes the image's cmux-tui (pinned 13cc032c791a)",
+  "dry_run": false,
+  "cmux_tui": "391ba7f514b251183551f2352eeb1d06173803f4",
+  "fixes": [
+    {
+      "sha": "ff3f6951ee48f22febf7f7ad147c55d1d1b70b98",
+      "mergedAt": "2026-11-30T17:48:17Z",
+      "subject": "cmux-design-core: port the status indicators to Rust (slice 1, PR A) (#66896)"
+    },
+    {
+      "sha": "6e176ba5d6d22deeb584bb074bd11b2cd93688bb",
+      "mergedAt": "2026-11-30T17:46:57Z",
+      "subject": "browser-host: press again when the target is replaced between mousedown and mouseup (#69753)"
+    },
+    {
+      "sha": "ce8f442be670f8388521117190d3f0b6c9911d4c",
+      "mergedAt": "2026-11-30T17:46:23Z",
+      "subject": "cmux-tailnet build: go build gets 3 tries, one proxy timeout no longer fails the app build (#68417)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T18:50:45Z",
+    "snapshot_id": "sh-350d1d09e66d4bfa92c49d208d071dd4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46483406616): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "077c5552803e0cf06a6c91ec6db666892741db98",
+    "image": "cloud-native-auto-391ba7f5-46483406616-1",
+    "revision": "ci-46483406616-1",
+    "at": "2026-11-30T18:50:45Z"
+  },
+  "rolled_back": false
+}
