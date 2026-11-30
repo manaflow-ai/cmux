@@ -105,6 +105,9 @@ pub enum InputReject {
     SurfaceInputUnsupported,
     /// A coordinate or scale that is not a finite number.
     NotFinite,
+    /// An event or pointer kind a newer viewer sent that this build does not know: dropped, not
+    /// guessed at.
+    Unknown,
 }
 
 /// `CMUX_RP_PHASE_*` of `cef_cmux.h`.
@@ -158,6 +161,7 @@ fn pointer_kind(kind: PointerKind) -> Option<i32> {
         PointerKind::Up => Some(2),
         // Enter and leave are moves for the page; the ABI has no separate call.
         PointerKind::Enter | PointerKind::Leave => Some(0),
+        PointerKind::Unknown => None,
     }
 }
 
@@ -208,7 +212,7 @@ pub fn map_input(event: &InputEvent) -> Result<RpCall, InputReject> {
         }
         InputEvent::Pointer { surface, kind, x, y, button, click_count, modifiers, .. } => {
             finite(&[*x, *y])?;
-            let kind = pointer_kind(*kind).unwrap_or(0);
+            let kind = pointer_kind(*kind).ok_or(InputReject::Unknown)?;
             let modifiers = rp_modifiers(*modifiers, false);
             let button = i32::from(*button);
             let click_count = i32::from(*click_count);
@@ -289,5 +293,6 @@ pub fn map_input(event: &InputEvent) -> Result<RpCall, InputReject> {
             }
             Ok(RpCall::ImeCancel)
         }
+        InputEvent::Unknown => Err(InputReject::Unknown),
     }
 }
