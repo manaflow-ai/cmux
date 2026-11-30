@@ -4,14 +4,16 @@
 // returns; nothing else adds room under the rows.
 //
 // The terms it combines, each the bottom stack's part (composer card, tray, notices) or the list's:
-// - `trayHold`: what the reader opened or folded in the running tray, which lies over the rows' foot;
+// - `trayHold`: what the reader opened or folded in the running tray, which lies over the rows' foot,
+//   and the room the tray took and then gave up on its own (a command that ended), kept under the rows;
 // - `cardHold`: the overlay composer's growth where the view follows but cannot lift;
 // - `noticeHold`: a host line or notice that came taller than the rest gap, or left;
 // - `lifted`: the composer's growth the rows are drawn up by instead of given room;
 // - `heldRoom`: the room held while the reader is scrolled up, or kept for one they came back to;
 // - `floor`: the end a followed view keeps for a sent prompt whose queue card left;
 // - `foldRoom`: the end a collapse near the end keeps, so the offset never clamps;
-// - `newerRoom`: the room the newer history a reader scrolled far up let go of (newerReserve.ts).
+// - `newerRoom`: the room the newer history a reader scrolled far up let go of (newerReserve.ts);
+// - `tailHold`: what the running turn's rows gave back by drawing shorter, kept under the last row.
 // No room is held for a sent prompt: a send keeps the earlier chat in view above it (issue 51841),
 // unless the person turned on `sendTop` (a sent prompt scrolls to the view's top, off by default).
 //
@@ -37,6 +39,10 @@ export type HeldRoom = { room: number; reader: ReaderRoom };
 
 /// Rows grew by more than this since the last pass: they move anyway, and the stack's holds go.
 export const ROWS_MOVED_PX = 0.5;
+
+/// The running turn's tail as the last pass drew it (`tailHold`): its prompt, the rows' height from
+/// that prompt's top to their end, and the room held for what the tail gave back.
+export type TailBase = { prompt: string; tail: number; hold: number };
 
 /// The heights the room under the last row last took for each part of the stack (what each hold is
 /// measured from). Written back from `RoomUnder.next` after each commit.
@@ -104,6 +110,10 @@ export type RoomUnderInput = {
   /// A scrollbar drag's held height, which wins while it holds.
   dragged?: number;
   bases: RoomBases;
+  /// A turn runs in the chat (`tailHold` grows only then).
+  running?: boolean;
+  /// The last pass's tail (`tailHold`), undefined for none.
+  tailBase?: TailBase;
 };
 
 export type RoomUnder = {
@@ -131,10 +141,44 @@ export type RoomUnder = {
   released: boolean;
   /// The room kept for the reader who came back down (`ReaderRoom.kept`).
   kept: ReaderRoom["kept"];
+  /// The room held under the last row for what the running turn's rows gave back (`tailHold`).
+  tailHold: number;
   /// What the next pass reads: the room held (with the composer growth, which is room again once
   /// the view stops following) and the bases each hold is measured from.
-  next: { heldRoom: number; bases: Omit<RoomBases, "cardRest" | "trayToggled">; trayTaken: boolean };
+  next: {
+    heldRoom: number;
+    bases: Omit<RoomBases, "cardRest" | "trayToggled">;
+    trayTaken: boolean;
+    tail: TailBase | undefined;
+  };
 };
+
+/// The room held under the last row for what the running turn's rows gave back (issue 66758: "the
+/// transcript keeps shifting up and down" while an agent works). A followed view shows the rows' end, so a
+/// row there that draws shorter (a Thinking block folding to its line, a live line giving way to a shorter
+/// row, a long prompt measured shorter) brought the end up and every row in view down with it, and the next
+/// growth took them back up. While the turn runs, what the tail (the rows from the newest prompt's top to
+/// their end) gives back stays as room under the last row, so nothing in view moves down; rows that grow fill
+/// it first, so nothing moves up either until it is full. Measured from the newest prompt, a row above it
+/// that draws shorter (an older row measured, a page above) holds nothing: those keep their own anchor. The
+/// hold is kept until the rows fill it, the next prompt, another chat, or the view stops following; scrolled
+/// up, the room held then (`heldRoom`) keeps it. The turn's end adds none (its fold keeps its own room).
+export function tailHoldFor(
+  input: Pick<RoomUnderInput, "following" | "sessionSwitched" | "openedAtLatest" | "prompt" | "running">,
+  base: TailBase | undefined,
+  tail: number | undefined,
+): { hold: number; next: TailBase | undefined } {
+  if (!input.following || input.sessionSwitched || !input.openedAtLatest || input.prompt === undefined) {
+    return { hold: 0, next: undefined };
+  }
+  if (tail === undefined || !Number.isFinite(tail)) return { hold: 0, next: undefined };
+  const same = base !== undefined && base.prompt === input.prompt;
+  const change = same ? tail - base.tail : 0;
+  const gave = change < -ROWS_MOVED_PX && input.running === true ? -change : 0;
+  const grew = change > ROWS_MOVED_PX ? change : 0;
+  const hold = same ? Math.max(0, base.hold + gave - grew) : 0;
+  return { hold, next: { prompt: input.prompt, tail, hold } };
+}
 
 /// The one release rule: rows that grew in a pass after the chat opened at its latest row, in the
 /// chat it drew last. A hold the stack keeps lets go in that pass, as the rows move.
@@ -203,8 +247,15 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     following && !sessionSwitched && openedAtLatest && dockSpace > 0 && dockCard > 0 && bases.cardRest > 0;
   const grown = lifting ? Math.min(dockSpace, dockCard - bases.cardRest) : 0;
   // The tray: what the reader opened or folded lies over the rows' foot until the rows move.
+  // The tray's own shrink (a background command's line that left, the hat going once nothing runs)
+  // moves no row either (issue 66758: "the transcript keeps shifting up and down" while an agent
+  // works and its background commands come and go): the room it took stays under the last row, as a
+  // notice's that left does, until the rows move anyway (they grew: the room fills as they come) or
+  // Jump to latest takes it. The next line that joins comes back into that room, so a hat that comes
+  // and goes over a running turn moves the rows once, when it first grows, not on every change.
+  const ownShrink = !bases.trayToggled && dockTray < bases.tray - 0.5;
   const heldBase =
-    sessionSwitched || !following || dockSpace <= 0 || !bases.trayToggled
+    sessionSwitched || !following || dockSpace <= 0 || (!bases.trayToggled && !ownShrink)
       ? dockTray
       : released
         ? dockTray - Math.min(0, dockTray - bases.tray + input.rowsGrew)
@@ -215,7 +266,11 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
   // and rest on the folded hat. Held, it left the list's height as blank room under the last row
   // until the rows grew again, the transcript's end gone from view over the hat's one line (Leo,
   // ask-31a1e4b192, 2026-11-27: "this isn't great").
-  const trayBase = Math.min(dockTray, input.lineLast ? Math.max(heldBase, dockTray - input.restExtra / 2) : heldBase);
+  // The tray's own shrink is the exception: its room stays (a negative hold) under the rows.
+  const trayBase =
+    ownShrink && heldBase > dockTray
+      ? heldBase
+      : Math.min(dockTray, input.lineLast ? Math.max(heldBase, dockTray - input.restExtra / 2) : heldBase);
   const trayHold = Math.min(dockSpace, dockTray - trayBase);
   // The overlay card's growth where the view follows but cannot lift, until the rows move.
   const cardHolds =
@@ -254,7 +309,12 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
           ),
         )
       : grown;
-  const followedRoom = input.dockRoom - lifted - holds;
+  // What the running turn's rows gave back stays under the last row (`tailHoldFor`). Read only while a
+  // prompt is kept and the view follows, so a pass scrolled up reads no tail.
+  const tailNow =
+    following && !sessionSwitched && input.prompt !== undefined && input.promptTail ? input.promptTail() : undefined;
+  const tail = tailHoldFor(input, input.tailBase, tailNow);
+  const followedRoom = input.dockRoom - lifted - holds + tail.hold;
   const rowsRoom = roomUnderRows(input.held, {
     following,
     sessionSwitched,
@@ -295,12 +355,14 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     noticeHold,
     released,
     kept,
+    tailHold: tail.hold,
     next: {
       // A hold for a line that went is room the rows still have: it stays once scrolled up.
       heldRoom: room + lifted + cardHold + Math.max(0, noticeHold),
       bases: { tray: trayBase, card: dockCard - cardHold, notice: dockNotice - noticeHold },
       // The tray's toggle is spent: the room holds none of it, and the rows moved or the view let go.
       trayTaken: Math.abs(trayHold) <= 0.5 && (released || !following || sessionSwitched),
+      tail: tail.next,
     },
   };
 }

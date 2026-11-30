@@ -143,6 +143,8 @@ describe("Mac freshness", () => {
     expect(Math.abs(Date.parse(off.lastSeenAt) - heardAt)).toBeLessThan(5_000)
     expect((await quietOf(t, team, mac)).inTeam).toMatchObject({ online: false })
     await m.until((s) => s.closed === true)
+    // 4005 `silent`, never 4002 `removed`: a Mac told it was removed stops for good.
+    expect(m.closeCode).toBe(4005)
 
     // The Mac comes back: online again.
     const seen = p.frames.length
