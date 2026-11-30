@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as journey from "./cloud-journey";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeTranscriptModelsProgram, transcriptModels } from "./cloud-journey";
@@ -24,6 +24,7 @@ import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
 import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
+import { launchCredentialResendProgram } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -371,6 +372,13 @@ describe("cloud journey", () => {
     expect(md).toContain("mode: preclaim");
     expect(md).not.toContain("user_secret");
     expect(md).not.toContain("install_secret");
+  });
+
+  test("preclaim public output keeps a failed step's reason code and nothing after it", () => {
+    const failed = preclaimPublicStep({ step: "preclaim burst", status: "fail", ms: 2, detail: "login.all_spent: no usable slot of 2: slot 0 spent (HTTP 429) user_secret" });
+    expect(failed.detail).toBe("fail: login.all_spent");
+    expect(preclaimPublicStep({ step: "x", status: "fail", ms: 1, detail: "user_secret.leak: oops" }).detail).toBe("fail");
+    expect(preclaimPublicStep({ step: "x", status: "pass", ms: 1, detail: "login.all_spent: no" }).detail).toBe("pass");
   });
 
   test("the preclaim install, cleanup and own-login check run as one exec", () => {
@@ -3829,6 +3837,25 @@ open(out, 'w').write(json.dumps(seen))
       rmSync(home, { recursive: true, force: true });
     }
   });
+  test("after a resume the app's re-send is agent/credentials.update for the chat, never on a command line", { timeout: 30_000 }, () => {
+    const home = mkdtempSync("/tmp/jl-");
+    try {
+      mkdirSync(join(home, ".cmux/acpmux"), { recursive: true });
+      writeFileSync(join(home, "fake.py"), FAKE_ACPMUX);
+      const token = "sk-ant-oat01-journeystub-abc123";
+      const program = launchCredentialResendProgram("s-1", "CLAUDE_CODE_OAUTH_TOKEN", token);
+      expect(program.split("\n")[0]).not.toContain(token);
+      const sock = join(home, ".cmux/acpmux/acpmux.sock");
+      const script = `python3 -I fake.py ${sock} seen.json & for i in $(seq 50); do [ -S ${sock} ] && break; sleep 0.1; done\n${program}\nwait`;
+      const r = spawnSync("bash", ["-c", script], { cwd: home, env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8", timeout: 20_000 });
+      expect(r.stdout).toContain("@@resent");
+      const seen = JSON.parse(readFileSync(join(home, "seen.json"), "utf8"));
+      expect(seen.map((m: any) => m.method)).toEqual(["initialize", "agent/credentials.update"]);
+      expect(seen[1].params).toEqual({ sessionId: "s-1", env: { CLAUDE_CODE_OAUTH_TOKEN: token } });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
   test("a start with no launch credential (a receipt spare's own login) sends session/new with no credentials", { timeout: 30_000 }, () => {
     const home = mkdtempSync("/tmp/jn-");
     try {
@@ -4543,6 +4570,22 @@ describe("first turn split", () => {
     );
   });
 
+  test("names each MCP server's list through the gateway, slowest first, including one before the turn", () => {
+    const listed = (seq: number, at: number, msg: object) => ({ seq, at, dir: "out", kind: "mcp_listed", msg });
+    const lines = [
+      listed(0, 950, { server: "cmux", method: "initialize", ms: 3, from: "live", ok: true }),
+      ...log.slice(0, 2),
+      listed(21, 1100, { server: "cmux-hosted", method: "tools/list", ms: 4210, from: "live", ok: true }),
+      listed(22, 1120, { server: "cmux", method: "tools/list", ms: 40, from: "kept", ok: true }),
+      listed(23, 1130, { server: "acpmux", method: "tools/list", ms: 12, from: "live", ok: false }),
+      ...log.slice(2),
+      listed(24, 9250, { server: "late", method: "tools/list", ms: 99999, from: "live", ok: true }),
+    ];
+    const split = journey.parseFirstTurnSplit(run(lines.map((l) => JSON.stringify(l)).join("\n") + "\n"));
+    expect(split?.mcp_lists?.map((l) => l.server)).toEqual(["cmux", "cmux-hosted", "cmux", "acpmux"]);
+    expect(journey.describeFirstTurnSplit(split!)).toEndWith("; MCP lists cmux-hosted 4210 ms, cmux 40 ms (kept), acpmux 12 ms (failed)");
+  });
+
   test("a log with no turn says so", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
@@ -4560,6 +4603,15 @@ describe("stubRouteVerdict", () => {
   test("a settings.json that lost the stub names the machine's model route", () => {
     const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
     expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("a settings.json another writer replaced after the stub step says so, with the env keys it kept", () => {
+    // Staging journey 46303417140: "settings.json base URL host: (empty)" with no word on who dropped it.
+    const facts = "settings.json base URL host: ; settings.json file: 812 1795990990, stub wrote 700 1795990970, env keys none; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route; settings.json was replaced after the stub step (inode 700 -> 812, 20 s later), env keys now: none");
+    expect(journey.settingsRewrite("settings.json file: 700 1795990999, stub wrote 700 1795990970, env keys ANTHROPIC_API_KEY")).toBe("; settings.json was edited in place after the stub step (29 s later), env keys now: ANTHROPIC_API_KEY");
+    expect(journey.settingsRewrite("settings.json file: missing, stub wrote 700 1, env keys ")).toBe("; settings.json is gone");
+    expect(journey.settingsRewrite("settings.json file: 700 1, stub wrote , env keys none")).toBe("; no stub stamp on the machine (env keys now: none)");
+    expect(journey.settingsRewrite("settings.json base URL host: ")).toBe("");
   });
   test("no Claude process, and a clean route", () => {
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
@@ -4580,6 +4632,9 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(r.stdout.trim()).toBe("stub-ready");
     const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
     expect(readFileSync(join(home, ".config/cmux/agent-auth/claude"), "utf8")).toBe("own\n");
+    // The stamp the route facts compare against: the file's inode and mtime as the stub wrote it.
+    const st = statSync(join(home, ".claude/settings.json"));
+    expect(readFileSync(journey.STUB_SETTINGS_STAMP.replace("/home/cmux", home), "utf8")).toBe(`${st.ino} ${Math.floor(st.mtimeMs / 1000)}\n`);
     rmSync(home, { recursive: true, force: true });
     return settings.env;
   };
@@ -4590,5 +4645,28 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
     expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
     expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
+  });
+});
+
+describe("daemon restart step: where the killed daemon ran (staging chaos run 46312014298)", () => {
+  test("a daemon in acpmux.service, one outside it, and a gone pid read apart", () => {
+    const unit = "ActiveState=active SubState=running Result=success MainPID=20901 NRestarts=1";
+    expect(journey.describeDaemonUnitFacts(`@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service |${unit}\n`))
+      .toBe(`in acpmux.service; ${unit}`);
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/cmux-acpmux-keyed-1-2.scope |ActiveState=inactive\n"))
+      .toStartWith("outside acpmux.service (0::/user.slice/");
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=gone|ActiveState=failed Result=exit-code\n")).toBe("process gone; ActiveState=failed Result=exit-code");
+    expect(journey.describeDaemonUnitFacts("bash: oops")).toBe("no unit facts (bash: oops)");
+  });
+
+  test("the command runs in a plain shell and prints one @@unit line, also for a gone pid", () => {
+    for (const pid of [process.pid, 2 ** 22 + 7]) {
+      const r = spawnSync("sh", ["-c", journey.daemonUnitFactsCommand(pid)], { encoding: "utf8" });
+      const lines = r.stdout.split("\n").filter((l) => l.startsWith("@@unit "));
+      expect(lines.length).toBe(1);
+      const said = journey.describeDaemonUnitFacts(r.stdout);
+      expect(said).not.toStartWith("no unit facts");
+      if (pid !== process.pid) expect(said).toStartWith("process gone");
+    }
   });
 });

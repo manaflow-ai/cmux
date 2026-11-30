@@ -151,5 +151,56 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(sorted(found), ["Rules.Facts", "Rules.Facts.Inner"])
 
 
+
+class MethodTests(unittest.TestCase):
+    """The WindowRules op methods: read from the FFI's dispatch arms, emitted beside the types."""
+
+    def rendered(self) -> str:
+        return generate.render(generate.load_bindings(generate.HERE / "window_rules.json"), REPO)
+
+    def test_a_facts_method_takes_the_crate_fns_argument_and_reply(self) -> None:
+        self.assertIn(
+            "    public func browserOpen(_ facts: WindowRules.BrowserOpenFacts) -> WindowRules.BrowserOpen? {\n"
+            '        call("window_tabs_browser_open", facts, as: WindowRules.BrowserOpen.self)\n    }', self.rendered())
+
+    def test_labeled_args_build_the_request_from_the_arms_struct(self) -> None:
+        text = self.rendered()
+        self.assertIn("public func tabByNumber(_ number: Int, count: Int) -> Int? {\n"
+                      "        struct Request: Encodable { var number: Int, count: Int }\n"
+                      "        struct Reply: Decodable { var index: Int? }\n", text)
+        self.assertIn("-> SpaceDelete {", text)
+        self.assertIn("as: SpaceDelete.self) ?? .runs", text)
+
+    def test_a_bare_value_arm_takes_typed_args_and_a_facts_type(self) -> None:
+        text = self.rendered()
+        self.assertIn("public func bulkClose(_ id: String) -> BulkClose? {\n"
+                      "        struct Request: Encodable { var id: String }\n", text)
+        self.assertIn('    public func closePrompt(_ facts: CloseFacts) -> ClosePrompt? {\n'
+                      '        struct Reply: Decodable { var prompt: ClosePrompt? }\n'
+                      '        return call("window_workspace_close_prompt", facts, as: Reply.self)?.prompt\n', text)
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"bulkClose": {"op": "window_workspace_bulk_close", "args": "_ id", "reply": "BulkClose"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
+
+    def test_an_unknown_op_or_field_fails(self) -> None:
+        bindings = generate.load_bindings(generate.HERE / "window_rules.json")
+        bindings["methods"] = {"nope": {"op": "window_no_such_op"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
+        bindings["methods"] = {"tabByNumber": {"op": "window_tabs_by_number", "args": "missing", "reply": "Int"}}
+        with self.assertRaises(BindingError):
+            generate.render(bindings, REPO)
+
+    def test_hand_written_functions_are_the_extensions_top_level_methods(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "A.swift").write_text(
+                "extension WindowRules {\n    public func pipRow(_ f: F) -> R? {\n        func local() {}\n    }\n"
+                "    // func commented()\n    struct S { func inner() {} }\n}\nextension Other { func pipPage() {} }\n",
+                encoding="utf-8")
+            found = generate.hand_written_functions(Path(tmp))
+        self.assertEqual(sorted(found), ["pipRow"])
+
+
 if __name__ == "__main__":
     unittest.main()

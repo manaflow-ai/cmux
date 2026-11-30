@@ -25,6 +25,8 @@ pub struct HostSession {
     pub view_only: bool,
     pub stun: Vec<String>,
     pub turn: Vec<Turn>,
+    /// The person turned on the display's fastest refresh while sharing (default off).
+    pub raise_refresh: bool,
 }
 
 /// The viewer of `cmux rd serve`'s setup line.
@@ -56,6 +58,9 @@ pub struct Setup {
     /// The viewer's `a=cmux-rd-encode-profile:` (`ultra`); absent for the standard profile.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encode_profile: Option<String>,
+    /// macOS: run the shared display at its fastest refresh for this session (absent: off).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raise_refresh: bool,
 }
 
 /// The setup line for a viewer's offer.
@@ -73,6 +78,7 @@ pub fn setup(session: &HostSession, offer: &RdDocument) -> Setup {
         max_kbps: offer.max_kbps,
         cursor: offer.cursor,
         encode_profile: offer.encode_profile.clone(),
+        raise_refresh: session.raise_refresh,
     }
 }
 
@@ -385,6 +391,7 @@ mod tests {
                 password: "p".into(),
                 transport: Default::default(),
             }],
+            raise_refresh: false,
         }
     }
 
@@ -456,6 +463,9 @@ mod tests {
         assert_eq!((s.display.as_str(), s.scope.as_str(), s.max_fps), ("main", "control", None));
         let json = serde_json::to_value(&s).unwrap();
         assert!(json.get("cursor").is_none() && json.get("encode_profile").is_none());
+        assert!(json.get("raise_refresh").is_none(), "the faster refresh is off by default");
+        let on = setup(&HostSession { raise_refresh: true, ..session() }, &offer);
+        assert_eq!(serde_json::to_value(&on).unwrap()["raise_refresh"], true);
     }
 
     #[test]
