@@ -32,8 +32,6 @@ extension AgentPaneTransport {
         /// held anything else (R1).
         var ticket: String?
         var otherMeta = false
-        /// The names of those other `_meta` keys, for the refusal's log line (never their values).
-        var otherMetaKeys: [String] = []
         var pick: AgentPaneGesturePick?
         var sessionId: String?
         var needsGesture = false
@@ -51,10 +49,9 @@ extension AgentPaneTransport {
         var startsLocalSession = false
 
         /// No main-actor state decides this frame: it is checked, encoded and sent in one step.
-        /// A prompt never is: it goes on disk first (the prompt journal) and ends its tickets and credits.
         var free: Bool {
             ticket == nil && !needsGesture && !needsPathCheck && setting == nil && attachSession == nil && !foreignSource
-                && !harnessEnable && !startsLocalSession && method != "session/prompt"
+                && !harnessEnable && !startsLocalSession
         }
     }
 
@@ -70,14 +67,8 @@ extension AgentPaneTransport {
     /// of its step get only what the lock hands out: the encoded text, or a yes or no.
     nonisolated final class FrameBox: Sendable {
         private let frame: Mutex<[String: Any]>
-        /// How many times the box parsed JSON text after it was made (RFD 0191 step 4: the page
-        /// frame is parsed once, before the box; only the path check's rewrite parses again).
-        private let parses = Atomic<Int>(0)
 
         init(_ object: sending [String: Any]) { frame = Mutex(object) }
-
-        /// The parses counted in ``parses``, for tests and benches.
-        var parseCount: Int { parses.load(ordering: .relaxed) }
 
         /// The frame's fresh serialization, with `id` set when given; nil when it does not encode.
         func encoded(id: Int?) -> String? {
@@ -90,27 +81,11 @@ extension AgentPaneTransport {
 
         /// Replaces the frame with the parse of `text`; false when `text` is not one JSON object.
         func replace(withJSON text: String) -> Bool {
-            parses.add(1, ordering: .relaxed)
-            return frame.withLock { object in
+            frame.withLock { object in
                 guard let parsed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return false }
                 object = parsed
                 return true
             }
-        }
-
-        /// `body` over a param of the frame that is not null (a question's `answers` or
-        /// `annotations`, a group's `revision`), read in place under the lock: no encode and re-parse.
-        func withParam<R: Sendable>(_ key: String, _ body: @Sendable (Any?) -> R) -> R {
-            frame.withLock { object in
-                let value = (object["params"] as? [String: Any])?[key]
-                return body(value.flatMap { $0 is NSNull ? nil : $0 })
-            }
-        }
-
-        /// `body` over the frame itself, changed in place under the lock (the prompt relay's
-        /// promptId): no encode and re-parse. `body` must not touch this box.
-        func withFrame<R: Sendable>(_ body: @Sendable (inout [String: Any]) -> R) -> R {
-            frame.withLock { object in body(&object) }
         }
 
         /// Frees a large frame here, off the main thread.
@@ -244,12 +219,7 @@ extension AgentPaneTransport {
             }
             if wasFirst, sentFirst {
                 let relay = promptRelay
-                // The proof goes out second and the line goes on: its answer is never awaited here.
-                // A daemon that holds an early proof until its key lands (after an update or a cold
-                // start, under load for many seconds) would otherwise hold every frame of the page
-                // behind it. The app's own pane is the person's sender while it is unproven
-                // (acpmux `app_pane_unproven`), so nothing the page sends meanwhile is misattributed.
-                await sendPersonProof(socket: socket, ids: ids)
+                await provePerson(socket: socket, ids: ids)
                 // Journal replay bypasses the page send line, so it needs the same trust barrier.
                 await finishTrustBeforeReplay(socket: socket, ids: ids)
                 if self.socket === socket, !socket.isClosed { await relay?.resend(socket: socket, ids: ids) }
@@ -296,84 +266,42 @@ extension AgentPaneTransport {
 
     /// The person proof (acpmux `hub/person.rs`, cx-fcaq), sent right after the page's first frame
     /// and before any other: the HMAC of the daemon's challenge from the `initialize` reply under
-    /// this launch's key for ``socketPath``. The key itself never crosses the socket. No challenge
-    /// (a remote wire, an older daemon): no proof, nothing to report.
+    /// the key this app gave the daemon on ``socketPath``. The key itself never crosses the
+    /// socket. No challenge (a remote wire, an older daemon): no proof, nothing to report.
     ///
-    /// Ordered by events, never by a clock (Leo, 2026-11-22: "surely we can think of better fixes
-    /// than random timing which can shift"). A daemon that says `reprove` holds a proof its key does
-    /// not answer yet until the app enrolls that key, so after an update the pane proves at once
-    /// under ``AcpmuxPersonKey/paneKey(for:)``:
-    /// - the key not delivered to this daemon yet: the host's lookup is asked to enroll it
-    ///   (``recoverPersonProof``), and its enroll resolves the pending proof;
-    /// - a daemon that took another key meanwhile (``AcpmuxPersonKey/whenDelivered(socketPath:_:)``):
-    ///   the pane proves that key on the same connection.
-    /// Nothing reconnects and nothing is shown. An older daemon without `reprove` refuses an early
-    /// proof: then the key is enrolled and the pane reconnects once (``personProofSettled``).
-    /// Starts ``provePerson`` and returns once its first frame is on the socket, or once it sends
-    /// none: the proof stays the connection's second request, and its answer settles off the line.
-    func sendPersonProof(socket: AcpmuxPaneSocket, ids: AcpmuxRequestIds) async {
-        // Ends when the proof's first frame is sent, or when provePerson ends without one.
-        let (sent, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        // task-owner: one proof per connection; it ends with its answer, the re-key cap or the socket's close
-        Task {
-            await provePerson(socket: socket, ids: ids, sent: { signal.finish() })
-            signal.finish()
-        }
-        for await _ in sent {}
-    }
-
-    func provePerson(socket: AcpmuxPaneSocket, ids: AcpmuxRequestIds, sent: @escaping @MainActor () -> Void = {}) async {
+    /// No key, or a proof the daemon refused, leaves the pane unproven: the daemon records each
+    /// prompt typed here as an unverified sender's, and the agent reads it as not the person's
+    /// (Leo, 2026-11-10: "Oh, it's turned me into an unverified sender."). That is never silent: the
+    /// pane says so (``onPersonProof``) and gets the key to the daemon again (``recoverPersonProof``).
+    private func provePerson(socket: AcpmuxPaneSocket, ids: AcpmuxRequestIds) async {
         guard let socketPath else { return }
         guard let challenge = await socket.personChallenge() else { return }
         guard self.socket === socket else { return }
         let connection = current
-        var key = AcpmuxPersonKey.paneKey(for: socketPath)
-        if challenge.reprove, AcpmuxPersonKey.deliveredKey(for: socketPath) != key, let recover = recoverPersonProof {
-            // task-owner: one enroll request per unkeyed connection; it ends with the host's lookup
-            // main-hop-allow: one host lookup, not frame work
-            Task { @MainActor in _ = await recover() }
+        guard let proof = AcpmuxPersonKey.proof(socketPath: socketPath, transport: .app, nonce: challenge.nonce,
+                                                connection: challenge.connection) else {
+            Self.logger.error("agent pane transport: no person key for this daemon; reconnecting identity")
+            personProofSettled(false, connection: connection)
+            return
         }
-        // Each re-key proves once more on this connection, up to the proofs acpmux takes on one
-        // (`server/mod.rs` `PROVES_PER_CONNECTION`); a daemon keyed more often than that is refused.
-        for _ in 0..<Self.provesPerConnection {
-            guard let proof = AcpmuxPersonKey.proof(key: key, transport: .app, nonce: challenge.nonce,
-                                                    connection: challenge.connection) else { return }
-            let id = ids.hostID()
-            personProofID = id
-            let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "_acpmux/person_prove",
-                                        "params": ["proof": proof]]
-            guard let data = try? JSONSerialization.data(withJSONObject: frame),
-                  let text = String(data: data, encoding: .utf8) else { return }
-            let answer = await AcpmuxProveRace.first(
-                proved: key, socketPath: challenge.reprove ? socketPath : nil,
-                send: { done in
-                    ids.whenResult(id) { done($0) }
-                    defer { sent() }
-                    if let error = socket.send(text) {
-                        ids.cancel(id)
-                        done(false)
-                        Self.logger.error("agent pane transport: person proof not sent: \(error.rawValue, privacy: .public)")
-                    }
-                },
-                closed: { [weak socket] in await socket?.untilClosed() })
-            guard self.socket === socket, !socket.isClosed, connection == current else { return }
-            switch answer {
-            case let .rekeyed(next):
-                Self.logger.info("agent pane transport: this daemon took a new person key; proving it on this connection")
-                key = next
-                continue
-            case let .answered(proven):
-                if personProofID == id { personProofID = nil }
-                if !proven { Self.logger.error("agent pane transport: acpmux refused the person proof") }
-                personProofSettled(proven, connection: connection, reprove: challenge.reprove)
-                return
+        let id = ids.hostID()
+        personProofID = id
+        let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "_acpmux/person_prove",
+                                    "params": ["proof": proof]]
+        guard let data = try? JSONSerialization.data(withJSONObject: frame), let text = String(data: data, encoding: .utf8) else { return }
+        let proven = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            ids.whenResult(id) { continuation.resume(returning: $0) }
+            if let error = socket.send(text) {
+                ids.cancel(id)
+                continuation.resume(returning: false)
+                Self.logger.error("agent pane transport: person proof not sent: \(error.rawValue, privacy: .public)")
             }
         }
-        personProofSettled(false, connection: connection, reprove: challenge.reprove)
+        if self.socket === socket, personProofID == id { personProofID = nil }
+        guard self.socket === socket, !socket.isClosed else { return }
+        if !proven { Self.logger.error("agent pane transport: acpmux refused the person proof; reconnecting identity") }
+        personProofSettled(proven, connection: connection)
     }
-
-    /// acpmux's `PROVES_PER_CONNECTION`: the proofs one connection may send.
-    static let provesPerConnection = 8
 
     /// The most frames one off-main pass takes (so a long line still yields between passes).
     static let framesPerPass = 256
@@ -422,18 +350,8 @@ extension AgentPaneTransport {
     private func checkPathsInScope(_ box: FrameBox) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
         let scope = AcpmuxPathPolicy.Scope(roots: roots(), gestureRoots: gestureRoots(), fillCwd: primaryRoot(),
                                            agentHome: agentHome(), home: homeFolder, granted: addedRoots,
-                                           workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
+                                           workspaceID: workspaceID())
         return await Self.checkPaths(box, scope: scope)
-    }
-
-    /// Whether a prompt is refused because the CLI, MCP or a script seeded it and the person has not
-    /// sent it (``AgentPaneUserGestures/automationSeedWaits``). The person's own Send (`personSent`, a
-    /// posted one under their grant too) ends the hold.
-    private func automationSeedHolds(_ facts: Facts, personSent: @autoclosure () -> Bool) -> Bool {
-        guard facts.method == "session/prompt", gestures.automationSeedWaits else { return false }
-        guard personSent() || gestures.consumePosted(for: "session/prompt") else { return true }
-        gestures.releaseAutomationSeed()
-        return false
     }
 
     /// The main actor's part of one frame: small values only (the frame stays in its box).
@@ -479,9 +397,7 @@ extension AgentPaneTransport {
                     addedRoots += gestureRootsUsed.filter { !addedRoots.contains($0) }
                 }
             case .failure(let refusal):
-                // A folder that is gone: its path, which the page names ("The folder X no longer exists").
-                let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
-                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
+                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket)
             }
         }
         // The gesture rule: a ticket for its exact pick (R1: nothing else in `_meta`), else a live gesture.
@@ -492,9 +408,7 @@ extension AgentPaneTransport {
             if let ticket = facts.ticket {
                 if facts.otherMeta {
                     _ = gestures.redeem(ticket, connection: id, pick: nil)
-                    let decision = Self.intentInvalid(.gestureMeta, method: facts.method, requestID: facts.pageID, session: facts.sessionId,
-                                                      cause: "gesture ticket with other _meta keys \(AgentPaneRefusalLog.names(facts.otherMetaKeys))")
-                    return Self.refuse(decision, socket: socket)
+                    return Self.refuse(.refuse(.intentInvalid, method: facts.method, requestID: facts.pageID), socket: socket)
                 }
                 // B2: only set_mode, set_config_option, a prompt held for the trust answer (its
                 // promptId) and a permission answer (its session, prompt and option) redeem a
@@ -506,10 +420,8 @@ extension AgentPaneTransport {
                     credit.target.permissionID == box.param("permissionId")
                 } ?? false
                 let redeemed = redeemedQuestion || gestures.redeem(ticket, connection: id, pick: facts.pick, sessionId: facts.sessionId)
-                // A frame that needs no gesture (a Send) is never refused for a ticket that did not redeem.
-                granted = (!facts.needsGesture || (redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
-                    && (facts.method == "chat.fix_from_link" || facts.sessionId.map(sessions.contains) == true)))
-                    && !automationSeedHolds(facts, personSent: redeemed || gestures.consumeForSend())
+                granted = redeemed && AgentPaneGestureIntent.methods[facts.method ?? ""] != nil
+                    && (facts.method == "chat.fix_from_link" || facts.sessionId.map(sessions.contains) == true)
                 ticketPick = granted
                 // A prompt that goes with its own ticket spends the start's credit too, as one
                 // without a ticket does: the credit never grants a later prompt (#23031).
@@ -545,19 +457,12 @@ extension AgentPaneTransport {
                 // The start's credit is spent by the first prompt, whatever grants it.
                 let credit = facts.method == "session/prompt"
                     && startCredit.take(connection: id, now: gestures.uptime, lifetime: Self.startCreditLifetime) == true
-                // A prompt spends the person's gesture however old it is (``AgentPaneUserGestures/consumeForSend()``),
-                // though it needs none: the Send's key press must not pay for the agent's next gated frame.
-                let sent = facts.method == "session/prompt" && gestures.consumeForSend()
+                // A prompt spends the person's gesture however old it is (``AgentPaneUserGestures/consumeForSend()``).
                 // Computer use acting as the person (``AgentPaneActAsMe``, on only by the person's own grant)
                 // backs Send, Retry and Approve, nothing else (``AgentPaneUserGestures/consumePosted(for:)``).
-                // The folder check above may have spent the person's one gesture on this frame (a
-                // typed folder made a root): that click is this frame's, so the rule takes it as
-                // given. Asking for a second one refused a Trust click on a folder outside the
-                // roots with "Couldn't save that" (cmux#66062).
-                granted = !automationSeedHolds(facts, personSent: sent || credit)
-                    && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
+                granted = redeemedQuestion || !facts.needsGesture || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
-                    || gestures.consumePosted(for: facts.method))
+                    || gestures.consumePosted(for: facts.method)
                 // A new chat on this Mac needs no gesture, but its send's (or the folder pick's) goes with its first
                 // prompt however long the start takes, past ``AgentPaneUserGestures/lifetime`` (hq#2569 item 5).
                 // A folder pick that took the Send's gesture (``grantPicked(_:)``) gives it to this start.
@@ -655,7 +560,7 @@ extension AgentPaneTransport {
         } else {
             noteSent(facts, relayID: relayID)
             // A Sign in that took the person's click opens its page too, with no second click.
-            if facts.needsGesture, (facts.method == "_acpmux/agent_login/start" || facts.method == "_acpmux/account/sign_in") {
+            if facts.needsGesture, facts.method == "_acpmux/agent_login/start" {
                 signInPageCredit.give(connection: id, at: gestures.uptime)
             }
             // The switch's queued prompt goes out: its pick tickets end, but each other prompt
@@ -677,7 +582,7 @@ extension AgentPaneTransport {
             let retry = proved && single && !remoteWire && peerApprover?.enroll != nil ? box.encoded(id: nil) : nil
             decisions.sent(pageID: pageID, proved: proved, single: single, retry: retry)
         }
-        if let error = await Self.encodeAndSend(box, relayID: relayID, socket: socket, ids: ids) {
+        if let error = await Self.encodeAndSend(box, relayID: relayID, socket: socket) {
             socket.pageFrameNotSent(method: facts.method)
             if answer, let pageID = facts.pageID { decisions.notSent(pageID: pageID) }
             if let relayID { ids.cancel(relayID) }

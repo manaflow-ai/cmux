@@ -24,9 +24,9 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
 
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
-             linkScheme, sessionMustExist, revealTurn, subagentPane, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
-             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey, cloudStartResume, cloudTurnRewind, cloudFolderAdd
+        case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, peer, adopt, surface,
+             linkScheme, sessionMustExist, revealTurn, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
+             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudCredentialRecoveryAvailable, cloudTeamMachine, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, cloudTurnRewind
     }
 
     public var protocolVersion: Int
@@ -69,8 +69,6 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var harness: String?
     /// The model a new chat starts on before its first prompt.
     public var model: String?
-    /// The effort a new chat starts on with ``model`` (a Cloud start's picker, ``AgentPaneSeed/effort``).
-    public var effort: String?
     /// A validated acpmux peer selected by the New Agent Chat action.
     public var peer: String?
     /// An outside chat the page resumes on connect. Pages that predate it
@@ -92,9 +90,6 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// scrolls to it once its row renders, and gives up quietly after a few
     /// seconds. Handed out once.
     public var revealTurn: String?
-    /// The subagent this tab's page showed last (``AgentPaneShownSubagent``): a fresh page of a
-    /// subagent's pane (a crash, a reload) opens on it, never as its chat. Only `ready` carries it.
-    public var subagentPane: String?
     /// True for a new chat in a workspace without a folder: it starts in the workspace's
     /// agent-home folder, and the page offers "Choose Folder…" (`workspace.chooseFolder`,
     /// AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). Pages that predate it ignore it.
@@ -119,11 +114,6 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The one-time token of the page whose `/side --on cloud` or `/cd --on cloud` opened this New
     /// Cloud Chat (``AgentPaneSeed/cloudStartHandoff``). Handed out once. Pages that predate it ignore it.
     public var cloudStartHandoff: String?
-    /// UUID of the Auto placement that started this Cloud chat. Handed out once with its prompt.
-    public var autoCloudStartKey: String?
-    /// The Cloud start this pane's earlier page sent, still running or ended unseen (``AgentPaneCloudStartResume``): a
-    /// page built again shows it, never an empty New Tab. Pages that predate it ignore it.
-    public var cloudStartResume: AgentPaneCloudStartResume?
     /// The past turns of the device-wide chat a new chat opened for (cx-khns1): the page shows
     /// them read-only until the chat has a session. Pages that predate it ignore it.
     public var pastTurns: [AgentPanePastTurn]?
@@ -131,6 +121,12 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var cloudMachineID: String?
     /// Account and team that own this Cloud chat; absence never proves deletion.
     public var cloudAccount: [String?]?
+    /// True only when this Cloud backend supports credential delivery.
+    public var cloudCredentialRecoveryAvailable: Bool?
+    /// True when this chat's Cloud start passed no personal login because the machine is a team
+    /// machine (``CloudHarnessLoginDecision`` `guest-not-owner`, guest `team`): its sign-in card says so
+    /// and offers no transfer. Pages that predate it show the provider's rejection card.
+    public var cloudTeamMachine: Bool?
     /// True when this app opens the chat's hand-off turns (`cloud.handoffTurn`).
     public var cloudHandoffs: Bool?
     /// True when this pane has an authenticated cmux-tui route for Cloud repository actions.
@@ -139,9 +135,6 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// before it (`chat.rewindTurn {rowId}`; `chat.turnCheckpoint {afterSeq}` saves one): present
     /// only for a signed-in Cloud chat with `cloud.turnCheckpoints` on. Pages that predate it ignore it.
     public var cloudTurnRewind: [String]?
-    /// True when Sources offers Add Folder for this Cloud chat (`cloud.folder.add`, setting
-    /// `cloud.addFolderLive`, on by default). Pages that predate it ignore it.
-    public var cloudFolderAdd: Bool?
     /// This Mac's name (System Settings > General > Sharing), for the composer's location row.
     /// Pages that predate it ignore it.
     public var machineName: String?

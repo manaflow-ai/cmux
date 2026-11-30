@@ -18,16 +18,11 @@ name: nightly-next rollback drill
 #                 this run (the probe matches it to the receipt), empties the drill pulled.json, and
 #                 writes receipt.json with the pull fields empty.
 #   step pull     refuses a receipt that is not this week's unpulled publish,
-#                 stamps pull_ordered_at on receipt.json before the pull starts
-#                 (outcome stays published), orders the pull of N
-#                 (nightly-next-rollback.yml with drill true; no fix-forward),
-#                 waits until files-next.cmux.com serves the rolled-back appcast
-#                 and a pulled.json that lists N, and adds served_at. A failed
-#                 pull writes outcome failed.
-#   step health   (dispatch only) like pull, but the health gate
-#                 (nightly-next-health.yml with drill true) judges N from a
-#                 made-up failing reading and orders the pull, so feed_s
-#                 times the gate's judge, verdict write and pull.
+#                 orders the pull of N (nightly-next-rollback.yml with drill
+#                 true; no fix-forward), waits until files-next.cmux.com serves
+#                 the rolled-back appcast and a pulled.json that lists N, and
+#                 writes receipt.json with pull_ordered_at and served_at. A
+#                 failed pull writes outcome failed.
 #
 # The probe reads feed_s from the receipt: served_at minus pull_ordered_at.
 # GitHub runs a schedule, and registers a dispatch, only from the default
@@ -42,10 +37,10 @@ on:
   workflow_dispatch:
     inputs:
       step:
-        description: publish (put N and K on the drill feed), pull (roll N back), or health (the health gate judges N from a failing reading and rolls it back).
+        description: publish (put N and K on the drill feed) or pull (roll N back).
         required: true
         type: choice
-        options: [publish, pull, health]
+        options: [publish, pull]
 
 permissions: {}
 
@@ -54,8 +49,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The same values as nightly-next-rollback.yml; nightly-next-guard.py checks every write against them.
   NIGHTLY_NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next
   NIGHTLY_NEXT_R2_BUCKET: cmux-nightly-next
@@ -69,7 +62,7 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule'
     permissions:
       actions: write # dispatch nightly-next-rollback-drill.yml
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
@@ -84,10 +77,10 @@ jobs:
     permissions:
       contents: read
     # A literal ephemeral label: this job holds the feed's write token.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
@@ -160,25 +153,24 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # No secrets: it reads the public receipt and checks it is this week's unpulled publish.
+  # No secrets: it reads the public receipt and stamps the moment the pull is ordered.
   order:
-    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (inputs.step == 'pull' || inputs.step == 'health')
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.step == 'pull'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 5
     outputs:
       bad: ${{ steps.check.outputs.bad }}
       kept: ${{ steps.check.outputs.kept }}
       publish_run_id: ${{ steps.check.outputs.publish_run_id }}
       publish_attempt: ${{ steps.check.outputs.publish_attempt }}
+      ordered_at: ${{ steps.check.outputs.ordered_at }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/nightly_next_rollback_drill.py
-            .gitmodules
+          sparse-checkout: scripts/ci/nightly_next_rollback_drill.py
           sparse-checkout-cone-mode: false
 
       - name: Check this week's publish
@@ -196,59 +188,11 @@ jobs:
           print(f"kept={p['kept']}")
           print(f"publish_run_id={p['publish_run_id']}")
           print(f"publish_attempt={p['publish_attempt']}")
+          print(f"ordered_at={sys.argv[2]}")
           PY
 
-  # Stamps pull_ordered_at on receipt.json BEFORE the pull starts, so a reader (the cmuxterm-hq
-  # probe, a Mac checking the drill feed) sees the order the moment it is given, not only once the
-  # pull is served. The receipt job keeps the stamp and adds the served time or the failure.
-  stamp:
-    needs: order
-    environment: release-next
-    permissions:
-      contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
-    outputs:
-      ordered_at: ${{ steps.stamp.outputs.ordered_at }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Stamp the pull order on the receipt
-        id: stamp
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          PUBLISH_RUN_ID: ${{ needs.order.outputs.publish_run_id }}
-          PUBLISH_ATTEMPT: ${{ needs.order.outputs.publish_attempt }}
-        run: |
-          set -euo pipefail
-          mkdir -p drill
-          key="${NIGHTLY_NEXT_R2_PREFIX}${DRILL_DIR}receipt.json"
-          python3 scripts/ci/nightly-next-guard.py r2-key "$NIGHTLY_NEXT_R2_BUCKET" "$key"
-          curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 -A "cmux-nightly-next-rollback-drill/1" -H "Cache-Control: no-cache" \
-            -o drill/published.json "${NIGHTLY_NEXT_FEED_BASE}/${DRILL_DIR}receipt.json?stamp=${GITHUB_RUN_ID}"
-          # The order instant is this stamp: the rollback starts right after it, so feed_s counts
-          # from the moment a reader could first see the pull ordered.
-          ordered_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          python3 scripts/ci/nightly_next_rollback_drill.py receipt order --existing drill/published.json \
-            --publish-run-id "$PUBLISH_RUN_ID" --publish-attempt "$PUBLISH_ATTEMPT" --ordered-at "$ordered_at" \
-            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --out drill/receipt.json
-          # If-Match on the bytes read above: a publish that lands meanwhile is never overwritten.
-          read_sha="$(shasum -a 256 drill/published.json | awk '{print $1}')"
-          python3 scripts/ci/upload-r2-object.py --file drill/receipt.json --endpoint-url "$R2_ENDPOINT" \
-            --bucket "$NIGHTLY_NEXT_R2_BUCKET" --key "$key" --content-type application/json \
-            --cache-control "no-cache, no-store, must-revalidate" \
-            --replace-sha256 "$read_sha" --conflict-exit-code 3
-          echo "ordered_at=$ordered_at" >> "$GITHUB_OUTPUT"
-
   rollback:
-    needs: [order, stamp]
-    if: inputs.step == 'pull'
+    needs: order
     # The real rollback jobs on the drill folder. The fix-forward job never runs for a drill, but
     # GitHub checks a called workflow's permissions against its caller's, so this grants them.
     permissions:
@@ -266,41 +210,22 @@ jobs:
       if_newest: ${{ needs.order.outputs.bad }}
       drill: true
 
-  # Step health: the health gate (nightly-next-health.yml) judges N from a made-up failing reading
-  # (nightly_next_health.py drill-reading) and orders the pull through the same rollback jobs, so
-  # feed_s is the gate's detect-to-pull after its Sentry read: judge, write the verdict, pull, serve.
-  health:
-    needs: [order, stamp]
-    if: inputs.step == 'health'
-    permissions:
-      actions: write
-      contents: read
-      issues: write
-    uses: ./.github/workflows/nightly-next-health.yml
-    secrets:
-      NIGHTLY_NEXT_R2_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-      NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-      NIGHTLY_NEXT_R2_ACCOUNT_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}
-    with:
-      build: ${{ needs.order.outputs.bad }}
-      drill: true
-
   receipt:
-    needs: [order, stamp, rollback, health]
-    if: always() && needs.stamp.result == 'success'
+    needs: [order, rollback]
+    if: always() && needs.order.result == 'success'
     environment: release-next
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
       - name: Wait for files-next.cmux.com to serve the rollback
         id: served
-        if: needs.rollback.result == 'success' || needs.health.result == 'success'
+        if: needs.rollback.result == 'success'
         env:
           BAD: ${{ needs.order.outputs.bad }}
           KEPT: ${{ needs.order.outputs.kept }}
@@ -335,7 +260,7 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           PUBLISH_RUN_ID: ${{ needs.order.outputs.publish_run_id }}
           PUBLISH_ATTEMPT: ${{ needs.order.outputs.publish_attempt }}
-          ORDERED_AT: ${{ needs.stamp.outputs.ordered_at }}
+          ORDERED_AT: ${{ needs.order.outputs.ordered_at }}
           SERVED_AT: ${{ steps.served.outputs.served_at }}
         run: |
           set -euo pipefail
@@ -365,7 +290,7 @@ jobs:
         env:
           BAD: ${{ needs.order.outputs.bad }}
           KEPT: ${{ needs.order.outputs.kept }}
-          ORDERED_AT: ${{ needs.stamp.outputs.ordered_at }}
+          ORDERED_AT: ${{ needs.order.outputs.ordered_at }}
           SERVED_AT: ${{ steps.served.outputs.served_at }}
         run: |
           {
