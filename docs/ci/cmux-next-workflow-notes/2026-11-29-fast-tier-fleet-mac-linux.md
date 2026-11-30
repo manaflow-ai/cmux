@@ -16,4 +16,9 @@ Waiting longer on Linux keeps the step's place in the ledger's queue and costs n
 Sample, 2026-11-28 13:12Z to 19:42Z (ci-per-pr-feed, feat-cmux-next pushes): `fast tier (build fleet, mac
 fallback)` held 104 Mac-min over 5 jobs, and `cmux-next fast tier` 318 over 12, most of it after a queued hand-back.
 
-`vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX = '0'` puts the job back on the gateway Mac with its 1200 s queue wait.
+`vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX = '0'` put the job back on the gateway Mac with its 1200 s queue wait.
+
+2026-11-29, goal linux-pickers-gone (no Linux `runs-on` reads a repository variable): #68654 made an unset switch
+read `'0'`, so the job resolved to the gateway Mac reading, and `runs-on` is now exactly that reading. The waiter
+steps key on `runner.os == 'Linux'`, so a Linux label added to `runs-on` as a literal brings them back with their
+2400 s wait; no variable moves the job.
