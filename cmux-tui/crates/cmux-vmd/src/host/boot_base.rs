@@ -61,7 +61,7 @@ impl Host {
         for f in ["vmlinux", "rootfs.ext4", "boot_args"] {
             match std::fs::metadata(dir.join(f)) {
                 Ok(m) => {
-                    key.push_str(&format!("{f}:{}:{}.{};", m.len(), m.mtime(), m.mtime_nsec()))
+                    key.push_str(&format!("{f}:{}:{}.{};", m.len(), m.mtime(), m.mtime_nsec()));
                 }
                 Err(_) if f == "boot_args" => key.push_str("boot_args:none;"),
                 Err(_) => return None,
