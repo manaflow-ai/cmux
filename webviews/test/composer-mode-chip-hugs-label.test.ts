@@ -4,6 +4,7 @@
 // picks its forms, so a mode pick never shortens or moves the model chip (cmux#53226).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 const { rowStep } = await importWithDom(() => import("../src/agent-session/acpmux/composerRowFit"));
 const { shortModelName } = await importWithDom(() => import("../src/agent-session/acpmux/composerPickerModel"));
@@ -24,12 +25,8 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => {
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
-  dom.window.close();
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 function sized<T extends HTMLElement>(element: T, width: number): T {
