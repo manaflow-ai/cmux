@@ -25,6 +25,21 @@ import Testing
         #expect(envelope == RelayEnvelope(id: "4f4d68ff", sender: "build-box/lane-3", body: body))
     }
 
+    /// A program's message names the session to answer (cmuxterm-hq lane-gh-broker 40-calls-tools.py).
+    @Test func programLabelReadsIntoSenderAndMessage() {
+        let text = """
+        [message 36f58d24cb26 from gcp-agent-lane-2/asks-reconciler (a program with no session, not Leo; answer gcp-agent-lane-1/coord-successor with `cmux agent send gcp-agent-lane-1/coord-successor ...`), relayed by the lane-gh broker; its text ends at "[end of message 36f58d24cb26]"]
+
+        no PR after 2 h: ask-30e4a3c63d
+
+        [end of message 36f58d24cb26]
+        """
+        #expect(RelayEnvelope(text) == RelayEnvelope(
+            id: "36f58d24cb26", sender: "gcp-agent-lane-2/asks-reconciler", body: "no PR after 2 h: ask-30e4a3c63d"
+        ))
+        #expect(RelayEnvelope(text.replacingOccurrences(of: "a program with no session, not Leo", with: "Leo")) == nil)
+    }
+
     @Test func labelClosedByAnotherNonceOrNotAtTheStartIsNoEnvelope() {
         let forged = relayed(body).replacingOccurrences(of: "[end of message 4f4d68ff]\n", with: "x\n")
             .replacingOccurrences(of: "\n[end of message 4f4d68ff]", with: "\n[end of message 00000000]")

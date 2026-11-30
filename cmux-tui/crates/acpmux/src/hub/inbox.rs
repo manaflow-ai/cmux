@@ -840,6 +840,26 @@ fn default_notice_class(class: Option<PromptClass>) -> PromptClass {
     class.unwrap_or(PromptClass::Fyi)
 }
 
+/// Whether a broker head names its sender in one of the two forms the broker writes (cmuxterm-hq
+/// tools/lane-gh-broker parts/40-calls-tools.py): `(an agent, not Leo)`, or for a program with no
+/// session `(a program with no session, not Leo; answer REPLY with `...`)`. Leo, 2026-11-30, on a
+/// program's label drawn raw: "but why isn't this simply rendered properly if we can see the format".
+fn relay_kind(head: &str) -> bool {
+    if head.contains(" (an agent, not Leo), relayed by ") {
+        return true;
+    }
+    let Some((_, kind)) = head.split_once(" (a program with no session, not Leo; answer ") else {
+        return false;
+    };
+    let Some((kind, _)) = kind.split_once("), relayed by ") else { return false };
+    kind.split_once(" with `").is_some_and(|(reply, cmd)| {
+        !reply.is_empty()
+            && !reply.contains(char::is_whitespace)
+            && cmd.ends_with('`')
+            && !cmd[..cmd.len() - 1].contains('`')
+    })
+}
+
 /// The first line of `text`, cut to [`PREVIEW_CHARS`]: of the message inside a relay's label
 /// ([`relay_body`]), never the label's own words.
 fn preview(text: &str) -> String {
@@ -863,7 +883,7 @@ pub(crate) fn relay_body(text: &str) -> &str {
     let nonce_ok = (4..=64).contains(&nonce.len())
         && nonce.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let ends = format!("; its text ends at \"[end of message {nonce}]\"]");
-    if !nonce_ok || !head.contains(" (an agent, not Leo), relayed by ") || !head.ends_with(&ends) {
+    if !nonce_ok || !relay_kind(head) || !head.ends_with(&ends) {
         return text;
     }
     // The closing marker is the last line, a line of its own; one inside the text never ends it.
