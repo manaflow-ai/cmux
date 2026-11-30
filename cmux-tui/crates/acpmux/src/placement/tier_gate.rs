@@ -184,6 +184,22 @@ pub fn usage_view(plan: &Value, list: &Value, enforced: bool) -> Value {
     view
 }
 
+/// `acpmux vm-usage`: the person's usage view on stdout, from this machine's Cloud credential.
+#[cfg(unix)]
+pub async fn usage_main() -> anyhow::Result<()> {
+    let cloud = super::sub_fork::CloudMachines::from_env(|k| std::env::var(k).ok())
+        .map_err(|e| anyhow::anyhow!("vm-usage: {e}"))?;
+    let (plan, list) = cloud.read().await.map_err(|e| anyhow::anyhow!("vm-usage: {e}"))?;
+    println!("{}", serde_json::to_string_pretty(&usage_view(&plan, &list, on()))?);
+    Ok(())
+}
+
+/// `acpmux vm-usage` needs the unix Cloud client.
+#[cfg(not(unix))]
+pub async fn usage_main() -> anyhow::Result<()> {
+    anyhow::bail!("vm-usage: Cloud reads need a unix build of acpmux")
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "tier_gate_tests.rs"]
 mod tests;
