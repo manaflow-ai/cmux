@@ -183,7 +183,11 @@ test("Find reveals the full rendered fetch result and copy keeps its complete so
 test("an output of exactly 400 lines and a final newline shows whole", async () => {
   const lines = Array.from({ length: 400 }, (_, index) => `line ${index}`);
   await openRow("execute", `${lines.join("\n")}\n`, "seq 400");
-  expect(host.querySelector(".cv-shell__output")?.textContent).toBe(lines.join("\n"));
+  // From its first line, no cut mark: its box mounts the lines in its view (lineWindow.ts).
+  const drawn = host.querySelector(".cv-shell__output")?.textContent ?? "";
+  expect(drawn.startsWith("line 0\n")).toBe(true);
+  expect(lines.join("\n").startsWith(drawn)).toBe(true);
+  expect(host.querySelector(".cv-output-cut")).toBeNull();
   expect([...host.querySelectorAll("button")].some((node) => /^Show (all|less)/.test(node.textContent ?? ""))).toBe(
     false,
   );
@@ -198,7 +202,10 @@ test("a huge output draws its last lines in its scroll box, with no Show all", a
   const lines = Array.from({ length: 5000 }, (_, index) => `line ${index}`);
   await openRow("execute", lines.join("\n"), "seq 5000");
   const shown = () => host.querySelector(".cv-shell__output")?.textContent ?? "";
-  expect(shown().endsWith("line 4999")).toBe(true);
+  // Its last 2,000 lines scroll in the block's box, from the first of them (the box mounts the lines
+  // in its view, lineWindow.ts).
+  expect(shown().startsWith("line 3000\n")).toBe(true);
+  expect(lines.slice(3000).join("\n").startsWith(shown())).toBe(true);
   expect(shown()).not.toContain("line 0\n");
   expect(shown().split("\n").length).toBeLessThanOrEqual(2000);
   expect([...host.querySelectorAll("button")].some((node) => /^Show (all|less)/.test(node.textContent ?? ""))).toBe(

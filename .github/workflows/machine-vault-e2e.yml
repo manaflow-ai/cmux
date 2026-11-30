@@ -92,8 +92,8 @@ permissions:
 # One run at a time: every run uses the same account's vault and the same MACHINE_VAULT_E2E name. A
 # second dispatch queues; a started run is never cancelled (it would leave its machine and entries).
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   e2e:
@@ -111,7 +111,7 @@ jobs:
     # pools) and never a runner variable that could name one. The AWS Macs have no GitHub runners
     # except the trusted promote runner, which this job must not take. A literal label, since the macos_26 pool
     # can name an owned mini, where its sudo calls fail (tests/test_ci_owned_mac_jobs_no_sudo.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }} # ephemeral-required: adds a macOS user as root
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'macos-26' }} # ephemeral-required: adds a macOS user as root
     timeout-minutes: 60
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev
@@ -392,7 +392,7 @@ jobs:
           name: machine-vault-e2e-evidence
           path: ${{ runner.temp }}/machine-vault-e2e-evidence/evidence.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The user's processes (its acpmux daemon, its agents), the user, its home (keychain, ssh key,
       # vault items) and the runner's private work directory (the ssh key's private half, the CLI).
@@ -433,7 +433,9 @@ jobs:
     concurrency:
       group: billing-e2e
       cancel-in-progress: false
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 60
     env:
@@ -952,7 +954,7 @@ jobs:
             ${{ runner.temp }}/machine-join-e2e/evidence.json
             ${{ runner.temp }}/machine-join-e2e/frame.png
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # share: the viewer's processes, the viewer user and its home (inside the base, so before the base goes).
       - name: Remove the viewer user

@@ -45,7 +45,14 @@ extension ControlError {
             case .unavailable: .refused(failure.message)
             case .notFound: .notFound(failure.message)
             }
-            if let error = actionOutcome(outcome, action: action) { return error }
+            if var error = actionOutcome(outcome, action: action) {
+                // A refusal's details (a failed Cloud start's facts of the machine it deleted) go in `data` beside its reason.
+                if !failure.details.isEmpty, case .object(var data) = error.data {
+                    for (key, value) in failure.details where data[key] == nil { data[key] = .string(value) }
+                    error.data = .object(data)
+                }
+                return error
+            }
         }
         guard failure.terminalMayAppear else {
             guard failure.mayHaveApplied else {

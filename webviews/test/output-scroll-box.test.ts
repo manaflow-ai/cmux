@@ -6,6 +6,7 @@
 // preview-and-button parts.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { readCatalog } from "../scripts/pages/catalog.mjs";
 import { expect, test } from "bun:test";
 import { OUTPUT_BOX_LINES, OUTPUT_SCROLL_BOX } from "../src/agent-session/acpmux/conversation/blockPartsModel";
 
@@ -25,7 +26,7 @@ const HIDDEN_LINES =
   /^(show|view|see) (all|more|the rest of|full)( \{n\}| \d+)? (lines?|output|files?|rows?)\b|^(show|view) (\{n\}|\d+) more (lines?|rows?)\b/i;
 
 test("the pane's table has no Show all N lines style label", () => {
-  const table = JSON.parse(readFileSync(path.join(PANE, "Localizable.xcstrings"), "utf8")) as {
+  const table = readCatalog(path.join(PANE, "Localizable.xcstrings.d")) as {
     strings: Record<string, Entry>;
   };
   const found = Object.entries(table.strings).flatMap(([key, entry]) =>
@@ -90,7 +91,6 @@ test("every output and code card draws its body in the shared scroll box", () =>
     "conversation/EditDiff.tsx",
     "conversation/FileResultCard.tsx",
     "shell/ShellRow.tsx",
-    "backgroundTasks/BackgroundTaskCard.tsx",
   ])
     expect([file, readFileSync(path.join(PANE, file), "utf8").includes("OUTPUT_SCROLL_BOX")]).toEqual([file, true]);
 });

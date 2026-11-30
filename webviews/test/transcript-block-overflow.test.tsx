@@ -243,7 +243,12 @@ test("a Shell block's table keeps each row whole, its columns aligned", async ()
 test("a long output draws every line, and a huge one its end, in the scroll box", async () => {
   await openRow("execute", lines(1000), "seq 1000");
   const shell = host.querySelector(".cv-shell")!;
-  expect(shell.querySelector(".cv-shell__output")?.textContent).toBe(lines(1000).replace(/\n$/, ""));
+  // From its first line, with no Show all: its box mounts the lines in its view (lineWindow.ts,
+  // transcript-block-lines-window.test.tsx).
+  const drawn = shell.querySelector(".cv-shell__output")?.textContent ?? "";
+  expect(drawn.startsWith("line 1\n")).toBe(true);
+  expect(lines(1000).startsWith(drawn)).toBe(true);
+  expect(buttons(shell).some((node) => /^Show (all|less)/.test(node.textContent ?? ""))).toBe(false);
   act(() => root?.unmount());
   // Past 2,000 lines only the end is drawn, so a megabyte never stalls the pane; Find draws it all.
   await openRow("execute", lines(5000), "seq 5000");
