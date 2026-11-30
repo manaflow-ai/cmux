@@ -581,6 +581,21 @@ def input_path(post_access: bool, chosen: str = "auto") -> str:
     return "posted" if post_access else "in_app"
 
 
+KEEP_HELPERS_VARIABLE = "CMUX_DEV_KEEP_HELPERS"
+
+
+def keep_helpers(env: dict) -> dict:
+    """Keep the app's terminal owner and its shells across each measured quit (DevBuildReaper.swift). launch-tti.sh's
+    app is a tagged DEV build (`ttilaunch`), and a tagged DEV build starts `cmux-tui __dev-reaper` at launch: once the
+    app's process is gone it SIGTERMs, then SIGKILLs, the terminal owner, its holders and every shell. A warm round then
+    measured a daemon the reaper had ended, not a warm one, and the reaper racing the next launch lost the front
+    workspace: round 3 never painted its terminal and rounds 4-8 read `selector.not_found` for it (steps
+    f7ea450811ad312edc17a298 and b23935f8, 2026-11-30). restore-journey.py refuses such an app for the same reason.
+    launch-tti.sh's own teardown (tag_teardown.py) still ends the build's processes when the step ends."""
+    env[KEEP_HELPERS_VARIABLE] = "1"
+    return env
+
+
 def launch_env(env: dict, probe: Path, path: str, delay_ms: int = 0, which: str = "terminal") -> dict:
     """The measured launch's environment: the typing probe always, on the in_app path the app's own key (a terminal
     round's at the first frame, a chat round's at the live chat's first paint), and with `delay_ms` the positive control's
@@ -1266,6 +1281,7 @@ def check(args) -> int:
     smoke.AFTER_RENDER = journey
 
     def prepare(env):
+        keep_helpers(env)
         smoke.login_keychain(env)
         rr.write_harness(env["HOME"], args.fake_agent)
 
