@@ -668,13 +668,10 @@ fn a_quit_flush_reason_without_a_kind_is_shown_as_given() {
     // A kindless reason is the text the Swift side shows verbatim (QuitFlushOutcome.swift:25,
     // QuitUnsavedParticipant.swift:46); the English reason op agrees.
     let failed = json!({"kind": "failed", "reason": "disk full"});
-    assert_eq!(op("overlay.quitFlushReasonKind", json!({"result": failed.clone()})), Value::Null);
+    assert_eq!(op("overlay.quitFlushReasonKind", json!({"result": failed})), Value::Null);
     assert_eq!(op("overlay.quitFlushReason", json!({"result": failed})), "disk full");
     let error = json!({"kind": "failed", "message": "no space"});
-    assert_eq!(
-        op("overlay.quitFlushErrorReasonKind", json!({"error": error.clone()})),
-        Value::Null
-    );
+    assert_eq!(op("overlay.quitFlushErrorReasonKind", json!({"error": error})), Value::Null);
     assert_eq!(op("overlay.quitFlushErrorReason", json!({"error": error})), "no space");
 }
 
