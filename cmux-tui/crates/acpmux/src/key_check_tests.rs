@@ -148,7 +148,10 @@ async fn key_check_asks_anthropic_about_a_setup_token_as_a_bearer() {
 
 #[test]
 fn key_check_ci_base_is_loopback_only() {
-    assert_eq!(loopback_base(Some("http://127.0.0.1:43123/")).as_deref(), Some("http://127.0.0.1:43123"));
+    assert_eq!(
+        loopback_base(Some("http://127.0.0.1:43123/")).as_deref(),
+        Some("http://127.0.0.1:43123")
+    );
     assert_eq!(loopback_base(Some(" http://localhost:8 ")).as_deref(), Some("http://localhost:8"));
     for off in [
         None,
