@@ -558,7 +558,7 @@ name = "Tab strip and tab names"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextTabs",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabTitleResolver.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatTabTitle.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentChatTabTitle.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabTitles.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+TabStripMenu.swift",
 ]
@@ -2793,6 +2793,10 @@ tests = ["swift test --package-path Packages/macOS/CmuxUpdater --filter CmuxUpda
 name = "swiftpkg:Prototypes/UiLayerHost"
 paths = ["Prototypes/UiLayerHost/**"]
 tests = ["swift test --package-path Prototypes/UiLayerHost"]
+
+[[unit]]
+name = "swift:UiActionsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
 
 [[unit]]
 name = "swift:UiAgentPaneHost"

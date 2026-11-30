@@ -1314,20 +1314,22 @@ def row_community(ctx: Ctx) -> dict:
 
 
 def row_updates(ctx: Ctx) -> dict:
-    """Extension updates (#44897, the background check): `apps.updates.list {check: true}` runs the update
-    check the daemon runs every few hours with `updates.checkExtensions` on (the Community index when due, and
-    each git app's repository for a newer commit) and answers after it, `checked_at` set; the list it answers
+    """Extension updates (#44897, #59780, the background check): `apps.updates.list {check: true}` runs the
+    update check the daemon runs every 6 h with `updates.checkExtensions` on (each installed git app's
+    repository, for a newer commit) and answers it, `checked_at` set and no check errors; the list it answers
     is the one `cmux apps update APP` installs from. The copy has no git app installed (an install is the
-    person's consent card), so the list holds no offer, and a plain list (no check) answers no `checked_at`.
-    The offer itself is the daemon test `the_update_check_offers_a_newer_release_and_apps_update_installs_it`."""
+    person's consent card), so the check fetches nothing and the list holds no offer, and a plain list (no
+    check) answers `checked_at: null`. The offer itself is the daemon test
+    `an_update_check_offers_the_newest_tag_and_asks_again_only_for_new_scopes`."""
     plain = store_op(ctx, "apps.updates.list")
     checked = store_op(ctx, "apps.updates.list", {"check": True})
     data = checked.get("data") or {}
     plain_data = plain.get("data") or {}
     refused = store_op(ctx, "apps.update", {"app": CUSTOMIZE_APP, "idempotency_key": f"{ctx.token}-u"})
-    return {"checks": {"plain_list_answers": plain.get("ok") is True and "checked_at" not in plain_data,
+    return {"checks": {"plain_list_answers": plain.get("ok") is True and plain_data.get("checked_at") is None
+                       and plain_data.get("updates") == [],
                        "check_ran": checked.get("ok") is True and isinstance(data.get("checked_at"), int),
-                       "registry_answered": bool(data.get("fetched_at")) and not data.get("error"),
+                       "no_check_errors": data.get("errors") == [],
                        "no_offer_without_install": data.get("updates") == [],
                        "update_needs_the_person": refused.get("ok") is not True},
             "plain": plain, "checked": checked, "update": refused}

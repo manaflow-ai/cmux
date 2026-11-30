@@ -3898,6 +3898,7 @@ dependencies = [
  "cmux-projection",
  "cmux-pty",
  "cmux-remote-protocol",
+ "cmux-scope",
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",

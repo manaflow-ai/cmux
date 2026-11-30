@@ -140,7 +140,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
-import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
@@ -148,7 +148,7 @@ import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComes
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
 import { FAIL_STREAK, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
 import { clientSpans, hopDurations, mintSendTrace, modelFloor, readSendTrace, readStartTrace, sendTraceRows, sendTraceTable, slowestHop, snappyReport, snappyRun, traceMarkdown } from "./cloud-start-trace.ts";
-import { allSpentDetail, claudeLoginCandidates, type LoginPick, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
+import { allSpentDetail, claudeLoginCandidates, type LoginPick, ownLoginRefusal, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
 import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTenant, type StartPath, type StartSample, type StartTarget, startBenchMarkdown, summarize, timeStart, traceFacts } from "./cloud-start-bench.ts";
 
 // The shipped app's CloudMachineCreateFlow.named and the platform's CHAT_START_SHAPE (2/4/20, cmux-platform#1756).
@@ -465,8 +465,15 @@ export function summaryMarkdown(backend: Backend, steps: Step[], meta: Record<st
 
 /** Preclaim artifacts are public: retain only the step outcome, never an API response or identifier. */
 export function preclaimPublicStep(step: Step): Step {
-  return { ...step, detail: step.status };
+  // A failed step keeps its leading reason code (`login.all_spent`, `gateway.offline`): a fixed word list, no
+  // account, team, install or token. Without it a public preclaim failed "preclaim burst" in 2 ms reading only
+  // "fail" (runs 46283913220, 46292085312), and the cause stayed unreadable.
+  const code = step.status === "fail" ? PUBLIC_REASON_CODE.exec(step.detail)?.[1] : undefined;
+  return { ...step, detail: code ? `${step.status}: ${code}` : step.status };
 }
+
+/** A reason code at the head of a step's detail: dotted lower-case words, then a colon. */
+const PUBLIC_REASON_CODE = /^((?:login|gateway|preclaim|cloud)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*):/;
 
 /** Preclaim artifacts carry no account, team, install, or run identifiers in their metadata. */
 export function preclaimPublicMeta(): Record<string, string> {
@@ -983,6 +990,31 @@ export function installTokenTeam(token: string): string | null {
 /** The warm's reason as a bare code (`spare.none`, `not_eligible`), else null: never an id or free text. */
 function warmReasonToken(value: unknown): string | null {
   return typeof value === "string" && /^[a-z][a-z0-9_.]{0,39}$/.test(value) && !ID_SHAPE.test(value) ? value : null;
+}
+
+/**
+ * Why a warm named no spare, as the platform said it (SpareWarmRoute: reason, why, spares, spare_skips, fill), in bare
+ * codes and counts only: "reason spare.none; why no_scaler; spares 0; skips capped 2; fill not_due". Empty when the
+ * answer says nothing. Prod stub runs 46306340905 and 46306048363 (codex and claude) recorded only "warm-spare named
+ * no spare" over 11 warms in 168 s, so which gate held the pool empty was not on the row.
+ */
+export function warmMissText(warm: Record<string, unknown> | null | undefined): string {
+  if (!warm || typeof warm !== "object") return "";
+  const token = (v: unknown) => warmReasonToken(v);
+  const parts: string[] = [];
+  const reason = token(warm.reason);
+  if (reason) parts.push(`reason ${reason}`);
+  const why = typeof warm.why === "string" ? token(warm.why) : warm.why && typeof warm.why === "object" ? token((warm.why as Record<string, unknown>).code ?? (warm.why as Record<string, unknown>).reason) : null;
+  if (why) parts.push(`why ${why}`);
+  if (typeof warm.spares === "number" && Number.isFinite(warm.spares)) parts.push(`spares ${warm.spares}`);
+  if (warm.spare_skips && typeof warm.spare_skips === "object") {
+    const skips = Object.entries(warm.spare_skips as Record<string, unknown>).filter(([k, v]) => token(k) && typeof v === "number" && v > 0).map(([k, v]) => `${k} ${v}`);
+    if (skips.length) parts.push(`skips ${skips.slice(0, 8).join(", ")}`);
+  }
+  const fill = warm.fill;
+  const fillWhy = typeof fill === "string" ? token(fill) : fill && typeof fill === "object" ? token((fill as Record<string, unknown>).outcome ?? (fill as Record<string, unknown>).reason ?? (fill as Record<string, unknown>).why) : null;
+  if (fillWhy) parts.push(`fill ${fillWhy}`);
+  return parts.join("; ");
 }
 
 /** Convert the broker's ordered stage timings into the named claim-to-bound split. */
@@ -1982,7 +2014,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
  * A spare warmed for the account with the person's login copied onto it on spare.ready, as the app's SpareReady path.
  * `readyFrame` and `spareRow` time its refill to ready (preclaimRefillToReady); both null with no spare.
  */
-export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases; provider?: "claude" | "codex" };
+export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; warmMiss?: string; phases?: PreclaimPhases; provider?: "claude" | "codex" };
 
 /**
  * Where one spare's preclaim time went, each phase's own ms in order (prepareSpareLogin): the warm that names the spare,
@@ -2129,7 +2161,7 @@ export async function prepareSpareLogin(a: {
       lap("installed_warm");
     }
   }
-  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases, provider };
+  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), warmMiss: spare ? undefined : warmMissText(warm), phases, provider };
 }
 
 /**
@@ -2146,14 +2178,14 @@ export async function warmSpareOnly(a: {
   readyBudgetMs?: number;
   warm?: typeof runWarmSpare;
   ready?: (api: Api, machine: string, budgetMs?: number) => Promise<unknown>;
-}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases }> {
+}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases; warmMiss?: string }> {
   const phases: PreclaimPhases = {};
   let mark = Date.now();
   const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
   const warm = await (a.warm ?? runWarmSpare)(a.cmux, a.api, a.stateDir, a.installToken, a.request);
   lap("warm");
   const spare = typeof warm.machine === "string" ? warm.machine : null;
-  if (!spare) return { spare, ready: false, phases };
+  if (!spare) return { spare, ready: false, phases, warmMiss: warmMissText(warm) };
   const api = Object.assign(Object.create(Object.getPrototypeOf(a.api)), a.api, { team: a.wireTeam ?? a.api.team });
   const ready = await (a.ready ?? waitForSpareReady)(api, spare, a.readyBudgetMs).then(() => true, () => false);
   lap("ready_wait");
@@ -2730,7 +2762,7 @@ CMUX_FIRST_TEXT`;
  * first real split read init at +7.4 s with the agent's first line at +1.4 s, and nothing named the 6 s between.
  * goal: "fix the largest stage of the 17 s" (shadow-leo).
  */
-export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[] };
+export type FirstTurnSplit = { agent_first?: number; agent_init?: number; request?: number; first_token?: number; ttft?: number; first_text?: number; retries: number; retry_status?: string; cache_write?: number; cache_read?: number; gap?: { ms: number; after: string; before: string; at: number }; mcp?: string[]; mcp_lists?: { server: string; method: string; ms: number; from: string; ok: boolean }[] };
 
 export function firstTurnSplitCommand(session: string): string {
   return `timeout 60 "$c" acp tail ${shq(session)} --since 0 2>/dev/null | python3 -c ${shq(FIRST_TURN_SPLIT_PY)}`;
@@ -2754,6 +2786,13 @@ const FIRST_TURN_SPLIT_PY = [
   "        continue",
   "    kind = str(e.get('kind') or '')",
   "    at = e.get('at')",
+  "    if kind == 'mcp_listed' and 'first_token' not in out:",
+  "        m = e.get('msg') if isinstance(e.get('msg'), dict) else {}",
+  "        if isinstance(m.get('ms'), (int, float)):",
+  "            ls = out.setdefault('mcp_lists', [])",
+  "            if len(ls) < 40:",
+  "                ls.append({'server': str(m.get('server'))[:40], 'method': str(m.get('method'))[:20], 'ms': int(m['ms']), 'from': str(m.get('from'))[:8], 'ok': m.get('ok') is not False})",
+  "        continue",
   "    if kind == 'turn_started':",
   "        if t0 is None and isinstance(at, (int, float)):",
   "            t0 = at",
@@ -2846,6 +2885,20 @@ export function parseFirstTurnSplit(stdout: string): (FirstTurnSplit & { none?: 
   }
 }
 
+/** Each server's slowest `tools/list` (else `initialize`) through the gateway before the
+ *  first token, slowest first: init waits for every one, so the first names a slow start. */
+export function describeMcpLists(lists: NonNullable<FirstTurnSplit["mcp_lists"]>): string {
+  const worst = new Map<string, (typeof lists)[number]>();
+  for (const l of lists) {
+    const had = worst.get(l.server);
+    if (!had || l.ms > had.ms) worst.set(l.server, l);
+  }
+  return [...worst.values()]
+    .sort((a, b) => b.ms - a.ms)
+    .map((l) => `${l.server} ${l.method === "tools/list" ? "" : `${l.method} `}${l.ms} ms${l.from === "kept" ? " (kept)" : ""}${l.ok ? "" : " (failed)"}`)
+    .join(", ");
+}
+
 /** One line a person reads: the parts in time order, then what the first call held. */
 export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): string {
   if (s.none) return `no split: ${s.none}`;
@@ -2857,6 +2910,7 @@ export function describeFirstTurnSplit(s: FirstTurnSplit & { none?: string }): s
     ...(typeof s.cache_write === "number" ? [`prompt ${s.cache_write} written + ${s.cache_read ?? 0} read from cache`] : []),
     ...(s.gap ? [`longest quiet ${s.gap.ms} ms from +${s.gap.at} ms, after ${s.gap.after} until ${s.gap.before}`] : []),
     ...(s.mcp ? [`MCP at init ${s.mcp.join(", ") || "none"}`] : []),
+    ...(s.mcp_lists?.length ? [`MCP lists ${describeMcpLists(s.mcp_lists)}`] : []),
   ];
   return `from turn start: ${parts.join(", ") || "no marks"}; ${extra.join("; ")}`;
 }
@@ -4675,6 +4729,33 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
     "(d / 'claude').write_text('own\\n')",
     "print('stub-ready')",
   ].join("\n");
+}
+
+/**
+ * --model stub, Claude, right before the agent's start: whether ~/.claude/settings.json still names the stub at this
+ * port (prints "@@stub-kept"), else "@@stub-lost", the settings.json file fact STUB_BYPASS_PROGRAM reads (inode and
+ * mtime against the stub's stamp, env key names only), then claudeStubSettingsProgram again so the start reads the
+ * stub. Staging journeys from 2026-11-29 19:44Z (incident hosted#1677) failed every reply with a 401: on a warm spare
+ * whose daemon restarted, settings.json had lost the stub's ANTHROPIC_BASE_URL between the stub step and the start, so
+ * Claude took the machine's own route. The writer is not named yet; the step's detail names how the file changed.
+ */
+export function stubSettingsKeepProgram(port: string, placeholderKey: boolean): string {
+  const settings = "/home/cmux/.claude/settings.json";
+  return (
+    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null; ` +
+    `then echo "@@stub-kept"; else echo "@@stub-lost"; ` +
+    `echo "settings.json file: $(stat -c '%i %Y' ${settings} 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' ${settings} 2>/dev/null)"; ` +
+    `python3 - ${shq(port)} ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholderKey)}\nPY\nfi`
+  );
+}
+
+/** stubSettingsKeepProgram's output as a step detail: kept, or lost and re-pointed with settingsRewrite's cause. */
+export function stubSettingsKeepDetail(stdout: string, port: string): { ok: boolean; detail: string } {
+  if (stdout.includes("@@stub-kept")) return { ok: true, detail: `settings.json still names the stub at 127.0.0.1:${port}` };
+  if (!stdout.includes("@@stub-lost")) return { ok: false, detail: `the check did not run: ${stdout.trim().slice(-200)}` };
+  const why = settingsRewrite(stdout).replace(/^; /, "") || "how it changed is unread";
+  if (!stdout.includes("stub-ready")) return { ok: false, detail: `settings.json lost the stub's base URL (${why}) and pointing it back failed: ${stdout.trim().slice(-200)}` };
+  return { ok: true, detail: `settings.json had lost the stub's base URL (${why}); pointed it back at 127.0.0.1:${port} before the start` };
 }
 
 /**
@@ -6623,7 +6704,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}${observation.updater.last_failed_step ? `(${observation.updater.last_failed_step})` : ""}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}${guestFailedStep(observation)}; first_ready=${observation.updater.first_ready.outcome}${observation.updater.first_ready.reason ? `(${observation.updater.first_ready.reason})` : ""}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
@@ -6947,10 +7028,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const stubLeg = modelStub && Boolean(provider);
         const action = gatewayModeAction(g.body, gatewayOnlyRoute, stubLeg);
         if (action === "keep") return { value: null, detail: `${mode}${online ? ", gateway online" : ""}` };
-        if (action === "offline") throw new Error("gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
+        if (action === "offline") throw new Error("gateway.offline: gateway mode with no gateway online: this run's agent has no login of its own, so its only model route is the team's gateway, which is down; the mode is left on for when it comes back");
         const to = action === "gateway" ? "gateway" : "off";
         const r = await installApi.raw("PUT", "/v1/cloud/inference-gateway", { mode: to, machine: null });
-        if (r.status !== 200) throw new Error(`was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
+        if (r.status !== 200) throw new Error(`gateway.put_refused: was ${mode}; PUT ${to} HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
         if (stubLeg && mode === "gateway") {
           // Put back at cleanup ("team gateway mode restored"), so a real leg with no login finds its route as it left it.
           gatewayModeBefore = mode;
@@ -6965,6 +7046,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
 
     if (preclaim) {
+      // A preclaim copies its own login onto each spare: with none usable, say why (a reason code) before any claim.
+      const ownRefusal = startBench !== undefined ? null : ownLoginRefusal(claudePick, claudeCandidates.length, claudeLogin, (l) => validLogin("claude", l));
+      if (ownRefusal) {
+        await J.step(ensureBench !== undefined ? "ensure bench" : "preclaim burst", async () => { throw new Error(ownRefusal); });
+        return 1;
+      }
       const userId = String(user?.id ?? user?.user?.id ?? "");
       const accountTeam = team ?? String(user?.personal_team ?? user?.team ?? "");
       const account = `${userId}/${accountTeam}`;
@@ -7091,7 +7178,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : "warm-spare named no spare") + waited + preclaimPhasesText(got.phases) });
+          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
         }
@@ -7120,7 +7207,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });
+          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `the login goes with the agent's start: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
@@ -7162,6 +7249,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // 45939724879 answered "No cmux inference gateway is online for this team" while the stub step passed.
     // A spare it could not be set up on is only noted: the step after the claim sets it up there as before.
     let stubOn: string | null = null;
+    /** The stub's port on the chat machine: the start re-checks settings.json still names it (stubSettingsKeepProgram). */
+    let stubPort: string | undefined;
     if (modelStub && provider && homeChat === "reserved" && prepared?.spare && !only.has("chat")) {
       const spare = prepared.spare;
       const t0 = Date.now();
@@ -7171,6 +7260,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       if (port !== null) {
         stubOn = spare;
+        stubPort = port;
         J.record({ step: "model stub on the machine", status: "pass", ms: Date.now() - t0, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider}), on the spare before warm-home` });
       }
     }
@@ -7185,7 +7275,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const answer = parseWarmHomeAnswer(warm.stdout);
           J.record({ step: name, status: answer.state === "ready" ? "pass" : "skip", ms: Date.now() - t0, detail: answer.reason });
         } catch (error) {
-          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${String((error as Error)?.message ?? error).slice(0, 300)}` });
+          // Run 46294972515 (11-29 18:58Z): the spare took the stub's exec, then 3.8 s later answered 409
+          // vm_not_running, and create built a new VM beside it (claimed_spare false, api 24.7 s). Read the spare's row
+          // then, so the report names what took it out of running (paused, claimed, recycled) instead of only the 409.
+          const message = String((error as Error)?.message ?? error).slice(0, 300);
+          const row = /vm_not_running|HTTP 409/.test(message)
+            ? await api.read("cloud.machine.get", { machine: prepared.spare }).then(
+                (m: any) => `; spare ${prepared!.spare} now ${short({ status: m?.status, host: m?.host ?? null, owner: m?.owner_kind ?? m?.kind, claimed: m?.claimed ?? m?.claimed_by ?? null, paused_at: m?.paused_at ?? null, reason: m?.status_reason ?? m?.reason ?? null, last_op: m?.last_op ?? m?.op ?? null })}`,
+                (e: unknown) => `; spare ${prepared!.spare} row unread: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+              )
+            : "";
+          J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `warm-home could not run: ${message}${row}` });
         }
       }
     }
@@ -8078,7 +8178,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
       await J.step("model stub on the machine", async () => {
         const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
         return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+    }
+    if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
+      // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
+      // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
+      const port = stubPort;
+      await J.step("stub base URL kept", async () => {
+        const r = await exec(stubSettingsKeepProgram(port, !login));
+        const kept = stubSettingsKeepDetail(r.stdout, port);
+        if (!kept.ok) throw new Error(kept.detail);
+        return { value: null, detail: kept.detail };
       });
     }
     let session = `journey-${tag}`;
