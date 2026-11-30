@@ -318,8 +318,8 @@ public final class SidebarSessionTree {
                          forKey: Self.lineageKey)
         }
     }
-    /// Every row's pull request badge, with the tree on or off.
-    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } }
+    @ObservationIgnored public var fixtureParents: [WorkspaceID: WorkspaceID] = [:] // captures only (`pinningFixture`)
+    public var pullRequests: [WorkspaceID: SidebarPullRequestBadge] = [:] { didSet { pullRequestsRevision &+= 1 } } // with the tree on or off
     /// The parents the user folded (a chevron on the row), kept across launches.
     public private(set) var collapsed: Set<WorkspaceID> { didSet { shapeRevision &+= 1 } }
     /// The parents below the top level the user opened (they start folded), kept across launches.
