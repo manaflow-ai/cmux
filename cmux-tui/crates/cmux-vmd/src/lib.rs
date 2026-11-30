@@ -24,6 +24,7 @@ pub mod ownhost;
 pub mod place;
 pub mod proto;
 pub mod provider;
+pub mod scale;
 pub mod server;
 pub mod store;
 pub mod tier;

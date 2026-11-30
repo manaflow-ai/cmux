@@ -169,8 +169,10 @@ pub fn merge_diff(base: Option<&Path>, diff: &Path, out: &Path) -> Result<Vec<(u
         let mut off = a;
         while off < b {
             let n = (b - off).min(CHUNK) as usize;
-            src.read_exact_at(&mut buf[..n], off)?;
-            dst.write_all_at(&buf[..n], off)?;
+            let chunk =
+                buf.get_mut(..n).ok_or_else(|| anyhow!("chunk of {n} bytes over its buffer"))?;
+            src.read_exact_at(chunk, off)?;
+            dst.write_all_at(chunk, off)?;
             off += n as u64;
         }
     }
@@ -232,8 +234,10 @@ pub async fn push(
             if let Some((pf, dirty)) = reuse
                 && !touches(dirty, i)
             {
-                entries[i as usize] = pf.chunks[i as usize].clone();
-                if entries[i as usize].is_some() {
+                let prev = pf.chunks.get(i as usize).cloned().flatten();
+                let reused = prev.is_some();
+                *entries.get_mut(i as usize).ok_or_else(|| anyhow!("chunk {i} past {n}"))? = prev;
+                if reused {
                     moved.chunks_reused += 1;
                     moved.data_bytes += CHUNK.min(size - i * CHUNK);
                 }
@@ -288,7 +292,7 @@ pub async fn push(
                     moved.wire_bytes_moved += wire;
                 }
             }
-            entries[i as usize] = sha;
+            *entries.get_mut(i as usize).ok_or_else(|| anyhow!("chunk {i} past {n}"))? = sha;
         }
         files.insert(name.to_owned(), FileChunks { size, chunks: entries });
     }

@@ -40,8 +40,11 @@ pub fn merge_diff(diff: &Path, base: &Path) -> io::Result<u64> {
         let mut p = start;
         while p < end {
             let n = usize::try_from(end - p).unwrap_or(usize::MAX).min(buf.len());
-            d.read_exact_at(&mut buf[..n], p)?;
-            b.write_all_at(&buf[..n], p)?;
+            let chunk = buf
+                .get_mut(..n)
+                .ok_or_else(|| io::Error::other(format!("chunk of {n} bytes over its buffer")))?;
+            d.read_exact_at(chunk, p)?;
+            b.write_all_at(chunk, p)?;
             p += n as u64;
         }
         copied += end - start;
