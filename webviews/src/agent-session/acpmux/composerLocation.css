@@ -184,7 +184,7 @@
   position: absolute;
   inset: -3px 0;
 }
-.acpmux-location-button:active { background: color-mix(in srgb, var(--agent-text) 18%, var(--agent-page-bg, var(--acpmux-base))); }
+.acpmux-location-button:active { background: var(--ds-color-pressed); }
 .acpmux-location-button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--agent-text) 72%, transparent);
   outline-offset: 2px;
@@ -776,10 +776,26 @@
    NewTabScreen.tsx), the model's family and short names draw as they do in the chat's row. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button { position: relative; overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button [data-fit-part] { display: block; white-space: nowrap; }
+/* The mode's label keeps the room of its longest mode (data-widest, AccessMenu): the longest name
+   is a line of no height under the shown one, so the label is as wide as it, a mode pick never
+   resizes the chip, and the model chip beside it never moves or shortens (Leo, cmux#53226). */
+:is(.acpmux-composer-bar, .nt-pickers) .acpmux-access-trigger .acpmux-mode-text[data-widest]::after {
+  content: attr(data-widest);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
+}
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button > span { overflow: visible; text-overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-name[data-short] { display: none; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-short { color: var(--agent-text); }
 .acpmux-fit-label::before { content: attr(data-label); }
+/* A form swap is one frame: the old form leaves as the new one comes, never both at once. Reduce
+   Motion's clamp (shared/desktop.css) gives every element a 0.01ms transition of every property, so a
+   part's visibility kept its old value for a frame: "Opus 5.5 Medium" drew over "Opus Med" (Leo,
+   2026-11-28: "we just have insanely wack looking loading states"). */
+:is(.acpmux-composer-bar, .nt-pickers) :is([data-fit-part], .acpmux-fit-label) { transition: none !important; }
 .acpmux-composer-bar .acpmux-composer-actions { position: relative; }
 .acpmux-fit-mic { display: inline-flex; }
 /* A mic hidden from the row by its menu leaves no empty slot (and no gap) before Send. */
@@ -959,7 +975,7 @@
 .acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface {
   border: var(--cmux-hairline, .5px) solid var(--acpmux-composer-edge);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--agent-text) 5%, var(--agent-surface-elevated));
+  background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--agent-surface-elevated);
   box-shadow: var(--elevation-2);
 }
 .acpmux-permission-card-heading { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
@@ -1176,7 +1192,7 @@
    (composerLook.css), not over the solid tray tone (accent-glass-invariants). */
 @media not (prefers-reduced-transparency: reduce) {
   :root[data-top-strip="tray"]:not([data-reduce-transparency], [data-glass="off"]) .acpmux-composer > .acpmux-composer-strip {
-    background: color-mix(in srgb, var(--agent-text) 5%, var(--glass-tint));
+    background: linear-gradient(var(--ds-surface-card), var(--ds-surface-card)), var(--glass-tint);
   }
 }
 :root[data-top-strip="tray"] .acpmux-composer[data-queue] > .acpmux-composer-strip {
@@ -1333,7 +1349,7 @@
 .acpmux-folder-popover .acpmux-menu-item { display: flex; align-items: center; min-width: 0; border-radius: var(--ui-row-radius, 6px); }
 .acpmux-location-row,
 .acpmux-location-action { display: flex; align-items: center; gap: var(--cmux-menu-icon-gap); width: 100%; min-width: 0; }
-.acpmux-folder-popover .ui-combobox-pinned[data-placement="top"]::after { content: ""; display: block; height: 1px; margin: 4px 6px 0; background: color-mix(in srgb, currentColor 12%, transparent); }
+.acpmux-folder-popover .ui-combobox-pinned[data-placement="top"]::after { content: ""; display: block; height: 1px; margin: 4px 6px 0; background: var(--ds-color-divider); }
 /* The rule separates the pinned action from the folder choices. */
 .acpmux-folder-popover .ui-combobox-pinned[data-placement="bottom"]::before { content: ""; display: block; height: 0; margin: 0 var(--cmux-menu-highlight-inset) var(--ds-space-1); border-top: var(--cmux-hairline) solid color-mix(in srgb, currentColor 12%, transparent); }
 .acpmux-location-action-icon,
@@ -2269,10 +2285,10 @@
   text-align: start;
   cursor: default;
 }
-.acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: color-mix(in srgb, var(--agent-text) 8%, transparent); }
+.acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: var(--ds-surface-hover); }
 .acpmux-env-popover .acpmux-env-back-chevron { display: inline-flex; rotate: 180deg; }
 .acpmux-env-popover .acpmux-env-back-chevron:dir(rtl) { rotate: 0deg; }
 /* The agent machines' row while their list is open to the side: highlighted, as a Mac menu's open submenu row. */
 .acpmux-env-popover .acpmux-menu-item:has(> [data-action="agentMachines"][data-expanded]) {
-  background: color-mix(in srgb, var(--agent-text) 8%, transparent);
+  background: var(--ds-color-selection);
 }

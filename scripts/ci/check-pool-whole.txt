@@ -178,6 +178,7 @@ python3 tests/test_guards_new_reds.py
 python3 tests/test_idea_ledger.py
 python3 tests/test_ios_internal_builder.py
 python3 tests/test_ios_internal_notes.py
+python3 tests/test_ios_internal_wait_handoff.py
 python3 tests/test_ios_internal_yolo.py
 python3 tests/test_job_input_fingerprint.py
 python3 tests/test_next_batch.py

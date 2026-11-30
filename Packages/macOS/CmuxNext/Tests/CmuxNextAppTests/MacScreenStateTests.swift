@@ -229,6 +229,7 @@ struct MacScreenStateControlTests {
         let counter = MacScreenFrameCounter()
         session.frameCounter = counter
         let ms: UInt64 = 1_000_000
+        counter.sampledLuma(812.34)
         _ = counter.tick(frame: 1)
         _ = counter.tick(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms)
         counter.shown(RemoteViewerFrameTimes(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms, presentedAtNanos: 21 * ms))
@@ -265,6 +266,8 @@ struct MacScreenStateControlTests {
         #expect(live["decode_present_ms"]?.objectValue?["p50"]?.doubleValue == 11)
         #expect(live["decode_present_ms"]?.objectValue?["count"]?.doubleValue == 1)
         #expect(live["unpresented_frames"]?.doubleValue == 1)
+        // The first frame's picture had content: the probe reads it as not flat.
+        #expect(live["first_luma_variance"]?.doubleValue == 812.3 && live["luma_variance"]?.doubleValue == 812.3)
         #expect(try rows(pages, tab: "other").isEmpty)
         pages.tabClosed("a")
         pages.tabClosed("home")

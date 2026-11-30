@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: screen-share-drop-gate-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: screen-share-drop-gate-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
 
 env:
@@ -75,6 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           manifest=cmux-tui/crates/cmux-rd-host/Cargo.toml
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --manifest-path "$manifest" --no-default-features --features bench,openh264,link --bin cmux-rd
           target_dir="$(cargo metadata --format-version 1 --no-deps --manifest-path "$manifest" | jq -r .target_directory)"
           echo "bin=$target_dir/debug/cmux-rd" >> "$GITHUB_OUTPUT"
