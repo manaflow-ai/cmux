@@ -181,6 +181,8 @@ use shown::display_sender_name;
 pub(crate) use shown::{address_of_shown, readdress};
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
+#[path = "inbox_seen_merge.rs"]
+pub(super) mod seen_merge;
 #[path = "inbox_surge.rs"]
 mod surge;
 #[path = "inbox_topic.rs"]
