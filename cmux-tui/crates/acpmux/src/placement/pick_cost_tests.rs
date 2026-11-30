@@ -89,37 +89,3 @@ fn pick_cost_by_fleet_size() {
     }
     println!("pick cost: 500/46 = {:.2}x", at[3] / at[0]);
 }
-
-/// The router's decision alone (RFD 0220 B7): sampling and scoring over a built cell, and the
-/// cell's one pass over the candidates, which a fleet pays once per reading, not per host.
-#[test]
-#[ignore = "timing; run with --profile gate --ignored --nocapture"]
-fn router_decision_cost_by_fleet_size() {
-    use super::router_score::{Cell, route};
-    let (mut decide, mut build) = (Vec::new(), Vec::new());
-    for n in [46, 100, 250, 500] {
-        let (registry, candidates) = fleet(n);
-        let cell = Cell::build(&candidates, Some(&registry));
-        let mut seed = 0;
-        let mut weighed = 0;
-        let us = median_us(2001, || {
-            seed += 1;
-            let r = route(&cell, &candidates, &[], Work::Agent, Some("fs-agent-lane-3"), seed);
-            weighed = r.weighed;
-            json!(r.pick)
-        });
-        let cell_us =
-            median_us(201, || json!(Cell::build(&candidates, Some(&registry)).classes.len()));
-        println!(
-            "router decision: {n} hosts, {} classes: {us:.2} us, {weighed} hosts weighed; cell build {cell_us:.1} us",
-            cell.classes.len()
-        );
-        decide.push(us);
-        build.push(cell_us);
-    }
-    println!(
-        "router decision: 500/46 = {:.2}x; cell build 500/46 = {:.2}x",
-        decide[3] / decide[0],
-        build[3] / build[0]
-    );
-}
