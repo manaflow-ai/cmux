@@ -65,6 +65,7 @@ GATE_SCRIPTS = {
     "db expand/contract": "scripts/ci/db_expand_contract.py",
     "entry logs": "scripts/ci/entry_logs.py",
     "huge files": "scripts/ci/check_huge_files.py",
+    "test struct literals": "scripts/ci/check_test_struct_literals.py",
     "settings catalog keys": "scripts/ci/settings_catalog_keys.py",
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
@@ -136,13 +137,27 @@ class WorkflowShape(unittest.TestCase):
                     })
         self.assertTrue(callers)
 
+    def test_every_run_step_parses_as_bash(self):
+        # A run step that does not parse fails only when the runner reaches it: compile-swift-tests' first run
+        # (#68175, 2026-11-29) died on an apostrophe inside ${why:-...}, which bash reads as a quote even in "...".
+        for key, each in workflow()["jobs"].items():
+            for step in each.get("steps", []):
+                run = step.get("run")
+                if not isinstance(run, str) or "${{" in run:
+                    continue
+                with self.subTest(job=key, step=step.get("name")):
+                    result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
-        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift", "compile-rust",
-                                           "cargo-locks", "panic-ratchet", "post", "fast-gates-fail-fast",
-                                           "compile-swift-fail-fast", "compile-rust-fail-fast",
-                                           "cargo-locks-fail-fast", "lane-receipt-audit"])
+        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
+                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "panic-ratchet", "post", "fast-gates-fail-fast",
+                                           "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
+                                           "compile-rust-fail-fast", "cargo-locks-fail-fast",
+                                           "lane-receipt-audit"])
         self.assertEqual(job(doc)["name"], "fast gates")
         # Linux CI is one persistent pool (hq decisions/junctions.md 2026-11-20): every job names cmux-linux past the
         # fork branches, with no placement job and no dispatch runner input. Fork pull requests keep their ephemeral
@@ -184,7 +199,9 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
-                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-rust": 30}.get(key, 15)
+                # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
+                limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
+                         "compile-rust": 70, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -759,7 +776,7 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -768,9 +785,14 @@ class WorkflowShape(unittest.TestCase):
         # Fork pull requests have no write token: resolve says post=false, the gates still pass or fail.
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
-        # post checks nothing out and runs no repository code: one App token mint, then the post.
+        # post checks nothing out and runs no repository code: the job's deadline for rate-limit waits (#67214),
+        # one App token mint, then the post.
         self.assertEqual([s["name"] for s in poster["steps"]],
-                         ["Mint the status token", "Post the cmux-next/fast-gates status"])
+                         ["Record the job's deadline for rate-limit waits", "Mint the status token",
+                          "Post the cmux-next/fast-gates status"])
+        self.assertNotIn("uses", poster["steps"][0])
+        self.assertIn("JOB_END_EPOCH", poster["steps"][0]["run"])
+        poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -1028,7 +1050,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        self.assertEqual(node["run"], "scripts/ci/ensure-setup-node.sh 24.22.1")
+        # The version comes from .node-version, the one file every setup-node step reads (#44131).
+        self.assertTrue(node["run"].startswith("scripts/ci/ensure-setup-node.sh "))
+        self.assertIn(".node-version", node["run"])
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
@@ -1750,6 +1774,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(calls["protocol skew"]["argv"], ["--base", base, "--head", merge])
         self.assertEqual(calls["entry logs"]["argv"], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["huge files"]["argv"], ["check", "--base", base, "--head", merge])
+        self.assertEqual(calls["test struct literals"]["argv"][2:], ["check", "--base", base, "--head", merge])
         self.assertEqual(calls["settings catalog keys"]["argv"][0], "--root")
         self.assertEqual(calls["settings catalog keys"]["argv"][-2:], ["--base-rev", base])  # a base red is a note
         self.assertEqual(calls["egress gate"]["argv"][:4], ["--base", base, "--head", merge])
@@ -2128,7 +2153,7 @@ class PortableTimeout(unittest.TestCase):
 
 # A `timeout` or `gtimeout` in command position: first on a line or after a separator, `then`, `do`, `exec`, ...
 BARE_TIMEOUT = re.compile(
-    r"(?:^|[;&|({!`]|\$\(|\b(?:then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+    r"(?:^|[;&|({!`]|\$\(|\b(?:if|while|until|then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
     r"(g?timeout)\s")
 
 
@@ -2204,6 +2229,7 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         self.assertEqual(len(bare_timeout_calls('  timeout --kill-after=15 "$s" bun install "$@"\n')), 1)
         self.assertEqual(len(bare_timeout_calls("if command -v timeout >/dev/null; then timeout 5 x; fi\n")), 1)
         self.assertEqual(len(bare_timeout_calls('out="$(FOO=1 gtimeout 9 cmd)"\n')), 1)
+        self.assertEqual(len(bare_timeout_calls('  if timeout 45 git fetch origin "$SHA"; then\n')), 1)
         self.assertEqual(bare_timeout_calls('# timeout 5 cmd\necho "no result in a timeout"\nbun test --timeout 5\n'
                                             'bash "$ci_timeout" 5 cmd\necho "$f: its own retry; timeout budget"\n'), [])
 
@@ -2797,7 +2823,7 @@ class CargoLocksGateTest(unittest.TestCase):
     def test_the_workflow_runs_it_when_a_cargo_input_changes(self):
         doc = workflow()
         job = doc["jobs"]["cargo-locks"]
-        self.assertEqual(job["needs"], "compile-route")
+        self.assertEqual(job["needs"], ["compile-route", "resolve"])
         self.assertIn("outputs.locks == 'true'", job["if"])
         self.assertIn("fast_gate_cargo_locks.py --base", "\n".join(s.get("run", "") for s in job["steps"]))
         route = "\n".join(s.get("run", "") for s in doc["jobs"]["compile-route"]["steps"])
@@ -2823,17 +2849,21 @@ class MergedTreeCompile(unittest.TestCase):
         run = next(s["run"] for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
         self.assertIn(f"grep -qE '{self.module.SWIFT_COMPILE_PATHS}'", run)
         self.assertIn(f"grep -qE '{self.module.RUST_COMPILE_PATHS}'", run)
+        self.assertIn(f"grep -qE '{self.module.LOCKS_PATHS}'", run)
 
     def test_compile_route_picks_rust_and_swift_paths(self):
         route = self.module.compile_route
         self.assertEqual(route(["cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs"]),
-                         {"swift": "false", "rust": "true"})
+                         {"swift": "false", "rust": "true", "locks": "false"})
         self.assertEqual(route(["cmux-tui/Cargo.lock"])["rust"], "true")
-        self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]), {"swift": "true", "rust": "false"})
-        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false"})
+        self.assertEqual(route(["cmux-tui/Cargo.lock"])["locks"], "true")
+        self.assertEqual(route(["daemon/remote/rust/Cargo.toml"]), {"swift": "false", "rust": "false", "locks": "true"})
+        self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
+                         {"swift": "true", "rust": "false", "locks": "false"})
+        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false", "locks": "false"})
 
     def test_no_file_list_runs_both_compiles(self):
-        self.assertEqual(self.module.compile_route(None), {"swift": "true", "rust": "true"})
+        self.assertEqual(self.module.compile_route(None), {"swift": "true", "rust": "true", "locks": "true"})
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             self.assertEqual(self.module.main(["compile-route", "--changed", str(Path(tmp) / "missing"),
@@ -2884,6 +2914,25 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "cancelled"), "pending")
         self.assertEqual(verdict("failure", "skipped", "success"), "failure")
 
+    def test_dispatch_runs_cargo_locks_on_the_merge_and_post_folds_it(self):
+        self.assertEqual(self.jobs["resolve"]["outputs"]["locks"], "${{ steps.compile-route.outputs.locks }}")
+        job = self.jobs["cargo-locks"]
+        self.assertIn("resolve", job["needs"])
+        self.assertIn("needs.resolve.outputs.locks == 'true'", job["if"])
+        names = [s.get("name", "") for s in job["steps"]]
+        self.assertLess(names.index("Merge with the base (dispatch)"),
+                        names.index("Every Cargo.lock matches its manifests on the merge"))
+        post = self.jobs["post"]
+        self.assertIn("cargo-locks", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["LOCKS"], "${{ needs.cargo-locks.result }}")
+        verdict = self._verdict(step["run"])
+        self.assertEqual(verdict("success", "skipped", "skipped", "failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "success", "success"), "success")
+        self.assertEqual(verdict("success", "skipped", "skipped", "skipped"), "success")
+        self.assertEqual(verdict("success", "skipped", "success", "cancelled"), "pending")
+        self.assertEqual(verdict("success", "skipped", "failure", "cancelled"), "failure")
+
     @staticmethod
     def _verdict(run: str):
         """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
@@ -2891,10 +2940,10 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str) -> str:
+        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
-                                 env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_,
+                                 env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
