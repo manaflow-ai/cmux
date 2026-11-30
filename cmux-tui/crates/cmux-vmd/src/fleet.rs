@@ -2,8 +2,19 @@
 //!
 //! ```text
 //! cmux-vmd fleet fill  [--host NAME=ORIGIN]... [--token-file PATH] [--capacity-file PATH]... [--registry PATH] [--class VxG]... [--min-spare N] [--max-age-s N]
-//! cmux-vmd fleet place VxG [same flags]
+//! cmux-vmd fleet place VxG [same flags] [--ledger PATH] [--steer-pct N]
+//! cmux-vmd fleet started|failed HOST --ledger PATH [--start-id ID]
+//! cmux-vmd fleet refused HOST --ledger PATH [--start-id ID] [--reason TEXT]
 //! ```
+//!
+//! `--ledger PATH` (a `vmd-ledger/v1` file, made on first use, locked for each run) keeps the starts this
+//! fleet placed until they are reported, and the start limits hosts taught by refusing
+//! ([`crate::ledger::Ledger`]). With it, `place` counts starts a record does not show yet, records its own start
+//! and prints its `start_id`; the caller reports how that start ended with `started`, `refused` (capacity:
+//! a 429, a 409 placement memory, a full host; the host's start limit is learned) or `failed` (anything
+//! else). `--ledger` also turns on steering at [`place::DEFAULT_STEER_PCT`]% unless `--steer-pct` says
+//! otherwise (`--steer-pct 0` turns it off): a host past that share of any limit after the start is the last
+//! choice. Without `--ledger`, placement is as it was.
 //!
 //! `--host` reads `ORIGIN/v1/placement` with the bearer token in `--token-file` (one token for every host,
 //! or `NAME=ORIGIN@PATH` for a host with its own). `--capacity-file` reads saved `vmd-capacity/v1` records
@@ -41,9 +52,14 @@ struct Args {
     classes: Vec<Class>,
     min_spare: u64,
     max_age_s: u64,
+    ledger: Option<PathBuf>,
+    steer_pct: Option<u8>,
+    report_host: Option<String>,
+    start_id: Option<String>,
+    reason: Option<String>,
 }
 
-const USAGE: &str = "usage: cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN[@TOKEN_FILE]]... [--token-file PATH] [--capacity-file PATH]... [--registry PATH] [--class VxG]... [--min-spare N] [--max-age-s N]";
+const USAGE: &str = "usage: cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN[@TOKEN_FILE]]... [--token-file PATH] [--capacity-file PATH]... [--registry PATH] [--class VxG]... [--min-spare N] [--max-age-s N] [--ledger PATH] [--steer-pct N]\n       cmux-vmd fleet started|failed|refused HOST --ledger PATH [--start-id ID] [--reason TEXT]";
 
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
     let mut a = Args { min_spare: 1, max_age_s: 120, ..Args::default() };
@@ -56,6 +72,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
             a.place_class =
                 Some(Class::parse(&c).with_context(|| format!("class {c}: want VxG, like 2x4"))?);
         }
+        "started" | "failed" | "refused" => a.report_host = Some(it.next().context(USAGE)?),
         "-h" | "--help" => bail!("{USAGE}"),
         other => bail!("unknown fleet verb {other}\n{USAGE}"),
     }
@@ -84,8 +101,18 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
                 .push(Class::parse(&value).with_context(|| format!("class {value}: want VxG"))?),
             "--min-spare" => a.min_spare = value.parse()?,
             "--max-age-s" => a.max_age_s = value.parse()?,
+            "--ledger" => a.ledger = Some(value.into()),
+            "--steer-pct" => a.steer_pct = Some(value.parse()?),
+            "--start-id" => a.start_id = Some(value),
+            "--reason" => a.reason = Some(value),
             other => bail!("unknown flag {other}\n{USAGE}"),
         }
+    }
+    if a.report_host.is_some() {
+        if a.ledger.is_none() {
+            bail!("{} needs --ledger\n{USAGE}", a.verb);
+        }
+        return Ok(a);
     }
     if a.hosts.is_empty() && a.capacity_files.is_empty() {
         bail!("name at least one --host or --capacity-file\n{USAGE}");
@@ -229,6 +256,8 @@ fn unread(name: &str) -> HostCapacity {
         machines_running: 0,
         machines_paused: 0,
         net_slots_free: 0,
+        starts_in_flight: 0,
+        start_limit: None,
     }
 }
 
@@ -268,6 +297,15 @@ async fn read_host(
     Ok(h)
 }
 
+/// `--steer-pct`, else the default line when a ledger is in use; 0 is off.
+fn steer_pct(a: &Args) -> Option<u8> {
+    match a.steer_pct {
+        Some(0) => None,
+        Some(p) => Some(p.min(100)),
+        None => a.ledger.as_ref().map(|_| place::DEFAULT_STEER_PCT),
+    }
+}
+
 fn read_token(p: &PathBuf) -> Result<String> {
     Ok(std::fs::read_to_string(p)
         .with_context(|| format!("read {}", p.display()))?
@@ -275,8 +313,78 @@ fn read_token(p: &PathBuf) -> Result<String> {
         .to_owned())
 }
 
+/// The ledger file, locked for the whole run so parallel `place` calls see each other's starts.
+struct LedgerFile {
+    file: std::fs::File,
+    ledger: crate::ledger::Ledger,
+}
+
+impl LedgerFile {
+    fn open(path: &std::path::Path, now: u64) -> Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .with_context(|| format!("open {}", path.display()))?;
+        file.lock().with_context(|| format!("lock {}", path.display()))?;
+        let text = std::io::read_to_string(&file)?;
+        let mut ledger: crate::ledger::Ledger = if text.trim().is_empty() {
+            crate::ledger::Ledger::default()
+        } else {
+            serde_json::from_str(&text).with_context(|| path.display().to_string())?
+        };
+        if ledger.schema != crate::ledger::LEDGER_SCHEMA {
+            bail!(
+                "{}: schema {}, want {}",
+                path.display(),
+                ledger.schema,
+                crate::ledger::LEDGER_SCHEMA
+            );
+        }
+        ledger.expire(now);
+        Ok(Self { file, ledger })
+    }
+
+    fn save(&mut self) -> Result<()> {
+        use std::io::{Seek as _, Write as _};
+        let text = serde_json::to_string_pretty(&self.ledger)?;
+        self.file.set_len(0)?;
+        self.file.rewind()?;
+        self.file.write_all(text.as_bytes())?;
+        self.file.sync_data()?;
+        Ok(())
+    }
+}
+
+/// `started`, `failed`, `refused`: how a placed start ended.
+fn report(a: &Args, ledger: &mut crate::ledger::Ledger, now: u64) -> serde_json::Value {
+    let host = a.report_host.as_deref().unwrap_or_default();
+    let id = a.start_id.as_deref();
+    let mut out = json!({"schema": crate::ledger::LEDGER_SCHEMA, "host": host, "verb": a.verb});
+    match a.verb.as_str() {
+        "started" => ledger.started(host, id),
+        "failed" => ledger.failed(host, id),
+        _ => {
+            let reason = a.reason.as_deref().unwrap_or("refused");
+            let limit = ledger.refused(host, id, reason, now);
+            crate::set_field(&mut out, "start_limit", json!(limit));
+        }
+    }
+    out
+}
+
 pub async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
     let a = parse(args)?;
+    let now = now_ms();
+    let mut ledger = a.ledger.as_deref().map(|p| LedgerFile::open(p, now)).transpose()?;
+    if let Some(l) = ledger.as_mut().filter(|_| a.report_host.is_some()) {
+        let out = report(&a, &mut l.ledger, now);
+        l.save()?;
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
     let mut hosts: Vec<HostCapacity> = Vec::new();
     for f in &a.capacity_files {
         let text = std::fs::read_to_string(f).with_context(|| format!("read {}", f.display()))?;
@@ -315,17 +423,26 @@ pub async fn run(args: impl IntoIterator<Item = String>) -> Result<()> {
         }
         hosts.extend(read);
     }
-    let now = now_ms();
     age_out(&mut hosts, now, a.max_age_s);
     if let Some(r) = &a.registry {
         apply_registry(&mut hosts, &read_registry(r)?);
     }
-    let policy = Policy { min_spare: a.min_spare.max(1) };
+    if let Some(l) = &ledger {
+        l.ledger.apply(&mut hosts);
+    }
+    let policy = Policy { min_spare: a.min_spare.max(1), steer_pct: steer_pct(&a) };
     let out = match &a.place_class {
         Some(class) => {
-            let mut v = serde_json::to_value(place::place(&hosts, class, policy))?;
+            let decision = place::place(&hosts, class, policy);
+            let mut v = serde_json::to_value(&decision)?;
             crate::set_field(&mut v, "schema", json!(place::DECISION_SCHEMA));
             crate::set_field(&mut v, "class", json!(class.name));
+            if let (Some(l), place::Decision::Place { host }) = (ledger.as_mut(), &decision) {
+                let id = format!("{host}-{}", uuid::Uuid::new_v4().simple());
+                l.ledger.placed(&id, host, class, now);
+                l.save()?;
+                crate::set_field(&mut v, "start_id", json!(id));
+            }
             v
         }
         None => serde_json::to_value(
@@ -371,6 +488,59 @@ mod tests {
         assert!(parse(s(&["fill"])).is_err());
         assert!(parse(s(&["place", "big", "--capacity-file", "x"])).is_err());
         assert!(parse(s(&["grow"])).is_err());
+        // Reports need a ledger and a host, and nothing else.
+        let r =
+            parse(s(&["refused", "h1", "--ledger", "/l", "--reason", "429", "--start-id", "x"]))
+                .unwrap();
+        assert_eq!((r.report_host.as_deref(), r.reason.as_deref()), (Some("h1"), Some("429")));
+        assert!(parse(s(&["started", "h1"])).is_err());
+        assert!(parse(s(&["started"])).is_err());
+        // A ledger turns steering on at the default line; --steer-pct sets it, 0 turns it off.
+        assert_eq!(steer_pct(&f), None);
+        let l = parse(s(&["fill", "--capacity-file", "x", "--ledger", "/l"])).unwrap();
+        assert_eq!(steer_pct(&l), Some(place::DEFAULT_STEER_PCT));
+        let off = parse(s(&["fill", "--capacity-file", "x", "--ledger", "/l", "--steer-pct", "0"]))
+            .unwrap();
+        assert_eq!(steer_pct(&off), None);
+    }
+
+    #[tokio::test]
+    async fn parallel_places_through_one_ledger_spread_and_learn() {
+        let dir = std::env::temp_dir().join(format!("vmd-ledger-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let caps = dir.join("caps.json");
+        let ledger = dir.join("ledger.json");
+        let hosts = vec![live("a", 64, 0), live("b", 56, 0)];
+        std::fs::write(&caps, serde_json::to_string(&hosts).unwrap()).unwrap();
+        let place_args = |extra: &[&str]| {
+            let mut v = s(&["place", "2x4", "--capacity-file"]);
+            v.push(caps.display().to_string());
+            v.extend(s(&["--max-age-s", "100000000000", "--ledger"]));
+            v.push(ledger.display().to_string());
+            v.extend(s(extra));
+            v
+        };
+        for _ in 0..4 {
+            run(place_args(&[])).await.unwrap();
+        }
+        let read = || -> crate::ledger::Ledger {
+            serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap()
+        };
+        let l = read();
+        assert_eq!(l.pending.len(), 4);
+        // a has 8 GiB more free; the ledger counts its in-flight starts: a, a (tie at 56 GiB, by name), a, then b.
+        let order: Vec<&str> = l.pending.iter().map(|p| p.host.as_str()).collect();
+        assert_eq!(order, ["a", "a", "a", "b"]);
+        let on_a: Vec<String> =
+            l.pending.iter().filter(|p| p.host == "a").map(|p| p.id.clone()).collect();
+        let mut rep = s(&["refused", "a", "--reason", "429", "--ledger"]);
+        rep.push(ledger.display().to_string());
+        rep.extend(s(&["--start-id", on_a.last().unwrap()]));
+        run(rep).await.unwrap();
+        let l = read();
+        assert_eq!(l.learned[0].host, "a");
+        assert_eq!(l.learned[0].start_limit, u32::try_from(on_a.len() - 1).unwrap().max(1));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
