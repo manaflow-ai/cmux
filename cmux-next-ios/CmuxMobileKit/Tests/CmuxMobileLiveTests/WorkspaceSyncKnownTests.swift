@@ -12,12 +12,15 @@ import Testing
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
+        // Its own Mac: `WorkspaceSync.heldKnown` is per process, so another test that bound
+        // "mac" would leave a held revision this setup list sends instead of `{}`.
+        let macID = "mac-known-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         var published = 0
         sync.onTree = { _ in published += 1 }
-        await sync.bind(channel, macID: "mac")
+        await sync.bind(channel, macID: macID)
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
@@ -44,7 +47,7 @@ import Testing
         channel.bumpRevision()
         _ = try await sync.listNow()
         #expect(channel.wholeReplies == wholeLists + 1)
-        await sync.bind(nil, macID: "mac")
+        await sync.bind(nil, macID: macID)
     }
 
     /// The setup list carries `known` on the last daemon's word: its reply holds the tree's
