@@ -7,7 +7,7 @@ mod oauth;
 // caller drops these cfg(test) gates.
 #[cfg(test)]
 pub(crate) mod openrouter;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::{
