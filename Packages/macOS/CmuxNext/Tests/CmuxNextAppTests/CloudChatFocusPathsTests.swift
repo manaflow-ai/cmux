@@ -33,8 +33,8 @@ struct CloudChatFocusPathsTests {
             pane = try #require(local.store.workspaces.first?.screens.first?.panes.first)
             services.agentTabs.frontedChats.front(AgentTabKey(machine: local.machineID, key: "mac-1"),
                                                   with: CloudFrontedChats.Front(machine: session.machineID, key: "chat-1", workspace: "ws-chat"))
-            services.agentTabs.frontedChats.openToolOverride = { [unowned self] kind, chat, _, typing in
-                opened.append(Opened(kind: kind, machine: chat.machine, key: chat.key, typing: typing)); return true
+            services.agentTabs.frontedChats.openToolOverride = { [unowned self] browser, chat, _, typing in
+                opened.append(Opened(kind: browser ? .browser : .terminal, machine: chat.machine, key: chat.key, typing: typing)); return true
             }
         }
         func on(_ kind: RightColumnPlacement.Kind, typing: String? = nil) -> [Opened] { [Opened(kind: kind, machine: session.machineID, key: "chat-1", typing: typing)] }

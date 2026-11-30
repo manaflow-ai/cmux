@@ -55,7 +55,7 @@ extension CloudFrontedChats {
     /// its machine's workspace already runs there).
     static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String? = nil, typing: String? = nil, services: AppServices) -> Bool {
         let folder = cwd ?? services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon)
-        if let override = services.agentTabs.frontedChats.openToolOverride { return override(kind, chat, folder, typing) ?? false }
+        if let override = services.agentTabs.frontedChats.openToolOverride { return override(kind == .browser, chat, folder, typing) ?? false }
         return openTool(kind, chat: chat, cwd: folder, typing: typing, services: services) ?? false
     }
 }

@@ -14,22 +14,7 @@ public struct CmuxPopoverAnchor {
     /// AppKit flips the menu when the preferred side has no room.
     public static func menuPoint(in view: NSView, gap: CGFloat = defaultGap,
                                  edge: NSRectEdge = .maxY) -> NSPoint {
-        let bounds = view.bounds
-        let x = bounds.minX
-        let y: CGFloat
-        switch edge {
-        case .maxY:
-            y = view.isFlipped ? bounds.maxY + gap : bounds.minY - gap
-        case .minY:
-            y = view.isFlipped ? bounds.minY - gap : bounds.maxY + gap
-        case .minX:
-            y = bounds.maxY
-        case .maxX:
-            y = bounds.maxY
-        @unknown default:
-            y = view.isFlipped ? bounds.maxY + gap : bounds.minY - gap
-        }
-        return NSPoint(x: x, y: y)
+        point(MenuPointRequest(bounds: WireRect(view.bounds), flipped: view.isFlipped, gap: gap, edge: edge.wire))
     }
 
     /// The point for `menu` opened from `view`: under it, or above it when `view` sits in an
@@ -37,8 +22,14 @@ public struct CmuxPopoverAnchor {
     /// toward the page instead of past the window's bottom edge.
     public static func menuPoint(for menu: NSMenu, in view: NSView, gap: CGFloat = defaultGap) -> NSPoint {
         guard view.toolbarOpensUpward else { return menuPoint(in: view, gap: gap) }
-        let bounds = view.bounds, height = menu.size.height
-        return NSPoint(x: bounds.minX, y: view.isFlipped ? bounds.minY - gap - height : bounds.maxY + gap + height)
+        return point(MenuPointRequest(bounds: WireRect(view.bounds), flipped: view.isFlipped, gap: gap,
+                                      opensUpward: true, menuHeight: menu.size.height))
+    }
+
+    /// cmux-design-core's `popup.popoverMenuPoint`.
+    private static func point(_ request: MenuPointRequest) -> NSPoint {
+        DesignCore.value("popup.popoverMenuPoint", request, as: WirePoint.self,
+                         else: WirePoint(request.bounds.rect.origin)).point
     }
 
     /// The same point converted into the coordinate space used by the menu
@@ -51,4 +42,25 @@ public struct CmuxPopoverAnchor {
 
     /// The complete trigger rect for `NSPopover.show(relativeTo:of:)`.
     public static func rect(in view: NSView) -> NSRect { view.bounds }
+}
+
+private nonisolated struct MenuPointRequest: Encodable {
+    let bounds: WireRect
+    let flipped: Bool
+    let gap: CGFloat
+    var edge = "maxY"
+    var opensUpward = false
+    var menuHeight: CGFloat = 0
+}
+
+private extension NSRectEdge {
+    /// The edge as `popup.popoverMenuPoint` spells it.
+    var wire: String {
+        switch self {
+        case .minX: "minX"
+        case .minY: "minY"
+        case .maxX: "maxX"
+        default: "maxY"
+        }
+    }
 }
