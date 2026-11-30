@@ -21,6 +21,12 @@
 //! - `appcast.parse`, `appcast.select`, `appcast.is_older`: a Sparkle feed's
 //!   items, which one a Mac is offered and Sparkle's build ordering
 //!   (src/updater/appcast.rs).
+//! - `channels.tracks`, `channels.ring_return`, `channels.nightly_feed_only`:
+//!   each release ring's recent builds, the way back from a faster ring and
+//!   the feed builds the Nightly track adds (src/updater/channels.rs).
+//! - `kept.newest_first`, `kept.prune`, `kept.sweep`: the kept versions'
+//!   order, which a prune removes, and the sweep of folders a keep cut short
+//!   (src/updater/kept.rs). `kept.sweep` blocks: it reads and removes folders.
 //! - `web_updates.read_pointer`, `web_updates.tree_digest`,
 //!   `web_updates.archive_digest`: a web update's pointer, tree and archive
 //!   checks (src/updater/web_updates.rs).
@@ -32,6 +38,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// cbindgen:ignore
 pub mod appcast;
+/// cbindgen:ignore
+pub mod channels;
+/// cbindgen:ignore
+pub mod kept;
 /// cbindgen:ignore
 pub mod rollback;
 /// cbindgen:ignore
@@ -152,6 +162,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             Ok(json!(flow.footer_pill(silent)))
         }
         op if op.starts_with("appcast.") => appcast::call(op, request),
+        op if op.starts_with("channels.") => channels::call(op, request),
+        op if op.starts_with("kept.") => kept::call(op, request),
         op if op.starts_with("rollback.") => rollback::call(op, request),
         op if op.starts_with("web_updates.") => web_updates::call(op, request),
         _ => Err(OpError::Unknown),

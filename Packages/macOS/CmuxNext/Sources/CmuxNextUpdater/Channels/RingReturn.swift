@@ -13,6 +13,7 @@ nonisolated public enum RingReturn: Equatable, Sendable {
     /// Nothing kept on the ring: the running build stays until the ring passes it.
     case waits
 
+    /// Decided in Rust (`channels.ring_return`, cmux-app-ffi src/updater/channels.rs).
     /// - Parameters:
     ///   - installedBuild: the running build.
     ///   - offered: the feed's items the ring sees.
@@ -22,11 +23,15 @@ nonisolated public enum RingReturn: Equatable, Sendable {
     ///   - kept: kept versions, newest first.
     public static func decide(installedBuild: String, offered: [AppcastItem], promoted: Set<String>,
                               pulled: Set<String> = [], kept: [KeptVersion]) -> RingReturn {
-        let onRing = Set(offered.map(\.version)).union(promoted).subtracting(pulled)
-        if onRing.contains(installedBuild) { return .none }
-        if offered.contains(where: { AppcastSelector.isOlder(installedBuild, than: $0.version) }) { return .none }
-        guard let target = kept.first(where: { onRing.contains($0.build) && AppcastSelector.isOlder($0.build, than: installedBuild) })
-        else { return .waits }
-        return .goBack(target)
+        let request: [String: Any] = ["installedBuild": installedBuild, "offered": offered.map(\.version),
+                                      "promoted": Array(promoted), "pulled": Array(pulled), "kept": kept.map(\.build)]
+        let reply = UpdaterRust.call("channels.ring_return", request) as? [String: Any]
+        switch reply?["kind"] as? String {
+        case "goBack":
+            guard let index = reply?["index"] as? Int, kept.indices.contains(index) else { return .waits }
+            return .goBack(kept[index])
+        case "waits": return .waits
+        default: return .none
+        }
     }
 }
