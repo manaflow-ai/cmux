@@ -1,4 +1,3 @@
-public import CmuxInstallAuthCore
 public import CmuxNextCompat
 public import Foundation
 
@@ -26,6 +25,13 @@ public struct MacInstallStore: Sendable {
     public static func enclave(service: String, directory: URL, loginKeychain: LoginKeychain) -> MacInstallStore {
         MacInstallStore(makeSigner: { account in EnclaveInstallSigner(service: service, account: account, loginKeychain: loginKeychain) },
                         records: directory.appendingPathComponent("install-records.json"), usesSecureEnclave: true)
+    }
+
+    /// Keys of type `Key` as blobs in `keychain` (``SlotInstallSigner``), records in `directory`: the enclave store's
+    /// rules over any Keychain, for a test whose Keychain refuses another build's delete.
+    static func slots<Key: SlotKey>(_ key: Key.Type, keychain: any InstallKeyKeychain, directory: URL) -> MacInstallStore {
+        MacInstallStore(makeSigner: { account in SlotInstallSigner<Key>(account: account, keychain: keychain) },
+                        records: directory.appendingPathComponent("install-records.json"), usesSecureEnclave: false)
     }
 
     /// The store for this process. Only a debug build with no Team ID uses

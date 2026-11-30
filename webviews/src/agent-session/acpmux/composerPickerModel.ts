@@ -69,9 +69,18 @@ export type Choice = {
   description?: string;
   icon?: React.ReactNode;
   hint?: string;
+  /// The verb Return carries out on this row, drawn beside the Return keycap when the row is
+  /// highlighted in a Picker with `returnHint` (the composer's +).
+  verb?: string;
   /// The level the model recommends (its catalog default): the effort slider marks it.
   recommended?: boolean;
 };
+
+/// A menu row's trailing hint is a key ("⌃⌥⌘P", "@", "/"), drawn as the one key hint (ui/KeyHint), or an
+/// argument placeholder ("<harness>", "[session-id]"), drawn as text, never as a key.
+export function hintIsKey(hint: string): boolean {
+  return /^[⌃⌥⇧⌘]+\S/u.test(hint) || Array.from(hint).length === 1;
+}
 
 /// Plan modes (an id ending in "plan") read and propose without editing; the toggle sits apart from the permission chip.
 export function isPlan(modeId: string): boolean {
@@ -105,16 +114,23 @@ export const LEVEL_KEYS: Record<string, StringKey> = {
 };
 /// A model's name without its vendor, for the controls row: `short`, the catalog's own short
 /// name, when the name ends with it ("Claude Opus 5.5" -> "Opus 5.5"), else the name less a first
-/// word its harness's name starts with ("Claude" of "Claude Code", "Gemini" of "Gemini CLI").
-/// Undefined when there is nothing to drop.
+/// word its harness's name starts with ("Claude" of "Claude Code"). Undefined when there is
+/// nothing to drop, or when what is left would not name the model: a version alone ("4 Neon" of
+/// "Gemini 4 Neon", cmux#68790; "4" of "Grok 4") keeps the vendor, whose word is the model's name.
 export function shortModelName(name: string, short?: string, harnessName?: string): string | undefined {
   const trimmed = short?.trim();
-  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`)) return trimmed;
+  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`) && namesModel(trimmed)) return trimmed;
   const vendor = harnessName?.trim().split(/\s+/)[0];
   const space = name.indexOf(" ");
   if (!vendor || space <= 0) return undefined;
   const rest = name.slice(space + 1).trim();
-  return rest && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
+  return rest && namesModel(rest) && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
+}
+
+/// A shortened model name still names the model when it starts with a letter ("Opus 5.5", "o3"),
+/// not a version number.
+function namesModel(short: string): boolean {
+  return /^\p{L}/u.test(short);
 }
 
 /// The name an alias draws once the release it runs is known: the release's (`release`, "Opus 5.5")
@@ -166,4 +182,40 @@ export function reasoningChoices(
     if (option.value === model?.defaultEffort) base.recommended = true;
     return base;
   });
+}
+
+/// Whether a chat takes `effort` once it runs the picked model: a level its effort option offers, or
+/// Claude Code's Ultracode, which is no level of that option but rides Extra High through it where the
+/// chat offers its switch (`ultracode`, the configOption ComposerPickers draws as its own row).
+export function effortTakes(effort: string, offered: readonly string[], ultracode: boolean): boolean {
+  return offered.includes(effort) || (effort === "ultracode" && ultracode && offered.includes("xhigh"));
+}
+
+/// The reasoning ladder, lowest first: how far apart two levels are when a model lacks one.
+const LEVEL_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// The level another model keeps when it lacks the chat's (#48444: model, reasoning and Fast are
+/// independent): `now` itself where `levels` has it, else the closest one up or down the ladder. On a
+/// tie (Medium onto Low or High) the model's recommended level wins, else the lower one. Ultracode
+/// keeps Extra High, the level it rides. Undefined with no `now`, no levels, or a level off the ladder
+/// (a harness's own name), where the caller falls back to the model's recommended one.
+export function nearestLevel(now: string | undefined, levels: readonly Choice[]): string | undefined {
+  if (!now || levels.length === 0) return undefined;
+  const wanted = now === "ultracode" ? "xhigh" : now;
+  if (levels.some((choice) => choice.id === wanted)) return wanted;
+  const at = LEVEL_LADDER.indexOf(wanted);
+  if (at < 0) return undefined;
+  let best: { choice: Choice; distance: number; rank: number } | undefined;
+  for (const choice of levels) {
+    const rank = LEVEL_LADDER.indexOf(choice.id);
+    if (rank < 0) continue;
+    const distance = Math.abs(rank - at);
+    const better =
+      !best ||
+      distance < best.distance ||
+      (distance === best.distance &&
+        (!!choice.recommended === !!best.choice.recommended ? rank < best.rank : !!choice.recommended));
+    if (better) best = { choice, distance, rank };
+  }
+  return best?.choice.id;
 }

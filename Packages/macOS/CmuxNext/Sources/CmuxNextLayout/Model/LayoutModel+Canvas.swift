@@ -9,11 +9,6 @@ extension LayoutModel {
         canvases[screen]
     }
 
-    /// The active screen's canvas.
-    public var activeCanvas: CanvasScreen? {
-        activeScreenID.flatMap { canvases[$0] }
-    }
-
     /// The active screen shows as a canvas now: in canvas mode, with no
     /// zoomed pane (a zoom shows its pane full size over the canvas).
     public var isCanvasActive: Bool {
@@ -40,8 +35,8 @@ extension LayoutModel {
             canvasViewports[id] = nil
             return false
         }
-        var canvas = CanvasScreen(seed: seed.filter { screen.layout.contains($0.key) }, viewport: viewport)
-        if !screen.zoomed { canvas.reconcile(panes: screen.layout.panes, anchor: focusedPane) }
+        var canvas = CanvasScreen(seed: seed.filter { screen.contains($0.key) }, viewport: viewport)
+        if !screen.zoomed { canvas.reconcile(panes: screen.panes, anchor: focusedPane) }
         canvases[id] = canvas
         canvasViewports[id] = viewport
         return true
@@ -155,7 +150,7 @@ extension LayoutModel {
             }
             // A zoomed screen lists only its zoomed pane: the canvas keeps the others for after.
             guard !screen.zoomed else { continue }
-            next[id]?.reconcile(panes: screen.layout.panes, anchor: focusedPane)
+            next[id]?.reconcile(panes: screen.panes, anchor: focusedPane)
         }
         guard next != canvases else { return }
         // The focus a split asked for can land before its pane: the camera shows the pane once placed.

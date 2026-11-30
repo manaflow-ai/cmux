@@ -11,6 +11,7 @@ import { ShimmerText } from "./ShimmerText";
 import { configureThemeSlots } from "../../../slots/registry";
 import { THINKING_INDICATOR_VARIANTS } from "../../../slots/thinkingIndicator";
 import { LONG_THINK_MS } from "../../../slots/thinkingIndicator/CountingDots";
+import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -22,6 +23,8 @@ beforeEach(() => {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main><main id=expected></main></body></html>", {
     url: "http://localhost/",
   });
+  // Each change shown at once: the line's dwell (LINE_DWELL_MS) has its own tests in Thinking.test.tsx.
+  dom.window.document.documentElement.dataset.liveDwell = "off";
   for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
     saved.set(key, scope[key]);
   Object.assign(scope, {
@@ -37,10 +40,11 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root?.unmount());
   configureThemeSlots(undefined);
   root = undefined;
+  await settleReact();
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;
@@ -51,7 +55,7 @@ afterEach(() => {
 });
 
 /** The decorative branch of Thinking.tsx before the slot, verbatim: what the default must still draw. */
-function PreSlotDecorative({ label, verbs, elapsed }: { label: string; verbs: string[]; elapsed?: string }) {
+function PreSlotDecorative({ label, verbs }: { label: string; verbs: string[] }) {
   const verbSizes = verbs.map((word, index) => (
     <span key={index} className="cv-status-verb__size" data-text={word} aria-hidden="true" inert />
   ));
@@ -66,12 +70,11 @@ function PreSlotDecorative({ label, verbs, elapsed }: { label: string; verbs: st
         </span>
       }
       lit={
-        <>
-          <span className={`cv-shimmer__lit-label${decorative ? " cv-status-verb" : ""}`} data-text={label}>
-            {decorative && verbSizes}
-          </span>
-          {elapsed && <span className="cv-shimmer__lit-time" data-text={elapsed} />}
-        </>
+        // No lit copy of the time: the band stays in the words' box (Leo, 2026-11-25: "and the overlap
+        // when the glimmer goes to the end").
+        <span className={`cv-shimmer__lit-label${decorative ? " cv-status-verb" : ""}`} data-text={label}>
+          {decorative && verbSizes}
+        </span>
       }
     />
   );
@@ -84,8 +87,42 @@ test("the default variant draws the pre-slot live line's markup exactly", () => 
   expect(elapsed).toBeTruthy();
   const expected = dom!.window.document.getElementById("expected")!;
   const other = createRoot(expected);
-  act(() => other.render(<PreSlotDecorative label="Thinking" verbs={["Thinking"]} elapsed={elapsed} />));
+  act(() => other.render(<PreSlotDecorative label="Thinking" verbs={["Thinking"]} />));
   expect(output.innerHTML).toBe(expected.innerHTML);
+  act(() => other.unmount());
+});
+
+// The live line is one shimmer from the prompt to the last step (Leo, 2026-11-01: "it should just keep
+// going", "and shouldn't flicker"): with the default look, the band element under "Thinking" is the
+// same element under a named step and under "Thinking" again. The slot drew its default through
+// `<Slot>` and a step through the line's own `<ShimmerText>`, two component types at one place, so
+// React mounted a new band at each change (test/transcript-live-line-continuous-browser.test.ts read
+// 5 band elements in a turn of 6 steps).
+test("the default look keeps one shimmer band from Thinking through a step and back", () => {
+  const band = () => container.querySelector(".cv-shimmer__band");
+  act(() => root!.render(<Thinking since={0} now={() => 2_400} />));
+  const first = band();
+  expect(first === null).toBe(false);
+  expect(container.querySelector(".cv-status-verb__word")?.textContent).toBe("Thinking");
+  act(() => root!.render(<Thinking since={0} now={() => 2_400} doing="Read App.tsx" doingAt={1} />));
+  expect(container.querySelector(".cv-shimmer__lit-label")?.getAttribute("data-text")).toBe("Read App.tsx");
+  expect(band() === first).toBe(true);
+  act(() => root!.render(<Thinking since={0} now={() => 2_400} />));
+  expect(container.querySelector(".cv-status-verb__word")?.textContent).toBe("Thinking");
+  expect(band() === first).toBe(true);
+});
+
+// Where the slot itself draws the default (the fallback of a variant that threw, the gallery), it is
+// the same markup.
+test("the default variant's own component draws the pre-slot markup too", () => {
+  const Default = THINKING_INDICATOR_VARIANTS.default;
+  act(() =>
+    root!.render(<Default label="Thinking" verbs={["Thinking", "Pondering"]} elapsed="2s" elapsedMs={2_400} />),
+  );
+  const expected = dom!.window.document.getElementById("expected")!;
+  const other = createRoot(expected);
+  act(() => other.render(<PreSlotDecorative label="Thinking" verbs={["Thinking", "Pondering"]} />));
+  expect(container.innerHTML).toBe(expected.innerHTML);
   act(() => other.unmount());
 });
 

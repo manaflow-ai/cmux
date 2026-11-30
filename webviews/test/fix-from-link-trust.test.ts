@@ -1,9 +1,12 @@
 // l10n-allow-file: test fixture transport replies, not shipped UI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import { PERMISSION_GROUP_OPS } from "../src/agent-session/acpmux/permissions/protocol";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/permissions/protocol"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -12,8 +15,9 @@ beforeAll(() => {
   Object.assign(scope, { window: dom.window, document: dom.window.document });
   setNativeHost(async (method) => (method === "transport.gesture" ? { ticket: "fix-ticket" } : undefined));
 });
-afterAll(() => {
+afterAll(async () => {
   setNativeHost(undefined);
+  await settleReact();
   for (const [key, had, value] of saved)
     if (had) scope[key] = value;
     else delete scope[key];
