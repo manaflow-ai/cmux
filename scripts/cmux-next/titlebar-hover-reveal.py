@@ -143,25 +143,6 @@ try:
     # Park the cursor in the content before hiding: the walk ends on the toggle, so the next arm's window opens under
     # a cursor already in the band, and the sticky reveal (#60461) rightly keeps the band open over the hidden sidebar
     # (step 3162aad4, 2026-11-29: base passed every stop, head failed here with "the sidebar did not hide").
-    probe("move", wx + ww / 2, wy + min(320, wh / 2))
-    time.sleep(0.3)
-    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
-    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
-        c = chrome()[0]
-        raise SystemExit(f"titlebar-hover-reveal: the sidebar did not hide (sidebar_hidden={c.get('sidebar_hidden')} "
-                         f"band_presence={c.get('band_presence')} cursor={where()})")
-    row_y = wh - (by + bh / 2)  # window-local, from the top
-    print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
-    toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6
-    content_x, content_y = ww / 2, min(320, wh / 2)
-    path = [("content", content_x, content_y), ("lights_gap", bx - 4, row_y), ("toggle", toggle, row_y),
-            ("back", back, row_y), ("forward", forward, row_y), ("tab_mid", ww / 2, row_y),
-            ("tab_right", ww - 40, row_y), ("content_below", ww - 40, content_y),
-            ("below_back", back, content_y), ("back_from_below", back, row_y), ("toggle_again", toggle, row_y)]
-
-    def screen(x, y):
-        return wx + x, wy + y
-
     # One `cua-driver mcp` session moves the cursor and records (the `cua-driver call` CLI looks for its daemon under
     # the step's HOME and finds none: tab_switch_capture.driver_env).
     try:
@@ -181,6 +162,36 @@ try:
     def cua_move(tx, ty):
         session.tool("move_cursor", {"scope": "desktop", "delivery_mode": "foreground",
                                      "x": round(tx * scale), "y": round(ty * scale)})
+
+    # Posted moves do not move the real cursor on every fleet Mac (step 94b07382, cmux9s, 2026-11-30: base read
+    # "posted move: cursor at (10.0, 10.0)", and head's park left the cursor on the toggle at window (105, 21)),
+    # so the park falls back to the CuaDriver warp plus the debug hover, as the walk below does.
+    park = (wx + ww / 2, wy + min(320, wh / 2))
+    probe("move", *park)
+    time.sleep(0.3)
+    if not landed(park)[0] and session is not None:
+        try:
+            cua_move(*park)
+        except Exception as error:  # noqa: BLE001 - the hide check below names where the cursor is
+            print(f"TRH-CUA {o.arm} park move_cursor failed ({error})", flush=True)
+        rpc("debug.mouse", {"action": "hover", "x": ww / 2, "y": min(320, wh / 2)})
+        time.sleep(0.3)
+    rpc("action.run", {"action": "toggleSidebar", "origin": "script"})
+    if not wait(lambda: chrome()[0].get("sidebar_hidden") and chrome()[0].get("band_presence", 1) == 0, 10):
+        c = chrome()[0]
+        raise SystemExit(f"titlebar-hover-reveal: the sidebar did not hide (sidebar_hidden={c.get('sidebar_hidden')} "
+                         f"band_presence={c.get('band_presence')} cursor={where()})")
+    row_y = wh - (by + bh / 2)  # window-local, from the top
+    print(f"TRH-BAND {o.arm} open_band_frame={[bx, by, bw, bh]} row_y={row_y} window={[wx, wy, ww, wh]}", flush=True)
+    toggle, back, forward = bx + bw / 6, bx + bw / 2, bx + bw * 5 / 6
+    content_x, content_y = ww / 2, min(320, wh / 2)
+    path = [("content", content_x, content_y), ("lights_gap", bx - 4, row_y), ("toggle", toggle, row_y),
+            ("back", back, row_y), ("forward", forward, row_y), ("tab_mid", ww / 2, row_y),
+            ("tab_right", ww - 40, row_y), ("content_below", ww - 40, content_y),
+            ("below_back", back, content_y), ("back_from_below", back, row_y), ("toggle_again", toggle, row_y)]
+
+    def screen(x, y):
+        return wx + x, wy + y
 
     # Real moves when posting works: the cursor arrives where the event put it. Else the CuaDriver warp, read back.
     start = screen(content_x, content_y)
