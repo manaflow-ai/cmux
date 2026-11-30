@@ -31,7 +31,8 @@ WORKFLOW = ROOT / ".github" / "workflows" / "risk-tier.yml"
 STEP = "Grade the pull request"
 
 # Stands in for the base's scripts/ci/risk_tier.py. Each call takes the next outcome from $PLAN (comma separated):
-# `graded`, `unread` (high, its sign-off read refused), `red` (a real held verdict, exit 1) or `limited:SECONDS` (refused, reset SECONDS from now).
+# `graded`, `unread` (high, its sign-off read refused), `red` (a real held verdict, exit 1), `dead` (no tier: a revoked
+# token or network error, exit 1) or `limited:SECONDS` (refused, reset SECONDS from now).
 FAKE_RISK_TIER = """import json, os, sys, time
 args = sys.argv[1:]
 log = os.environ["GRADE_LOG"]
@@ -45,6 +46,9 @@ if outcome == "graded":
 if outcome == "unread":
     out.write("tier=high\\nlabel=risk:high\\nready=false\\nsignoff_unread=true\\n")
     sys.exit(0)
+if outcome == "dead":
+    print("HTTP 401: Bad credentials", file=sys.stderr)
+    sys.exit(1)
 if outcome == "red":
     out.write("tier=normal\\nlabel=risk:normal\\nready=false\\nsignoff_unread=false\\n")
     sys.exit(1)
@@ -201,6 +205,20 @@ class RateLimitWait(unittest.TestCase):
         self.assertEqual(grades, ["app-token", "github-token", "pool-1"])
         self.assertEqual(sleeps, [])
         self.assertNotIn("ready=true", output.splitlines())
+
+    def test_a_dead_pool_token_hands_off_to_the_next(self) -> None:
+        # Review of cmux#68630: one revoked pool token must not turn every both-budgets-spent grade red.
+        rc, grades, sleeps, output = self.run_step("limited:1100,limited:1500,dead,graded", pool="pool-1 pool-2")
+        self.assertEqual(rc, 0)
+        self.assertEqual(grades, ["app-token", "github-token", "pool-1", "pool-2"])
+        self.assertEqual(sleeps, [])
+        self.assertIn("ready=true", output.splitlines())
+
+    def test_every_pool_token_dead_still_waits_on_the_app_or_job_token(self) -> None:
+        rc, grades, sleeps, _ = self.run_step("limited:100,limited:400,dead,dead,graded", pool="pool-1 pool-2")
+        self.assertEqual(rc, 0)
+        self.assertEqual(grades, ["app-token", "github-token", "pool-1", "pool-2", "app-token"])
+        self.assertEqual(len(sleeps), 1)
 
     def test_every_pool_token_spent_waits_on_the_soonest_reset_of_all(self) -> None:
         rc, grades, sleeps, _ = self.run_step("limited:400,limited:410,limited:900,limited:100,graded",
