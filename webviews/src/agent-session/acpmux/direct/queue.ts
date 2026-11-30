@@ -80,7 +80,15 @@ export function systemKindOf(msg: { _meta?: { provenance?: unknown } } | undefin
 }
 
 /// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one.
+/// acpmux's own prompt with words (a surge digest, the turn cap) reads as acpmux's tooling message
+/// once it runs (incomingMessage.ts `tooling`, #66461); while it waits it is still acpmux's note, apart
+/// from the steer rows, not another agent's message (Leo, 2026-11-24: "they should be separated out
+/// from the user visible steer ui area").
 export function withSystem(entry: QueuedPrompt, kind: string | undefined): QueuedPrompt {
+  if (kind && entry.message?.tooling === true && !entry.inbox && !entry.author) {
+    const { message: _tooling, ...rest } = entry;
+    return { ...rest, system: kind };
+  }
   if (!kind || entry.message || entry.inbox || entry.author) return entry;
   return { ...entry, system: kind };
 }
