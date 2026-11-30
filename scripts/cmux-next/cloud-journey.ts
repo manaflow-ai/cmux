@@ -141,7 +141,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
-import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
@@ -7693,8 +7693,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             }
             const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
             if (problem) throw new Error(problem);
-            if (!readings.some((r) => r.includes("holds a credential"))) throw new Error(detail);
-            return { value: null, detail };
+            // The team's other machines are not proof of a fork: run 9 read a setup VM and a failed one and passed while
+            // the fork never came. G3 holds only on a machine the fork route returned, after one job there.
+            throw new Error(`no fork was made: ${detail}`);
           }
           if (!fork) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
           try {
@@ -7706,10 +7707,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
               if (Date.now() - t0 > 180_000) throw new Error(`no exec on the fork ${fork} in 180 s`);
               await sleep(1_000);
             }
+            // Read right after the fork (the fork route scrubs before it answers, cmux-platform#2864), then again after
+            // one job there (a fork's job scrubs before it runs, cmux#68382): both must name no login.
             const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
-            const problem = forkProblem(reading);
-            if (problem) throw new Error(`${fork}: ${problem}`);
-            return { value: null, detail: `${parentNote}; fork ${fork}: ${authDetail(reading)}` };
+            const job = forkJobReading((await forkExec(`${GUEST}${FORK_JOB}`, 120_000)).stdout);
+            const after = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+            const detail = `${parentNote}; fork ${fork} right after the fork: ${authDetail(reading)}; one job: ${job.detail || "no frame"}; after it: ${authDetail(after)}`;
+            const problem = [forkProblem(reading) && `right after the fork, ${forkProblem(reading)}`, job.problem, forkProblem(after) && `after one job, ${forkProblem(after)}`].filter(Boolean).join("; ");
+            if (problem) throw new Error(`${fork}: ${problem} (${detail})`);
+            return { value: null, detail };
           } finally {
             await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
           }
