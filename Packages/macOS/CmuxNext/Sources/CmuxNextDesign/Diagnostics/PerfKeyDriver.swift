@@ -16,6 +16,8 @@ import CmuxNextWakeups
 ///
 /// It runs only while the key window is a child window (the chat's Chromium page window, key while its composer has the
 /// keyboard, `DebugKeyRoute`); with the shell window key a letter could reach a shortcut, so it refuses and says why.
+/// `focus: true` first gives the focused pane's chat composer the keyboard (``focusComposer``, set by the app) and
+/// waits up to ``focusFrames`` frames for its page window to become key.
 ///
 /// It times each letter as `perf.input_latency` does (``InputLatencyLog``): post time to the end of the main run-loop
 /// turn that handled it (`app_dispatch_*`), and to the display time of the first frame after that turn (`app_frame_*`).
@@ -28,6 +30,11 @@ public final class PerfKeyDriver {
     public nonisolated static let intervalRange = 0.03...2.0
     /// Frames to wait after the last key for its frame before the run ends anyway.
     static let tailFrames = 240
+    /// Frames `focus: true` waits for the composer's page window to become key.
+    static let focusFrames = 90
+    /// Gives the focused pane's chat composer the keyboard; false when no chat is shown there. Set by the app.
+    public var focusComposer: @MainActor () -> Bool = { false }
+    private var focusing = 0
     private lazy var client = FrameClient(owner: "perf.drive.keys", isAnimation: false, on: .app) { [weak self] tick in
         self?.frame(tick) ?? false
     }
@@ -53,7 +60,8 @@ public final class PerfKeyDriver {
         func number(_ key: String) -> Double? { (params[key] as? NSNumber)?.doubleValue }
         switch params["action"] as? String ?? "read" {
         case "start":
-            start(count: number("count") ?? 60, interval: (number("interval_ms") ?? 120) / 1_000)
+            start(count: number("count") ?? 60, interval: (number("interval_ms") ?? 120) / 1_000,
+                  focus: params["focus"] as? Bool == true)
         case "stop":
             finish()
         default:
@@ -62,13 +70,29 @@ public final class PerfKeyDriver {
         return report
     }
 
-    private func start(count: Double, interval: Double) {
+    private func start(count: Double, interval: Double, focus: Bool) {
         finish()
         (log, posted, letters, deletes, delivered, tail, target, error) = (InputLatencyLog(), [], 0, 0, 0, 0, [:], nil)
         guard count.isFinite, count >= 1, count <= Double(Self.maximumKeys), Self.intervalRange.contains(interval) else {
             error = "count must be 1 to \(Self.maximumKeys) and interval_ms 30 to 2000"
             return
         }
+        plan = KeyDrivePlan(count: Int(count), interval: interval)
+        if focus, NSApp.keyWindow?.parent == nil {
+            guard focusComposer() else {
+                error = "focus: no chat is shown in the focused pane"
+                return
+            }
+            // Its page window becomes key a few frames later; `frame` begins the run then.
+            focusing = Self.focusFrames
+            client.activate()
+            return
+        }
+        begin()
+    }
+
+    /// Types into the key window if it is a chat page; otherwise says why not.
+    private func begin() {
         guard let key = NSApp.keyWindow else {
             error = "no key window"
             return
@@ -79,7 +103,6 @@ public final class PerfKeyDriver {
             return
         }
         window = key
-        plan = KeyDrivePlan(count: Int(count), interval: interval)
         install()
         client.activate()
     }
@@ -119,6 +142,14 @@ public final class PerfKeyDriver {
     }
 
     private func frame(_ tick: FrameTick) -> Bool {
+        if focusing > 0 {
+            focusing -= 1
+            guard NSApp.keyWindow?.parent != nil || focusing == 0 else { return true }
+            focusing = 0
+            begin()
+            if window == nil { client.deactivate(); return false }
+            return true // keys start on the next frame, the plan's first
+        }
         log.frame(callbackAt: CACurrentMediaTime(), target: tick.targetTimestamp, refresh: tick.refreshInterval)
         guard let window, window.isKeyWindow else {
             if !plan.isDone { error = "the chat page stopped being the key window after \(letters + deletes) keys" }
@@ -165,6 +196,7 @@ public final class PerfKeyDriver {
             for _ in deletes..<letters { post(.delete, to: window) }
         }
         window = nil
+        focusing = 0
         client.deactivate()
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
@@ -175,7 +207,7 @@ public final class PerfKeyDriver {
     private var report: [String: Any] {
         let latency = log.report
         var report: [String: Any] = [
-            "driver": "measurement", "running": client.isActive, "letters": letters, "deletes": deletes,
+            "driver": "measurement", "running": client.isActive, "focusing": focusing > 0, "letters": letters, "deletes": deletes,
             // Letters the window's dispatch got (the key monitor saw them); fewer than `letters` means the key router or
             // another window took some: those are not timed.
             "delivered": delivered, "count": plan.count, "interval_ms": plan.interval * 1_000, "target": target,

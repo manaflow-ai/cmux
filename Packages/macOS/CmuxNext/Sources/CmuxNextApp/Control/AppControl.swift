@@ -40,7 +40,9 @@ final class AppControl {
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
         inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
-        driveKeys: PerfProbes.foundation { [driver = PerfKeyDriver()] in driver.handle($0) })
+        driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
+    /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
+    private let keyDriver = PerfKeyDriver()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -159,6 +161,11 @@ final class AppControl {
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
+        keyDriver.focusComposer = { [weak services] in // `perf.drive.keys {"focus": true}`: the focused pane's chat composer
+            guard let chat = services?.windows.active?.focusedPane?.shownChat else { return false }
+            chat.focusComposer()
+            return true
+        }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
