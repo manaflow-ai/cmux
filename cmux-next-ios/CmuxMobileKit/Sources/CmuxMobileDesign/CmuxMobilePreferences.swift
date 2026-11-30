@@ -47,6 +47,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
         /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
         public static let lanDirect = "cmuxMobile.settings.lanDirect"
+        /// Settings → Transport → Tailscale Carrier (off by default; `off`, `direct-only`, `on`); read at
+        /// each dial (`FFIMacLinkDialer.applyTailnetCarrierToCore`, the same key).
+        public static let tailnetCarrier = "cmuxMobile.settings.tailnetCarrier"
         /// Settings → Transport → Agent CLI Screen Changes (off by default): a Claude Code,
         /// Codex or opencode terminal comes as the cells that changed, not its PTY bytes.
         /// Read at each terminal attach (`DaemonTerminalSession.agentCLIHybridDefaultsKey`).
@@ -98,7 +101,7 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalPlainScroll = TerminalScrollDefault.plainScroll
     public static let defaultQuietCloudConnect = false
     public static let defaultTerminalZoomFullScreenApps = false
-    public static let defaultTerminalHistoryFind = true
+    public static let defaultTerminalHistoryFind = false
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultTabCardMonograms = false
     /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
