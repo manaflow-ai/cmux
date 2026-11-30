@@ -10,7 +10,7 @@ use cmux_window_rules::{
     tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
 
