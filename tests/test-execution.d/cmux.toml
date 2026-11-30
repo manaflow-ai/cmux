@@ -177,6 +177,10 @@ path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fixture_host_names.py"
 lane = "linux-guard"
 
