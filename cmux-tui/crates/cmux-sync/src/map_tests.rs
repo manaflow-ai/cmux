@@ -109,6 +109,34 @@ fn a_key_overwritten_a_thousand_times_keeps_one_edit_in_its_snapshot() {
     assert_eq!(old.snapshot().history.len(), 2, "a snapshot that kept beaten edits drops them");
 }
 
+/// A journal replayed over its base gives back the replica that wrote it, history too: an
+/// edit a later line beats leaves the history as it did live (`win`, #66822). The replay kept
+/// every edit it read, so each restart grew the history again (acpmux
+/// hub::synced::tests::a_restart_gets_back_edits_kept_only_in_the_journal, run 46297576926).
+#[test]
+fn a_replayed_journal_keeps_only_each_keys_winner_as_the_writer_did() {
+    let mut a = r("a");
+    let base = a.snapshot();
+    let mut lines = Vec::new();
+    for (i, v) in ["typing", "typing more", "done"].into_iter().enumerate() {
+        let d = a.set(k("draft"), k(v), i as u64);
+        lines.push(a.journal_line(d.entries));
+    }
+    let d = a.set(k("title"), k("t"), 9);
+    lines.push(a.journal_line(d.entries));
+    let mut b: R = Replica::restore(base);
+    for line in lines.iter().cloned() {
+        b.replay(line);
+    }
+    assert_eq!(b.snapshot(), a.snapshot());
+    assert_eq!(b.snapshot().history.len(), 2, "{:?}", b.snapshot().history);
+    // Replayed again (a crash before the journal went), nothing changes.
+    for line in lines {
+        b.replay(line);
+    }
+    assert_eq!(b.snapshot(), a.snapshot());
+}
+
 #[test]
 fn a_local_edit_after_a_far_remote_stamp_wins_the_round_trip() {
     let (mut remote, mut local) = (r("remote"), r("local"));

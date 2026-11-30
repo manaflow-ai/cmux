@@ -11,7 +11,7 @@ fn only_a_last_handed_off_line_hands_off() {
 #[test]
 fn a_handed_off_end_into_an_idle_chat_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
-    let mut out = bg_run::Spool::create(dir.path(), "t1", 0).unwrap();
+    let mut out = bg_run::Spool::create(dir.path(), "t1", 1 << 20).unwrap();
     out.write(b"o/r#1 requested\nacpmux: handed off: the land queue tells you\n").unwrap();
     let mark = dir.path().join("t1.notified");
     assert!(!drops_end(dir.path(), "t1", false, true, &mark), "a failure is news");
@@ -19,7 +19,7 @@ fn a_handed_off_end_into_an_idle_chat_is_dropped() {
     assert!(!mark.exists());
     assert!(drops_end(dir.path(), "t1", true, true, &mark));
     assert!(mark.exists(), "a dropped end counts as sent");
-    let mut plain = bg_run::Spool::create(dir.path(), "t2", 0).unwrap();
+    let mut plain = bg_run::Spool::create(dir.path(), "t2", 1 << 20).unwrap();
     plain.write(b"done\n").unwrap();
     assert!(!drops_end(dir.path(), "t2", true, true, &dir.path().join("t2.notified")));
 }

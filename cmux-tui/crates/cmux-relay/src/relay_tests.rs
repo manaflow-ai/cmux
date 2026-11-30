@@ -11,6 +11,7 @@ use tokio_tungstenite::tungstenite::http::{HeaderValue, header::ORIGIN};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use super::*;
+use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const RELAY_CONTROL_CONFORMANCE: &str =
     include_str!("../../cmux-remote-protocol/tests/fixtures/relay-control-v1.jsonl");
