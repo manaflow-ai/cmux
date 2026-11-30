@@ -4,7 +4,7 @@ name: cmux VM Cloud adapter
 on:
   push:
     branches: ["codex/vm-api-cloud-*"]
-    paths: ["backend/**", "libs/vm-instance-identity/**", "workers/cmux-vm/sdk/**", "workers/cmux-vm/src/**", ".github/workflows/cmux-vm-cloud.yml"]
+    paths: ["backend/**", "libs/vm-instance-identity/**", "workers/cmux-vm/sdk/**", "workers/cmux-vm/src/**", ".github/workflows/cmux-vm-cloud.yml", "scripts/ci/toolchain-r2.sh"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths: ["workers/cmux-vm/sdk/**", "workers/cmux-vm/src/**", "libs/vm-instance-identity/**", "backend/apps/api/src/team-vm-api*", "backend/apps/api/test/team-vm-api*", ".github/workflows/cmux-vm-cloud.yml"]
