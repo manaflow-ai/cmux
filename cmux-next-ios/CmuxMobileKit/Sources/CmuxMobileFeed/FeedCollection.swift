@@ -191,6 +191,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var rowsSettled = true
     /// Rows the list lets hold a web view now (`syncWebBodies`).
     private let webRows = NSHashTable<FeedRowCell>.weakObjects()
+    /// Web bodies measured ahead whose heights wait for the next run-loop turn (`measuredAhead`).
+    private var measuredAheadIDs: Set<String> = []
     private var lastScroll: CFTimeInterval = 0
     private var settleTask: Task<Void, Never>?
     private var replyChats: [String: AgentChatStore] = [:]
@@ -1155,6 +1157,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let maxY = max(-collectionView.adjustedContentInset.top,
                        collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let y = min(frame.minY - collectionView.adjustedContentInset.top, maxY)
+        // Moving from now: what is measured before its first frame waits too (`applyHeldHeights`).
+        if animated { markMoving() }
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
     }
 
@@ -1191,7 +1195,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// rows are laid out off the main thread, so they scroll in with their layout ready.
     func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
         guard let dataSource else { return }
-        let keys = indexPaths.filter { $0.section != 0 }.compactMap { dataSource.itemIdentifier(for: $0) }
+        let ids = indexPaths.filter { $0.section != 0 }.compactMap { dataSource.itemIdentifier(for: $0) }
+        // Rows already laid out measure their web bodies now; the others once their layouts arrive.
+        measureAhead(ids.compactMap { id in items[id].flatMap { layouts.cached(key(for: $0)) } })
+        layOutAhead(ids)
+    }
+
+    /// Lays `ids` out off the main thread (those not laid out or sized yet), then measures their web bodies.
+    private func layOutAhead(_ ids: [String]) {
+        let keys = ids
             .filter { !prefetching.contains($0) && shownHeights[$0] == nil }
             .compactMap { id in items[id].map { key(for: $0) } }
             .filter { layouts.cached($0) == nil }
@@ -1204,14 +1216,59 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    var stored: [FeedRowLayout] = []
                     for layout in built {
                         let id = layout.key.item.id
                         self.prefetching.remove(id)
                         // A row that changed meanwhile is laid out when it shows.
                         guard let item = self.items[id], self.key(for: item) == layout.key else { continue }
                         self.layouts.store(layout, for: layout.key)
+                        stored.append(layout)
                     }
+                    self.measureAhead(stored)
                 }
+            }
+        }
+    }
+
+    /// Web bodies of rows about to scroll in are measured now, off screen, by the renderer's one measurer:
+    /// the row comes in at its own height, and its web view's paint does not move it (or the rows after it).
+    private func measureAhead(_ rows: [FeedRowLayout]) {
+        for layout in rows {
+            guard case .web(let markdown, _, _) = layout.body.content, layout.key.state.webHeight == nil else { continue }
+            let id = layout.key.item.id
+            WebMarkdownRenderer.shared.measure(markdown, style: .body, width: layout.body.frame.width) { [weak self] height in
+                self?.measuredAhead(id, markdown: markdown, height: height)
+            }
+        }
+    }
+
+    /// A height measured ahead: the row keeps it. Rows the table has not sized yet take it when they come in
+    /// (`heightForRowAt` lays them out with it); rows it has sized take it in the settle batch, with the heights
+    /// their web views drew while the Feed moved (`applyHeldHeights`).
+    private func measuredAhead(_ id: String, markdown: String, height: CGFloat) {
+        guard let item = items[id], item.markdown == markdown, states[id]?.webHeight == nil else { return }
+        guard shownHeights[id] == nil else {
+            heldHeights[id] = (markdown, height)
+            return applyHeldHeights()
+        }
+        states[id, default: FeedRowState()].webHeight = Double(height)
+        measuredAheadIDs.insert(id)
+        guard measuredAheadIDs.count == 1 else { return }
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let ids = Array(self.measuredAheadIDs)
+                self.measuredAheadIDs.removeAll()
+                // Laid out again with the height, off the main thread; a row the table sized meanwhile takes it
+                // once the Feed is still.
+                self.layOutAhead(ids.filter { self.shownHeights[$0] == nil })
+                for id in ids where self.shownHeights[id] != nil {
+                    guard let height = self.states[id]?.webHeight, let markdown = self.items[id]?.markdown else { continue }
+                    self.states[id]?.webHeight = nil
+                    self.heldHeights[id] = (markdown, CGFloat(height))
+                }
+                self.applyHeldHeights()
             }
         }
     }
