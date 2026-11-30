@@ -2023,7 +2023,7 @@ fn early_request(address: std::net::SocketAddr) -> ConnectRequest {
 }
 
 /// A registration's config as its loop holds it: the endpoint already the WebSocket URL.
-fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
+pub(super) fn standby_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
         endpoint: Url::parse(&format!("ws://{address}/v1/relay")).unwrap(),
         slot: "standby-slot".into(),

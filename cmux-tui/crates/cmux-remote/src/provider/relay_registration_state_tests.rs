@@ -250,11 +250,9 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
 /// The daemon config these tests register with.
 fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
     RelayDaemonConfig {
-        // struct-literal-ok: the one place these tests build it; a new field fails here alone
         endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
         slot: "clock-jump-slot".into(),
         ticket: String::new(),
-        maximum_frame_bytes: 65_535,
-        control_timeout: Duration::from_secs(2),
+        ..super::tests::standby_config(address)
     }
 }
