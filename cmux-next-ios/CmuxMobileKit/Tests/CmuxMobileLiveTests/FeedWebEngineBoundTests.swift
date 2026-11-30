@@ -220,6 +220,10 @@ import UIKit
     @Test func anAccessibilityWalkOfEveryRowMakesNoWebViews() async {
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
+            // The rows on screen have painted and taken their own heights: no row comes on screen during the walk
+            // because a row above it changed height (that row would rightly take a web view).
+            await Self.wait(seconds: 8) { Self.onScreenCells(rig.table).allSatisfy { Self.webHost(in: $0)?.isPainted == true } }
+            await Self.idle(rig.window, seconds: 0.3)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
             var kept: [UITableViewCell] = []
