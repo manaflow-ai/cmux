@@ -224,8 +224,11 @@ public final class PersonalStore {
     public func walkRows(session: String, anchors: [Int?], group: (Int) -> Void, row: (PersonalWorkspace) -> Void) {
         _ = workspaces
         let count = workspaceOrder.count
-        let placed = anchors.enumerated().compactMap { item in item.element.flatMap { (0..<count).contains($0) ? (item.offset, $0) : nil } }
-            .sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }
+        var placed: [(Int, Int)] = []
+        for (offset, anchor) in anchors.enumerated() {
+            if let anchor, anchor >= 0, anchor < count { placed.append((offset, anchor)) }
+        }
+        placed.sort { (lhs: (Int, Int), rhs: (Int, Int)) -> Bool in lhs.1 == rhs.1 ? lhs.0 < rhs.0 : lhs.1 < rhs.1 }
         var pending = placed.makeIterator(), upcoming = pending.next()
         for (position, own) in zip(workspacePositionsBySession[session] ?? [], workspaceOrderBySession[session] ?? []) {
             while let anchor = upcoming, anchor.1 <= position { group(anchor.0); upcoming = pending.next() }
