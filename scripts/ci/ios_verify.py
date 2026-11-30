@@ -841,13 +841,47 @@ SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH
 SCRIPTS_AT: Path | None = None
 
 
+def manifest_toolchain(argv: list[str], cwd: Path) -> str | None:
+    """The channel pinned by the rust-toolchain.toml nearest a cargo command's --manifest-path, or None.
+
+    rustup reads rust-toolchain.toml from the working directory only, not from the manifest's directory. flows.json's
+    `cargo check --manifest-path cmux-next-ios/rust/Cargo.toml` runs at the repo root, where no toolchain file is, so
+    on a host with no rustup default it failed before compiling ("no default is configured"; cmux#69693's proof on a
+    lane VM, 2026-11-30), a red unrelated to the PR. The script now runs on the toolchain its crate pins."""
+    if not argv or Path(argv[0]).name != "cargo":
+        return None
+    manifest = next((a.split("=", 1)[1] for a in argv if a.startswith("--manifest-path=")), None)
+    if manifest is None and "--manifest-path" in argv[:-1]:
+        manifest = argv[argv.index("--manifest-path") + 1]
+    if manifest is None:
+        return None
+    d = (cwd / manifest).resolve().parent
+    for parent in (d, *d.parents):
+        for name in ("rust-toolchain.toml", "rust-toolchain"):
+            f = parent / name
+            if f.is_file():
+                text = f.read_text(errors="replace")
+                m = re.search(r'^\s*channel\s*=\s*"([^"]+)"', text, re.M)
+                if m:
+                    return m.group(1)
+                line = text.strip().splitlines()[0].strip() if text.strip() else ""
+                return line if line and "=" not in line and "[" not in line else None
+        if parent == cwd.resolve():
+            break
+    return None
+
+
 def run_script(script: str) -> dict:
     t0 = time.monotonic()
     cwd, env = REPO_ROOT, None
     if SCRIPTS_AT is not None:
         cwd, env = SCRIPTS_AT, {k: v for k, v in os.environ.items() if k not in SCRUBBED}
+    argv = shlex.split(script)
+    toolchain = manifest_toolchain(argv, Path(cwd))
+    if toolchain and not (env if env is not None else os.environ).get("RUSTUP_TOOLCHAIN"):
+        env = {**(env if env is not None else os.environ), "RUSTUP_TOOLCHAIN": toolchain}
     try:
-        p = subprocess.run(shlex.split(script), capture_output=True, text=True, cwd=cwd, env=env)
+        p = subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env)
     except FileNotFoundError as e:
         # A tool this machine lacks (cargo on a Linux runner without Rust) cannot judge the script: skipped, as a
         # macOS-only helper's exit 2 is, never a pass. pr-pipeline's own jobs build the same code.
