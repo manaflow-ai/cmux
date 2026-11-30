@@ -8,13 +8,15 @@ import {
   ShiftSampler,
   startRenderCounts,
 } from "./renderCounts";
+import { settleReact } from "../../../test/support/domTeardown";
 
 // The hook must be in place before react-dom loads, so react-dom is imported after it here, as main.tsx does.
 installRenderHook();
 const { createRoot } = await import("react-dom/client");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
