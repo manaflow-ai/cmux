@@ -4470,10 +4470,12 @@ export function layoutConversation(
       ? carry.layout
       : undefined;
   const carryRows = carry?.rows;
-  // Kept rows keep their record only from the layout it was made for. Their edges are checked above
-  // (the last kept row that draws is placed again when the rows after it changed its edge).
-  if (carried && start > 0 && !(previous?.layout === carry.layout && previous.rows === carry.rows))
-    carried.fill(0, 0, start);
+  if (carried && start > 0) {
+    // Kept rows keep their record only from the layout it was made for. The last kept row that draws
+    // has its edge checked above; a kept row after it that draws nothing has not.
+    if (!(previous?.layout === carry.layout && previous.rows === carry.rows)) carried.fill(0, 0, start);
+    else if (carryLimit < start) carried.fill(0, drawsNothing(rows[carryLimit]!) ? carryLimit : carryLimit + 1, start);
+  }
   // The latest message is known for the layout rows are carried from, by the same rows.
   const messages = new MessagePlacement(rows, carryFrom ?? previous?.layout);
   const { gaps, marks, tops, heights } = buffers
