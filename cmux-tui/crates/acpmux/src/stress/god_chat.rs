@@ -365,6 +365,11 @@ fn costs(bytes: u64) -> Costs {
         };
         for i in 0..warm {
             hub.append(&session, "in", "agent_message_chunk", delta(i));
+            // Paced like the loop below: an unpaced warm-up outruns the ring under CPU load and
+            // lags a reader before the measured stream starts (run 46338597157: "fewest 0").
+            if i % 16 == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
         }
         let rss_before = rss_bytes().unwrap_or(0) as f64;
         let (read, written) = (process_read(), process_written());
@@ -387,8 +392,11 @@ fn costs(bytes: u64) -> Costs {
         let rss_per_delta = (rss_bytes().unwrap_or(0) as f64 - rss_before).max(0.0) / ops;
         let (mut short_readers, mut least_seen) = (0, DELTAS);
         for reader in readers {
-            let (seen, _lagged) = reader.await.unwrap();
-            short_readers += usize::from(seen < DELTAS);
+            let (seen, lagged) = reader.await.unwrap();
+            // A reader the hub told it lagged (`_acpmux/lagged`) owes a re-read of
+            // `_acpmux/events` by design, so missing deltas then is not loss; one that missed
+            // deltas and was never told is.
+            short_readers += usize::from(seen < DELTAS && !lagged);
             least_seen = least_seen.min(seen);
         }
         // The stalled watcher's connection holds what it owes in its outbound queue, bounded in

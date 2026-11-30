@@ -493,6 +493,7 @@ impl Peer {
                     silence_due = Some(now + (cap - silent));
                 } else {
                     self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
+                    self.silence_ended.store(true, Ordering::SeqCst);
                     break Err(self.deadline_passed(format!(
                         "peer stopped answering ({}s without a frame)",
                         silent.as_secs()
@@ -1236,14 +1237,13 @@ impl Peer {
                     // (`write_within`): only `budget` with no byte taken drops the link.
                     match write_within(sink.send(Frame::Text(text.into())), budget, wake_probe, wrote).await.ok_or(()) {
                         Ok(Ok(())) => {
-                            // Once the prompt frame reaches the socket, the remote may have
-                            // accepted it even if its acceptance notification is still queued
-                            // behind the frame that caused this link to drop. Retain it for the
-                            // durable outcome lookup across reconnects.
-                            if let Some(key) = prompt_key
-                                && let Some(prompt) = self.prompts.lock_or_recover().get_mut(key)
-                            {
-                                prompt.accepted = true;
+                            // Written, the remote may have accepted it with the ack queued behind the
+                            // frame that dropped this link: keep it for the outcome lookup on reconnect.
+                            if let Some(key) = prompt_key {
+                                crate::gauges::prompt_legs().written(&self.name, key);
+                                if let Some(prompt) = self.prompts.lock_or_recover().get_mut(key) {
+                                    prompt.accepted = true;
+                                }
                             }
                         }
                         Ok(Err(e)) => break Err(e.to_string()),

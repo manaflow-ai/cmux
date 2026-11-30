@@ -68,6 +68,8 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     // The chat size sweep's sizes (`chat_size_sweep`).
     "ACPMUX_CHAT_SIZES",
     "ACPMUX_CHAT_SIM_BIN",
+    // `1`: read glibc in-use vs kept bytes at each sweep phase (`malloc_at`).
+    "ACPMUX_CHAT_SIZE_MALLOC",
     // The fleet's output directory, not a credential: keep the bounded daemon-log artifacts.
     "FAST_CHECKS_OUT",
     "ACPMUX_GOD_DHAT",
@@ -2475,6 +2477,17 @@ fn size_run(label: &str, bytes: u64) -> Value {
     rpc.notes.clear();
     let cold_all_logs = wait_all_logs_within(&mut rpc, SIZE_ALL_LOGS);
     let (rss_after_load, _) = daemon.rss();
+    // ACPMUX_CHAT_SIZE_MALLOC=1: glibc's own count (in use against free but kept) at each phase,
+    // through `_acpmux/heap_profile`, which trims after it reads: a diagnostic run, not a measure.
+    let malloc_probe = std::env::var("ACPMUX_CHAT_SIZE_MALLOC").is_ok_and(|v| v == "1");
+    let mut malloc_phases = serde_json::Map::new();
+    let mut malloc_at = |rpc: &mut Rpc, phase: &str, rss: u64| {
+        if malloc_probe {
+            let reply = rpc.call("_acpmux/heap_profile", json!({})).unwrap_or_else(|e| e);
+            malloc_phases.insert(phase.into(), json!({"rss": rss, "malloc": reply["malloc"]}));
+        }
+    };
+    malloc_at(&mut rpc, "load", rss_after_load);
 
     // Metadata saying idle is not enough: startup can restore queued work from the log.
     // Reject that workload instead of attributing its work to opening a settled history.
@@ -2516,6 +2529,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     // after the last request (cmux_tui_platform::malloc_quiet_trim). Read right after the attach
     // rounds, "idle" was the burst's own pages still held (rssAfterAttach keeps that number).
     let (rss_after_attach, _) = daemon.rss();
+    malloc_at(&mut rpc, "attach", rss_after_attach);
     std::thread::sleep(cmux_tui_platform::malloc_quiet_trim::QUIET + Duration::from_secs(1));
     let (rss_idle, _) = daemon.rss();
     let (rss_idle_anon, rss_idle_file) = daemon.rss_split();
@@ -2589,7 +2603,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         &mut rpc,
         floor.as_deref_mut(),
         "_acpmux/events",
-        rounds,
+        PROMPT_PAGE_ROUNDS,
         &prepared,
         |_| prompt_page(&id, last),
         |f, _| prompt_page(&f.id, f.last),
@@ -2613,6 +2627,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         floor_daemon.stop();
     }
     let (rss_after_reads, _) = daemon.rss();
+    malloc_at(&mut rpc, "reads", rss_after_reads);
 
     // Typing: a prompt to its first token; the first starts the agent host.
     let (mut sends, mut send_error) = (vec![], Value::Null);
@@ -2628,6 +2643,8 @@ fn size_run(label: &str, bytes: u64) -> Value {
     let first_send_ms = sends.first().map(|us| us / 1000);
     let later_sends = sends.get(1..).unwrap_or_default();
     let (rss, peak_rss) = daemon.rss();
+    malloc_at(&mut rpc, "sends", rss);
+    let malloc_phases = Value::Object(malloc_phases);
     let last_before_restart =
         rpc.call("_acpmux/attach", app_attach(&id)).ok().and_then(|a| a["lastSeq"].as_u64());
     drop(rpc);
@@ -2726,7 +2743,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     drop(rpc);
     daemon.stop();
     let home_bytes: u64 = home_files(&home).values().sum();
-    let result = json!({
+    let mut result = json!({
         "size": label, "source": source, "bytes": bytes, "logBytes": w.bytes, "records": w.records,
         "turns": w.turns, "lastSeq": w.last_seq, "segments": segments,
         "loadedLastSeq": last, "generatorMaxLineBytes": (source == "coord-sim").then_some(20 << 10),
@@ -2781,6 +2798,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "secondRestartPeakRss": second_peak_rss,
         "homeBytes": home_bytes, "freeBytes": free,
     });
+    result["mallocPhases"] = malloc_phases;
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
@@ -2870,6 +2888,14 @@ fn a_short_measured_page_is_an_error() {
 /// Prompts in the size sweep's fixed prompt-index page: as many as the 1 MB fixture holds.
 const PROMPT_PAGE_ROWS: u64 = 5;
 
+/// How many prompt-page reads each size times, paired with the floor's. The page is a 40 to 90 us
+/// read, so with [`ROUNDS`] a runner's scheduling set its median: three ladders at one head read
+/// 1G/1M at 0.71x, 1.21x and 1.60x, and its 100M 1.36x one run and 0.80x another, more than any
+/// size moved it. A hundred reads cost under 20 ms a size. Leo, 2026-11-19: "we need to be able to
+/// have infinite chats, infinitely long chats, that sort of thing on, you know, current day
+/// hardware".
+const PROMPT_PAGE_ROUNDS: u64 = 100;
+
 /// What each size costs against the first (1 MB): the numbers of the goal (open, scroll,
 /// typing, memory), and the startup loads beside them, which are not in the max.
 const SIZE_RATIO_KEYS: [&str; 16] = [
@@ -2922,6 +2948,42 @@ fn size_ratios(base: &Value, size: &Value) -> (Value, Option<(String, f64)>) {
     (Value::Object(ratios), max)
 }
 
+/// The 1 MB baseline every ratio divides by: each ratio metric's median over `ACPMUX_CHAT_BASE_RUNS`
+/// runs (default 3), in the first run's result. One run's RSS moves by about 10% on the same host
+/// and head (1M peakRss 108-118 MB over four fleet runs at one head, 1G steady at 131-133 MB), so
+/// a single low baseline moved the goal's max as much as the fixes it judged. Each run prints its
+/// own `CHAT-SIZE-BASE-RUN` line; a failed run is the result, so the sweep still reports it.
+fn baseline_run(label: &str) -> Value {
+    let runs = std::env::var("ACPMUX_CHAT_BASE_RUNS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(3);
+    let all: Vec<Value> = (0..runs).map(|_| size_run(label, parse_size(label))).collect();
+    for (i, run) in all.iter().enumerate() {
+        println!("CHAT-SIZE-BASE-RUN {i} {run}");
+    }
+    if let Some(failed) = all.iter().find(|r| size_failure(r).is_some()) {
+        return failed.clone();
+    }
+    let mut base = all[0].clone();
+    for key in SIZE_RATIO_KEYS.iter().chain(SIZE_LOAD_KEYS.iter()) {
+        let mut values: Vec<f64> =
+            all.iter().filter_map(|r| r.pointer(key).and_then(Value::as_f64)).collect();
+        if values.is_empty() {
+            continue;
+        }
+        values.sort_by(f64::total_cmp);
+        let n = values.len();
+        let median =
+            if n % 2 == 1 { values[n / 2] } else { (values[n / 2 - 1] + values[n / 2]) / 2.0 };
+        if let Some(slot) = base.pointer_mut(key) {
+            *slot = if slot.is_u64() { json!(median.round() as u64) } else { json!(median) };
+        }
+    }
+    base
+}
+
 /// The sweep: `CHAT-SIZE {...}` per size, `CHAT-SIZE-RATIO {...}` per size against the first,
 /// and `infinite_chat_size_ratio_max <ratio> <key> <size>` (the daemon's part of the goal).
 /// Manual, on Linux CI (release): `ACPMUX_CHAT_SIZES=1M,100M,1G,4G cargo test -p acpmux --release
@@ -2934,7 +2996,11 @@ fn chat_size_sweep() {
     let mut results: Vec<Value> = vec![];
     let mut worst: Option<(String, f64, String)> = None;
     for label in sizes.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let result = size_run(label, parse_size(label));
+        let result = if results.is_empty() {
+            baseline_run(label)
+        } else {
+            size_run(label, parse_size(label))
+        };
         println!("CHAT-SIZE {result}");
         println!("{}", page_cost_line(label, &result));
         // Its own line: the result above is cut short in a CI log, and these say which fold
