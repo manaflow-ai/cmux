@@ -60,11 +60,38 @@ final class MachineRegistry {
         self.updates = updates
     }
 
-    /// Local first, then Cloud machines, then SSH machines, then servers.
-    var daemons: [DaemonService] { [local] + remoteDaemons }
+    /// Local first, then Cloud machines, then SSH machines, then servers: one array, sized once.
+    var daemons: [DaemonService] {
+        var all: [DaemonService] = []
+        all.reserveCapacity(1 + remoteCount)
+        all.append(local)
+        forEachRemote { all.append($0) }
+        return all
+    }
 
-    /// Every daemon that is not the local one.
-    var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
+    /// Every daemon that is not the local one, as a new array. A pass that runs per publish or per observed change walks
+    /// them with ``forEachRemote(_:)`` instead: building and freeing this array (3 joins, a retain and release per
+    /// machine) on every topology publish was field hang 5a7451ac82 (2.7-4.4 s on Leo's NIGHTLY).
+    var remoteDaemons: [DaemonService] {
+        remoteListBuilds &+= 1
+        var all: [DaemonService] = []
+        all.reserveCapacity(remoteCount)
+        forEachRemote { all.append($0) }
+        return all
+    }
+
+    /// How many remote daemons there are, building nothing.
+    var remoteCount: Int { cloud.count + ssh.count + servers.count }
+
+    /// Each remote daemon in ``remoteDaemons`` order, building no array.
+    func forEachRemote(_ body: (DaemonService) throws -> Void) rethrows {
+        for session in cloud { try body(session.daemon) }
+        for session in ssh { try body(session.daemon) }
+        for session in servers { try body(session.daemon) }
+    }
+
+    /// How many times ``remoteDaemons`` built its array (a test reads it to prove a pass builds none).
+    @ObservationIgnored private(set) var remoteListBuilds = 0
 
     func session(_ machineID: String) -> CloudMachineSession? {
         cloud[key: machineID]
