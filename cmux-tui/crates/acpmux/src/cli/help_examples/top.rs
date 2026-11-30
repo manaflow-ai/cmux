@@ -53,6 +53,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine-logout",
+        &[
+            (
+                "Break glass: sign this machine out of every provider and check none stays",
+                "acpmux machine-logout",
+            ),
+            ("Only Codex, as JSON", "acpmux --json machine-logout --provider codex"),
+        ],
+    ),
+    (
         "pr-wait",
         &[
             (
@@ -123,7 +133,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "care paused-clean",
         &[
-            ("Print what a paused machine's clean would remove", "acpmux care paused-clean ~/src/app"),
+            (
+                "Print what a paused machine's clean would remove",
+                "acpmux care paused-clean ~/src/app",
+            ),
             (
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
@@ -531,6 +544,57 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     ("role ls", &[("List every role and successor entry here", "acpmux role ls")]),
+    (
+        "gh-read",
+        &[
+            (
+                "A pull request's checks through this machine's one poller",
+                "acpmux gh-read repos/manaflow-ai/cmux/commits/main/check-runs",
+            ),
+            (
+                "Take a kept answer up to 5 minutes old",
+                "acpmux gh-read repos/manaflow-ai/cmux/pulls/1 --fresh 300",
+            ),
+        ],
+    ),
+    (
+        "scorecard replay",
+        &[
+            (
+                "Check every recorded session against the cache invariants",
+                "acpmux scorecard replay",
+            ),
+            (
+                "Check a fixture copy of a state directory, as CI does",
+                "acpmux scorecard replay --home ./fixtures/state",
+            ),
+        ],
+    ),
+    ("restore", &[("Bring an archived chat back, its log too", "acpmux restore my-chat")]),
+    (
+        "care",
+        &[
+            ("The disk, its budget and what each family would free", "acpmux care status"),
+            ("A pass now, under the budget", "acpmux care clean"),
+        ],
+    ),
+    ("care status", &[("The disk, its budget and forecast", "acpmux care status")]),
+    (
+        "care clean",
+        &[
+            ("Report what a pass would free, acting on nothing", "acpmux care clean --dry-run"),
+            ("Clean only worktrees", "acpmux care clean --family worktrees"),
+        ],
+    ),
+    ("care why", &[("Why a path was kept or removed", "acpmux care why ~/wt/old-branch")]),
+    (
+        "care tick",
+        &[
+            ("Run a pass if one is due, as the timer does", "acpmux care tick"),
+            ("Run it even with auto cleanup off", "acpmux care tick --force"),
+        ],
+    ),
+    ("care install-timer", &[("Run the tick every five minutes", "acpmux care install-timer")]),
     (
         "gh-read",
         &[
