@@ -370,6 +370,9 @@ pub enum GroupBy {
 pub struct Grouping {
     #[serde(default)]
     pub by: GroupBy,
+    /// `sidebar.folderlessUngrouped`: Group by Folder draws the "no folder" rows with no header.
+    #[serde(default)]
+    pub folderless_ungrouped: bool,
     #[serde(default)]
     pub by_status: bool,
     #[serde(default)]
@@ -2195,7 +2198,9 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
                 sid.clone(),
             );
             header.child_count = indices.len();
-            b.push(header);
+            if !(folder.is_empty() && o.grouping.folderless_ungrouped) {
+                b.push(header);
+            }
             if o.settled.is_empty() && o.automatic.is_empty() {
                 for index in indices {
                     if let Some(entry) = nodes.get(index) {
