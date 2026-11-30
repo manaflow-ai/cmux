@@ -293,6 +293,35 @@ class PlanAndJudgeTest(unittest.TestCase):
         self.assertEqual((plan["base"], plan["suites"]), ("b" * 40, ["web"]))
         self.assertEqual(pmb.plan_batch("a" * 40, [], self.suites, lambda base: [])["suites"], ["web", "rust"])
 
+    def test_cadence_suite_runs_once_per_window_reached_since_it_last_ran(self) -> None:
+        suites = {**self.suites, "sweep": pmb.Suite("sweep", "sweep.yml", ["cmux-tui/crates/acpmux/**"], {}, every_hours=20)}
+        now = pmb.parse_time("2026-11-30T12:00:00Z")
+        runs = [run(3, "b" * 40, "2026-11-30T09:00:00Z"), run(2, "c" * 40, "2026-11-30T05:00:00Z"),
+                run(1, "d" * 40, "2026-11-29T10:00:00Z")]
+        paths = {"b" * 40: [], "c" * 40: [], "d" * 40: ["cmux-tui/crates/acpmux/src/x.rs"]}
+        # It last ran on run 1, 26 h ago: due, and reached by the acpmux change since run 1 though not since run 3.
+        plan = pmb.plan_batch("a" * 40, runs, suites, paths.__getitem__, ran=lambda rid, key: rid == 1, now=now)
+        self.assertEqual((plan["suites"], plan["held"]), (["sweep"], []))
+        # It ran on run 2, 7 h ago: held, whatever the paths say.
+        plan = pmb.plan_batch("a" * 40, runs, suites, lambda base: ["cmux-tui/crates/acpmux/src/x.rs"],
+                              ran=lambda rid, key: rid == 2, now=now)
+        self.assertEqual((plan["suites"], plan["held"]), (["rust"], ["sweep"]))
+        # Due but nothing it reaches changed since it last ran: not picked.
+        plan = pmb.plan_batch("a" * 40, runs, suites, lambda base: [], ran=lambda rid, key: rid == 1, now=now)
+        self.assertEqual(plan["suites"], [])
+        # Never seen in the lookback: runs. POST_MERGE_CADENCE=0: every batch again.
+        self.assertIn("sweep", pmb.plan_batch("a" * 40, runs, suites, lambda base: ["cmux-tui/crates/acpmux/src/x.rs"],
+                                              ran=lambda rid, key: False, now=now)["suites"])
+        with unittest.mock.patch.dict(os.environ, {pmb.CADENCE_ENV: "0"}):
+            plan = pmb.plan_batch("a" * 40, runs, suites, lambda base: ["cmux-tui/crates/acpmux/src/x.rs"],
+                                  ran=lambda rid, key: rid == 2, now=now)
+            self.assertIn("sweep", plan["suites"])
+
+    def test_suite_ran_ignores_skipped_jobs(self) -> None:
+        self.assertTrue(pmb.suite_ran([{"name": "sweep / acpmux simulation sweep", "conclusion": "failure"}], "sweep"))
+        self.assertFalse(pmb.suite_ran([{"name": "sweep / acpmux simulation sweep", "conclusion": "skipped"},
+                                        {"name": "sweeper / x", "conclusion": "success"}], "sweep"))
+
     def test_plan_skips_a_batch_whose_judge_never_succeeded(self) -> None:
         # Drill-2 (2026-11-21): run 2's plan died, so it tested nothing; the base is run 1's head.
         runs = [run(2, "b" * 40, "2026-11-21T10:00:00Z"), run(1, "c" * 40, "2026-11-21T09:00:00Z")]
