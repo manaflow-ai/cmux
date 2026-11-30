@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""No new workflow step or CI script reads its own run's jobs or artifacts over REST with the job's GITHUB_TOKEN.
+
+Why: every workflow's github.token draws on one REST bucket for the repository's installation (the Actions
+endpoints, a run's jobs and artifacts among them, share one counter). When it is spent GitHub answers HTTP 403,
+"API rate limit exceeded for installation", even with `actions: read`. A job that learns its own run's verdicts from
+that bucket loses them exactly when CI is busiest:
+- cmux-next-base-linux.yml's `record` job read the legs' verdicts from /actions/runs/RUN/attempts/N/jobs. It got
+  403 on all 4 tries in runs 46206931100 and 46224109531 (11-29) and in 2 of 3 runs on 11-28, so no green tip was
+  recorded and every base run routed wide. cmux#66476 moved it to per-leg `base-green-JOB` artifacts.
+- scripts/ci/ios_macos_leg.py (ios-kit reading the `ios macos` job) logged "ios macos leg: unread (HTTP 403)".
+
+Inside one run a job's own state needs no REST read: pass it with `needs.<job>.outputs`, or upload a small artifact
+in the producing job and `actions/download-artifact` it (no `run-id`) in the consumer. Both ride the runner's own
+token, not the REST bucket. A read that truly needs the REST API (a sibling job still running) goes out on a CI pool
+App token first (scripts/ci/ci_pool_tokens.py), never on PR code's env, and logs GitHub's body and X-RateLimit-*
+headers when refused.
+
+Handbook: cmuxterm-hq docs/handbook/own-run-state-read-over-the-shared-rest-bucket.md (this test is its detector).
+
+BASELINE lists the readers present when this guard started (2026-11-29). It may only shrink: a reader that is gone
+must leave it too, so the list stays the true set. Adding to it needs a reason in the PR that adds it.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+
+import github_token_budget_lint as lint  # noqa: E402
+from github_token_polling import Scripts  # noqa: E402
+
+# This run's id, as a workflow step, a github-script or a Python heredoc names it.
+RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.environ\[['\"]GITHUB_RUN_ID['\"]\]\}"
+          r"|\$\{context\.runId\}|\{run_id\})")
+# A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
+# not one), or gh's run commands, which call the same endpoints.
+STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID
+                       + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
+# A script that takes the run id from its env and builds the jobs path from it.
+SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
+SCRIPT_READ = re.compile(r"repos/\{[^}]*\}/actions/runs/\{[^}]*\}/(?:attempts/\{[^}]*\}/)?jobs")
+SCRIPT_TOKEN = re.compile(r"GH_TOKEN|GITHUB_TOKEN")
+
+BASELINE: set[str] = {
+    "auto-resume-nightly-notarization.yml: Download exact outer recovery artifact",
+    "auto-resume-nightly-notarization.yml: Download exact stapled-app recovery artifact",
+    "auto-resume-nightly-notarization.yml: Download outer polling metadata",
+    "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
+    "backend.yml: Cloud journey after the promote (model stub)",
+    # A force-cancel of its own run: a write only REST can make, not a state read.
+    "ci-cloud-overflow-probe.yml: End this run's stuck probe",
+    "ci-macos.yml: Wait for routed Linux preflight",
+    "cmux-next.yml: Place the fast tier's re-run",
+    "nightly.yml: Reuse a successful primary preparation",
+    "screen-stream-eval.yml: a fail naming the last step reached",
+    "screen-stream-eval.yml: the eval job's artifact",
+    "scripts/ci/app_ffi_rescue.py",
+    "scripts/ci/base_red_skip.py",
+    "scripts/ci/ci_receipt.py",
+    "scripts/ci/ci_timing_readout.py",
+    "scripts/ci/cmux_next_tree_notify.py",
+    "scripts/ci/docs_only_paths.py",
+    "scripts/ci/ffi_build_supersede.py",
+    "scripts/ci/head_fail_fast.py",
+    # ios-kit (ci/steps.toml) asks for the `ios macos` job while both still run, so neither needs nor an
+    # artifact can carry it yet; it fails open (an unread verdict runs the simulator leg).
+    "scripts/ci/ios_macos_leg.py",
+    "scripts/ci/manual_dispatch_guard.py",
+    "scripts/ci/next_batch.py",
+    "scripts/ci/nightly_next_hedge_verdict.py",
+    "scripts/ci/post_merge_batch.py",
+    "scripts/ci/pr_router.py",
+    "scripts/ci/stable_next_slack.py",
+}
+
+
+def step_reads_own_run(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
+    if not isinstance(step, dict):
+        return False
+    text = str(step.get("run") or (step.get("with") or {}).get("script") or "")
+    return bool(STEP_READ.search(text)) and lint.step_spends(step, job, workflow, scripts)
+
+
+def script_reads_own_run(text: str) -> bool:
+    return bool(SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text))
+
+
+def readers(root: Path = ROOT) -> set[str]:
+    found: set[str] = set()
+    scripts = Scripts(root)
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(workflow, dict):
+            continue
+        for job in (workflow.get("jobs") or {}).values():
+            if not isinstance(job, dict):
+                continue
+            for index, step in enumerate(job.get("steps") or []):
+                if step_reads_own_run(step, job, workflow, scripts):
+                    found.add(f"{path.name}: {step.get('name') or f'step {index + 1}'}")
+    for path in sorted((root / "scripts").rglob("*")):
+        if path.suffix in (".py", ".sh") and path.is_file():
+            if script_reads_own_run(path.read_text(encoding="utf-8", errors="replace")):
+                found.add(str(path.relative_to(root)))
+    return found
+
+
+class Detection(unittest.TestCase):
+    OWN = "${{ github.token }}"
+
+    def spots(self, run: str, token: str | None = None) -> bool:
+        step = {"run": run, "env": {"GH_TOKEN": token or self.OWN}}
+        return step_reads_own_run(step, {}, {}, Scripts(None))
+
+    def test_own_run_jobs_and_artifacts_reads(self):
+        self.assertTrue(self.spots('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"'))
+        self.assertTrue(self.spots("gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts"))
+        self.assertTrue(self.spots('gh run download "$GITHUB_RUN_ID" -n x'))
+
+    def test_a_link_another_run_or_another_token_is_not_one(self):
+        self.assertFalse(self.spots('echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"'))
+        self.assertFalse(self.spots('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$OTHER_RUN/jobs"'))
+        self.assertFalse(self.spots('gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"',
+                                    "${{ steps.app.outputs.token }}"))
+
+    def test_a_script_building_its_own_jobs_path(self):
+        self.assertTrue(script_reads_own_run(
+            'run = env.get("GITHUB_RUN_ID")\ntoken = env.get("GH_TOKEN")\n'
+            'read(f"/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs")\n'))
+        self.assertFalse(script_reads_own_run('run = env.get("GITHUB_RUN_ID")\nprint(f"{server}/actions/runs/{run}")\n'))
+
+
+class Ratchet(unittest.TestCase):
+    def test_no_new_reader_and_no_stale_baseline_line(self):
+        found = readers()
+        new = sorted(found - BASELINE)
+        gone = sorted(BASELINE - found)
+        self.assertEqual(new, [], "these read their own run over REST on github.token; pass the state with "
+                                  "needs outputs or an artifact instead (see this file's docstring): " + ", ".join(new))
+        self.assertEqual(gone, [], "these no longer read their own run over REST: drop them from BASELINE: "
+                                   + ", ".join(gone))
+
+
+if __name__ == "__main__":
+    unittest.main()
