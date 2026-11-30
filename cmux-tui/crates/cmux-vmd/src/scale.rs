@@ -364,21 +364,43 @@ pub fn read_answer(ok: bool, stdout: &str, declared_terminal: bool) -> Answer {
     }
 }
 
-/// Runs `argv` with `extra`, killed past `budget_s + SLACK`; (exit ok, stdout).
+/// Runs `argv` with `extra`, killed past `budget_s + SLACK`; (exit ok, stdout). Its stdout goes to a
+/// temp file, so a chatty provider never blocks on a full pipe while it is waited on.
 async fn run_argv(argv: &[String], extra: &[String], budget_s: u64) -> Result<(bool, String)> {
     let (program, rest) = argv.split_first().context("empty argv")?;
-    let child = tokio::process::Command::new(program)
-        .args(rest)
-        .args(extra)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("spawn {program}"))?;
-    let out = tokio::time::timeout(Duration::from_secs(budget_s + SLACK), child.wait_with_output())
-        .await
-        .with_context(|| format!("{program}: past its {budget_s} s budget"))??;
-    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
+    let program = program.clone();
+    let args: Vec<String> = rest.iter().chain(extra).cloned().collect();
+    tokio::task::spawn_blocking(move || -> Result<(bool, String)> {
+        use std::io::{Read as _, Seek as _};
+        let mut out = tempfile_in_tmp()?;
+        let mut cmd = cmux_process::Command::new(&program);
+        cmd.args(&args).stdin(cmux_process::Stdio::null()).stdout(out.try_clone()?);
+        let mut child = cmd.spawn().with_context(|| format!("spawn {program}"))?;
+        let Some(status) = child.wait_timeout(Duration::from_secs(budget_s + SLACK))? else {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("{program}: past its {budget_s} s budget");
+        };
+        let mut text = String::new();
+        out.rewind()?;
+        out.read_to_string(&mut text)?;
+        Ok((status.success(), text))
+    })
+    .await
+    .context("provider task")?
+}
+
+/// An unnamed file under the temp dir: unlinked at once, gone when closed.
+fn tempfile_in_tmp() -> Result<std::fs::File> {
+    let path = std::env::temp_dir().join(format!("vmd-scale-{}", uuid::Uuid::new_v4().simple()));
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let _ = std::fs::remove_file(&path);
+    Ok(f)
 }
 
 /// Asks the providers in order for one host; the first host, or a terminal answer, ends the chain.

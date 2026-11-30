@@ -14,13 +14,9 @@ fn host(name: &str, max_gib: u64, used_gib: u64) -> HostCapacity {
         reserve_mib: 2048,
         max_mem_mib: max_gib * 1024,
         committed_mib: used_gib * 1024,
-        vcpus_total: 0,
-        vcpus_committed: 0,
         machines_running: u32::try_from(used_gib / 4).unwrap(),
-        machines_paused: 0,
         net_slots_free: 16_000,
-        starts_in_flight: 0,
-        start_limit: None,
+        ..HostCapacity::default()
     }
 }
 
