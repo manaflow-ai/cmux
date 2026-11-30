@@ -39,11 +39,124 @@ fn start_params(params: &Value, answer: &str) -> Result<serde_json::Map<String, 
 
 fn error(error: HubError) -> RpcError {
     let code = error.code.as_deref().unwrap_or("mesh.unavailable");
-    RpcError::new(-32000, error.message.clone()).with_data(json!({
+    let mut data = json!({
         // A hub's 5xx or 429 passes too, as `mesh_retry::transient` says.
-        "reason": code, "candidates": error.candidates,
-        "retryable": crate::mesh_retry::transient(&error, false),
-    }))
+        "reason": code, "retryable": crate::mesh_retry::transient(&error, false),
+    });
+    // Only an ambiguous name has candidates; a `null` there read as "no machine fit"
+    // (2026-11-29, `new --machine auto`).
+    if let Some(candidates) = error.candidates {
+        data.set("candidates", candidates);
+    }
+    RpcError::new(-32000, error.message.clone()).with_data(data)
+}
+
+/// What a `new` through the hub asked for: the machine it named, or `auto` and the pick's
+/// choice (`autoPlace`, `cli/place.rs`). Read before the meta is stripped for the peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) host: String,
+    pub(super) auto: bool,
+}
+
+impl Asked {
+    pub(super) fn of(params: &Value, host: &str) -> Self {
+        let auto = params.pointer("/_meta/acpmux/autoPlace").and_then(Value::as_bool) == Some(true);
+        Self { host: host.to_owned(), auto }
+    }
+
+    /// The field and value it matched on, worded as `dead_letters::asked_as` words a send's
+    /// target (`machine `X``), so a refusal names what was asked for one way everywhere.
+    fn asked_as(&self) -> String {
+        if self.auto {
+            format!("machine `auto` (the pick chose `{}`)", self.host)
+        } else {
+            format!("machine `{}`", self.host)
+        }
+    }
+
+    fn json(&self) -> Value {
+        if self.auto {
+            json!({"machine": "auto", "picked": self.host})
+        } else {
+            json!({"machine": self.host})
+        }
+    }
+}
+
+/// A start through the hub that the hub did not pass on, worded so a caller can act: what was
+/// asked (`asked`, `askedAs`), what it matched on (`matched`: a machine the mesh book reaches
+/// only through the hub), why it failed, whether that is the team's hub and not the machine
+/// (`teamWide`), and what would have taken it (`wouldTake`). Before, a hub outage read
+/// `{"reason":"mesh.unavailable","retryable":true,"candidates":null}` and named nothing, for a
+/// machine `machine ls` listed as connected (2026-11-29, four `new`s from a coordinator).
+pub(super) fn start_error(e: HubError, asked: &Asked) -> RpcError {
+    let host = asked.host.as_str();
+    let code = e.code.clone().unwrap_or_else(|| "mesh.unavailable".to_owned());
+    // The hub lists no machine `host` (`mesh.unknown_recipient`): the census listed it, but the
+    // hub routes only to a machine a heartbeat listed, so a paused, restarting or between-beats
+    // machine reads as unknown for a while (EAGAIN, as the outbox treats it), never as the
+    // host's refusal. An automatic `new` moves on to the next candidate (`place::try_next`), and
+    // the same `new` again leaves `host` out of the pick, so it is retryable. Before, it read
+    // `retryable: false` with `candidates: null`, and a caller that trusted it stopped while
+    // naming any idle listed machine worked (2026-11-29 10:14Z, fs-agent-lane-59).
+    let unlisted = code == crate::cli::place::HUB_UNLISTED;
+    let retryable = unlisted || crate::mesh_retry::transient(&e, false);
+    // A failure that passes (a 5xx, a 429, no answer) is the hub's: `host` was never asked, and
+    // every machine reached only through the hub fails the same way until it answers.
+    let team_wide = retryable && !unlisted;
+    let matched = format!(
+        "`{host}` is reached only through the mesh hub (`via: hub` in `acpmux machine ls`), so \
+         the start went to the hub's start control for it"
+    );
+    let why = if team_wide {
+        format!(
+            "the mesh hub failed before it passed the start to `{host}` ({}); this is the team's \
+             hub, not `{host}`: every machine reached only through it fails the same way until \
+             it answers",
+            e.message
+        )
+    } else if unlisted {
+        format!(
+            "the mesh hub lists no machine `{host}` right now ({code}: paused, restarting or \
+             between heartbeats), so it never passed the start on; `{host}` did not refuse it"
+        )
+    } else {
+        format!("the mesh hub refused the start for `{host}` ({code}): {}", e.message)
+    };
+    let mut would_take = vec![
+        "`--machine local` (this machine)".to_owned(),
+        "a machine linked directly (an `acpmux machine ls` row without `via: hub`)".to_owned(),
+    ];
+    if team_wide {
+        would_take.push("this same `new` once the hub answers (it is retryable)".to_owned());
+    }
+    if unlisted {
+        would_take.push(format!(
+            "another connected machine by name (`acpmux machine ls`), or this same `new` \
+             (the pick now leaves `{host}` out)"
+        ));
+    }
+    let message = format!(
+        "not started on {host}: {why}. Asked for {}; would take it: {}",
+        asked.asked_as(),
+        would_take.join(", ")
+    );
+    let mut data = json!({
+        "reason": code, "peer": host, "via": "hub", "route": "hub",
+        "asked": asked.json(), "askedAs": asked.asked_as(), "matched": matched, "why": why,
+        "teamWide": team_wide, "wouldTake": would_take, "retryable": retryable,
+    });
+    if unlisted {
+        data.set("hubListed", json!(false));
+    }
+    if let Some(status) = e.status {
+        data.set("hubStatus", json!(status));
+    }
+    if let Some(candidates) = e.candidates {
+        data.set("candidates", candidates);
+    }
+    RpcError::new(-32000, message).with_data(data)
 }
 
 /// Mesh controls come from this daemon's own local socket, never from a remote-controlled turn.
@@ -198,6 +311,7 @@ async fn start_through(
     start_admitted(hub, conn, params)?;
     let mesh =
         hub.mesh.get().ok_or_else(|| RpcError::new(-32000, "mesh relay is not configured"))?;
+    let asked = Asked::of(params, host);
     let mut p = params.clone();
     super::peer_forward::strip_new_meta(&mut p);
     // The app's start is held to the folder-trust gate there, as a direct peer holds it.
@@ -210,6 +324,9 @@ async fn start_through(
     // A named start that last failed in a way that may pass is resent with its key, so the hub
     // answers with that start's message and session, not a second chat (`unsettled`).
     let slot = name.as_deref().map(|n| unsettled::Slot::new(conn.caller(), host, n));
+    // While it runs, a send to that name is kept for it, not refused as no session
+    // (`send_check::route`); a start the machine refuses fails those sends now (`starting`).
+    let _starting = name.as_deref().map(|n| starting::Start::new(host, n));
     let key = slot
         .as_ref()
         .and_then(unsettled::Slot::key)
@@ -246,13 +363,16 @@ async fn start_through(
             crate::mesh_control::submit(&relay, &request)
         })
         .await
-        .map_err(error)?;
-        let receipt = settled(mesh.as_ref(), receipt, until).await?;
+        .map_err(|e| start_error(e, &asked))?;
+        let receipt = settled(mesh.as_ref(), receipt, until, &asked).await?;
         started(receipt, host, name.as_deref(), &key)
     }
     .await;
     if let Some(slot) = &slot {
         slot.note(&key, &started);
+    }
+    if let (Err(e), Some(name)) = (&started, name.as_deref()) {
+        starting::refused(hub, host, name, e);
     }
     let started = started?;
     if let Some(id) = started.get("sessionId").and_then(Value::as_str) {
@@ -272,6 +392,7 @@ async fn settled(
     mesh: &dyn crate::mesh::MeshHub,
     mut receipt: crate::mesh::Receipt,
     until: tokio::time::Instant,
+    asked: &Asked,
 ) -> Result<crate::mesh::Receipt, RpcError> {
     while !matches!(receipt.state.as_str(), "delivered" | "refused" | "expired") {
         let left = until.saturating_duration_since(tokio::time::Instant::now());
@@ -288,10 +409,91 @@ async fn settled(
             Ok(next) => receipt = next,
             // Out of time with the start unanswered: say it is pending, with its message id.
             Err(e) if crate::mesh_retry::transient(&e, false) => break,
-            Err(e) => return Err(error(e)),
+            Err(e) => return Err(start_error(e, asked)),
         }
     }
     Ok(receipt)
+}
+
+/// Named starts through the hub running now, and what a refused one does to the sends that
+/// waited for it. A `new` that answered `starting` (lane-b, 2026-11-29: `{"name":
+/// "cmux-hosted-full-base-red","starting":true}`) left two sends to that name queued; the hub
+/// refused each as `mesh.unknown_recipient` for 9 minutes, then each bounced as "unknown
+/// recipient", which named neither the start nor why it never came.
+pub(crate) mod starting {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    fn book() -> &'static Mutex<HashMap<(String, String), usize>> {
+        static BOOK: OnceLock<Mutex<HashMap<(String, String), usize>>> = OnceLock::new();
+        BOOK.get_or_init(Default::default)
+    }
+
+    /// One start of `host`'s session `name` that has not answered yet; dropped when it does.
+    pub(crate) struct Start((String, String));
+
+    impl Start {
+        pub(crate) fn new(host: &str, name: &str) -> Self {
+            let key = (host.to_owned(), name.to_owned());
+            *book().lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default() += 1;
+            Self(key)
+        }
+    }
+
+    impl Drop for Start {
+        fn drop(&mut self) {
+            let mut book = book().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = book.get_mut(&self.0) {
+                *n -= 1;
+                if *n == 0 {
+                    book.remove(&self.0);
+                }
+            }
+        }
+    }
+
+    /// Whether `target` (`NAME` or `HOST/NAME`) names a session a start here is starting now.
+    pub(crate) fn pending(target: &str) -> bool {
+        let book = book().lock().unwrap_or_else(|e| e.into_inner());
+        book.keys().any(|key| matches(key, target))
+    }
+
+    fn matches((host, name): &(String, String), target: &str) -> bool {
+        target == name
+            || target.split_once('/').is_some_and(|(h, n)| h == host.as_str() && n == name)
+    }
+
+    /// The start of `host`'s `name` ended with `e`. A failure (not a start still pending, which
+    /// may come up yet) fails every unsettled send to that name now with the start's reason:
+    /// each bounces once, saying why, instead of 9 minutes of `unknown_recipient`.
+    pub(crate) fn refused(hub: &Hub, host: &str, name: &str, e: &RpcError) {
+        // A start the machine has not answered yet may still bring it. Any other failure,
+        // retryable or not, started nothing: a `new` again is a start of its own, and the sends
+        // kept for this one say why they never arrived.
+        let reason = e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
+        if reason == Some("mesh.start_pending") {
+            return;
+        }
+        // Another start of the same name still runs: its answer decides.
+        if still_running(host, name) {
+            return;
+        }
+        let key = (host.to_owned(), name.to_owned());
+        let failed = hub.outbox.fail_unsettled_to(
+            |t| matches(&key, t),
+            &format!("its session {host}/{name} was never started: {}", e.message),
+        );
+        if !failed.is_empty() {
+            tracing::warn!(host, name, deliveries = failed.len(), "start refused: sends failed");
+        }
+    }
+
+    /// More than this caller's own start of `host`'s `name` is running.
+    fn still_running(host: &str, name: &str) -> bool {
+        let book = book().lock().unwrap_or_else(|e| e.into_inner());
+        book.get(&(host.to_owned(), name.to_owned())).is_some_and(|n| *n > 1)
+    }
 }
 
 /// The keys of named starts through the hub that did not settle, so a `new` sent again for the
@@ -344,12 +546,12 @@ mod unsettled {
                 book.remove(&self.0);
                 return;
             }
-            if book.len() >= MOST && !book.contains_key(&self.0) {
-                if let Some(oldest) =
+            if book.len() >= MOST
+                && !book.contains_key(&self.0)
+                && let Some(oldest) =
                     book.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone())
-                {
-                    book.remove(&oldest);
-                }
+            {
+                book.remove(&oldest);
             }
             book.insert(self.0.clone(), (key.to_owned(), Instant::now()));
         }

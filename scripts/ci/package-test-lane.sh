@@ -43,7 +43,7 @@
 #             Lanes: cmux-ci run --class light --script
 #             scripts/ci/package-test-lane.sh --ref SHA --arg=suite
 #             --arg=Packages/macOS/CmuxNext --arg=SuiteA,SuiteB,SuiteC
-#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_26.6.app
+#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_27.2.app
 #             each:WORD (macOS) is every suite whose name holds WORD, each in
 #             its own `swift test` process: `--arg=each:Sidebar` for the
 #             whole-Sidebar run, which as one `--filter Sidebar` process
@@ -388,7 +388,7 @@ select_xcode() {
 
 # SDKROOT is the macOS SDK of the Xcode whose swiftc runs, for every phase.
 # Without it an xcrun shim picks its own: on 2026-10-07 the /usr/bin/python3
-# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_26.6,
+# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_27.2,
 # exported SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (Swift
 # 6.4) to `swift test`, and every suite failed with "Invalid manifest" after a
 # good build. An SDKROOT from the environment is replaced: it may be that leak.
