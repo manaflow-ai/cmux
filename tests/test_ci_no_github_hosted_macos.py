@@ -58,18 +58,6 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".rb", ".js", ".mjs", ".ts", ".json", ".yml", "
 ONE_JOB_MAC = re.compile(r"\s#\s+ephemeral-required:\s*\S")
 
 EXEMPT: dict[str, str] = {
-    ".github/workflows/ci-macos.yml:" + '    runs-on: ${{ github.repository_owner != \'manaflow-ai\' && \'macos-15\' || (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && \'macos-15\' || github.event_name == \'pull_request\' && !(inputs.full_suite == \'true\' && inputs.release_build == \'true\') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || (github.event_name == \'pull_request\' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON(\'["github-actions[bot]","cmux-bot[bot]"]\'), github.triggering_actor)) || github.event_name == \'workflow_dispatch\' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, \' swift-package \') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == \'1\' && vars.MACOS_RUNNER_DUAL_XCODE || \'macos-15\') }}': (
-        "swift-package-tests' last fallback must be a macOS 15 image (SDK 15 Ghostty helper Xcode); since #68244 retired blacksmith-6vcpu-macos-15 that is hosted macos-15 (#69303)"
-    ),
-    ".github/workflows/cmux-next-frame-pacing.yml:" + "    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || 'macos-26') }}": (
-        'bench_memory.py uses sudo, which fails on an owned mini; the one-job fallback since #68244 is hosted macos-26 (#69303)'
-    ),
-    ".github/workflows/cmux-tui-team-signed.yml:" + '    runs-on: macos-26': (
-        "a sign job outside glaeda's SIGNING_JOBS fails signing-runner-claim.sh on an owned mini (run 46407024805); one-job hosted macos-26 needs no claim"
-    ),
-    ".github/workflows/cmux-tui-team-signed.yml:" + '    runs-on: macos-26': (
-        "the same Team-signed sign job's twin: no claim on an owned mini, so the one-job hosted macos-26"
-    ),
     "scripts/ci/resolve_runners.py:" + '            \'Expected an object of capability -> label, e.g. {"macos_26": "macos-15"}.\'': (
         "an example in the resolver's error message for a malformed fleet override; it selects no runner"
     ),
