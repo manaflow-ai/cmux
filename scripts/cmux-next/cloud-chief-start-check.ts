@@ -19,13 +19,26 @@
  *      with `chiefId`, cmux-platform#1637) does too where this Worker serves that route to a bearer;
  *   8. finally: archive the Chief, revoke the install, delete the machine.
  *
+ * The model is the shared model stub (tests/fixtures/model-stub/model_stub.py), never a real one. Leo, 2026-11-30:
+ * "id rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of tools and
+ * folders they expect at this point". The login chief_start sends is made up (a `claude setup-token` shape), so no
+ * real credential exists; the stub runs on the machine's loopback and logs each model request's credential SHA-256,
+ * and the last step proves the login chief_start sent reached the Chief's Claude turns (and only it).
+ * Why the stub is named in Claude's managed settings, not ~/.claude/settings.json as cloud-journey.ts does: a Chief
+ * turn runs Claude with `--setting-sources project,local` (optchat-chief host.rs) and, off macOS, copies no user
+ * settings env into its project settings (session_dir.rs copy_user_env_allowed), and acpmux unsets the inherited
+ * ANTHROPIC_BASE_URL for a credentialed launch (agent_credentials.rs UNSET). Managed settings
+ * (/etc/claude-code/managed-settings.json) are read under every setting source and their env wins over the
+ * launch's. Staging's machines have no managed route file there (bake.ts agentModelRouteSyncScript removes only its
+ * own bytes), so the file is the check's alone on its own test machine.
+ *
  * Usage: bun scripts/cmux-next/cloud-chief-start-check.ts --call PATH --binary PATH [--target staging] [--out DIR] [--run ID]
  * Env: CMUX_DOGFOOD_STACK_EMAIL, CMUX_DOGFOOD_STACK_PASSWORD, PRODUCT_TEAM (optional).
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
-import { Api, directExec, Journey, listAllMachines, passwordSignIn, resolveBackend, STACK, type Exec } from "./cloud-journey";
+import { Api, credentialSeen, directExec, judgeStubCredentials, Journey, listAllMachines, MODEL_STUB_PY, passwordSignIn, resolveBackend, STACK, type Exec } from "./cloud-journey";
 
 const NAME_PREFIX = "cmux-test-";
 const CHECK_MARK = "-chief-start";
@@ -105,6 +118,64 @@ const replyEvidence = (exec: Exec) =>
     60_000,
   ).then((r) => `${r.stdout.trim()}\n${r.stderr.trim().slice(-500)}`, (e) => `(evidence failed: ${String(e).slice(0, 300)})`);
 
+/** The model stub on the machine (proof_model_stub.py's layout, its own names). */
+const STUB_DIR = "/home/cmux/.cmux";
+const STUB_FILE = `${STUB_DIR}/chief-start-model-stub.py`;
+const STUB_SCRIPT_FILE = `${STUB_DIR}/chief-start-model-stub.json`;
+const STUB_LOG = `${STUB_DIR}/chief-start-model-stub.log`;
+const STUB_READY = `${STUB_DIR}/chief-start-model-stub.ready`;
+const MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json";
+/**
+ * The Chief's turn as the stub plays it: the word the message asks for, then the run's nonce, so the reply proves the
+ * person's message reached the model and that this stub (no other route) answered.
+ */
+const stubScript = { version: 1, steps: [{ text: "{{prompt~only the word ([A-Za-z0-9-]+)}} (model stub {{nonce}})" }] };
+/** A made-up `claude setup-token` login (proof_model_stub.py claude_login's shape): chief_start's token check takes it. */
+const madeUpClaudeLogin = () => `sk-ant-oat01-chiefstub${randomBytes(24).toString("hex")}`;
+/**
+ * Root's program (argv: the stub's port): Claude's managed settings env names the stub. A credential or helper
+ * already there (a dev-pool route file) would outrank the login, so it goes; the rest of the file stays.
+ */
+const MANAGED_STUB_PROGRAM = [
+  "import json, os, pathlib, sys",
+  `p = pathlib.Path(${JSON.stringify(MANAGED_SETTINGS)})`,
+  "had = p.exists()",
+  "c = json.loads(p.read_text()) if had else {}",
+  "dropped = [k for k in ('apiKeyHelper',) if c.pop(k, None) is not None]",
+  "env = c.setdefault('env', {})",
+  "dropped += [k for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN') if env.pop(k, None) is not None]",
+  "env['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]",
+  "p.parent.mkdir(parents=True, exist_ok=True)",
+  "t = p.with_suffix('.json.new')",
+  "t.write_text(json.dumps(c, indent=2) + '\\n')",
+  "os.chmod(t, 0o644)",
+  "os.replace(t, p)",
+  "print('managed settings ' + ('merged' if had else 'new') + ': base URL http://127.0.0.1:' + sys.argv[1] + (', dropped ' + ','.join(dropped) if dropped else ''))",
+].join("\n");
+
+/** The stub's model requests (POSTs that took a script step), from its log. */
+function stubRows(log: string): any[] {
+  return log.split("\n").flatMap((l) => {
+    try {
+      const r = JSON.parse(l);
+      return r && typeof r === "object" && r.method === "POST" && "step" in r ? [r] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** What a turn that never reached the stub leaves: the managed base URL host and each Claude process's env names. */
+const stubRouteFacts = (exec: Exec) =>
+  exec(
+    `echo "managed base URL host: $(grep -oE '"ANTHROPIC_BASE_URL": *"[a-z]+://[^/"]+' ${MANAGED_SETTINGS} 2>/dev/null | sed -E 's#.*://##')"; ` +
+      `echo "stub requests logged: $(grep -c '"POST"' ${STUB_LOG} 2>/dev/null || echo 0)"; ` +
+      `for d in /proc/[0-9]*; do c=$(tr '\\0\\n' '  ' < "$d/cmdline" 2>/dev/null | cut -c1-60); ` +
+      `printf '%s\\n' "$c" | grep -qE '(^|/)claude( |$)|claude-(agent|code)' || continue; ` +
+      `echo "pid \${d#/proc/}: $c :: $(tr '\\0' '\\n' < "$d/environ" 2>/dev/null | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN)=' | tr -d = | tr '\\n' ' ')"; done | head -6`,
+    30_000,
+  ).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1200), (e) => `(route facts failed: ${String(e).slice(0, 200)})`);
+
 const REPLY_DEADLINE_MS = 240_000;
 const rowText = (m: any): string =>
   (Array.isArray(m?.parts) ? m.parts : []).filter((p: any) => p?.type === "text").map((p: any) => String(p.text ?? "")).join("\n") || String(m?.text ?? "");
@@ -155,10 +226,13 @@ async function main(): Promise<number> {
   let machine = "";
   let install = "";
   let chief = "";
-  // The owner's Claude login, sent with chief_start the way the Mac app sends the person's Claude connection.
-  const turnEnv = Object.fromEntries(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"].filter((n) => process.env[n]).map((n) => [n, process.env[n]!]).slice(0, 1));
-  const turnTail = Object.keys(turnEnv).length ? JSON.stringify({ env: turnEnv }) : "";
-  for (const v of Object.values(turnEnv)) J.secrets.push(v);
+  // The owner's Claude login, sent with chief_start the way the Mac app sends the person's Claude connection: made
+  // up, since the model is the stub (the header); the stub's log proves it reached the Chief's turns.
+  const login = madeUpClaudeLogin();
+  const turnEnv: Record<string, string> = { CLAUDE_CODE_OAUTH_TOKEN: login };
+  const turnTail = JSON.stringify({ env: turnEnv });
+  J.secrets.push(login);
+  const stubNonce = `chief-${randomBytes(6).toString("hex")}`;
   const start = (until?: string) =>
     call(callPath, {
       call: "machine.chief_start", api: backend.api, auth: "owner", credential: api.bearer, ...(team ? { team } : {}),
@@ -198,6 +272,26 @@ async function main(): Promise<number> {
       if (found !== "absent") return { value: null, detail: `image has ${found}; its unit ${reads} /run/cmux-chief/turn.env; credential sent: ${Object.keys(turnEnv).join(",") || "none"}` };
       await upload(api, machine, exec, readFileSync(binaryPath), "/home/cmux/.local/bin/optchat-chief");
       return { value: null, detail: "absent from the image: this run's build in ~/.local/bin" };
+    });
+    // Before the host starts, so its first turn (and any compactor node) already takes the stub.
+    await J.step("model stub on the machine (Claude's managed settings name it)", async () => {
+      for (const [p, data] of [[STUB_FILE, readFileSync(MODEL_STUB_PY)], [STUB_SCRIPT_FILE, Buffer.from(JSON.stringify(stubScript))]] as const) {
+        const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path: p, dataBase64: data.toString("base64"), mode: 0o644 }, 120_000);
+        if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write ${p}: HTTP ${w.status} ${String(w.body?.error?.code ?? "")}`);
+      }
+      // Port 0: the stub binds a free loopback port and writes it to the ready file.
+      const out = await must(
+        exec,
+        `rm -f ${STUB_LOG} ${STUB_READY}; (nohup setsid python3 ${STUB_FILE} --port 0 --script ${STUB_SCRIPT_FILE} --nonce ${shq(stubNonce)} --log ${STUB_LOG} --ready-file ${STUB_READY} >${STUB_LOG}.out 2>&1 </dev/null &); ` +
+          `for i in $(seq 100); do [ -s ${STUB_READY} ] && break; sleep 0.2; done; ` +
+          `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${STUB_READY} 2>/dev/null); ` +
+          `[ -n "$port" ] && curl -fsS -m 3 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(stubNonce)} || { echo stub-down; tail -5 ${STUB_LOG}.out; exit 1; }; ` +
+          `echo "@@port $port"`,
+      );
+      const port = /@@port (\d+)/.exec(out)?.[1];
+      if (!port) throw new Error(`the stub did not start: ${out.slice(-300)}`);
+      const point = await must(exec, asRoot(`python3 -I -c ${shq(MANAGED_STUB_PROGRAM)} ${port}`));
+      return { value: null, detail: `port ${port}; ${point.split("\n").at(-1)}` };
     });
     const done = await J.step("chief_start again, same key (pair, place, start the host, keep, idle 180)", async () => {
       const a = await start();
@@ -249,9 +343,11 @@ async function main(): Promise<number> {
       const sentAt = Date.now();
       await api.op("message.send", { conversation, client_msg_id: `chief-start-${run}-app`, parts: [{ type: "text", text: `Reply with only the word ${word}` }] }, `chief-start-${run}-app`);
       const reply = await chiefReply(api, conversation, chief, seen, REPLY_DEADLINE_MS);
-      if (!reply) throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s; newest rows ${await rowsSeen(api, conversation)}\n${await replyEvidence(exec)}`);
-      if (/not signed in|not logged in/i.test(reply.text)) throw new Error(`the Chief answered without a model: ${reply.text.slice(0, 300)}`);
-      return { value: null, detail: `reply in ${Math.round((Date.now() - sentAt) / 1000)} s: ${JSON.stringify(reply.text.slice(0, 200))}${reply.text.includes(word) ? "" : " (did not echo the word)"}` };
+      if (!reply) throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s; model stub: ${await stubRouteFacts(exec)}; newest rows ${await rowsSeen(api, conversation)}\n${await replyEvidence(exec)}`);
+      if (/not signed in|not logged in/i.test(reply.text)) throw new Error(`the Chief answered without a model: ${reply.text.slice(0, 300)}; model stub: ${await stubRouteFacts(exec)}`);
+      // The stub's reply carries the word and its nonce: the message reached the model, and the stub answered it.
+      if (!reply.text.includes(word) || !reply.text.includes(stubNonce)) throw new Error(`the reply is not the stub's answer to this message (want ${word} and the stub's nonce): ${JSON.stringify(reply.text.slice(0, 300))}; model stub: ${await stubRouteFacts(exec)}`);
+      return { value: null, detail: `reply in ${Math.round((Date.now() - sentAt) / 1000)} s: ${JSON.stringify(reply.text.slice(0, 200))}` };
     });
     await J.step("a message from the phone's web page gets the reply (POST /v1/chief/messages with chiefId)", async () => {
       const sentAt = Date.now();
@@ -263,6 +359,16 @@ async function main(): Promise<number> {
       const reply = await chiefReply(api, conversation, chief, seen, REPLY_DEADLINE_MS);
       if (!reply) throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s`);
       return { value: null, detail: `reply in ${Math.round((Date.now() - sentAt) / 1000)} s: ${JSON.stringify(reply.text.slice(0, 200))}` };
+    });
+    await J.step("model stub route: the Chief's turns carried the login chief_start sent", async () => {
+      const rows = stubRows(await must(exec, `cat ${STUB_LOG} 2>/dev/null; true`, 60_000));
+      const want = createHash("sha256").update(login).digest("hex");
+      if (!rows.length) throw new Error(`cause: the model stub logged no model request: the Chief's turns took another model route; ${await stubRouteFacts(exec)}`);
+      // The login is the Chief's sessions' launch credential (turn_credential.rs): every turn that offers tools
+      // carries it; a request without tools carries it or the machine's model-route placeholder.
+      const v = judgeStubCredentials(rows, want, true);
+      if (v.error) throw new Error(`cause: ${v.error}: the credential chief_start sent never reached the Chief's Claude; ${credentialSeen(rows, want)}`);
+      return { value: null, detail: v.detail };
     });
     return J.steps.some((s) => s.status === "fail") ? 1 : 0;
   } catch (e) {

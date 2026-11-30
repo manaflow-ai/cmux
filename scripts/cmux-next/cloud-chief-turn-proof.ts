@@ -26,14 +26,26 @@
  * machine's running daemon is not dumpable, so optchat-chief's peer check, acpmux_peer.rs, refuses a host that did not
  * start it: run 45011412959), and both hosts have the Claude credential in their environment (a 0600 file the driver
  * deletes). The machine has no Claude sign-in.
+ *
+ * No real model (Leo, 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a
+ * handle on what kinds of tools and folders they expect at this point"). The credential is made up (a `claude
+ * setup-token` shape, sk-ant-oat01-...), and the endpoint a credentialed turn reaches, api.anthropic.com, is the shared
+ * model stub (tests/fixtures/model-stub) on the machine's loopback, scripted to answer "OK". The stub stands in for
+ * Anthropic's default endpoint only: a `claude` wrapper first on the driver's PATH (its --bins) sets
+ * ANTHROPIC_BASE_URL to the stub when Claude's environment has none, which is the opted-in agent's (acpmux unsets the
+ * route for it), and leaves a set one alone, which is the control's (the refusing route). settings.json would not do:
+ * its env outranks the process's, so the control's turn would reach the stub too. The stub logs each request's
+ * credential SHA-256: the proof's turns must carry the made-up login (the credential hop), and the control's turn must
+ * never reach the stub (it went to the route).
  *   control: without the opt-in; expected: no model reply (the turn goes to the refusing route).
  *   proof:   with OPTCHAT_CHIEF_TURN_CREDENTIALS=1; expected: a model reply.
  * Then it deletes the machine (also on a signal), and machines of an earlier run of this script over an hour old,
  * by their exact name. proof.json and summary.md go to --out. Secrets are scrubbed from every line printed.
  */
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Api, Journey, STACK, directExec, listAllMachines, passwordSignIn, resolveBackend, scrub } from "./cloud-journey.ts";
+import { Api, Journey, MODEL_STUB_PY, STACK, directExec, judgeStubCredentials, listAllMachines, passwordSignIn, resolveBackend, scrub } from "./cloud-journey.ts";
 
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -91,6 +103,54 @@ export function judge(label: "control" | "proof", r: RunResult): boolean {
   return r.replies.some((x) => MODEL_OK.test(x.trim())) && !NOT_SIGNED_IN.test(text);
 }
 
+/** The stub's turn: the one word the prompt asks for. */
+export const STUB_SCRIPT = { version: 1, steps: [{ text: "OK" }] };
+/** A made-up `claude setup-token` login (cloud-journey.ts validLogin's shape): no real credential exists. */
+export const madeUpLogin = (seed = randomBytes(24).toString("hex")) => `sk-ant-oat01-chiefproofstub-${seed}`;
+
+/**
+ * The `claude` the driver's agents run: Anthropic's default endpoint is the stub. An environment with no
+ * ANTHROPIC_BASE_URL (the opted-in agent's: acpmux unset the route) gets the stub's; a set one (the control's route)
+ * is kept. Each start appends whether the base URL was inherited to `log`, never a value.
+ */
+export function claudeWrapper(real: string, port: number, log: string): string {
+  return [
+    "#!/bin/sh",
+    `echo "start base_url=\${ANTHROPIC_BASE_URL:+inherited}\${ANTHROPIC_BASE_URL:-stub}" >> ${shq(log)}`,
+    `[ -n "\${ANTHROPIC_BASE_URL:-}" ] || export ANTHROPIC_BASE_URL=http://127.0.0.1:${port}`,
+    `exec ${shq(real)} "$@"`,
+    "",
+  ].join("\n");
+}
+
+export type StubRow = { method?: string; step?: unknown; side?: boolean; tools?: string[]; cred_sha256?: string; protocol?: string };
+
+/** The stub log's model requests (POSTs that took a step), one JSON line each. */
+export function stubRows(log: string): StubRow[] {
+  const rows: StubRow[] = [];
+  for (const line of log.split("\n")) {
+    try {
+      const r = JSON.parse(line);
+      if (r && typeof r === "object" && r.method === "POST" && "step" in r) rows.push(r);
+    } catch { /* not a row */ }
+  }
+  return rows;
+}
+
+/**
+ * The stub's verdict on the pair: the control's turn never reached the stub (it went to the route), and the proof's
+ * turns did, each with the made-up login (judgeStubCredentials' launch-credential rule). Null when both hold.
+ */
+export function stubVerdict(control: StubRow[], proof: StubRow[], login: string): { error: string | null; detail: string } {
+  const turn = (r: StubRow) => (r.tools ?? []).length > 0 && !r.side;
+  const leaked = control.filter(turn).length;
+  if (leaked) return { error: `the control's turn reached the stub (${leaked} model request(s)): the route did not hold it`, detail: "" };
+  const want = createHash("sha256").update(login).digest("hex");
+  const j = judgeStubCredentials(proof, want, true);
+  if (j.error) return { error: `${j.error} (${proof.length} model request(s) from the proof)`, detail: "" };
+  return { error: null, detail: `control: no model request reached the stub (${control.length} side); proof: ${j.detail}` };
+}
+
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const backend = resolveBackend(argValue("--backend", argv) ?? "staging");
   if (backend.name === "prod" || backend.stack === "prod") throw new Error("staging only");
@@ -100,13 +160,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   mkdirSync(outDir, { recursive: true });
   const email = process.env.CMUX_DOGFOOD_STACK_EMAIL;
   const password = process.env.CMUX_DOGFOOD_STACK_PASSWORD;
-  // An Anthropic API key when the repository has one (run 45016176371: the shared Claude Code token was at its weekly
-  // limit), else the Claude Code token. One of them only: the host takes the first of turn_credential.rs NAMES.
-  const apiKey = (process.env.ANTHROPIC_API_KEY ?? "").trim();
-  const credName = apiKey ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN";
-  const token = apiKey || (process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "").trim();
+  // A made-up Claude Code token (the model is the stub): the host takes the first of turn_credential.rs NAMES.
+  const credName = "CLAUDE_CODE_OAUTH_TOKEN";
+  const token = madeUpLogin();
+  const nonce = `chiefproof-${randomBytes(6).toString("hex")}`;
   if (!email || !password) throw new Error("no agent test account: CMUX_DOGFOOD_STACK_EMAIL and CMUX_DOGFOOD_STACK_PASSWORD");
-  if (!token) throw new Error("no ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN");
   // `<base36 start time>-<run>`: the sweep below reads the time back.
   const runId = (argValue("--run", argv) ?? "local").replace(/[^a-z0-9]/gi, "").toLowerCase();
   const tag = `${Date.now().toString(36)}-${runId}`;
@@ -226,6 +284,33 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // The driver's bins: this checkout's optchat-chief, the machine's cmux-tui, and acpmux as the machine runs it.
     const acpmux = facts.acpmux ? `ln -sf ${shq(facts.acpmux)} ${DIR}/bin/acpmux` : `printf '#!/bin/sh\\nexec %s acp "$@"\\n' ${shq(facts["cmux-tui"])} > ${DIR}/bin/acpmux && chmod +x ${DIR}/bin/acpmux`;
     await run(`ln -sf ${shq(facts["cmux-tui"])} ${DIR}/bin/cmux-tui && ${acpmux}`);
+    // The model: the shared stub on the machine's loopback, and the `claude` wrapper that makes it Anthropic's default
+    // endpoint (header). The wrapper is in the driver's --bins, first on its PATH, where acpmux finds `claude`.
+    const stubDir = `${DIR}/stub`;
+    const stubLog = `${stubDir}/stub.log`;
+    const readStub = async () => stubRows((await run(`cat ${stubLog} 2>/dev/null; true`)).stdout);
+    await J.step("model stub on the machine", async () => {
+      await run(`mkdir -p ${stubDir}`);
+      await writeFile(`${stubDir}/model_stub.py`, readFileSync(MODEL_STUB_PY), 0o644);
+      await writeFile(`${stubDir}/script.json`, Buffer.from(JSON.stringify(STUB_SCRIPT)), 0o644);
+      const r = await run(`cd ${stubDir} && rm -f stub.log ready && (nohup setsid python3 model_stub.py --port 0 --script script.json --nonce ${shq(nonce)} ` +
+        `--log stub.log --ready-file ready > stub.out 2>&1 < /dev/null &); for i in $(seq 100); do [ -s ready ] && break; sleep 0.2; done; ` +
+        `port=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ready 2>/dev/null || true); ` +
+        `[ -n "$port" ] && curl -fsS -m 3 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(nonce)} || { echo stub-down; tail -5 stub.out; exit 3; }; ` +
+        `real=$(PATH="$HOME/.local/bin:$PATH" command -v claude) && real=$(readlink -f "$real") || { echo "no claude"; exit 4; }; ` +
+        `echo "port=$port"; echo "real=$real"; ` +
+        `echo "settings_base_url=$(grep -c ANTHROPIC_BASE_URL $HOME/.claude/settings.json 2>/dev/null || echo 0)"`);
+      const kv = Object.fromEntries(r.stdout.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]));
+      if (r.code !== 0 || !kv.port || !kv.real) throw new Error(`stub: exit ${r.code} ${(r.stdout + r.stderr).trim().slice(-400)}`);
+      // settings.json's env outranks the wrapper's: a base URL there sends both turns elsewhere.
+      if (kv.settings_base_url !== "0") throw new Error(`~/.claude/settings.json sets ANTHROPIC_BASE_URL, which outranks the wrapper's stub`);
+      // Written by the exec user (an fs/write file is not its own), so the agents can run it.
+      const wrapper = Buffer.from(claudeWrapper(kv.real, Number(kv.port), `${stubDir}/claude-starts.log`)).toString("base64");
+      const w = await run(`printf %s ${wrapper} | base64 -d > ${DIR}/bin/claude && chmod 0755 ${DIR}/bin/claude && PATH=${DIR}/bin:$PATH command -v claude`);
+      if (w.stdout.trim() !== `${DIR}/bin/claude`) throw new Error(`the wrapper is not the driver's claude: ${w.stdout.trim()}`);
+      report.stub = { port: Number(kv.port), claude: kv.real };
+      return { value: null, detail: `stub on 127.0.0.1:${kv.port}; ${DIR}/bin/claude wraps ${kv.real}` };
+    });
     const oneRun = async (label: "control" | "proof"): Promise<RunResult> => {
       // fs/write's file is not the exec user's (run 45010085517: a 0600 one was unreadable), so it is 0644 in a 0700
       // directory of the exec user's, as the journey's login copy (cloud-journey.ts); the driver deletes it.
@@ -278,22 +363,30 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const control = await oneRun("control");
     (report.runs as RunResult[]).push(control);
     say(`control replies: ${JSON.stringify(control.replies)}`);
+    const controlRows = await readStub();
     const proof = await oneRun("proof");
     (report.runs as RunResult[]).push(proof);
     say(`proof replies: ${JSON.stringify(proof.replies)}`);
+    const proofRows = (await readStub()).slice(controlRows.length);
+    const starts = (await run(`cat ${stubDir}/claude-starts.log 2>/dev/null; true`)).stdout.trim();
+    const stub = stubVerdict(controlRows, proofRows, token);
+    report.stub = { ...(report.stub as object), control_requests: controlRows.length, proof_requests: proofRows.length, claude_starts: starts.split("\n").filter(Boolean), verdict: stub.error ?? stub.detail };
     const cOk = judge("control", control);
     const pOk = judge("proof", proof);
     J.record({ step: "control: no opt-in, resolving route: no model reply", status: cOk ? "pass" : "fail", ms: 0, detail: JSON.stringify(control.replies).slice(0, 400) });
     J.record({ step: "proof: opted-in host gets a model reply", status: pOk ? "pass" : "fail", ms: 0, detail: JSON.stringify(proof.replies).slice(0, 400) });
+    J.record({ step: "model stub: the proof's turns carried the credential, the control's never reached it", status: stub.error ? "fail" : "pass", ms: 0, detail: stub.error ?? stub.detail });
     const credential = notJudged(control, proof);
     if (credential) {
       verdict = `NOT JUDGED (infra): ${credential}`;
       return 0;
     }
-    verdict = pOk && cOk
-      ? `PASS: the opted-in Chief replied ${JSON.stringify(proof.replies.join(" ").slice(0, 200))}; the control got no model reply`
-      : !pOk ? "FAIL: no model reply from the opted-in Chief" : "FAIL: the control got a model reply, so the route did not take over";
-    return pOk && cOk ? 0 : 1;
+    verdict = pOk && cOk && !stub.error
+      ? `PASS: the opted-in Chief replied ${JSON.stringify(proof.replies.join(" ").slice(0, 200))} from the model stub (${stub.detail}); the control got no model reply`
+      : !pOk ? `FAIL: no model reply from the opted-in Chief${stub.error ? ` (model stub: ${stub.error}; claude starts: ${starts.replace(/\n/g, ", ") || "none"})` : ""}`
+      : !cOk ? "FAIL: the control got a model reply, so the route did not take over"
+      : `FAIL: model stub: ${stub.error}`;
+    return pOk && cOk && !stub.error ? 0 : 1;
   } catch (e) {
     const fault = infraFault(String((e as Error)?.message ?? e));
     if (!fault) throw e;

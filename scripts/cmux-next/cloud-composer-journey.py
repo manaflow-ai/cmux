@@ -76,6 +76,11 @@ clean = matrix_mod.clean
 small_repo = matrix_mod.small_repo
 EVIDENCE_SCAN = matrix_mod.EVIDENCE_SCAN
 HUGE_PLAIN_BYTES = matrix_mod.HUGE_PLAIN_BYTES
+# The shared model stub (cloud-chat-proof.py --model-stub's helper); loaded by path, as `python3 -I` never puts this
+# folder on sys.path.
+_stub_spec = importlib.util.spec_from_file_location("proof_model_stub", HERE / "proof_model_stub.py")
+proof_model_stub = importlib.util.module_from_spec(_stub_spec)
+_stub_spec.loader.exec_module(proof_model_stub)  # type: ignore[union-attr]
 
 FOLDERS = ("small-repo", "parent", "plain", "over-limit", "none")
 # Opt-in (--untrusted-cell, or --only untrusted): a small repo this Mac does not trust, never trusted first.
@@ -113,6 +118,11 @@ def parse_args(argv=None):
                         help="with --app: put $CLAUDE_CODE_OAUTH_TOKEN where a person's Claude sign-in in the app puts it "
                              "(the cmux-cloud-secret Keychain entry the app's Cloud start copies to the machine), for "
                              "the account and each team the run uses; removed when the run ends")
+    parser.add_argument("--model-stub", action="store_true",
+                        help="with --app: no real model. --seed-claude-login stores a made-up Claude login, each started "
+                             "cell's machine runs the shared model stub (proof_model_stub.py) as soon as the app's "
+                             "creation record names it, the stub plays the reply from a shell tool result, and the cell "
+                             "checks every model request reached the stub carrying the made-up login (cred_sha256)")
     parser.add_argument("--sweep-vm-ids", default="",
                         help="comma list of machine ids an earlier run left on this account: delete them (signed in "
                              "as the run's agent account) and run no cells")
@@ -138,6 +148,8 @@ def parse_args(argv=None):
         parser.error("--app needs --cloud-backend, --expected-api-origin and --credentials-file")
     if args.grant_claude_login and not args.app:
         parser.error("--grant-claude-login works only with --app, the app this run launches")
+    if args.model_stub and not args.app:
+        parser.error("--model-stub works only with --app (a live run uses the person's own model route)")
     # Matrix (cloud-chat-matrix.py) reads these.
     args.login = ""
     args.parallel = 1
@@ -194,6 +206,9 @@ class Journey(Matrix):
         # chat there by target, so a start that focused its machine's workspace never decides where it opens.
         self.launch_pane: str | None = None
         self.seeded_logins: list[str] = []  # the Claude sign-in entries --seed-claude-login stored (removed at the end)
+        # --model-stub: the made-up Claude login the run seeds (no real credential exists), which the stub's log
+        # must show on every model request (cred_sha256).
+        self.stub_login = proof_model_stub.claude_login() if getattr(args, "model_stub", False) else ""
 
     # -- app calls
     def call(self, method: str, params: dict | None = None, timeout: int = 90) -> dict:
@@ -309,11 +324,38 @@ def actionable(message: str) -> bool:
     return len(message) >= 20 and not UNACTIONABLE.match(message)
 
 
-def answer_prompt(word: str) -> tuple[str, str]:
-    """A prompt whose answer holds a token the prompt does not: the reply proves the agent answered."""
+def answer_prompt(word: str, stub: bool = False) -> tuple[str, str, dict | None]:
+    """A prompt whose answer holds a token the prompt does not: the reply proves the agent answered. With the model
+    stub, also the turn the stub plays (proof_model_stub's script shape): the sum worked out by a shell tool call on
+    the machine, then a reply built only from that tool's output, so the reply token still proves the agent ran a
+    turn there (a tool round trip) and the stub only chose the steps."""
     a, b = random.randint(11, 49), random.randint(11, 49)
-    return (f"What is {a} plus {b}? Answer with only the number, then a space, then the word {word}. "
-            "Do not run any command."), f"{a + b} {word}"
+    if not stub:
+        return (f"What is {a} plus {b}? Answer with only the number, then a space, then the word {word}. "
+                "Do not run any command."), f"{a + b} {word}", None
+    turn = {"version": 1, "steps": [{"shell": f"echo $(({a} + {b})) {word}"},
+                                    {"text": "{{result.0~(\\d+ cj[0-9a-f]+)}}"}]}
+    return (f"What is {a} plus {b}? Work it out in the shell, then answer with only the number, then a space, "
+            f"then the word {word}."), f"{a + b} {word}", turn
+
+
+def stub_install(journey: "Journey", machine: str, turn: dict, nonce: str) -> tuple[bool, str]:
+    """The shared model stub on MACHINE, Claude Code's settings.json pointed at it (proof_model_stub.install_command,
+    the command cloud-chat-proof.py --model-stub runs). (ready, what it said)."""
+    code, out, err = journey.cmux("cloud", "exec", "--target", f"machine:{machine}", "--command",
+                                  proof_model_stub.install_command(True, nonce, turn), "--json", timeout=60)
+    said = str((journey.parsed(out) if code == 0 else {}).get("stdout") or "")
+    return "stub-ready" in said, clean(said[-300:] or err or out, 300)
+
+
+def stub_route(journey: "Journey", machine: str) -> tuple[bool, str, dict]:
+    """The stub log's verdict: the agent's model requests reached the stub, each with the made-up login."""
+    code, out, err = journey.cmux("cloud", "exec", "--target", f"machine:{machine}", "--command",
+                                  proof_model_stub.LOG_COMMAND, "--json", timeout=120)
+    log = str((journey.parsed(out) if code == 0 else {}).get("stdout") or "")
+    if code != 0:
+        return False, f"the stub log was not readable: {clean(err or out, 200)}", {}
+    return proof_model_stub.verdict(log, journey.stub_login)
 
 
 def guest_has(journey: Journey, machine: str, needle: str) -> bool:
@@ -520,7 +562,26 @@ def cell_composer(journey: Journey, folder_kind: str, folder: Path | None, accou
 
     # Return.
     word = f"cj{secrets.token_hex(4)}"
-    prompt, reply_token = answer_prompt(word)
+    stub = bool(journey.args.model_stub)
+    prompt, reply_token, stub_turn = answer_prompt(word, stub)
+    stub_nonce = secrets.token_hex(6)
+    stub_on: dict[str, tuple[bool, str]] = {}  # machine -> (ready, what the install said)
+
+    def place_stub(machines, wait: float = 0) -> None:
+        """The stub on each of this cell's machines as soon as the app's record names it: before the agent's
+        first turn reads settings.json (the start copies the folder and the login first). A machine whose exec
+        does not answer yet is tried again on the next pass; WAIT seconds more after the start's loop."""
+        until = time.monotonic() + wait
+        for m in sorted(machines):
+            while stub and not stub_on.get(m, (False, ""))[0]:
+                ready, said = stub_install(journey, m, stub_turn, stub_nonce)
+                stub_on[m] = (ready, said)
+                cell.setdefault("model_stub", {})[m] = {"ready": ready, "said": said,
+                                                        "seconds_after_send": round(time.monotonic() - sent_at, 1)}
+                if ready or time.monotonic() >= until:
+                    break
+                time.sleep(5)
+    sent_at = time.monotonic()
     sent = journey.pane("compose_send", pane, text=prompt, timeout=60)
     cell["sent"] = sent.get("sent")
     if sent.get("error"):
@@ -556,6 +617,7 @@ def cell_composer(journey: Journey, folder_kind: str, folder: Path | None, accou
         fresh = (creation_ids(journey) - creations_before) - before
         recorded |= fresh
         journey.owned |= fresh
+        place_stub(recorded)
         if cell.get("run_mode") != "cloud" and sent.get("sent") is True:
             outcome, message = "not cloud", f"the run row read {cell.get('run_mode')!r}, so the send stayed local"
             break
@@ -580,7 +642,8 @@ def cell_composer(journey: Journey, folder_kind: str, folder: Path | None, accou
             message = str(sent.get("blocked") or "") or " ".join(
                 journey.page_text("[role='alert'], .acpmux-composer-notice")).strip()
             break
-        time.sleep(3)
+        # The stub races the start's agent launch: poll faster while no stub is in place.
+        time.sleep(1 if stub and not any(r for r, _ in stub_on.values()) else 3)
     cell["outcome"] = outcome or "timeout"
     if outcome == "started":
         # This tab closed into the machine's chat (and its pane, when that was its only tab): the next cell opens
@@ -630,6 +693,10 @@ def cell_composer(journey: Journey, folder_kind: str, folder: Path | None, accou
         machine = made[0] if made else (seen[0] if seen else "")
         if machine and not made:
             problems.append(f"started {machine}, which the app's creation record does not name: not deleted")
+        if stub and machine:
+            place_stub([machine], wait=120)
+            if not stub_on.get(machine, (False, ""))[0]:
+                problems.append(f"model stub on {machine}: {stub_on.get(machine, (False, 'never placed'))[1]}")
         replied = False
         reply_deadline = time.monotonic() + timeout
         while machine and time.monotonic() < reply_deadline:
@@ -642,6 +709,11 @@ def cell_composer(journey: Journey, folder_kind: str, folder: Path | None, accou
             if machine:
                 cell["guest_peek"] = guest_peek(journey, machine)
             problems.append("started, but no reply from the agent" if machine else "started, but no machine to read")
+        if stub and machine:
+            route_ok, route_cause, route_summary = stub_route(journey, machine)
+            cell["model_stub_route"] = {"verdict": route_cause, **route_summary}
+            if not route_ok:
+                problems.append(f"model stub route: {route_cause}")
     elif outcome in ("refused", "kept"):
         if made:
             why = " by the agent's own usage limit on that machine" if USAGE_LIMIT.search(message) else ""
@@ -679,7 +751,7 @@ def cell_cli(journey: Journey, folder_kind: str, folder: Path | None, account: s
     before = set(journey.machine_rows())
     started = time.monotonic()
     word = f"cj{secrets.token_hex(4)}"
-    prompt, reply_token = answer_prompt(word)
+    prompt, reply_token, _ = answer_prompt(word)
     words = ["chat", "--on", "vm:new", "--prompt", prompt, "--wait", "--timeout", f"{timeout}s", "--json"]
     if folder is not None:
         words[3:3] = ["--from-folder", str(folder)]
@@ -866,9 +938,10 @@ def main(argv=None) -> int:
         personal = journey.team_id()
         report["teams"] = {"personal": personal, "team": args.team, "removed": args.removed_team}
         if args.seed_claude_login and args.app:
-            problem = journey.seed_claude_login(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""),
-                                                [personal, args.team, args.removed_team])
-            report["claude_login"] = problem or f"seeded {len(journey.seeded_logins)} scopes"
+            token = journey.stub_login if args.model_stub else os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+            problem = journey.seed_claude_login(token, [personal, args.team, args.removed_team])
+            report["claude_login"] = problem or (f"seeded {len(journey.seeded_logins)} scopes"
+                                                 + (" (a made-up login for the model stub)" if args.model_stub else ""))
         order = [a for a in ("personal", "team", "removed") if a in ACCOUNTS]
         for account in order:
             team = {"personal": personal, "team": args.team, "removed": args.removed_team}[account]
