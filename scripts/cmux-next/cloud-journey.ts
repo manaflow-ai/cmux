@@ -4989,6 +4989,28 @@ p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text('\n'.join(out) + '\n')
 print('stub-ready')`;
 
+/**
+ * The model stub's two machine programs. `launch` starts the stub on a free port and prints `@@port N`; it touches no
+ * agent config, so it may run beside the login copy. `point(port)` writes the agent's config to name the stub and
+ * prints `stub-ready`; the login installer rewrites the same file, so point runs after it. `port` is a port number,
+ * or the shell word `"$port"` when point follows launch in the same exec.
+ */
+export function modelStubPrograms(o: { file: string; script: string; ready: string; pidFile: string; log: string; nonce: string; provider: "claude" | "codex"; agentAuthDir: string; noLogin: boolean }): { launch: string; point: (port: string) => string } {
+  const launch =
+    `rm -f ${shq(o.log)} ${shq(o.ready)} ${shq(o.pidFile)}; (nohup python3 ${shq(o.file)} --port 0 --script ${shq(o.script)} --nonce ${shq(o.nonce)} --log ${shq(o.log)} --ready-file ${shq(o.ready)} >${shq(o.log)}.out 2>&1 & echo $! >${shq(o.pidFile)}); ` +
+    `for i in $(seq 50); do [ -s ${shq(o.ready)} ] && break; sleep 0.2; done; ` +
+    `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${shq(o.ready)} 2>/dev/null); ` +
+    `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(o.nonce)} || { echo stub-down; tail -5 ${shq(o.log)}.out; exit 1; }; ` +
+    `echo "@@port $port"`;
+  const point = (port: string) => {
+    if (port !== '"$port"' && !/^\d+$/.test(port)) throw new Error(`modelStubPrograms: port ${port} is not a number`);
+    return o.provider === "codex"
+      ? `python3 - ${port} <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
+      : `python3 - ${port} ${shq(o.agentAuthDir)} <<'PY'\n${claudeStubSettingsProgram(o.noLogin)}\nPY`;
+  };
+  return { launch, point };
+}
+
 /** The bearer a harness sends the model endpoint for a copied login: Claude's token, Codex's ChatGPT access token. */
 export function loginBearer(provider: "claude" | "codex", value: string): string {
   return provider === "codex" ? (JSON.parse(value).tokens.access_token as string) : value;
@@ -7483,29 +7505,37 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
     // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
-    const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
-      const file = "/home/cmux/.cmux/journey-model-stub.py";
-      const script = "/home/cmux/.cmux/journey-model-stub.json";
-      const ready = "/home/cmux/.cmux/journey-model-stub.ready";
-      const pidFile = "/home/cmux/.cmux/journey-model-stub.pid";
-      for (const [path, data] of [[file, readFileSync(MODEL_STUB_PY)], [script, Buffer.from(JSON.stringify(journeyStubScript(stubReplay)))]] as const) {
+    // The stub's set-up is two halves (modelStubPrograms): launch (two fs/writes and the process, which touch no agent
+    // config) and point (the agent's config names the stub). Only point must follow the login copy, whose installer
+    // rewrites the same config.toml / settings.json; launch runs beside the login (rfd0135, run 46529236535: the stub
+    // step held agent_auth 8.7 s in line after a 7.1 s login).
+    const stubFiles = { file: "/home/cmux/.cmux/journey-model-stub.py", script: "/home/cmux/.cmux/journey-model-stub.json", ready: "/home/cmux/.cmux/journey-model-stub.ready", pidFile: "/home/cmux/.cmux/journey-model-stub.pid" };
+    const stubPrograms = () => modelStubPrograms({ ...stubFiles, log: stubLog, nonce, provider: provider === "codex" ? "codex" : "claude", agentAuthDir: GUEST_AGENT_AUTH_DIR, noLogin: !login });
+    const launchModelStub = async (machine: string, run: Exec): Promise<string> => {
+      for (const [path, data] of [[stubFiles.file, readFileSync(MODEL_STUB_PY)], [stubFiles.script, Buffer.from(JSON.stringify(journeyStubScript(stubReplay)))]] as const) {
         const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path, dataBase64: data.toString("base64"), mode: 0o644 });
         if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write ${path}: HTTP ${w.status} ${short(w.body?.error?.code ?? "")}`);
       }
-      // Port 0: the stub binds a free port and writes it to the ready file.
-      const point = provider === "codex"
-        ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(!login)}\nPY`;
-      const r = await run(
-        `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
-          `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
-          `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${shq(ready)} 2>/dev/null); ` +
-          `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(nonce)} || { echo stub-down; tail -5 ${shq(stubLog)}.out; exit 1; }; ` +
-          `echo "@@port $port"; ` + point,
-      );
-      if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
+      const r = await run(stubPrograms().launch);
       const port = /@@port (\d+)/.exec(r.stdout)?.[1];
+      if (!port) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
       return port;
+    };
+    const pointModelStub = async (port: string, run: Exec): Promise<string> => {
+      const r = await run(stubPrograms().point(port));
+      if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
+      return port;
+    };
+    // In one exec where nothing races it (the spare before warm-home): launch and point back to back.
+    const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
+      for (const [path, data] of [[stubFiles.file, readFileSync(MODEL_STUB_PY)], [stubFiles.script, Buffer.from(JSON.stringify(journeyStubScript(stubReplay)))]] as const) {
+        const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path, dataBase64: data.toString("base64"), mode: 0o644 });
+        if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write ${path}: HTTP ${w.status} ${short(w.body?.error?.code ?? "")}`);
+      }
+      const p = stubPrograms();
+      const r = await run(`${p.launch}; ${p.point('"$port"')}`);
+      if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
+      return /@@port (\d+)/.exec(r.stdout)?.[1];
     };
     // --model stub with the reserved home chat: warm-home starts the agent on the spare before the claim, so the stub
     // must point it there first. A Claude launched before settings.json names the stub, on an owner machine whose edge
@@ -8425,8 +8455,32 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
       }
     };
+      // Codex spawns codex-code-mode-host from beside its real executable for each tool call; an image whose codex came
+    // from a release tarball (codex alone) started every chat and failed every tool call (2026-11-25). The stub's
+    // plain exec_command turn never spawns the host, so the journey checks the file itself.
+    const codeModeHostCheck = () => J.step("Codex has its code-mode host", async () => {
+      const r = await exec(
+        // type -P, not command -v: a login shell where codex is a function or alias prints the bare name "codex",
+        // which readlink -f resolved against the working directory to /home/cmux/codex (a false red, 2026-11-26).
+        `p=$(bash -lc 'type -P codex' 2>/dev/null </dev/null); case "$p" in /*) ;; *) p=/opt/cmux/current/bin/codex ;; esac; ` +
+          `r=$(readlink -f "$p"); h="$(dirname "$r")/codex-code-mode-host"; ` +
+          `if [ -x "$h" ]; then echo "@@host $h"; else echo "@@missing $r"; fi`,
+      );
+      const host = /@@host (\S+)/.exec(r.stdout)?.[1];
+      if (!host) throw new Error(`failed to spawn code-mode host: no codex-code-mode-host beside ${/@@missing (\S*)/.exec(r.stdout)?.[1] || "codex"} (exit ${r.code} ${r.stderr.slice(-200)})`);
+      return { value: null, detail: host };
+    });
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */
     let loginSeen: Promise<unknown> | null = null;
+    // Two journey checks that wait on no login run beside it (rfd0135, run 46529236535: in line after a 7.1 s login
+    // they held agent_auth 2.8 s and 8.7 s): the code-mode host read, and the stub's launch half (modelStubPrograms;
+    // its point half still follows the login, whose installer rewrites the same agent config). A launch that fails
+    // here is set up again in line, as before.
+    const codeModeHostEarly = provider === "codex" ? codeModeHostCheck() : null;
+    codeModeHostEarly?.catch(() => {});
+    const stubAfterLogin = modelStub && provider && !only.has("chat") && stubOn !== created.id;
+    const stubLaunchT0 = Date.now();
+    const stubLaunchEarly = stubAfterLogin ? launchModelStub(created.id, exec).catch(() => null) : null;
     J.firstText.mark("login");
     if (gatewayAny) {
       J.skip(loginStep, "--gateway: the chat machine gets no login; its model calls go to the team's gateway");
@@ -8512,23 +8566,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     let poolBeforeEarly: Promise<void> | null = null;
     const startPoolBefore = () => (poolBeforeEarly ??= poolRead("pool before start"));
     if (reservedReads) startPoolBefore();
-    if (provider === "codex") {
-      // Codex spawns codex-code-mode-host from beside its real executable for each tool call; an image whose codex came
-      // from a release tarball (codex alone) started every chat and failed every tool call (2026-11-25). The stub's
-      // plain exec_command turn never spawns the host, so the journey checks the file itself.
-      await J.step("Codex has its code-mode host", async () => {
-        const r = await exec(
-          // type -P, not command -v: a login shell where codex is a function or alias prints the bare name "codex",
-          // which readlink -f resolved against the working directory to /home/cmux/codex (a false red, 2026-11-26).
-          `p=$(bash -lc 'type -P codex' 2>/dev/null </dev/null); case "$p" in /*) ;; *) p=/opt/cmux/current/bin/codex ;; esac; ` +
-            `r=$(readlink -f "$p"); h="$(dirname "$r")/codex-code-mode-host"; ` +
-            `if [ -x "$h" ]; then echo "@@host $h"; else echo "@@missing $r"; fi`,
-        );
-        const host = /@@host (\S+)/.exec(r.stdout)?.[1];
-        if (!host) throw new Error(`failed to spawn code-mode host: no codex-code-mode-host beside ${/@@missing (\S*)/.exec(r.stdout)?.[1] || "codex"} (exit ${r.code} ${r.stderr.slice(-200)})`);
-        return { value: null, detail: host };
-      });
-    }
+    if (codeModeHostEarly) await codeModeHostEarly;
     if (gatewayStub && provider === "codex" && !only.has("chat")) {
       // The stub lists no models, and with the image's default model slug Codex sends it no tools (codex-cli 0.164
       // against the stub: tools=0 with the default, 9 with "stub-model"), so the turn gets the stub's side reply
@@ -8547,11 +8585,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: 'model = "stub-model"; model_provider stays "cmux" (the edge, the placeholder key)' };
       });
     }
-    if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
+    if (stubAfterLogin) {
+      const launched = await stubLaunchEarly;
       await J.step("model stub on the machine", async () => {
-        const port = await setUpModelStub(created.id, exec);
+        const port = launched ? await pointModelStub(launched, exec) : await setUpModelStub(created.id, exec);
         stubPort = port;
-        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+        const how = launched ? `launched beside the login (${Date.now() - stubLaunchT0} ms since launch began), pointed after it` : "set up in line (the launch beside the login failed)";
+        return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider}); ${how}` };
       });
     }
     if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
