@@ -871,6 +871,11 @@ impl Host {
                     _ => {}
                 }
                 jail::own(&run, uid)?;
+                // The jailer mknods its devices into `dev/` on every start and refuses one that is
+                // already there (EEXIST on `dev/net/tun`), so a second spawn in the same chroot, a
+                // resume from disk, never came up. The directory is the jailer's alone: drop it
+                // before each start. remove_dir_all removes a planted symlink, never its target.
+                jail::clear_devices(dir)?;
                 for f in ["rootfs.ext4", SNAPSHOT_OUT] {
                     match jail::own(&dir.join(f), uid) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),

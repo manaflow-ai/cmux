@@ -307,6 +307,16 @@ fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<(
     Ok(())
 }
 
+/// Drop the jailer's `dev/` in chroot `dir`. The jailer mknods `/dev/kvm`, `/dev/net/tun` and
+/// `/dev/userfaultfd` there on every start and fails on one already there (EEXIST), so the second
+/// start in a chroot (a resume from disk) needs it gone. `remove_dir_all` does not follow symlinks.
+pub fn clear_devices(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir.join("dev")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// A host path in a machine's chroot `dir` as its jailed Firecracker names it (relative to its
 /// `/`). A path outside the chroot comes back as it is.
 pub fn fc_path(dir: &Path, host_path: &Path) -> PathBuf {
@@ -493,6 +503,20 @@ mod tests {
             !a.iter().any(|x| x == "--daemonize" || x == "--new-pid-ns"),
             "the spawned pid must be Firecracker's own: kill_firecracker checks it on the API socket"
         );
+    }
+
+    #[test]
+    fn clear_devices_drops_the_jailers_dev_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("vmd-clear-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dev/net")).unwrap();
+        std::fs::write(dir.join("dev/net/tun"), b"").unwrap();
+        std::fs::write(dir.join("rootfs.ext4"), b"disk").unwrap();
+        clear_devices(&dir).unwrap();
+        assert!(!dir.join("dev").exists());
+        assert_eq!(std::fs::read(dir.join("rootfs.ext4")).unwrap(), b"disk");
+        clear_devices(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
