@@ -5,59 +5,7 @@
 // titles and the selected card is a hole); "after" lays the theme's surface under the row at the least alpha
 // that keeps unselected labels at 3:1 and the selected one at 4.5:1 over a black and a white desktop.
 
-export type Backdrop = "busy" | "picture";
-export type Theme = {
-  name: string;
-  surface: string;
-  label: string;
-  selected: string;
-};
-export type Case = {
-  tint: number;
-  alpha: number;
-  before: [number, number];
-  after: [number, number];
-};
-
-/** The solver's numbers (cargo test row_backing_stress_numbers): worst of a black and a white desktop. */
-export const THEMES: { theme: Theme; cases: Case[] }[] = [
-  {
-    theme: {
-      name: "One Dark",
-      surface: "#282C34",
-      label: "#9DA5B4",
-      selected: "#FFFFFF",
-    },
-    cases: [
-      { tint: 0.3, alpha: 0.76, before: [1.37, 1.83], after: [3.1, 8.1] },
-      { tint: 0.6, alpha: 0.57, before: [1.53, 3.94], after: [3.1, 8.1] },
-    ],
-  },
-  {
-    theme: {
-      name: "Light",
-      surface: "#FFFFFF",
-      label: "#5C5C5C",
-      selected: "#1F1F1F",
-    },
-    cases: [
-      { tint: 0.3, alpha: 0.57, before: [1.29, 1.93], after: [3.07, 7.82] },
-      { tint: 0.6, alpha: 0.25, before: [2.28, 5.79], after: [3.07, 7.82] },
-    ],
-  },
-  {
-    theme: {
-      name: "Dark",
-      surface: "#1E1E1E",
-      label: "#9D9D9D",
-      selected: "#D4D4D4",
-    },
-    cases: [
-      { tint: 0.3, alpha: 0.71, before: [1.43, 1.29], after: [3.08, 5.89] },
-      { tint: 0.6, alpha: 0.5, before: [1.59, 2.98], after: [3.08, 5.89] },
-    ],
-  },
-];
+import { THEMES, type Backdrop, type Theme } from "./tabRowBackingCases";
 
 const BACKDROPS: Record<Backdrop, string> = {
   busy: "repeating-linear-gradient(45deg, #000 0 14px, #fff 14px 28px), #808080",
@@ -103,12 +51,12 @@ function Row({
           display: "flex",
           gap: 4,
           padding: "8px 8px 0",
-          font: "12px system-ui",
+          fontSize: "var(--text-control)",
         }}
       >
         <span
           style={{
-            padding: "6px 12px",
+            padding: "calc(var(--spacing) * 1.5) calc(var(--spacing) * 3)",
             borderRadius: "8px 8px 0 0",
             background: hexAlpha(theme.surface, 0),
             color: theme.selected,
@@ -116,18 +64,33 @@ function Row({
         >
           main.rs
         </span>
-        <span style={{ padding: "6px 12px", color: theme.label }}>notes.md</span>
-        <span style={{ padding: "6px 12px", color: theme.label }}>server.ts</span>
+        <span
+          style={{
+            padding: "calc(var(--spacing) * 1.5) calc(var(--spacing) * 3)",
+            color: theme.label,
+          }}
+        >
+          notes.md
+        </span>
+        <span
+          style={{
+            padding: "calc(var(--spacing) * 1.5) calc(var(--spacing) * 3)",
+            color: theme.label,
+          }}
+        >
+          server.ts
+        </span>
       </div>
       <div
         style={{
           position: "absolute",
           right: 8,
-          bottom: 6,
-          font: "11px ui-monospace, monospace",
+          bottom: "calc(var(--spacing) * 1.5)",
+          fontFamily: "ui-monospace, monospace",
+          fontSize: "var(--text-caption)",
           color: theme.selected,
           background: hexAlpha(theme.surface, 0.85),
-          padding: "1px 4px",
+          padding: "0 var(--spacing)",
         }}
       >
         {label}: {numbers[0].toFixed(2)} / {numbers[1].toFixed(2)}
