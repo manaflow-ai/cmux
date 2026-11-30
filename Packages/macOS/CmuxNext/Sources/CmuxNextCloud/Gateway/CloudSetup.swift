@@ -334,11 +334,12 @@ public final class CloudSetup {
         // Every candidate at once: one read is a round trip to that machine's daemon, and read one after another a
         // person with several machines waited seconds per machine before a start that no login serves showed Set up
         // Cloud (cmux#69377).
-        let ready = await withTaskGroup(of: String?.self) { group in
-            for id in candidates { group.addTask { @MainActor in await reader(id) ? id : nil } }
-            var ready: [String] = []
-            for await id in group { if let id { ready.append(id) } }
-            return ready.sorted()
+        let reads = candidates.map { id in (id, Task { @MainActor in await reader(id) }) } // task-owner: awaited below, cancelled with this read
+        var ready: [String] = []
+        await withTaskCancellationHandler {
+            for (id, read) in reads where await read.value { ready.append(id) }
+        } onCancel: {
+            for (_, read) in reads { read.cancel() }
         }
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
         return ready
