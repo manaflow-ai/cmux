@@ -76,14 +76,14 @@ fn the_source_refuses_changes_read_against_another_commit_or_that_do_not_match()
 
 #[test]
 fn an_old_targets_refusal_names_the_uncommitted_changes() {
-    let refused = too_old(OLD_VERSION_REFUSAL, "hetzner-2").unwrap();
+    let refused = too_old(OLD_VERSION_REFUSAL, "machine-b").unwrap();
     let data = refused.data.unwrap();
     assert_eq!(
         (data["refused"].clone(), data["reason"].clone()),
         (json!(true), json!("transfer.target_too_old"))
     );
     assert!(refused.message.contains("too old to take uncommitted changes"), "{}", refused.message);
-    assert!(refused.message.contains("`acpmux machine update hetzner-2`"));
+    assert!(refused.message.contains("`acpmux machine update machine-b`"));
     assert!(refused.message.contains("--leave-dirty"));
-    assert!(too_old("some other refusal", "hetzner-2").is_none());
+    assert!(too_old("some other refusal", "machine-b").is_none());
 }

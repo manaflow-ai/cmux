@@ -265,11 +265,11 @@ fn a_hub_move_with_carry_changes_takes_a_dirty_checkout_along() {
 
 #[test]
 fn a_hub_move_reports_the_changes_it_carried() {
-    let mut row = Row::new("s-1", "hetzner-2", false);
+    let mut row = Row::new("s-1", "machine-b", false);
     row.carried = Some(json!({"files": 2, "bytes": 300, "leftOut": []}));
     // As a holder's answer carries it back, too.
     let row: Row = serde_json::from_value(serde_json::to_value(&row).unwrap()).unwrap();
     assert_eq!(row.into_outcome().carried.unwrap()["files"], 2);
-    let clean = Row::new("s-2", "hetzner-2", false);
+    let clean = Row::new("s-2", "machine-b", false);
     assert!(serde_json::to_value(&clean).unwrap().get("carried").is_none());
 }
