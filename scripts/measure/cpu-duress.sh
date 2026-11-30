@@ -41,7 +41,7 @@ if ! curl -fsSL --max-time 120 https://claude.ai/install.sh | HOME="$cchome" bas
 fi
 [ -x "$cc" ] || cc="$(command -v claude || true)"
 [ -n "$cc" ] || { echo "cpu-duress.sh: no Claude Code CLI" >&2; exit 1; }
-# The shared cache can lose the bundle between fetch and launch (cmux17, 2026-11-30 19:58Z, step ea56bf27: fetched
+# The shared cache can lose the bundle between fetch and launch (a fleet Mac, 2026-11-30 19:58Z: fetched
 # and verified, then no Contents/Info.plist a minute later, every arm failed): fetch once more before giving up.
 if [ ! -f "$app/Contents/Info.plist" ]; then
   echo "cpu-duress.sh: $app lost its Info.plist after fetch; fetching again" >&2
