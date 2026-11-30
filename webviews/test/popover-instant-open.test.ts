@@ -356,6 +356,10 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     count: 1,
     what: "a live one-line label's cell eases its width from the old words' to the new ones' as they roll",
   },
+  "src/ui/hoverMarquee.ts": {
+    count: 2,
+    what: "a cut name in a row scrolls left on hover and springs back on leave (#66414); a row's text, never a popup",
+  },
   "src/ui/noticeMorph.ts": {
     count: 1,
     what: "a toast that changes in place (working, then done) moves its box from the old size to the new; a toast, never a menu",
