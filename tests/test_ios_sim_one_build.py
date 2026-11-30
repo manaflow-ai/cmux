@@ -28,9 +28,18 @@ def build_section(script):
     return script[start:script.index('app="$dd/Build/Products/$configuration-iphonesimulator/CmuxMobileApp.app"', start)]
 
 
+# The step's one build: since #69290 it calls ui_build_for_testing (the stale-module retry lives there).
+ONE_BUILD_OPEN = "if [[ $ui_one_build -eq 1 ]]; then\n  status=0"
+
+
+def helper_body(script):
+    start = script.index("ui_build_for_testing() {")
+    return script[start:script.index("\n}\n", start)]
+
+
 def one_build_branch(script):
     section = build_section(script)
-    start = section.index("if [[ $ui_one_build -eq 1 ]]; then\n  set +e")
+    start = section.index(ONE_BUILD_OPEN)
     return section[start:section.index("\nelse\n", start)]
 
 
@@ -41,20 +50,24 @@ class OneBuildTests(unittest.TestCase):
 
     def test_one_build_is_foreground_build_for_testing(self):
         one = one_build_branch(script_text())
-        self.assertIn('xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1\n', one)
-        self.assertNotIn("2>&1 &", one)
+        self.assertIn('ui_build_for_testing "${ui_prebuild_args[@]}" || status=$?\n', one)
+        self.assertNotIn('ui_build_for_testing "${ui_prebuild_args[@]}" &', one)
+        self.assertIn('xcodebuild build-for-testing "$@" >"$work/ui-build.log" 2>&1 || s=$?\n',
+                      helper_body(script_text()))
         self.assertNotIn("build_command", one)
 
     def test_guard_runs_before_the_one_build(self):
         script = script_text()
         section = build_section(script)
         guard = section.index('ios_sim_dd_guard "$dd_root/dd-ui"\n')
-        self.assertLess(guard, section.index("if [[ $ui_one_build -eq 1 ]]; then\n  set +e"))
+        self.assertLess(guard, section.index(ONE_BUILD_OPEN))
 
     def test_stale_modules_retry_clears_dd_ui(self):
-        one = one_build_branch(script_text())
-        self.assertIn('stale-pcm-retry-needed.sh" "$work/ui-build.log"', one)
-        self.assertIn('clear-stale-scheme-build-state.sh" "$dd_root/dd-ui"', one)
+        script = script_text()
+        self.assertIn("ui_build_for_testing ", one_build_branch(script))
+        helper = helper_body(script)
+        self.assertIn('stale-pcm-retry-needed.sh" "$work/ui-build.log"', helper)
+        self.assertIn('clear-stale-scheme-build-state.sh" "$dd_root/dd-ui"', helper)
 
     def test_marked_built_only_after_its_status_check(self):
         one = one_build_branch(script_text())
@@ -82,9 +95,9 @@ class OneBuildTests(unittest.TestCase):
 
     def test_kit_tests_keep_the_main_build_and_side_prebuild(self):
         section = build_section(script_text())
-        rest = section[section.index("\nelse\n", section.index("if [[ $ui_one_build -eq 1 ]]; then\n  set +e")):]
+        rest = section[section.index("\nelse\n", section.index(ONE_BUILD_OPEN)):]
         self.assertIn('"${build_command[@]}" >"$work/build.log"', rest)
-        bg = section.index('xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1 &')
+        bg = section.index('ui_build_for_testing "${ui_prebuild_args[@]}" &')
         self.assertIn("if [[ $ui_one_build -eq 0 ]]", section[:bg])
 
     def test_artifact_is_named_by_its_configuration(self):
