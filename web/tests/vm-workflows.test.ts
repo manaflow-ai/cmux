@@ -5962,7 +5962,9 @@ describe("VM Effect workflows", () => {
     );
 
     expect(error).toBe(resumeError);
-    expect(resumeCalls).toBe(1);
+    // The machine still reads paused after the failed resume, so the wake
+    // retries once before rolling back (https://github.com/manaflow-ai/cmux/issues/69635).
+    expect(resumeCalls).toBe(2);
     expect(openAttachCalls).toBe(0);
 
     const [vm] = await sql<{ status: string }[]>`
