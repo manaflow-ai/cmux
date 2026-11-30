@@ -144,7 +144,7 @@ pub fn parse(xml: &str) -> Result<Vec<Value>, String> {
                 "enclosure" if fields.is_some() && delta_depth == 0 => {
                     let mut attrs = HashMap::new();
                     for a in e.attributes().flatten() {
-                        let value = a.unescape_value().map_err(|e| e.to_string())?;
+                        let value = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map_err(|e| e.to_string())?;
                         attrs.insert(
                             String::from_utf8_lossy(a.key.as_ref()).into_owned(),
                             value.into_owned(),
