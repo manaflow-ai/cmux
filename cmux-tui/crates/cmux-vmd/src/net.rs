@@ -200,25 +200,44 @@ async fn run(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Attempts at one nft batch that the kernel interrupts (EINTR, EBUSY).
+const NFT_TRIES: u32 = 8;
+
+/// An nft failure from a kernel race, not from the script: a netlink dump that another batch
+/// changed under it (`NLM_F_DUMP_INTR`, which nft reports as EINTR) or a busy ruleset. Concurrent
+/// creates each run their own batch, so these come with load. `nft -f` commits a batch whole or
+/// not at all, so the same script is safe to run again.
+fn nft_retryable(stderr: &str) -> bool {
+    stderr.contains("Interrupted system call") || stderr.contains("Device or resource busy")
+}
+
 async fn nft(script: &str, netns: Option<&str>) -> Result<()> {
-    let mut c = match netns {
-        Some(ns) => {
-            let mut c = Command::new("ip");
-            c.args(["netns", "exec", ns, "nft", "-f", "-"]);
-            c
+    let mut tries = 0;
+    loop {
+        let mut c = match netns {
+            Some(ns) => {
+                let mut c = Command::new("ip");
+                c.args(["netns", "exec", ns, "nft", "-f", "-"]);
+                c
+            }
+            None => {
+                let mut c = Command::new("nft");
+                c.args(["-f", "-"]);
+                c
+            }
+        };
+        c.stdout(cmux_process::Stdio::null());
+        let out = cmd::output(c, Some(script.as_bytes().to_vec())).await.context("spawn nft")?;
+        if out.status.success() {
+            return Ok(());
         }
-        None => {
-            let mut c = Command::new("nft");
-            c.args(["-f", "-"]);
-            c
+        let err = String::from_utf8_lossy(&out.stderr);
+        tries += 1;
+        if tries >= NFT_TRIES || !nft_retryable(&err) {
+            bail!("nft failed after {tries} tries: {}\n{script}", err.trim());
         }
-    };
-    c.stdout(cmux_process::Stdio::null());
-    let out = cmd::output(c, Some(script.as_bytes().to_vec())).await.context("spawn nft")?;
-    if !out.status.success() {
-        bail!("nft failed: {}\n{script}", String::from_utf8_lossy(&out.stderr).trim());
+        tokio::time::sleep(std::time::Duration::from_millis(5 << tries.min(6))).await;
     }
-    Ok(())
 }
 
 /// (Re)create the host table and turn on forwarding. Drops every slot chain; call
@@ -694,6 +713,15 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nft_retries_only_kernel_races() {
+        let eintr = "/dev/stdin:1:1-42: Error: Could not process rule: Interrupted system call";
+        assert!(nft_retryable(eintr));
+        assert!(nft_retryable("Error: Could not process rule: Device or resource busy"));
+        assert!(!nft_retryable("Error: Could not process rule: No such file or directory"));
+        assert!(!nft_retryable("Error: syntax error, unexpected newline"));
+    }
+
     #[test]
     fn guest_port_rule_opens_one_port_from_guest_veths_only() {
         let r = guest_port_rule(7071);
