@@ -159,7 +159,9 @@ impl Cell {
                 cell.classes.push((key, Vec::new()));
                 cell.classes.len() - 1
             });
-            cell.classes[class].1.push(cell.members.len());
+            if let Some((_, hosts)) = cell.classes.get_mut(class) {
+                hosts.push(cell.members.len());
+            }
             cell.by_name.entry(name).or_insert(cell.members.len());
             cell.members.push(Member { at, lanes, tier, rent });
         }
@@ -183,7 +185,7 @@ impl Routed {
     /// The `router` block of `place`'s verdict.
     pub(crate) fn to_json(&self, candidates: &[Candidate]) -> Value {
         json!({
-            "pick": self.pick.map(|i| candidates[i].name.clone()),
+            "pick": self.pick.and_then(|i| candidates.get(i)).map(|c| c.name.clone()),
             "d": D,
             "classes": self.classes,
             "weighed": self.weighed,
@@ -233,13 +235,15 @@ fn slot(work: Work) -> usize {
 
 /// The last host `work` was routed to in this process.
 pub(crate) fn last(work: Work) -> Option<String> {
-    LAST.lock().ok().and_then(|l| l[slot(work)].clone())
+    LAST.lock().ok().and_then(|l| l.get(slot(work)).cloned().flatten())
 }
 
 /// Records `name` as the last host `work` was routed to.
 pub(crate) fn remember(work: Work, name: &str) {
     if let Ok(mut l) = LAST.lock() {
-        l[slot(work)] = Some(canonical(name));
+        if let Some(s) = l.get_mut(slot(work)) {
+            *s = Some(canonical(name));
+        }
     }
 }
 
@@ -333,12 +337,14 @@ pub(crate) fn route(
     let mut weighed = 0;
     let mut best: Option<Scored> = None;
     let mut consider = |i: usize, seen: &mut Vec<bool>, best: &mut Option<Scored>| {
-        if std::mem::replace(&mut seen[i], true) {
-            return false;
+        match seen.get_mut(i) {
+            Some(s) if !*s => *s = true,
+            _ => return false,
         }
         weighed += 1;
-        let m = &cell.members[i];
-        let Some(s) = score(m, &candidates[m.at], demoted, work) else { return false };
+        let Some(m) = cell.members.get(i) else { return false };
+        let Some(c) = candidates.get(m.at) else { return false };
+        let Some(s) = score(m, c, demoted, work) else { return false };
         if best.as_ref().is_none_or(|b| s.key < b.key) {
             *best = Some(s);
         }
@@ -350,23 +356,24 @@ pub(crate) fn route(
     let mut open: Vec<usize> = (0..cell.classes.len()).collect();
     for _round in 0..=RESAMPLES {
         open.retain(|&class| {
-            let hosts = &cell.classes[class].1;
+            let Some((_, hosts)) = cell.classes.get(class) else { return false };
+            let unseen = |seen: &Vec<bool>| hosts.iter().any(|&i| seen.get(i) == Some(&false));
             let mut fit = false;
             // `D` hosts of the class not weighed yet, drawn without replacement (a few tries
             // each, so a mostly weighed class costs no more than its size).
             let mut drawn = 0;
             let mut tries = 0;
-            while drawn < D && tries < 4 * D && hosts.iter().any(|&i| !seen[i]) {
+            while drawn < D && tries < 4 * D && unseen(&seen) {
                 tries += 1;
-                let i = hosts[rng.below(hosts.len())];
-                if seen[i] {
+                let Some(&i) = hosts.get(rng.below(hosts.len())) else { continue };
+                if seen.get(i) != Some(&false) {
                     continue;
                 }
                 drawn += 1;
                 fit |= consider(i, &mut seen, &mut best);
             }
             // A class with a fit, or with every host weighed, is done.
-            !fit && hosts.iter().any(|&i| !seen[i])
+            !fit && unseen(&seen)
         });
         if open.is_empty() {
             break;
@@ -383,7 +390,7 @@ pub(crate) fn route(
     let why = match &best {
         Some(s) => format!(
             "{}: {} ({}, d={D} over {} classes, {weighed} weighed{})",
-            candidates[s.at].name,
+            candidates.get(s.at).map_or("?", |c| c.name.as_str()),
             s.why,
             shape.as_str(),
             cell.classes.len(),
