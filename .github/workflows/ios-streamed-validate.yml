@@ -113,17 +113,19 @@ jobs:
               { mkdir -p /usr/local/bin && ln -sf "$COMP" /usr/local/bin/idb_companion; } || true
           fi
           echo "idb_companion: ${COMP:-<not found>} ; /usr/local/bin symlink: $(ls -l /usr/local/bin/idb_companion 2>/dev/null || echo none)"
-          # fb-idb (the `idb` CLI) needs a Python it supports; the runner's default
-          # python3 may be too new (3.14). Install it into a dedicated venv on a
-          # pinned Python and put that venv's bin on PATH for later steps, so `idb`
-          # resolves deterministically regardless of the system python.
-          brew install python@3.12 || true
-          PY312="$(brew --prefix python@3.12 2>/dev/null)/bin/python3.12"
-          [ -x "$PY312" ] || PY312="$(command -v python3.12 || true)"
-          [ -x "$PY312" ] || PY312="$(command -v python3.11 || true)"
-          [ -x "$PY312" ] || PY312="python3"
-          echo "using python for fb-idb: $PY312 ($($PY312 --version 2>&1))"
-          "$PY312" -m venv /tmp/idbvenv
+          # fb-idb (the `idb` CLI, requires-python >=3.10) goes into a dedicated venv on the fleet's
+          # pinned Python (3.15: cmuxterm-hq scripts/lib/pinned-python, ~/.local/bin/python3.15), and
+          # that venv's bin goes on PATH for later steps, so `idb` resolves the same on every host.
+          IDB_PY="$HOME/.local/bin/python3.15"
+          [ -x "$IDB_PY" ] || IDB_PY="$(command -v python3.15 || true)"
+          if [ -z "$IDB_PY" ] && command -v uv >/dev/null 2>&1; then
+            uv python install 3.15 >/dev/null 2>&1 || true
+            IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
+          fi
+          [ -n "$IDB_PY" ] || { brew install python@3.15 || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
+          [ -x "$IDB_PY" ] || IDB_PY="python3"
+          echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
+          "$IDB_PY" -m venv /tmp/idbvenv
           /tmp/idbvenv/bin/pip install --quiet --upgrade pip
           /tmp/idbvenv/bin/pip install --quiet fb-idb
           echo "/tmp/idbvenv/bin" >> "$GITHUB_PATH"

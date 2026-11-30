@@ -6801,7 +6801,7 @@ jobs:
   nightly-next-pkg:
     environment: release-next
     needs: [published-build]
-    if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true'"
+    if: "!cancelled() && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_NEXT_PKG != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.one_pkg != 'true'"
     permissions:
       contents: read
       actions: read
@@ -6843,7 +6843,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh create
       - name: Build, sign, notarize and upload the pre-warming .pkg
         timeout-minutes: 50
-        env:
+        env: &next-pkg-env
           NEXT_PKG_KEYCHAIN_READY: "1"
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -6906,6 +6906,7 @@ jobs:
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
       deltas: ${{ steps.deltas-inputs.outcome == 'success' }}
+      pkg: ${{ steps.one-pkg.outputs.uploaded }}
       deltas_build: ${{ steps.deltas-inputs.outputs.build }}
       deltas_dmg: ${{ steps.deltas-inputs.outputs.dmg }}
       deltas_dmg_release: ${{ steps.deltas-inputs.outputs.dmg_release }}
@@ -7438,6 +7439,18 @@ jobs:
       - *x49
       - *x41
       - *x50
+      # The .pkg here, from the local DMG: no second whole-Mac hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
+      - name: Refuse stray processes before the notary key
+        id: one-pkg-fence
+        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
+        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      - name: Build, sign, notarize and upload the pre-warming .pkg
+        id: one-pkg
+        if: "steps.one-pkg-fence.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 20
+        env: *next-pkg-env
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh" "$NIGHTLY_DMG_IMMUTABLE" nightly-pkg/output
       - *x72
       - name: Hand the deltas job its inputs
         id: deltas-inputs
@@ -8083,6 +8096,7 @@ jobs:
       resolve_build_sha: ${{ steps.record.outputs.resolve_build_sha }}
       cross_run: ${{ steps.record.outputs.cross_run }}
       comment: ${{ steps.record.outputs.comment }}
+      one_pkg: ${{ steps.record.outputs.one_pkg }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
     env:
       GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
