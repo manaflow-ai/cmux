@@ -22,10 +22,16 @@ pub(crate) const SURFACES: [&str; 2] = ["mux", "resource-api-v2"];
 
 /// The registry row `id`'s `{digest, counts}`, or nulls when it has none.
 pub(crate) fn registry_row(registry: &Value, id: &str) -> (Value, Value) {
-    registry["surfaces"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["id"] == id))
-        .map_or((Value::Null, Value::Null), |row| (row["digest"].clone(), row["counts"].clone()))
+    registry
+        .get("surfaces")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("id").and_then(Value::as_str) == Some(id)))
+        .map_or((Value::Null, Value::Null), |row| (field(row, "digest"), field(row, "counts")))
+}
+
+/// `value[key]` without the panicking index: null when absent.
+fn field(value: &Value, key: &str) -> Value {
+    value.get(key).cloned().unwrap_or(Value::Null)
 }
 
 fn build() -> Value {
@@ -35,16 +41,17 @@ fn build() -> Value {
     let (mux_digest, mux_counts) = registry_row(&registry, SURFACES[0]);
     let catalog: Value =
         serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap_or(Value::Null);
-    let schema_version = catalog["schema_version"].clone();
-    let mut operations: Vec<&str> = catalog["operations"]
-        .as_object()
+    let schema_version = field(&catalog, "schema_version");
+    let mut operations: Vec<&str> = catalog
+        .get("operations")
+        .and_then(Value::as_object)
         .into_iter()
         .flat_map(|ops| ops.keys().map(String::as_str))
         .collect();
     operations.sort_unstable();
     let (v2_digest, v2_counts) = registry_row(&registry, SURFACES[1]);
     json!({
-        "registry": registry["registry"],
+        "registry": field(&registry, "registry"),
         "surfaces": [
             {
                 "id": SURFACES[0],
@@ -59,7 +66,7 @@ fn build() -> Value {
             },
             {
                 "id": SURFACES[1],
-                "protocol": catalog["protocol"],
+                "protocol": field(&catalog, "protocol"),
                 "version": schema_version,
                 "min_version": schema_version,
                 "capabilities": operations,
