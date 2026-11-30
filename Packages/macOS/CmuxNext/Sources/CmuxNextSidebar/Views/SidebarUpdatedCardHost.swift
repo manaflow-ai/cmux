@@ -125,10 +125,8 @@ final class SidebarUpdatedCardHost: NSView {
     var pictureTried = false
     /// The look this run kept a picture of last; the next settle of the same look keeps none.
     var keptPictureKey: SidebarUpdatedCardPicture.Key?
-    /// The pending picture of a settle (``keepPictureSoon()``).
-    var pictureKeep: Task<Void, Never>?
-    /// The beat after a settle's last report before its picture is taken (one picture per burst of reports).
-    let pictureKeepDeadline = DemandTimer(owner: "SidebarUpdatedCardHost.picture")
+    /// The pending picture of a settle (``keepPictureSoon()``) and the beat before it (one picture per burst of reports).
+    var pictureKeep: Task<Void, Never>?, pictureKeepDeadline = DemandTimer(owner: "SidebarUpdatedCardHost.picture")
 
     /// Where the card rests (``SidebarUpdatedCardHost+Drag``), kept across launches.
     var anchor = SidebarUpdatedCardHost.rememberedAnchor
@@ -372,8 +370,7 @@ final class SidebarUpdatedCardHost: NSView {
             (heldHeight, holdArmed, pendingRememberedHeight) = (0, false, nil)
             (heldOffset, heldBase, droppedAt) = (nil, .zero, nil)
             clearPicture()
-            pictureKeepDeadline.cancel()
-            pictureKeep?.cancel()
+            cancelPictureKeep()
             // Its page went with it: no late drag message of the old page will come.
             dropsHiddenDrag = false
             // A card that comes back starts at its rest, not on the way from an old drop.

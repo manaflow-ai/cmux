@@ -379,13 +379,8 @@ public final class MacScreenDevicesSettings {
                                                                       tone: "neutral", device: "—", host: "—", scope: "—", detail: "", duration: "")
     }
 
-    /// `value` as the JSON object Rust's `rd_devices_*` request carries, encoded off the main actor's isolation.
-    nonisolated static func wireObject(_ value: some Encodable) -> Any? {
-        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-    }
-
     static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
-        guard let list = wireObject(entries),
+        guard let list = MacScreenRules.wireObject(entries),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
         return zip(entries, rows).map { entry, row in
             State.HistoryRow(id: row.id, time: entry.ts.map(Self.timeText) ?? "—", event: row.event, eventText: row.event_text.string,
@@ -532,8 +527,8 @@ public final class MacScreenDevicesSettings {
     }
 
     private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
-        guard let object = wireObject(draft) else { return nil }
-        let secret = existing.flatMap { wireObject($0) }
+        guard let object = MacScreenRules.wireObject(draft) else { return nil }
+        let secret = existing.flatMap { MacScreenRules.wireObject($0) }
         return MacScreenRules.rdDevices(operation, ["draft": object, "existing": secret as Any], as: type)
     }
 

@@ -1,3 +1,4 @@
+public import Foundation
 import CmuxNextCompat
 public import CmuxNextSettings
 public import CmuxNextWakeups
@@ -201,6 +202,8 @@ public struct ControlCall: Sendable {
 
     public var method: String { request.method }
     public var params: [String: JSONValue] { request.params }
+    /// ``params`` as JSON (a fixture's raw input); empty when they do not encode.
+    public var paramsJSON: Data { (try? JSONEncoder().encode(params)) ?? Data() }
 }
 
 /// What a main-actor method body returns.

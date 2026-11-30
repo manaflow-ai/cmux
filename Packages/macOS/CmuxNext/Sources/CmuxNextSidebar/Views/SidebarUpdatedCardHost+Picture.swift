@@ -51,6 +51,12 @@ extension SidebarUpdatedCardHost {
         }
     }
 
+    /// Drops a settle's pending picture and the beat before it (the card went away).
+    func cancelPictureKeep() {
+        pictureKeepDeadline.cancel()
+        pictureKeep?.cancel()
+    }
+
     /// Takes the settled card's picture (``keepPictureSoon()``'s deadline passed with no newer report).
     private func keepPictureNow() {
         pictureKeep?.cancel()

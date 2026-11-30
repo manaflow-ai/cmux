@@ -63,9 +63,9 @@ extension AppControl {
                 return await DebugHomeAPI.handle(call.params, services: services)
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("debug.home.sidebar_fixture") { [weak services] call in .value(services.map { DebugHomeSidebarFixture.handle(call.params, services: $0) } ?? .null) },
-            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(json: DebugFixtureParams.data(call.params), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) },
+            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(json: call.paramsJSON, localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) },
             // Fixture Chief subagents under the sidebar's top Chief row (captures of their rows).
-            .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: DebugFixtureParams.data(call.params))) ?? -1))) },
+            .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: call.paramsJSON)) ?? -1))) },
             .mainActor("debug.tab_drag") { [weak services] _ in .value(services.map { DebugTabDrag.report(services: $0) } ?? .null) },
         ])
         #endif
@@ -113,13 +113,5 @@ extension AppControl {
     static func encode(_ value: some Encodable) -> JSONValue {
         guard let data = try? DesyncReport.encoder.encode(value) else { return .null }
         return (try? JSONValue.parse(data)) ?? .null
-    }
-}
-
-/// A debug fixture call's params as the JSON its fixture reads (scale bench, Chief subagents), encoded off the
-/// main actor's isolation; empty when they do not encode (the fixture then answers its own failure).
-nonisolated enum DebugFixtureParams {
-    static func data(_ params: some Encodable) -> Data {
-        (try? JSONEncoder().encode(params)) ?? Data()
     }
 }
