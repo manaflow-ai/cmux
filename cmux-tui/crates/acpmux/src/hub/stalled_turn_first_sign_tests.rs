@@ -39,20 +39,9 @@ fn an_adopted_turn_waits_for_its_holds_and_keeps_its_answer() {
     let session = hub.make_session(meta);
     let started = crate::store::now_ms().saturating_sub(60 * 60 * 1000);
     *session.turn.lock().unwrap() = Some(TurnInfo {
-        trigger: false,
         started_at: started,
-        client: "test".into(),
-        prompt_preview: String::new(),
-        masked_preview: String::new(),
         turn_id: "t-adopted".into(),
-        prompt_id: "p-adopted".into(),
-        turn_seq: 1,
-        control: Control::Local,
-        doing: Default::default(),
-        notice: false,
-        persons: false,
-        accepted: true,
-        device: None,
+        ..Default::default()
     });
     let day: u64 = 24 * 3_600_000_000_000;
     // The model's last logged sign was 23 minutes after its start, 37 minutes ago.
