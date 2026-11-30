@@ -94,7 +94,7 @@ impl Host {
     /// old machine is deleted first so its memory counts toward the new one. Returns the new
     /// machine, why the old one was lost (if it was) and the create timing.
     pub async fn replace(
-        &self,
+        self: &std::sync::Arc<Self>,
         id: &str,
     ) -> Result<(MachineMeta, Option<Lost>, serde_json::Value)> {
         let old = self.machine(id)?;
