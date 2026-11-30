@@ -195,9 +195,15 @@ public final class HomeSidebarSource {
         inboxes.first { $0.rows?.contains { $0.id == id.rawValue } == true }
     }
 
-    /// Whether `id` shows in the pinned grid.
+    /// Whether `id` shows in the pinned grid: the owner's pin for a row it lists, else this Mac's pins
+    /// (``HomePins/isPinned(_:)``, the rule ``HomePins/split(_:)`` pins by). A menu title or palette state asks this:
+    /// one row's answer, never the whole model (RFD 0226: it rebuilt the model, Chief names and all, per query).
     public func isPinned(_ id: ConversationID) -> Bool {
-        model(query: "", now: Date()).pinned.contains { $0.id == id }
+        guard let row = listed().first(where: { $0.id == id }), shows(row) else { return false }
+        for inbox in inboxes {
+            if let owned = inbox.rows?.first(where: { $0.id == id.rawValue }) { return owned.pinned }
+        }
+        return pins.isPinned(row)
     }
 
     /// Pins or unpins `id`: with the owner when it lists `id`, else for this account on this Mac.
