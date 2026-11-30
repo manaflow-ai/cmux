@@ -1117,7 +1117,8 @@ pub fn place_demoting(
         .as_ref()
         .and_then(|r| r.pick)
         .filter(|_| !overloaded)
-        .and_then(|at| weighed.iter().find(|w| w.name == candidates[at].name));
+        // `weighed` is in candidate order (`Cell::build`), so the pick's row is its index.
+        .and_then(|at| weighed.get(at));
     let pick = routed_pick.or_else(|| order.first().copied());
     let pick = pick.as_ref();
     let why = match pick {

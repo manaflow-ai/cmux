@@ -13,8 +13,9 @@
 //!
 //! 1. **Fit, hard.** A reading, not refused (held, unreachable, over its budget, no builds
 //!    here), its lanes under the cap or past it on measured headroom, room for one more lane.
-//!    Then, for a build, a `build: true` host before a `fallback` one; a host whose remote chain
-//!    refused a start lately (`start_refusals.rs`) after the rest.
+//!    Then a host under its cap before one past it on headroom; a host whose remote chain
+//!    refused a start lately (`start_refusals.rs`) after the rest; for a build, a `build: true`
+//!    host before a `fallback` one.
 //! 2. **Pack or spread**, by the work's class tag ([`Shape::of`]). Agent lanes pack: fill the
 //!    fewest awake hosts up to [`PACK_TARGET`] (85% of the cap, the Erlang C knee), fullest
 //!    first; past it, least full first. Builds spread: least loaded by load over cores.
@@ -69,9 +70,9 @@ impl Shape {
 /// One candidate as the cell knows it: its index in the candidates, its lanes (`None`: not a
 /// lane host), its tier and its rent.
 #[derive(Clone, Debug)]
-pub(crate) struct Member {
+pub(super) struct Member {
     pub(crate) at: usize,
-    pub(crate) lanes: Option<Lanes>,
+    pub(super) lanes: Option<Lanes>,
     pub(crate) tier: Option<(usize, String)>,
     pub(crate) rent: Option<f64>,
 }
@@ -79,7 +80,7 @@ pub(crate) struct Member {
 /// The candidates grouped into equivalence classes, built once per candidate set in one pass.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
-    pub(crate) members: Vec<Member>,
+    pub(super) members: Vec<Member>,
     /// Each class: its key and the indexes into `members` of its hosts.
     pub(crate) classes: Vec<(String, Vec<usize>)>,
     /// Each candidate's index in `members` by its canonical name.
@@ -242,7 +243,7 @@ pub(crate) fn remember(work: Work, name: &str) {
 /// One sampled host, weighed, with its score.
 struct Scored {
     at: usize,
-    key: (u8, u8, u8, i64, u8, usize, i64),
+    key: (u8, u8, u8, u8, i64, u8, usize, i64),
     why: String,
 }
 
@@ -269,6 +270,8 @@ fn score(m: &Member, c: &Candidate, demoted: &[(String, String)], work: Work) ->
     let name = canonical(&c.name);
     let demoted = demoted.iter().any(|(n, _)| canonical(n) == name);
     let fallback = work == Work::Build && w.lanes.build == Build::Fallback;
+    // Under the cap before past it on measured headroom, as `place`'s order has it.
+    let cap = u8::from(w.cap == CapState::Headroom);
     let live = w.live.unwrap_or(0) as f64;
     let (band, fill) = match Shape::of(work) {
         Shape::Pack => match w.lanes.max_lanes.filter(|c| *c > 0.0) {
@@ -291,7 +294,7 @@ fn score(m: &Member, c: &Candidate, demoted: &[(String, String)], work: Work) ->
     let rent = m.rent.map_or(i64::MAX, fixed);
     Some(Scored {
         at: m.at,
-        key: (u8::from(demoted), u8::from(fallback), band, fill, local, tier, rent),
+        key: (cap, u8::from(demoted), u8::from(fallback), band, fill, local, tier, rent),
         why: w.why,
     })
 }
