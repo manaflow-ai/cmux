@@ -96,7 +96,7 @@ final class CloudService {
     /// The machines the loaded list named (and machines made since for that account): a session the
     /// store keeps while an omission waits on a newer read (``reconcile(_:read:connectsAtRead:)``)
     /// may be another team's, and is not one of them.
-    private(set) var listedMachineIDs: Set<String> = []
+    var listedMachineIDs: Set<String> = [] // CloudMachineConfirm adds a machine its record found
     /// Whether the store holds a list the server answered for the user and team signed in now
     /// (``CloudMachineListFacts/hasLoadedCurrentMachines`` owns the rule and why a team switch matters).
     var hasLoadedCurrentMachines: Bool { listFacts.hasLoadedCurrentMachines }
@@ -464,11 +464,12 @@ final class CloudService {
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
     @ObservationIgnored private var recordReads = 0
     /// Per machine, the read whose record it holds: an older read's answer that lands later changes nothing.
-    @ObservationIgnored private var recordReadApplied: [String: Int] = [:]
+    @ObservationIgnored var recordReadApplied: [String: Int] = [:]
     /// Only one-record reads protect their own machine from an older list's removal.
     @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
+    @ObservationIgnored private(set) lazy var confirm = CloudMachineConfirm(self) // a machine the app doesn't hold, asked of its own record
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -509,7 +510,7 @@ final class CloudService {
             changes.listed(machines.cloud.map(\.machine)) { [weak self] in _ = await self?.refresh() }
             hasLoadedMachines = true
             loadedAccount = account
-            listedMachineIDs = Set(list.filter { $0.status != .destroyed }.map(\.id))
+            listedMachineIDs = CloudMachineConfirm.listed(list, previous: listedMachineIDs) { machines.session($0) != nil }
             listLoadedAt = .now
             return true
         } catch {
@@ -624,18 +625,14 @@ final class CloudService {
             // A status request for another machine cannot delay this removal.
             guard !recordReadsOutstanding.contains(where: { $0.key > read && $0.value == machineID }) else { continue }
             deferredRecordRemovals[machineID] = nil
-            recordReadApplied[machineID] = max(read, recordReadApplied[machineID, default: 0])
-            // A list omission is not proof that the provider VM was destroyed: retired
-            // provider rows can be filtered while the VM still exists. Revoke delivered
-            // access, but retain the broker target/auth mode unless destruction is explicit.
-            removeConfirmedMachine(machineID, destructionConfirmed: false)
+            confirm.omitted(machineID) // its own record decides, never the omission alone
         }
     }
 
     /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
     /// filtered retired-provider row while the VM survives.
-    private func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
-        deferredRecordRemovals[machineID] = nil
+    func removeConfirmedMachine(_ machineID: String, destructionConfirmed _: Bool) {
+        deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID)
         guard machines.session(machineID) != nil else { return }
         changes.removed(machineID)
         creations.machineRemoved(machineID)
@@ -663,7 +660,7 @@ final class CloudService {
     }
 
     @discardableResult
-    private func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
+    func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
         guard !policyDisabled else { return nil }
         // The carrier: one `cmux carrier serve` for the session; the record's creator is a platform user id (`user_…`).
         let serve = spareReadiness.link(for: machine.id, team: machine.team) ?? CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
@@ -688,7 +685,7 @@ final class CloudService {
         return session
     }
 
-    private func dropAllMachines() {
+    func dropAllMachines() { // internal: a test signs out under an omission check
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()
@@ -698,7 +695,7 @@ final class CloudService {
         for session in machines.cloud { machines.remove(session.machineID)?.disconnect() }
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
-        deferredRecordRemovals = [:]
+        deferredRecordRemovals = [:]; confirm.reset(); listedMachineIDs = []
         machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
