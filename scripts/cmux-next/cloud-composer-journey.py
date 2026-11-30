@@ -340,10 +340,11 @@ def answer_prompt(word: str, stub: bool = False) -> tuple[str, str, dict | None]
 
 
 def stub_install(journey: "Journey", machine: str, turn: dict, nonce: str) -> tuple[bool, str]:
-    """The shared model stub on MACHINE, Claude Code's settings.json pointed at it (proof_model_stub.install_command,
-    the command cloud-chat-proof.py --model-stub runs). (ready, what it said)."""
+    """The shared model stub on MACHINE, Claude Code's settings.json and managed settings pointed at it
+    (proof_model_stub.install_command, managed: the app's Claude login reaches acpmux as a launch credential, which sets
+    ANTHROPIC_BASE_URL to api.anthropic.com and starts Claude with `--setting-sources ""`). (ready, what it said)."""
     code, out, err = journey.cmux("cloud", "exec", "--target", f"machine:{machine}", "--command",
-                                  proof_model_stub.install_command(True, nonce, turn), "--json", timeout=60)
+                                  proof_model_stub.install_command(True, nonce, turn, managed=True), "--json", timeout=60)
     said = str((journey.parsed(out) if code == 0 else {}).get("stdout") or "")
     return "stub-ready" in said, clean(said[-300:] or err or out, 300)
 

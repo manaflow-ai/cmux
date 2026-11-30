@@ -109,15 +109,23 @@ export const STUB_SCRIPT = { version: 1, steps: [{ text: "OK" }] };
 export const madeUpLogin = (seed = randomBytes(24).toString("hex")) => `sk-ant-oat01-chiefproofstub-${seed}`;
 
 /**
- * The `claude` the driver's agents run: Anthropic's default endpoint is the stub. An environment with no
- * ANTHROPIC_BASE_URL (the opted-in agent's: acpmux unset the route) gets the stub's; a set one (the control's route)
- * is kept. Each start appends whether the base URL was inherited to `log`, never a value.
+ * The `claude` the driver's agents run: Anthropic's default endpoint is the stub. A start with a set
+ * ANTHROPIC_BASE_URL (the control's route) keeps it. A start with none and a Claude credential (the opted-in agent's:
+ * acpmux unset the route and sent the login) gets the stub's. A start with none and no credential would ask the real
+ * api.anthropic.com with nothing, which fails as not signed in; it gets a closed loopback port, which fails the same way
+ * without any real call. Each start appends its choice and the credential names it saw to `log`, never a value.
  */
 export function claudeWrapper(real: string, port: number, log: string): string {
   return [
     "#!/bin/sh",
-    `if [ -n "\${ANTHROPIC_BASE_URL:-}" ]; then echo "start base_url=inherited" >> ${shq(log)}; ` +
-      `else echo "start base_url=stub" >> ${shq(log)}; export ANTHROPIC_BASE_URL=http://127.0.0.1:${port}; fi`,
+    `names=""; for n in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN; do eval "v=\\\${$n:-}"; [ -n "$v" ] && names="$names $n"; done`,
+    `case " $* " in *" --settings"*) names="$names argv:--settings";; esac`,
+    // Which run (the script writes its label beside the log before each) and who started this claude, for a start
+    // that skipped the route: acpmux's agent or the Chief host's own.
+    `names="$names run=$(cat ${shq(log)}.run 2>/dev/null) parent=$(tr '\\0' ' ' < /proc/$PPID/cmdline 2>/dev/null | cut -c1-80 | tr -s ' ' '_')"`,
+    `if [ -n "\${ANTHROPIC_BASE_URL:-}" ]; then echo "start base_url=inherited creds=$names" >> ${shq(log)}; ` +
+      `elif [ -n "\${CLAUDE_CODE_OAUTH_TOKEN:-}\${ANTHROPIC_API_KEY:-}\${ANTHROPIC_AUTH_TOKEN:-}" ]; then echo "start base_url=stub creds=$names" >> ${shq(log)}; export ANTHROPIC_BASE_URL=http://127.0.0.1:${port}; ` +
+      `else echo "start base_url=closed creds=$names" >> ${shq(log)}; export ANTHROPIC_BASE_URL=http://127.0.0.1:9; fi`,
     `exec ${shq(real)} "$@"`,
     "",
   ].join("\n");
@@ -315,7 +323,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // fs/write's file is not the exec user's (run 45010085517: a 0600 one was unreadable), so it is 0644 in a 0700
       // directory of the exec user's, as the journey's login copy (cloud-journey.ts); the driver deletes it.
       const login = `${DIR}/private/${label}.login.env`;
-      await run(`mkdir -p ${DIR}/private && chmod 700 ${DIR}/private`);
+      await run(`mkdir -p ${DIR}/private && chmod 700 ${DIR}/private && echo ${label} > ${stubDir}/claude-starts.log.run`);
       // The driver's --login-env reads only a Claude Code token; the file is also sourced into the driver's environment
       // (the host inherits it), so an API key reaches the host without ever being on a command line.
       await writeFile(login, Buffer.from(`${credName}=${token}\n`), 0o644);
