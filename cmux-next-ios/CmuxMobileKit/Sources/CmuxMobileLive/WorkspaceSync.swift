@@ -99,8 +99,15 @@ public final class WorkspaceSync {
     /// actor or the projection actor is busy.
     enum CatchUpStep: Sendable { case named, waited, landed }
     @ObservationIgnored var onCatchUp: (@MainActor (CatchUpStep) async -> Void)?
+    /// Where a list's tree is read back for `noteHeld`: a hop to the projection actor between the
+    /// list and its rows, in the setup's list or a `refresh()`. Tests bind another line there, as a
+    /// redial queued on the main actor would.
+    enum HeldRead { case setup, refresh }
+    @ObservationIgnored var onReadingHeld: (@MainActor (HeldRead) async -> Void)?
     /// Runs as a bind's held path is about to wait for the lines that went (tests).
     @ObservationIgnored var onTakingBack: (@MainActor () -> Void)?
+    /// The line is setting up: its setup batch is out and its first list not yet shown (tests).
+    var isSettingUp: Bool { initializing }
     /// The chats' open asks and titles as the rows map them (`setPending`; tests).
     var chatAsks: (pending: [String: Bool], titles: [String: String]) { (agents.pending, agents.chatTitles) }
     @ObservationIgnored private var initializing = false
@@ -410,16 +417,14 @@ public final class WorkspaceSync {
                 next = try await projection.reset(snapshot: snapshot.data, macID: macID,
                                                   previous: kept,
                                                   agents: agents, activity: activity, arrangement: arrangement)
+                // Read before the check: nothing may suspend between it and the publication below.
+                await onReadingHeld?(.setup)
+                let listed = await projection.known
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
                 }
-                Self.noteHeld(await projection.known, macID: macID)
-                // Checked again after that wait: only the current line's answer is published.
-                guard self.client === client, !Task.isCancelled else {
-                    await closeFailedClient(client)
-                    return
-                }
+                Self.noteHeld(listed, macID: macID)
                 // A first window: draw it over the rows already held; the whole tree follows
                 // from `refresh()` below, in the background.
                 if ListFirstWindow.isPartial(snapshot.data) { next = ListFirstWindow.drawn(next, keeping: kept) }
@@ -893,9 +898,11 @@ public final class WorkspaceSync {
                     let next = try await projection.reset(snapshot: reply.data, macID: macID,
                                                           previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
+                    // Read before the check: nothing may suspend between it and the publication below.
+                    await onReadingHeld?(.refresh)
+                    let listed = await projection.known
                     guard self.client === client, !Task.isCancelled else { return }
-                    if !macID.isEmpty { Self.noteHeld(await projection.known, macID: macID) }
-                    guard self.client === client, !Task.isCancelled else { return }
+                    if !macID.isEmpty { Self.noteHeld(listed, macID: macID) }
                     snapshotSequence = coveredThrough
                     if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
                     discardBeforeSnapshot()
