@@ -124,13 +124,13 @@ fn priced(shape: Shape) -> Priced {
 }
 
 impl CanGet {
-    /// The catalog, with whether sub-sessions fork on this machine (the same test the
-    /// placement uses: AutoCloud's sub-fork switch on and a Cloud machine id).
+    /// The catalog, with whether sub-sessions fork on this machine: the placement's own plan
+    /// for a working sub-agent (`sub_fork::start_plan`; a harness never starts on a work VM).
     pub fn read() -> Self {
-        Self::with_forks(
-            crate::placement::sub_fork::enabled()
-                && crate::placement::sub_fork::this_machine().is_some(),
-        )
+        use crate::placement::sub_fork;
+        let machine = sub_fork::this_machine();
+        let plan = sub_fork::start_plan(sub_fork::enabled(), true, machine.as_deref());
+        Self::with_forks(plan != sub_fork::StartPlan::Today)
     }
 
     pub fn with_forks(sub_session_forks: bool) -> Self {

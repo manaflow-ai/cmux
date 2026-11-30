@@ -134,6 +134,34 @@ pub fn codex_asked() -> u64 {
     CODEX_ASKED.load(Ordering::Relaxed)
 }
 
+static RECORDED: AtomicU64 = AtomicU64::new(0);
+
+/// How many times this process recorded a session's manifest anew ([`to_record`]): a start that
+/// found none holding for its folder. A moved or forked chat whose manifest still holds records
+/// none, so with [`derived`] and [`codex_asked`] it is the third count of B7's measure.
+pub fn recorded() -> u64 {
+    RECORDED.load(Ordering::Relaxed)
+}
+
+/// This daemon's derive counts since it started, for `_acpmux/info`'s `manifestDerives` (step
+/// 14): the tool listing derived ([`derived`]), Codex asked ([`codex_asked`]) and a folder
+/// recorded anew ([`recorded`]). Counts only, no name or value; none while the switch is off.
+/// A move's live check reads them on the target around the move: re-deriving setup there → 0.
+pub fn derives_shown() -> Option<Value> {
+    derives_shown_with(on())
+}
+
+/// [`derives_shown`] with the switch given.
+pub fn derives_shown_with(on: bool) -> Option<Value> {
+    on.then(|| {
+        serde_json::json!({
+            "toolListing": derived(),
+            "codexAsked": codex_asked(),
+            "folderRecorded": recorded(),
+        })
+    })
+}
+
 /// Counts one `codex mcp get cmux` (`agent_tools::persons_cmux_entry`), switch on or off.
 pub fn count_codex_ask() {
     CODEX_ASKED.fetch_add(1, Ordering::Relaxed);
@@ -256,6 +284,7 @@ pub fn to_record(
     if !on || kept.is_some_and(|m| m.folder == cwd) {
         return None;
     }
+    RECORDED.fetch_add(1, Ordering::Relaxed);
     Some(SessionManifest {
         folder: cwd.to_path_buf(),
         all_tools,
@@ -440,6 +469,24 @@ pub fn loopback_taken(port: u16) -> bool {
 /// [`check_ports_with`] under this daemon's switch, probing loopback ([`loopback_taken`]).
 pub fn check_ports(manifest: Option<&SessionManifest>, cwd: &Path, own: &[u16]) -> Vec<u16> {
     check_ports_with(on(), manifest, cwd, own, loopback_taken)
+}
+
+/// The ports a manifest holds, for `_acpmux/info`'s `manifestPorts` (step 17): how many the
+/// session's previews recorded ([`keep_port`]) and how many starts in this daemon found a recorded
+/// one taken ([`ports_taken`]). Counts only, never a port number; none while the switch is off. A
+/// live check reads them to tell a fork or move carried the ports and its start checked them.
+pub fn ports_shown(manifest: Option<&SessionManifest>) -> Option<Value> {
+    ports_shown_with(on(), manifest)
+}
+
+/// [`ports_shown`] with the switch given.
+pub fn ports_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<Value> {
+    on.then(|| {
+        serde_json::json!({
+            "recorded": manifest.map_or(0, |m| m.ports.len()),
+            "takenAtStart": ports_taken(),
+        })
+    })
 }
 
 /// A fork's manifest: its parent's while it works in the same folder; a fork into another
