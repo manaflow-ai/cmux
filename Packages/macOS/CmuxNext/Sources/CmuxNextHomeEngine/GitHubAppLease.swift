@@ -84,7 +84,7 @@ import os
 
     /// Whether the install's own token is minted for `team` (`cloud.gh_lease_own_token`).
     nonisolated static func ownTokenServes(_ token: String, team: String) -> Bool {
-        (try? HomeRules.call("cloud.gh_lease_own_token", Rules.TokenRequest(token: token, team: team)) as Rules.ServesReply)?.serves ?? false
+        (try? HomeRules.call("cloud.gh_lease_own_token", Rules.TokenRequest(token: token, user: nil, team: team)) as Rules.ServesReply)?.serves ?? false
     }
 
     /// The account the lease last followed. The first one seen always counts, signed out
@@ -121,7 +121,7 @@ import os
         self.user = user
         self.team = team
         generation += 1
-        seq = Self.timing("cloud.gh_lease_account_seq", Rules.TimingRequest(nowMs: Self.nowMs(), seq: seq))?.seq
+        seq = Self.timing("cloud.gh_lease_account_seq", Rules.TimingRequest(nowMs: Self.nowMs(), seq: seq, held: nil))?.seq
             ?? max(seq + 1, UInt64(Self.nowMs()))
         failures = 0
         fenced = false
@@ -228,7 +228,7 @@ import os
             let fits = try? HomeRules.call("cloud.gh_lease_token_fits", Rules.TokenRequest(token: token, user: user, team: team)) as Rules.FitsReply
             guard fits?.fits == true else { throw Failure.otherAccount }
             let now = Self.nowMs()
-            let expiresAtMs = (try? HomeRules.call("cloud.gh_lease_expires_at", Rules.TokenRequest(token: token, nowMs: now)) as Rules.ExpiresReply)?.expiresAtMs
+            let expiresAtMs = (try? HomeRules.call("cloud.gh_lease_expires_at", Rules.TokenRequest(token: token, user: nil, team: nil, nowMs: now)) as Rules.ExpiresReply)?.expiresAtMs
                 ?? HomeCloudLease.fallbackExpiry(now: Date())
             guard generation == self.generation else { return }
             let params: [String: Any] = [
@@ -237,7 +237,7 @@ import os
             guard await take(params, generation) else { throw Failure.noDaemon }
             guard generation == self.generation else { return }
             failures = 0
-            let secs = Self.timing("cloud.gh_lease_renew_wait", Rules.TimingRequest(expiresAtMs: expiresAtMs, nowMs: Self.nowMs()))?.waitSecs ?? 10
+            let secs = Self.timing("cloud.gh_lease_renew_wait", Rules.TimingRequest(expiresAtMs: expiresAtMs, nowMs: Self.nowMs(), held: nil))?.waitSecs ?? 10
             wait = .milliseconds(Int64(secs * 1000))
         } catch {
             // A superseded change's failure is not the current one's.
@@ -253,14 +253,14 @@ import os
     /// account and team it is for, never trusted as a credential.
     /// The rule is cmux-home-rules' `cloud.gh_lease_claims`.
     public nonisolated static func claims(ofToken token: String) -> (user: String?, team: String?) {
-        let claims = try? HomeRules.call("cloud.gh_lease_claims", Rules.TokenRequest(token: token)) as Rules.Claims
+        let claims = try? HomeRules.call("cloud.gh_lease_claims", Rules.TokenRequest(token: token, user: nil, team: nil)) as Rules.Claims
         return (claims?.user, claims?.team)
     }
 
     /// The wait after this failure in a row (the last delay repeats), counting it
     /// (`cloud.gh_lease_retry_delay`).
     private func retryWait() -> Duration {
-        let reply = Self.timing("cloud.gh_lease_retry_delay", Rules.TimingRequest(failures: failures))
+        let reply = Self.timing("cloud.gh_lease_retry_delay", Rules.TimingRequest(failures: failures, held: nil))
         failures = reply?.failures ?? failures + 1
         let fallback = Self.retryDelays[min(failures - 1, Self.retryDelays.count - 1)]
         return reply?.waitSecs.map { .milliseconds(Int64($0 * 1000)) } ?? fallback
