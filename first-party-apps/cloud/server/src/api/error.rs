@@ -122,7 +122,8 @@ const WIRE_CODES: &[(&str, &str)] = &[
     ("idempotency.conflict", codes::IDEMPOTENCY_CONFLICT),
     ("revision.conflict", codes::CONFLICT),
     ("mutation.indeterminate", codes::INDETERMINATE),
-    ("owner.timed_out", codes::UPSTREAM),
+    // The relay gave up waiting; the create may still have acted: retry with the same key.
+    ("owner.timed_out", codes::INDETERMINATE),
     ("owner.unreachable", codes::UPSTREAM),
     ("cloud.plan.required", codes::PLAN_REQUIRED),
     ("cloud.quota.exceeded", codes::QUOTA_EXCEEDED),
@@ -357,7 +358,7 @@ mod tests {
             }))
             .expect("a wire error"),
         );
-        assert_ne!(error.code, codes::PROTOCOL_ERROR);
+        assert_eq!(error.code, codes::INDETERMINATE);
         assert!(error.retryable);
         assert!(!error.message.contains("does not declare"), "{}", error.message);
     }
