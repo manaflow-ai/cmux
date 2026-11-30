@@ -191,6 +191,17 @@ public struct RemoteTmuxPaneHistoryPlan: Equatable, Sendable {
         return returnedRows >= oldest.rowCount
     }
 
+    /// Whether tmux's history reaches past the oldest chunk's first row, so rows older
+    /// than it went unread: more than ``growthRows`` rows scrolled in before tmux ran it.
+    /// Use this when the reply's line count is not its row count, as with
+    /// `capture-pane -J`, and pass the history size read right after the oldest chunk.
+    /// - Parameter historySize: The pane's `history_size` once the oldest chunk was read.
+    /// - Returns: false for a plan with no growth room, which reads exactly what it planned.
+    public func oldestChunkMayHaveMissedRows(historySize: Int) -> Bool {
+        guard growthRows > 0, let oldest = chunks.first, let top = Int(oldest.start) else { return false }
+        return historySize > -top
+    }
+
     /// Chunks for a whole history whose oldest chunk plans at most half a chunk of rows
     /// and starts a full chunk above its end. tmux starts a range that reaches past its
     /// history at the oldest row, so the extra rows cost nothing when history did not grow.

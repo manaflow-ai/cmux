@@ -12,7 +12,8 @@ import Foundation
 /// Rows can scroll into history between two chunks. The search this feeds can
 /// then see a row twice or miss one at a chunk edge, and the oldest chunk reads at most
 /// ``RemoteTmuxPaneHistoryPlan/growthRows`` rows past the history planned; it never
-/// reads past the pane's history.
+/// reads past the pane's history. When more rows than that arrived, older history went
+/// unread and the text is marked truncated.
 @MainActor
 struct RemoteTmuxPaneTextReader {
     /// Sends one command and returns its reply.
@@ -70,12 +71,23 @@ struct RemoteTmuxPaneTextReader {
             taken += Self.byteCount(of: rows)
             newestFirst.append(rows)
         }
-        // A cancel during the last capture (the screen of a pane with no history, or the
-        // oldest chunk) has no later check to meet. The caller drops a cancelled read's
-        // text, so return nothing and let its bytes go back.
+        // `-J` joins wrapped rows, so the oldest chunk's line count says nothing about its
+        // rows. Ask tmux how much history it holds now instead: past the chunk's first row
+        // means rows scrolled in faster than the plan left room for, and older ones went
+        // unread.
+        var outgrewPlan = false
+        if !isCut, plan.growthRows > 0 {
+            guard !Task.isCancelled else { return nil }
+            let reply = await query(RemoteTmuxControlConnection.paneHistoryShapeQueryCommand(paneId: paneId))
+            if let line = reply.lines?.first, let now = RemoteTmuxPaneHistoryShape(reply: line) {
+                outgrewPlan = plan.oldestChunkMayHaveMissedRows(historySize: now.historySize)
+            }
+        }
+        // A cancel during the last query has no later check to meet. The caller drops a
+        // cancelled read's text, so return nothing and let its bytes go back.
         guard !Task.isCancelled else { return nil }
         let lines = newestFirst.reversed().flatMap { $0 } + screenRows
-        return RemoteTmuxPaneText(lines: lines, paneWidth: shape.paneWidth, isTruncated: plan.isTruncated || isCut)
+        return RemoteTmuxPaneText(lines: lines, paneWidth: shape.paneWidth, isTruncated: plan.isTruncated || isCut || outgrewPlan)
     }
 
     private static func byteCount(of rows: [String]) -> Int {

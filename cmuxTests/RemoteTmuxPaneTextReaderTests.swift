@@ -28,6 +28,8 @@ import Testing
             "capture-pane -p -J -t %7",
             "capture-pane -p -J -S -2000 -E -1 -t %7",
             "capture-pane -p -J -S -4000 -E -2001 -t %7",
+            // How much history tmux holds once the oldest chunk is read.
+            "display-message -p -t %7 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
         ])
         #expect(far.mostInFlight == 1)
         // Blank rows under the prompt are dropped so the bottom line is real text.

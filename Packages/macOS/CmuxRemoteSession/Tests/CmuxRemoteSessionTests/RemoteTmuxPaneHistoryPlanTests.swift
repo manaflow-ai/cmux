@@ -61,6 +61,19 @@ import Testing
         #expect(!truncated.oldestChunkMayHaveMissedRows(returnedRows: truncated.chunks[0].rowCount))
     }
 
+    @Test func historyPastTheOldestChunksFirstRowMayHaveMissedRows() {
+        // The oldest chunk reads -6000...-4001 for 5,000 planned rows.
+        let plan = RemoteTmuxPaneHistoryPlan(
+            historySize: 5_000, paneWidth: 200, maximumCommandBlockBytes: 400_000 * 128)
+        #expect(!plan.oldestChunkMayHaveMissedRows(historySize: 5_000))
+        #expect(!plan.oldestChunkMayHaveMissedRows(historySize: 6_000))
+        #expect(plan.oldestChunkMayHaveMissedRows(historySize: 6_001))
+
+        let truncated = RemoteTmuxPaneHistoryPlan(
+            historySize: 250_000, paneWidth: 100, maximumCommandBlockBytes: Self.commandBlockBytes)
+        #expect(!truncated.oldestChunkMayHaveMissedRows(historySize: 300_000))
+    }
+
     @Test func aWidePaneGetsShorterChunks() {
         let plan = RemoteTmuxPaneHistoryPlan(
             historySize: 300, paneWidth: 1_000, maximumCommandBlockBytes: Self.commandBlockBytes)
