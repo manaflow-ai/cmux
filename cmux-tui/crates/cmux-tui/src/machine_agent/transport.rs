@@ -168,32 +168,6 @@ impl SocketSessionConnector {
     }
 }
 
-/// The oldest cmux session protocol a machine agent still drives. Raising it is its own PR.
-pub(crate) const OLDEST_SESSION_PROTOCOL: u64 = 12;
-
-/// The protocol window, as the app's handshake (`cmux-daemon-conn-core` `protocol_verdict`) and
-/// hq `docs/rfd/drafts/compat-rules-capabilities.md` set it: a session from
-/// [`OLDEST_SESSION_PROTOCOL`] up connects, and so does a newer one whose `min_protocol` still
-/// serves this agent. Equality refused a session one protocol ahead or behind, so a guest image
-/// and a daemon at different versions could not pair (Leo, 2026-11-29: "ok well we need to add
-/// better gracefulness for all our various version changes").
-pub(crate) fn session_protocol_verdict(
-    protocol: u64,
-    min_protocol: Option<u64>,
-) -> anyhow::Result<()> {
-    if protocol < OLDEST_SESSION_PROTOCOL {
-        anyhow::bail!(
-            "selected cmux session speaks protocol {protocol}, older than the oldest this machine agent drives ({OLDEST_SESSION_PROTOCOL}): update the session"
-        );
-    }
-    if let Some(min) = min_protocol.filter(|&min| min > u64::from(PROTOCOL_VERSION)) {
-        anyhow::bail!(
-            "selected cmux session needs protocol {min} or newer, this machine agent speaks {PROTOCOL_VERSION}: update the machine agent"
-        );
-    }
-    Ok(())
-}
-
 impl LocalSessionConnector for SocketSessionConnector {
     fn verify_protocol(&self) -> anyhow::Result<()> {
         let mut stream = self.connect().map_err(|error| {
@@ -216,10 +190,12 @@ impl LocalSessionConnector for SocketSessionConnector {
             .pointer("/data/protocol")
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow::anyhow!("selected cmux session omitted its protocol version"))?;
-        session_protocol_verdict(
-            protocol,
-            value.pointer("/data/min_protocol").and_then(Value::as_u64),
-        )
+        if protocol != u64::from(PROTOCOL_VERSION) {
+            anyhow::bail!(
+                "selected cmux session speaks protocol {protocol}, expected {PROTOCOL_VERSION}"
+            );
+        }
+        Ok(())
     }
 
     fn open(&self) -> io::Result<DuplexConnection> {
@@ -381,13 +357,10 @@ mod tests {
     }
 
     #[test]
-    fn local_connector_accepts_any_session_protocol_in_the_window() {
-        fn verify(version: u32, min: Option<u32>) -> anyhow::Result<()> {
-            let path = std::env::temp_dir().join(format!(
-                "cmux-machine-agent-probe-{}-{version}-{}.sock",
-                std::process::id(),
-                min.unwrap_or(0)
-            ));
+    fn local_connector_accepts_only_the_current_cmux_protocol() {
+        fn verify(version: u32) -> anyhow::Result<()> {
+            let path = std::env::temp_dir()
+                .join(format!("cmux-machine-agent-probe-{}-{version}.sock", std::process::id()));
             let _ = std::fs::remove_file(&path);
             let listener = UnixListener::bind(&path).unwrap();
             let server = thread::spawn(move || {
@@ -395,12 +368,8 @@ mod tests {
                 let mut request = String::new();
                 BufReader::new(stream.try_clone().unwrap()).read_line(&mut request).unwrap();
                 assert_eq!(request, "{\"id\":1,\"cmd\":\"identify\"}\n");
-                let min = min.map(|min| format!(",\"min_protocol\":{min}")).unwrap_or_default();
-                writeln!(
-                    stream,
-                    "{{\"id\":1,\"ok\":true,\"data\":{{\"protocol\":{version}{min}}}}}"
-                )
-                .unwrap();
+                writeln!(stream, "{{\"id\":1,\"ok\":true,\"data\":{{\"protocol\":{version}}}}}")
+                    .unwrap();
             });
             let result = SocketSessionConnector::new(path.clone(), false).verify_protocol();
             server.join().unwrap();
@@ -408,14 +377,7 @@ mod tests {
             result
         }
 
-        let oldest = u32::try_from(OLDEST_SESSION_PROTOCOL).unwrap();
-        verify(PROTOCOL_VERSION, None).unwrap();
-        verify(PROTOCOL_VERSION, Some(PROTOCOL_VERSION)).unwrap();
-        // A newer session that still serves this agent connects.
-        verify(PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION)).unwrap();
-        verify(PROTOCOL_VERSION + 1, None).unwrap();
-        // A session that needs a newer agent, or is older than the window, is refused.
-        assert!(verify(PROTOCOL_VERSION + 1, Some(PROTOCOL_VERSION + 1)).is_err());
-        assert!(verify(oldest - 1, None).is_err());
+        verify(PROTOCOL_VERSION).unwrap();
+        assert!(verify(PROTOCOL_VERSION - 1).is_err());
     }
 }
