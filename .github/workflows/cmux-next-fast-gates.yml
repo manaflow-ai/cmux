@@ -1303,7 +1303,8 @@ jobs:
           # memory's 6 GiB a job (cargo-mem-jobs.sh default, at most 4); when a rustc was killed (cmux-tui-clippy-changed.py
           # prints "the compiler was killed"), the same command runs again at -j1, where cargo finds every unit the
           # first pass finished fresh and builds only the rest. CMUX_TUI_COMPILE_GIB_PER_RUSTC sizes the first pass.
-          export CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-6}" --max 4)"
+          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-6}" --max 4)"
+          export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
