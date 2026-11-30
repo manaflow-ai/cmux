@@ -57,8 +57,16 @@ def run(command, timeout=10):
 
 
 def console_user():
-    _, user, _ = run(['stat', '-f', '%Su', '/dev/console'])
-    user = user.strip()
+    # The account on the physical console, from IOConsoleUsers. /dev/console's
+    # owner is the last login, which a Screen Sharing login to a hidden pool
+    # account takes over while the console session stays someone else's.
+    state = session_state()
+    if state.get('on_console') is False:
+        return None, None
+    user = (state.get('user') or '').strip()
+    if not user:
+        _, user, _ = run(['stat', '-f', '%Su', '/dev/console'])
+        user = user.strip()
     if not user or user in ('root', 'loginwindow'):
         return None, None
     _, uid, _ = run(['id', '-u', user])
