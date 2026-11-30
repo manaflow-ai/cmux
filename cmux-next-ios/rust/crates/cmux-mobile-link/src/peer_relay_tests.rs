@@ -86,14 +86,19 @@ fn the_offer_round_trips_as_camel_case_json() {
 }
 
 fn mac(device: &str, online: bool, peer_relay: Option<PeerRelayOffer>) -> crate::signaling::MacPresence {
-    serde_json::from_value(serde_json::json!({ "deviceId": device, "online": online, "peerRelay": peer_relay }))
-        .unwrap()
+    serde_json::from_value(
+        serde_json::json!({ "deviceId": device, "online": online, "peerRelay": peer_relay }),
+    )
+    .unwrap()
 }
 
 #[test]
 fn the_book_holds_online_offers_and_forgets_withdrawn_offline_and_forged_ones() {
     let mut book = PeerRelayBook::default();
-    book.hello(&[mac("vm", true, Some(offer("vm", "u1", NOW))), mac("mini", false, Some(offer("mini", "u1", NOW)))]);
+    book.hello(&[
+        mac("vm", true, Some(offer("vm", "u1", NOW))),
+        mac("mini", false, Some(offer("mini", "u1", NOW))),
+    ]);
     assert_eq!(book.offers().map(|o| o.device_id.as_str()).collect::<Vec<_>>(), ["vm"]);
     // One device's presence naming another device's relay is not held.
     book.presence(&mac("mini", true, Some(offer("vm", "u1", NOW))));
