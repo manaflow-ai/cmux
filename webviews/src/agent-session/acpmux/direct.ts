@@ -8881,8 +8881,10 @@ export class AcpmuxDirectClient {
       if (this.queuedResult(msg, event.at)) return;
       // Queued bg finish draws only once its turn takes it (`bgDoneNotice`; Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
-      // A steer awaiting its turn stays put, then steers in (`steersOnStart`).
-      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
+      // A steer awaiting its turn stays put, then steers in (`steersOnStart`); so does the prompt
+      // behind a running compaction (hub/queue.rs `afterCompaction`), never via the queue row (Leo,
+      // 2026-11-29: "when you press enter, the stuff should just start playing").
+      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -12390,7 +12392,9 @@ export class AcpmuxDirectClient {
     }
     // Behind a running turn (`isWorking`): queue row from the send, no bubble first (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    const waits = !steer && shown === sessionId && this.workingNow();
+    // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29).
+    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // Delivery (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
