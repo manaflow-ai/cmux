@@ -4,7 +4,8 @@ name: cmux NEXT perf cron dispatcher
 # 2026-10-23: no perf gate that slows pushes or nightlies; a cron instead, opportunistic and at the
 # lowest priority, behind every nightly and dev build). Scheduled workflows run only from the default
 # branch, hence this file on main. Every 20 minutes it starts one tick of feat-cmux-next's
-# cmux-next-perf-budgets.yml ("cmux-next perf cron"), unless a tick is already queued or running.
+# cmux-next-perf-budgets.yml ("cmux-next perf cron"), unless a tick is already queued or running. A long
+# Linux part's own run (cmux#68987) is not a tick and stops none.
 # A tick is cheap when there is nothing to do (one Linux job of seconds); it measures only on idle
 # bench-host time and yields to nightly and dev builds (scripts/cmux-next/perf-cron.py on
 # feat-cmux-next). Nothing reads its result and it never fails a check.
@@ -118,12 +119,24 @@ jobs:
               const { owner, repo } = context.repo;
               const source = 'feat-cmux-next';
               const workflow = 'cmux-next-perf-budgets.yml';
+              // A long Linux part runs in a run of its own (cmux#68987: run-name "perf cron Linux part at <sha>", a
+              // concurrency group of its own, no state read or written). It is not a tick: counted as one, a part of
+              // up to 280 minutes stopped every 20-minute tick, so the cron asked the controller for no Mac part and
+              // stored no result while it ran (cmux#24569: tick 46320186896 was open 22:52Z to past 00:44Z behind
+              // infinite-items, its Mac build asked for once).
+              const partRun = (run) => /^perf cron Linux part at /.test(run.display_title || '');
               for (const status of ['queued', 'in_progress']) {
                 const { data } = await github.rest.actions.listWorkflowRuns({
-                  owner, repo, workflow_id: workflow, branch: source, status, per_page: 5,
+                  owner, repo, workflow_id: workflow, branch: source, status, per_page: 100,
                 });
-                if (data.total_count > 0) {
-                  core.notice(`A perf cron tick is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
+                const ticks = data.workflow_runs.filter((run) => !partRun(run));
+                if (ticks.length > 0) {
+                  core.notice(`A perf cron tick is already ${status} (run ${ticks[0].id}); nothing to start`);
+                  return;
+                }
+                // A page of part runs only and more behind it: not known that no tick waits, so start nothing.
+                if (data.total_count > data.workflow_runs.length) {
+                  core.notice(`${data.total_count} perf cron runs are ${status}, more than one page; nothing to start`);
                   return;
                 }
               }

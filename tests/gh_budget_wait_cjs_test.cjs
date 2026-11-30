@@ -264,6 +264,37 @@ test('every rate refusal writes one gh-refused line, even outside the log window
   h.cleanup();
 });
 
+test('refusals and spare-token calls log the filled-in path, and the spare token\'s failures count too', async () => {
+  const spare = fakeSpare([httpError(403, 'API rate limit exceeded for installation', { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1001' })]);
+  const h = lineHarness([
+    httpError(403, 'API rate limit exceeded for installation', { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1001' }),
+  ], { logOpen: true, spare });
+  await h.github.request({ method: 'GET', url: '/repos/{owner}/{repo}/pulls/{pull_number}', owner: 'o', repo: 'r', pull_number: 5 });
+  const kinds = h.lines.map((l) => l.split('\t')[0]);
+  // first token: gh-call + gh-refused; spare: gh-call + gh-refused; then the retry on the first token succeeds.
+  assert.deepStrictEqual(kinds, ['gh-call', 'gh-refused', 'gh-call', 'gh-refused', 'gh-call'], h.lines);
+  for (const l of h.lines) assert.ok(l.includes('GET /repos/o/r/pulls/{n}'), l);
+  h.cleanup();
+});
+
+test('a line that fails to build never re-sends the request', async () => {
+  let sent = 0;
+  let wrapper;
+  const github = {
+    hook: { wrap: (_name, fn) => { wrapper = fn; } },
+    request: (options) => wrapper(async () => {
+      sent += 1;
+      return { status: 200, data: {}, get headers() { throw new Error('boom'); } };
+    }, options),
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-budget-lines-'));
+  install({ github, logOpen: true, write: () => {}, core: { notice() {}, error() {} }, env: { RUNNER_TEMP: dir }, sleep: async () => {}, now: () => 1000 });
+  const answer = await github.request(read);
+  assert.strictEqual(answer.status, 200);
+  assert.strictEqual(sent, 1, 'the request went out once');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('a 404 is not a refusal', async () => {
   const h = lineHarness([httpError(404, 'Not Found')], { logOpen: false });
   await assert.rejects(h.github.request(req), /Not Found/);
