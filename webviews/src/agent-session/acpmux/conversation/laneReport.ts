@@ -138,6 +138,7 @@ function detailsText(value: unknown, legacy: string[], sessionId: string | undef
 }
 
 // These are the daemon's protocol fields, named as its older text named them, not translated UI labels.
+// l10n-allow: daemon protocol field names, shown verbatim in the report's raw details.
 const DETAIL_LABEL: Record<string, string> = { session: "Session", sessionId: "Session", commits: "Commits" };
 
 /// The same sentence however it is spaced, so a body line that only repeats the line reads as it.
