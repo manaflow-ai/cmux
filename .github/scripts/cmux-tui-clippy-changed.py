@@ -434,9 +434,11 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 
 
 SEED_MARKER = ".cmux-clippy-workspace-seed"
+# cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
+HACK = "cmux-workspace-hack"
 
 
-def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
+def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) -> list[str]:
     """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
 
     SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
@@ -448,7 +450,14 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
     44 crates from serde_core up, 13 of the 25 minutes at one job, on #48371 (jobs 141514423210, 141529081388,
     141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
     reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
-    A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail."""
+    A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail.
+
+    With the workspace-hack member (HACK, cargo-hakari's), the selection names it too: it depends on every shared
+    dependency with the workspace's unified features, so `-p` over the selection plus HACK resolves what the seed's
+    `--workspace` did, and cargo checks only the selection. `--workspace` checked every member in the same graph
+    (dependents' test targets too): after #68986 the step's median went 850 s to 1,227 s, 77 of 217 jobs failed, and
+    seeded runs took 12 to 35 min of cargo, with killed compilers in 4 of 12 sampled (jobs 141614199298,
+    141623898236, 141630802534), against about 12 min for `-p` (job 141501601792)."""
     target = os.environ.get("CARGO_TARGET_DIR", "")
     marker = Path(target) / SEED_MARKER if target else None
     if marker is None or not marker.is_file():
@@ -460,6 +469,8 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
         marker.unlink(missing_ok=True)
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
+    if hack:
+        return [*packages, "-p", HACK]
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
 
 
@@ -552,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.panic_ratchet:
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
     if args.size_out:
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
