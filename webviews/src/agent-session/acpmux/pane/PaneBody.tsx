@@ -49,6 +49,7 @@ import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
 import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";
+import type { ComputerUsePreviewMove } from "../computerUse/computerUsePreview";
 import { translate, type Translate } from "../i18n";
 import { LINK_DOWN_SAID_MS } from "../afterDelay";
 import { PeerCopyBanner } from "../PeerCopyBanner";
@@ -1628,7 +1629,7 @@ export function drawPaneBody({
                   onClose={held("computerUse.close", () =>
                     ignoreFailure(callNative("chat.computerUsePreview", { action: "close" })),
                   )}
-                  onMove={held("computerUse.move", (_session: string, move: Record<string, unknown>) =>
+                  onMove={held("computerUse.move", (_session: string, move: ComputerUsePreviewMove) =>
                     ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
                   )}
                   onShow={held("computerUse.show", () =>
