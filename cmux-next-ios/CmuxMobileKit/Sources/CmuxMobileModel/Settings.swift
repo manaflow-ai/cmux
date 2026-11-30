@@ -187,6 +187,24 @@ public enum UltraConnection: String, CaseIterable, Identifiable, Sendable, Codab
     }
 }
 
+/// Settings → Transport → Tailscale Carrier (RFD 0164 T5): whether a Mac's Tailscale addresses join the
+/// race beside the Wi-Fi paths and the relay. Off by default; off makes no Tailscale call.
+public enum TailnetCarrier: String, CaseIterable, Identifiable, Sendable, Codable {
+    case off
+    case directOnly = "direct-only"
+    case on
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .directOnly: "Direct Only"
+        case .on: "On"
+        }
+    }
+}
+
 /// Device-local preferences (SPEC section 9), persisted in `UserDefaults`.
 @MainActor
 @Observable
@@ -240,7 +258,6 @@ public final class SettingsStore {
     }
     /// Read by the terminal (`CmuxMobilePreferences.terminalFitToPhone`) when a page opens.
     public var terminalFitToPhone: Bool { didSet { save(terminalFitToPhone, "terminalFitToPhone") } }
-    public var terminalPhoneProjection: Bool { didSet { save(terminalPhoneProjection, "terminalPhoneProjection") } }
     /// Settings → Browser → Open New Pages. Read by the workspace tabs
     /// (`BrowserOpenDefault.current`) through the same key when a new browser tab appears.
     public var browserOpenDefault: BrowserOpenDefault { didSet { save(browserOpenDefault.rawValue, "browserOpenDefault") } }
@@ -258,6 +275,9 @@ public final class SettingsStore {
     /// phone and the Mac share a network. Off: always the relay. Read at each dial
     /// (`FFIMacLinkDialer`) through the same key.
     public var lanDirect: Bool { didSet { save(lanDirect, "lanDirect") } }
+    /// Settings → Transport → Tailscale Carrier (off by default). Read at each dial
+    /// (`FFIMacLinkDialer.applyTailnetCarrierToCore`) through the same key.
+    public var tailnetCarrier: TailnetCarrier { didSet { save(tailnetCarrier.rawValue, "tailnetCarrier") } }
     /// Settings → Transport → Quiet Cloud Connections (off by default). Read by the Cloud pages
     /// (`CmuxMobilePreferences.quietCloudConnect`) through the same key.
     public var quietCloudConnect: Bool { didSet { save(quietCloudConnect, "quietCloudConnect") } }
@@ -326,7 +346,6 @@ public final class SettingsStore {
         predictiveEchoFullScreen = defaults.object(forKey: "cmuxMobile.settings.predictiveEchoFullScreen") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.predictiveEchoFullScreen")
         terminalFitToPhone = bool("terminalFitToPhone", false)
-        terminalPhoneProjection = bool("terminalPhoneProjection", false)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
@@ -337,6 +356,7 @@ public final class SettingsStore {
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
         lanDirect = bool("lanDirect", true)
+        tailnetCarrier = string("tailnetCarrier").flatMap(TailnetCarrier.init(rawValue:)) ?? .off
         quietCloudConnect = bool("quietCloudConnect", false)
         agentCLIHybrid = bool("agentCLIHybrid", false)
         macScreenOverLink = bool("macScreenOverLink", false)

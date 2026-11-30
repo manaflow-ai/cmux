@@ -28,6 +28,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loginsAllSpent } from "./claude-login-pool.ts";
 import { PUSH_STEP, REPLY_STEP } from "./cloud-memory-codeword.ts";
 
 export type Cell = {
@@ -159,14 +160,21 @@ export const CELLS: Cell[] = [
  * `agent_session.sign_in_required` naming that harness (the app then offers that agent's own sign-in); a bare refusal,
  * a hang or another harness's name fails. Mirrors cmux-tui's cloud_harness_start.rs test and the app's LOGIN_AGENTS
  * (webviews/src/agent-session/acpmux/cloudAgentLogin.ts), plus opencode.
+ *
+ * Claude and Codex start with the model stub (`--model stub`): the journey copies a made-up login onto the machine as
+ * the app's copy does and points the agent at the stub, so no real login exists and no real model is asked. Leo,
+ * 2026-11-30: "id rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of
+ * tools and folders they expect at this point".
  */
-function appStartCell(harness: string): Cell {
+export function appStartCell(harness: string): Cell {
+  // Not a module const: CELLS calls this before a const below it would exist.
+  const stub = harness === "claude" || harness === "codex";
   return {
     id: `${harness}-app-start`,
     agent: harness,
-    signIn: "whatever a fresh machine has: started, or sign_in_required naming the harness",
+    signIn: stub ? "a made-up login copied as the app copies it, the model stub: started, or sign_in_required naming the harness" : "whatever a fresh machine has: started, or sign_in_required naming the harness",
     proof: "start",
-    args: ["--agent", harness, "--start-via", "app", "--cmux", "$CMUX_BIN"],
+    args: ["--agent", harness, ...(stub ? ["--model", "stub"] : []), "--start-via", "app", "--cmux", "$CMUX_BIN"],
     needs: { env: "CMUX_BIN", why: "a cmux CLI for the carrier dial the app's start goes over" },
   };
 }
@@ -198,6 +206,11 @@ export function judge(cell: Cell, steps: Step[], exit: number): Row {
   }
   const reply = steps.find((x) => x.step === "reply" && x.status === "pass")?.detail;
   const failed = steps.filter((x) => x.status === "fail" && !x.step.startsWith("prod:"));
+  // Every Claude login the run was given is out of quota (cloud-journey.ts's pool preflight, before any machine): the
+  // same as a cell missing its credential, so a skip that names the reset, never a red for a reply that could not come.
+  // Run 46114103877 hit the shared login's weekly limit mid-turn and read as a product failure.
+  const spent = failed.find((x) => x.step === "pass Claude login" && loginsAllSpent(x.detail));
+  if (spent) return { cell, verdict: "skip", why: (spent.detail ?? "").slice(0, 200), ms };
   if (cell.proof === "start") {
     // The app's start: a session, or exactly sign_in_required naming this harness. Any other failure fails it.
     const name = `start agent (${cell.agent})`;

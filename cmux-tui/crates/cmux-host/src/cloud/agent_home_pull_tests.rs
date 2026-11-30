@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::agent_home_pull::{Job, Outcome, TOKEN_ENV, argv, check_ask, note_for, reply_for, run};
+use super::agent_home_pull::{
+    Job, Outcome, TOKEN_ENV, Waited, argv, check_ask, note_for, reply_for, run,
+};
 
 fn job(bin: PathBuf, bound: Duration) -> Job {
     Job {
@@ -111,4 +113,20 @@ fn the_journal_line_drops_a_credential_looking_line() {
     let note = note_for(&Outcome::Exited(2), 4, "bad\nAuthorization: Bearer abc\nok");
     assert!(!note.contains("Bearer"));
     assert!(note.contains("bad | ok"));
+}
+
+#[test]
+fn the_reply_names_the_queue_wait_and_the_mint() {
+    let waited = Waited { queued_ms: 1100, mint_ms: 40 };
+    assert_eq!(
+        waited.noted(reply_for(&Outcome::Exited(0), 859)),
+        json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40})
+    );
+    let revoked = waited.noted(reply_for(&Outcome::Exited(1), 3));
+    assert_eq!(revoked["refuse"], json!(true));
+    assert_eq!(revoked["queued_ms"], json!(1100));
+    let queued = std::time::Instant::now() - Duration::from_millis(30);
+    let since = Waited::since(queued);
+    assert!(since.queued_ms >= 30 && since.mint_ms == 0, "{since:?}");
+    assert!(since.minted(std::time::Instant::now()).mint_ms < 1_000);
 }
