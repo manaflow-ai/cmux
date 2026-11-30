@@ -23,6 +23,14 @@ use crate::{
 };
 
 pub const PROTOCOL_VERSION: u32 = 1;
+/// The oldest management protocol this build still serves and reads. Raise it only after the
+/// compat window (three shipped releases) of clients speaking it has passed.
+pub const PROTOCOL_MIN_VERSION: u32 = 1;
+
+/// Whether this build serves or reads `protocol`.
+pub const fn supports_protocol(protocol: u32) -> bool {
+    protocol >= PROTOCOL_MIN_VERSION && protocol <= PROTOCOL_VERSION
+}
 #[cfg(target_os = "linux")]
 const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 #[cfg(target_os = "linux")]
@@ -115,7 +123,7 @@ fn handle_request(mux: &Mux, peer_uid: u32, bytes: &[u8]) -> Response {
     let protocol = match &request {
         Request::Status { protocol } | Request::InstallOrRotate { protocol, .. } => *protocol,
     };
-    if protocol != PROTOCOL_VERSION {
+    if !supports_protocol(protocol) {
         return Response::error("unsupported_version", "unsupported management protocol");
     }
     match &mut request {
@@ -342,7 +350,7 @@ fn response_status(response: Response) -> Result<ProviderWorkspaceAuthorityStatu
     {
         return Err(ClientError::UpgradeRequired);
     }
-    if response.protocol != PROTOCOL_VERSION {
+    if !supports_protocol(response.protocol) {
         return Err(ClientError::InvalidResponse);
     }
     if response.ok {
@@ -353,16 +361,5 @@ fn response_status(response: Response) -> Result<ProviderWorkspaceAuthorityStatu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_peer_credentials_report_the_kernel_uid() {
-        use std::os::unix::net::UnixStream;
-
-        let (client, server) = UnixStream::pair().unwrap();
-        assert_eq!(peer_uid(&server).unwrap(), unsafe { libc::geteuid() });
-        drop(client);
-    }
-}
+#[path = "provider_management_tests.rs"]
+mod tests;

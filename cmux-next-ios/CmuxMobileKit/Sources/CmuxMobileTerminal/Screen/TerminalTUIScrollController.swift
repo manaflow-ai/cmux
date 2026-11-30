@@ -4,9 +4,8 @@ import UIKit
 /// T-SCROLL-12: in a full-screen app (the alternate screen) a vertical drag
 /// scrolls the app, like a Mac trackpad in Ghostty, and the page stays
 /// pinned. The drag and its fling become wheel events on the surface
-/// (`TerminalTUIScroll`, `TerminalTUIMomentum`), which reach the app as
-/// wheel reports it asked for, or as one cursor key per whole row for a
-/// pager or an editor (`TerminalPanRoute`), else not at all. A tap still focuses the terminal, a long press
+/// (`TerminalTUIScroll`, `TerminalTUIMomentum`); Ghostty turns them into
+/// what the app asked for. A tap still focuses the terminal, a long press
 /// still selects and a selection handle still moves: this pan starts only
 /// on a vertical drag that no selection gesture owns. A new touch stops a
 /// fling, as on a trackpad, and a tap that stops one does nothing else (it
@@ -20,21 +19,26 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
     var selectionOwns: (UITouch?) -> Bool = { _ in false }
     /// A drag began scrolling the app (its content moves under any selection).
     var dragBegan: () -> Void = {}
-    /// A drag began: the screen reads the foreground program again, so the
-    /// route follows a program started since the last one.
-    var routeMayHaveChanged: () -> Void = {}
+    /// The drag ended with no fling, was cancelled, or its fling ended or stopped.
+    var panEnded: () -> Void = {}
+    /// DEBUG: a wheel report went to the surface (cmux#48951's round trip).
+    var wheelSent: () -> Void = {}
+    /// A drag toward older rows asks to open the phone's reader of the app's
+    /// history (``TerminalTUIReader``); true when it opened. That drag then
+    /// moves the reader, not the app.
+    var readerOpens: () -> Bool = { false }
+    /// The reader's drag moved (its translation since it began).
+    var readerMoved: (CGFloat) -> Void = { _ in }
+    /// The reader's drag ended at this finger velocity (points per second).
+    var readerEnded: (CGFloat) -> Void = { _ in }
+    /// A wheel's `dy` (points): the part that still goes to the app after
+    /// the session painted what it holds (``TerminalSession/panHeldRows(_:)``).
+    var panHeld: (CGFloat) -> CGFloat = { $0 }
 
     private weak var surface: TerminalSurfaceView?
     private(set) var pan: UIPanGestureRecognizer?
     private var scroll = TerminalTUIScroll()
     private var momentum: TerminalTUIMomentum?
-    /// The whole rows of this drag and its fling (``TerminalPanRoute/cursorKeys``).
-    private var rows = TerminalAlternateScroll.Rows()
-    /// While the screen reads the foreground program (``routeMayHaveChanged``),
-    /// the drag's movement so far and its release speed: replayed by
-    /// ``programRead()`` once the program is known, so a drag in less loses
-    /// nothing to the round trip. Nil when no read is out.
-    private var held: (dy: CGFloat, release: CGFloat?)?
     /// Where the drag began: every wheel of the drag and its fling is there.
     private var anchor = CGPoint.zero
     /// The touch that stopped a fling (the terminal's tap ignores it).
@@ -46,6 +50,8 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
     private weak var tap: UITapGestureRecognizer?
     /// Where and when the tap's finger landed (host points, the touch clock).
     private var tapDown: (at: CGPoint, time: TimeInterval)?
+    /// This drag moves the reader (``readerOpens``).
+    private var dragsReader = false
 
     /// `tap`: the host's tap, which a touch that stops a fling does not reach.
     func install(in host: UIView, surface: TerminalSurfaceView, tap: UITapGestureRecognizer) {
@@ -74,58 +80,52 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
         case .began:
             stopMomentum()
             scroll.began()
-            rows.began()
             dragBegan()
-            held = (0, nil)
-            routeMayHaveChanged()
             // The finger's start, not where the pan recognized.
             let translation = pan.translation(in: surface)
+            // Toward older rows the phone already has: a plain scroll of them.
+            dragsReader = translation.y > 0 && readerOpens()
+            if dragsReader {
+                readerMoved(translation.y)
+                return
+            }
             let at = pan.location(in: surface)
             anchor = CGPoint(x: at.x - translation.x, y: at.y - translation.y)
             // The touch slop before the pan began is not scaled: a drag
             // meant to be slow starts fast past it.
             send(scroll.moved(translationY: translation.y))
+        case .changed where dragsReader:
+            readerMoved(pan.translation(in: surface).y)
+        case .ended where dragsReader, .cancelled where dragsReader, .failed where dragsReader:
+            dragsReader = false
+            readerMoved(pan.translation(in: surface).y)
+            readerEnded(pan.state == .ended ? pan.velocity(in: surface).y : 0)
+            panEnded()
         case .changed:
             send(scroll.moved(translationY: pan.translation(in: surface).y, velocityY: pan.velocity(in: surface).y))
         case .ended:
             send(scroll.moved(translationY: pan.translation(in: surface).y, velocityY: pan.velocity(in: surface).y))
-            if held != nil {
-                // The route is not known yet: the fling waits for it too.
-                held?.release = pan.velocity(in: surface).y
-            } else if isEnabled(), surface.panRoute.reachesApp,
-               let fling = TerminalTUIMomentum(velocityY: pan.velocity(in: surface).y) {
+            if isEnabled(), let fling = TerminalTUIMomentum(velocityY: pan.velocity(in: surface).y) {
                 startMomentum(fling)
+            } else {
+                panEnded()
             }
+        case .cancelled, .failed:
+            panEnded()
         default:
             break
         }
     }
 
-    /// The screen read the foreground program (or gave up): the drag held
-    /// while it was out goes to the app if the route now reaches it, and its
-    /// fling starts. A drag that sends nothing anyway drops what it held.
-    func programRead() {
-        guard let hold = held else { return }
-        held = nil
-        guard let surface, isEnabled(), surface.panRoute.reachesApp else { return }
-        if hold.dy != 0 { send(TerminalTUIScroll.Wheel(dy: hold.dy, momentum: .none)) }
-        if let release = hold.release, let fling = TerminalTUIMomentum(velocityY: release) {
-            startMomentum(fling)
-        }
-    }
-
     private func send(_ wheel: TerminalTUIScroll.Wheel?) {
         guard let wheel, let surface, isEnabled() else { return }
-        // Wheel reports never wait (that route does not depend on the
-        // program); anything else waits for the program while it is read.
-        if held != nil, surface.panRoute != .wheelReports {
-            held?.dy += wheel.dy
-            return
-        }
-        // Only a wheel the app got makes it scroll (TerminalPanRoute).
-        if surface.dragWheel(wheel, at: anchor, rows: &rows) {
-            tapClick.scrolled(at: CACurrentMediaTime())
-        }
+        let dy = wheel.dy == 0 ? 0 : panHeld(wheel.dy)
+        // Painted on the phone: nothing for the app (a fling's end still
+        // closes Ghostty's momentum phase, with no rows).
+        if dy == 0, wheel.dy != 0, wheel.momentum != .ended { return }
+        surface.scrollWheel(at: anchor, deltaY: dy, momentum: wheel.momentum)
+        tapClick.scrolled(at: CACurrentMediaTime())
+        wheelSent()
     }
 
     private func startMomentum(_ fling: TerminalTUIMomentum) {
@@ -147,6 +147,16 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
         if fling.isFinished { endLink() }
     }
 
+    /// DEBUG demo: a fling of `velocityY` (points per second, positive
+    /// scrolls toward older content) from the surface's middle, through the
+    /// same momentum and wheel path as a finger's.
+    func demoFling(velocityY: CGFloat) {
+        guard let surface, isEnabled(), let fling = TerminalTUIMomentum(velocityY: velocityY) else { return }
+        stopMomentum()
+        anchor = CGPoint(x: surface.bounds.midX, y: surface.bounds.midY)
+        startMomentum(fling)
+    }
+
     /// A touch, a new drag or leaving the app stops a fling (its end goes out once).
     func stopMomentum() {
         if var fling = momentum {
@@ -159,8 +169,10 @@ final class TerminalTUIScrollController: NSObject, @MainActor UIGestureRecognize
 
     private func endLink() {
         momentum = nil
-        link?.invalidate()
-        link = nil
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        panEnded()
     }
 
     // MARK: UIGestureRecognizerDelegate
