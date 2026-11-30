@@ -259,14 +259,10 @@ extension PageWebView {
             let viewPoint = NSPoint(x: x * zoom, y: webView.isFlipped ? y * zoom : webView.bounds.height - y * zoom)
             guard webView.bounds.contains(viewPoint) else { return false }
             let point = webView.convert(viewPoint, to: nil)
-            let now = ProcessInfo.processInfo.systemUptime
-            guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: now,
-                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-                  let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: now + 0.001,
-                                              windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0) else { return false }
+            guard let click = SyntheticInput.leftClick(at: point, in: window) else { return false }
             // The view's ordinary overrides record input before WebKit handles it.
             // Direct native delivery is needed when a capture window never becomes key.
-            SyntheticInput.click(webView, down: down, up: up)
+            SyntheticInput.click(webView, down: click.down, up: click.up)
             return true
         }
         for type in ["mousePressed", "mouseReleased"] {

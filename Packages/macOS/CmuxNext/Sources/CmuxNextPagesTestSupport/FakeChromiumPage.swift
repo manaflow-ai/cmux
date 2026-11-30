@@ -155,6 +155,24 @@ public final class FakeChromiumPage: PageChromiumPage {
     /// Does nothing.
     public func setVisible(_ visible: Bool) { visibility.append(visible) }
 
+    /// Holds each ``whenNextFrameShown(_:)`` until ``showNextFrame()`` (the window's fence not answered yet); off, it
+    /// answers at once, shown.
+    public var holdsNextFrameShown = false
+    /// The ``whenNextFrameShown(_:)`` asks held (``holdsNextFrameShown``).
+    public private(set) var nextFrameWaiters: [@MainActor (Bool) -> Void] = []
+
+    public func whenNextFrameShown(_ body: @escaping @MainActor (_ shown: Bool) -> Void) {
+        guard holdsNextFrameShown else { return body(true) }
+        nextFrameWaiters.append(body)
+    }
+
+    /// The window showed the page's next frame: answers every held ``whenNextFrameShown(_:)``.
+    public func showNextFrame() {
+        let waiting = nextFrameWaiters
+        nextFrameWaiters = []
+        waiting.forEach { $0(true) }
+    }
+
     /// Sets ``closed`` and runs ``onClose``.
     public func close() {
         closed = true

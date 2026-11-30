@@ -91,6 +91,18 @@ public struct SyntheticInput {
         return user
     }
 
+    /// A left press and its release a millisecond later at `location` (window points) in `window`: the pair a
+    /// debug click posts or hands a view (``click(_:down:up:)``).
+    public static func leftClick(at location: NSPoint, in window: NSWindow) -> (down: NSEvent, up: NSEvent)? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: now,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+              let up = NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: now + 0.001,
+                                          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0)
+        else { return nil }
+        return (down, up)
+    }
+
     /// A synthetic click handed straight to `view` (`mouseDown(with:)`, `mouseUp(with:)`), not through `sendEvent`
     /// (a page window that is not key drops a posted click). As through `sendEvent`, the press holds its button while
     /// the view takes it, and the release lets go before the view takes it.
