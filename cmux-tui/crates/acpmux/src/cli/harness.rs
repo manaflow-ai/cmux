@@ -105,6 +105,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&value)?);
             Ok(())
         }
+        HarnessCmd::Route { id } => {
+            println!("{}", crate::joined_model_plane::route_word(&id));
+            Ok(())
+        }
         HarnessCmd::List { folder: None } => list(json_out),
         HarnessCmd::List { folder: Some(dir) } => super::harness_folder::list(&dir, json_out),
         HarnessCmd::Enable { id, folder, yes } => {
@@ -1523,7 +1527,7 @@ async fn handshake(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "harness_tests.rs"]
 mod tests;
 
@@ -1608,6 +1612,6 @@ impl StderrTail {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_stderr_tail_tests.rs"]
 mod stderr_tail_tests;

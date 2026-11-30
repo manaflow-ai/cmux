@@ -5,7 +5,10 @@
 # no network model). It launches the app, so it needs a fleet Mac with a console user, never a person's Mac:
 #   cmux-ci run --class exclusive --display --script scripts/measure/cpu-duress.sh --ref SHA \
 #     --artifact artifacts/cpu-duress/report.json [--arg=chats=25] [--arg=arms=claude-code,cmux] [--arg=window=90]
-#     [--arg=rate=20] [--arg=turn=40] [--arg=idle=30] [--arg=warm=30]
+#     [--arg=rate=20] [--arg=turn=40] [--arg=idle=30] [--arg=warm=30] [--arg=profile=10]
+#     [--arg=load_arms=none,normal,nice10,background] [--arg=load_per_core=4]
+# load_arms: the cmux arm's chats again under host CPU load (`yes` spinners plain, nice 10, taskpolicy -b), each arm
+# with the visible chat's frame p95 and the renderer's CPU % (cpu-duress.py's docstring).
 # The NIGHTLY is the nightly-next appcast's newest DMG (scripts/perf-bench/fetch_browsers.py cmux-nightly); Claude
 # Code is its own installer's latest release into a home under .build (rivals.sh's way), else the host's.
 # Output: CPU-DURESS lines and REPORT.md in the log, artifacts/cpu-duress/{report.json,REPORT.md}.
@@ -13,7 +16,8 @@ set -euo pipefail
 args=()
 for arg in "$@"; do
   case "$arg" in
-    chats=* | arms=* | window=* | rate=* | turn=* | idle=* | warm=*) args+=("--${arg%%=*}" "${arg#*=}") ;;
+    chats=* | arms=* | window=* | rate=* | turn=* | idle=* | warm=* | profile=* | load_arms=* | load_per_core=*)
+      name="${arg%%=*}"; args+=("--${name//_/-}" "${arg#*=}") ;;
     *) echo "cpu-duress.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -41,5 +45,6 @@ echo "CPU-DURESS-APPS cmux=$app claude-code=$cc version=\"$("$cc" --version 2>/d
 status=0
 python3 scripts/cmux-next/cpu-duress.py --out "$work" --app "$app" --claude "$cc" ${args[@]+"${args[@]}"} || status=$?
 cp "$work/report.json" "$work/REPORT.md" "$out/" 2>/dev/null || true
+[ -d "$work/profile" ] && cp -R "$work/profile" "$out/" || true
 chmod -R u+w "$work" 2>/dev/null || true
 exit "$status"

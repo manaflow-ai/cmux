@@ -69,7 +69,7 @@ impl Join {
 
 /// This machine's join now: a live credential (not revoked, not copied from another box, `cmm_`,
 /// for this hub: `cloud_join::read_join_credential`) and an `https://` hub origin. The value is
-/// read and dropped; only [`secret_now`] keeps it, for the proxy.
+/// read and dropped; only [`secret_for_proxy`] keeps it, for the proxy.
 pub(crate) fn now() -> Option<Join> {
     state().ok().flatten()
 }
@@ -187,14 +187,6 @@ pub(crate) fn secret(join: &Join, value: Zeroizing<String>) -> Option<Secret> {
     Some(Secret::new(CREDENTIAL_NAME, value, vec![host]))
 }
 
-/// The proxy's entry now ([`now`]'s rules), or None when the machine is not joined.
-pub(crate) fn secret_now() -> Option<Secret> {
-    match read_now() {
-        Read::Joined(join, value) => secret(&join, value),
-        Read::NotJoined | Read::Unread => None,
-    }
-}
-
 /// One read of this machine's join for the proxy.
 pub(crate) enum Read {
     Joined(Join, Zeroizing<String>),
@@ -262,7 +254,7 @@ impl LastGood {
 
 static LAST_GOOD: std::sync::Mutex<LastGood> = std::sync::Mutex::new(LastGood(None));
 
-/// [`secret_now`] for the proxy: a failed read serves the last credential read well
+/// The proxy's entry now ([`now`]'s rules, None when not joined): a failed read serves the last credential read well
 /// ([`LastGood`]), so the placeholder never goes toward the hub unfilled on a passing read error.
 pub(crate) fn secret_for_proxy() -> Option<Secret> {
     let read = read_now();
@@ -320,6 +312,35 @@ pub(crate) fn may_opt_in(env: &BTreeMap<String, String>, env_name: &str, agent: 
     opted_in(&inputs, env_name, agent)
 }
 
+/// `acpmux harness route ID`'s answer: `team` when a session of `agent` (`claude`, `codex`)
+/// here takes the team's model route, so it needs no sign-in of its own: the launch's choice
+/// ([`may_opt_in`] with no profile env) is `team` and this machine is a cmux Cloud machine or
+/// has a usable join ([`now`]). Else `own`.
+pub(crate) fn route_word(agent: &str) -> &'static str {
+    let var = |k: &str| {
+        crate::login_env::var(k).or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty())
+    };
+    let home = var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
+    let inputs = Inputs { root: Path::new("/"), home: &home, var: &var, broker: false };
+    if takes_team_route(&inputs, agent, || now().is_some()) { "team" } else { "own" }
+}
+
+/// [`route_word`] over `inputs`: the agent's pin or recorded choice is `team` and the machine is
+/// a cmux Cloud machine (under `inputs.root`) or `joined` says it has a usable join.
+pub(crate) fn takes_team_route(
+    inputs: &Inputs<'_>,
+    agent: &str,
+    joined: impl FnOnce() -> bool,
+) -> bool {
+    let env_name = match agent {
+        "claude" => "CMUX_CLAUDE_AUTH",
+        "codex" => "CMUX_CODEX_AUTH",
+        _ => return false,
+    };
+    opted_in(inputs, env_name, agent)
+        && (crate::codex_cloud_auth::owner_cloud_image_at(inputs.root) || joined())
+}
+
 /// The header's value as the agent holds it: the placeholder the proxy fills.
 pub(crate) fn header_value() -> String {
     format!("Bearer {}", placeholder(CREDENTIAL_NAME))
@@ -371,6 +392,6 @@ pub(crate) fn apply_codex(argv: &mut Vec<String>, join: &Join) {
     argv.splice(at..at, codex_args(join));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "joined_model_plane_tests.rs"]
 mod tests;
