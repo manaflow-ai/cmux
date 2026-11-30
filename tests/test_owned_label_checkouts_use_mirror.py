@@ -87,7 +87,9 @@ def main() -> int:
                     failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
                 gated.add(k)
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
-                       for s in steps) and any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts):
+                       for s in steps) and (any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts)
+                                            or any(str((s.get("with") or {}).get("keep-git", "")).lower() == "true"
+                                                   for s in steps if s.get("uses") == ACTION)):
                 failures.append(f"{where}: no always() step drops the mirror-borrowing .git")
     for f in failures:
         print("FAIL:", f)
