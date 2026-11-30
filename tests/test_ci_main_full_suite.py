@@ -389,6 +389,8 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_actions_are_pinned_by_sha(self):
         for ref in re.findall(r"uses:\s*(\S+)", self.text):
+            if ref.startswith("./"):
+                continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
     def test_report_only_follows_dispatched_ci_on_main(self):
