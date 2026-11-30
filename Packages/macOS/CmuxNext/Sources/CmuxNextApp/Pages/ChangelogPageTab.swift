@@ -60,7 +60,7 @@ final class ChangelogPageTab: InternalPageProvider {
         let view = services.pages.show(.changelog, in: services.windows.active, focus: focus)
         provider.pendingRoute = nil
         // An open tab moves to the new span or change (a design change alone applies the next time the page opens).
-        if let route, to?.isEmpty == false || target != nil, let page = view?.content as? PageWebView { page.reopen(route: route) }
+        if let route, to?.isEmpty == false || target != nil, let page = view?.content as? PageWebView, page.route != route { page.open(route: route) }
         return view != nil
     }
 }
