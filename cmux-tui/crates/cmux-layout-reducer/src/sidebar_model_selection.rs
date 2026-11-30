@@ -9,7 +9,7 @@
 //! intent, and when `preserve` is set puts the answered selection back over the intent's singular
 //! echo (the bridge's `.select` is singular; these gestures made an intentional multi-selection).
 
-use super::sidebar_model::{Id, ordered_selection};
+use crate::sidebar_model::{Id, ordered_selection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -108,7 +108,8 @@ pub fn toggle_selection(
         out.selection.remove(id);
         if state.shown.as_ref() == Some(id) {
             let listed: Vec<Id> = listed.iter().filter(|l| *l != id).cloned().collect();
-            if let Some(next) = ordered_selection(&out.selection, &listed, drawn).into_iter().next() {
+            if let Some(next) = ordered_selection(&out.selection, &listed, drawn).into_iter().next()
+            {
                 out.select = Some(next);
                 out.preserve = true;
             }
