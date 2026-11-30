@@ -5,15 +5,16 @@
 /// `loopback-forward-v1`), not the machine's remote desktop: Open Desktop still shows that on its own. A chat in its
 /// machine's workspace gets the pane's own browser tab, which is already the machine's; a Mac tab showing the chat in
 /// place gets a browser tab beside it, bound to the machine. The Terminal of a chat whose workspace is the machine's
-/// is the chat pane's own split, which already runs there; a Mac tab showing the chat in place cannot hold one, so it
-/// opens on the machine, in the chat's folder.
+/// is the chat pane's own split, which already runs there; when a Mac tab shows the chat in place, it opens as a
+/// remote-terminal tab in a right split beside that Mac tab (never creating or switching to another workspace), in the
+/// chat's folder.
 public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     /// As for a chat on this Mac: the chat pane's own split (a Cloud chat's workspace on its machine runs it there).
     case asLocal
     /// A browser tab beside the Mac tab that shows the chat, its localhost the machine's.
     case browserBeside
-    /// A terminal tab on the machine, in the chat's folder.
-    case machineTerminal
+    /// A remote-terminal tab for the machine, in a split beside the Mac tab that shows the chat.
+    case terminalBeside
 
     public enum Tool: Sendable { case terminal, browser, other }
 
@@ -22,7 +23,7 @@ public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
         guard onCloud else { return .asLocal }
         switch tool {
         case .browser: return shownOnThisMac ? .browserBeside : .asLocal
-        case .terminal: return shownOnThisMac ? .machineTerminal : .asLocal
+        case .terminal: return shownOnThisMac ? .terminalBeside : .asLocal
         case .other: return .asLocal
         }
     }

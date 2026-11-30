@@ -4,9 +4,9 @@ import Testing
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 struct CloudChatToolRouteTests {
     @Test func aCloudChatsBrowserUsesItsMachinesLocalhostAndItsTerminalRunsThere() {
-        // Shown in place in a Mac tab: a browser beside it on the machine's localhost, a terminal on the machine.
+        // Shown in place in a Mac tab: a browser beside it on the machine's localhost, a remote terminal beside it.
         #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: true) == .browserBeside)
-        #expect(CloudChatToolRoute.resolve(.terminal, onCloud: true, shownOnThisMac: true) == .machineTerminal)
+        #expect(CloudChatToolRoute.resolve(.terminal, onCloud: true, shownOnThisMac: true) == .terminalBeside)
         // In its machine's workspace: the pane's own browser and split already use the machine.
         #expect(CloudChatToolRoute.resolve(.browser, onCloud: true, shownOnThisMac: false) == .asLocal)
         #expect(CloudChatToolRoute.resolve(.terminal, onCloud: true, shownOnThisMac: false) == .asLocal)

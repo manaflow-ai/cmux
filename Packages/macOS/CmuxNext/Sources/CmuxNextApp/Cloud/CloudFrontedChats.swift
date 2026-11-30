@@ -169,7 +169,7 @@ extension CloudFrontedChats {
     /// Opens tool `kind` of chat tab `chat` on its Cloud machine: true once routed there (a refusal says why), nil
     /// for a chat that is not a Cloud machine's or a tool its own pane opens on the machine already. `typing`: text the
     /// terminal types once made (a New Tab page's `!command`).
-    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, typing: String? = nil, services: AppServices) -> Bool? {
+    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, typing: String? = nil, splitDown: Bool = false, services: AppServices) -> Bool? {
         guard let session = services.machines.session(chat.machine) else { return nil }
         let fronts = services.agentTabs.frontedChats, mac = fronts.mac(showing: chat), context = AppActionContext(services: services)
         switch CloudChatToolRoute.resolve(kind == .browser ? .browser : kind == .terminal ? .terminal : .other, onCloud: true, shownOnThisMac: mac != nil) {
@@ -178,19 +178,12 @@ extension CloudFrontedChats {
         case .browserBeside:
             // A cmux browser beside the chat whose localhost is the machine's (not its remote desktop: Open Desktop).
             guard let mac, openBrowser(machine: session.daemon, beside: mac, services: services) else { return nil }
-        case .machineTerminal:
-            // A remote-terminal tab beside the Mac tab that shows the chat (the right split, as any chat's Terminal): its
-            // shell runs on the machine, its tab stays in this Mac's workspace, so nothing switches workspaces.
-            if let mac, openTerminal(on: session.daemon, beside: mac, cwd: cwd, typing: typing, services: services) { return true }
-            // No pane lists the Mac tab: a tab of one of the machine's own workspaces, never the chat's, which no window shows.
-            let skipping = fronts.workspaceIDs
-            CloudHandlers.runTracked("open Cloud chat terminal", context) {
-                let anchor = try await CloudHandlers.terminalAnchor(on: session, context, skipping: skipping)
-                guard let connection = session.daemon.connection else { throw ActionFailure(message: CloudStrings.notConnected) }
-                let created = try await connection.newTab(in: anchor.pane.handle, options: SpawnOptions(cwd: cwd, workspace: anchor.key))
-                CloudHandlers.reveal(created.surface, in: anchor.pane, workspaceID: anchor.id, context)
-                if let typing, !typing.isEmpty { _ = try await connection.request(SendInputRequest(surface: created.surface, text: typing)) }
+        case .terminalBeside:
+            guard let mac, let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
+            let run = { (target: PaneController, dir: SplitDirection?, placed: (@MainActor (SurfaceID) -> Void)?, done: (@MainActor (SurfaceID?) -> Void)?) -> Bool in
+                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, typing: typing, placed: placed, finished: done) { services.registry.refuse(failure: failure); return false }; return true
             }
+            _ = splitDown ? run(source, .down, nil, nil) : services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, split: { run($0, $1, nil, $2) }) { run($0, nil, $1, nil) }
         }
         return true
     }
@@ -245,24 +238,6 @@ extension CloudFrontedChats {
                 return made
             }
             if !opened, !handed { page.close() }
-        }
-        return true
-    }
-
-    /// Opens a terminal of machine `machine` beside Mac tab `mac` (the one showing a Cloud chat in place) as a
-    /// remote-terminal tab of that Mac tab's workspace, typing `typing` once made; false only when the Mac tab is in no pane.
-    static func openTerminal(on machine: DaemonService, beside mac: AgentTabKey, cwd: String?, typing: String?, services: AppServices) -> Bool {
-        guard let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { return false }
-        let terminals = services.remoteTerminals, registry = services.registry
-        // Routed once the Mac tab is in a pane: a refusal there says why, never then a terminal elsewhere.
-        _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool) { target, placed in
-            if let failure = terminals.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, typing: typing, made: { surface in
-                if let placed { placed(surface) } else { target.selectWhenReported(surface: surface) }
-            }) {
-                registry.refuse(failure: failure)
-                return false
-            }
-            return true
         }
         return true
     }

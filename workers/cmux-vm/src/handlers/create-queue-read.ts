@@ -9,11 +9,17 @@
  * added or granted for it: it reuses the trust those keys already hold, which is wider than this read.
  *
  * Queue off (PROVIDER_CREATE_CONCURRENCY "none"): { enabled: false }.
+ *
+ * `addresses`: the last address census (upstream/address-census.ts) the same object keeps, cut to counts: the
+ * account's VMs by state, ours against customers', and each network's capacity and held addresses by id (never its
+ * slug or range). null when no census has run. It rides here, queue on or off, so the platform's operator census
+ * reads both in one call.
  */
 import { Schema } from "effect";
 import { Effect } from "effect";
 import { hashApiKey, isApiKeyShaped } from "../auth/credentials.ts";
 import type { ServiceKey } from "../auth/service-keys.ts";
+import type { AddressCensus } from "../upstream/address-census.ts";
 import { backgroundCap, CreateQueueSnapshot, type CreateAdmissionSettings } from "../limits/create-admission.ts";
 
 export const CREATE_QUEUE_READ_PATH = "/v1/internal/create-queue";
@@ -25,6 +31,8 @@ export interface CreateQueueReadDeps {
   readonly settings: CreateAdmissionSettings | null;
   /** The queue object's readCreateQueue RPC. */
   readonly read: () => Promise<unknown>;
+  /** The queue object's addressCensus RPC: the last census it keeps, or null. */
+  readonly addresses: () => Promise<AddressCensus | null>;
   readonly now: () => number;
 }
 
@@ -43,12 +51,26 @@ export const platformServiceKey = async (authorization: string | null, keys: Rea
   return key !== undefined && key.teams === null ? key : null;
 };
 
+/** The address census cut to counts and network ids. */
+export const addressCounts = (census: AddressCensus | null) =>
+  census === null
+    ? null
+    : {
+      at: census.at,
+      account: census.account,
+      owners: census.owners,
+      networks: census.networks?.map((n) => ({ id: n.id, capacity: n.capacity, held: n.held, ratio: n.ratio })) ?? null,
+      networks_complete: census.networksComplete,
+      alerts: census.alerts.length,
+    };
+
 export const handleCreateQueueRead = async (request: Request, deps: CreateQueueReadDeps): Promise<Response> => {
   if (request.method !== "GET") return notFound();
   const key = await platformServiceKey(request.headers.get("authorization"), deps.serviceKeys);
   if (key === null) return notFound();
   const generatedAt = deps.now();
-  if (deps.settings === null) return json({ enabled: false, generated_at_ms: generatedAt }, 200);
+  const addresses = addressCounts(await deps.addresses().catch(() => null));
+  if (deps.settings === null) return json({ enabled: false, generated_at_ms: generatedAt, addresses }, 200);
   let snapshot: CreateQueueSnapshot;
   try {
     snapshot = Schema.decodeUnknownSync(CreateQueueSnapshot)(await deps.read());
@@ -74,5 +96,5 @@ export const handleCreateQueueRead = async (request: Request, deps: CreateQueueR
     oldest_wait_ms: snapshot.oldestWaitMs,
   };
   console.log(JSON.stringify({ event: "cmux_vm_create_queue_read", reader: key.id, ...body }));
-  return json(body, 200);
+  return json({ ...body, addresses }, 200);
 };

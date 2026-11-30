@@ -1061,10 +1061,28 @@ class RePinPublication(unittest.TestCase):
             # plan, a build fleet fetch fault) while its Mac and fleet compiles still ran; every pinned land stopped.
             "a failed check while others still run": {"checks": ("success", "failure", None)},
             "a failed commit status while a check still runs": {"checks": ("success", None), "status": "failure"},
+            # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
+            # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
+            "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
         }
         for name, options in cases.items():
             with self.subTest(name):
                 result, state = self.run_repin(head_age_min=20, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kept #1 at cccccccccccc", result.stdout)
+                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+                self.assertEqual(state["writes"], 0)
+
+    def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
+        # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
+        # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
+        cases = {
+            "every check green": {"checks": ("success",) * 5},
+            "checks still running, none failed": {"checks": ("success", None)},
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                result, state = self.run_repin(head_age_min=67, behind=86, **options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("kept #1 at cccccccccccc", result.stdout)
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
@@ -1102,7 +1120,8 @@ class RePinPublication(unittest.TestCase):
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
             # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 20, "checks": ("success",), "behind": 53},
+            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success", "failure", None),
+                                                 "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1923,8 +1942,10 @@ class PortableUnitTests(unittest.TestCase):
                                                         "run_attempt": attempt}})
             self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
         self.assertFalse(job.get("continue-on-error", False))
-        suites = {(step.get("working-directory"), step.get("run"))
-                  for step in job["steps"] if step.get("run", "").startswith("cargo test")}
+        # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
+        suites = {(step.get("working-directory"), line.strip())
+                  for step in job["steps"] for line in step.get("run", "").splitlines()
+                  if line.strip().startswith("cargo test")}
         self.assertEqual(suites, {
             ("cmux-tui", "cargo test -p cmux-layout-reducer --locked"),
             ("cmux-tui/crates/cmux-rd-ffi", "cargo test --locked"),

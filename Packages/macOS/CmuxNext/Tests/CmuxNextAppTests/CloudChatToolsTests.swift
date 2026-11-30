@@ -12,9 +12,9 @@ import Testing
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 @MainActor @Suite(.serialized)
 struct CloudChatToolsTests {
-    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Terminal goes to its machine and never falls back
-    /// to a terminal on this Mac, even with no pane listing the Mac tab; its Browser opens beside that tab, so with no
-    /// pane it is the pane's own; this Mac's chats keep the local route.
+    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Terminal never falls back to a terminal on this
+    /// Mac (with no pane listing the Mac tab it says why); its Browser opens beside that tab, so with no pane it is the
+    /// pane's own; this Mac's chats keep the local route.
     @Test func theHeaderToolsOfACloudChatTargetTheCloudMachine() {
         let services = MachineIconTests.services()
         AppActions.bind(services)
