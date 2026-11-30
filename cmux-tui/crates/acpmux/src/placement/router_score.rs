@@ -24,6 +24,9 @@
 //! 4. **Cost.** The registry's `placement_preference` tier, then rent per hour (an owned
 //!    machine is 0).
 //!
+//! Ties go to the registry's `rank`, then more room, then fewer live agents, then candidate
+//! order, so a decision does not depend on the order its sample came in.
+//!
 //! When no sampled host fits, each class is sampled again ([`RESAMPLES`] rounds), and only then
 //! is every host weighed (`scanned`), so a fleet with one host left that fits still finds it:
 //! sampling never turns a fit into an over-cap placement.
@@ -243,7 +246,7 @@ pub(crate) fn remember(work: Work, name: &str) {
 /// One sampled host, weighed, with its score.
 struct Scored {
     at: usize,
-    key: (u8, u8, u8, u8, i64, u8, usize, i64),
+    key: (u8, u8, u8, u8, i64, u8, usize, i64, i64, i64, u64, usize),
     why: String,
 }
 
@@ -294,7 +297,22 @@ fn score(m: &Member, c: &Candidate, demoted: &[(String, String)], work: Work) ->
     let rent = m.rent.map_or(i64::MAX, fixed);
     Some(Scored {
         at: m.at,
-        key: (cap, u8::from(demoted), u8::from(fallback), band, fill, local, tier, rent),
+        // Ties, deterministic whatever order the sample came in: the registry's `rank`, more
+        // room, fewer live agents, then the candidates' order.
+        key: (
+            cap,
+            u8::from(demoted),
+            u8::from(fallback),
+            band,
+            fill,
+            local,
+            tier,
+            rent,
+            fixed(w.lanes.rank),
+            -w.room.map_or(0, fixed),
+            w.live.unwrap_or(0),
+            m.at,
+        ),
         why: w.why,
     })
 }
