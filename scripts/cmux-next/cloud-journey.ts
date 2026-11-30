@@ -140,7 +140,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
-import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
@@ -6655,7 +6655,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     J.guestDiagnostics.push(observation);
     try {
       J.record({ step: `guest updater (${phase})`, status: "skip", ms: observation.duration_ms,
-        detail: `${observation.status}; updater=${observation.updater.look.outcome}${observation.updater.last_failed_step ? `(${observation.updater.last_failed_step})` : ""}; first_ready=${observation.updater.first_ready.outcome}; full evidence: guest-updater.json` });
+        detail: `${observation.status}; updater=${observation.updater.look.outcome}${guestFailedStep(observation)}; first_ready=${observation.updater.first_ready.outcome}${observation.updater.first_ready.reason ? `(${observation.updater.first_ready.reason})` : ""}; full evidence: guest-updater.json` });
     } catch { console.warn("Guest updater evidence could not be written; continuing cleanup"); }
   };
   // The journey-only checks, once the machine runs: after the reply, or after the failure that cut the chat off.
