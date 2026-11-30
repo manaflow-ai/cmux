@@ -8,7 +8,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
-import { railFrame, scrollFrames } from "./support/railFrame";
+import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
 
@@ -81,16 +81,6 @@ const listRoom = (node: HTMLElement) =>
       0,
     ) - Number.parseFloat(node.parentElement?.style.height ?? "0"),
   );
-// The content's height, as the browser reports it: the spacer's, rounded (support/jsdomScroller.ts).
-// The transcript reads it to tell a reader's scroll up from the browser's spring back at the end
-// (VirtualTranscript.tsx `sprangBack`, #48114); jsdom's 0 read every scroll up as a spring back.
-Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", {
-  configurable: true,
-  get(this: HTMLElement) {
-    const height = parseFloat(this.querySelector?.<HTMLElement>(":scope > .acpmux-spacer")?.style.height ?? "");
-    return Number.isFinite(height) ? Math.round(height) : this.clientHeight;
-  },
-});
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   configurable: true,
   get(this: object) {
@@ -124,6 +114,16 @@ const chat = (count: number) =>
 /// The 2.5rem fade the list draws at an edge, unless the rail sets a shorter one.
 const LIST_FADE = 40;
 
+/// The reader's clock: the test scrolls every offset in back-to-back frames, which the rail reads as a fling
+/// and holds its list still for (ThreadMinimap.tsx FLING_REST_MS). Each offset is a reader at rest, so each
+/// step moves this clock past that rest.
+const realNow = performance.now.bind(performance);
+let readerClock = 0;
+performance.now = () => realNow() + readerClock;
+afterAll(() => {
+  performance.now = realNow;
+});
+
 for (let height = 96; height <= 336; height += 16)
   test(`a ${height} px pane: every lit tick draws whole in the rail, at every offset`, async () => {
     const document = dom.window.document;
@@ -154,10 +154,15 @@ for (let height = 96; height <= 336; height += 16)
           end,
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
+          readerClock += 200;
           scroller.scrollTop = at;
-          await act(async () => void scroller.dispatchEvent(new dom.window.Event("scroll")));
-          // The band moves, then the list places itself, each in its own frame (scrollFrames).
-          await scrollFrames(dom.window);
+          await act(async () => {
+            scroller.dispatchEvent(new dom.window.Event("scroll"));
+            // The rail places its band in the frame after a scroll event, and its list in the frame after
+            // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
+            for (let frames = 0; frames < 4; frames++)
+              await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+          });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
           if (!rail) {
             clipped.push(`${count} prompts at ${at} px: no rail`);
