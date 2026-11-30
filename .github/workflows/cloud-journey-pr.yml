@@ -32,6 +32,7 @@ on:
       - cmux-tui/crates/cmux-tui/src/cli/cloud*/**
       - cmux-tui/crates/cmux-tui/src/cli/vm.rs
       - cmux-tui/crates/cmux-tui/src/cli/vm/**
+      - cmux-tui/crates/cmux-tui/src/cli/vm_usage.rs
       - cmux-tui/crates/cmux-tui/src/cli/machine_join*
       - cmux-tui/crates/cmux-tui/src/cli/machine_join/**
       - cmux-tui/crates/cmux-cloud-client/**
@@ -51,6 +52,7 @@ on:
       - scripts/cmux-next/cloud-journey-repo-seed.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       - scripts/cmux-next/cloud-start-chat-headless.ts
+      - scripts/cmux-next/cloud-usage-readback.ts
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       # The AutoCloud readiness step: mark, instant start, sync (the storage sync probe it runs).
       - scripts/cmux-next/autocloud-readiness.ts
@@ -314,6 +316,16 @@ jobs:
           CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
           TARGET: staging
         run: bun scripts/cmux-next/cloud-start-chat-headless.ts
+      # cmux#68203: `cmux vm usage --json` (direct route, no app) against the meter it reads, cloud.usage.current,
+      # read just before and after it; each total must lie between the two readings. Dollars print as "$…".
+      - name: Usage readback (staging, cmux vm usage vs the meter)
+        if: ${{ !cancelled() }}
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          TARGET: staging
+        run: bun scripts/cmux-next/cloud-usage-readback.ts
       # AutoCloud readiness (scripts/cmux-next/autocloud-readiness.ts): mark, instant start and sync as three
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
