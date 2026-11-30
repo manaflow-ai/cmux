@@ -180,7 +180,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -1790,15 +1790,15 @@ pub fn flatten(c: Command) -> Command {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "command_parse_tests.rs"]
 mod parse_tests;
 

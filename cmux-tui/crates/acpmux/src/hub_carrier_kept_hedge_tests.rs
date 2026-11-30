@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! A dial on a kept circuit that hears nothing opens a fresh one beside it after `KEPT_HEDGE`,
 //! not after `ANSWER_SUSPECT`; one that hears anything (it is only slow) opens none.
 

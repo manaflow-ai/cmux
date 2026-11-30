@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `peer_approve_all_allowed` (`requests.rs`): a peer asks for approve-all only with an approved preset.
 
 use super::peer_approve_all_allowed;
