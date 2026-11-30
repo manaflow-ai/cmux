@@ -24,6 +24,10 @@ from pathlib import Path
 
 import yaml
 
+import sys as _step_sys  # noqa: E402
+from pathlib import Path as _StepPath  # noqa: E402
+_step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
+from cmux_next_step_text import inline_steps  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CMUX_NEXT = WORKFLOWS / "cmux-next.yml"
@@ -39,7 +43,7 @@ LOST = "The self-hosted runner lost communication with the server. Verify the ma
 
 
 def jobs() -> dict:
-    return yaml.safe_load(CMUX_NEXT.read_text())["jobs"]
+    return yaml.safe_load(inline_steps(CMUX_NEXT.read_text()))["jobs"]
 
 
 class FakeApi:
@@ -99,9 +103,13 @@ class StatusFromOutside(unittest.TestCase):
         for tier, tested in status.TESTED.items():
             with self.subTest(tier=tier):
                 reporter = all_jobs[f"same-tree-status-{tier}"]
-                self.assertTrue(reporter["if"].replace("${{", "").strip().startswith("always()"))
+                # Runs after a failed or skipped tested job; a cancelled run queues no tail job (#48396), and its
+                # status stays pending (never a pass) until a re-run posts it.
+                self.assertTrue(reporter["if"].replace("${{", "").strip().startswith(("always()", "!cancelled()")),
+                                reporter["if"])
                 self.assertIn("inputs.same_tree_status_sha != ''", reporter["if"])
-                self.assertEqual(set(reporter["needs"]), {"same-tree-cmux-tui", *tested})
+                stand_ins = {status.STAND_IN[job] for job in tested if job in status.STAND_IN}
+                self.assertEqual(set(reporter["needs"]), {"same-tree-cmux-tui", *tested, *stand_ins})
                 self.assertEqual(reporter["permissions"].get("statuses"), "write")
                 # Only the spare token's mint may fail soft (SAME_TREE_STATUS_SPARE_TOKEN): the post never does.
                 soft = [s.get("name") for s in reporter["steps"] if "continue-on-error" in s]
@@ -173,6 +181,21 @@ class Verdicts(unittest.TestCase):
         run(api, needs={"daemon-test": result("success")})
         self.assertEqual(self.posted(api)["state"], "success")
         self.assertEqual(api.gets, [])
+
+    def test_cmux_67655_the_fleet_steps_verdict_decides_when_the_mac_job_skipped(self):
+        fleet = lambda verdict, conclusion: {"result": conclusion, "outputs": {"verdict": verdict}}
+        api = FakeApi()
+        run(api, needs={"daemon-test": result("skipped"), "daemon-test-fleet": fleet("pass", "success")})
+        self.assertEqual(self.posted(api)["state"], "success")
+        api = FakeApi([{"id": 9, "name": "cmux-next daemon tests (build fleet)", "conclusion": "failure", "steps": []}])
+        run(api, needs={"daemon-test": result("skipped"), "daemon-test-fleet": fleet("fail", "failure")})
+        body = self.posted(api)
+        self.assertEqual(body["state"], "failure")
+        self.assertTrue(body["description"].startswith("cmux-next daemon tests (build fleet) failed"))
+        # No fleet verdict: the Mac job ran and its result decides.
+        api = FakeApi()
+        run(api, needs={"daemon-test": result("success"), "daemon-test-fleet": fleet("unavailable", "success")})
+        self.assertEqual(self.posted(api)["state"], "success")
 
     def test_a_skipped_tested_job_names_the_red_upstream(self):
         api = FakeApi([{"id": 1, "name": "cmux-next web bundles (source-keyed cache)", "conclusion": "failure"},
