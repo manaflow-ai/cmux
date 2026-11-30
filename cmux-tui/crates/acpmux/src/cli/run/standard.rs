@@ -960,6 +960,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             notice,
             gather,
             within,
+            fanout_ok,
         } => {
             if let Some(delivery) = status {
                 let client = before_deadline(deadline, &delivery, connect(true)).await?;
@@ -1035,6 +1036,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 }
                 prompt_id.gather = true;
             }
+            // A tag picks its sessions on purpose; a script past the limit says so.
+            prompt_id.fanout_ok = fanout_ok || tag.is_some();
             let no_wait = send_queues(SendWait {
                 no_wait: no_wait || gather,
                 wait: wait || quiet || timeout.is_some(),
