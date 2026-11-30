@@ -686,7 +686,7 @@ pub(super) fn try_handle(
     let Some(verb) = Verb::parse(&cmd, object) else {
         return Some(reply(writer, id, Err(Refusal::BadRequest.into())));
     };
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Refusal::Unavailable.into())));
     };
     // The call slot first: a prepared receive-abort has already taken its
@@ -1237,7 +1237,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             };
             // The chat is leaving this machine: no new tab of it may name it.
             mux.forget_landed_agent_session(&source_session);
-            mux.control_clients.agent_sessions.known_children.forget(&source_session);
+            mux.control_clients().agent_sessions.known_children.forget(&source_session);
             let mut answer = json!({"transfer_id": transfer_id, "source_session": source_session,
                                     "tab": tab, "manifest": manifest});
             if prefix.is_some() {
@@ -1288,7 +1288,7 @@ fn run(mux: &Arc<Mux>, socket: &Path, prepared: Prepared) -> Result<Value, Failu
             detach_transferred_chat_shares(mux, &session).map_err(|_| Refusal::Unavailable)?;
             lock(&transfers.moves).remove(&transfer_id);
             mux.forget_landed_agent_session(&session);
-            mux.control_clients.agent_sessions.known_children.forget(&session);
+            mux.control_clients().agent_sessions.known_children.forget(&session);
             Ok(json!({"committed": true}))
         }
         Prepared::Abort { session, transfer_id, epoch } => {
