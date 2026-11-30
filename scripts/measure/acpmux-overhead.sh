@@ -2,7 +2,7 @@
 # acpmux overhead against each harness run raw, on a quiet Mac. Run alone on a worker:
 #   cmux-ci run --class exclusive --script scripts/measure/acpmux-overhead.sh --ref SHA \
 #     [--arg=n=20] [--arg=harness=claude,codex,opencode,gemini,pi[,antigravity]] [--arg=before=SHA] \
-#     [--arg=claude=2.1.303] [--arg=codex=0.163.0] [--arg=opencode=1.19.3] --timeout 5400
+#     [--arg=claude=2.1.303] [--arg=codex=0.163.0] [--arg=opencode=1.19.3] [--arg=agent_tools=0] --timeout 5400
 # Builds acpmux at this ref (and at before=SHA, to compare a change), installs Claude Code,
 # Codex, OpenCode, Gemini CLI and pi (with its ACP adapter, pi-acp) at pinned versions under the
 # step (npm), uses Antigravity (agy) when the worker has it on PATH (skipped with
@@ -13,6 +13,8 @@
 # third that makes tool_calls= (default 5) shell calls in a row (tool_rt: their median, each
 # call sent to its output back at the model; tool_nice/tool_pri: the priority the calls ran at,
 # which must match the harness run directly: the never-again guard for cmux#55856).
+# agent_tools=0 runs the daemon without its cmux MCP servers, skills and guidance
+# (ACPMUX_AGENT_TOOLS=0), so a gap that remains is acpmux's own plumbing, not the cmux tools.
 # Exit 1 when acpmux at this ref adds more than its budget to the p50 of any metric for any
 # harness: guard_ms= (default 5) plus twice the standard error of the raw median (cold starts
 # vary by far more than 5 ms), plus the harness's and metric's allowance in
@@ -84,6 +86,7 @@ guard_ms=5
 tool_calls=5
 bench=harness
 crate=cmux-history
+agent_tools=1
 for arg in "$@"; do
   case "$arg" in
     bench=*) bench="${arg#bench=}" ;;
@@ -98,10 +101,14 @@ for arg in "$@"; do
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
     tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
+    agent_tools=*) agent_tools="${arg#agent_tools=}" ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
 [[ -n "$n" ]] || { [[ "$bench" == procs ]] && n=4 || n=20; }
+[[ "$agent_tools" == 0 || "$agent_tools" == 1 ]] || { echo "acpmux-overhead.sh: agent_tools=0 or 1" >&2; exit 2; }
+no_agent_tools=()
+[[ "$agent_tools" == 0 ]] && no_agent_tools=(--no-agent-tools)
 [[ "$n" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "acpmux-overhead.sh: n is 1-999" >&2; exit 2; }
 [[ "$harness" =~ ^(claude|codex|opencode|antigravity|gemini|pi)(,(claude|codex|opencode|antigravity|gemini|pi)){0,5}$ ]] || { echo "acpmux-overhead.sh: harness=claude,codex,opencode,gemini,pi,antigravity" >&2; exit 2; }
 [[ -z "$before" || "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "acpmux-overhead.sh: before= is a 40-character SHA" >&2; exit 2; }
@@ -303,7 +310,7 @@ fi
 run() {
   local label="$1" bin="$2"
   python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
-    --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
+    ${no_agent_tools[@]+"${no_agent_tools[@]}"} --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
   [[ -n "$before" ]] && run before "$work/before/acpmux"
