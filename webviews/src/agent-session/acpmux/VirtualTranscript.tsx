@@ -5043,11 +5043,18 @@ function TranscriptView({
           unhandledMove ||
           (performance.now() - inputAt <= READER_SCROLL_MS &&
             scrolledTo.current.top - live > 0 &&
-            // A followed view within the follow deadband of its end is at the end: a pixel or two of nudge there
-            // (resting finger, trackpad settle) is not leaving, or following turned off and the reply streamed away
-            // below (Leo, 2026-11-29: "it is too much of a cue condition instead of just being a thing";
-            // agent-pane-bottom-plain-state D).
-            !(followingRef.current && live >= end - FOLLOW_BOTTOM_DEADBAND_PX)));
+            // A followed view still inside the follow deadband of its end is at the end: a nudge of a
+            // pixel or two there (a resting finger, the trackpad's settle) is no leaving, or it turned
+            // following off and the reply streamed away below (Leo, 2026-11-29: "it is too much of a
+            // cue condition instead of just being a thing"; agent-pane-bottom-plain-state D).
+            !(
+              followingRef.current &&
+              (live >= end - FOLLOW_BOTTOM_DEADBAND_PX ||
+                // Measured from the offset it followed at, not the end a chunk just grew: a nudge that
+                // came as a streamed row landed sat tens of pixels from the new end and let go, and the
+                // reply ran 2,000 px away below the view (agent-pane-bottom-plain-state D).
+                (endNudge.current.up <= NUDGE_AT_END_PX && scrolledTo.current.top - live <= NUDGE_AT_END_PX + 0.5))
+            )));
       if (readerLeft) follow(false);
       if (readerUpPending.current && readerLeft) readerUpPending.current = false;
       // A real wheel can move the live offset before its scroll event reaches React. Keep that movement for
@@ -6473,9 +6480,13 @@ function TranscriptView({
     // inside it (`nudgeAtEnd`) is still at the latest row: the bottom is a state, not a cue that a
     // pixel's settle toggles (Leo, 2026-11-29: "it is too much of a cue condition instead
     // of just being a thing. it should rarely cue up events"; agent-pane-bottom-plain-state D).
+    // Measured from the offset it followed at (`was`), not from the scroller's end: a streamed chunk
+    // that landed before the follow write put the end tens of pixels below, so the same nudge read as
+    // the reader leaving, and the reply ran 2,000 px away below the view (agent-pane-bottom-plain-state D).
     const nudgedAtEnd =
       followingRef.current &&
-      next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX &&
+      (next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX ||
+        was.top - next <= NUDGE_AT_END_PX + 0.5) &&
       endNudge.current.up <= NUDGE_AT_END_PX &&
       performance.now() - endNudge.current.at <= READER_SCROLL_MS;
     const movedUp = !sprangBack && !nudgedAtEnd && next < was.top - 0.5;
@@ -6779,8 +6790,10 @@ function TranscriptView({
       nudge.at = now;
       nudge.up += Math.max(0, -wheel.deltaY);
       if (!followingRef.current || jumpTarget.current !== undefined || wheel.deltaMode !== 0) return false;
-      const fromEnd = Math.max(0, node.scrollHeight - node.clientHeight - node.scrollTop);
-      return nudge.up <= NUDGE_AT_END_PX && fromEnd + nudge.up <= FOLLOW_BOTTOM_DEADBAND_PX;
+      // A followed view is at its end even when a chunk just grew the scroller below the offset it
+      // followed at and the follow write has not come yet: the gesture's own travel decides, not the
+      // distance a chunk opened (agent-pane-bottom-plain-state D).
+      return nudge.up <= NUDGE_AT_END_PX;
     };
     /// The input behind a downward scroll of the transcript itself, else undefined.
     const readerDownInput = (event: Event | undefined, pointer?: PointerEvent, touch?: Touch) => {
