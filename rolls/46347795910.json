@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46347795910",
+  "recorded_at": "2026-11-30T04:00:35Z",
+  "reason": "cmux-tui bcd6f34e1731 changes the image's cmux-tui (pinned 9ee666afd690)",
+  "dry_run": false,
+  "cmux_tui": "bcd6f34e1731356b934abcfa59b02becee1d22da",
+  "fixes": [
+    {
+      "sha": "54a7d9aa08b7cfbf2db8c2a77d155434491ced1b",
+      "mergedAt": "2026-11-30T02:44:12Z",
+      "subject": "acpmux: test the team start gate on the cmux-vm image's own managed settings (#67129)"
+    },
+    {
+      "sha": "1f3592d35c3badd601e0232776170e4cbb4ebd9b",
+      "mergedAt": "2026-11-30T02:43:13Z",
+      "subject": "Looks: plain one-phrase descriptions, the gallery's four looks, Look Descriptions variants (#68201)"
+    },
+    {
+      "sha": "6d66a758d939ad5394bf78df45569a5ce54f8b1d",
+      "mergedAt": "2026-11-30T02:41:41Z",
+      "subject": "cmux-tui: a guest's fork of a shared chat uploads a cmux.share-fork.v1 bundle (RFD 0115 step 4) (#68471)"
+    },
+    {
+      "sha": "587db802e09646e571a100fb58abb7a114e38734",
+      "mergedAt": "2026-11-29T18:40:19-08:00",
+      "subject": "acpmux: rustfmt the outbox_broker imports from #67931"
+    },
+    {
+      "sha": "81317f7d9bb841b00bcaf18dde23149cf222730e",
+      "mergedAt": "2026-11-29T18:40:18-08:00",
+      "subject": "cmux-tui spec inventory: the lane microVM requests and move progress event"
+    },
+    {
+      "sha": "2fbcbd79a4ffa8cf51871aa3dfeda865f8a6efb9",
+      "mergedAt": "2026-11-29T18:40:18-08:00",
+      "subject": "acpmux: re-bless the protocol IR and ABI surface for _meta.acpmux.roles"
+    },
+    {
+      "sha": "ed8aa4a09bdcd61c6cabccd3db906db6038b4e6e",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux MCP: machine_start, machines and watch_add text fits the 32 KiB schema budget"
+    },
+    {
+      "sha": "c997e7a56144f34acae424531c43588e9fd6aa71",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux: the MCP guest and ssh master sockets write the home through home_fs"
+    },
+    {
+      "sha": "5a28380ef224103821c085de502667e7f6b5fd18",
+      "mergedAt": "2026-11-29T18:40:17-08:00",
+      "subject": "acpmux help examples: drop the 34 entries #66376 and #66980 repeated"
+    },
+    {
+      "sha": "5766a6cf0861f1d813332a86e0ed757189a1a253",
+      "mergedAt": "2026-11-30T02:39:42Z",
+      "subject": "cmux-rd encode-selftest --prescale: encode a picture already at the smaller size (capture-side scale probe), CAPSCALE50 arm (#69022)"
+    },
+    {
+      "sha": "1bdb8beef49fef0d74f78f84c666f83061735718",
+      "mergedAt": "2026-11-30T02:38:43Z",
+      "subject": "Extensions: an asked-for update check with no git app installed answers that it ran (#68847)"
+    },
+    {
+      "sha": "57948bb93b9343c35258a3451c89c757060c7119",
+      "mergedAt": "2026-11-30T02:37:55Z",
+      "subject": "acpmux: count the turns every update restart kept and cut (updateTurns) (#68949)"
+    },
+    {
+      "sha": "cb0974a14316689b34ce44a92afaf0130599f224",
+      "mergedAt": "2026-11-30T02:21:50Z",
+      "subject": "Lockdown mode: one switch turns off Cloud and computer use and allowlists agents and models (RFD 0211, MDM-lockable) (#64460)"
+    },
+    {
+      "sha": "21099b3f402557740f7b83517f7c641f63928742",
+      "mergedAt": "2026-11-30T02:17:23Z",
+      "subject": "Lane report card: one highlight, each fact once (#68839)"
+    },
+    {
+      "sha": "f5f1f39bcd3eb34fa782d3623fada399170ff40b",
+      "mergedAt": "2026-11-29T18:14:35-08:00",
+      "subject": "acpmux: add explicit Full access mode for Antigravity (#69088)"
+    },
+    {
+      "sha": "062ef766b8670bb4d12da936435573dc0a5ce3dc",
+      "mergedAt": "2026-11-30T02:13:37Z",
+      "subject": "acpmux: per-prompt leg gauges; fanin host status, host workers knob, honest goal check (#68648)"
+    },
+    {
+      "sha": "dd6b7b436e671c87953be11262c05ce71f250ec0",
+      "mergedAt": "2026-11-30T02:06:57Z",
+      "subject": "Expose recorded desktop delivery in notification list (#68819)"
+    },
+    {
+      "sha": "1735b9d7759563e360a69b57047e93574ee2f90e",
+      "mergedAt": "2026-11-30T01:59:50Z",
+      "subject": "acpmux B7 step 17: a fork beside its parent's dev server carries the port (live check) (#68931)"
+    },
+    {
+      "sha": "58b9d89ebd746df6d89f4829d2a408ae102f6f24",
+      "mergedAt": "2026-11-30T01:59:43Z",
+      "subject": "acpmux gateway: time each MCP server's list; journey first-turn split names the slowest (#68823)"
+    },
+    {
+      "sha": "a29627195664d2cadbe606ee7776f1e0d05aaae5",
+      "mergedAt": "2026-11-30T01:59:13Z",
+      "subject": "cmux-vmd: refuse creates that let sparse disks outgrow the host (S6) (#68721)"
+    },
+    {
+      "sha": "ee8a88a738f083816308b705395e59c186960969",
+      "mergedAt": "2026-11-30T01:57:08Z",
+      "subject": "updater: write a failed check's step code to its look and first_ready (#68952)"
+    },
+    {
+      "sha": "f8f8610fc2ada4cfede6409cc1ace41b2830d277",
+      "mergedAt": "2026-11-30T01:57:00Z",
+      "subject": "acpmux chat-size sweep: the 1 MB baseline is the median of 3 runs (#68059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T04:00:35Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
