@@ -293,7 +293,12 @@ pub fn ensure_with(
 /// but only when it holds this home's `daemon.lock` (acpmux writes its pid
 /// there). Bounded by [`SHUTDOWN_LIMIT`] and twice [`HANDOFF_WAIT`]. Ok once
 /// the socket no longer answers.
-fn hand_off_leftover(socket: &Path, bin: &Path, pid: i32, log: &dyn Fn(&str)) -> Result<(), String> {
+fn hand_off_leftover(
+    socket: &Path,
+    bin: &Path,
+    pid: i32,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
     let home = daemon_home(socket);
     log(&format!(
         "acpmux pid {pid} on {} hides its executable and was not started by this host: handing it off",
@@ -304,7 +309,9 @@ fn hand_off_leftover(socket: &Path, bin: &Path, pid: i32, log: &dyn Fn(&str)) ->
         return Ok(());
     }
     if lock_holder(&home) == Some(pid) {
-        log(&format!("acpmux pid {pid} still answers after `daemon shutdown`: SIGTERM"));
+        log(&format!(
+            "acpmux pid {pid} still answers after `daemon shutdown`: SIGTERM"
+        ));
         // SAFETY: kill takes a pid and a signal; it holds this home's lock.
         unsafe { libc::kill(pid, libc::SIGTERM) };
         if await_gone(socket, HANDOFF_WAIT) {
@@ -545,7 +552,13 @@ pub fn shutdown_shared(log: &dyn Fn(&str)) {
 
 /// `bin daemon shutdown` for the daemon of `home` on `socket`, bounded;
 /// `--end-agents` when `end_agents` (else a handoff: its agents detach).
-fn shutdown_at(bin: &Path, home: &Path, socket: &Path, end_agents: bool, log: &dyn Fn(&str)) -> bool {
+fn shutdown_at(
+    bin: &Path,
+    home: &Path,
+    socket: &Path,
+    end_agents: bool,
+    log: &dyn Fn(&str),
+) -> bool {
     let mut command = Command::new(bin);
     command.args(["daemon", "shutdown"]);
     if end_agents {
