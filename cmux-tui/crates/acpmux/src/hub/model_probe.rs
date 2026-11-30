@@ -10,6 +10,8 @@ impl Hub {
     /// Every model id a profile can run: declared in config, then reported
     /// (Claude's static list for the stdio backend).
     pub async fn catalog_ids(&self, profile: &str) -> Vec<String> {
+        // A chat's start reads the list: deferred probes may start (`wait_kept_list_probe`).
+        self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let Some(p) = cfg.harnesses.get(profile) else { return vec![] };
         let mut ids: Vec<String> = p.models.iter().map(|m| m.id().to_owned()).collect();
@@ -320,8 +322,8 @@ impl Hub {
             handles.push(tokio::spawn(async move {
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
-                // A list the daemon already serves waits for its first use (bounded).
-                hub.wait_kept_list_probe(&name, wait).await;
+                // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
+                hub.wait_kept_list_probe(wait).await;
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
                 // bound starts then. A refresh someone waits on takes none.
@@ -360,14 +362,18 @@ impl Hub {
         }
     }
 
-    /// A background probe of a list this daemon already serves (kept on disk from an earlier run,
-    /// or probed already) waits until the model list is first read (`models_catalog`: a picker,
-    /// a completion) or `KEPT_LIST_PROBE_DEFER` after startup, whichever is first. A fresh Cloud
-    /// VM's daemon started two `opencode acp` probes at once in its first 25 s, at 75 to 88% of a
-    /// core each, while the machine's first commands ran; the kept lists were served all along.
-    /// A missing list, and a probe someone waits on (`refresh_models`), start at once.
-    pub(super) async fn wait_kept_list_probe(&self, name: &str, wait: bool) {
-        if wait || self.model_lists.acp_freshness(name) == Freshness::Missing {
+    /// A background probe waits until the model list is first read (`models_catalog`: a picker,
+    /// a completion; `catalog_ids`: a chat's start) or `KEPT_LIST_PROBE_DEFER` after startup,
+    /// whichever is first, whether its list is kept (on disk from an earlier run, or probed
+    /// already) or missing. A fresh Cloud VM's daemon started two `opencode acp` probes at once in
+    /// its first 25 s, at 75 to 88% of a core each, while the machine's first commands ran; the
+    /// kept lists were served all along. A new 2-CPU VM has no kept list: its `gemini` probe ran
+    /// at once and held a whole core 19 s into the machine's life, while its first network
+    /// answers waited on the guest. A missing list shows "default" until the probe answers, as
+    /// for a failed probe; the read that wants it is the event that starts the probe, so a read
+    /// never waits behind this. A probe someone waits on (`refresh_models`) starts at once.
+    pub(super) async fn wait_kept_list_probe(&self, wait: bool) {
+        if wait {
             return;
         }
         let mut open = self.kept_list_probes.subscribe();
