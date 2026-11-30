@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextDesign
-import Observation
 import SwiftUI
 
 /// Colors of the Add Machine card, resolved by the host view in its theme scope
@@ -42,21 +41,8 @@ extension ServerColors {
     }
 }
 
-@Observable
-final class ServerAppearance {
-    var colors = ServerColors()
-}
-
 extension EnvironmentValues {
     @Entry var serverColors = ServerColors()
     /// Border width multiplier: 0 under `appearance.borders = none`.
     @Entry var serverLineWidth: CGFloat = 1
-}
-
-/// Holds the dismiss callback so a SwiftUI root can call it (the Add Machine card).
-@MainActor
-final class DismissBox {
-    var action: (() -> Void)?
-    /// The card's new size, after its layout changed (the floating card follows it).
-    var resized: ((CGSize) -> Void)?
 }

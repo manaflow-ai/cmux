@@ -1417,7 +1417,6 @@ CmuxNextAgentPane	struct	NewTabTunables	0	PLATFORM	0	0	Packages/macOS/CmuxNext/S
 CmuxNextAgentPane	struct	PersonInputCheck	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPanePersonInput.swift	from enum AgentPanePersonInput:15: Classifies NSEvent as person input
 CmuxNextAgentPane	struct	ProcessLauncher	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ProcessLauncher.swift	Page snapshot, paint hold or process launch glue
 CmuxNextAgentPane	struct	ResultBox	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxStatusClient.swift	from enum AcpmuxStatusClient:9: JSON-RPC client over unix socket to get endpoint: daemon client call site
-CmuxNextAgentPane	struct	RightPanePlacement	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RightPanePlacement.swift	Placement rules: where side chats, subagents and opened links land
 CmuxNextAgentPane	struct	SessionInfoInk	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	#31930: text colors
 CmuxNextAgentPane	struct	SessionInfoLine	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	#31930: row value of the panel
 CmuxNextAgentPane	struct	VideoControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/VideoControl.swift	AVFoundation frame extraction / control socket glue
@@ -1609,7 +1608,6 @@ CmuxNextApp	class	DelayedPopUp	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/Cm
 CmuxNextApp	class	DensityController	0	MIXED	51	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Density/DensityController.swift	from class DensityController:11: density controller: apply and write settings
 CmuxNextApp	class	DiffPageService	0	MIXED	10	10	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Diff/DiffPageService.swift	from extension InternalPageID:16: diff page host (PageWebView); repository/turn reuse and creation completions
 CmuxNextApp	class	DiffTabHost	0	MIXED	10	10	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Diff/DiffPageService.swift	from extension InternalPageID:16: diff page host (PageWebView); repository/turn reuse and creation completions
-CmuxNextApp	class	DockSectionModel	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextApp/RightSidebar/DockSectionModel.swift	from class DockSectionModel:8: Docked columns list copy of layout
 CmuxNextApp	class	EmptyWorkspaceView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/EmptyWorkspaceView.swift	AppKit/SwiftUI view, host or thin daemon call site
 CmuxNextApp	class	ErrorJournalService	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ErrorJournal/ErrorJournalService.swift	from class ErrorJournalService:13: Error journal harvest of unified log
 CmuxNextApp	class	ExtensionMenuRouter	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ExtensionMenuRouter.swift	AppKit/SwiftUI view, host or thin daemon call site
@@ -6620,8 +6618,6 @@ CmuxNextDaemon	struct	BrowserRuntimeStopped	0	MIRROR	0	100	Packages/macOS/CmuxNe
 CmuxNextDaemon	struct	CellSize	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/TabValues.swift	from enum TabKind:3: hand-written tree snapshot type decoded from daemon
 CmuxNextDaemon	struct	ChangedResponse	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Profiles/PersonalPins.swift	hand-written DaemonRequest/response wire type (V-30)
 CmuxNextDaemon	struct	ChiefControlClient	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefControlClient.swift	from struct ChiefEngineReport:8: hand-written Chief engine report/choice types decoded from daemon
-CmuxNextDaemon	struct	ChiefEngineHarness	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefEngineHarnessOffer.swift	Chief engine harness/capability catalog copy (efforts, speeds, resume flags)
-CmuxNextDaemon	struct	ChiefEngineHarnessOffer	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefEngineHarnessOffer.swift	from struct ChiefEngineHarness:7: Chief engine harness/capability catalog copy (efforts, speeds, resume flags)
 CmuxNextDaemon	struct	ChiefEngineReport	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefControlClient.swift	hand-written Chief engine report/choice types decoded from daemon
 CmuxNextDaemon	struct	ChiefInspectRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefInspectRequest.swift	chief-inspect request/result wire types
 CmuxNextDaemon	struct	ChiefInspectResult	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Chief/ChiefInspectRequest.swift	from struct ChiefInspectRequest:8: chief-inspect request/result wire types
@@ -10572,7 +10568,6 @@ CmuxNextPages	class	PageRouter	0	MIXED	72	0	Packages/macOS/CmuxNext/Sources/Cmux
 CmuxNextPages	class	PageSchemeHandler	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSchemeHandler.swift	WebKit/CEF page host: web view, bridge, scheme handler, pooling, script pipeline, menus or paint probe
 CmuxNextPages	class	PageScriptPipeline	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift	from class PageScriptPipeline:15: WebKit/CEF page host: web view, bridge, scheme handler, pooling, script pipeline, menus or paint probe
 CmuxNextPages	class	PageScriptTarget	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptTarget.swift	from class PageScriptTarget:5: WebKit/CEF page host: web view, bridge, scheme handler, pooling, script pipeline, menus or paint probe
-CmuxNextPages	class	PageSectionHost	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSectionHost.swift	sidebar section view hosting a page; follows show, hide and window occlusion
 CmuxNextPages	class	PageStartRace	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView+Evaluate.swift	#34151, #34250 (Leo): resumes a continuation once with the first of the Chromium start and its deadline; concurrency plumbing, no state
 CmuxNextPages	class	PageSubscription	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSubscription.swift	from class PageSubscription:5: WebKit/CEF page host: web view, bridge, scheme handler, pooling, script pipeline, menus or paint probe
 CmuxNextPages	class	PageSwipeForwarder	0	MIXED	60	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSwipeForwarder.swift	PageSwipeForwarder: phase state and forwarding decisions (logic) from NSEvent scroll events (platform)
@@ -11133,7 +11128,6 @@ CmuxNextRemote	struct	HostCLIStop	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources
 CmuxNextRemote	struct	LineBuffer	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/AddMachine/HostCLI.swift	from struct HostCLIStop:6: process run of host CLI
 CmuxNextRemote	struct	RemoteAgentDaemonStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteAgentDaemon.swift	manifest and remote agent daemon status parse
 CmuxNextRemote	struct	RemoteAutoUpdateLedger	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteAgentDaemon.swift	from struct RemoteAgentDaemonStatus:7: manifest and remote agent daemon status parse
-CmuxNextRemote	struct	RemoteHostVisibilityProjection	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/RemoteHostVisibilityProjection.swift	remote host visibility projection of host records
 CmuxNextRemote	struct	RemoteInstallPlan	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteInstall.swift	from enum RemoteInstallError:3: install errors with strings
 CmuxNextRemote	struct	RemoteInstaller	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteInstaller.swift	remote install flow
 CmuxNextRemote	struct	RemotePath	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHHost.swift	from struct SSHHost:8: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
@@ -11214,7 +11208,6 @@ CmuxNextRemoteFetch	struct	RemoteFetchReplyReader	0	LOGIC	100	0	Packages/macOS/C
 CmuxNextRemoteFetch	struct	RemoteFetchRequest	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteFetch/RemoteFetchRequest.swift	fetch request value
 CmuxNextRemoteFetch	struct	RemoteFetchResponse	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteFetch/RemoteFetchResponse.swift	fetch response value
 CmuxNextRemoteFetch	struct	SystemRemoteResolver	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteFetch/RemoteFetchAddress.swift	from enum RemoteAddress:12: public-address check (loopback, RFC1918, tailnet, link-local refused)
-CmuxNextRemoteLocalhost	actor	LoopbackTunnelReader	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/LoopbackTunnel.swift	from enum LoopbackTunnelEvent:4: loopback tunnel openers (cloud proxy, hub), loopback host rule, events
 CmuxNextRemoteLocalhost	class	ProxyConnection	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/ProxyConnection.swift	proxy connection protocol and credentials
 CmuxNextRemoteLocalhost	class	RemoteLocalhostProxy	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/RemoteLocalhostProxy.swift	proxy request head parse; in-process HTTP proxy
 CmuxNextRemoteLocalhost	class	ScanRequest	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/PeerProcess.swift	72e65a53e0a (Leo): one trust scan's answer delivered once (the scan's result, or false when cancelled or timed out first) under a Mutex; continuation plumbing for PeerScan, which holds the admission rules (counted as logic)
@@ -11269,8 +11262,6 @@ CmuxNextRemoteView	class	RemoteLatencyBanner	0	PLATFORM	0	0	Packages/macOS/CmuxN
 CmuxNextRemoteView	class	RemoteMenuTarget	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteHoverToolbar.swift	from class RemoteHoverToolbar:8: Remote desktop pane handlers, views, colors and frame presenters (Metal, layer, sample buffer)
 CmuxNextRemoteView	class	RemoteModeToggle	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteModeToggle.swift	Remote desktop pane handlers, views, colors and frame presenters (Metal, layer, sample buffer)
 CmuxNextRemoteView	class	RemotePathBadgeView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemotePathBadgeView.swift	Remote desktop pane handlers, views, colors and frame presenters (Metal, layer, sample buffer)
-CmuxNextRemoteView	class	RemoteRdBulkReceiver	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdBulk.swift	from class RemoteRdBulkSender:11: Thin Swift wrappers over cmux-rd-ffi (bulk, core, input, session, upstream)
-CmuxNextRemoteView	class	RemoteRdBulkSender	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdBulk.swift	Thin Swift wrappers over cmux-rd-ffi (bulk, core, input, session, upstream)
 CmuxNextRemoteView	class	RemoteRdCore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Core/RemoteRdCore.swift	Thin Swift wrappers over cmux-rd-ffi (bulk, core, input, session, upstream)
 CmuxNextRemoteView	class	RemoteRdDebugInputSink	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/RemoteView/RemoteRdDebugSource.swift	from class RemoteRdDebugSource:12: Sample buffer presenter, debug source, availability, strings, tunables
 CmuxNextRemoteView	class	RemoteRdDebugSource	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/RemoteView/RemoteRdDebugSource.swift	Sample buffer presenter, debug source, availability, strings, tunables
@@ -11483,7 +11474,6 @@ CmuxNextServer	class	AddMachineRuns	0	MIXED	40	0	Packages/macOS/CmuxNext/Sources
 CmuxNextServer	class	AddServerDialog	0	MIXED	50	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddServer/AddServerDialog.swift	AppKit panel controller (open/close/layout) PLATFORM ~50%; step routing and run hand-off LOGIC ~50%
 CmuxNextServer	class	DeviceDirectory	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/DeviceDirectory.swift	from class DeviceDirectory:10: store of device listing and audit lines from the CLI
 CmuxNextServer	class	DialDeadline	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/SignedInMachineDial.swift	class DialDeadline: holds state or decides/maps/formats in CmuxNextServer, not OS glue
-CmuxNextServer	class	DismissBox	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/Views/ServerAppearance.swift	from class DismissBox:6: dismiss box
 CmuxNextServer	class	FlippedView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceView.swift	from class AddDeviceView:9: AppKit Add Device view
 CmuxNextServer	class	JoinConsentAskPanel	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentAskPanel.swift	from class JoinConsentAskPanel:9: NSPanel consent ask panel
 CmuxNextServer	class	JoinConsentAskView	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentAskPanel.swift	from class JoinConsentAskPanel:9: NSPanel consent ask panel
@@ -11502,7 +11492,6 @@ CmuxNextServer	class	PairInviteModel	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sourc
 CmuxNextServer	class	RemoteHostCatalog	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/RemoteHostCatalog.swift	remote host catalog with 60 s freshness and choice order
 CmuxNextServer	class	SSHConnectRecovery	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/SSHConnectRecovery.swift	first-connect recovery dialog via dialog center
 CmuxNextServer	class	SSHPeerForgets	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/SSHPeerForgets.swift	from class SSHPeerForgets:9: forget peers for ssh host: match predicate and rm
-CmuxNextServer	class	ServerAppearance	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/Views/ServerAppearance.swift	from struct ServerColors:10: colors
 CmuxNextServer	class	ServerModel	0	MIXED	52	48	Packages/macOS/CmuxNext/Sources/CmuxNextServer/Model/ServerModel.swift	from enum ServerOverall:5: overall line derived from snapshot 100; snapshot-held daemon facts 93
 CmuxNextServer	class	ServerPageProvider	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/ServerPage/ServerPageProvider.swift	page bridge: the server model's state and intents for the React server surfaces
 CmuxNextServer	class	ServerPanelPopover	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextServer/ServerPage/ServerPanelPopover.swift	NSPopover hosting the server card page

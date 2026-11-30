@@ -704,7 +704,6 @@
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RemoteChatEvents.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RightColumnPlacement.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RightColumnTurns.swift
-* blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RightPanePlacement.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SavedEnvironments.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabFacts.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabTitles.swift
@@ -2278,7 +2277,6 @@
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSchemeHandler.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptTarget.swift
-* blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSectionHost.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSelectionMenu.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageServedHosts.swift
 * blob Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSpareVariant.swift
