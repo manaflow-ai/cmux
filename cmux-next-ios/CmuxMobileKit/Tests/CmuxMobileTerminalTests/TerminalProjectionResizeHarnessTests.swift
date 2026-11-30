@@ -12,7 +12,9 @@ import Testing
 ///
 /// The sizing harness: a Mac pane of 120x40 under "Fit the smallest viewer"
 /// (`MacPaneMockSession`), a shell on its primary screen, and the session the
-/// app builds for it (`TerminalSessionChoice.session(live:)`). The page goes
+/// app builds for it with Fit to Phone off (`TerminalProjectingSession`; Fit to
+/// Phone is on by default since cmux#69185, and on, the page claims its own grid
+/// instead of projecting the Mac's). The page goes
 /// through attach, an app switch, a short and a long lock, a rotation and back
 /// with the size claims the page makes (`TerminalSizeClaimDebounce`, the
 /// production delays, on a synthetic clock). Per step it counts:
@@ -59,7 +61,7 @@ import Testing
     /// The lifecycle, as the page drives its session.
     static func run(columns: Int = 120, rows: Int = 40) -> (steps: [Step], mac: MacPaneMockSession, bytes: Int) {
         let mac = MacPaneMockSession(columns: columns, rows: rows)
-        let session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh")
+        let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         // The production delays (whatever the background grace is, or none).
         var claim = Debounce()
