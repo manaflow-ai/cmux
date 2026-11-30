@@ -204,3 +204,43 @@ fn a_held_message_keeps_its_class_across_its_record() {
     old.as_object_mut().unwrap().remove("class");
     assert_eq!(Held::from_record("b", &old).unwrap().class, None);
 }
+
+/// ask-c3692de0ef: the person's answer to a Needs-your-input card came back "Not sent:
+/// agent_messages::person_prompt did not finish within 4.9s". The prompt awaited the pair reset's
+/// log reads. Now it awaits nothing when every log it needs is read, and the server hands the
+/// reads to the hub's scope otherwise: this says which.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_persons_prompt_waits_on_no_pair_log_read() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let (a, b) = (hub.new_session(req.clone()).await.unwrap(), hub.new_session(req).await.unwrap());
+    assert!(hub.pair_peer_logs_read(&a), "every log read: the reset runs inline");
+
+    // A restart's lazy pass: no log read yet.
+    hub.logs_ready.send_replace(false);
+    for s in [&a, &b] {
+        s.log_loaded.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    assert!(!hub.pair_peer_logs_read(&a), "its own log unread: off the prompt's way");
+    a.log_loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(hub.pair_peer_logs_read(&a), "its log read, no peers named");
+    hub.pairs_state().peers.entry(a.id.clone()).or_default().insert(b.id.clone());
+    assert!(!hub.pair_peer_logs_read(&a), "a peer's log unread: off the prompt's way");
+    b.log_loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(hub.pair_peer_logs_read(&a), "its peers' logs read too");
+
+    // The off-path reset still happens: the reads finish, then the pairs start over.
+    b.log_loaded.store(false, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    hub.pair_peer_logs(&a).await;
+    hub.agent_pair_person_prompt(&a);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
