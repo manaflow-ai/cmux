@@ -1411,7 +1411,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.

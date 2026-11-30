@@ -1,6 +1,7 @@
 //! Cases for the write judge on merges and run cancels.
 
 use super::*;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 fn words(s: &str) -> Vec<String> {
@@ -19,6 +20,7 @@ fn call(args: &str, cwd: Option<String>) -> Call {
 }
 
 /// A judge script in its own temp directory: BODY is its shell.
+#[cfg(unix)]
 fn judge_script(name: &str, body: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("acpmux-judge-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -62,6 +64,7 @@ fn an_override_is_one_line_or_nothing() {
     assert!(override_of(&json!({"override": 5})).is_err());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_judge_allows_refuses_and_sees_the_override() {
     let (dir, allow) = judge_script("allow", "exit 0");
@@ -102,6 +105,7 @@ async fn a_judge_that_cannot_run_refuses_and_other_calls_never_ask_it() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn the_judge_gets_the_callers_token_and_directory() {
     let cwd_dir = std::env::temp_dir().join(format!("acpmux-judge-cwd-{}", std::process::id()));
