@@ -221,8 +221,12 @@ export function WorkedFor({
       </div>
     );
   return (
+    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
+    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
+    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      bare
+      variant="ghost"
+      size="sm"
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
