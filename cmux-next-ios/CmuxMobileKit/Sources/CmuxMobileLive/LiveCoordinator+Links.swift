@@ -1552,7 +1552,6 @@ extension LiveCoordinator {
     func phaseChanged(_ session: MacSession) {
         updateDiagnostics(session)
         updateMacState(session)
-        workspacesLinkBack(session)
         updateTerminalsOffline(session)
         updateNetworkReturnWatch()
         let status = statusLines()
