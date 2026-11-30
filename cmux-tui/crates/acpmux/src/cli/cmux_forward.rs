@@ -106,7 +106,7 @@ fn exec_cmux(args: Vec<OsString>, name: &str) {
     let Some(program) = resolve(&cmux, std::env::var_os("PATH").as_deref()) else {
         eprintln!(
             "{name}: `{}` is a cmux command, and no cmux CLI was found",
-            args.first().map(|arg| arg.to_string_lossy()).unwrap_or_default()
+            args[0].to_string_lossy()
         );
         return;
     };

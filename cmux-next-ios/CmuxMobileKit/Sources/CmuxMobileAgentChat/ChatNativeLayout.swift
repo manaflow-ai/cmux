@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
-import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -427,11 +426,7 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url {
-                        link = path
-                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
-                        link = url
-                    }
+                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
                 }
             }
             var runFont = font
