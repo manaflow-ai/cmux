@@ -12,13 +12,16 @@ import {
 } from "./folderTrust";
 import type { StringKey } from "./i18n";
 import { trustRefusal } from "./trustRefusal";
-import { knownRefusalText } from "./transportErrors";
+import { knownRefusalText, missingFolder } from "./transportErrors";
 
 /// The chat's trust question: "ask" while the folder is unknown for the chat's agent, then the answer with its Undo, or "failed" if saving it failed. `repo`: repository holding the folder (the question offers to trust it whole); `via`: the folder the answer was made for, when not this one.
 export type FolderTrustAsk = { cwd: string; repo?: TrustRepo; via?: string } & (
   | { state: "ask" | "remote" }
   /// `reason`: why the save failed, in the pane's words (absent unless the pane words it).
-  | { state: "failed"; reason?: string }
+  /// `gone`: the folder does not exist where its answer is kept, so no answer can ever save: the
+  /// card says only that, with no Trust to press again (Leo 2026-11-29, a card offering to trust
+  /// `/home/cmux/.acpmux`, "this weird thing happened").
+  | { state: "failed"; reason?: string; gone?: true }
   | { state: "decided"; level: Exclude<TrustLevel, "unknown"> }
 );
 
@@ -26,7 +29,8 @@ export type FolderTrustAsk = { cwd: string; repo?: TrustRepo; via?: string } & (
 export function failedAsk(cwd: string, error: unknown): FolderTrustAsk {
   const reason = knownRefusalText(error);
   if (!reason) console.warn("agent pane: saving the trust answer failed", error);
-  return { cwd, state: "failed", ...(reason ? { reason } : {}) };
+  const gone = missingFolder(error) !== undefined;
+  return { cwd, state: "failed", ...(reason ? { reason } : {}), ...(gone ? { gone: true as const } : {}) };
 }
 
 /// Where the folder's answer lives: the trusted grant names it, and Undo forgets it there.
