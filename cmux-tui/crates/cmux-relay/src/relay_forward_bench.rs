@@ -362,7 +362,7 @@ fn thread_cpu_ns() -> u64 {
     std::fs::read_to_string("/proc/thread-self/schedstat")
         .ok()
         .and_then(|text| text.split_whitespace().next()?.parse().ok())
-        .expect("schedstat")
+        .unwrap_or_else(|| panic!("no thread CPU in /proc/thread-self/schedstat"))
 }
 
 /// CPU per cached forward (ns), the best of `runs` passes of `FAST_FRAMES` frames round-robin over
