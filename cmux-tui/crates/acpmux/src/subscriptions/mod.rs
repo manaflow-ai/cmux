@@ -442,6 +442,16 @@ impl Service {
         Ok(Self::stop(self.attempt(id)?.as_ref()).await)
     }
 
+    pub async fn token(
+        &self,
+        provider: Provider,
+        home: &Path,
+        id: &str,
+        margin: i64,
+    ) -> Result<(String, i64), Failure> {
+        self.grant(provider, home, id, margin).await.map(|(value, expiry, _)| (value, expiry))
+    }
+
     pub async fn grant(
         &self,
         provider: Provider,

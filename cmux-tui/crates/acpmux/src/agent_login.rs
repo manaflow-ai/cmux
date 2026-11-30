@@ -1091,7 +1091,8 @@ pub(crate) fn google_oauth_status(
 ) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let store = cli.store(agent);
-    let has_file = |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let has_file =
+        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
         Agent::Antigravity => {
             has_file(store.join("antigravity-acp/acp_token.json"))
@@ -1495,7 +1496,10 @@ pub async fn finish(
         return Err(match (agent, code_sent.load(Ordering::SeqCst)) {
             (Agent::Claude | Agent::Gemini | Agent::Antigravity, true) => LoginError::new(
                 reason::BAD_CODE,
-                format!("{} did not accept the code: start again and paste the new code", agent.name()),
+                format!(
+                    "{} did not accept the code: start again and paste the new code",
+                    agent.name()
+                ),
             ),
             (Agent::Claude | Agent::Gemini | Agent::Antigravity, false) => LoginError::new(
                 reason::FAILED,

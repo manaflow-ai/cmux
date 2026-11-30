@@ -668,7 +668,8 @@ impl Hub {
             tracing::info!(agents = ?due, "ACP model lists are old; probing again");
         }
         let hub = self.clone();
-        tokio::spawn(async move {
+        // Owned by the hub's scope: its close ends a revalidation still running (check-spawn-owner).
+        self.scope.spawn_named("acp-model-revalidate", async move {
             let mut due = due;
             if check {
                 let changed = hub.changed_acp_fingerprints().await;

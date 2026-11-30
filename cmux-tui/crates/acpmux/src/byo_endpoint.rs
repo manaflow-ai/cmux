@@ -145,6 +145,14 @@ impl Kind {
         }
     }
 
+    /// The machine harness that speaks this endpoint protocol.
+    pub(crate) fn harness(self) -> &'static str {
+        match self {
+            Self::Anthropic => "claude",
+            Self::OpenAi => "opencode",
+        }
+    }
+
     /// The env key that holds the key (what `secret set` takes).
     pub fn secret_key(self) -> &'static str {
         match self {

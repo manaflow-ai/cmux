@@ -476,9 +476,7 @@ fn endpoint_connection(
         .is_some_and(|value| value.starts_with("${keychain:") && value.ends_with('}'));
     let fields = endpoint_fields(profile);
     let can_serve_cloud = has_key
-        && fields
-            .as_ref()
-            .is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
+        && fields.as_ref().is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
     Some(Connection {
         id: id.to_owned(),
         credential_instance,

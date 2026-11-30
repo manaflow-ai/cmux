@@ -19,7 +19,7 @@
 #                 are typed), long-stream (the turns= history open, a reply streaming under it)
 #   claude=V      the Claude Code release, checked against its release manifest
 #   dmg=          the cmux NEXT DMG: nightly (the NIGHTLY feed's newest, default) or one https URL
-#   sample=1      under stream and long-stream, `sample` the app and its WebContent processes while the composer's
+#   sample=1      under stream and long-stream, `sample` the app, its Chromium helpers and WebContent while the composer's
 #                 keys are typed (report.tgz keeps each report; KEYLAT-SAMPLE lines print each one's top of stack)
 # The reply comes from scripts/measure/claude_code_key_latency_route.py: the Messages API on loopback with no model
 # behind it, so no credential reaches the worker and both sides get the same text at the same pace. The history is

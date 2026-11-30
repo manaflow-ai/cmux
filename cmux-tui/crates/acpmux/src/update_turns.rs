@@ -183,7 +183,7 @@ pub fn settle(home: &Path, to: &str, rows: &[Row]) -> Option<Value> {
     let body = serde_json::to_vec_pretty(&record).unwrap_or_default();
     match crate::home_fs::write_durable(path_in(home), body) {
         Ok(()) => {
-            let _ = std::fs::remove_file(&pending_path);
+            let _ = crate::home_fs::remove_file(&pending_path);
         }
         Err(e) => tracing::warn!("recording the turns the restart kept: {e}"),
     }
