@@ -140,50 +140,43 @@ extension HomeChiefSettingsView {
 
     /// `values` (value, title) after a "Default" item that names what it runs,
     /// and the current value kept even when it is not one of them (titled by `title`).
+    /// Rust's `chief_settings.popupItems`.
     func fill(_ button: NSPopUpButton, _ values: [(value: String, title: String)], current: String?, defaultTitle: String,
               title: (String) -> String = { $0 }) {
         button.removeAllItems()
         button.addItem(withTitle: defaultTitle)
         button.lastItem?.representedObject = nil
-        var all = values
-        if let current, !all.contains(where: { $0.value == current }) { all.append((current, title(current))) }
-        for item in all {
+        let popup = HomeChiefCardRules.popupItems(values, current: current, currentTitle: current.map(title))
+        for item in popup.items {
             // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
             let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
             entry.representedObject = item.value
             // A value shown by a name keeps its id where a person can still find it.
-            entry.toolTip = item.title == item.value ? nil : item.value
+            entry.toolTip = item.toolTip
             button.menu?.addItem(entry)
         }
-        if let current, let index = all.firstIndex(where: { $0.value == current }) {
-            button.selectItem(at: index + 1)
-        } else {
-            button.selectItem(at: 0)
-        }
+        button.selectItem(at: popup.selected)
     }
 
     /// The Model popup: Default, then ``HomeChiefModelMenu``'s sections (a header is a section
-    /// header item, not a pick). The chosen model is selected in its own section, not in Recent.
+    /// header item, not a pick). The chosen model is selected in its own section, not in Recent
+    /// (Rust's `chief_settings.modelMenuSelected`).
     func fill(_ button: NSPopUpButton, _ menu: HomeChiefModelMenu, current: String?, defaultTitle: String) {
         button.removeAllItems()
         button.addItem(withTitle: defaultTitle)
         button.lastItem?.representedObject = nil
-        var selected = 0
-        var recent = false
         for entry in menu.entries {
             switch entry {
             case .header(let title):
-                recent = title == HomeEngineStrings.recentSection
                 button.menu?.addItem(.sectionHeader(title: title))
             case .model(let entry):
                 let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
                 item.representedObject = entry.value
                 item.toolTip = entry.detail
                 button.menu?.addItem(item)
-                if !recent, selected == 0, entry.value == current { selected = button.numberOfItems - 1 }
             }
         }
-        button.selectItem(at: selected)
+        button.selectItem(at: HomeChiefCardRules.modelMenuSelected(menu, current: current))
     }
 
     /// The pickers, in the card's order.
@@ -207,18 +200,10 @@ extension HomeChiefSettingsView {
 
     /// Sets the model `value` (nil: Default). A chosen effort the new model does not take, or
     /// Fast on a model that has none, is cleared in the same write, so the next turn never
-    /// starts on a level the model refuses.
+    /// starts on a level the model refuses. Rust's `chief_settings.modelPick`.
     @discardableResult
     func pickModel(_ value: String?) -> Task<Void, Never> {
-        var fields: [String: String?] = ["model": value]
-        guard var next = shownEngine else { return pick(fields) }
-        next.model = value
-        let after = HomeChiefEngineTitles(next)
-        if let effort = next.effort, !after.efforts.contains(where: { $0.value == effort }) { fields["effort"] = .some(nil) }
-        if next.speed == "fast", !after.offersFast || HomeChiefModelMenu.release(of: value ?? "", in: next.models)?.fast == false {
-            fields["speed"] = .some(nil)
-        }
-        return pick(fields)
+        pick(HomeChiefCardRules.modelPick(value, shown: shownEngine))
     }
 
     /// Sets the harness `value` (nil: Default). A new harness starts on its own default model and
@@ -228,13 +213,15 @@ extension HomeChiefSettingsView {
     /// requires; one that fails is not set, and the note says so. Only the official engines are
     /// checked: the check runs on the app's acpmux, and a route the Chief's own acpmux config adds
     /// (`claude-cr`) is not there. While the check runs the pickers stay off and the note says so;
-    /// a newer pick or another Chief drops its answer.
+    /// a newer pick or another Chief drops its answer. Rust's `chief_settings.harnessPick`.
     @discardableResult
     func pickHarness(_ value: String?) -> Task<Void, Never> {
         showHarnessHint()
-        if Self.keepsHarness(value, shown: shownEngine) { return pick("harness", value) }
-        let fields: [String: String?] = ["harness": value, "model": nil, "effort": nil, "speed": nil]
-        guard let value, source.isLocal, ChiefBackend(id: value) != nil else { checkingHarness = nil; return pick(fields) }
+        let picked = HomeChiefCardRules.harnessPick(value, shown: shownEngine, local: source.isLocal)
+        let fields = picked.fields
+        // The harness the turns run on again: only the harness is written.
+        if fields.count == 1 { return pick(fields) }
+        guard let value = picked.check else { checkingHarness = nil; return pick(fields) }
         let home = muxHome
         let title = ChiefBackend.title(for: value)
         checkingHarness = value
@@ -258,12 +245,9 @@ extension HomeChiefSettingsView {
     /// Whether a harness pick keeps the harness the turns run on: the chosen one again, or, while
     /// none is chosen, the harness Default runs picked by name. Default picked while a harness is
     /// chosen counts as a change, since what Default would run is not known then.
+    /// Rust's `chief_settings.keepsHarness`.
     nonisolated static func keepsHarness(_ value: String?, shown: HomeChiefSnapshot?) -> Bool {
-        guard let shown else { return false }
-        if shown.harness == value { return true }
-        // What Default runs is known only while no harness is chosen.
-        guard shown.harness == nil, let runs = shown.effective?.harness else { return false }
-        return value == runs
+        HomeChiefCardRules.keepsHarness(value, shown: shown)
     }
 
     /// The hint under the Harness row: only UniiChat's (sign in with `cmux harness login unii` first), since
