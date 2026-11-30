@@ -15,6 +15,7 @@ pub mod edge;
 pub mod fc;
 pub mod fleet;
 pub mod forward;
+pub mod health;
 pub mod host;
 pub mod ingress;
 pub mod jail;
