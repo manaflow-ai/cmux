@@ -190,9 +190,6 @@ public final class AgentPaneView: NSView {
     public let documentCover = AgentPaneDocumentCover()
     /// The chat's own ground under its page, from the turn the pane is made (``AgentPaneGround``).
     let ground = AgentPaneGround()
-    /// A picture of this chat stands in under this view (``standOverPicture()``) until ``pictureBelowWent()``: the
-    /// ground stays out over it, past the page's paint too.
-    var standsOverPicture = false
     /// The page lies outside the window until it draws the chat a tab adopted it for
     /// (`AgentPaneView+SessionAdopt`): a Chromium page draws in its own window, over any cover.
     /// Held away, the page keeps drawing there until it shows (``PageWebView/drawsWhileAway``).

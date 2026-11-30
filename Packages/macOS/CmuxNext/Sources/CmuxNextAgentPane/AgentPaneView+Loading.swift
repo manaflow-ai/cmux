@@ -295,7 +295,7 @@ extension AgentPaneView {
         endOpenTiming()
         // The ground paints again with the page, unless a picture of the chat still stands in below
         // (``standOverPicture()``): it comes back when that picture goes (``pictureBelowWent()``).
-        if !standsOverPicture { ground.isHidden = false }
+        if !ground.standsOverPicture { ground.isHidden = false }
         #if DEBUG || CMUX_BENCH_HOOKS
         // The handshake's painted answer ends the loading state in the same turn.
         ChatOpenTrace.shared.mark(.panePainted, view: self)

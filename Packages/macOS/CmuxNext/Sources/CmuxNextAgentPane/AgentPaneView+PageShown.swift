@@ -8,6 +8,23 @@ import CmuxNextWakeups
 /// report left frames of an empty pane before the chat (Leo, paraphrased: the loading after restarting is really bad;
 /// 2026-11-30, frames 31 to 38 of a relaunch blank).
 extension AgentPaneView {
+    /// Wires the clearing of a picture of this chat that stands in under its pane (a relaunch's last frame): `clear`
+    /// runs once the page painted and shows in place (``whenPageShown(limit:_:)``), or once its loading state left
+    /// (``AgentPaneLoadingView/whenRevealed(_:)``, a page that never reported) and its frames show in place. Answers
+    /// whether the picture's own limit may take it now: only once the page showed.
+    package func clearPictureWhenShown(limit: Duration, _ clear: @escaping @MainActor () -> Void) -> () -> Bool {
+        let shown = PictureShown()
+        loadingView.whenRevealed { [weak self] in
+            guard let self else { return clear() }
+            whenPageDrawsInPlace(limit: limit, clear)
+        }
+        whenPageShown(limit: limit) {
+            shown.value = true
+            clear()
+        }
+        return { [weak self] in self.map { $0.model.hasPainted && shown.value } ?? true }
+    }
+
     /// Runs `body` once, when the page has painted (``AgentPaneModel/whenPainted(_:)``) and the window shows it in
     /// place (``whenPageDrawsInPlace(limit:_:)``), or `limit` after the paint at the latest.
     package func whenPageShown(limit: Duration = .seconds(3), _ body: @escaping @MainActor () -> Void) {
@@ -66,4 +83,10 @@ private final class PageShownWait {
         body = nil
         run?()
     }
+}
+
+/// Whether the page under a picture showed (``AgentPaneView/clearPictureWhenShown(limit:_:)``).
+@MainActor
+private final class PictureShown {
+    var value = false
 }
