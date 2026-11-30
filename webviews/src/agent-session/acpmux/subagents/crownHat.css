@@ -11,6 +11,7 @@
 .acpmux-running-tray[data-crown][data-crown] {
   /* Opaque surface a small step recessed from the opaque composer box, derived from theme tokens.
      At half the composer's lift it sat at the page's own tone and read as a hole above the input. */
+  /* chat-surface-allow: the crown's own opaque level, one step recessed from the opaque composer (#65805) */
   --acpmux-crown-bg: color-mix(
     in srgb,
     var(--acpmux-composer-solid) 80%,

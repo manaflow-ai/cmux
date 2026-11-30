@@ -264,6 +264,7 @@ public nonisolated struct LaunchTimesRecord: Codable, Equatable, Sendable {
     public static let phaseMarks = [
         "premain.first_initializer", "main.setup_done", "main.warmup_started",
         "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers", "main.nsapp_made", "main.launch_shell_made", "main.delegate.fields", "main.control.fields", "main.delegate.first_frame_gate", "main.delegate.main_work", "main.delegate.control", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "app.launch_snapshot_awaited", "app.cloud_env_awaited", "app.cloud_env_failed", "app.settings_awaited", "app.daemon_prestarted",
+        "settings_read.started", "settings_read.file", "settings_read.managed_reader", "settings_read.source", "settings_read.managed", "settings_read.parsed", "settings_read.merged", "settings_read.themes", "settings_read.sidebar_look", "settings_read.snapshot", "settings_read.done",
         "cloud_env.start", "cloud_env.cli_exited", "cloud_env.awaited",
         "did_finish_launching_start", "dfl.settings_read", "dfl.theme", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.settings", "dfl.menu",
         "daemon.prepare_start", "daemon.binary_resolved", "daemon.spawned", "daemon.reused", "daemon.prepare_end", "daemon.socket_connected", "daemon_connected",

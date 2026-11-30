@@ -246,8 +246,8 @@ jobs:
           # A pin off the branch (a hand pin of a lane build) is fetched with its history; a pin that cannot be
           # fetched fails the plan, never skips the guard. A build commit off the branch is "not on the tip" anyway.
           pinned="$(jq -r '.programs[] | select(.name == "cmux-tui") | .version' images/cmux-vm/inputs.lock.json)"
-          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$pinned"; fi
-          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$COMMIT" || true; fi
+          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi
+          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$COMMIT" || true; fi
           bun images/cmux-vm/auto-roll.ts plan --event "$EVENT" --commit "$COMMIT" --before "${BEFORE:-}" --dry-run "$DRY_RUN" --tip HEAD > "$RUNNER_TEMP/plan.json"
           cat "$RUNNER_TEMP/plan.json"
           {
@@ -698,7 +698,7 @@ jobs:
           hold=""
           if [ -z "$roll" ]; then
             hold="$image is not an auto-rolled image"
-          elif ! git fetch -q --depth 1 origin refs/heads/cloud-image-rolls; then
+          elif ! git fetch --no-recurse-submodules -q --depth 1 origin refs/heads/cloud-image-rolls; then
             hold="the roll records (cloud-image-rolls) did not fetch"
           elif [ "$(git show "FETCH_HEAD:rolls/${roll}.json" 2>/dev/null | jq -r '.production.green // false')" != true ]; then
             hold="roll ${roll} is not green in production yet"

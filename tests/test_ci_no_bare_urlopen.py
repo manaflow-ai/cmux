@@ -121,6 +121,7 @@ GH_HTTP_READERS = (
     "ci_pool_tokens.py",
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
+    "ios_internal_wait_handoff.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
     "tooling_reuse.py",

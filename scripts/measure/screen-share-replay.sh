@@ -12,6 +12,9 @@
 #   movie=PATH     replay this H.264 or HEVC movie (on the worker) instead of recording one
 #   seconds=N      the recording's length (default 8)
 #   frames=N       frames to wait for on the glass (1-120, default 120)
+#   vdisplay=HZ    put a virtual main display at HZ (1920 x 1200) under the run, the way burst-bench.sh --vdisplay does:
+#                  a Mac whose own display macOS does not draw to (a dummy plug, a headless mini) gives every frame a
+#                  present time of 0, so decode_present_ms stays empty; a virtual display always counts as on screen
 # The app is a side instance (scripts/cmux-next/side-instance.sh: its own bundle id and data; the Mac's own apps
 # are untouched). Without movie=, scripts/measure/screen-share-replay-motion.swift animates a window while
 # CuaDriver (the fleet's granted recorder) records the display; `cmux tab new-mac-screen` opens the viewer tab
@@ -24,7 +27,7 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/screen-share-replay"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build="" movie="" seconds=8 frames=120
+dmg="" build="" movie="" seconds=8 frames=120 vdisplay_hz=""
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
@@ -32,11 +35,13 @@ for arg in "$@"; do
     movie=/*) movie="${arg#movie=}" ;;
     seconds=*) seconds="${arg#seconds=}" ;;
     frames=*) frames="${arg#frames=}" ;;
+    vdisplay=*) vdisplay_hz="${arg#vdisplay=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 [[ "$seconds" =~ ^[0-9]+$ && "$seconds" -ge 2 && "$seconds" -le 60 ]] || { echo "seconds=N takes 2-60" >&2; exit 2; }
 [[ "$frames" =~ ^[0-9]+$ && "$frames" -ge 1 && "$frames" -le 120 ]] || { echo "frames=N takes 1-120" >&2; exit 2; }
+[[ -z "$vdisplay_hz" || "$vdisplay_hz" =~ ^[0-9]+$ && "$vdisplay_hz" -ge 24 && "$vdisplay_hz" -le 240 ]] || { echo "vdisplay=HZ takes 24-240" >&2; exit 2; }
 if [[ -n "$build" ]]; then
   [[ "$build" =~ ^[0-9]+$ ]] || { echo "build=VERSION takes a NIGHTLY build number" >&2; exit 2; }
   dmg="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
@@ -53,10 +58,12 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/screen-share-replay.XXXXXX")"
 mkdir -p "$work/side" "$work/app"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ssreplay"
-mnt="" motion_pid=""
+mnt="" motion_pid="" vdisplay_pid="" vd=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   [[ -n "$motion_pid" ]] && kill "$motion_pid" 2>/dev/null
+  # the helper this script started: `open` made it, so it is found by its own app path under this run's folder
+  if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
@@ -65,6 +72,42 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# vdisplay=HZ: the same helper burst-bench.sh runs (scripts/ci/frame-pacing/vdisplay.m), made the main display so the
+# motion window, the recording and the viewer tab all land on it.
+if [[ -n "$vdisplay_hz" ]]; then
+  vd="$out/vdisplay"
+  mkdir -p "$vd/VDisplay.app/Contents/MacOS"
+  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2> "$vd/clang.err"; then
+    cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
+    codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
+    # Through LaunchServices, as burst-bench.sh does: run straight from the step's shell the helper made the display
+    # main but AppKit never listed it (visible=0x0 drawn=0.00) and no frame got a present time (cmux33, cmux-austin-mini-0,
+    # 2026-11-29).
+    : > "$vd/out"; : > "$vd/err"
+    open --stdout "$vd/out" --stderr "$vd/err" "$vd/VDisplay.app" --args "$vdisplay_hz" 3600 main 1920x1200
+    vdisplay_pid=1
+    for _ in $(seq 20); do
+      grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
+      sleep 1  # bounded wait for the helper's own ready line
+    done
+    echo "SSR vdisplay: $(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo 'the virtual display never reported')"
+    echo "SSR vdisplay out: $(tr '\n' ';' < "$vd/out" | head -c 500) err: $(tr '\n' ';' < "$vd/err" | head -c 500)"
+    vd_id="$(sed -n 's/^ready \([0-9]*\) [0-9.]* main=\1 .*/\1/p' "$vd/out" 2>/dev/null | head -1 || true)"
+    if [[ -n "$vd_id" ]]; then
+      vd_main="" vd_deadline=$((SECONDS + 15))
+      while (( SECONDS < vd_deadline )); do
+        vd_main="$("$vd/VDisplay.app/Contents/MacOS/VDisplay" probe 2>/dev/null | awk '$1 == "main" {print $2}' || true)"
+        [[ "$vd_main" == "$vd_id" ]] && break
+        sleep 0.2
+      done
+      [[ "$vd_main" == "$vd_id" ]] || echo "SSR vdisplay: a new process still sees display ${vd_main:-?} as main, not the virtual display $vd_id, after 15 s"
+    fi
+  else
+    echo "SSR vdisplay: the helper did not compile; replaying on the Mac's own display"
+  fi
+fi
 
 curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "SSR download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"

@@ -87,7 +87,7 @@ export interface KrlNotice {
   readonly user: string
   readonly teams: ReadonlyArray<string>
   readonly at: number
-  /** A server install (vm, team-vm, daemon): its notice also signs the host out of its team, so it never expires. */
+  /** A server install (vm, team-vm, daemon): its notice also signs the host out of its team, so past the TTL it still reaches that team (krlNoticeTeams). */
   readonly server?: true
 }
 
@@ -100,14 +100,41 @@ export interface KrlNotice {
  */
 export const KRL_NOTICE_TTL_MS = 24 * 60 * 60_000
 
-/** Whether a notice is past its TTL (a server install's never is). */
-export const krlNoticeStale = (n: KrlNotice, now: number): boolean => n.server !== true && n.at < now - KRL_NOTICE_TTL_MS
+/**
+ * The teams a notice still has to reach. Within KRL_NOTICE_TTL_MS, every team it names. Past it, a client
+ * install's notice reaches none (above). A server install's reaches only the team its host was enrolled in
+ * (the install's bound_team): that team alone holds the host the notice signs out, and every other team's
+ * certificates for it expired long ago. Before this, a server notice waited on every team of the user for
+ * good, so one team that never confirmed kept it, and a probe account that revokes VM installs every run
+ * filled its head (owner.state_full after cmux#67828, probe run 46285071916).
+ */
+export const krlNoticeTeams = (state: UserState, install: string, n: KrlNotice, now: number): ReadonlyArray<string> => {
+  if (n.at >= now - KRL_NOTICE_TTL_MS) return n.teams
+  if (n.server !== true) return []
+  // An install whose host team is not known (no record, no bound team) keeps every team: none is known safe to skip.
+  const host = state.installs[install]?.bound_team
+  if (!host) return n.teams
+  return n.teams.includes(host) ? (n.teams.length === 1 ? n.teams : [host]) : []
+}
 
-/** Drops the client KRL notices past KRL_NOTICE_TTL_MS; the same state when none is. */
+/** Whether a notice has no team left to reach (a client install's past its TTL; a server one's past it whose host team is not among its teams). */
+export const krlNoticeStale = (state: UserState, install: string, n: KrlNotice, now: number): boolean => krlNoticeTeams(state, install, n, now).length === 0
+
+/** Narrows the KRL notices past KRL_NOTICE_TTL_MS to the teams they still have to reach, dropping those left with none; the same state when none changes. */
 export const dropStaleKrlNotices = (state: UserState, now: number): UserState => {
   const pending = state.ssh_revoke_pending
-  if (!pending || !Object.values(pending).some((n) => krlNoticeStale(n, now))) return state
-  return { ...state, ssh_revoke_pending: Object.fromEntries(Object.entries(pending).filter(([, n]) => !krlNoticeStale(n, now))) }
+  if (!pending) return state
+  let changed = false
+  const kept: Record<string, KrlNotice> = {}
+  for (const [install, n] of Object.entries(pending)) {
+    const teams = krlNoticeTeams(state, install, n, now)
+    if (teams === n.teams) kept[install] = n
+    else {
+      changed = true
+      if (teams.length > 0) kept[install] = { ...n, teams }
+    }
+  }
+  return changed ? { ...state, ssh_revoke_pending: kept } : state
 }
 
 export const grantFor = (state: UserState, p: Principal) => (p.grant ? state.grants[p.grant] : undefined)

@@ -95,7 +95,7 @@ permissions:
 concurrency:
   # A pull request's newer head supersedes its build (pr-router.yml cancels its run too). A push is never held
   # as a whole run: its stages wait in the job-level groups below, so a run's journey never holds the next build.
-  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -199,7 +199,7 @@ jobs:
           print(json.loads(base64.b64decode(json.load(sys.stdin)["payload"]))["commit"])' 2>/dev/null)" || chan=""
           build=true
           if [[ "$chan" =~ ^[0-9a-f]{40}$ && "$chan" != "$GITHUB_SHA" ]]; then
-            scripts/ci/timeout.sh 60 git fetch --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
+            scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
             if git merge-base --is-ancestor "$GITHUB_SHA" "$chan" 2>/dev/null; then
               echo "::notice title=machine channel is ahead::the channel names $chan, a later commit"
               build=false

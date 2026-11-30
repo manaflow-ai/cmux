@@ -1614,6 +1614,10 @@ class PushPreflightBehavior(unittest.TestCase):
             git.write_text('''#!/bin/bash
 case "$*" in
   *ls-remote*) [[ -z "$REMOTE_SHA" ]] && exit 1; printf '%s\\trefs/heads/feat-cmux-next\\n' "$REMOTE_SHA" ;;
+  # cmux_tui_tree_key.py keys a revision by its own inputs list (#57274): `git show REV:LIST`. Without this
+  # answer it fell to the ls-tree branch, "fetched" the list blob (touching the remote-fetch marker) and read
+  # an empty list, so every key failed with "empty cmux-tui tree input directory ()".
+  *" show "*:scripts/cmux-next/cmux-tui-tree-inputs.txt) printf 'blob Cargo.toml\\n' ;;
   *fetch*) touch "$REMOTE_FETCH_MARKER" ;;
   *diff*) exit 0 ;;
   *cat-file*) exit 0 ;;
@@ -1663,6 +1667,8 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
+                   "POSTMERGE_BATCH_RUN": "true",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
@@ -1912,6 +1918,11 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("steps.tree-final.outcome == 'failure'", report["if"])
         # The routed tiers come from the step before the probes, never from a probe.
         for name, value in route["outputs"].items():
+            if name == "at_land":
+                # The at-land skip reads the PR's labels and a repository variable, never a step's output.
+                with self.subTest(output=name):
+                    self.assertNotIn("steps.", value)
+                continue
             if not name.startswith("tree_") and name != "base_red_jobs":
                 with self.subTest(output=name):
                     self.assertTrue(value.strip().startswith("${{ steps.route.outputs."), value)
@@ -2764,7 +2775,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # cascade fills it first, so a seed pinned there sat queued (run 39351410275).
         self.assertEqual(pools["blacksmith"]["runner"], "blacksmith-6vcpu-macos-26")
         # blacksmith-root2: the same seed at the owned minis' second seed root's path (owned_spm_scratch).
-        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2"}, "no GitHub-hosted seed pool")
+        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2", "blacksmith-root3"}, "no GitHub-hosted seed pool")
+        self.assertEqual(pools["blacksmith-root3"]["workspace"], "/Users/runner/_work/cmux-3/cmux")
+        self.assertEqual(pools["blacksmith-root3"]["runner"], "blacksmith-6vcpu-macos-26")
         self.assertEqual(pools["blacksmith"]["workspace"], "/Users/runner/_work/cmux/cmux")
         self.assertEqual(pools["blacksmith-root2"]["workspace"], "/Users/runner/_work/cmux-2/cmux")
         self.assertEqual(pools["blacksmith-root2"]["runner"], "blacksmith-6vcpu-macos-26")
@@ -3222,65 +3235,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(job_env(job)["CMUX_NEXT_RUNNER"], label_copy(one_runs_on(job)))
 
 
-class _UnsetIsEmpty(dict):
-    def __missing__(self, key):
-        return ""
-
-
-class _RunnerPools(dict):
-    """Small GitHub-expression stand-in for `fromJSON(vars.RUNNER_POOLS).pool`."""
-
-    def __getattr__(self, name):
-        return self[name]
-
-
-DEFAULT_RUNNER_POOLS = json.dumps({
-    "linux_2": "blacksmith-2vcpu-ubuntu-2404",
-    "linux_4": "blacksmith-4vcpu-ubuntu-2404",
-    "linux_8": "blacksmith-8vcpu-ubuntu-2404",
-    "linux_16": "blacksmith-16vcpu-ubuntu-2404",
-    "linux_32": "blacksmith-32vcpu-ubuntu-2404",
-    "macos_15": "blacksmith-6vcpu-macos-15",
-    "macos_26": "blacksmith-6vcpu-macos-26",
-    "macos_26_large": "blacksmith-12vcpu-macos-26",
-})
-
-
-def evaluate(expression: str, context: dict):
-    """Evaluate a job `if:` or `runs-on:` against literal context values.
-
-    Covers the subset of GitHub's expression syntax this workflow uses: `&&`, `||`, `!`,
-    `==`, `!=`, `<=`, contains(), startsWith(), fromJSON(), format() and `!cancelled()` (true: the
-    run was not cancelled). A context name the test does not set reads as '' (unset).
-    """
-    text = expression.strip()
-    # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
-    # with any literal text between them, as GitHub renders it.
-    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
-    if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
-        return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
-                       for index, piece in enumerate(pieces))
-    if text.startswith("${{"):
-        text = text[3:].rsplit("}}", 1)[0]
-    text = text.replace("!cancelled()", "True")
-    text = re.sub(r"\b(?:github|needs|inputs|vars)\.[A-Za-z0-9_.*-]+",
-                  lambda match: f"_ctx[{match.group(0)!r}]", text)
-    text = text.replace("&&", " and ").replace("||", " or ")
-    text = re.sub(r"!(?!=)", " not ", text)
-    text = re.sub(r"(?<!')\btrue\b(?!')", "True", text)
-    # Blacksmith macOS on unless a test says otherwise (docs/ci/cmux-next-workflow-notes.md#note-350).
-    eval_context = {"vars.RUNNER_POOLS": DEFAULT_RUNNER_POOLS, "vars.CI_BLACKSMITH_MACOS": "on", **context}
-    names = {
-        "_ctx": _UnsetIsEmpty(eval_context),
-        "always": lambda: True,
-        "contains": lambda haystack, needle: needle in haystack,
-        "startsWith": lambda value, prefix: str(value).startswith(prefix),
-        "fromJSON": lambda value: (
-            _RunnerPools(json.loads(value)) if isinstance(json.loads(value), dict) else json.loads(value)
-        ),
-        "format": lambda template, *values: re.sub(r"\{(\d+)\}", lambda match: str(values[int(match.group(1))]), template),
-    }
-    return eval(text, {"__builtins__": {}}, names)  # noqa: S307 - this repository's workflow, not input
+from cmux_next_expr import DEFAULT_RUNNER_POOLS, _RunnerPools, _UnsetIsEmpty, evaluate  # noqa: E402,F401
 
 
 class ChecksAndRouterTakeOneLabel(unittest.TestCase):

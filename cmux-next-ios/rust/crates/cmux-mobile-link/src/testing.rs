@@ -155,34 +155,13 @@ struct State {
     holds_acked: u64,
     /// Devices whose relay joins hang until they wake ([`FakeSignaling::set_asleep`]).
     asleep: std::collections::HashSet<String>,
-    /// The relay's tail ([`FakeOptions::relay_tail`]): (sessionId, device) → frames sent
-    /// toward it, newest last.
-    tails: HashMap<(String, String), std::collections::VecDeque<(std::time::Instant, bytes::Bytes)>>,
+    /// The relay's tail ([`FakeOptions::relay_tail`]): sessionId → its tail, the Rust model of
+    /// link-relay.ts `tail` ([`crate::relay_tail::RelayTail`]: 1 s, 256 KiB a session).
+    tails: HashMap<String, crate::relay_tail::RelayTail>,
     /// Frames sent again on a join from a tail.
     relay_replayed: u64,
     /// Devices whose relay socket's network died ([`FakeSignaling::blackhole_relay`]).
     relay_blackholed: std::collections::HashSet<String>,
-}
-
-/// link-relay.ts's tail bounds: one second, 256 KiB per device.
-const TAIL_AGE: std::time::Duration = std::time::Duration::from_secs(1);
-const TAIL_BYTES: usize = 256 * 1024;
-
-/// Keep `frame` in `tail`, trimmed to [`TAIL_AGE`] and [`TAIL_BYTES`].
-fn record_tail(
-    tail: &mut std::collections::VecDeque<(std::time::Instant, bytes::Bytes)>,
-    frame: bytes::Bytes,
-) {
-    let now = std::time::Instant::now();
-    tail.push_back((now, frame));
-    let mut size: usize = tail.iter().map(|(_, f)| f.len()).sum();
-    while let Some((at, front)) = tail.front() {
-        if now.duration_since(*at) <= TAIL_AGE && size <= TAIL_BYTES {
-            break;
-        }
-        size -= front.len();
-        tail.pop_front();
-    }
 }
 
 pub struct FakeSignaling {
@@ -687,14 +666,9 @@ async fn serve_relay(
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.relay_blackholed.remove(&device);
         // The tail kept toward this device goes out on its join, once.
-        let again: Vec<bytes::Bytes> = match state.tails.remove(&(session.clone(), device.clone())) {
-            Some(tail) if options.relay_tail => {
-                let now = std::time::Instant::now();
-                tail.into_iter()
-                    .filter(|(at, _)| now.duration_since(*at) <= TAIL_AGE)
-                    .map(|(_, f)| f)
-                    .collect()
-            }
+        // link-relay.ts `replayTail`: this device's last second, taken out of the session's tail.
+        let again: Vec<bytes::Bytes> = match state.tails.get_mut(&session) {
+            Some(tail) if options.relay_tail => tail.take(&device, unix_ms()),
             _ => Vec::new(),
         };
         state.relay_replayed += again.len() as u64;
@@ -821,7 +795,7 @@ fn relay_target(
         return Err(());
     }
     if relay_tail {
-        record_tail(state.tails.entry((session.to_owned(), peer.to_owned())).or_default(), frame.clone());
+        state.tails.entry(session.to_owned()).or_default().keep(peer, frame.clone(), unix_ms());
     }
     if state.relay_blackholed.contains(peer) {
         return Err(());

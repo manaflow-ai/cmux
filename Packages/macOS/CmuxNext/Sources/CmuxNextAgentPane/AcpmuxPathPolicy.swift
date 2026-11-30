@@ -14,6 +14,11 @@ nonisolated enum AcpmuxPathPolicy {
     /// list of paths. Every one of them must be a directory, except `path`, which may be a file.
     /// The reason of a `transport.path_invalid` whose folder is gone (``Refusal/missingPath``).
     public static let missingReason = "path.missing"
+    /// The reason of a local new chat with no folder to start in: the workspace's folder is none, gone
+    /// or the home folder, and no workspace's agent-home is known for the chat.
+    public static let noStartFolderReason = "path.no_start_folder"
+    /// As ``noStartFolderReason``, with the workspace's agent-home known but not made on disk.
+    public static let agentHomeUnmadeReason = "path.agent_home_unmade"
 
     /// The extra folders a new chat sees beside its cwd: one that is gone (a temporary folder a
     /// reboot wiped, a removed worktree) is dropped from the start, never a refusal of it.
@@ -222,7 +227,24 @@ nonisolated enum AcpmuxPathPolicy {
                     fields["cwd"] = path
                     if !context.roots.contains(path) { context.roots.append(path) }
                 } else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
+                    // Named, so the page and `chat.composer.get`'s start_refused say which fill failed
+                    // (feature-flows walk 46238585289: a Customize chat at launch read only
+                    // "transport.path_invalid", naming neither).
+                    let reason = scope.agentHome == nil ? noStartFolderReason : agentHomeUnmadeReason
+                    var workspaceFolder = "none"
+                    if let fill = scope.fillCwd {
+                        if noProject {
+                            workspaceFolder = fill + " (no project asked)"
+                        } else if let real = canonical(fill) {
+                            workspaceFolder = homeOrAbove(real) ? real + " (the home folder or above)" : real
+                        } else {
+                            workspaceFolder = fill + " (gone)"
+                        }
+                    }
+                    var agentHomeText = "unknown (no workspace holds the chat)"
+                    if let agentHome = scope.agentHome { agentHomeText = agentHome.workspace + " not made" }
+                    logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
+                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason))
                 }
                 context.changed = true
             } else if onPeer, fields["cwd"] != nil {

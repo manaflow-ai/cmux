@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -57,6 +57,25 @@ describe("G6 hold values", () => {
     expect(holdReleases(live, SHA)).toBe(false)
     expect(holdStale("on until:2026-11-29T06:59:59Z launch", now)).toContain("ended at 2026-11-29T06:59:59Z")
     expect(holdStale("on until:not-a-date", now)).toContain("names no end")
+  })
+  it("a stale hold lapses: a past until at once, no until 24 h after production's last code deploy", () => {
+    const now = Date.parse("2026-11-29T14:30:00Z")
+    const live = "on: held after exact-SHA promote of 2fb993087b (GitHub gone-installation fix)"
+    // Production code from the 11-25 18:17Z exact-SHA promote: the endless hold has lapsed.
+    expect(holdLapsed(live, now, Date.parse("2026-11-25T18:17:00Z"))).toBe(true)
+    // Just under and exactly at the bound.
+    expect(holdLapsed(live, now, now - HOLD_NO_END_HOURS * 3600_000 + 1)).toBe(false)
+    expect(holdLapsed(live, now, now - HOLD_NO_END_HOURS * 3600_000)).toBe(true)
+    // Unknown deploy time: the endless hold still holds.
+    expect(holdLapsed(live, now, undefined)).toBe(false)
+    // A past until lapses whatever production's age; a malformed one is no end.
+    expect(holdLapsed("on until:2026-11-29T14:29:59Z launch", now, now)).toBe(true)
+    expect(holdLapsed("on until:not-a-date", now, now)).toBe(false)
+  })
+  it("a live hold never lapses, and off or a one-shot release is not a lapsed hold", () => {
+    const now = Date.parse("2026-11-29T14:30:00Z")
+    const ancient = Date.parse("2026-01-01T00:00:00Z")
+    for (const v of [undefined, "", "released", `released:${SHA}`, "on until:2026-12-01T00:00:00Z for the launch"]) expect(holdLapsed(v, now, ancient)).toBe(false)
   })
   it("off, a one-shot release, or an until still ahead is not stale", () => {
     const now = Date.parse("2026-11-29T07:00:00Z")
@@ -713,10 +732,17 @@ describe("gates after a rollback (no person needed to move forward)", () => {
     expect(r.out).not.toContain("HOLD (G6)")
     expect(r.out).toContain("HOLD (G2) open P0/P1 regression issues: #7")
   })
-  it("a hold a person set still stops it first", async () => {
+  it("a hold a person set with an until still ahead stops it first", async () => {
     rolledBackFromB()
-    const r = await gates(repo.C, "on: launch freeze")
-    expect(r.out).toContain("HOLD (G6) hold switch: on? launch freeze")
+    const r = await gates(repo.C, "on: launch freeze until:2099-01-01T00:00:00Z")
+    expect(r.out).toContain("HOLD (G6) hold switch: on? launch freeze until?2099-01-01T00?00?00Z")
+  })
+  it("a hold with no end on production code over a day old has lapsed: the other gates run (cmux#61249)", async () => {
+    rolledBackFromB()
+    const r = await gates(repo.C, "on: held after exact-SHA promote of 2fb993087b (GitHub gone-installation fix)")
+    expect(r.out).toContain("LAPSED HOLD")
+    expect(r.out).not.toContain("HOLD (G6)")
+    expect(r.out).toContain("HOLD (G2) open P0/P1 regression issues: #7")
   })
   it("the Chief off switch still holds every automatic promote", async () => {
     versions = { v2: off(repo.A), v1: code(repo.A) }

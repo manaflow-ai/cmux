@@ -129,7 +129,9 @@ jobs:
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$REPORT_CHECK" --detach)
           fi
           status=0
-          "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$REF" --timeout 5400 --sim-features none \
+          # A warm ios-live slot first (minutes, no queue), the fleet (detached as above) when no slot is free or this
+          # runner has no `reach` (scripts/ci/ios_sim_run.py; Leo, 2026-11-29: "ios takes priority on ios").
+          python3 -I scripts/ci/ios_sim_run.py --client "$client" --ref "$REF" --timeout 5400 --sim-features none \
             --arg test --arg ui=GestureConflictUITests ${detach[@]+"${detach[@]}"} 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
           if [[ ${#detach[@]} -gt 0 && "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
             # Submitted: the controller posts "$REPORT_CHECK" on the head when the step ends; no runner waits.
