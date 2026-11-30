@@ -1490,6 +1490,10 @@ path = "tests/test_ci_tui_clippy_red_skips_ratchet.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_compile_kill_retry.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
 lane = "linux-guard"
 
