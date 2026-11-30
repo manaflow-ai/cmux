@@ -1328,6 +1328,17 @@ fn gh_auto(args: &[String]) -> u8 {
             if let Some((token, crate::github_own_login::Reach::Write)) = &own {
                 return use_own(&mut command, token.as_str());
             }
+            if let Some((
+                _,
+                reach @ (crate::github_own_login::Reach::Rejected
+                | crate::github_own_login::Reach::Sso),
+            )) = &own
+            {
+                eprintln!(
+                    "cmux github gh: {} gh uses the cmux GitHub App instead.",
+                    crate::github_own_login::cannot(*reach, &repo)
+                );
+            }
             match first_token(&asks, &mut |ask| ask_retrying(Path::new(AGENT_SOCKET), ask)) {
                 Ok((minted, wider)) => {
                     if let Some(wider) = wider {

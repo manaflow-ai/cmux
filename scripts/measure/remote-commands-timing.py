@@ -172,9 +172,36 @@ def refused() -> str | None:
     return None
 
 
+def reveal_bar() -> bool:
+    """Click the viewer's Show Toolbar handle (`macScreen.toolbarHandle`), which a hidden top bar leaves at the pane's
+    top center (cmux#67606), so More is on screen again. False when there is no handle (the bar is already shown)."""
+    code, _, _ = ssax("click", "macScreen.toolbarHandle", timeout=10)
+    if code == 0:
+        time.sleep(0.4)  # the bar's fade-in, before More can be pressed
+    return code == 0
+
+
+def wait_for_more(seconds: float) -> tuple[int, str]:
+    """Wait for More, revealing a hidden bar between short waits: a live viewer may hide its bar before the first
+    wait reads it (the handle is the only control left on screen then)."""
+    deadline = time.monotonic() + seconds
+    code, waited = 1, ""
+    while time.monotonic() < deadline:
+        code, waited, _ = ssax("wait", "macScreen.more", "10", timeout=30)
+        if code == 0:
+            break
+        reveal_bar()
+    return code, waited
+
+
 def open_menu_item(label: str) -> str | None:
     """Click More, then press LABEL in its menu. None when done, else what stopped it."""
     code, _, err = ssax("click", "macScreen.more")
+    if code != 0:
+        # The live viewer's bar hides behind its handle after a few idle seconds (cmux#67606): bring it back the
+        # way a person does, then click More.
+        reveal_bar()
+        code, _, err = ssax("click", "macScreen.more")
     if code != 0:
         return f"click More: {err.strip()[:160]}"
     for _ in range(40):
@@ -346,7 +373,7 @@ while True:
         break
     time.sleep(5)
 t_view = time.monotonic()
-code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
+code2, waited = wait_for_more(120)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
 if code2 != 0:
