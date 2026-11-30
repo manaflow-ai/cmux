@@ -103,8 +103,12 @@ fn every_covered_name_is_in_the_protocol_registry() {
     let registry: BTreeSet<&str> =
         crate::protocol::registry().iter().map(|decl| decl.name).collect();
     for capability in CAPABILITIES {
-        // Machine onboarding is CLI-only and has no daemon wire method.
-        if capability.id == "machine.join.stdin.v1" || capability.id == DAEMON_SERVICE_APP {
+        // Machine onboarding is CLI-only and has no daemon wire method; the hub carry is a
+        // field of `_acpmux/transfer_hub`, not a method.
+        if capability.id == "machine.join.stdin.v1"
+            || capability.id == DAEMON_SERVICE_APP
+            || capability.id == super::TRANSFER_HUB_CARRY
+        {
             assert!(capability.wire.is_empty());
             continue;
         }
