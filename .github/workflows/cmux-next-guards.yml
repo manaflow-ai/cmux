@@ -2404,6 +2404,11 @@ jobs:
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-check-paths ')) }}
         run: python3 tests/test_check_paths.py
 
+      - name: The checks job's plain steps are in the fast gates' checks job gate
+        id: tt-checks-pr-gate
+        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-checks-pr-gate ')) }}
+        run: python3 tests/test_checks_pr_gate.py
+
       - name: A toast's button never opens Settings as a stand-in
         id: tt-toast-targets
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-toast-targets ')) }}
