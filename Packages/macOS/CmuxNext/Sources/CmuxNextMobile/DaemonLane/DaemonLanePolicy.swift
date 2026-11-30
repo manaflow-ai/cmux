@@ -110,6 +110,9 @@ public struct DaemonLanePolicy: Sendable {
     static let allowedResourceOperations: [String: Set<String>] = [
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
+        "sidebar.get": ["machine", "session"],
+        "sidebar.pin": ["machine", "session", "items"],
+        "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
         "workspace_group.create": ["machine", "session", "name", "color", "room"],
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
@@ -344,7 +347,8 @@ public struct DaemonLanePolicy: Sendable {
         let operation = object["operation"] as? String ?? ""
         // `diff.comments.*` needs hostd's tab-folder check (policy.rs `Ownership::TabFolder`).
         return operation.hasPrefix("diff.comments.")
-            || ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"].contains(operation)
+            || ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+                .contains(operation)
     }
 
     /// A `cmux.protocol/2` request: one of `allowedResourceOperations` with only its
@@ -378,7 +382,7 @@ public struct DaemonLanePolicy: Sendable {
         }
         if operation == "diff.comments.list" {
             if object["idempotency_key"] != nil { return "\(operation) takes no idempotency_key" }
-        } else if operation != "sidebar_layout.get" {
+        } else if operation != "sidebar_layout.get" && operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
