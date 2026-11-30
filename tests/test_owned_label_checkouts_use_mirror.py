@@ -40,16 +40,12 @@ PENDING = {
     "nightly.yml:build-nightly-inputs": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-nightly-remote-daemon": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:build-sign-notarize-nightly": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:decide": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:find-nightly-next-recovery": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:generate-nightly-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-deltas": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-hedge": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-pkg": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-prebuild": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-variant-from-r2": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:pick-nightly-build-runner": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:pick-nightly-next-signer": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:prepare-nightly-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:prepare-nightly-variant-primary": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:publish-nightly": "not converted yet: a github.com fetch on an owned label",
@@ -63,10 +59,8 @@ PENDING = {
     "nightly.yml:restore-historical-notes": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:retry-nightly-next": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:route-visual-gate-nightly": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:runner-preflight": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:sign-live-code-variant": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:visual-gate-nightly-verdict": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:wake-nightly-next-tick": "not converted yet: a github.com fetch on an owned label",
 }
 ACTION = "./.github/actions/mirror-checkout"
 

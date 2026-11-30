@@ -218,10 +218,42 @@ jobs:
             echo "GIT_CONFIG_VALUE_$((n+1))=AUTHORIZATION: basic $header"
             echo "GIT_CONFIG_COUNT=$((n+2))"
           } >> "$GITHUB_ENV"
+      - &bring-mirror-checkout-action
+        name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the preflight (host git mirror)
+        id: mirror-1
+        if: github.repository == 'manaflow-ai/cmux' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        # Under a third of the 3-min job: a hung mirror must leave time for the fallbacks below.
+        timeout-minutes: 1
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            /scripts/ci/nightly_runner_preflight.py
+            /scripts/ci/deadline_http.py
+            /.gitmodules
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-runner-preflight-comments.md
       - name: Read the preflight without a git fetch
         id: preflight-src
-        if: github.repository == 'manaflow-ai/cmux'
+        if: github.repository == 'manaflow-ai/cmux' && steps.mirror-1.outputs.served != 'true'
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -239,7 +271,7 @@ jobs:
           fi
           echo "github.com git fetches this job: 0 (preflight from $from)"; echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Check out the preflight
-        if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
+        if: github.repository == 'manaflow-ai/cmux' && steps.mirror-1.outputs.served != 'true' && steps.preflight-src.outputs.ok != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -328,17 +360,46 @@ jobs:
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      # A .git that borrows the mirror's full history: the app-input digest below reads both commits from it.
+      - name: Check out the revision under consideration (host git mirror)
+        id: mirror-1
+        if: github.ref != 'refs/heads/nightly-next' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
       - name: Check out the revision under consideration
-        if: github.ref != 'refs/heads/nightly-next'
+        if: github.ref != 'refs/heads/nightly-next' && steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 1
 
+      # keep-git: the app-input digest runs git on this tree. Cone mode checks out the listed files' directories
+      # whole (a superset of the list), over a .git that borrows the mirror.
+      - name: Check out the NEXT decision helper (host git mirror)
+        id: mirror-2
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          keep-git: true
+          sparse: |
+            /scripts/ci/nightly-publication-marker.py
+            /scripts/ci/app_input_digest.py
+            /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
+            /scripts/ci/timeout.sh
+            /.node-version
+            /.node-version-22
+            /.gitmodules
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
       - name: Check out the NEXT decision helper
-        if: github.ref == 'refs/heads/nightly-next'
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-2.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1003,6 +1064,14 @@ jobs:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-25-promote-nightly-next.md
   promote-nightly-next:
@@ -1706,8 +1775,19 @@ jobs:
       attempt: ${{ steps.pick.outputs.attempt }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - name: Checkout the runner picker at the workflow commit (host git mirror)
+        id: mirror-1
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts/ci
       - name: Checkout the runner picker at the workflow commit
-        if: github.ref == 'refs/heads/nightly-next'
+        if: github.ref == 'refs/heads/nightly-next' && steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -4606,8 +4686,15 @@ jobs:
       candidates: ${{ steps.find.outputs.candidates }}
     steps:
       - *github-token-for-git
-      - &checkout-default
-        name: Checkout
+      - *bring-mirror-checkout-action
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+      - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -4652,6 +4739,7 @@ jobs:
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           REQUIRED: ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
+      - *drop-mirror-borrowing-git-store
 
   recover-nightly-next-notarization:
     environment: ${{ needs.decide.outputs.environment }}
@@ -4685,7 +4773,11 @@ jobs:
       - *hold-the-whole-mac
 
       - *github-token-for-git
-      - *checkout-default
+      - &checkout-default
+        name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-recover-nightly-next-notarization-comments.md
       - name: Claim the whole Mac for signing
@@ -6658,7 +6750,19 @@ jobs:
       attempt: ${{ github.run_attempt }}
     steps:
       - *github-token-for-git
+      - *bring-mirror-checkout-action
+      - name: Checkout pick tooling at the workflow commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse: scripts/ci
       - name: Checkout pick tooling at the workflow commit
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -7761,7 +7865,19 @@ jobs:
       actions: write
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *bring-mirror-checkout-action
+      - name: Checkout the CI scripts (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          sparse: |
+            scripts/ci
+            scripts/cmux-next/lib
+      - if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: |
