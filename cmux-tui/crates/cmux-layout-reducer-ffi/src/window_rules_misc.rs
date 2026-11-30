@@ -44,13 +44,15 @@ use cmux_window_rules::sidebar_doc_drag;
 use cmux_window_rules::sidebar_group_drag;
 use cmux_window_rules::sidebar_list_drag;
 use cmux_window_rules::tab_drag_session;
-use cmux_window_rules::tab_drop_targets;
 use cmux_window_rules::tab_strip_drag;
 use cmux_window_rules::update_idle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
+
+#[path = "window_rules_misc/tab_drop_targets_ops.rs"]
+mod tab_drop_targets_ops;
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
@@ -290,6 +292,10 @@ pub(crate) fn handles(operation: &[u8]) -> bool {
 /// One op of the smaller window handlers.
 pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
     let answer = match operation {
+        // The tab drag session's drop target rules (the app's `TabDropTargets` and the session's commit, workspace and merge rules).
+        operation if operation.starts_with(b"window_tab_drop_targets_") => {
+            tab_drop_targets_ops::respond(operation, request)?
+        }
         // Which saved windows a launch makes now (the front one) and which follow, one per turn.
         b"window_restore_order" => {
             let request: RestoreOrder = read(request)?;
@@ -890,167 +896,6 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "reveals": tab_drag_session::reveals_landed(facts.landed_on_other_machine) })
-        }
-        // The tab drag session's drop target rules (the app's `TabDropTargets`, `BonsplitDropRules`, `TabPromotion`, `WorkspaceMerge`, `TabDragSession+Workspaces`, `+Commit`, `+SourceWorkspace`, `StripOrder`).
-        b"window_tab_drop_targets_drag_id" => {
-            let payload: tab_drop_targets::Payload = read(request)?;
-            json!({ "id": tab_drop_targets::drag_id(&payload) })
-        }
-        b"window_tab_drop_targets_own_place" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                payload: tab_drop_targets::Payload,
-                #[serde(default)]
-                tabs: Vec<tab_drop_targets::StripTab>,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "place": tab_drop_targets::own_place(&facts.payload, &facts.tabs) })
-        }
-        b"window_tab_drop_targets_sidebar_kind" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                #[serde(default)]
-                hit: Option<tab_drop_targets::SidebarDrop>,
-                #[serde(default)]
-                refuses: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "proposal": tab_drop_targets::sidebar_kind(facts.hit.as_ref(), facts.refuses) })
-        }
-        b"window_tab_drop_targets_clamp_to_layout" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                point: tab_drop_targets::Point,
-                bounds: tab_drop_targets::Rect,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "point": tab_drop_targets::clamp_to_layout(facts.point, facts.bounds) })
-        }
-        b"window_tab_drop_targets_layout_kind" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                target: tab_drop_targets::LayoutTarget,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "kind": tab_drop_targets::layout_kind(facts.target) })
-        }
-        b"window_tab_drop_targets_tab_stays_put" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                #[serde(default)]
-                kind: Option<String>,
-                #[serde(default)]
-                home_keeps_tab: bool,
-            }
-            let facts: Facts = read(request)?;
-            let stays =
-                tab_drop_targets::tab_stays_put(facts.kind.as_deref(), facts.home_keeps_tab);
-            json!({
-                "kindStaysPut": tab_drop_targets::stays_put_kind(facts.kind.as_deref()),
-                "staysPut": stays,
-                "menuRemovals": tab_drop_targets::menu_removals(stays),
-            })
-        }
-        b"window_tab_drop_targets_merge_allowed" => {
-            let facts: tab_drop_targets::MergeFacts = read(request)?;
-            json!({ "allowed": tab_drop_targets::merge_allowed(&facts) })
-        }
-        b"window_tab_drop_targets_merge_hit_keeps" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                kind: tab_drop_targets::DropKind,
-                merges: bool,
-                #[serde(default)]
-                multi_view: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "keeps": tab_drop_targets::merge_hit_keeps(&facts.kind, facts.merges, facts.multi_view) })
-        }
-        b"window_tab_drop_targets_finish_closing" => {
-            let facts: tab_drop_targets::ClosingFacts = read(request)?;
-            json!({ "closing": tab_drop_targets::finish_closing(facts) })
-        }
-        b"window_tab_drop_targets_workspace_hit" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                #[serde(default)]
-                ids: Vec<String>,
-                #[serde(default)]
-                source_members: Vec<String>,
-                #[serde(default)]
-                is_group: bool,
-                #[serde(default)]
-                other_window: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({
-                "wholeGroup": tab_drop_targets::whole_group(facts.is_group, facts.other_window),
-                "dragsAllOfSource": tab_drop_targets::drags_all_of_source(&facts.ids, &facts.source_members),
-            })
-        }
-        b"window_tab_drop_targets_workspace_highlight" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                outcome: tab_drop_targets::WorkspaceOutcome,
-                #[serde(default)]
-                crosses_incognito: bool,
-                #[serde(default)]
-                has_hit: bool,
-                #[serde(default)]
-                has_beside: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "highlight": tab_drop_targets::workspace_highlight(facts.outcome, facts.crosses_incognito, facts.has_hit, facts.has_beside) })
-        }
-        b"window_tab_drop_targets_landing_frame" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                target: tab_drop_targets::Rect,
-                card: tab_drop_targets::Rect,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "frame": tab_drop_targets::landing_frame(facts.target, facts.card) })
-        }
-        b"window_tab_drop_targets_source_workspace_move" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                #[serde(default)]
-                last: Option<tab_drop_targets::LastDropKind>,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "move": tab_drop_targets::source_workspace_move(facts.last) })
-        }
-        b"window_tab_drop_targets_commit_choices" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                #[serde(default)]
-                empties_source_pane: bool,
-                #[serde(default)]
-                source_pane_id: String,
-                #[serde(default)]
-                splits_behind: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({
-                "emptiedPane": tab_drop_targets::emptied_pane(facts.empties_source_pane, &facts.source_pane_id),
-                "groupSplit": tab_drop_targets::group_split(facts.splits_behind, facts.empties_source_pane),
-            })
-        }
-        b"window_tab_drop_targets_reorder_continues" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                moved: usize,
-                count: usize,
-                has_step: bool,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "continues": tab_drop_targets::reorder_continues(facts.moved, facts.count, facts.has_step) })
         }
         // The strip's in-strip drag rules (the app's `TabStripView+Drag`): tear-off distance, trailing limit, held reorder, autoscroll, settled order.
         b"window_tab_strip_drag_past_tear_off" => {
