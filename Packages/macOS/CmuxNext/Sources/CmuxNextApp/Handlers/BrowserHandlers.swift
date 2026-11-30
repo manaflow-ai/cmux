@@ -140,7 +140,7 @@ enum BrowserHandlers {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
                 try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
-                                 agentDriven: NewAtPlacement.isAutomated(invocation.origin), context: context)
+                                 agentDriven: [ActionOrigin.cli, .mcp, .script].contains(invocation.origin), context: context)
             })
         }
     }
@@ -154,7 +154,6 @@ enum BrowserHandlers {
     ///
     /// Returns what the caller hands the registry (``ActionRegistry/settle(_:of:_:)``, or a bound handler's return).
     /// Where the daemon serves it the split and its tab show in the key's turn (BrowserTabSplitCommand); else one waiting effect (`daemonEcho`) opens the tab and moves it. Either failure is reported.
-    /// `agentDriven`: the CLI, MCP or a script asked for it; its new pane's pages fill no saved password (TabAgentMarks).
     static func splitBrowser(from pane: PaneController, direction: SplitDirection, url: URL? = nil, profile: String? = nil,
                              byPerson: Bool, agentDriven: Bool = false, context: AppActionContext) throws -> ActionEffect {
         let handle = pane.pane.handle, model = pane.pane

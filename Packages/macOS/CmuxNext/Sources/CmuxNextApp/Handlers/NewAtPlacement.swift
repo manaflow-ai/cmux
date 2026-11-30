@@ -52,16 +52,14 @@ enum NewAtPlacement {
         var aimed = invocation.onMachine(pane.daemon.machineID)
         aimed.target = ActionTargetRef(kind: .pane, id: pane.paneKey)
         // A browser the CLI, MCP or a script opens is an agent's: no saved password fills in it
-        // (TabLifecycle.newBrowser, plans/cmux-next/browser.md). Split Browser marks its new pane's pages where the
-        // daemon makes the tab in the split (`frontend-browser-tab-split-v1`); elsewhere an automated browser is
-        // made here, marked before its first load, then moved.
+        // (TabLifecycle.newBrowser, plans/cmux-next/browser.md). Split Browser marks it where the daemon splits
+        // (`splitsDirect`); elsewhere an automated browser is made here, marked before its first load, then moved.
         // A pane whose daemon does not make browser tabs makes a session-local one, which no daemon move can
         // take and which reports no surface: such a browser opens only in a new tab here.
         if kind == "browser", plan.op != .tab, !pane.daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue) {
             return .refused(RefusalStrings.needsDaemonCapability(DaemonCapability.frontendBrowserTabs.rawValue))
         }
-        let route = Self.route(kind, plan, origin: invocation.origin,
-                               splitsDirect: kind == "browser" && PaneBrowserTabOpener(controller: pane).opensInSplit)
+        let route = Self.route(kind, plan, origin: invocation.origin, splitsDirect: kind == "browser" && PaneBrowserTabOpener(controller: pane).opensInSplit)
         if route.ownCreate, inPlace(kind, plan.op, pane: pane, aimed, ctx) { return .done }
         madeThenMoved(kind, plan.op, from: pane, agentDriven: route.agentDriven, ctx)
         return .done
@@ -69,19 +67,11 @@ enum NewAtPlacement {
 
     /// How `kind` reaches `plan`'s place for a run from `origin`: by the kind's own create, or made here and
     /// moved, and whether the tab made here is marked agent-driven before its first load. A browser from the
-    /// CLI, MCP or a script is agent-driven; its own create at a new tab (openBrowser) marks it, and so does Split
-    /// Browser where the daemon makes the tab in the split (`splitsDirect`): made-then-moved drew it in this pane's
-    /// strip first, then in its split (Leo 2026-11-30: "it shouldn't play the top new tab thing appearing there then
-    /// appearing where it should be").
-    nonisolated static func route(_ kind: String, _ plan: NewPlacementPlan, origin: ActionOrigin,
-                                  splitsDirect: Bool = false) -> (ownCreate: Bool, agentDriven: Bool) {
-        let agentDriven = kind == "browser" && isAutomated(origin)
-        let marksItself = plan.op == .tab || (splitsDirect && [.split(edge: "right"), .split(edge: "bottom")].contains(plan.op))
-        return (plan.madeInPlace && !(agentDriven && !marksItself), agentDriven)
+    /// CLI, MCP or a script is agent-driven; its own create at a new tab (openBrowser) marks it, as Split Browser does where `splitsDirect` (Leo 2026-11-30: no ghost tab).
+    nonisolated static func route(_ kind: String, _ plan: NewPlacementPlan, origin: ActionOrigin, splitsDirect: Bool = false) -> (ownCreate: Bool, agentDriven: Bool) {
+        let agentDriven = kind == "browser" && [.cli, .mcp, .script].contains(origin)
+        return (plan.madeInPlace && !(agentDriven && !(plan.op == .tab || splitsDirect && [.split(edge: "right"), .split(edge: "bottom")].contains(plan.op))), agentDriven)
     }
-
-    /// The CLI, MCP or a script: a browser it opens is an agent's.
-    nonisolated static func isAutomated(_ origin: ActionOrigin) -> Bool { [.cli, .mcp, .script].contains(origin) }
 
     /// The kind's own create at `op`, in one daemon commit. False when the kind has none there.
     @MainActor static func inPlace(_ kind: String, _ op: NewPlacementPlan.Op, pane: PaneController, _ aimed: ActionInvocation,

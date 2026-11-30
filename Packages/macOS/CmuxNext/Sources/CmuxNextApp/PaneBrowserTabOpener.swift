@@ -195,11 +195,9 @@ struct PaneBrowserTabOpener {
 // MARK: Split
 
 extension PaneBrowserTabOpener {
-    /// Whether a browser tab of this pane can open straight in a new split of it (``BrowserTabSplitCommand``),
-    /// so LinkOpener never makes it here and moves it: the pane's daemon makes its browser tabs and serves the
-    /// split, and the pane is not Home's pinned dock. Any run, a person's or not: a run that may not change the
-    /// view (the CLI, MCP, a script without `focus`) splits the same way and only takes no focus (``openInSplit``),
-    /// as made-then-moved drew the tab in this pane's strip first (Leo 2026-11-30, ask c-08552f8ea0).
+    /// Whether a browser tab of this pane can open straight in a new split of it (``BrowserTabSplitCommand``), so it is
+    /// never made here and moved (Leo 2026-11-30: no ghost tab): the pane's daemon makes its browser tabs and serves the
+    /// split, and the pane is not Home's pinned dock. A run that may not change the view splits so too, taking no focus.
     var opensInSplit: Bool { splits && !controller.isOpenPinnedDockPane }
     /// Home's dock alone (``DaemonStore/isLonePinnedDock(_:)``): a tab aimed at it opens beside it in one commit, as a new chat does (NewChatPlacement).
     var opensBesideDockInSplit: Bool { splits && controller.daemon.supports(DaemonCapability.pinnedDockAlone.rawValue) && controller.daemon.store.isLonePinnedDock(controller.pane.handle) }
@@ -216,9 +214,7 @@ extension PaneBrowserTabOpener {
     private func openInSplit(_ split: BrowserTabSplitRequest, choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, // perf-hot: 10ms new-tab (the split shows in the click's turn)
                              profile: String?, notice: String?) {
         let controller = controller, cache = controller.services.cache, browserTabs = cache.browserTabs, model = controller.pane, machine = controller.daemon.machineID
-        // A run that may not change the view makes the same split and takes no focus (ActionRunScope).
-        let keepsFocus = split.keepsFocus || !ActionRunScope.viewChangeAllowed()
-        let intent = keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion, engine: controller.daemon.isLocal ? choice.engine.rawValue : nil, profile: browserTabs.resolveProfile(model, profile)) // with an engine its stand-in's page starts now, as openStandIn's
+        let keepsFocus = split.keepsFocus || !ActionRunScope.viewChangeAllowed(), intent = keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion, engine: controller.daemon.isLocal ? choice.engine.rawValue : nil, profile: browserTabs.resolveProfile(model, profile)) // with an engine its stand-in's page starts now, as openStandIn's
         let layout = controller.isPinnedDockPane ? nil : controller.workspace?.layoutModel // beside Home's dock it is a column: no even sizing
         let send = BenchSpans.measure("split.intend") { // an agent's split marks its new pane's pages agent-driven until the reply names its tab
             command.intendNow(on: controller.daemon, layout: layout, shown: controller.layoutPaneID, handOver: { standIn, made in if !(made.flatMap { controller.daemon.store.tab(surface: $0) }.map { cache.moveBrowser(standIn, to: $0) || cache.existingBrowser($0.id) != nil } ?? false) { cache.release(standIn) } }, minted: split.agentDriven ? { @MainActor in cache.markAgentDriven(pane: $0, machine: machine) } : nil,
