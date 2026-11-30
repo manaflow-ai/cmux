@@ -11,7 +11,6 @@ title = "Wire protocols stay in lockstep, old against new"
 about = "every message acpmux, cmux-mobile-link or cmux-remote adds is behind a new capability negotiated in the handshake, so an old peer and a new one still talk in both directions"
 needs = ["rust"]
 inputs = [
-  "ci/steps.d/wire-lockstep.toml",
   "cmux-tui/spec/wire/**",
   "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/acpmux/spec/**",
