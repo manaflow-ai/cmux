@@ -2338,19 +2338,9 @@ async fn dispatch_method(
             let agent_message = opts.provenance.is_some()
                 && !crate::prompt_provenance::is_unverified(opts.provenance.as_ref())
                 && !person_message;
-            if let Err(error) = prompt_preparation(
-                answer_due,
-                "agent_messages::person_prompt",
-                super::agent_messages::person_prompt(hub, conn, &s, agent_message),
-            )
-            .await
-            {
-                // The inline attachment guard is not installed until this preparation finishes.
-                // Keep prompt-owned uploads for the caller's retry, while the received inline
-                // folder (if any) is cleaned up by its own guard.
-                preserve_owned_uploads_for_retry(&mut owned);
-                return Err(error);
-            }
+            // Never waits on disk (its pairs' resume runs on its own task), so it is not one of
+            // the bounded preparations that can refuse the prompt.
+            super::agent_messages::person_prompt(hub, conn, &s, agent_message);
             // From here its own uploads go only if the session refuses it.
             let saved = crate::attach::Saved::with_owned(saved, &s.id, owned.take());
             opts.on_accepted = match &saved {
