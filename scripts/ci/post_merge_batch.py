@@ -1383,7 +1383,14 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
             continue
-        start = chain_start(good, first["head_sha"]) if chain_start else ""
+        try:
+            start = chain_start(good, first["head_sha"]) if chain_start else ""
+        except RuntimeError as err:
+            # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
+            # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
+            # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
+            skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
+            continue
         done = 0
         for p in mine:
             if start and not (p.get("display_title") or "").endswith(f" at {start}"):
