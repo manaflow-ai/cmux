@@ -131,6 +131,45 @@ import Testing
         #expect(budget.remaining == 100)
     }
 
+    @Test func aScreenOnlyReadCancelledDuringItsScreenGivesItsBytesBack() async throws {
+        // A full-screen app has no history, so the screen is the read's only capture.
+        let budget = RemoteTmuxFindWindowTextBudget(bytes: 100)
+        let script = ScriptedTmux(replies: [
+            "display-message": .lines(["0 80 1"]),
+            "capture-pane -p -J -t": .lines(["vim buffer"]),
+        ])
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.hasPrefix("capture-pane") { withUnsafeCurrentTask { $0?.cancel() } }
+            return await script.query(command)
+        })
+
+        let read = Task { await reader.read(paneId: 3, budget: budget) }
+
+        #expect(await read.value == nil)
+        #expect(budget.remaining == 100)
+    }
+
+    @Test func aReadCancelledDuringItsLastHistoryChunkGivesItsBytesBack() async throws {
+        // 100 rows at 80 columns read as one chunk, so cancelling during it leaves no
+        // later chunk to notice.
+        let budget = RemoteTmuxFindWindowTextBudget(bytes: 100)
+        let script = ScriptedTmux(replies: [
+            "display-message": .lines(["100 80 0"]),
+            "capture-pane -p -J -t": .lines(["screen"]),
+            "capture-pane -p -J -S": .lines(["history"]),
+        ])
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.contains(" -S ") { withUnsafeCurrentTask { $0?.cancel() } }
+            return await script.query(command)
+        })
+
+        let read = Task { await reader.read(paneId: 3, budget: budget) }
+
+        #expect(await read.value == nil)
+        #expect(budget.remaining == 100)
+        #expect(script.commands.filter { $0.contains(" -S ") }.count == 1)
+    }
+
     @Test func historyPastTheCapIsMarkedTruncated() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["900 80 0"]),
