@@ -1,6 +1,6 @@
 use super::{
-    idr_reason, stats_due, stats_held, viewer_silent_too_long, wants_ladder, REATTACH_GRACE_NS,
-    STILL_STATS_EVERY_NS,
+    REATTACH_GRACE_NS, STILL_STATS_EVERY_NS, idr_reason, stats_due, stats_held,
+    viewer_silent_too_long, wants_ladder,
 };
 use cmux_rd_core::flow::Rect;
 use cmux_rd_engine::{EncodeRequest, IdrReason};
@@ -41,7 +41,7 @@ fn a_silent_viewer_gets_no_stats_so_a_long_drop_cannot_fill_the_control_window()
 #[test]
 fn host_grace_matches_the_viewer_links_peer_lost_bound() {
     // Either side ending first loses the session, so the two bounds move together.
-    assert_eq!(super::REATTACH_GRACE_NS, cmux_rd_link::PEER_LOST_US * 1_000);
+    assert_eq!(REATTACH_GRACE_NS, cmux_rd_link::PEER_LOST_US * 1_000);
 }
 
 #[test]
