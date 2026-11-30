@@ -15,10 +15,10 @@
 #   Long cells (bg-600 and bg-3600 at n=16 are 2.7 h and 16 h in one process): one fleet job per seed range, e.g.
 #   for s in 0 4 8 12; do cmux-ci test --timeout 18000 -- bash scripts/measure/phone-mac-reconnect.sh \
 #     cells=bg-3600 n=4 seed=$s paths=direct loads=idle; done   # then merge the logs with the report script
-# leg=sim (a Mac with Xcode, or the fleet simulator queue): ResumeFromSwitchUITests' foreground cells (5 s and 60 s,
-# n=16 each), app foreground to the first terminal frame and first input:
+# leg=sim (a Mac with Xcode, or the fleet simulator queue): ResumeFromSwitchUITests foreground cells (1 s and 5 s n=20,
+# 60 s n=16, 300 s n=3), app foreground to the first terminal frame and first input:
 #   cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --arg test \
-#     --arg ui=ResumeFromSwitchUITests/testTerminalReconnectCells --artifact artifacts/ios-sim/evidence.zip
+#     --arg ui=ResumeFromSwitchUITests/testTerminalAway1and5,ResumeFromSwitchUITests/testTerminalAway60 --artifact artifacts/ios-sim/evidence.zip
 #   then: scripts/measure/phone-mac-reconnect-report.py LOGS... --markdown OUT.md --json OUT.json
 #
 # Out: .build/phone-mac-reconnect/{CELL.log,lines.txt,report.md,report.json}; the report's JSON is what the NOW source
