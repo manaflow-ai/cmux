@@ -3,6 +3,7 @@ public import CmuxNextControl
 import CmuxNextDevices
 import CmuxNextRemoteView
 import Foundation
+import QuartzCore
 import CmuxNextSettings
 
 /// `mac_screen.state` (every build; `cmux app mac-screens [--tab TAB]`): one row per Mac Screen
@@ -264,7 +265,19 @@ extension MacScreenPages {
                 "window_miniaturized": .bool(window.isMiniaturized),
                 "window_alpha": .number(Double(window.alphaValue)),
                 "window_level": .number(Double(window.level.rawValue)),
-                "app_active": .bool(NSApp.isActive)]
+                "app_active": .bool(NSApp.isActive),
+                "metal_layers": .array(metalLayers(in: window.contentView?.layer).map { (layer: CAMetalLayer) -> JSONValue in
+                    .object(["display_sync": .bool(layer.displaySyncEnabled), "hidden": .bool(layer.isHidden),
+                             "opacity": .number(Double(layer.opacity)),
+                             "drawable_size": .string(NSStringFromSize(layer.drawableSize))])
+                })]
+    }
+
+    /// Every `CAMetalLayer` under `layer`: whether each one is composited (display sync on, not hidden, opaque enough).
+    private static func metalLayers(in layer: CALayer?) -> [CAMetalLayer] {
+        guard let layer else { return [] }
+        let own = (layer as? CAMetalLayer).map { [$0] } ?? []
+        return own + (layer.sublayers ?? []).flatMap { metalLayers(in: $0) }
     }
 
     private static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {
