@@ -347,7 +347,7 @@ pub fn body(item: &LayoutItem) -> Value {
         "url" => {
             let mut body = json!({"type": "url", "url": value});
             if let Some(label) = &item.label {
-                body["title"] = json!(label);
+                put(&mut body, "title", json!(label));
             }
             body
         }
@@ -566,19 +566,19 @@ impl<'r> Planner<'r> {
             "look": section.look, "arrangement": arrangement.layout, "align": arrangement.align,
         });
         if let Some(gap) = arrangement.gap {
-            wire["gap"] = json!(gap);
+            put(&mut wire, "gap", json!(gap));
         }
         if let Some(title) = &section.title {
-            wire["title"] = json!(title);
+            put(&mut wire, "title", json!(title));
         }
         if let Some(columns) = arrangement.columns {
-            wire["columns"] = json!(columns);
+            put(&mut wire, "columns", json!(columns));
         }
         if let Some(max_rows) = section.max_rows {
-            wire["max_rows"] = json!(max_rows);
+            put(&mut wire, "max_rows", json!(max_rows));
         }
         if let Some(room) = &section.room {
-            wire["room"] = json!(room);
+            put(&mut wire, "room", json!(room));
         }
         self.siblings.insert(section.id.clone(), Vec::new());
         json!({"op": "section.add", "section": wire, "place": self.section_place(&section.id, &section.region, index)})
@@ -624,14 +624,14 @@ impl<'r> Planner<'r> {
         }
         let mut wire = json!({"id": item.id, "body": body(item), "shows_label": item.shows_label});
         if let Some(span) = item.span {
-            wire["span"] = json!(span);
+            put(&mut wire, "span", json!(span));
         }
         // A link, tab or app pinned in one space is that space's; other bands are not per space.
         if section == PINNED && item.item_ref.belongs_to_a_space() {
             let room =
                 item.room.as_deref().or(self.request.item_rooms.get(&item.id).map(String::as_str));
             if let Some(room) = room.or(self.request.room.as_deref()) {
-                wire["extra"] = json!({"room": room});
+                put(&mut wire, "extra", json!({"room": room}));
             }
         }
         let to = self.target(section, index, &item.id);
@@ -674,7 +674,7 @@ impl<'r> Planner<'r> {
         let mut to = json!({"section": section});
         match usize::try_from(index).ok().filter(|&i| i < list.len()) {
             Some(i) => {
-                to["before"] = json!(list[i]);
+                put(&mut to, "before", json!(list.get(i)));
                 list.insert(i, moving.to_owned());
             }
             None => list.push(moving.to_owned()),
@@ -693,13 +693,13 @@ impl<'r> Planner<'r> {
             return place;
         };
         if anchor.id != WORKSPACES {
-            place["before"] = json!(anchor.id);
+            put(&mut place, "before", json!(anchor.id));
         } else if let Some(first) =
             self.request.shown.as_ref().and_then(|s| s.machine_order.first())
         {
-            place["before"] = json!(first);
+            put(&mut place, "before", json!(first));
         } else {
-            place["index"] = json!(index);
+            put(&mut place, "index", json!(index));
         }
         place
     }
@@ -708,3 +708,10 @@ impl<'r> Planner<'r> {
 #[cfg(test)]
 #[path = "sidebar_layout_ops_tests.rs"]
 mod tests;
+
+/// Sets `key` on a JSON object (a no-op on anything else; every caller passes one).
+fn put(object: &mut Value, key: &str, value: Value) {
+    if let Some(map) = object.as_object_mut() {
+        map.insert(key.to_owned(), value);
+    }
+}
