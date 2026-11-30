@@ -68,9 +68,20 @@ restore() {
   bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
     || echo "clippy base seed: workspace delta not restored"
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
-  bash "$here/cargo-target-delta.sh" apply "$target" "$overlay" "$stamp" x86_64-unknown-linux-gnu \
-    || echo "clippy base seed: delta not applied"
+  local delta=""
+  if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \
+      && bash "$here/cargo-target-delta.sh" apply "$target" "$overlay" "$stamp" x86_64-unknown-linux-gnu; then
+    delta=applied
+  else
+    echo "clippy base seed: delta not applied"
+  fi
   rm -f -- "$stamp" "$stamp.list"
+  # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
+  # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
+  # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.
+  if [[ "$delta" == applied && -n "$(find "$target" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+    printf '%s\n' "$inputs" > "$target/.cmux-clippy-workspace-seed"
+  fi
   echo "clippy base seed: restore took $((SECONDS - start)) s into $target"
   return 0
 }

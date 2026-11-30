@@ -63,6 +63,20 @@ fn auto_with_autocloud_on_places_on_an_enrolled_idle_peer() {
     assert_eq!(route, Some(Route::Cloud(Machine::New)));
 }
 
+/// Every Auto choice is said, a start here too, so a signed-out host's caller learns why it
+/// stayed here: a line for a person, a `progress` object for `--json`, nothing when quiet.
+#[test]
+fn auto_says_why_it_starts_here() {
+    let (route, why) = pick(Ok(verdict(true)), Account::default, false);
+    assert_eq!(route, None);
+    let line = said(OutputMode::Human, &why).unwrap();
+    assert!(line.starts_with("Auto: this Mac is busy"), "{line}");
+    assert!(line.contains("cloud needs you signed in"), "{line}");
+    let progress: Value = serde_json::from_str(&said(OutputMode::Json, &why).unwrap()).unwrap();
+    assert!(progress["progress"].as_str().unwrap().starts_with("auto: "), "{progress}");
+    assert_eq!(said(OutputMode::Quiet, &why), None);
+}
+
 /// Auto weighs only a start a Cloud VM runs the same: no target named, nothing of this
 /// Mac's own in it.
 #[test]
