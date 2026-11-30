@@ -1314,6 +1314,27 @@ export function waitForCloudSpareReady(api: Pick<Api, "origin" | "bearer" | "tea
   });
 }
 
+/** A `cloud.machine.pausing` frame for `machine` in `team`, as the app reads it (CloudMachineWire.machinePausing). */
+export function cloudMachinePausingFrame(value: any, machine: string, team?: string): boolean {
+  return value?.t === "ephemeral" && value?.event === "cloud.machine.pausing" && value?.data?.machine === machine
+    && (!team || value?.data?.team === team);
+}
+
+/** Listen on the team's cloud wire for `machine`'s pausing frame (the app's park signal); returns the close. */
+export function listenCloudMachinePausing(api: Pick<Api, "origin" | "bearer" | "team">, machine: string, onFrame: () => void): () => void {
+  const url = `${api.origin.replace(/^http/, "ws")}/v1/wire/cloud`;
+  const protocols = ["cmux.wire.v1", ...(api.team ? [`team.${api.team}`] : [])];
+  let ws: any;
+  try { ws = new (globalThis as any).WebSocket(url, { protocols, headers: { authorization: `Bearer ${api.bearer}` } }); } catch { return () => {}; }
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "subscribe", after_seq: 0, pending: [] })));
+  ws.addEventListener("message", (message: any) => {
+    let value: any;
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    if (cloudMachinePausingFrame(value, machine, api.team)) onFrame();
+  });
+  return () => { try { ws.close(); } catch {} };
+}
+
 /** A spare's own record says it is up: running on a host, the same test prepareSpareLogin's next waitMachine makes. */
 export function spareRecordReady(m: any): boolean {
   return m?.status === "running" && Boolean(m?.host);
@@ -1660,6 +1681,46 @@ async function stackVmTenant(stack: { project: string; clientKey: string }, acce
   if (teams.status !== 200) return { team: null, why: `Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status} ${String(teams.body?.code ?? "")}` };
   const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
   return pickVmApiTenant(teams.body, me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null);
+}
+
+/**
+ * The cmux-vm VM behind a platform machine, found by its label through each of the account's Stack teams (the
+ * personal VM tenant, the selected team, then the rest), and a live read of its state (GET /v1/vms/{id} reads Freestyle
+ * /v5/vms/{id} on every call). Read-only: a session never changes a VM the platform made. The bearer is read per call,
+ * so a re-sign-in mid-run carries over.
+ */
+export async function findProviderVm(stack: { project: string; clientKey: string }, bearer: string | (() => string), backend: string, machine: string): Promise<{ vm: string; tried: string[]; read: (timeoutMs: number) => Promise<{ state: string; updatedAt?: string }> }> {
+  const origin = vmApiOrigin(backend);
+  if (!origin) throw new Error(`no VM API origin for backend ${backend}`);
+  const token = () => (typeof bearer === "string" ? bearer : bearer());
+  const headers = {
+    "x-stack-access-type": "client",
+    "x-stack-project-id": stack.project,
+    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    "x-stack-access-token": token(),
+  };
+  const teams = await http("GET", `${STACK_API}/api/v1/teams?user_id=me`, undefined, headers, 15_000);
+  if (teams.status !== 200) throw new Error(`Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status}`);
+  const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
+  const items: Record<string, any>[] = Array.isArray(teams.body?.items) ? teams.body.items : [];
+  const selected = me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null;
+  const rank = (t: Record<string, any>) => (t.client_read_only_metadata?.cmuxVmPersonalTenant === true ? 0 : t.id === selected ? 1 : 2);
+  const ids = items.filter((t) => typeof t.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(t.id)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id as string);
+  const tried: string[] = [];
+  for (const team of ids) {
+    const h = () => ({ authorization: `Bearer ${token()}`, "x-cmux-team-id": team });
+    const r = await http("GET", `${origin}/v1/vms?limit=10&label=${encodeURIComponent(`cmux_next_machine=${machine}`)}`, undefined, h(), 30_000);
+    const vm = r.status === 200 && Array.isArray(r.body?.items) ? r.body.items.find((v: any) => v?.labels?.cmux_next_machine === machine)?.id : undefined;
+    tried.push(`${team.slice(0, 8)}: HTTP ${r.status}${r.status === 200 ? ` ${r.body?.items?.length ?? 0} VMs` : ""}`);
+    if (typeof vm !== "string") continue;
+    const read = async (timeoutMs: number) => {
+      const g = await http("GET", `${origin}/v1/vms/${encodeURIComponent(vm)}`, undefined, h(), timeoutMs);
+      if (g.status !== 200) return { state: `unread (HTTP ${g.status} ${String(g.body?.code ?? g.body?.error?.code ?? g.body?.error ?? "").slice(0, 60)})` };
+      return { state: String(g.body?.state ?? "unread (no state)"), updatedAt: String(g.body?.updatedAt ?? "") };
+    };
+    return { vm, tried, read };
+  }
+  throw new Error(`no cmux-vm VM labelled cmux_next_machine=${machine} in the account's ${ids.length} Stack teams (${tried.join("; ") || "none"})`);
 }
 
 /**
@@ -6583,6 +6644,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (wakeScope && (wakeEchoN < 1 || keep || preclaim || argv.includes("--app-cli"))) throw new Error("--wake-cleanup-record requires a new wake-echo machine");
   const wakeEchoHoldMs = Number(argValue("--wake-echo-hold", argv) ?? 5) * 1000;
   const wakeEchoDeadline = argValue("--wake-echo-deadline", argv);
+  // --wake-echo-provider-poll MS (diagnostic, off by default): each cycle also reads the provider's own state of the VM
+  // (cmux-vm GET /v1/vms/{id}, a live Freestyle read) every MS from just before the pause until the start answers.
+  const wakeEchoProviderPollMs = Number(argValue("--wake-echo-provider-poll", argv) ?? 0);
+  if (!Number.isInteger(wakeEchoProviderPollMs) || (wakeEchoProviderPollMs !== 0 && (wakeEchoProviderPollMs < 50 || wakeEchoProviderPollMs > 10_000))) throw new Error("--wake-echo-provider-poll takes 50..10000 ms");
   const resumeFill = Number(argValue("--resume-fill", argv) ?? 0);
   if (!Number.isFinite(resumeFill) || resumeFill < 0 || resumeFill > 80) throw new Error("--resume-fill must be 0..80 percent");
   // --resume-deadline EPOCH_S: the matrix takes no sample it cannot finish by then (each pause length its even share of
@@ -7424,8 +7489,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // daemon at both ends: run 46158958288's updater swapped it mid-run (c6cd14b5 -> d788eb8c).
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
+        // The provider's own read (--wake-echo-provider-poll): the platform made the VM in its cmux-vm tenant, one of the
+        // account's Stack teams (vmapi/CloudProvider.ts labels it cmux_next_machine=<machine id>). Found once here, so a
+        // session that cannot read it fails in the first minutes, not after 50 cycles.
+        const providerState = wakeEchoProviderPollMs > 0
+          ? (await J.step("wake-echo provider read", async () => {
+            const found = await findProviderVm(stack, () => api.bearer, backend.name, created.id);
+            const first = await found.read(10_000);
+            meta.provider_poll = { every_ms: wakeEchoProviderPollMs, vm: found.vm, tried: found.tried, first };
+            log(`wake-echo provider read: ${found.vm} ${JSON.stringify(first)} (tried ${found.tried.join(", ")})`);
+            if (first.state.startsWith("unread")) throw new Error(`the provider's read of ${found.vm}: ${first.state}`);
+            return { value: found.read, detail: `${found.vm} reads ${first.state}, every ${wakeEchoProviderPollMs} ms through each pause` };
+          }))
+          : undefined;
         cycles = await runWakeEcho({
           exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
+          ...(providerState ? { providerState, providerPollMs: wakeEchoProviderPollMs } : {}),
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
           status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
@@ -8969,6 +9048,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             });
             if (!m?.pause_reason) throw new Error(`the machine read paused with no pause_reason (a person's pause, which no send wakes): ${short(machineStopFields(m))}`);
           },
+          // CMUX_RESUME_MATRIX_PARK=0: hold the dial through the pause, as cmux-tui's carrier does (the resume matrix's
+          // held shards, with and without CMUX_CARRIER_PAUSING_GATE=1), instead of parking on the frame as the app does.
+          pausingFrame: process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined : (onFrame) => listenCloudMachinePausing(api, created.id, onFrame),
+          heldClient: process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate" : "held",
           platformResume: platformStart,
           resumeRoute,
           platformSync: () => syncRunning(
