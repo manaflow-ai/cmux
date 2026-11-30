@@ -330,9 +330,21 @@ step("target online", online, **({} if online else {"why": f"{ARGS.target} not l
 if not online:
     finish(3)
 
-# 3. Viewing in Full Control.
-t_view = time.monotonic()
-code, _, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
+# 3. Viewing in Full Control. The app's Screen Sharing list refreshes on its own clock, after `device list`
+# already shows the target connected: run 46332943024's open, 0 s after that, was refused with "Screen Sharing
+# does not list it yet". Retry the open while that is the refusal (no tab opened), up to 300 s; the timing
+# starts at the open that was taken.
+list_deadline = time.monotonic() + 300
+not_listed_tries = 0
+while True:
+    t_view = time.monotonic()
+    code, out, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
+    if code == 0 or "does not list it yet" not in f"{out}{err}" or time.monotonic() >= list_deadline:
+        break
+    not_listed_tries += 1
+    time.sleep(10)
+if not_listed_tries:
+    say(f"open waited for Screen Sharing to list {ARGS.target}: {not_listed_tries} refusal(s)")
 code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
