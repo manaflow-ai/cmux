@@ -35,6 +35,9 @@ CAS_PATHS = [
     "tests/test_cas_acpmux_update_replay.py",
     "tests/test_cas_replay_workflow.py",
     "tests/test_verify_cas_replay_artifact.py",
+    ".github/actions/r2-artifact/download/action.yml",
+    ".github/actions/r2-artifact/upload/action.yml",
+    ".github/actions/setup-cmux-tui-rust/action.yml",
 ]
 
 
@@ -75,6 +78,9 @@ class CasReplayWorkflow(unittest.TestCase):
             "tests/test_cas_acpmux_update_replay.py",
             "tests/test_cas_replay_workflow.py",
             "tests/test_verify_cas_replay_artifact.py",
+            ".github/actions/r2-artifact/download/action.yml",
+            ".github/actions/r2-artifact/upload/action.yml",
+            ".github/actions/setup-cmux-tui-rust/action.yml",
         ])
         self.assertEqual(trigger["pull_request"]["paths"], CAS_PATHS)
         self.assertIn("workflow_dispatch", trigger)
