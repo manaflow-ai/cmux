@@ -148,7 +148,6 @@ HEAVY_SCENES = {
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
-    "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
@@ -159,7 +158,6 @@ HEAVY_HOST_SOURCES = {
     "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
     "UiActionsHost": ("action-menus",),
-    "UiAccountsHost": ("accounts-section",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
@@ -176,7 +174,6 @@ SWIFT_SCENES = {
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus",),
-    "CmuxNextAccounts": ("accounts-section",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
 # page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
@@ -230,8 +227,6 @@ PUBLISH_FIELDS = ("repo", "head_sha", "branch", "pushed_at", "ui_files", "recipi
                   "synthetic", "before_cached", "before_s")
 # Bounds, seconds.
 FETCH_SECONDS = 180
-SHALLOW_FETCH_SECONDS = 60  # a depth-1 fetch by id is about 1 s; past this the branch fetch takes over
-SHALLOW_FETCH = os.environ.get("UI_PREVIEW_SHALLOW_FETCH", "1") != "0"
 COLD_BUILD_SECONDS = 45 * 60
 BUILD_SECONDS = 15 * 60
 SHOOT_SECONDS = 180
@@ -302,13 +297,6 @@ GALLERY_UP_SECONDS = 180
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
 SEND_SECONDS = 60
-# The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
-# long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
-# and NOW read a census copy an hour old, counting posted looks as uncovered.
-PUBLISH_SECONDS = 240
-# A fetch step slower than this says which step and refs it was, so the fetch tail (p95 38.6 s, max 176 s on 11-29,
-# every one of them the brokered branch fetch) can be put on a cause.
-FETCH_SLOW_S = 15
 # The look's pictures also go to the push's PR on pr-media (the broker's `media` call: its privacy check, then
 # raw.githubusercontent.com), because the tailnet URL is unreachable from fleet lanes: no ACL grant gives them
 # the worker's port (fs-agent-lane-28's four fetches of 100.109.110.90:8765 timed out at 25 s each, 2026-11-28).
@@ -1076,9 +1064,6 @@ class Worker:
         --filter=blob:none: an option the brokered fetch does not carry" (lane-1/2, 2026-11-26). The blob-less
         clone's own config (remote.origin.partialclonefilter) keeps a plain git's fetch blob-less."""
         missing = [s for s in dict.fromkeys(shas) if not self.has_commit(s)]
-        if missing and SHALLOW_FETCH:
-            self.fetch_shallow(missing)
-            missing = [s for s in missing if not self.has_commit(s)]
         names = [b for b in dict.fromkeys(branches) if b and BRANCH_NAME.match(b) and b != BASE_BRANCH]
         for step in (names, [BASE_BRANCH]):
             if not missing:
@@ -1088,42 +1073,14 @@ class Worker:
             with self.fetching(*(f"ref:{b}" for b in step)):
                 missing = [s for s in missing if not self.has_commit(s)]
                 if missing:
-                    began = time.monotonic()
                     self.fetch_branches(*step)
-                    took = time.monotonic() - began
-                    if took > FETCH_SLOW_S:
-                        log(f"fetch slow: {took:.1f} s for {' '.join(step)} ({len(missing)} commit(s) missing)")
             missing = [s for s in missing if not self.has_commit(s)]
         if missing:
             with self.fetching(*(f"id:{s}" for s in missing)):
                 missing = [s for s in missing if not self.has_commit(s)]
                 if missing:
-                    began = time.monotonic()
                     git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "origin", *missing,
                         timeout=FETCH_SECONDS)
-                    took = time.monotonic() - began
-                    if took > FETCH_SLOW_S:
-                        log(f"fetch slow: {took:.1f} s by id for {' '.join(m[:12] for m in missing)}")
-
-    def fetch_shallow(self, shas: list[str]) -> None:
-        """SHAS by id at depth 1, one fetch: a look reads a head's tree and the diff against its base's tree, never
-        their history, so the pack is two commits' trees whatever the distance to what the clone holds. The branch
-        fetch sent every commit and tree between the clone's haves and the tip: fetch p95 38.6 s, max 176 s on 11-28/29
-        (369 posts), while the same head by id at depth 1 took 0.9 s against a clone 5800 commits behind (32 s by
-        branch). The cache passes a blob-less clone's fetch straight to GitHub (cmux-partial-only), so the pack's
-        size is the whole cost. A refusal or a miss falls through to the branch fetches, which stay the fallback."""
-        with self.fetching(*(f"id:{s}" for s in shas)):
-            shas = [s for s in shas if not self.has_commit(s)]
-            if not shas:
-                return
-            began = time.monotonic()
-            try:
-                git(self.clone, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--depth=1", "origin", *shas,
-                    timeout=SHALLOW_FETCH_SECONDS)
-            except LookError as err:
-                log(f"shallow fetch {shas[0][:12]}: {err}; falling back to the branch fetch")
-                return
-            log(f"shallow fetch {len(shas)} id(s): {time.monotonic() - began:.1f} s")
 
     def fetch_branches(self, *branches: str | None) -> None:
         """BRANCHES' tips into the clone as refs/remotes/origin/B (the caller holds their `ref:` locks, or needs
@@ -2234,7 +2191,7 @@ class Worker:
         if not argv:
             return
         try:
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=PUBLISH_SECONDS)
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=SEND_SECONDS)
         except (OSError, subprocess.SubprocessError) as err:
             log(f"publish: {err}")
             return
@@ -2277,7 +2234,7 @@ class Publisher:
                     self.runs += 1
                     self.cv.notify_all()
 
-    def flush(self, timeout: float = PUBLISH_SECONDS * 2) -> bool:
+    def flush(self, timeout: float = SEND_SECONDS * 2) -> bool:
         """Waits for the publishes asked for so far (a one-shot command before it exits); False past TIMEOUT."""
         deadline = time.monotonic() + timeout
         with self.cv:
@@ -2823,7 +2780,7 @@ def command_publish(args) -> int:
     try:
         text = publish_doc(json.loads(Path(args.file).read_text()))
         lane_gh_call("state_put", {"name": "now-census", "files": {f"ui-preview/{args.host}.json": text}},
-                     PUBLISH_SECONDS - 10, repo="manaflow-ai/cmuxterm-hq")
+                     SEND_SECONDS, repo="manaflow-ai/cmuxterm-hq")
     except (OSError, ValueError, LookError) as err:
         print(f"ui-preview-worker: publish: {err}", file=sys.stderr)
         return 1

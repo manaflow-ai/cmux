@@ -495,58 +495,11 @@ class IdleGpuDiskTests(unittest.TestCase):
         got = {r["name"]: r for r in cron.idle_rows(rep)}
         self.assertEqual(got[cron.DISK_ROW]["window"], "settled-launch")
 
-    def test_the_worst_window_splits_its_writers_report_only(self):
-        rep = self.report()
-        rep["samples"][1]["kinds"]["acpmux-daemon"]["logical_write_mb_per_h"] = 22.1
-        got = {r["name"]: r for r in cron.idle_rows(rep)}
-        phys = got[cron.BREAKDOWN_PREFIX + "disk_write_mb_per_h.acpmux-daemon"]
-        self.assertEqual((phys["p95"], phys["window"]), (2.5, "idle-10"))
-        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "disk_write_mb_per_h.tui-daemon"]["p95"], 0.75)
-        self.assertEqual(got[cron.BREAKDOWN_PREFIX + "logical_write_mb_per_h.acpmux-daemon"]["p95"], 22.1)
-        self.assertNotIn(cron.BREAKDOWN_PREFIX + "logical_write_mb_per_h.tui-daemon", got, "no reading, no row")
-        for name in got:
-            if ".disk_write_mb_per_h." in name or ".logical_write_mb_per_h." in name:
-                self.assertTrue(perf_cron.REPORT_ONLY_ROW_RE.match(name), name)
-
     def test_the_part_asks_for_gpu_counters(self):
         import argparse
         ns = argparse.Namespace(app="/A.app", agents="10", settle="20", measure="30", settled_at="150", no_app_vm=False,
                                 app_vm_stacks=None)
         self.assertIn("--gpu", cron.bench_cmd(ns, "/r.json"))
-
-
-class EngineTests(unittest.TestCase):
-    """memory-per-chat: a run whose app fell back to WebKit (no Chromium) is not the app's ratio (step 372cc971)."""
-
-    WEBKIT_EMPTY = sample("idle-launch", 1, {"app": (1, 176.0), "webkit-webcontent": (3, 518.0)})
-    WEBKIT_TEN = sample("idle-10", 10, {"app": (1, 180.0), "webkit-webcontent": (6, 1106.0)})
-
-    def test_chromium_run_is_the_app(self):
-        self.assertIsNone(cron.engine_missing({"samples": [EMPTY, TEN]}))
-
-    def test_webkit_only_run_names_the_fallback(self):
-        why = cron.engine_missing({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]})
-        self.assertIn("WebKit fallback", why)
-        self.assertIn("3 webkit-webcontent", why)
-
-    def test_no_sample_leaves_it_to_the_empty_check(self):
-        self.assertIsNone(cron.engine_missing({}))
-
-    def test_main_fails_a_webkit_run(self):
-        import json
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
-                with open(cmd[cmd.index("--out") + 1], "w") as f:
-                    json.dump({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]}, f)
-                return mock.Mock(returncode=0)
-            out_json = os.path.join(folder, "report.json")
-            with mock.patch.object(cron.subprocess, "run", side_effect=bench), mock.patch("builtins.print"), \
-                    mock.patch.object(cron.sys, "stderr"):
-                self.assertEqual(cron.main(["--app", "/x.app", "--json", out_json, "--settled-at", "0"]), 1)
-            with open(out_json) as f:
-                written = json.load(f)
-        self.assertTrue(any("WebKit fallback" in m for m in written["incomplete"]))
 
 
 if __name__ == "__main__":

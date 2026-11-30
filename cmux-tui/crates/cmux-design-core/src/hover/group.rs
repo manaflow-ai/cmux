@@ -223,7 +223,7 @@ pub fn summary(
                     .filter(|t| !t.trim().is_empty())
                     .collect();
                 let limit = usize::try_from(options.max_members.max(1)).unwrap_or(usize::MAX);
-                let shown = titled.get(..titled.len().min(limit)).unwrap_or_default();
+                let shown = &titled[..titled.len().min(limit)];
                 let mut lines = vec![strings::count(kind, members.len())];
                 lines.extend(shown.iter().map(|t| format!("\u{2022} {t}")));
                 if titled.len() > shown.len() {
@@ -317,7 +317,7 @@ fn status(members: &[Member]) -> Block {
 
 /// `joined(_:)`: the first four, then " +N more".
 pub fn joined(values: &[String]) -> String {
-    let shown = values.get(..values.len().min(MAX_LISTED)).unwrap_or_default().join(", ");
+    let shown = values[..values.len().min(MAX_LISTED)].join(", ");
     if values.len() > MAX_LISTED {
         format!("{shown} {}", strings::more(values.len() - MAX_LISTED))
     } else {

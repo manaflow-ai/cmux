@@ -156,19 +156,6 @@ on:
       - cmux-next-ios/rust/rust-toolchain.toml
       - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**
       - scripts/ios-ffi-bindings.sh
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - scripts/ci/cmux_next_media_runner.py
-      - scripts/ci/init-submodule.sh
-      - scripts/ci/machine-channel-warm-target.sh
-      - scripts/ci/reset-stale-submodules.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/build-optchat-inspector-web.sh
-      - scripts/cmux-next/build-web-bundles.sh
-      - scripts/cmux-next/judge-action-exports.sh
-      - scripts/cmux-next/private-bun.sh
-      - scripts/install-zig-ci.sh
-      - scripts/select-ci-xcode.sh
 
 # At most one run in flight and one waiting per branch, with no GitHub read: a newer push replaces the waiting run,
 # and the run that starts diffs from the last successful one (base-autofix-since.sh), so it covers every replaced
@@ -256,7 +243,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             /scripts/cmux-next/base-autofix-push-preflight.sh
             .gitmodules
           sparse-checkout-cone-mode: false

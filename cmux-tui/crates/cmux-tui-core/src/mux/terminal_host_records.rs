@@ -44,7 +44,7 @@ pub(super) fn schedule_discovered_terminal_host_cleanup(
     terminal_id: String,
     incarnation: Option<String>,
 ) {
-    let name = format!("terminal-discovered-clean-{terminal_id}");
+    let name = format!("terminal-discovered-clean-{}", terminal_id);
     let fallback_root = root.clone();
     let fallback_terminal_id = terminal_id.clone();
     let fallback_incarnation = incarnation.clone();

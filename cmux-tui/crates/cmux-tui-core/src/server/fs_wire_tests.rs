@@ -823,7 +823,8 @@ fn on_a_machine_of_ones_own_a_classic_dial_sends_no_data_frame() {
 #[test]
 fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_commands() {
     use crate::server::RemoteGate;
-    let peer = RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
+    let peer =
+        crate::server::RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
     for cmd in [
         "cloud.repo.add",
         "cloud.repo.list",
@@ -831,7 +832,9 @@ fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_comman
         "cloud.repo.sync",
         "cloud.repo.wait_github",
     ] {
-        assert!(FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string()));
+        assert!(
+            crate::server::FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string())
+        );
     }
     for value in [
         json!({"cmd":"cloud.repo.local"}),
@@ -840,6 +843,6 @@ fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_comman
         json!({"cmd":"cloud.repo.add","protocol":"cmux.protocol/2"}),
         json!({"cmd":"ping","note":"cloud.repo.add"}),
     ] {
-        assert!(!FsGate.admit(&peer, &value.to_string()));
+        assert!(!crate::server::FsGate.admit(&peer, &value.to_string()));
     }
 }

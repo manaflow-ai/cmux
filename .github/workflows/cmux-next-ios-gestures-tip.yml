@@ -17,8 +17,6 @@ on:
       - "scripts/ci/cmux-next-ios-sim.sh"
       - ".github/workflows/cmux-next-ios-gestures.yml"
       - ".github/workflows/cmux-next-ios-gestures-tip.yml"
-      # Scripts its steps run: a fix to one re-runs this workflow on the base.
-      - "scripts/ci/ios_sim_run.py"
 
 permissions: {}
 

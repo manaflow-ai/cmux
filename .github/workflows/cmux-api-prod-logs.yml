@@ -2,8 +2,8 @@ name: cmux-api production logs
 
 # Why did production refuse that? cmux-api (production) persists its Workers Logs; this reads one UTC window of
 # them (Workers observability telemetry query). The public log and summary contain only row_count and a private
-# HQ comment pointer, never row bodies or a public Actions artifact. Rows are comments on the UTC day's one store
-# issue, filed closed (readable at the pointer, out of HQ's open list; no issue per run). Before querying, the reader verifies that HQ is private. Even the private payload keeps exact account scoping and typed default-deny projection.
+# HQ issue pointer, never row bodies or a public Actions artifact. The issue is filed closed (readable at the
+# pointer, out of HQ's open list). Before querying, the reader verifies that HQ is private. Even the private payload keeps exact account scoping and typed default-deny projection.
 # Prod 2026-11-11: `cmux auth token` refused the app's own team as "not a member", and no agent could read the
 # Worker's log lines without a person's dashboard login.
 # Dispatch only, from feat-cmux-next. Existing credentials only: Cloudflare read and the HQ-only issues-write

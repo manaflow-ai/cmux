@@ -141,7 +141,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
-import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
@@ -158,8 +158,6 @@ export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb:
 export const DEFAULT_SIZE_STEP = "default machine size";
 /** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
 export const MACHINE_REQUEST_STEP = "break glass: machine request";
-/** The break-glass keep-warm step: `cmux machine keep-warm` holds off the idle pause for an hour (billed, its $/h said), then 0 ends it. */
-export const KEEP_WARM_STEP = "break glass: keep warm";
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -1314,27 +1312,6 @@ export function waitForCloudSpareReady(api: Pick<Api, "origin" | "bearer" | "tea
   });
 }
 
-/** A `cloud.machine.pausing` frame for `machine` in `team`, as the app reads it (CloudMachineWire.machinePausing). */
-export function cloudMachinePausingFrame(value: any, machine: string, team?: string): boolean {
-  return value?.t === "ephemeral" && value?.event === "cloud.machine.pausing" && value?.data?.machine === machine
-    && (!team || value?.data?.team === team);
-}
-
-/** Listen on the team's cloud wire for `machine`'s pausing frame (the app's park signal); returns the close. */
-export function listenCloudMachinePausing(api: Pick<Api, "origin" | "bearer" | "team">, machine: string, onFrame: () => void): () => void {
-  const url = `${api.origin.replace(/^http/, "ws")}/v1/wire/cloud`;
-  const protocols = ["cmux.wire.v1", ...(api.team ? [`team.${api.team}`] : [])];
-  let ws: any;
-  try { ws = new (globalThis as any).WebSocket(url, { protocols, headers: { authorization: `Bearer ${api.bearer}` } }); } catch { return () => {}; }
-  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "subscribe", after_seq: 0, pending: [] })));
-  ws.addEventListener("message", (message: any) => {
-    let value: any;
-    try { value = JSON.parse(String(message.data)); } catch { return; }
-    if (cloudMachinePausingFrame(value, machine, api.team)) onFrame();
-  });
-  return () => { try { ws.close(); } catch {} };
-}
-
 /** A spare's own record says it is up: running on a host, the same test prepareSpareLogin's next waitMachine makes. */
 export function spareRecordReady(m: any): boolean {
   return m?.status === "running" && Boolean(m?.host);
@@ -1681,46 +1658,6 @@ async function stackVmTenant(stack: { project: string; clientKey: string }, acce
   if (teams.status !== 200) return { team: null, why: `Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status} ${String(teams.body?.code ?? "")}` };
   const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
   return pickVmApiTenant(teams.body, me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null);
-}
-
-/**
- * The cmux-vm VM behind a platform machine, found by its label through each of the account's Stack teams (the
- * personal VM tenant, the selected team, then the rest), and a live read of its state (GET /v1/vms/{id} reads Freestyle
- * /v5/vms/{id} on every call). Read-only: a session never changes a VM the platform made. The bearer is read per call,
- * so a re-sign-in mid-run carries over.
- */
-export async function findProviderVm(stack: { project: string; clientKey: string }, bearer: string | (() => string), backend: string, machine: string): Promise<{ vm: string; tried: string[]; read: (timeoutMs: number) => Promise<{ state: string; updatedAt?: string }> }> {
-  const origin = vmApiOrigin(backend);
-  if (!origin) throw new Error(`no VM API origin for backend ${backend}`);
-  const token = () => (typeof bearer === "string" ? bearer : bearer());
-  const headers = {
-    "x-stack-access-type": "client",
-    "x-stack-project-id": stack.project,
-    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
-    "x-stack-access-token": token(),
-  };
-  const teams = await http("GET", `${STACK_API}/api/v1/teams?user_id=me`, undefined, headers, 15_000);
-  if (teams.status !== 200) throw new Error(`Stack GET /api/v1/teams?user_id=me: HTTP ${teams.status}`);
-  const me = await http("GET", `${STACK_API}/api/v1/users/me`, undefined, headers, 15_000).catch(() => null);
-  const items: Record<string, any>[] = Array.isArray(teams.body?.items) ? teams.body.items : [];
-  const selected = me?.status === 200 ? me.body?.selected_team_id ?? me.body?.selected_team?.id : null;
-  const rank = (t: Record<string, any>) => (t.client_read_only_metadata?.cmuxVmPersonalTenant === true ? 0 : t.id === selected ? 1 : 2);
-  const ids = items.filter((t) => typeof t.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(t.id)).sort((a, b) => rank(a) - rank(b)).map((t) => t.id as string);
-  const tried: string[] = [];
-  for (const team of ids) {
-    const h = () => ({ authorization: `Bearer ${token()}`, "x-cmux-team-id": team });
-    const r = await http("GET", `${origin}/v1/vms?limit=10&label=${encodeURIComponent(`cmux_next_machine=${machine}`)}`, undefined, h(), 30_000);
-    const vm = r.status === 200 && Array.isArray(r.body?.items) ? r.body.items.find((v: any) => v?.labels?.cmux_next_machine === machine)?.id : undefined;
-    tried.push(`${team.slice(0, 8)}: HTTP ${r.status}${r.status === 200 ? ` ${r.body?.items?.length ?? 0} VMs` : ""}`);
-    if (typeof vm !== "string") continue;
-    const read = async (timeoutMs: number) => {
-      const g = await http("GET", `${origin}/v1/vms/${encodeURIComponent(vm)}`, undefined, h(), timeoutMs);
-      if (g.status !== 200) return { state: `unread (HTTP ${g.status} ${String(g.body?.code ?? g.body?.error?.code ?? g.body?.error ?? "").slice(0, 60)})` };
-      return { state: String(g.body?.state ?? "unread (no state)"), updatedAt: String(g.body?.updatedAt ?? "") };
-    };
-    return { vm, tried, read };
-  }
-  throw new Error(`no cmux-vm VM labelled cmux_next_machine=${machine} in the account's ${ids.length} Stack teams (${tried.join("; ") || "none"})`);
 }
 
 /**
@@ -2093,46 +2030,28 @@ export function preclaimPhasesText(phases: PreclaimPhases | undefined): string {
 }
 
 /** A claim's bounded wait for a ready spare: how long, how many warms, and whether the bound ran out first. */
-export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null; misses?: string };
-
-/**
- * The warms that named no spare during a wait, each distinct warmMiss once with its count in first-seen order
- * (`3x reason spare.none; spares 0, 1x reason spare.owner`). A passing row waited 146-178 s over 8-10 warms on
- * prod (runs 46332232913, 46334606420) and named none of them, so the refill gate it waited on was never seen.
- */
-export function spareMissesText(misses: readonly string[]): string | undefined {
-  const counts = new Map<string, number>();
-  for (const m of misses) counts.set(m, (counts.get(m) ?? 0) + 1);
-  return counts.size ? [...counts].map(([m, n]) => `${n}x ${m}`).join(", ") : undefined;
-}
+export type SpareWait = { waited_ms: number; attempts: number; cold_after_wait: boolean; ready_by: "warm" | "claim_path" | null };
 
 /**
  * --spare-wait: before a claim, ask the warm (the same warm-spare the claim path reads) until it names a ready spare, for at
  * most budgetMs, so a one-spare pool can refill between claims and a burst tests make-before-break rather than refill speed.
  * With no budget it asks once (wait null). When the bound runs out the claim still goes ahead, marked cold_after_wait.
  */
-function missesOf(missed: readonly string[]): { misses?: string } {
-  const misses = spareMissesText(missed);
-  return misses ? { misses } : {};
-}
-
-export async function waitForReadySpare<T extends { spare: string | null; warmMiss?: string }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
+export async function waitForReadySpare<T extends { spare: string | null }>(prepare: () => Promise<T>, budgetMs: number, opts: { pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; ready?: (ms: number) => Promise<string | null> } = {}): Promise<{ prepared: T; wait: SpareWait | null }> {
   if (!(budgetMs > 0)) return { prepared: await prepare(), wait: null };
   const pollMs = opts.pollMs ?? 15_000;
   const now = opts.now ?? Date.now;
   const pause = opts.sleep ?? sleep;
   const started = now();
-  const missed: string[] = [];
   for (let attempts = 1; ; attempts++) {
     const prepared = await prepare();
     const waited = now() - started;
-    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm", ...missesOf(missed) } };
-    if (prepared.warmMiss) missed.push(prepared.warmMiss);
-    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null, ...missesOf(missed) } };
+    if (prepared.spare !== null) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: false, ready_by: "warm" } };
+    if (waited + pollMs > budgetMs) return { prepared, wait: { waited_ms: waited, attempts, cold_after_wait: true, ready_by: null } };
     // Between warms, listen for the claim path's own ready spare (waitForAnySpareReady): one the claim takes counts as
     // ready even when the warm named none, so the claim goes now and the warm's miss stays on the row (warm_named).
     if (!opts.ready) { await pause(pollMs); continue; }
-    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path", ...missesOf(missed) } };
+    if (await opts.ready(pollMs) !== null) return { prepared, wait: { waited_ms: now() - started, attempts, cold_after_wait: false, ready_by: "claim_path" } };
   }
 }
 
@@ -4265,7 +4184,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, KEEP_WARM_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -6644,10 +6563,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (wakeScope && (wakeEchoN < 1 || keep || preclaim || argv.includes("--app-cli"))) throw new Error("--wake-cleanup-record requires a new wake-echo machine");
   const wakeEchoHoldMs = Number(argValue("--wake-echo-hold", argv) ?? 5) * 1000;
   const wakeEchoDeadline = argValue("--wake-echo-deadline", argv);
-  // --wake-echo-provider-poll MS (diagnostic, off by default): each cycle also reads the provider's own state of the VM
-  // (cmux-vm GET /v1/vms/{id}, a live Freestyle read) every MS from just before the pause until the start answers.
-  const wakeEchoProviderPollMs = Number(argValue("--wake-echo-provider-poll", argv) ?? 0);
-  if (!Number.isInteger(wakeEchoProviderPollMs) || (wakeEchoProviderPollMs !== 0 && (wakeEchoProviderPollMs < 50 || wakeEchoProviderPollMs > 10_000))) throw new Error("--wake-echo-provider-poll takes 50..10000 ms");
   const resumeFill = Number(argValue("--resume-fill", argv) ?? 0);
   if (!Number.isFinite(resumeFill) || resumeFill < 0 || resumeFill > 80) throw new Error("--resume-fill must be 0..80 percent");
   // --resume-deadline EPOCH_S: the matrix takes no sample it cannot finish by then (each pause length its even share of
@@ -7262,7 +7177,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const { prepared: got, wait } = await waitForReadySpare(() => warmSpareOnly({
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
           J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
@@ -7291,7 +7206,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
-          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}${wait.misses ? `; misses: ${wait.misses}` : ""}` : "";
+          const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
           J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
@@ -7489,22 +7404,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         // daemon at both ends: run 46158958288's updater swapped it mid-run (c6cd14b5 -> d788eb8c).
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
-        // The provider's own read (--wake-echo-provider-poll): the platform made the VM in its cmux-vm tenant, one of the
-        // account's Stack teams (vmapi/CloudProvider.ts labels it cmux_next_machine=<machine id>). Found once here, so a
-        // session that cannot read it fails in the first minutes, not after 50 cycles.
-        const providerState = wakeEchoProviderPollMs > 0
-          ? (await J.step("wake-echo provider read", async () => {
-            const found = await findProviderVm(stack, () => api.bearer, backend.name, created.id);
-            const first = await found.read(10_000);
-            meta.provider_poll = { every_ms: wakeEchoProviderPollMs, vm: found.vm, tried: found.tried, first };
-            log(`wake-echo provider read: ${found.vm} ${JSON.stringify(first)} (tried ${found.tried.join(", ")})`);
-            if (first.state.startsWith("unread")) throw new Error(`the provider's read of ${found.vm}: ${first.state}`);
-            return { value: found.read, detail: `${found.vm} reads ${first.state}, every ${wakeEchoProviderPollMs} ms through each pause` };
-          }))
-          : undefined;
         cycles = await runWakeEcho({
           exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
-          ...(providerState ? { providerState, providerPollMs: wakeEchoProviderPollMs } : {}),
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
           status: async (timeoutMs) => await statusOf(timeoutMs),
           pause: async () => {
@@ -7693,9 +7594,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             }
             const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
             if (problem) throw new Error(problem);
-            // The team's other machines are not proof of a fork: run 9 read a setup VM and a failed one and passed while
-            // the fork never came. G3 holds only on a machine the fork route returned, after one job there.
-            throw new Error(`no fork was made: ${detail}`);
+            if (!readings.some((r) => r.includes("holds a credential"))) throw new Error(detail);
+            return { value: null, detail };
           }
           if (!fork) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
           try {
@@ -7707,15 +7607,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
               if (Date.now() - t0 > 180_000) throw new Error(`no exec on the fork ${fork} in 180 s`);
               await sleep(1_000);
             }
-            // Read right after the fork (the fork route scrubs before it answers, cmux-platform#2864), then again after
-            // one job there (a fork's job scrubs before it runs, cmux#68382): both must name no login.
             const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
-            const job = forkJobReading((await forkExec(`${GUEST}${FORK_JOB}`, 120_000)).stdout);
-            const after = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
-            const detail = `${parentNote}; fork ${fork} right after the fork: ${authDetail(reading)}; one job: ${job.detail || "no frame"}; after it: ${authDetail(after)}`;
-            const problem = [forkProblem(reading) && `right after the fork, ${forkProblem(reading)}`, job.problem, forkProblem(after) && `after one job, ${forkProblem(after)}`].filter(Boolean).join("; ");
-            if (problem) throw new Error(`${fork}: ${problem} (${detail})`);
-            return { value: null, detail };
+            const problem = forkProblem(reading);
+            if (problem) throw new Error(`${fork}: ${problem}`);
+            return { value: null, detail: `${parentNote}; fork ${fork}: ${authDetail(reading)}` };
           } finally {
             await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
           }
@@ -7921,28 +7816,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
       } catch (e) {
         J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
-      }
-
-      // Break glass, keep warm (Leo, 2026-11-29: "a few break in case of glass type things if it needs"): the agent's
-      // `cmux machine keep-warm` holds off every idle pause for an hour, billed at the machine's size (the answer says
-      // $/h, and the platform writes one audit line), then `--hours 0` ends the hold so the machine pauses as before.
-      // An image whose cmux has no `machine keep-warm` skips.
-      const warmAt = Date.now();
-      try {
-        const r = await exec(
-          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
-          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
-        );
-        const out = r.stdout.trim();
-        const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
-        if (/usage: cmux(-tui)? machine keep-warm|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
-          J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `not on this image: ${out.slice(0, 200)}` });
-        else if (outcomes[0] === "kept" && outcomes[1] === "ended")
-          J.record({ step: KEEP_WARM_STEP, status: "pass", ms: Date.now() - warmAt, detail: `kept 1 h, then ended: ${out.replace(/\s+/g, " ").slice(0, 300)}` });
-        else
-          J.record({ step: KEEP_WARM_STEP, status: "fail", ms: Date.now() - warmAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
-      } catch (e) {
-        J.record({ step: KEEP_WARM_STEP, status: "skip", ms: Date.now() - warmAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
 
       await readGuestDiagnostics("journey-facts");
@@ -9054,10 +8927,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             });
             if (!m?.pause_reason) throw new Error(`the machine read paused with no pause_reason (a person's pause, which no send wakes): ${short(machineStopFields(m))}`);
           },
-          // CMUX_RESUME_MATRIX_PARK=0: hold the dial through the pause, as cmux-tui's carrier does (the resume matrix's
-          // held shards, with and without CMUX_CARRIER_PAUSING_GATE=1), instead of parking on the frame as the app does.
-          pausingFrame: process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined : (onFrame) => listenCloudMachinePausing(api, created.id, onFrame),
-          heldClient: process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate" : "held",
           platformResume: platformStart,
           resumeRoute,
           platformSync: () => syncRunning(

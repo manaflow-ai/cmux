@@ -1535,24 +1535,6 @@ class CountTests(unittest.TestCase):
         for secret in (TEAM, VM, "vm_other", "Acme"):
             self.assertNotIn(secret, text)
 
-    def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
-        # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
-        def line(git, histories, why="stranded", machine=VM):
-            body = {"msg": "machine.reap_stranded", "mode": "warn", "why": why, "team": TEAM, "machine": machine,
-                    "vm": machine}
-            if git is not None:
-                body.update(count=git + histories, git=git, histories=histories,
-                            paths=["/home/user/.claude/projects/secret-project/a.jsonl"])
-            return event(body, status=200)
-        lines = [line(0, 3), line(0, 5, machine="vm_other"), line(2, 0), line(1, 4), line(None, None, "no_answer")]
-        _, rows = logs.count_totals({"machine.reap_stranded": (lines, 1, 0)}, 1)
-        got = {(r.get("why"), r.get("has_git"), r.get("has_histories")): (r["n"], r.get("sums", {}).get("histories")) for r in rows}
-        self.assertEqual(got, {("stranded", False, True): (2, 8), ("stranded", True, False): (1, 0),
-                               ("stranded", True, True): (1, 4), ("no_answer", None, None): (1, None)})
-        text = json.dumps(rows)
-        for secret in (TEAM, VM, "vm_other", "secret-project"):
-            self.assertNotIn(secret, text)
-
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
         for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),
                              ({"needles": "machine.reaped", "days": "8"}, "days: 1-7"),

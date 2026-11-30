@@ -13,6 +13,7 @@
 extern crate self as cmux_tui_core;
 
 mod access_request_store;
+mod activity_stream;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;

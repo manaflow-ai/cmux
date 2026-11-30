@@ -307,19 +307,6 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([root + "A.swift", root + "B.swift"], read=read), "app")
         self.assertEqual(u.affects([root + "A.swift"], read=read), "")
 
-    def test_markdown_wrapped_declaration_counts(self) -> None:
-        # cmux#68796 (2026-11-30): "**Visual:** none (...)" read as undeclared and stopped its land twice.
-        for body in ("**Visual:** none (launch ordering only)", "**Visual: none** (launch ordering only)",
-                     "- Visual: none (launch ordering only)", "* __Visual:__ none: launch ordering only",
-                     "_Visual: none_ (launch ordering only)"):
-            with self.subTest(body=body):
-                state, why = u.verdict("app", body, {}, [], 7)
-                self.assertEqual(state, "success")
-                self.assertIn("launch ordering only", why)
-        self.assertNotEqual(u.verdict("app", "no Visual: none here", {}, [], 7)[0], "success")
-        self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
-        self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
-
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")

@@ -111,16 +111,6 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         ci_steps.run_job(t, "linux", None, out=out, shard=(2, 2), only=["zz"])
         self.assertIn("Shard 2/2: 2 routed step(s)", out.getvalue())
 
-    def test_a_legs_shard_does_not_reach_its_steps(self) -> None:
-        # Batch 46332777249: a step's own test of `ci/run` read the leg's CI_RUN_SHARD and split its fixture job.
-        import os
-        from unittest import mock
-        with mock.patch.dict(os.environ, {"CI_RUN_SHARD": "1/6"}), \
-                mock.patch.object(ci_steps, "run_job", return_value=0) as run:
-            ci_steps.main(["run", "--job", "linux", "--only", "zz"])
-            self.assertNotIn("CI_RUN_SHARD", os.environ)
-        self.assertEqual(run.call_args.kwargs["shard"], (1, 6))
-
     def test_the_post_merge_batch_calls_it(self) -> None:
         suite = json.loads(MANIFEST.read_text())["suites"]["pr-pipeline-linux"]
         self.assertEqual(suite["workflow"], BATCH.name)

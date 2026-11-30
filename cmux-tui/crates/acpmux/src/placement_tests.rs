@@ -1067,9 +1067,6 @@ fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
     assert_eq!(v["pick"], "sized");
     // 12 GB free holds an agent lane's peak, not a build's.
     let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
-    assert_eq!(
-        host(&place(std::slice::from_ref(&mid), Some(&reg), Work::Agent), "roomy")["ok"],
-        true
-    );
+    assert_eq!(host(&place(&[mid.clone()], Some(&reg), Work::Agent), "roomy")["ok"], true);
     assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
 }

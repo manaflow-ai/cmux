@@ -13,10 +13,7 @@ name: Cloud resume matrix (staging)
 #   resume-matrix: full   also 900 s (4 machines, n = 5 each) and 3600 s (20 machines, n = 1 each), about 3 h 10 min
 #   resume-matrix: long   RFD 0071's long-pause resume: 3600 s, platform arm only (the app's Resume), 75% of the
 #                         guest's memory resident through the pause and walked after the wake (about 3 GiB of a 2 / 4
-#                         machine: 4 GiB touched on a 4 GiB guest leaves it none), n = 20 (4 runners x 5 machines),
-#                         plus 5 reattach machines (dial closed through the pause) to split a held-dial wake out
-#                         and 10 machines whose dial is held through the pause, as cmux-tui's carrier does: 5 without and
-#                         5 with CMUX_CARRIER_PAUSING_GATE=1 (cmux#67586), so the table compares their stuck `pausing`
+#                         machine: 4 GiB touched on a 4 GiB guest leaves it none), n = 20 (4 runners x 5 machines)
 #   resume-matrix: day    the same at 86400 s (24 h), on the machine-day job (26 h); its machines and install are named
 #                         `… day` so no other run's sweep or ttl deletes them mid-hold (cloud-journey.ts DAY_JOURNEY_MS)
 # The last job merges every machine's samples into one p50 / p95 table (job summary and the resume-matrix artifact).
@@ -41,8 +38,7 @@ permissions:
 concurrency:
   # The head is in the group: a new push runs beside a long run of an older head instead of waiting hours behind it.
   # An edit that leaves the body as it was skips, in a group of its own, so it never replaces a pending real run.
-  # The long and day markers are in it too: a 1 h run never queues for hours behind a short run of the same head.
-  group: "cloud-resume-matrix-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}${{ contains(github.event.pull_request.body, 'resume-matrix: long') && '-long' || '' }}${{ contains(github.event.pull_request.body, 'resume-matrix: day') && '-day' || '' }}${{ github.event.action == 'edited' && github.event.changes.body == null && format('-noop-{0}', github.run_id) || '' }}"
+  group: cloud-resume-matrix-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}${{ github.event.action == 'edited' && github.event.changes.body == null && format('-noop-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 env:
@@ -80,9 +76,7 @@ jobs:
           budget = lambda p, n: max(20, min(290, round(1.5 * 4 * n * (p + 60) / 60)))
           # fill: % of MemTotal held resident through each pause (shard 1 of the short cells: 25, hq#21300 lane C);
           # arms: --resume-arms; parallel: machines one runner runs side by side (each its own journey).
-          # park: 0 holds the dial through the pause (cmux-tui's carrier) instead of parking on the pausing frame (the app's);
-          # gate: 1 sets CMUX_CARRIER_PAUSING_GATE=1 (cmux#67586) on that carrier.
-          shard = lambda p, k, n, b, fill=None, arms="", parallel=1, park=1, gate=0: {"pause": p, "shard": k, "n": n, "budget": b, "fill": (25 if k == 1 else 0) if fill is None else fill, "arms": arms, "parallel": parallel, "park": park, "gate": gate}
+          shard = lambda p, k, n, b, fill=None, arms="", parallel=1: {"pause": p, "shard": k, "n": n, "budget": b, "fill": (25 if k == 1 else 0) if fill is None else fill, "arms": arms, "parallel": parallel}
           shards = []
           if not (long_ or day) or full:
               # (pause seconds, machines, samples per arm on each): n = machines * samples per pause length.
@@ -94,12 +88,6 @@ jobs:
           # Budget: create and chat (about 20 min) plus the hold and its wake, x 1.25, from the step's start.
           if long_:
               shards += [shard(3600, k, 1, 100, 75, "platform", 5) for k in range(4)]
-              # One reattach shard beside them: its dial ends before the pause, so no client probe can reach the guest
-              # in the hold. A stuck `pausing` there is the platform's; only on the platform arm, the held dial's.
-              shards += [shard(3600, 4, 1, 100, 75, "reattach", 5)]
-              # cmux-tui's carrier, which no pausing frame parks: its dial held through the pause, without and with the
-              # flagged sleep gate (cmux#67586). Their stuck `pausing` counts, side by side, say whether the gate fixes it.
-              shards += [shard(3600, 5, 1, 100, 75, "platform", 5, park=0), shard(3600, 6, 1, 100, 75, "platform", 5, park=0, gate=1)]
           print("shards=" + json.dumps(shards))
           days = [shard(86400, k, 1, 1500, 75, "platform", 5) for k in range(4)] if day else []
           print("day=" + json.dumps(days))
@@ -218,8 +206,6 @@ jobs:
           ARMS: ${{ matrix.arms }}
           PARALLEL: ${{ matrix.parallel }}
           SHARD: ${{ matrix.shard }}
-          CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}
-          CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}
           # Long pauses run 20 journeys at once: start them 30 s apart (see the shard script).
           STAGGER_S: ${{ matrix.pause >= 3600 && 30 || 0 }}
         run: bash scripts/cmux-next/cloud-resume-matrix-shard.sh
@@ -277,8 +263,6 @@ jobs:
           ARMS: ${{ matrix.arms }}
           PARALLEL: ${{ matrix.parallel }}
           SHARD: ${{ matrix.shard }}
-          CMUX_RESUME_MATRIX_PARK: ${{ matrix.park == 0 && '0' || '1' }}
-          CMUX_CARRIER_PAUSING_GATE: ${{ matrix.gate == 1 && '1' || '0' }}
           # Long pauses run 20 journeys at once: start them 30 s apart (see the shard script).
           STAGGER_S: ${{ matrix.pause >= 3600 && 30 || 0 }}
         run: bash scripts/cmux-next/cloud-resume-matrix-shard.sh

@@ -64,41 +64,6 @@ unsent="$unsent|could not create workflow dispatch event: HTTP 422: .*twirp erro
 
 # No ledger yet is nothing waited; one that cannot be read or parsed counts as the whole
 # budget spent (fail closed: an earlier step's waits are unknown).
-# One `gh-refused` line per rate-limit refusal, every try, so refused calls an hour can be counted
-# from job logs (2026-11-29: the repository's GITHUB_TOKEN hour runs dry 10-26 min in, and demand
-# past 5,000 an hour is only inferred, since nothing counted the refusals). Fields: time, workflow,
-# job, HTTP status, primary (an exhausted hour) or secondary (a per-token burst limit), the call
-# with an 8-hex token fingerprint (never the token). Into the API call log's sink when it is on, else
-# stderr when stderr is its own stream (a caller reading 2>&1 must get only gh's output), else the
-# step summary.
-count_refusal() {
-  local text status kind fp tok line sink
-  text="$(cat "$work/err" "$work/out" 2>/dev/null | tr '\n' ' ' | cut -c1-2000)"
-  status="$(printf '%s' "$text" | grep -oE 'HTTP (403|429)' | head -n 1 | cut -c6-)"
-  [ -n "$status" ] || status=403
-  case "$text" in
-    *[Ss]econdary* | *[Aa]buse* | *[Tt]oo\ [Mm]any\ [Rr]equests*) kind=secondary ;;
-    *) kind=primary ;;
-  esac
-  tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
-  if [ -z "$tok" ]; then fp=none; else
-    fp=$(printf '%s' "$tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-8)
-  fi
-  unset tok
-  line="$(printf 'gh-refused\t%s\t%s\t%s\t%s\t%s\tgh %s %s [gh tok=%s]' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "${GITHUB_WORKFLOW:-}" "${GITHUB_JOB:-}" "$status" "$kind" "${1:-}" "${2:-}" "$fp" | tr '\r\n' '  ')"
-  { mkdir -p "$ledger_dir" && printf '%s\n' "$line" >>"$ledger_dir/refused.log"; } 2>/dev/null
-  sink=${API_CALL_LOG_SINK:-}
-  if [ -n "$sink" ] && printf '%s\n' "$line" >>"$sink" 2>/dev/null; then
-    :
-  elif ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
-    printf '%s\n' "$line" >&2
-  elif [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null
-  fi
-  return 0
-}
-
 waited_so_far() {
   local spent
   [ -e "$ledger_dir/waited" ] || { echo 0; return; }
@@ -350,8 +315,6 @@ while [ "$try" -le "$attempts" ]; do
     "$REAL_GH" "$@" >"$work/out" 2>"$work/err"
   fi
   rc=$?
-  # Counted on every refused try, the last one too (it breaks out below before any wait).
-  if [ "$rc" -ne 0 ] && grep -qiE "$throttled" "$work/err" "$work/out"; then count_refusal "$@"; fi
   [ "$rc" -ne 0 ] && [ "$try" -lt "$attempts" ] || break
   if ! grep -qiE "$throttled" "$work/err" "$work/out"; then
     if [ -n "$moved" ] && grep -qiE "$denied" "$work/err" "$work/out"; then

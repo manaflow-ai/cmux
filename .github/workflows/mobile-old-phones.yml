@@ -64,8 +64,6 @@ on:
       - scripts/ci/mobile_old_phones.py
       - cmux-next-ios/rust/crates/cmux-mobile-link/**
       - cmux-next-ios/rust/crates/cmux-mobile-host/**
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/apt-retry.sh
 
 permissions:
   contents: read

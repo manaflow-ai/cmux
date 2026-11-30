@@ -129,7 +129,7 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
         return runs
     }
 
-    /// Raised by an install click (``UpdaterService/send(_:)``) while the pre-warm runs:
+    /// Raised once someone waits for the pre-warm (an install click, ``UpdaterService/installAfterPrewarm(_:)``):
     /// a run that starts from then on runs at ``WorkPriority/userBlocking``, not best effort. A run already
     /// started keeps its priority.
     public final class Urgency: Sendable {

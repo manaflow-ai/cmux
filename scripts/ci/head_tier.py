@@ -235,12 +235,6 @@ VERDICT_SECONDS = 20.0
 # Spare read tokens (space-separated), tried in turn after the request's own token when GitHub answers that its hourly
 # budget is spent: pr-router.yml's route step passes the cmux-bot App's read token and the CI pool tokens here.
 READ_TOKENS_VAR = "CI_ROUTER_READ_TOKENS"
-# A read token asked before the request's own (pr-router.yml's route step: the cmux-bot App's read token). The job's
-# GITHUB_TOKEN draws on the repository's REST hour that every workflow shares; the App installation has an hour of its
-# own, so reading on it first keeps the router's 2-6 reads a run (about 670 runs/h on 2026-11-29 23Z) off the shared
-# hour. Any answer but a 200 from it falls back to the request's own token, then the spares, as before (the App read
-# token has no checks: read, so a check-runs read is refused there and asked again on the job token).
-READ_FIRST_VAR = "CI_ROUTER_READ_FIRST"
 
 
 def rate_limited(status: int, body: bytes | str | None) -> bool:
@@ -250,32 +244,19 @@ def rate_limited(status: int, body: bytes | str | None) -> bool:
 
 
 def read_with_spares(req: urllib.request.Request, call) -> tuple:
-    """CALL(REQ) (a (status, body, headers) answer) with $CI_ROUTER_READ_FIRST's token when it answers 200, else with REQ's
-    own token, then with each $CI_ROUTER_READ_TOKENS token
+    """CALL(REQ) (a (status, body, headers) answer) with REQ's own token, then with each $CI_ROUTER_READ_TOKENS token
     while GitHub answers that the budget is spent. The job's GITHUB_TOKEN draws on the repository's hour, which ran
     dry within minutes of each reset on 2026-11-28 (router run 46159124593 at 15:18Z: "rate-limited until 15:55Z"):
     every previous-head read then failed open, so a ready-to-land update-branch onto a head whose land tier and runs
     had all passed ran the affected landing tier instead of the green or carry rule's none or cheap tier. Over
     14:32Z..15:41Z, 61 heavy router runs (702 wall-min) were such update-branch heads, 50 of them onto a land-tier
     success head. A permission refusal or any other answer is returned as it is (no spare asked)."""
-    own = req.get_header("Authorization") or ""
-    first = os.environ.get(READ_FIRST_VAR, "").strip()
-    tried = {own}
-    if first and f"Bearer {first}" != own:
-        req.add_header("Authorization", f"Bearer {first}")
-        tried.add(f"Bearer {first}")
-        try:
-            answer = call(req)
-        except Exception:  # noqa: BLE001 - the request's own token answers instead
-            answer = None
-        if answer is not None and answer[0] == 200:
-            return answer
-        req.add_header("Authorization", own)
     answer = call(req)
+    own = req.get_header("Authorization") or ""
     for token in os.environ.get(READ_TOKENS_VAR, "").split():
         if not rate_limited(answer[0], answer[1]):
             break
-        if f"Bearer {token}" in tried:
+        if f"Bearer {token}" == own:
             continue
         req.add_header("Authorization", f"Bearer {token}")
         answer = call(req)

@@ -503,23 +503,3 @@ test("the full picker keeps its Fast control visible and disabled for a locked f
   await act(async () => fast().click());
   expect(picks).toEqual(["on"]);
 });
-
-// cmux#68911: a harness this Mac lacks (Gemini CLI on Antigravity's card) showed "Not installed" and
-// its Install opened only the Harnesses page; it now installs in place with no model picked.
-test("Install on a harness this Mac lacks sets it up in place with no model picked (#68911)", async () => {
-  const picks: Parameters<NonNullable<ModelPickerProps["onSetUpPick"]>>[0][] = [];
-  const picker = await mount({
-    entries: [catalog[0]!, catalog[1]!, { ...catalog[2]!, notInstalled: true }],
-    onSetUpPick: (pick) => void picks.push(pick),
-  });
-  await picker.open();
-  // Gemini's models sit on the Antigravity tab (one tab per model brand).
-  await act(async () => tab("Antigravity")!.click());
-  const install = [...popup().querySelectorAll<HTMLElement>("button, [role=button], [role=option]")].find((node) =>
-    node.textContent?.startsWith("Install"),
-  );
-  expect(install).toBeDefined();
-  await act(async () => install!.click());
-  expect(picks).toEqual([{ harness: "gemini", name: "Gemini", model: "", notInstalled: true }]);
-  expect(picker.landed).toEqual([]);
-});

@@ -184,11 +184,4 @@ code=0; identry "$TS" '    const a = "/.config/cmux/";' 'webviews%2Fsrc%2Fother.
 [[ $code -eq 2 ]] || { echo "FAIL: an entry file holding another path's row is refused (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }
 code=0; identry "$TS" '    const a = "/.config/cmux/";' 'webviews%2Fsrc%2Ffixture.ts' "# no rows\n" || code=$?
 [[ $code -eq 1 ]] || { echo "FAIL: without a row the site is a finding (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }
-# The frozen TSV and an entry file holding the same row: refused as a duplicate, so the gate's fold of both never
-# counts one site twice (review of cmux#68900).
-code=0; identry "$TS" '    const a = "/.config/cmux/";' 'webviews%2Fsrc%2Ffixture.ts' "$TS\t.config/cmux\t1\tkeep\tx\n" || code=$?
-[[ $code -eq 0 ]] || { echo "FAIL: setup for the frozen-and-entry duplicate (got $code)" >&2; exit 1; }
-printf '%b' "$TS\t.config/cmux\t1\tkeep\tx\n" >> "$tmp/repo/scripts/cmux-next/classic-ids-baseline.tsv"
-code=0; bash "$CHECK" "$tmp/repo" >/dev/null 2>"$tmp/err" || code=$?
-[[ $code -eq 2 ]] && grep -q "duplicate" "$tmp/err" || { echo "FAIL: a row in both the frozen TSV and an entry file is a duplicate (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }
 echo "check-state-roots.test: ok"

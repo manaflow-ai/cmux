@@ -180,12 +180,6 @@ jobs:
 
       # Use only objects from the managed mirror. Each job owns a new Git
       # directory and its own shallow pack, even if the mirror is replaced.
-      # A just-pushed commit the mirror lacks (run 46341555105: dispatched 25 s
-      # after the push) takes its commit and trees from GitHub (1 s) and every
-      # blob the mirror has from the mirror, so checkout asks GitHub only for
-      # the blobs this commit changed (was 126 s of lazy blob fetches). The
-      # mirror is a temporary alternate during checkout only; its blobs are
-      # then copied into the job's own pack and the alternate removed.
       - name: Checkout from the verified fleet mirror
         id: kept
         if: runner.environment == 'self-hosted'
@@ -193,65 +187,29 @@ jobs:
         continue-on-error: true
         env:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
-                -e "$mirror/glaeda-repair-pending" || -e "$mirror/shallow" ]]; then
+                -e "$mirror/glaeda-repair-pending" || -e "$mirror/shallow" ]] ||
+                ! git --git-dir="$mirror" cat-file -e "$SHA^{commit}" 2>/dev/null; then
             echo "No verified local source for $SHA"
             exit 0
           fi
           src=$(mktemp -d "$RUNNER_TEMP/ios-archive.XXXXXX")
           git init -q "$src"
           cd "$src"
+          git remote add origin "$mirror"
+          git config remote.origin.uploadpack "git -c uploadpack.allowFilter=true -c uploadpack.allowAnySHA1InWant=true upload-pack"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
           git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"
-          if git --git-dir="$mirror" cat-file -e "$SHA^{commit}" 2>/dev/null; then
-            git remote add origin "$mirror"
-            git config remote.origin.promisor true
-            git config remote.origin.partialclonefilter blob:none
-            git config remote.origin.uploadpack "git -c uploadpack.allowFilter=true -c uploadpack.allowAnySHA1InWant=true upload-pack"
-            git fetch --no-recurse-submodules \
-              --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
-            git checkout -q --detach "$SHA"
-            git config --unset remote.origin.uploadpack
-          else
-            echo "The mirror lacks $SHA: commit and trees from GitHub, blobs from the mirror"
-            git remote add origin "$REPO_URL"
-            git config remote.origin.promisor true
-            git config remote.origin.partialclonefilter blob:none
-            auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-            gh=(git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30
-                -c "http.https://github.com/.extraheader=$auth")
-            fetched=""
-            for wait in 0 5; do
-              sleep "$wait"
-              if timeout 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
-                   --depth=1 --filter=blob:none origin "$SHA"; then
-                fetched=1
-                break
-              fi
-            done
-            [ -n "$fetched" ] || { echo "could not fetch $SHA from GitHub"; exit 1; }
-            alternates="$src/.git/objects/info/alternates"
-            trap 'rm -f "$alternates"' EXIT
-            printf '%s\n' "$(cd "$mirror/objects" && pwd -P)" > "$alternates"
-            # Blobs in the mirror resolve locally; GitHub sends only the rest.
-            timeout 100 "${gh[@]}" checkout -q --detach "$SHA"
-            needed=$(git ls-files -s -t | awk '$1 == "H" && $2 != "160000" { print $3 }' | sort -u)
-            rm -f "$alternates"
-            # Copy the checked-out blobs the mirror holds into this job's pack.
-            printf '%s\n' "$needed" | git --git-dir="$mirror" cat-file --batch-check='%(objectname) %(objecttype)' |
-              awk '$2 == "blob" { print $1 }' |
-              git --git-dir="$mirror" pack-objects --stdout -q --window=0 |
-              git index-pack --stdin > /dev/null
-            missing=$(printf '%s\n' "$needed" | GIT_NO_LAZY_FETCH=1 git cat-file --batch-check | grep -c ' missing$' || true)
-            [ "$missing" = 0 ] || { echo "$missing checked-out blobs are not in the job's own objects"; exit 1; }
-            echo "Took $(git --git-dir="$mirror" cat-file --batch-check <<< "$needed" | grep -vc ' missing$' || true) of $(wc -l <<< "$needed" | tr -d ' ') blobs from the mirror"
-          fi
-          [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" &&
-             ! -e "$src/.git/objects/info/alternates" ]]
+          git fetch --no-recurse-submodules \
+            --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
+          git checkout -q --detach "$SHA"
+          [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" ]]
+          git config --unset remote.origin.uploadpack
           git remote set-url origin "$REPO_URL"
           echo "directory=$src" >> "$GITHUB_OUTPUT"
 
@@ -535,8 +493,6 @@ jobs:
       # The signer's wait learns from this marker that no note is coming (it reads no job list).
       - name: Tell the signer no note is coming
         if: failure() || cancelled()
-        timeout-minutes: 1
-        continue-on-error: true
         run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
 
       - name: Hand the failure to the signer

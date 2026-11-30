@@ -1,4 +1,5 @@
 use super::*;
+use std::os::fd::AsFd as _;
 
 /// Connects to `port` every few ms while `gap` runs: how many were refused, of how many.
 fn connect_through(port: u16, gap: impl FnOnce()) -> (usize, usize, Vec<std::net::TcpStream>) {

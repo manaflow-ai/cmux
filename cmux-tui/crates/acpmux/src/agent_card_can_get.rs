@@ -32,11 +32,6 @@ pub const MACHINE_REQUEST_ON_THIS_BUILD: bool = true;
 pub const REQUEST_COMMAND: &str =
     "cmux machine request --vcpu N --mem M [--fanout K] [--kind mac|gpu] --for \"why\" --until ...";
 
-/// The break glass for an agent whose work must outlast an idle pause (cmux-host `keep_warm.rs`;
-/// Leo, 2026-11-29: "it has a few break in case of glass type things if it needs"). Billed at the
-/// machine's size while it runs; the platform's answer says the $/h.
-pub const KEEP_WARM_COMMAND: &str = "cmux machine keep-warm --hours N --for \"why\"";
-
 /// One Cloud machine size.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Shape {
@@ -199,9 +194,6 @@ impl CanGet {
                 self.request.until_then
             ));
         }
-        out.push_str(&format!(
-            "- To keep this machine awake past an idle pause (billed at its size, at most 24 h; --hours 0 ends it): `{KEEP_WARM_COMMAND}`, or the machine_keep_warm tool.\n"
-        ));
         out
     }
 

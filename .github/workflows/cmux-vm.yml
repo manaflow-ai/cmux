@@ -127,21 +127,6 @@ on:
       - libs/svix-webhook/**
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
-      # Scripts and actions its steps run (as on push).
-      - images/cmux-vm/auto-roll.ts
-      - images/cmux-vm/image-roll-push.sh
-      - images/cmux-vm/image-roll-record.sh
-      - scripts/ci/job-own-home.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
-      - scripts/cmux-next/release/db-connections.ts
-      - scripts/cmux-next/release/db-release.ts
-      - scripts/cmux-next/release/lint.ts
-      - scripts/cmux-next/release/prod-owner.ts
-      - scripts/cmux-next/release/staging-owner.ts
-      - scripts/cmux-next/release/worker-release.ts
   push:
     # Lane branches deploy the preview Worker (decision V6). The preview
     # environment admits only feat-cmux-vm-* refs, which a pull_request run
@@ -154,21 +139,6 @@ on:
       - libs/svix-webhook/**
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - images/cmux-vm/auto-roll.ts
-      - images/cmux-vm/image-roll-push.sh
-      - images/cmux-vm/image-roll-record.sh
-      - scripts/ci/job-own-home.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
-      - scripts/cmux-next/release/db-connections.ts
-      - scripts/cmux-next/release/db-release.ts
-      - scripts/cmux-next/release/lint.ts
-      - scripts/cmux-next/release/prod-owner.ts
-      - scripts/cmux-next/release/staging-owner.ts
-      - scripts/cmux-next/release/worker-release.ts
   workflow_dispatch:
     inputs:
       action:

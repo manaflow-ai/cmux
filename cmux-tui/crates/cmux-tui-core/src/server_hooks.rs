@@ -39,7 +39,6 @@ use crate::mux::agent_message_pump::Handover;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn};
 
 /// The connection layer's half of the mux. Each field is the `server` function of the same name.
-#[allow(clippy::type_complexity, reason = "each hook's signature is the server function's")]
 pub(crate) struct ServerHooks {
     /// The mux's connection table (`server::ClientRegistry::new`), built once per mux. Takes the
     /// mux's stage S1 switch and its apps and scripts slots.

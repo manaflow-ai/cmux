@@ -81,7 +81,7 @@ use token_rotation::{random_token, rotate_saved_token_once};
 mod detached_spawn;
 #[cfg_attr(not(unix), allow(unused_imports))]
 pub(crate) use detached_spawn::STARTER_SESSION_MARKS;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub(crate) use detached_spawn::log_start_choice;
 #[cfg(unix)]
 use detached_spawn::{open_daemon_log, spawn_detached};
@@ -925,7 +925,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         if !cloned {
             crate::server::outbox::resume(&hub, pending);
         }
-        hub.watches_and_lane_links_open(&home());
+        hub.watches.open(&home().join("watches.json"));
     }
     hub.start_watches();
     // A fleet hold that lifts thaws its chats (`hub/session_hold.rs`).

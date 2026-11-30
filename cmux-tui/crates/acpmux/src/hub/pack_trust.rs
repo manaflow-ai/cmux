@@ -122,10 +122,16 @@ impl Hub {
         }
     }
 
-    /// [`sweep_pack_work_in`] of every chat this daemon holds, at its start: the evicted ones
+    /// Removes the seal scratch a gone daemon left in chat `id`'s pack store (module docs).
+    pub(in crate::hub) fn sweep_pack_work(&self, id: &str) {
+        // The path only: a start's sweep of every chat through `session_dir` copied each fork's
+        // whole history into the fork (`long_chat_tests`, a fork's Session Info copies none).
+        let Some(chat) = self.store.session_path(id) else { return };
+        sweep_pack_work_in(&chat.join(PACK_DIR));
+    }
+
+    /// [`Self::sweep_pack_work`] of every chat this daemon holds, at its start: the evicted ones
     /// too, whose folders keep their pack stores (and whatever scratch a gone daemon left there).
-    /// The path only: a start's sweep of every chat through `session_dir` copied each fork's
-    /// whole history into the fork (`long_chat_tests`, a fork's Session Info copies none).
     pub(in crate::hub) fn sweep_all_pack_work(&self) {
         let mut ids: Vec<String> =
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
@@ -143,7 +149,7 @@ pub(in crate::hub) fn pack_work_dir(root: &Path) -> PathBuf {
     root.join(format!("work-{}-{}", std::process::id(), uuid::Uuid::now_v7().simple()))
 }
 
-/// Removes the seal scratch a gone daemon left in the pack store folder `dir` (module docs).
+/// [`Hub::sweep_pack_work`] of the pack store folder `dir`.
 pub(in crate::hub) fn sweep_pack_work_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {

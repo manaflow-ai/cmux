@@ -50,10 +50,6 @@ enum CloudHandlers {
         })
     }
 
-    /// ``CloudMachineConfirm/bind(_:_:_:reason:gone:_:)``: a Cloud run naming a machine the app does not hold is confirmed by its record first.
-    static func bind(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?, gone: (@MainActor (String) -> String)? = nil,
-                     _ body: @escaping @MainActor (ActionInvocation) throws -> Void) { CloudMachineConfirm.bind(id, registry, context, reason: reason, gone: gone, body) }
-
     static func bindMachineCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud
         let signedOutCreation = cloud.signedOutCreation
@@ -124,7 +120,6 @@ enum CloudHandlers {
         // The Cloud machine id (`cloud diagnostics`, `new-machine`), or the `machine_…`
         // resource id `cmux machine list` prints for a connected one.
         let found = named.flatMap { id in machines.session(id) ?? machines.cloud.first(where: { $0.daemon.identity?.machineResourceID?.rawValue == id }) }
-        if let named, found == nil { context.services.cloud.confirm.machineMiss = named }
         let active = context.services.windows.active.flatMap { machines.session($0.state.machineID) }
         let lookup: [String: Any] = ["named": named as Any, "namedFound": found != nil, "byUser": origin(of: invocation) == .user,
                                      "activeFound": active != nil, "cloudCount": machines.cloud.count]

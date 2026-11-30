@@ -515,11 +515,8 @@ def source_files(workspace: Path) -> list[str]:
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"
-    # .git's directories too: after pack-refs `.git/refs/heads` and `.git/refs/tags` hold no file, and a
-    # .git with no refs/ directory is "not a git repository" (the daemon tests' build-web-bundles.sh
-    # `git clean` exited 128 in the root; cmux runs 46314723042, 46331158978, hosted#1705).
     for base, dirs, files in os.walk(git):
-        for name in dirs + files:
+        for name in files:
             names[os.path.relpath(os.path.join(base, name), workspace)] = None
     return list(names)
 
@@ -627,8 +624,8 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
         except FileNotFoundError:
             continue  # listed but deleted (a .git file that moved under the walk, a removed tracked file)
         if stat.S_ISDIR(info.st_mode):
-            # A directory: one of .git's (refs/heads may be empty, and git needs it), or a submodule
-            # gitlink: the job checks out no submodule, but its empty directory stays, as in the checkout. Without it `git status` in the root reads ` D ghostty-next` and
+            # A submodule gitlink: the job checks out no submodule, but its empty directory stays, as in
+            # the checkout. Without it `git status` in the root reads ` D ghostty-next` and
             # pin-cmux-tui.sh refuse_dirty_source fails the daemon tests' same-tree fetch.
             real_directory(source, name, made, listings)
             gitlinks.add(name)

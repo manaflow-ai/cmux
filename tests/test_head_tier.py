@@ -2284,50 +2284,6 @@ class ReadSparesTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {head_tier.READ_TOKENS_VAR: "  "}):
             self.assertEqual(head_tier.read_with_spares(self._req(), lambda r: self.LIMITED), self.LIMITED)
 
-    def test_the_app_token_reads_first_and_the_job_token_is_not_asked(self) -> None:
-        """The shared GITHUB_TOKEN hour (about 30k/h of demand on a 5k/h budget, 2026-11-29) is asked only when the
-        App's own hour cannot answer."""
-        seen: list[str] = []
-
-        def call(req):
-            seen.append(req.get_header("Authorization"))
-            return 200, b'{"ok": 1}', {}
-
-        with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "app", head_tier.READ_TOKENS_VAR: "app pool1"}):
-            self.assertEqual(head_tier.read_with_spares(self._req(), call)[0], 200)
-        self.assertEqual(seen, ["Bearer app"])
-
-    def test_an_app_refusal_falls_back_to_the_job_token_then_the_pool(self) -> None:
-        """The App read token has no checks: read, so a check-runs read it refuses is asked on the job token; a spent
-        job hour then moves to the pool tokens, never back to the App."""
-        for app_answer in ((403, b'{"message": "Resource not accessible by integration"}', {}), self.LIMITED,
-                           OSError("reset")):
-            seen: list[str] = []
-
-            def call(req, app_answer=app_answer):
-                seen.append(req.get_header("Authorization"))
-                if seen[-1] == "Bearer app":
-                    if isinstance(app_answer, Exception):
-                        raise app_answer
-                    return app_answer
-                return self.LIMITED if seen[-1] == "Bearer job" else (200, b"{}", {})
-
-            with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "app",
-                                              head_tier.READ_TOKENS_VAR: "app pool1 pool2"}):
-                self.assertEqual(head_tier.read_with_spares(self._req(), call)[0], 200)
-            self.assertEqual(seen, ["Bearer app", "Bearer job", "Bearer pool1"])
-
-    def test_no_first_token_keeps_the_job_token_first(self) -> None:
-        seen: list[str] = []
-
-        def call(req):
-            seen.append(req.get_header("Authorization"))
-            return 200, b"{}", {}
-
-        with mock.patch.dict(os.environ, {head_tier.READ_FIRST_VAR: "", head_tier.READ_TOKENS_VAR: "app"}):
-            head_tier.read_with_spares(self._req(), call)
-        self.assertEqual(seen, ["Bearer job"])
-
     def test_runs_at_reads_through_a_spent_job_token(self) -> None:
         """The green and carry rules' previous-head runs read (run 46159124593's case): the job token is rate
         limited, the App spare answers, so runs_at returns the runs rather than None (which kept the affected tier)."""
@@ -2350,7 +2306,6 @@ class ReadSparesTests(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "pr-router.yml").read_text()
         route = text.split("      - name: Route\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("CI_ROUTER_READ_TOKENS: ${{ steps.route-read-token.outputs.token }}", route)
-        self.assertIn("CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}", route)
         mint = text.split("      - name: Mint the route read token\n", 1)[1].split("      - name:", 1)[0]
         self.assertIn("continue-on-error: true", mint)
         self.assertIn("permission-actions: read", mint)

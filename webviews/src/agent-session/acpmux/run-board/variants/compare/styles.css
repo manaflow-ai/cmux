@@ -56,7 +56,7 @@
 .compare-candidate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; }
 .compare-candidate-select strong { overflow: hidden; text-overflow: ellipsis; font-size: var(--text-detail); font-weight: 570; white-space: nowrap; letter-spacing: var(--text-detail--letter-spacing); }
 .compare-candidate-select small { overflow: hidden; color: var(--compare-muted); font-size: var(--text-caption); text-overflow: ellipsis; white-space: nowrap; letter-spacing: var(--text-caption--letter-spacing); }
-.compare-provider-badge { max-width: 180px; border: 1px solid var(--compare-line); border-radius: var(--ds-radius-full, 999px); padding: 2px 5px; font-size: var(--text-caption) !important; letter-spacing: var(--text-caption--letter-spacing); }
+.compare-provider-badge { max-width: 180px; border: 1px solid var(--compare-line); border-radius: 999px; padding: 2px 5px; font-size: var(--text-caption) !important; letter-spacing: var(--text-caption--letter-spacing); }
 .compare-candidate-index { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border: 1px solid var(--compare-line); border-radius: 7px; color: var(--compare-muted); font-size: var(--text-caption); font-weight: 650; letter-spacing: var(--text-caption--letter-spacing); }
 .compare-candidate[data-selected]:not([data-selected=""]) .compare-candidate-index { border-color: var(--compare-ink); color: var(--compare-ink); background: var(--compare-soft); }
 .compare-candidate-state { display: flex; align-items: center; gap: 7px; color: var(--compare-muted); font-size: var(--text-caption); white-space: nowrap; letter-spacing: var(--text-caption--letter-spacing); }
@@ -106,7 +106,7 @@
 .compare-review-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 18px 19px 15px; }
 .compare-review-header h2 span { color: var(--compare-muted); font-weight: 400; }
 .compare-review-header p { margin: 6px 0 0; color: var(--compare-muted); font-size: var(--text-caption); letter-spacing: var(--text-caption--letter-spacing); }
-.compare-review-state { display: flex; align-items: center; gap: 7px; border: 1px solid var(--compare-line); border-radius: var(--ds-radius-full, 999px); padding: 6px 10px; color: var(--compare-muted); font-size: var(--text-caption); white-space: nowrap; letter-spacing: var(--text-caption--letter-spacing); }
+.compare-review-state { display: flex; align-items: center; gap: 7px; border: 1px solid var(--compare-line); border-radius: 999px; padding: 6px 10px; color: var(--compare-muted); font-size: var(--text-caption); white-space: nowrap; letter-spacing: var(--text-caption--letter-spacing); }
 .compare-review-state[data-review-state="reviewed"] { color: var(--compare-amber); }
 .compare-review-state[data-review-state="approved"] { color: var(--compare-green); }
 .compare-review-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-fixed-4); border-block: 1px solid var(--compare-line); background: var(--compare-soft); padding: 8px 14px; }

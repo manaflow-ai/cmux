@@ -685,12 +685,7 @@ pub(crate) async fn ensure(
                     let cwd = match (&host, cwd.clone()) {
                         (_, Some(c)) => Some(c),
                         (Some(_), None) => None,
-                        (None, None) => {
-                            Some(default_ensure_cwd(crate::cli::session_folder::implicit_cwd(
-                                std::env::current_dir()?,
-                                &crate::config::home(),
-                            )?))
-                        }
+                        (None, None) => Some(default_ensure_cwd(std::env::current_dir()?)),
                     };
                     if let Some(c) = cwd {
                         p.set("cwd", json!(c));

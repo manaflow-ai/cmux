@@ -29,5 +29,4 @@ pub mod reads;
 pub mod record;
 pub mod refusals;
 pub mod rules;
-pub mod saved_chat;
 pub mod vm_host;

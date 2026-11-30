@@ -199,7 +199,6 @@ pub(super) async fn queue(
                     });
                 }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
-                    super::send_check::unanswered(hub, &mesh, &target).await?;
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
                 }

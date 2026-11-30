@@ -579,29 +579,6 @@
           ]
         },
         {
-          "key": "experiments.quietToasts",
-          "note": "Quiet Toasts (next-toast-quiet; Leo, 2026-11-28: \"i just dont think toasts all the time popping up is really that useful/interesting/actionable. and it's also kinda ugly and non parseable\"). A person's toast shows only when it has something to do or say back: a real action (Undo, Retry, Open), an error, a run's progress or its result, a prompt that waits, or the echo of a change being made (a zoom percent). A plain confirmation goes only to the toast log, one JSON line each with why it did not show (CmuxToastCenter.notices, `cmux debug toast`). The rule is toast.route in cmux-design-core (CmuxToastCenter.quietToasts, from experimentSwitches). Off by default; off keeps today's toasts.",
-          "title": {
-            "key": "settings.experiments.quietToasts",
-            "text": "Quiet Toasts"
-          },
-          "help": {
-            "key": "settings.experiments.quietToasts.help",
-            "text": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "experiments",
-            "experimental",
-            "toasts",
-            "toast",
-            "quiet",
-            "notices",
-            "confirmations"
-          ]
-        },
-        {
           "key": "experiments.themedPrompts",
           "note": "Prompts that float over every app (the join consent, the device-control prompt, App Health, cmux Remote's device-control banner and Computer Use question) draw the theme-tinted prompt glass (SurfaceRole.prompt) with inks fit over any app, a small icon beside the title, a quieter note, and the join consent's Settings… button (CmuxDialogView.overApps, DesignSettings.experiment(\"themedPrompts\"); cmux Remote reads the theme the app writes to prompt-theme.json only while this is on). Off by default (Leo's UI merge hold, 2026-11-24); off keeps today's system-glass prompts, unchanged.",
           "title": {

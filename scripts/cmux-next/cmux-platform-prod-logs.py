@@ -6,7 +6,7 @@ Workers Logs query against cmux-platform-production (its deploy credential has n
 cmux-platform Workers live in the same account as cmux-api (cmux-platform-production binds cmux-api's Durable
 Objects by script name), so this reads them with cmux-api-prod-logs.yml's credential and its private store.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer, as in cmux-api-prod-logs.py,
+The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer, as in cmux-api-prod-logs.py,
 whose private-store writer, hashing and typed projection this reuses. On top of it:
 - The service is one of SERVICES, exactly. Anything else refuses before a credential is read.
 - The id is one exact `vm_...` (a machine) or `team_...` (a team), else nothing is queried. An event belongs to it
@@ -1365,29 +1365,6 @@ MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TO
 OWNER_KINDS = frozenset({"ours", "user"})
 
 
-# machine.reap_stranded (cmux-platform Reaper.ts strandedHold): the guest's stranded count and its split into git work
-# and session-history files, as ints and has_* flags, so a `count` reads how many held VMs had each with no id. In
-# warn mode the reaper deletes right after the line, so each line is one VM. The paths (file names) are dropped.
-# Leo, 2026-11-25: "what if data gets stranded?" (RFD 0218 rollout step 1: VMs with count>0, git vs histories).
-REAP_STRANDED_FIELDS = {"team": ID, "machine": ID, "vm": ID, "mode": TOKEN, "why": TOKEN}
-REAP_STRANDED_COUNTS = ("count", "git", "histories")
-
-
-def reap_stranded(j):
-    """machine.reap_stranded's typed projection: tagged ids, mode, why, the three counts and a flag for each > 0."""
-    out = {"msg": "machine.reap_stranded"}
-    for k, kind in REAP_STRANDED_FIELDS.items():
-        v = base.typed(kind, j.get(k))
-        if v is not None:
-            out[k] = v
-    for k in REAP_STRANDED_COUNTS:
-        v = base.typed(INT, j.get(k))
-        if v is not None:
-            out[k] = v
-            out[f"has_{k}"] = v > 0
-    return out
-
-
 def machine_event(j):
     """The kept fields of a MACHINE_EVENTS line: its event, tagged ids, fixed words and ints only."""
     out = {"event": j["event"]}
@@ -1426,8 +1403,6 @@ def public_log(j):
         return idle_kept(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
-    if msg == "machine.reap_stranded":
-        return reap_stranded(j), None
     out = {"msg": msg}
     for k, kind in PUBLIC_FIELDS.items():
         if k in j:

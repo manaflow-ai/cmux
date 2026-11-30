@@ -310,21 +310,18 @@ pub fn sample(curve: &Curve, local: f64, duration: f64) -> Point {
         }
         Curve::Keyframes { values, times, discrete, ease: e } => {
             let progress = ease(*e, if duration > 0. { local / duration } else { 1. });
-            // No values draws nothing to move between: the origin.
-            let Some(&last) = values.last() else { return Point::default() };
+            let last = values[values.len() - 1];
             let Some(next) = times.iter().position(|t| *t > progress) else { return last };
             let index = next.saturating_sub(1);
             if *discrete {
-                return values.get(index).copied().unwrap_or(last);
+                return values[index.min(values.len() - 1)];
             }
-            let (Some(&from), Some(&to), Some(&start), Some(&end)) =
-                (values.get(index), values.get(index + 1), times.get(index), times.get(index + 1))
-            else {
+            if index + 1 >= values.len() {
                 return last;
-            };
-            let span = end - start;
-            let t = if span > 0. { (progress - start) / span } else { 1. };
-            lerp(from, to, t)
+            }
+            let span = times[index + 1] - times[index];
+            let t = if span > 0. { (progress - times[index]) / span } else { 1. };
+            lerp(values[index], values[index + 1], t)
         }
     }
 }
@@ -423,14 +420,12 @@ pub fn keyframes(
     };
     if !discrete && !steps.is_empty() {
         let (mut stepped, mut step_times) = (Vec::new(), Vec::new());
-        for (index, &time) in key_times.iter().enumerate() {
+        for index in 0..count {
             stepped.push(index);
-            step_times.push(time);
-            if steps.contains(&index)
-                && let Some(&next) = key_times.get(index + 1)
-            {
+            step_times.push(key_times[index]);
+            if steps.contains(&index) && index + 1 < count {
                 stepped.push(index);
-                step_times.push(next);
+                step_times.push(key_times[index + 1]);
             }
         }
         return Some(made(stepped, step_times, "linear"));

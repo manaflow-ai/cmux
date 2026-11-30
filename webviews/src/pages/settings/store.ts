@@ -1090,8 +1090,7 @@ export class SettingsStore {
   /** One Settings > Models gesture, then a fresh read of the part and the host's result. */
   async runModels(run: ModelsRun): Promise<{ failure: string | null; verificationFailed?: boolean }> {
     const reply = await this.request("cmux.settings.models.run", run);
-    if (run.action !== "checkClaudeLogin" && run.action !== "checkGoogleLogin" && run.action !== "closeKeyPage")
-      await this.refreshModels();
+    if (run.action !== "checkClaudeLogin" && run.action !== "closeKeyPage") await this.refreshModels();
     return reply.ok
       ? { failure: reply.value.failure ?? null, verificationFailed: reply.value.verificationFailed }
       : {

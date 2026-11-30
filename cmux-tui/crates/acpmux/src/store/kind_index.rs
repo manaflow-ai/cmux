@@ -931,7 +931,7 @@ impl LocalStore {
                 parsed = false;
             } else if !blank
                 && (scan.strict || stamp.is_some())
-                && let Err(e) = record_reads(&line)
+                && let Err(e) = parse_record(&line)
             {
                 if scan.strict {
                     anyhow::bail!("{}: a record could not be read: {e}", path.display());

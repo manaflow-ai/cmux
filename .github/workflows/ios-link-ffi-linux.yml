@@ -22,9 +22,6 @@ on:
       - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFIFFILinux/**
       - cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**
       - .github/workflows/ios-link-ffi-linux.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/apt-retry.sh
-      - scripts/ci/mobile-pair-skew.sh
   workflow_dispatch:
 
 permissions:

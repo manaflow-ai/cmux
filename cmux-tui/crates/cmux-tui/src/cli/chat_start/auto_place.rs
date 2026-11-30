@@ -3,8 +3,8 @@
 //! acpmux's placement says it has room, as before; when it is busy and AutoCloud is on here
 //! (`cloud.autoCloud`, default off), a machine its owner enrolled in AutoCloud that is idle
 //! (`autocloud_enroll.rs`); else a new Cloud VM (the hybrid start where it is on). Never a
-//! machine that is not enrolled. With Cloud off or signed out, the
-//! chat starts here as before; with no acpmux daemon here, a new Cloud VM when signed in. The same `place_mode::decide` as acpmux's `_acpmux/chat_place`,
+//! machine that is not enrolled. With Cloud off or signed out, or no answer from acpmux, the
+//! chat starts here as before. The same `place_mode::decide` as acpmux's `_acpmux/chat_place`,
 //! from the same verdict (its host rows carry `autoCloud` since chat_place v2).
 
 use acpmux::place_mode::{self, Facts, Place, PlaceMode};
@@ -38,22 +38,7 @@ pub(super) fn pick(
     auto_cloud: bool,
 ) -> (Option<Route>, String) {
     let Ok(verdict) = verdict else {
-        // No answer: no daemon here (a Linux box, a CI runner), so "here" is no place a chat can
-        // start. Cloud when the account has it; else say both ways out.
-        let account = account();
-        return if account.signed_in && !account.cloud_disabled {
-            (
-                Some(Route::Cloud(Machine::New)),
-                "no acpmux daemon here, so it starts in Cloud".into(),
-            )
-        } else {
-            (
-                None,
-                "no acpmux daemon here and not signed in to Cloud: start the daemon \
-                 (`acpmux daemon`) or sign in (`cmux login`, or --cloud-token-file)"
-                    .into(),
-            )
-        };
+        return (None, "acpmux did not say whether this Mac has room, so it starts here".into());
     };
     let local = place_mode::local_of(&verdict);
     let account = if local.busy.is_some() { account() } else { Account::default() };
@@ -138,15 +123,7 @@ mod tests {
         assert_eq!(pick(Ok(verdict(true)), Account::default, false).0, None);
         let disabled = || Account { cloud_disabled: true, ..signed_in() };
         assert_eq!(pick(Ok(verdict(true)), disabled, false).0, None);
-        // No daemon: Cloud when signed in, else here with both fixes named.
-        let (route, why) = pick(Err("no acpmux daemon".into()), signed_in, false);
-        assert_eq!(route, Some(Route::Cloud(Machine::New)));
-        assert_eq!(why, "no acpmux daemon here, so it starts in Cloud");
-        let (route, why) = pick(Err("no acpmux daemon".into()), Account::default, false);
-        assert_eq!(route, None);
-        assert!(why.contains("acpmux daemon") && why.contains("sign in"), "{why}");
-        let off = || Account { cloud_disabled: true, ..signed_in() };
-        assert_eq!(pick(Err("no acpmux daemon".into()), off, false).0, None);
+        assert_eq!(pick(Err("no acpmux".into()), signed_in, false).0, None);
         let no_hybrid = || Account { flag: Some(false), ..signed_in() };
         let (route, why) = pick(Ok(verdict(true)), no_hybrid, false);
         assert_eq!(route, None);

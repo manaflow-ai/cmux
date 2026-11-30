@@ -15,7 +15,7 @@ import Testing
         mac.daemon.afterAttach = nil
         mac.daemon.initialSize = true
         mac.daemon.replay = "row 1\r\n$ "
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: mac.openChannel())
         }
         defer { session.stop() }
@@ -83,7 +83,7 @@ import Testing
     @Test func aTerminalHiddenBeforeItStartsAttachesOnlyWhenShown() async throws {
         let mac = StreamingMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let session = DaemonTerminalSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         defer { session.stop() }
         session.setStreaming(false)
         session.start { _ in }
@@ -97,7 +97,7 @@ import Testing
     @Test func hiddenWhileItsAttachIsOutTheTerminalNeverTakesTheScreen() async throws {
         let mac = StreamingMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let session = DaemonTerminalSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         defer { session.stop() }
         session.start { _ in }
         session.setStreaming(false)

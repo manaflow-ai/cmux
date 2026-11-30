@@ -240,7 +240,6 @@ mod memory_inbox;
 mod mesh_book;
 mod mesh_rows;
 mod message_events;
-mod message_key;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -249,7 +248,6 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
-use message_key::message_key;
 pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
@@ -864,7 +862,6 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
-#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
@@ -938,6 +935,16 @@ impl SharedRow {
     /// Lets go of the row kept for later receivers.
     pub(crate) fn release(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
+    }
+}
+
+/// One `_acpmux/message` copy in a journal: its message id, plus for a sender's copy the chat
+/// that received it and the peer holding that chat.
+fn message_key(id: &str, target: Option<&str>, peer: Option<&str>) -> String {
+    match (target, peer) {
+        (None, _) => id.to_owned(),
+        (Some(target), None) => format!("{target}\0{id}"),
+        (Some(target), Some(peer)) => format!("{peer}\u{1}{target}\0{id}"),
     }
 }
 
@@ -1445,8 +1452,6 @@ pub struct Hub {
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
     /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
-    /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
-    pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -1516,7 +1521,7 @@ pub struct Hub {
     pub(super) shutdown_plan: StdMutex<shutdown::ShutdownPlan>,
     /// Turns a shutdown settled as cancelled (`endAgents`) or handed to the next daemon: their
     /// prompt futures write no result of their own when the agent ends.
-    pub(super) settled_by_shutdown: std::sync::RwLock<HashSet<String>>,
+    pub(super) settled_by_shutdown: StdMutex<std::collections::HashSet<String>>,
     /// A turn's end under way (`Session::ending`) landed or went: a shutdown waiting for those
     /// ends looks again (`shutdown.rs` `settle_ends`).
     pub(super) ends_moved: Notify,
@@ -2048,7 +2053,6 @@ impl Hub {
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
-            kept_list_probe_bound: StdMutex::new(None),
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
@@ -2080,7 +2084,7 @@ impl Hub {
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
-            settled_by_shutdown: std::sync::RwLock::new(Default::default()),
+            settled_by_shutdown: StdMutex::new(Default::default()),
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
             probe_errors: StdMutex::new(HashMap::new()),
@@ -2592,12 +2596,6 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
-        // A chat saved before synthetic full access existed (e.g. an older or hibernated
-        // Antigravity session) still gets its synthetic Full access row on restore.
-        let family = crate::web_modes::family_of(&meta);
-        if let Some(modes) = meta.modes.as_mut() {
-            start_mode::augment_standin_modes(&family, modes);
-        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
@@ -2730,7 +2728,6 @@ impl Hub {
             fork_from: StdMutex::new(fork_from),
             agent_fork: StdMutex::new(None),
             applied: Default::default(),
-            pending_start_effort: Default::default(),
             purged: Arc::new(AtomicBool::new(false)),
             replaced: AtomicBool::new(false),
             purging: AtomicBool::new(false),
@@ -2833,7 +2830,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
-        self.restore_kept_credential(&session);
+        self.restore_kept_credential(&session, hibernated_at);
         session
     }
 

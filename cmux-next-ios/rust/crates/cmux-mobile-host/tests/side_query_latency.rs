@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
 use cmux_mobile_host::pairing::LinkAuth;
-use cmux_mobile_host::services::{Peer, serve, warm_contract};
+use cmux_mobile_host::services::{Peer, serve};
 use cmux_mobile_link::{Channel, ChannelEvent, Link, LinkConfig, Role};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -36,12 +36,6 @@ async fn reply(channel: &mut Channel, buffered: &mut Vec<u8>) -> Value {
 
 #[tokio::test]
 async fn keystrokes_do_not_wait_for_workspace_side_queries() {
-    // hostd parses the phone API contract at start (host::run); the cold case
-    // here is the workspace cache, not the process. Joined, so the timing below
-    // never races that one-time parse.
-    if let Some(warm) = warm_contract() {
-        warm.join().expect("contract warm thread");
-    }
     let sockets = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let cwd = folder.path().canonicalize().unwrap().to_str().unwrap().to_owned();

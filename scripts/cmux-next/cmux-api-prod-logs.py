@@ -4,8 +4,8 @@
 An agent asking why production refused something (prod 2026-11-11: `cmux auth token` refused the app's own
 team as "not a member") reads the Worker's own diagnostic lines here instead of asking a person for a dashboard.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer. A run's rows are
-comments on the UTC day's one store issue, filed closed, so runs mint no HQ issues and never fill its open list.
+The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer. The issue is filed
+closed (a one-shot record, still readable at the pointer), so runs never pile up in HQ's open issue list.
 The private payload still uses default-deny projection:
 - A Worker console line is printed only when its `msg` is, exactly, one of PUBLIC_MSGS: constant diagnostic
   ids the Worker itself writes. Any other msg is dropped and only counted. That drops every tenant-written line
@@ -35,7 +35,6 @@ import re
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 ACCOUNT = "0c1675e0def6de1ab3a50a4e17dc5656"
@@ -48,8 +47,6 @@ PAGES = 20
 MAX_ROWS = 2000
 HQ_REPO = "manaflow-ai/cmuxterm-hq"
 PRIVATE_PART_CHARS = 50_000
-STORE_TITLE = "Worker diagnostic rows"
-STORE_COMMENTS = 2000  # rotate the day store well before GitHub's per-issue comment ceiling
 NEEDLE_OK = re.compile(r"^[A-Za-z0-9_./ :-]{3,80}$")
 
 # Exact msg ids, constant strings the cmux-api Worker writes in backend/apps/api/src. Add one only when it is a
@@ -529,66 +526,8 @@ def private_destination():
     return token
 
 
-def hq_search(token, query):
-    """GitHub issue search scoped to HQ (the store's day issue lookup); never exposes a response body."""
-    request = urllib.request.Request(
-        "https://api.github.com/search/issues?" + urllib.parse.urlencode({"q": query, "per_page": 30}),
-        headers={"authorization": f"Bearer {token}", "accept": "application/vnd.github+json",
-                 "user-agent": "cmux-private-worker-logs"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        sys.exit(f"private log store refused: HTTP {error.code}{refusal_why(error.headers)}")
-    except (OSError, ValueError):
-        sys.exit("private log store unavailable or returned invalid JSON")
-
-
-def receipt_id(receipt, key):
-    value = receipt.get(key) if isinstance(receipt, dict) else None
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
-
-
-def day_store(token, day):
-    """The day's store issue: every run that UTC day posts its parts as comments there.
-
-    hq 2026-11-29: one issue per run was 58% of the day's new HQ issues (173 of 300 sampled), 524 open; cmux#68963
-    filed them closed, which still minted an issue per run. Now a day is one issue, filed closed, rotated to
-    "(2)", "(3)" past STORE_COMMENTS comments. A lookup that misses (search lag) makes a second issue for the
-    day at worst, never a lost row.
-    """
-    base = f"{STORE_TITLE}: {day}"
-    found = hq_search(token, f'repo:{HQ_REPO} is:issue in:title "{base}"')
-    items = found.get("items") if isinstance(found, dict) else None
-    best, taken = None, 0
-    for item in items if isinstance(items, list) else []:
-        if not isinstance(item, dict) or receipt_id(item, "number") is None:
-            continue
-        title = str(item.get("title") or "")
-        m = re.fullmatch(re.escape(base) + r"(?: \((\d+)\))?", title)
-        if not m:
-            continue
-        seq = int(m.group(1) or 1)
-        taken = max(taken, seq)
-        if int(item.get("comments") or 0) < STORE_COMMENTS and (best is None or seq > best[0]):
-            best = (seq, item["number"])
-    if best is not None and best[0] == taken:
-        return best[1]
-    title = base if taken == 0 else f"{base} ({taken + 1})"
-    created = hq_request(token, "POST", "/issues", {"title": title, "body": (
-        "Private Worker diagnostic rows for one UTC day: each run's parts are comments here, and each run's "
-        "public pointer names its first part. Filed closed so HQ's open list stays for work "
-        "(scripts/cmux-next/cmux-api-prod-logs.py).")})
-    number = receipt_id(created, "number")
-    if number is None:
-        sys.exit("private log store did not return an issue receipt")
-    close_record(token, number)
-    return number
-
-
 def private_upload(token, header, rows):
-    """Keep bounded JSON parts as comments on the day's private store issue; return a pointer to the run's first
-    part only after every write succeeds."""
+    """Keep bounded JSON parts in one private issue; return a pointer only after every write succeeds."""
     lines = [json.dumps({"header": header}, separators=(",", ":"))]
     lines.extend(json.dumps(row, separators=(",", ":")) for row in rows)
     parts, current = [], ""
@@ -603,20 +542,31 @@ def private_upload(token, header, rows):
         parts.append(current)
     run = os.environ.get("GITHUB_RUN_ID", "manual")
     run = run if re.fullmatch(r"[0-9]{1,20}", run) else "manual"
-    number = day_store(token, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"))
-    first = None
-    for index, part in enumerate(parts):
-        body = f"Private diagnostic rows: run {run}, part {index + 1}/{len(parts)}.\n\n```jsonl\n{part}```"
-        comment = receipt_id(hq_request(token, "POST", f"/issues/{number}/comments", {"body": body}), "id")
-        if comment is None:
+
+    def body(index):
+        return f"Private diagnostic rows, part {index + 1}/{len(parts)}.\n\n```jsonl\n{parts[index]}```"
+
+    created = hq_request(token, "POST", "/issues", {
+        "title": f"Worker diagnostic rows: run {run}", "body": body(0)})
+    number = created.get("number") if isinstance(created, dict) else None
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+        sys.exit("private log store did not return an issue receipt")
+    for index in range(1, len(parts)):
+        receipt = hq_request(token, "POST", f"/issues/{number}/comments", {"body": body(index)})
+        comment = receipt.get("id") if isinstance(receipt, dict) else None
+        if not isinstance(comment, int) or isinstance(comment, bool) or comment <= 0:
             sys.exit("private log store did not return a comment receipt")
-        first = first or comment
-    return f"https://github.com/{HQ_REPO}/issues/{number}#issuecomment-{first}"
+    close_record(token, number)
+    return f"https://github.com/{HQ_REPO}/issues/{number}"
 
 
 def close_record(token, number):
-    """File the store closed: the pointer still reads it, but HQ's open issue list stays for work.
-    A refused close still returns (it names only the HTTP status on stderr) rather than hide stored rows."""
+    """File the record closed: the pointer still reads it, but HQ's open issue list stays for work.
+
+    hq 2026-11-29: one open issue per run was 58% of the day's new HQ issues (173 of 300 sampled), 524 open,
+    and nothing closed them. The rows are already stored, so a refused close still returns the pointer (it
+    names only the HTTP status on stderr) rather than hide stored rows from the dispatcher.
+    """
     try:
         closed = hq_request(token, "PATCH", f"/issues/{number}", {"state": "closed", "state_reason": "completed"})
     except SystemExit as refused:

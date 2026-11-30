@@ -47,49 +47,15 @@ ab_plan() {
 
 # ab_fetch_branch ROOT BRANCH: puts BRANCH's head in ROOT's refs/ab/BRANCH (origin first, then the public repository;
 # a fleet step's source has no origin remote).
-# A fleet step's source is shallow: an unbounded fetch of a branch pulled its whole history, silent (-q, stderr
-# dropped), and the controller stopped step 5a3ca004 as hung after 45 min with no line past its setup. SINCE (an ISO
-# date, from ab_since) bounds the fetch to the history the merge onto BEFORE needs; each fetch prints its start and
-# end and runs under ab_heartbeat, so the step log never goes quiet for long.
 ab_fetch_branch() {
-  local root="$1" b="$2" since="${3:-}" remote depth=() t0
-  if [[ -n "$since" && "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
-    depth=(--shallow-since="$since")
-  fi
+  local root="$1" b="$2" remote
   for remote in origin "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"; do
     [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
-    t0=$SECONDS
-    echo "relaunch-shift-ab: fetching $b from $remote ${depth[*]-}"
-    if ab_heartbeat "fetch $b" git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch --no-tags \
-      --no-recurse-submodules ${depth[@]+"${depth[@]}"} "$remote" "+refs/heads/$b:refs/ab/$b"; then
-      echo "relaunch-shift-ab: fetched $b in $((SECONDS - t0)) s"
-      return 0
-    fi
+    git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules "$remote" \
+      "+refs/heads/$b:refs/ab/$b" 2>/dev/null && return 0
   done
   echo "relaunch-shift-ab: cannot fetch branch $b" >&2
   return 1
-}
-
-# ab_since SHA: the date the bounded branch fetches start from, AB_SINCE_DAYS (default 7) before SHA's commit date.
-ab_since() {
-  local ts
-  ts="$(git log -1 --format=%ct "$1" 2>/dev/null)" || return 1
-  [[ -n "$ts" ]] || return 1
-  echo "@$((ts - ${AB_SINCE_DAYS:-7} * 86400))"
-}
-
-# ab_heartbeat LABEL CMD...: runs CMD, printing "LABEL: still running (N s)" every AB_HEARTBEAT_S (default 60) seconds
-# while it runs; returns CMD's status.
-ab_heartbeat() {
-  local label="$1" pid beat status t0=$SECONDS
-  shift
-  "$@" &
-  pid=$!
-  ( while sleep "${AB_HEARTBEAT_S:-60}"; do echo "relaunch-shift-ab: $label: still running ($((SECONDS - t0)) s)"; done ) &
-  beat=$!
-  wait "$pid"; status=$?
-  kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null
-  return "$status"
 }
 
 # ab_make_tree ROOT TREE SHA [BRANCH...]: a worktree of ROOT at TREE, checked out at SHA with each refs/ab/BRANCH merged
@@ -190,19 +156,10 @@ main() {
     ab_fetch_branch "$root" feat-cmux-next || return 1
     before="$(git merge-base HEAD refs/ab/feat-cmux-next 2>/dev/null || git rev-parse HEAD)"
   else
-    echo "relaunch-shift-ab: fetching before $before"
-    ab_heartbeat "fetch before" measure_fetch_commit "$root" "$before" || return 1
+    measure_fetch_commit "$root" "$before" || return 1
   fi
   before="$(git rev-parse "$before^{commit}")" || return 1
-  local since
-  since="$(ab_since "$before")" || since=""
-  for b in ${branches[@]+"${branches[@]}"}; do ab_fetch_branch "$root" "$b" "$since" || return 1; done
-  # A bounded fetch can stop short of the merge base on a branch older than the window: deepen until one exists.
-  for b in ${branches[@]+"${branches[@]}"}; do
-    git merge-base "$before" "refs/ab/$b" >/dev/null 2>&1 && continue
-    echo "relaunch-shift-ab: no merge base for $b within the window; deepening"
-    measure_merge_base "$root" "$before" "$(git rev-parse "refs/ab/$b")" >/dev/null || return 1
-  done
+  for b in ${branches[@]+"${branches[@]}"}; do ab_fetch_branch "$root" "$b" || return 1; done
   echo "RELAUNCH-SHIFT-AB-PLAN machine=$(hostname -s) before=$before merge=${merge[*]} bench=${bench[*]-}"
   for arm in before after; do
     if [[ "$arm" == before ]]; then tree="$(ab_make_tree "$root" "$scratch/before" "$before")" || return 1

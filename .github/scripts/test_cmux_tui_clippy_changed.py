@@ -744,15 +744,6 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-b", *LINT]])
         self.assertIn("the workspace manifest or Cargo.lock change reaches pkg-b", result.stdout)
 
-    def test_size_out_counts_the_selection_without_linting(self) -> None:
-        # The workflow sizes the compile step time bound from this count (a fixed bound killed a 10-crate fan-out).
-        self.change("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
-        out = self.tmp / "size"
-        result = self.run_check("--base", self.base, "--size-out", str(out))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(out.read_text().strip(), "1")
-        self.assertEqual(self.calls(), [])
-
     def test_a_members_own_lock_entry_reaches_it_and_its_dependents(self) -> None:
         # pkg-a gained serde (its Cargo.toml changed too, so it is selected either way); pkg-c and pkg-d use pkg-a.
         text = lock().replace('name = "pkg-a"\nversion = "0.1.0"\n', 'name = "pkg-a"\nversion = "0.1.0"\ndependencies = ["serde"]\n')
@@ -1160,29 +1151,6 @@ class RatchetAgainstBaseTests(unittest.TestCase):
         self.assertEqual(self.judge(clippy_jsonl(700)).returncode, 1)
         self.assertEqual(self.judge(clippy_jsonl(693)).returncode, 0)
 
-
-
-class SeedSelectionTest(unittest.TestCase):
-    """--seed-members lints with_dependents(NAMES) with the pull request's arguments and never fails."""
-
-    def test_lints_the_members_and_their_dependents(self) -> None:
-        seen: list[list[str]] = []
-        original = MODULE.run_clippy
-
-        def fake(command, cwd, repo, text=None, hidden=frozenset()):
-            seen.append(command)
-            return MODULE.ClippyRun(101, [], None, [], 1, 0)
-
-        MODULE.run_clippy = fake
-        try:
-            rc = MODULE.seed_selection(Path("/r"), "core, nope", {"crates/core": "core", "crates/app": "app",
-                                                                  "crates/leaf": "leaf"},
-                                       {"core": {"app"}}, ["--all-targets"], frozenset())
-        finally:
-            MODULE.run_clippy = original
-        self.assertEqual(rc, 0)
-        self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
-                                 "--all-targets"]])
 
 if __name__ == "__main__":
     unittest.main()

@@ -869,18 +869,15 @@ def run(args: argparse.Namespace) -> int:
 SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.swift|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
-# Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.
-LOCKS_PATHS = r"(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/"
 
 
 def compile_route(paths: list[str] | None) -> dict[str, str]:
-    """{"swift", "rust", "locks"}: "true" when a path needs that check. PATHS None (the file list could not be read)
-    routes all on: a check that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not
-    build."""
+    """{"swift", "rust"}: "true" when a path needs that compile. PATHS None (the file list could not be read) routes
+    both on: a compile that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not build."""
     if paths is None:
-        return {"swift": "true", "rust": "true", "locks": "true"}
+        return {"swift": "true", "rust": "true"}
     return {name: "true" if any(re.search(rx, p) for p in paths) else "false"
-            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS))}
 
 
 def route_compile(args: argparse.Namespace) -> int:
@@ -891,7 +888,7 @@ def route_compile(args: argparse.Namespace) -> int:
         paths = [row[-1] for row in rows if row and row[-1]] or None
     out = compile_route(paths)
     log("compile route: " + " ".join(f"{k}={v}" for k, v in out.items())
-        + ("" if paths is not None else " (no file list: every check runs)"))
+        + ("" if paths is not None else " (no file list: both compiles run)"))
     write_outputs(args.output, out)
     return 0
 
@@ -919,7 +916,7 @@ def main(argv: list[str] | None = None) -> int:
     gate.add_argument("--repo", type=Path, default=Path.cwd())
     gate.add_argument("--budget-seconds", type=int,
                       help="stop a gate still running this long after the run began, and report it stalled")
-    route = sub.add_parser("compile-route", help="which checks (swift, rust, locks) CHANGED's paths need; write them")
+    route = sub.add_parser("compile-route", help="which compiles (swift, rust) CHANGED's paths need; write swift, rust")
     route.add_argument("--changed", type=Path, help="changed paths, one per line (git diff --name-status or bare)")
     route.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
     args = parser.parse_args(argv)

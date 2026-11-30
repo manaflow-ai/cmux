@@ -46,10 +46,6 @@ on:
       - "tests/test_cas_acpmux_update_replay.py"
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/r2-artifact/download/action.yml"
-      - ".github/actions/r2-artifact/upload/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
   pull_request:
     paths:
       - "cmux-tui/crates/cmux-cas/**"
@@ -66,10 +62,6 @@ on:
       - "tests/test_cas_acpmux_update_replay.py"
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
-      # Scripts and actions its steps run (as on push).
-      - ".github/actions/r2-artifact/download/action.yml"
-      - ".github/actions/r2-artifact/upload/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
   workflow_dispatch:
     inputs:
       count:

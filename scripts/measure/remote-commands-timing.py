@@ -203,7 +203,7 @@ def sample_run(i: int) -> dict:
     line = f"printf 'RCT%s\\n' '-{i}-done'; echo {i} >> \"$HOME/.remote-commands-timing-marks\""
     before = terminals()
     t0 = time.monotonic()
-    stop = open_menu_item("macScreen.runCommand")
+    stop = open_menu_item(f"Run Command on {ARGS.target}…")
     if stop:
         return {"action": "run_command", "i": i, "ok": False, "stop": stop}
     dialog = wait_dialog(RUN_DIALOG, t0 + 15)
@@ -232,7 +232,7 @@ def sample_run(i: int) -> dict:
 def sample_open(i: int) -> dict:
     before = terminals()
     t0 = time.monotonic()
-    stop = open_menu_item("macScreen.openTerminal")
+    stop = open_menu_item(f"Open Terminal on {ARGS.target}")
     if stop:
         return {"action": "open_terminal", "i": i, "ok": False, "stop": stop}
     terminal = new_terminal(before, t0 + 90)
@@ -323,11 +323,6 @@ while time.monotonic() < deadline:
     # "online" key the rows never have read as missing); older shapes had online or found.
     if any(r.get("state") == "connected" or r.get("online") is True or r.get("found") is not None for r in match):
         online = True
-        # The hub's device id: the app's Screen Sharing matches the hub's own name for a machine, which need not
-        # be the join's --name (run 46348892602: 7 min of "Screen Sharing does not list it yet" while the hub
-        # had it shared), and `tab new-mac-screen --device` takes the id as is.
-        hub_ids = [r.get("hub_device") for r in match if isinstance(r.get("hub_device"), str) and r.get("hub_device")]
-        RESULTS["hub_device"] = hub_ids[0] if hub_ids else None
         break
     time.sleep(10)
 step("target online", online, **({} if online else {"why": f"{ARGS.target} not listed connected in {ARGS.wait_online_s} s",
@@ -337,15 +332,7 @@ if not online:
 
 # 3. Viewing in Full Control.
 t_view = time.monotonic()
-# Run 46332943024 opened 2 s before the target's share host was set up ("offers no screen: Screen Sharing
-# does not list it yet"): listed connected is not yet shared, so the open is retried until it is (5 min).
-open_deadline = time.monotonic() + 300
-while True:
-    code, said, err = cmux("tab", "new-mac-screen", "--device", RESULTS.get("hub_device") or ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
-    if code == 0 or "offers no screen" not in said + err or time.monotonic() > open_deadline:
-        break
-    time.sleep(5)
-t_view = time.monotonic()
+code, _, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
 code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
@@ -363,7 +350,7 @@ for i in range(1, ARGS.runs + 1):
 # 6. End the target's hold now rather than at its time bound.
 if ARGS.done_command:
     before = terminals()
-    if open_menu_item("macScreen.runCommand") is None:
+    if open_menu_item(f"Run Command on {ARGS.target}…") is None:
         dialog = wait_dialog(RUN_DIALOG, time.monotonic() + 15)
         if dialog:
             call("debug.dialog", {"id": dialog.get("id"), "set": {"command": 'touch "$HOME/.remote-commands-timing-done"'}})

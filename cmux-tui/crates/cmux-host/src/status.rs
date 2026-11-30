@@ -36,12 +36,6 @@ pub struct Status {
     /// started. Absent from an agent that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineFacts>,
-    /// A deb/rpm upgrade waits on busy sessions (`cmux host package-upgraded` deferred it): the
-    /// version installed and since when. Filled by the reader from the drain's marker
-    /// (`cmux_server_core::update_pending`), so it shows under an agent that predates it; absent
-    /// when nothing waits, and ignored by an older client.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update_pending: Option<cmux_server_core::update_pending::UpdatePending>,
 }
 
 /// The VM's spec and history, so a Cloud session can say what it ran on and whether the VM was reused.
@@ -154,25 +148,8 @@ impl Status {
             if self.parked { "parked" } else { "active" },
             self.daemon,
             self.daemon_pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default(),
-        ) + &self.update_pending.as_ref().map(pending_summary).unwrap_or_default()
+        )
     }
-}
-
-/// The summary's note of a pending package update.
-pub fn pending_summary(p: &cmux_server_core::update_pending::UpdatePending) -> String {
-    let version =
-        if p.version.is_empty() { "a package update".to_owned() } else { p.version.clone() };
-    format!(", update available: {version} waits on busy sessions (since {})", p.since)
-}
-
-/// The package drain's pending update on this boot, None when nothing waits (or off Linux).
-pub fn read_update_pending() -> Option<cmux_server_core::update_pending::UpdatePending> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let text = std::fs::read_to_string(cmux_server_core::update_pending::PATH).ok()?;
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
-    cmux_server_core::update_pending::current(&text, boot.as_deref())
 }
 
 /// Reads the status file; `alive` answers whether a pid exists.
@@ -186,22 +163,6 @@ pub fn read(path: &Path, alive: impl Fn(u32) -> bool) -> Option<Status> {
 #[cfg(test)]
 mod machine_facts_tests {
     use super::*;
-
-    #[test]
-    fn update_pending_is_optional_both_ways() {
-        let old = r#"{"agent_pid":1,"agent_running":false,"instance_id":null,"parked":false,"daemon":"running","daemon_pid":2,"fast_exits":0,"roles":[],"last_wake":"","wakes":1}"#;
-        let mut s = Status::from_json(old).expect("an older agent's file reads");
-        assert_eq!(s.update_pending, None);
-        assert!(!s.to_json().contains("update_pending"), "absent when nothing waits");
-        assert!(!s.summary().contains("update"));
-        s.update_pending = Some(cmux_server_core::update_pending::UpdatePending {
-            version: "2.0".into(),
-            since: 7,
-        });
-        let v: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
-        assert_eq!(v["update_pending"], serde_json::json!({"version": "2.0", "since": 7}));
-        assert!(s.summary().ends_with(", update available: 2.0 waits on busy sessions (since 7)"));
-    }
 
     #[test]
     fn parses_proc_files() {

@@ -25,8 +25,6 @@ on:
       - scripts/cmux-next/check-app-platform.sh
       - scripts/cmux-next/sync-app-runtime.sh
       - .github/workflows/app-platform.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/toolchain-r2.sh
   workflow_dispatch:
 
 permissions:

@@ -22,14 +22,14 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--page-hover);
 }
 
 .apps-tab {
   border: 0;
   background: transparent;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   padding: 3px 12px;
   font-weight: 500;
   color: var(--page-text-2);
@@ -47,7 +47,7 @@
   min-width: 0;
   margin-left: auto;
   padding: 5px 12px;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   border: 1px solid var(--page-separator);
   background: transparent;
   outline: none;
@@ -98,7 +98,7 @@
 
 .apps-chip {
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   padding: 2px 10px;
   font-size: var(--text-caption);
   background: var(--page-hover);
@@ -579,7 +579,7 @@ code {
   width: 30px;
   height: 18px;
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--page-selection);
   padding: 0;
 }
@@ -1071,7 +1071,7 @@ code {
 }
 
 .apps-tag {
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   padding: 0 var(--ds-space-fixed-2);
   background: var(--page-hover);
   color: var(--page-text-2);
@@ -1476,7 +1476,7 @@ code {
 .apps-customize-look {
   padding: var(--grid-half-step) var(--ds-space-fixed-2);
   border: 1px solid var(--page-separator);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   color: var(--page-text-2);
   font: inherit;
@@ -1620,7 +1620,7 @@ code {
 .apps-feature-chip {
   padding: var(--grid-half-step) var(--ds-space-fixed-2);
   border: 1px solid var(--page-separator);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   color: var(--page-text-2);
   font: inherit;

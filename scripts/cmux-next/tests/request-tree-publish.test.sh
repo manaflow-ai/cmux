@@ -53,5 +53,7 @@ run_case bad-args
 status=0; bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" nope nope >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 ]] || fail "bad arguments exit 2"
 
-python3 -I "$ROOT/scripts/cmux-next/tests/request_tree_publish_wiring.py" || fail "the bundle step wiring (above)"
+bundle="$ROOT/scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh"
+grep -q 'request-tree-publish.sh' "$bundle" && grep -q 'request_own_tree || exit 1' "$bundle" \
+  || fail "the bundle step must request the tree when it has neither tree nor fallback"
 echo "request-tree-publish: ok"

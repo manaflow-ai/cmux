@@ -648,37 +648,3 @@ fn attachments_are_kept_beside_the_file_and_come_back_after_a_restart() {
     assert!(kept.exists() && !orphan.exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-/// A start of the session two sends wait for was refused: each unsettled send to that name
-/// fails once, with the start's reason, and goes to the bounce channel once; one already
-/// settled, or to another name, is left alone. Replays lane-b 2026-11-29: deliveries
-/// 01a226ce-... and 01a226cf-... to `cmux-hosted-full-base-red`, each of which waited 9 minutes
-/// as `mesh.unknown_recipient` and bounced naming neither the start nor why it never came.
-#[test]
-fn a_failed_start_bounces_its_queued_sends_once() {
-    let outbox = Outbox::default();
-    let (to, mut failed) = tokio::sync::mpsc::unbounded_channel();
-    assert!(outbox.on_failed(to));
-    let name = "cmux-hosted-full-base-red";
-    for (n, target) in [(1, name), (2, name), (3, "other"), (4, name)] {
-        let mut d = delivery(n);
-        d.target = target.into();
-        outbox.add(d).unwrap();
-    }
-    let _ = outbox.update("d-4", |d| d.state = State::Delivered);
-    let mut ids =
-        outbox.fail_unsettled_to(|t| t == name, "its session lane-b/x was never started: refused");
-    ids.sort();
-    assert_eq!(ids, vec!["d-1", "d-2"]);
-    let mut bounced = vec![];
-    while let Ok(d) = failed.try_recv() {
-        assert!(d.error.as_deref().unwrap_or("").contains("was never started"), "{:?}", d.error);
-        bounced.push(d.id);
-    }
-    bounced.sort();
-    assert_eq!(bounced, vec!["d-1", "d-2"], "each bounces exactly once");
-    // The same refusal again (another start's answer) fails nothing more.
-    assert!(outbox.fail_unsettled_to(|t| t == name, "again").is_empty());
-    assert!(failed.try_recv().is_err());
-    assert_eq!(outbox.get("d-3").map(|d| d.state), Some(State::Queued));
-}

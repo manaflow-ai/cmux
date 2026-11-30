@@ -90,7 +90,7 @@ import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { Spinner } from "../conversation/icons";
-import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
+import { useNewTabChipModel, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
@@ -1157,7 +1157,7 @@ export function NewTabScreen(props: Props) {
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
   const remembered = useChipPick(chatFolder);
   const harnessesListed = useHarnessesListed();
-  const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
+  const { harness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
     agents,
     lastAgent,
@@ -1165,11 +1165,7 @@ export function NewTabScreen(props: Props) {
     remembered,
     harnessesListed,
   );
-  // The active agent and model drawn on the composer chip: Cloud's own pick when Cloud or Auto is
-  // active, else This Mac's pick (useNewTabStart).
-  const chipPick = useNewTabChipPick(chipSnapshot);
-  const harness = chipPick.harness;
-  const chipModel = chipPick.model;
+  const chipModel = useNewTabChipModel(chipSnapshot);
   const inline = useInlineAttachments({
     field,
     text,
@@ -1223,10 +1219,10 @@ export function NewTabScreen(props: Props) {
     createsWorktree || newProject ? undefined : environment ? environmentCwd : machine ? machine.folder : localChatCwd;
   // Cloud and Sandbox allocate their own destination. Local credentials say nothing about it.
   const authQuery =
-    localHarness && !offMachine && (!remoteTarget || targetHost)
+    harness && !offMachine && (!remoteTarget || targetHost)
       ? {
           target: {
-            harness: localHarness,
+            harness,
             ...(targetHost ? { host: targetHost } : {}),
             ...(targetCwd?.startsWith("/") ? { cwd: targetCwd } : {}),
           },
@@ -1240,21 +1236,18 @@ export function NewTabScreen(props: Props) {
     parentSignIn?.authObservation,
   );
 
-  // The Ask row names the agent Return asks and, once the catalog lists it, the chip's model —
-  // following Cloud's own picker when Cloud or Auto is active so it always matches the model chip.
+  // The Ask row names the agent Return asks and, once the catalog lists it, the chip's model.
   // A chip-named harness always has the row: a last pick stands before the catalog lists it
   // (newTabStart); without it Return sent the prompt to web search.
+  const askEntry = harness ? snapshot.catalog.find((agent) => agent.id === harness) : undefined;
+  const askModel = askEntry?.models.find((option) => option.id === chipSnapshot.summary?.model)?.name;
   const ask = harness
-    ? {
-        harness,
-        agent: agentName(harness, chipPick.catalogAgentName),
-        ...(chipPick.modelName ? { model: chipPick.modelName } : {}),
-      }
+    ? { harness, agent: agentName(harness, askEntry?.name), ...(askModel ? { model: askModel } : {}) }
     : undefined;
   // Shell mode's text is a command line, where `/` starts a path. `$word` is Codex's skill mark: it
   // opens the menu only for a Codex profile, by family (Lucas 2026-11-24), else it is a price or shell variable.
   const commandAt =
-    shell || (commandTrigger?.mark === "$" && agentKey(chipPick.family ?? harness) !== "codex")
+    shell || (commandTrigger?.mark === "$" && agentKey(askEntry?.family ?? harness) !== "codex")
       ? undefined
       : commandTrigger;
   const commandQuery = commandAt?.query;
@@ -1395,16 +1388,16 @@ export function NewTabScreen(props: Props) {
     [shell, commandQuery, text],
   );
   useEffect(() => {
-    if (!wantsCommands || chipPick.onCloud) {
+    if (!wantsCommands) {
       requestedCommands.current = undefined;
       return;
     }
-    const key = `${localHarness}\u0000${chatFolder}`;
-    if (localHarness && !snapshot.summary?.sessionId && requestedCommands.current !== key) {
+    const key = `${harness}\u0000${chatFolder}`;
+    if (harness && !snapshot.summary?.sessionId && requestedCommands.current !== key) {
       requestedCommands.current = key;
-      onCommands?.(localHarness, chatFolder);
+      onCommands?.(harness, chatFolder);
     }
-  }, [wantsCommands, chipPick.onCloud, localHarness, chatFolder, snapshot.summary?.sessionId, onCommands]);
+  }, [wantsCommands, harness, chatFolder, snapshot.summary?.sessionId, onCommands]);
   // A dismiss (outside press, Escape, or the host's: another app, a resize) hides the rows until
   // the text changes or the field is pressed; the text stays (Leo 10-13).
   const [dismissed, setDismissed] = useState<string>();
@@ -1515,7 +1508,7 @@ export function NewTabScreen(props: Props) {
   const signedOut = authBlocksSend(targetAuth);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
-  const signedOutAgent = targetAuth?.harness ?? localHarness;
+  const signedOutAgent = targetAuth?.harness ?? harness;
   const signedOutLogin =
     targetAuth?.login?.kind === "terminal" && !targetAuth.login.host && !targetAuth.host
       ? targetAuth.login.command

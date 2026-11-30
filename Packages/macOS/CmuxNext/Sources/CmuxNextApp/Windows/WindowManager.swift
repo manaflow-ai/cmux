@@ -239,20 +239,21 @@ final class WindowManager {
             services.notifications.feedDriver?.run()
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
-        // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
-        let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?
+        // A launch snapshot the daemon does not know (WindowRules+Launch): the window drops it, as a launch with nothing to restore.
         if let launch = launchWindowID, let state = controller(for: launch)?.state, WindowRules().launchSnapshotIsStale(snapshot: services.daemon.launchSnapshotRegistryID,
-            live: services.daemon.store.registryID, shown: state.workspaceID, listed: registry.provisional[launch], isLive: isLive) {
-            services.daemon.launchSnapshotWindows = nil; if state.workspaceID.map(isLive) == true { stale = (launch, state) } else { state.adopt(WindowRecord(id: launch)) } }
-        registry.clearProvisional(); DebugTimings.markLaunch("daemon_snapshot_loaded")
+            live: services.daemon.store.registryID, shown: state.workspaceID, listed: registry.provisional[launch], isLive: { self.services.machines.workspace(id: $0) != nil }) {
+            services.daemon.launchSnapshotWindows = nil; registry.provisional[launch] = nil; state.adopt(WindowRecord(id: launch)) }
+        registry.clearProvisional()
+        DebugTimings.markLaunch("daemon_snapshot_loaded")
         let saved = await readSavedWindows()
         guard !Task.isCancelled, !isTerminating else { return }
-        if let stale, launchWindowID == stale.id, !WindowRules().launchKeepsDrawn(shown: stale.state.workspaceID, page: stale.state.page?.rawValue, front: saved.flatMap { saved in
-            WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
         guard let document = saved else { restoreGaveUp = true; services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
-        // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
-        // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
+        // Incognito workspaces a crashed run left on a daemon without state
+        // resources: the app's ledger owns them, so they close, never shown.
+        // A daemon with state resources owns its ephemeral workspaces (it closes them at its
+        // next start); until then they show in an incognito window only, so wait for its flags.
+        // Incognito spaces a crashed run left: deleted, never shown.
         if let home = services.machines.local.connection {
             for space in await incognitoLedger.loadSpaces() { _ = try? await home.deleteProfile(ProfileID(rawValue: space), moveTo: nil) }
         }
