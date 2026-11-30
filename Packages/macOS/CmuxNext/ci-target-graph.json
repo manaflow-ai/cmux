@@ -263,7 +263,9 @@
         "CmuxNextWakeupsTestSupport",
         "CmuxNextWindowRules"
       ],
-      "packages": [],
+      "packages": [
+        "CmuxVisibleRows"
+      ],
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneBridge.swift",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift",
@@ -613,6 +615,7 @@
         "Packages/macOS/CLAUDE.md",
         "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
         "Resources/bin/",
@@ -1142,6 +1145,7 @@
       "targets": [
         "CmuxNextAgentPane",
         "CmuxNextCompat",
+        "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextIcons",
@@ -2742,6 +2746,7 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextBridge",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesignTokens"

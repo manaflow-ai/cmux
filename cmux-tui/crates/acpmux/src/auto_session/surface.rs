@@ -142,10 +142,15 @@ async fn to_cloud(
     if hub.auto_record(session).is_some_and(|record| record.auto) {
         return holder.move_to(id, MoveTo::Cloud).await;
     }
-    holder.set_auto(id, true, Some(true)).await?;
+    // A registration not sent (no sign-in yet) answers why; the chat is then switched off again
+    // below, as for any move that did not happen.
+    let registered = holder.set_auto(id, true, Some(true)).await;
     // With no answer from the store the chat has Auto on and is not in the Cloud yet: the loop
     // answers the move with why its registration was not taken (`moves.rs`).
-    let moved = holder.move_to(id, MoveTo::Cloud).await;
+    let moved = match registered {
+        Err(error) => Err(error),
+        Ok(_) => holder.move_to(id, MoveTo::Cloud).await,
+    };
     if moved.is_err()
         && let Err(error) = holder.set_auto(id, false, None).await
     {

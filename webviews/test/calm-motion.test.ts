@@ -59,7 +59,13 @@ await requireBrowserLane("calm-motion.test.ts", async () => {
       rows.map((row) => `${getComputedStyle(row).animationName} ${getComputedStyle(row).animationDuration}`),
     );
     await p.close();
-    expect(fades).toEqual(Array(4).fill(`cv-enter-fade ${MOTION_MS.micro / 1000}s`));
+    // New text fades its ink (`cv-fresh-ink`), the rows their opacity.
+    expect(fades).toEqual([
+      `cv-enter-fade ${MOTION_MS.micro / 1000}s`,
+      `cv-enter-fade ${MOTION_MS.micro / 1000}s`,
+      `cv-fresh-ink ${MOTION_MS.micro / 1000}s`,
+      `cv-enter-fade ${MOTION_MS.micro / 1000}s`,
+    ]);
   });
 
   test("a new message fades at final size and appears instantly under Reduce Motion", async () => {
