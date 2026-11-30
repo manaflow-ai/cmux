@@ -295,3 +295,158 @@ def test_shift_is_constant_time():
         q.shift(1 if i % 2 else -1)
     assert time.perf_counter() - start < 0.05
     assert q.peek() == (0, 0)
+
+
+def test_freeze_skips_and_thaw_restores_place():
+    q = PQIndex()
+    for k, p in [("a", 1), ("b", 1), ("c", 2), ("d", 1)]:
+        q.push(k, p)
+    q.freeze("a")
+    q.freeze("a")
+    assert len(q) == 4 and "a" in q and q.priority("a") == 1
+    assert q.peek() == ("b", 1) and q.items() == [("b", 1), ("d", 1), ("c", 2)]
+    assert q.pop() == ("b", 1)
+    q.thaw("a")
+    q.thaw("c")  # not frozen: nothing
+    assert drain(q) == [("a", 1), ("d", 1), ("c", 2)]
+
+
+def test_only_frozen_left_is_empty_for_pop():
+    q = PQIndex()
+    q.push("x", 3)
+    q.freeze("x")
+    for fn in (q.pop, q.peek):
+        try:
+            fn()
+        except IndexError:
+            pass
+        else:
+            raise AssertionError("pop/peek with only frozen keys did not raise IndexError")
+    assert q.pushpop("y", 9) == ("y", 9)  # nothing live to pop: y goes straight back out
+    assert len(q) == 1 and q.items() == []
+    for fn in (lambda: q.freeze("zz"), lambda: q.thaw("zz")):
+        try:
+            fn()
+        except KeyError:
+            pass
+        else:
+            raise AssertionError("freeze/thaw of a missing key did not raise KeyError")
+    try:
+        q.push("x", 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("push of a frozen key did not raise ValueError")
+
+
+def test_frozen_update_remove_shift():
+    q = PQIndex()
+    q.push("a", 5)
+    q.push("b", 6)
+    q.push("c", 7)
+    q.freeze("a")
+    q.update("a", 7)  # fresh stamp while frozen: after c
+    q.shift(1)
+    assert q.priority("a") == 8 and q.remove("b") == 7
+    q.thaw("a")
+    assert drain(q) == [("c", 8), ("a", 8)]
+    q.push("p", 1)
+    q.freeze("p")
+    assert q.remove("p") == 1 and len(q) == 0
+
+
+def test_merge_keeps_frozen_frozen():
+    a, b = PQIndex(), PQIndex()
+    a.push("a1", 2)
+    b.push("b1", 1)
+    b.push("b2", 3)
+    b.push("b3", 2)
+    b.freeze("b1")
+    b.freeze("b3")
+    try:
+        c = PQIndex()
+        c.push("b3", 0)
+        c.merge(b)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("merge clashing with a frozen key did not raise ValueError")
+    assert len(b) == 3
+    a.merge(b)
+    assert len(b) == 0 and "b1" not in b and len(a) == 4
+    assert a.items() == [("a1", 2), ("b2", 3)]
+    a.thaw("b3")
+    a.thaw("b1")
+    assert drain(a) == [("b1", 1), ("a1", 2), ("b3", 2), ("b2", 3)]
+
+
+def test_freeze_random_against_model():
+    rng = random.Random(41)
+    for _ in range(200):
+        q, model, cold, stamp = PQIndex(), {}, set(), 0
+        for _ in range(60):
+            op = rng.random()
+            keys = list(model)
+            live = [k for k in keys if k not in cold]
+            if op < 0.3 or not keys:
+                k = rng.randrange(60)
+                if k in model:
+                    continue
+                p = rng.randrange(6)
+                q.push(k, p)
+                model[k] = (p, stamp)
+                stamp += 1
+            elif op < 0.42:
+                k = rng.choice(keys)
+                q.freeze(k)
+                cold.add(k)
+            elif op < 0.54:
+                k = rng.choice(keys)
+                q.thaw(k)
+                cold.discard(k)
+            elif op < 0.64:
+                k = rng.choice(keys)
+                p = rng.randrange(6)
+                q.update(k, p)
+                if model[k][0] != p:
+                    model[k] = (p, stamp)
+                    stamp += 1
+            elif op < 0.7:
+                d = rng.randrange(-3, 4)
+                q.shift(d)
+                model = {k: (p + d, s) for k, (p, s) in model.items()}
+            elif op < 0.78:
+                k = rng.choice(keys)
+                assert q.remove(k) == model.pop(k)[0]
+                cold.discard(k)
+            elif op < 0.88:
+                k = rng.randrange(100, 160)
+                if k in model:
+                    continue
+                p = rng.randrange(6)
+                if live and min(model[x] for x in live)[0] <= p:
+                    want = min(live, key=lambda key: model[key])
+                    model[k] = (p, stamp)
+                    assert q.pushpop(k, p) == (want, model.pop(want)[0])
+                else:
+                    assert q.pushpop(k, p) == (k, p)
+                stamp += 1
+            elif live:
+                want = min(live, key=lambda key: model[key])
+                assert q.pop() == (want, model.pop(want)[0])
+            assert len(q) == len(model)
+            assert q.items() == [(k, model[k][0]) for k in sorted(set(model) - cold, key=lambda key: model[key])]
+
+
+def test_pop_past_many_frozen_is_fast():
+    q = PQIndex()
+    for i in range(20000):
+        q.push(i, 0)
+        q.freeze(i)
+    for i in range(20000, 40000):
+        q.push(i, 1)
+    start = time.perf_counter()
+    for i in range(20000, 30000):
+        assert q.pop() == (i, 1)
+    assert time.perf_counter() - start < 0.5
+    assert len(q) == 30000
