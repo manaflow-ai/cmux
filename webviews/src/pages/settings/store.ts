@@ -1087,7 +1087,8 @@ export class SettingsStore {
   /** One Settings > Models gesture, then a fresh read of the part and the host's result. */
   async runModels(run: ModelsRun): Promise<{ failure: string | null; verificationFailed?: boolean }> {
     const reply = await this.request("cmux.settings.models.run", run);
-    if (run.action !== "checkClaudeLogin" && run.action !== "closeKeyPage") await this.refreshModels();
+    if (run.action !== "checkClaudeLogin" && run.action !== "checkGoogleLogin" && run.action !== "closeKeyPage")
+      await this.refreshModels();
     return reply.ok
       ? { failure: reply.value.failure ?? null, verificationFailed: reply.value.verificationFailed }
       : {
@@ -1349,6 +1350,18 @@ export class SettingsStore {
   async joinTailnetVM(params: SettingsOps["cmux.settings.tailnet.joinVM"][0]): Promise<TailnetVMReply> {
     const reply = await this.request("cmux.settings.tailnet.joinVM", params);
     return reply.ok ? reply.value : { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
+  }
+
+  /** Connects the person's one stable node through one Cloud machine (RFD 0169). The key is sent once. */
+  async connectTailnetVM(params: SettingsOps["cmux.settings.tailnet.connectVM"][0]): Promise<TailnetVMReply> {
+    const reply = await this.request("cmux.settings.tailnet.connectVM", params);
+    return reply.ok ? reply.value : { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
+  }
+
+  /** The policy lines the Connect sheet shows; null when the CLI did not answer them. */
+  async tailnetACL(tag?: string): Promise<string | null> {
+    const reply = await this.request("cmux.settings.tailnet.acl", tag ? { tag } : {});
+    return reply.ok && reply.value.ok && reply.value.acl ? reply.value.acl : null;
   }
 
   /** Removes one Cloud machine from the person's tailnet. */
