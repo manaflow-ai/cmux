@@ -50,11 +50,14 @@ pub(crate) fn set_if_admin(surface: &str, granted: bool) -> Result<Option<Consen
 }
 
 /// The home whose join the admin's `signedInMachines` grant is for: the account's default acpmux
-/// home (`root`) when it holds a join or nothing joined at all, else the one build home under
+/// home (`root`) when it holds a join or nothing joined at all, else a build home under
 /// `root/builds` that did. A tagged build keeps its join in its own home
 /// (`BuildIdentity::acpmux_home`), so on a Mac where only such a build signed in the grant read
 /// no join and refused with "this machine is not joined to an account" (own-machine-parity r13).
-/// Consent itself is one authority per account (`Authority::current`), whichever home this is.
+/// Consent is one authority per account (`Authority::current`) and the grant is for one hub
+/// account, so builds joined as the same account are one answer (the first by name); builds
+/// joined as different accounts are refused rather than guessed between (own-machine-parity r14:
+/// two builds of one person, refused as "several builds joined").
 pub(super) fn joined_home(root: &std::path::Path) -> Result<std::path::PathBuf> {
     let joined = |home: &std::path::Path| home.join("machine-credential.json").exists();
     if joined(root) {
@@ -65,11 +68,20 @@ pub(super) fn joined_home(root: &std::path::Path) -> Result<std::path::PathBuf> 
         Err(_) => Vec::new(),
     };
     builds.sort();
-    match builds.len() {
-        0 => Ok(root.to_path_buf()),
-        1 => Ok(builds.remove(0)),
+    let account = |home: &std::path::Path| {
+        crate::machine_record::load_at(home)
+            .ok()
+            .flatten()
+            .filter(|record| !record.revoked)
+            .and_then(|record| record.user_id)
+    };
+    let accounts: std::collections::BTreeSet<Option<String>> =
+        builds.iter().map(|home| account(home)).collect();
+    match (builds.len(), accounts.len()) {
+        (0, _) => Ok(root.to_path_buf()),
+        (_, 1) => Ok(builds.remove(0)),
         _ => Err(anyhow!(
-            "several builds joined here ({}); set consent from the app of the one you mean",
+            "builds joined as different accounts here ({}); set consent from the app of the one you mean",
             builds.iter().filter_map(|p| p.file_name()?.to_str()).collect::<Vec<_>>().join(", ")
         )),
     }
