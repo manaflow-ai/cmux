@@ -172,6 +172,21 @@ jobs:
           PROBE_TEAMS: ${{ inputs.probe_teams }}
         run: python3 scripts/ci/cloud_capture_provision.py --target "$TARGET" --probe-teams "$PROBE_TEAMS"
 
+      # A rotation changes the password in Stack at once, while the new one reaches its consumers only when a person
+      # with secrets write runs `sealed_secrets.py put`. No bot or lane can put (the lane broker refuses repo
+      # settings), so a bot-dispatched rotation leaves every consumer signing in with the old password until a
+      # person notices. That happened on 2026-11-29: run 46317135814 (22:19Z, quota-goblin-9008[bot]) rotated the
+      # capture account, nobody put the bundle, and every development probe in cmuxterm-hq synthetic-probes.yml
+      # failed "the test account did not sign in (HTTP 400)" from 22:20Z. The read-only and grant-only modes above
+      # change no password and stay open to bots.
+      - name: Refuse a rotation no person will store
+        if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == '' && endsWith(github.triggering_actor, '[bot]')
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          echo "::error::$ACTOR dispatched a password rotation. A rotation takes effect in Stack at once, and only a person with secrets write can store the new password (sealed_secrets.py put), so the consumers would sign in with the old one until then. Nothing was changed. Next step: a maintainer dispatches it and runs put in the same sitting (docs/ci-sealed-secrets.md). Read-only and grant-only modes (id_only, grant_email, probe_teams, team_only, plan_only) stay open to bots."
+          exit 1
+
       - name: Provision and seal
         if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:
