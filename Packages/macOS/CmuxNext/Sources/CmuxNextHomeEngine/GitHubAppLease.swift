@@ -121,7 +121,7 @@ import os
         self.user = user
         self.team = team
         generation += 1
-        seq = Self.timing("cloud.gh_lease_account_seq", Rules.TimingRequest(seq: seq, nowMs: Self.nowMs()))?.seq
+        seq = Self.timing("cloud.gh_lease_account_seq", Rules.TimingRequest(nowMs: Self.nowMs(), seq: seq))?.seq
             ?? max(seq + 1, UInt64(Self.nowMs()))
         failures = 0
         fenced = false
