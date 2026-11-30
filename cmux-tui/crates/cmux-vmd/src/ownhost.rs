@@ -2,7 +2,11 @@
 //! beside the daemon's own `/v1/machines` API on the same bearer token.
 //!
 //! ```text
-//! POST   /v1/vms                  {request_id, template_id, vcpus, mem_mib, disk_gib, name, tag}
+//! POST   /v1/vms                  {request_id, template_id, vcpus, mem_mib, disk_gib, name, tag,
+//!                                  edge_rules?: [{domain, destination:{host,port}, headers}]}
+//! PUT    /v1/vms/{id}/edge-rules  {request_id, rule}   -> {vm_id, domain, replaced: true}
+//!                                  (404 edge_rule_missing: it never adds a domain)
+//! GET    /v1/capabilities         {edge_rules, ...}
 //! GET    /v1/vms?name=N | ?label=KEY:VALUE&offset=&limit=
 //! GET    /v1/vms/{id}
 //! DELETE /v1/vms/{id}             {request_id}
@@ -24,6 +28,11 @@
 //! idempotent on its `request_id`: applied requests are kept in `ownhost/ledger.jsonl` under the
 //! daemon root (one line each, compacted on open), so a retry after a daemon restart replays
 //! instead of acting twice. The owner tag is stored in the machine's labels as `tag:<key>`.
+//!
+//! Edge rules ([`crate::edge`]) are served only when the daemon runs with `--edge` (off by
+//! default); without it a create that carries rules, or a PUT of one, is refused
+//! (`edge_rules_disabled`) and `/v1/capabilities` says `edge_rules: false`. A create's rules are
+//! part of its fingerprint, and the guest resolves and trusts them before the 201.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -42,10 +51,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::edge::{self, Edge, EdgeRule};
 use crate::host::{
     CreateRequest, ExecRequest, Host, MachineMeta, RunState, SnapshotMeta, VmdError,
 };
-use crate::net::Egress;
+use crate::net::{Egress, Slot};
 use crate::server::{ApiError, ApiResult};
 use crate::set_field;
 
@@ -63,6 +73,7 @@ enum Verb {
     Pause,
     Delete,
     Snapshot,
+    EdgeRule,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +87,9 @@ struct Record {
     /// The snapshot a `snapshot` request made, so its replay returns the same one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot_id: Option<String>,
+    /// An `edge_rule` request's domain and whether it replaced a rule, so its replay answers the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edge: Option<(String, bool)>,
 }
 
 #[derive(Default)]
@@ -88,6 +102,8 @@ struct Ledger {
 
 pub struct OwnHost {
     host: Arc<Host>,
+    /// The edge proxy, when the daemon serves edge rules (`--edge`).
+    edge: Option<Arc<Edge>>,
     dir: PathBuf,
     ledger: Mutex<Ledger>,
 }
@@ -181,9 +197,12 @@ struct CreateBody {
     name: String,
     #[serde(default)]
     tag: BTreeMap<String, Value>,
+    #[serde(default)]
+    edge_rules: Vec<EdgeRule>,
 }
 
-/// The fields a replay must match, in a fixed order (the tag map is sorted).
+/// The fields a replay must match, in a fixed order (the tag map is sorted). No rules hash as
+/// before rules existed, so a create kept by an older daemon still replays.
 #[derive(Serialize)]
 struct CreateKey<'a> {
     template_id: &'a str,
@@ -192,6 +211,21 @@ struct CreateKey<'a> {
     disk_gib: u32,
     name: &'a str,
     tag: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    edge_rules: &'a [EdgeRule],
+}
+
+#[derive(Deserialize)]
+struct EdgeRuleBody {
+    request_id: String,
+    rule: EdgeRule,
+}
+
+/// The fields an edge rule replay must match.
+#[derive(Serialize)]
+struct EdgeRuleKey<'a> {
+    vm_id: &'a str,
+    rule: &'a EdgeRule,
 }
 
 #[derive(Deserialize, Default)]
@@ -249,6 +283,15 @@ struct TemplateBody {
 impl OwnHost {
     /// Load the ledger (compacting it) from `<root>/ownhost`.
     pub async fn open(host: Arc<Host>) -> anyhow::Result<Arc<Self>> {
+        Self::open_with_edge(host, None).await
+    }
+
+    /// [`OwnHost::open`] serving edge rules through `edge`: the listeners of VMs that kept rules
+    /// start again (a VM gone since is forgotten).
+    pub async fn open_with_edge(
+        host: Arc<Host>,
+        edge: Option<Arc<Edge>>,
+    ) -> anyhow::Result<Arc<Self>> {
         let dir = host.config().root.join("ownhost");
         tokio::fs::create_dir_all(dir.join("templates")).await?;
         let mut ledger = Ledger::default();
@@ -260,8 +303,20 @@ impl OwnHost {
             }
         }
         prune(&mut ledger.requests);
-        let own = Arc::new(Self { host, dir, ledger: Mutex::new(ledger) });
+        let own = Arc::new(Self { host, edge, dir, ledger: Mutex::new(ledger) });
         own.compact()?;
+        if let Some(edge) = &own.edge {
+            for vm in edge.vms() {
+                match own.host.get(&vm) {
+                    Ok(m) => {
+                        if let Err(e) = own.open_edge(edge, &vm, m.slot).await {
+                            eprintln!("cmux-vmd: edge path for {vm} not reopened: {e:#}");
+                        }
+                    }
+                    Err(_) => edge.forget(&vm),
+                }
+            }
+        }
         Ok(own)
     }
 
@@ -362,6 +417,59 @@ impl OwnHost {
     }
 }
 
+impl OwnHost {
+    /// Open `vm`'s path to the proxy (DNAT, host input) and its listener on `slot`.
+    async fn open_edge(&self, edge: &Arc<Edge>, vm: &str, slot: u16) -> anyhow::Result<()> {
+        let slot = Slot { n: slot };
+        crate::net::apply_edge(&slot).await?;
+        let host = Arc::downgrade(&self.host);
+        let alive: edge::Alive = Arc::new(move |vm, n| {
+            host.upgrade().is_some_and(|h| h.get(vm).is_ok_and(|m| m.slot == n))
+        });
+        edge.listen(vm, &slot, alive).await
+    }
+
+    /// Make the guest resolve `domains` to the proxy and trust the host's edge CA.
+    async fn guest_edge(&self, edge: &Edge, vm: &str, domains: &[&str]) -> Result<(), ApiError> {
+        let dir = std::path::Path::new(edge::GUEST_CA_PATH)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        // The CA goes in through the script (PEM is base64 and dashes: no quoting needed in a
+        // quoted heredoc), so one guest call sets it all up.
+        let script = format!(
+            "mkdir -p {dir}\ncat > {path} <<'CMUX_VMD_EDGE_CA'\n{pem}CMUX_VMD_EDGE_CA\nchmod 0644 {path}\n{rest}",
+            path = edge::GUEST_CA_PATH,
+            pem = edge.ca_pem(),
+            rest = edge::guest_script(domains),
+        );
+        let req = ExecRequest {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script],
+            timeout_ms: 60_000,
+            ..ExecRequest::default()
+        };
+        let (code, _out, err) = self.host.exec(vm, req).await?;
+        if code != 0 {
+            return Err(backend(anyhow::anyhow!(
+                "guest edge setup exited {code}: {}",
+                String::from_utf8_lossy(&err).trim()
+            )));
+        }
+        Ok(())
+    }
+
+    fn edge_or_refuse(&self) -> Result<&Arc<Edge>, ApiError> {
+        self.edge.as_ref().ok_or_else(|| {
+            ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "edge_rules_disabled",
+                "this daemon does not serve edge rules (start it with --edge)".into(),
+            )
+        })
+    }
+}
+
 fn backend(e: anyhow::Error) -> ApiError {
     ApiError::from(VmdError::Backend(e))
 }
@@ -387,6 +495,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>(own: Arc<OwnHost>) -> Router<S> 
         .route("/v1/vms/{id}/snapshot", post(snapshot))
         .route("/v1/vms/{id}/files", put(write_file))
         .route("/v1/vms/{id}/exec", post(exec))
+        .route("/v1/vms/{id}/edge-rules", put(put_edge_rule))
+        .route("/v1/capabilities", get(capabilities))
         .route("/v1/capacity", get(capacity))
         .route("/v1/templates", get(templates))
         .route("/v1/templates/{name}", put(put_template).delete(delete_template))
@@ -434,6 +544,8 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         }
         tag.insert(k.clone(), v.to_owned());
     }
+    edge::validate_rules(&b.edge_rules).map_err(bad)?;
+    let edge = if b.edge_rules.is_empty() { None } else { Some(Arc::clone(own.edge_or_refuse()?)) };
     let key = digest(&CreateKey {
         template_id: &b.template_id,
         vcpus: b.vcpus,
@@ -441,6 +553,7 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         disk_gib: b.disk_gib,
         name: &b.name,
         tag: &tag,
+        edge_rules: &b.edge_rules,
     });
     let _creating = {
         if let Some(r) = own.seen(&b.request_id, Verb::Create, &key)? {
@@ -490,6 +603,21 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         ..CreateRequest::default()
     };
     let (m, _timing) = own.host.fork(&sid, req).await?;
+    if let Some(edge) = &edge {
+        let domains: Vec<&str> = b.edge_rules.iter().map(|r| r.domain.as_str()).collect();
+        let ready = async {
+            edge.set_rules(&m.id, b.edge_rules.clone()).map_err(|e| backend(e.into()))?;
+            own.open_edge(edge, &m.id, m.slot).await.map_err(backend)?;
+            own.guest_edge(edge, &m.id, &domains).await
+        }
+        .await;
+        if let Err(e) = ready {
+            // No VM whose rules do not work: the caller retries a create, not a half one.
+            edge.forget(&m.id);
+            let _ = own.host.delete(&m.id).await;
+            return Err(e);
+        }
+    }
     let r = Record {
         request_id: b.request_id,
         verb: Verb::Create,
@@ -497,6 +625,7 @@ async fn create(State(own): St, Json(b): Json<CreateBody>) -> ApiResult {
         vm_id: m.id,
         at_ms: now_ms(),
         snapshot_id: None,
+        edge: None,
     };
     own.record(r.clone())?;
     Ok(own.answer(&r, "applied", StatusCode::CREATED))
@@ -521,6 +650,7 @@ async fn power(own: Arc<OwnHost>, id: String, b: PowerBody, verb: Verb) -> ApiRe
         vm_id: id.clone(),
         at_ms: now_ms(),
         snapshot_id: None,
+        edge: None,
     };
     if m.state == want {
         return Ok(own.answer(&r, "replayed", StatusCode::OK));
@@ -586,6 +716,7 @@ async fn snapshot(
         vm_id: id,
         at_ms: now_ms(),
         snapshot_id: Some(snap.id),
+        edge: None,
     };
     own.record(r.clone())?;
     Ok(snapshot_answer(&r, "applied"))
@@ -622,6 +753,9 @@ async fn remove(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody
         Ok(()) | Err(VmdError::MachineNotFound) => {}
         Err(e) => return Err(e.into()),
     }
+    if let Some(edge) = &own.edge {
+        edge.forget(&id);
+    }
     let r = Record {
         request_id,
         verb: Verb::Delete,
@@ -629,6 +763,7 @@ async fn remove(State(own): St, Path(id): Path<String>, b: Option<Json<PowerBody
         vm_id: id,
         at_ms: now_ms(),
         snapshot_id: None,
+        edge: None,
     };
     own.record(r.clone())?;
     let mut v = json!({"vm_id": m.id, "state": "deleted", "name": m.name, "tag": tag_of(&m)});
@@ -703,6 +838,62 @@ async fn exec(State(own): St, Path(id): Path<String>, Json(b): Json<ExecBody>) -
         "exit_code": exit_code,
         "stdout_b64": B64.encode(stdout),
         "stderr_b64": B64.encode(stderr),
+    }))
+    .into_response())
+}
+
+async fn put_edge_rule(
+    State(own): St,
+    Path(id): Path<String>,
+    Json(b): Json<EdgeRuleBody>,
+) -> ApiResult {
+    if !valid_vm_id(&id) {
+        return Err(not_found());
+    }
+    if !valid_request_id(&b.request_id) {
+        return Err(bad("bad request_id"));
+    }
+    b.rule.validate().map_err(bad)?;
+    let edge = Arc::clone(own.edge_or_refuse()?);
+    let key = digest(&EdgeRuleKey { vm_id: &id, rule: &b.rule });
+    let answer = |vm: &str, (domain, replaced): &(String, bool)| {
+        Json(json!({"vm_id": vm, "domain": domain, "replaced": replaced})).into_response()
+    };
+    if let Some(r) = own.seen(&b.request_id, Verb::EdgeRule, &key)?
+        && let Some(e) = &r.edge
+    {
+        return Ok(answer(&r.vm_id, e));
+    }
+    own.host.get(&id).map_err(|_| not_found())?;
+    let domain = b.rule.domain.clone();
+    // Only a rule the create named is replaced (cmux-platform API.md "Edge rules"): the guest
+    // resolves only those domains to the proxy. A miss changes nothing and keeps no record, so
+    // its replay answers the same 404.
+    if !edge.put(&id, b.rule).map_err(bad)? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "edge_rule_missing",
+            "this VM has no edge rule for that domain".into(),
+        ));
+    }
+    let r = Record {
+        request_id: b.request_id,
+        verb: Verb::EdgeRule,
+        body: key,
+        vm_id: id,
+        at_ms: now_ms(),
+        snapshot_id: None,
+        edge: Some((domain, true)),
+    };
+    own.record(r.clone())?;
+    Ok(answer(&r.vm_id, r.edge.as_ref().unwrap_or(&(String::new(), true))))
+}
+
+/// What this daemon serves beyond the base contract.
+async fn capabilities(State(own): St) -> ApiResult {
+    Ok(Json(json!({
+        "edge_rules": own.edge.is_some(),
+        "edge_rules_max": edge::MAX_RULES,
     }))
     .into_response())
 }
@@ -794,6 +985,7 @@ mod tests {
             vm_id: "vm-1".into(),
             at_ms: 6,
             snapshot_id: Some("snap-1".into()),
+            edge: None,
         };
         let back: Record = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
         assert_eq!(back.verb, Verb::Snapshot);
@@ -862,6 +1054,7 @@ mod tests {
                 disk_gib: 10,
                 name: "n",
                 tag,
+                edge_rules: &[],
             })
         };
         let mut b = BTreeMap::new();
@@ -870,6 +1063,92 @@ mod tests {
         assert_eq!(k(&a), k(&b));
         b.insert("a".to_owned(), "9".to_owned());
         assert_ne!(k(&a), k(&b));
+    }
+
+    fn key_with(rules: &[EdgeRule]) -> String {
+        digest(&CreateKey {
+            template_id: "t",
+            vcpus: 2,
+            mem_mib: 4096,
+            disk_gib: 10,
+            name: "n",
+            tag: &BTreeMap::new(),
+            edge_rules: rules,
+        })
+    }
+
+    fn rule(domain: &str, token: &str) -> EdgeRule {
+        serde_json::from_value(json!({
+            "domain": domain,
+            "destination": {"host": "gateway.example.com", "port": 443},
+            "headers": {"x-edge-auth": token},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn create_fingerprint_covers_edge_rules_and_keeps_old_keys() {
+        // No rules: the same digest as a create from before edge rules (no `edge_rules` key).
+        #[derive(Serialize)]
+        struct OldKey<'a> {
+            template_id: &'a str,
+            vcpus: u32,
+            mem_mib: u32,
+            disk_gib: u32,
+            name: &'a str,
+            tag: &'a BTreeMap<String, String>,
+        }
+        let old = digest(&OldKey {
+            template_id: "t",
+            vcpus: 2,
+            mem_mib: 4096,
+            disk_gib: 10,
+            name: "n",
+            tag: &BTreeMap::new(),
+        });
+        assert_eq!(key_with(&[]), old);
+        let a = key_with(&[rule("coderouter.cmux.internal", "one")]);
+        assert_ne!(a, old);
+        assert_eq!(a, key_with(&[rule("coderouter.cmux.internal", "one")]));
+        // Another header value (a fresh token) is another request.
+        assert_ne!(a, key_with(&[rule("coderouter.cmux.internal", "two")]));
+    }
+
+    #[test]
+    fn a_create_body_reads_its_edge_rules() {
+        let b: CreateBody = serde_json::from_value(json!({
+            "request_id": "r", "template_id": "t", "vcpus": 2, "mem_mib": 4096, "disk_gib": 10,
+            "name": "n",
+            "edge_rules": [{"domain": "platform.cmux.internal",
+                            "destination": {"host": "platform.example.com", "port": 443},
+                            "headers": {"x-cmux-machine-authorization": "Bearer t"}}],
+        }))
+        .unwrap();
+        assert_eq!(b.edge_rules.len(), 1);
+        assert!(edge::validate_rules(&b.edge_rules).is_ok());
+        let none: CreateBody = serde_json::from_value(json!({
+            "request_id": "r", "template_id": "t", "vcpus": 2, "mem_mib": 4096, "disk_gib": 10, "name": "n",
+        }))
+        .unwrap();
+        assert!(none.edge_rules.is_empty());
+    }
+
+    #[test]
+    fn an_edge_rule_record_replays_its_answer() {
+        let r = Record {
+            request_id: "r3".into(),
+            verb: Verb::EdgeRule,
+            body: digest(&EdgeRuleKey { vm_id: "vm-1", rule: &rule("a.example.com", "t") }),
+            vm_id: "vm-1".into(),
+            at_ms: 7,
+            snapshot_id: None,
+            edge: Some(("a.example.com".into(), true)),
+        };
+        let line = serde_json::to_string(&r).unwrap();
+        assert!(!line.contains("\"t\""), "a header value is never kept in the ledger: {line}");
+        let back: Record = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.verb, Verb::EdgeRule);
+        assert_eq!(back.edge, Some(("a.example.com".into(), true)));
     }
 
     #[test]
@@ -886,6 +1165,7 @@ mod tests {
                     vm_id: "v".into(),
                     at_ms: i as u64,
                     snapshot_id: None,
+                    edge: None,
                 },
             );
         }
