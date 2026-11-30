@@ -283,7 +283,7 @@ async fn a_byte_page_of_a_big_list_reads_a_window() {
             rows.insert(key, row);
         }
     }
-    let (rows, complete) = hub.keyed_window(None, super::BYTE_WINDOW, false);
+    let (rows, complete) = hub.keyed_window(None, super::BYTE_WINDOW, super::Reach::ALL);
     assert!(!complete);
     assert!(rows.len() <= super::BYTE_WINDOW, "the window, not every row");
     let pages = whole_pages(&hub, 64 << 10, false, true);
