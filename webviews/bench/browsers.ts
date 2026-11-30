@@ -56,7 +56,30 @@ function launchWithShippedJsFlags(env: Record<string, string | undefined> = proc
   chromium.launchServer = (options) => launchServer(withShippedJsFlags(options, flags));
 }
 
+/// OPTIONS headed when `BENCH_HEADED=1` (pure): the launch draws in a real window on the main display, so its frames
+/// tick at that display's refresh. chrome-headless-shell draws at 60 Hz whatever the screen; on a Mac holding a 120 Hz
+/// virtual main display (scripts/measure/webviews-bench-120hz.sh) a headed launch measures frames at 120 Hz.
+export function withBenchHeaded<T extends object>(
+  options: T | undefined,
+  env: Record<string, string | undefined> = process.env,
+): T {
+  if (env.BENCH_HEADED !== "1") return (options ?? {}) as T;
+  return { ...options, headless: false } as T;
+}
+
+function launchHeadedWhenAsked(env: Record<string, string | undefined> = process.env): void {
+  if (env.BENCH_HEADED !== "1") return;
+  const launch = chromium.launch.bind(chromium);
+  const launchPersistentContext = chromium.launchPersistentContext.bind(chromium);
+  const launchServer = chromium.launchServer.bind(chromium);
+  chromium.launch = (options) => launch(withBenchHeaded(options, env));
+  chromium.launchPersistentContext = (dir, options) => launchPersistentContext(dir, withBenchHeaded(options, env));
+  chromium.launchServer = (options) => launchServer(withBenchHeaded(options, env));
+}
+
 launchSystemChrome(chromium);
 launchWithShippedJsFlags();
+// Last, so the system-Chrome wrapper sees `headless: false` and launches installed Chrome, not the headless shell.
+launchHeadedWhenAsked();
 
 export { chromium, webkit };

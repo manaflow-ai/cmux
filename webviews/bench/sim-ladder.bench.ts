@@ -77,10 +77,22 @@ const flag = (name: string) => {
 const AXES = (flag("--axes") ?? "chats,tabs").split(",") as ("chats" | "tabs")[];
 // 10/50/100: both spans (40 then 50 items) are wide enough for a shared runner to resolve a per-item CPU cost; with 1/10/100
 // the low span (9 items) read under the noise, the floor became the denominator and a real 0.6 ms/s per tab read 1.2-1.3.
-const RUNGS = (flag("--rungs") ?? "10,50,100")
-  .split(",")
-  .map(Number)
-  .sort((a, b) => a - b);
+const parseRungs = (list: string) =>
+  list
+    .split(",")
+    .map(Number)
+    .sort((a, b) => a - b);
+const RUNGS = parseRungs(flag("--rungs") ?? "10,50,100");
+// --tabs-rungs / --chats-rungs: one axis's rungs (default --rungs). Goal sim-fidelity-flat-ladder-500-tabs reads tabs at
+// 50/200/500: the scale of Leo's infinite-tabs pursuit, and spans (150, 300) wide enough that a per-tab cost reads over
+// the noise of a shared runner.
+const AXIS_RUNGS = {
+  chats: parseRungs(flag("--chats-rungs") ?? RUNGS.join(",")),
+  tabs: parseRungs(flag("--tabs-rungs") ?? RUNGS.join(",")),
+};
+// --row-prefix NAME: the PERF_ROW names' prefix (default sim_ladder). The 500-tab ladder (web-ui-suite.ts sim-ladder-500)
+// publishes as sim_ladder_500.*, its own series beside the 10/50/100 ladder's, so neither run's rows rebase the other's.
+const ROW = flag("--row-prefix") ?? "sim_ladder";
 const PROFILE_FILE = flag("--profile");
 /// A profile's value by key, wherever its schema nests it (v0 and v1 group keys under pages, sessions, metrics, ...).
 type Json = Record<string, unknown>;
@@ -159,6 +171,11 @@ const SCRIPT_SAMPLE_MS = 10_000;
 const changesPerMin = fromProfile("sessions_changed_per_min");
 const RATE = Number(flag("--rate") ?? (changesPerMin !== null ? changesPerMin / 60 : 20));
 const FREEZE = argv.includes("--freeze");
+// --freeze-tabs: freeze only the browser tabs (Page.setWebLifecycleState frozen once hidden), the chats stay awake. The
+// NIGHTLY freezes a hidden tab after 30 s (HiddenChatPages.swift, HibernationPlanner.swift) and discards it after 30 min
+// (BrowserHibernationSetting "moderate"), so at 500 tabs every tab but the few just left is frozen; an awake hidden tab
+// at 500 measures a state the app never holds.
+const FREEZE_TABS = FREEZE || argv.includes("--freeze-tabs");
 const SETTLE_MS = Number(flag("--settle") ?? 20_000);
 // Extra Chrome switches, comma-separated (e.g. --disable-features=IntensiveWakeUpThrottling), for experiments.
 const CHROME_ARGS = (flag("--chrome-args") ?? "").split(",").filter(Boolean);
@@ -195,7 +212,11 @@ const FRAME_HZ = Number(flag("--frame-hz") ?? fromProfile("display_hz") ?? 60);
 const DIR = flag("--dir") ?? path.resolve(import.meta.dir, "..");
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 const VERSION = 6;
-if (RUNGS.length !== 3 || RUNGS.some((n) => !Number.isInteger(n) || n < 1) || RUNGS[0] === RUNGS[1]) {
+if (
+  [RUNGS, AXIS_RUNGS.chats, AXIS_RUNGS.tabs].some(
+    (rungs) => rungs.length !== 3 || rungs.some((n) => !Number.isInteger(n) || n < 1) || new Set(rungs).size !== 3,
+  )
+) {
   console.error("usage: --rungs LOW,MID,TOP (three distinct counts, e.g. 1,10,100)");
   process.exit(2);
 }
@@ -597,6 +618,7 @@ async function measure(
   cycles = false,
   capMs = CYCLE_CAP_MS,
   rung = RUNGS[RUNGS.length - 1]!,
+  rungs = RUNGS,
 ): Promise<Sample> {
   // Loading a rung leaves garbage (the seeded chats' parse and render temporaries: x50 held 1.8-2.2 GB live against 855 MB
   // after a collection) that V8 collects at a moment of its own: one major collection of 4-6 s of ThreadPoolForeground CPU
@@ -743,7 +765,7 @@ async function measure(
     await focused.waitForTimeout(Math.max(0, CPU_WINDOWS * WINDOW_MS - (performance.now() - t0)));
     // Past CPU_WINDOWS, three windows more at a time while the windows' standard error is over the rung's target, up to
     // CPU_WINDOWS_MAX: a noisier runner reads longer instead of reading a noise as a ratio.
-    const target = rungSeTarget("cpu_window_ms_per_s", RUNGS, rung);
+    const target = rungSeTarget("cpu_window_ms_per_s", rungs, rung);
     for (let n = CPU_WINDOWS; n < CPU_WINDOWS_MAX; n += 3) {
       const t = cpuT.slice();
       const v = cpuV.slice();
@@ -895,12 +917,14 @@ releases.push(() => site.stop(true));
 const report: Record<string, unknown> = {
   version: VERSION,
   rungs: RUNGS,
+  axis_rungs: AXIS_RUNGS,
   sessions: SESSIONS,
   rows: ROWS,
   window_ms: WINDOW_MS,
   cpu_windows: CPU_WINDOWS,
   rate: RATE,
   freeze: FREEZE,
+  freeze_tabs: FREEZE_TABS,
   cores: os.cpus().length,
   load1: os.loadavg()[0],
 };
@@ -932,6 +956,8 @@ type Mix = { chats: number; visible: number; tabs: number; hogs: number; streamM
 type Scene = { sample: Sample; agentRssMB: number; mainBusyPct: number | null; churn: boolean };
 
 async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undefined> {
+  // This axis's rungs (--tabs-rungs, --chats-rungs); the fidelity mode's mix ignores them.
+  const RUNGS = AXIS_RUNGS[axis];
   const chrome = await launchChrome();
   const browser = chrome.browser;
   // The launched Chrome is this process's descendant, and one axis runs at a time: its renderers are ours.
@@ -1044,8 +1070,9 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       const [state, frames] = await visibility(page);
       if (state !== "hidden" || frames > 0)
         throw new Error(`sim-ladder: ${kind} #${index} reads ${state} at ${frames} frames, not hidden`);
-      if (FREEZE) await cdp.send("Page.setWebLifecycleState", { state: "frozen" }).catch(() => undefined);
-      items.push({ page, cdp, awake: !FREEZE });
+      const freeze = kind === "tabs" ? FREEZE_TABS : FREEZE;
+      if (freeze) await cdp.send("Page.setWebLifecycleState", { state: "frozen" }).catch(() => undefined);
+      items.push({ page, cdp, awake: !freeze });
       if (CHURN_HIDDEN && kind === "chats" && hasChurn)
         void page
           .evaluate((o) => (window as any).cmuxAcpmuxDebug.sessionChurn(o), { seconds: 3600, changes_per_second: RATE })
@@ -1152,7 +1179,7 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
       startChurn(RATE);
       const capMs = cycleBudgetMs - (RUNGS.length - 1 - i) * CYCLE_CAP_MS;
       lastTraceMs = 0;
-      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis === "chats", capMs, rung);
+      samples[rung] = await measure(rootPid, items, focused, browserCdp, axis === "chats", capMs, rung, RUNGS);
       cycleBudgetMs -= Math.min(lastTraceMs, capMs);
       loadMs[`${axis}.${rung}`] = lastLoadMs;
       ses[rung] = lastSe;
@@ -1217,14 +1244,14 @@ async function runAxis(axis: "chats" | "tabs", mix?: Mix): Promise<Scene | undef
     );
     if (ci)
       perfRow({
-        name: `sim_ladder.${axis}.${metric}.ratio_ci`,
+        name: `${ROW}.${axis}.${metric}.ratio_ci`,
         p50: r2(ci.lo),
         p95: r2(ci.hi),
         unit: "x",
         version: VERSION,
       });
     perfRow({
-      name: `sim_ladder.${axis}.${metric}.ratio`,
+      name: `${ROW}.${axis}.${metric}.ratio`,
       p95: ratio,
       unit: "x",
       target: 1.2,
@@ -1370,7 +1397,7 @@ try {
   if (!PROFILE) {
     report.load_collection_ms = loadMs;
     for (const axis of AXES)
-      for (const rung of RUNGS) {
+      for (const rung of AXIS_RUNGS[axis]) {
         const x = (report[axis] as Record<number, Sample> | undefined)?.[rung];
         if (x)
           console.log(
@@ -1391,7 +1418,7 @@ try {
     );
   if (worst && worstJudged && !unread.length)
     perfRow({
-      name: "sim_ladder.ratio_max",
+      name: `${ROW}.ratio_max`,
       p50: worst[1],
       p95: worstJudged[1],
       unit: "x",
