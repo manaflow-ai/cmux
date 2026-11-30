@@ -266,7 +266,10 @@ class GitHub:
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
             if error.code not in self.REFUSED or not self.fallback_token:
-                raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
+                # A run with one token names a spent budget too, not only the fallback's read below.
+                marker = quota_marker(path, error.code, error.headers)
+                prefix = f"{marker}\n  " if marker else ""
+                raise DriftCheckError(f"{prefix}GET {path} failed with HTTP {error.code}: {body}") from error
             print(f"GET {path} refused on the read token (HTTP {error.code}); asking again with the workflow token: {body}")
             if error.code == 401:
                 self.token, self.fallback_token = self.fallback_token, None
