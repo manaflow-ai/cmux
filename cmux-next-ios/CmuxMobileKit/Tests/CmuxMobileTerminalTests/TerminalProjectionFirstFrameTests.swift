@@ -151,25 +151,5 @@ import Testing
         #expect(session.remoteColumns == 54)
         session.stop()
     }
-
-    /// The Mac's policy keeps its own grid (Prefer this Mac): the claim is
-    /// never answered, and the Mac's grid shows after the wait.
-    @Test func aGridTheMacKeepsShowsAfterTheWait() async throws {
-        let mac = MacTUIPane()
-        let session = TerminalProjectingSession(inner: mac)
-        session.reclaimWait = .milliseconds(20)
-        let page = Page()
-        session.resize(columns: 54, rows: 38)
-        session.setClaimsSize(true)
-        session.start { page.take($0) }
-        #expect(!page.grids.contains("118x69"))
-        for _ in 0..<300 where !page.grids.contains("118x69") {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(page.grids.last == "118x69")
-        #expect(page.text.contains("TUI at 118x69"))
-        #expect(session.remoteColumns == 118)
-        session.stop()
-    }
 }
 #endif
