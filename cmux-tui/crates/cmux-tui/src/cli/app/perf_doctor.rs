@@ -85,7 +85,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
             .ok_or_else(usage)?,
     };
     let log = match (options.value("log-file"), options.flag("log")) {
-        (Some(path), _) if path.is_empty() => return Err(usage()),
+        (Some(""), _) => return Err(usage()),
         (Some(path), _) => Some(PathBuf::from(path)),
         (None, true) => Some(default_log_path().ok_or_else(usage)?),
         (None, false) => None,

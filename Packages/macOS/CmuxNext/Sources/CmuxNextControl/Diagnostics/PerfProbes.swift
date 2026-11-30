@@ -114,9 +114,7 @@ public final class PerfProbes {
         try gate.requireEnabled(for: name)
         if name == "perf.layout_counters" {
             guard case .object(var report) = layoutCounters(params) else { return .null }
-            // Call sites stay out of the reply unless asked for: `{"sources": true}` keeps each counted call's
-            // `kind file:line` and count, so `cmux app perf doctor` names the callers that ran the most layout work.
-            if params["sources"]?.boolValue != true { report["sources"] = nil }
+            if params["sources"]?.boolValue != true { report["sources"] = nil } // call sites only on {"sources": true}
             return .object(report)
         }
         guard let probe = recorders[name] else { throw ControlError.invalidParams("\(name) is not a perf probe") }
