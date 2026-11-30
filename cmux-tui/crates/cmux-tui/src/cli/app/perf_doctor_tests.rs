@@ -160,3 +160,9 @@ fn log_appends_one_line_per_run() {
     append_line(&path, &json!({"a": 2})).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}\n{\"a\":2}\n");
 }
+
+#[test]
+fn the_default_log_lives_in_next_state_folder() {
+    let path = default_log_path().unwrap();
+    assert!(path.ends_with(".local/state/cmux-next/perf-doctor.jsonl"), "{}", path.display());
+}
