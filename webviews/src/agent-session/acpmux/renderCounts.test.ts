@@ -15,8 +15,7 @@ installRenderHook();
 const { createRoot } = await import("react-dom/client");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
 });
 
@@ -66,6 +65,7 @@ describe("rerender counts", () => {
       expect(counts.stop().commits).toBe(2);
       await act(async () => root.unmount());
     } finally {
+      await settleReact();
       restore(scope, "document", saved.document);
       restore(scope, "window", saved.window);
       await window.happyDOM.close();
