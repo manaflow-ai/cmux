@@ -481,3 +481,4 @@ cmux-tui/crates/cmux-tui/src/cli/inference_setup.rs	.cache/cmux/	4	move	lane A: 
 scripts/cmux-next/vault-e2e.ts	.config/cmux/	1	keep	reads the file cmux-host writes on the machine under test (acpmux login_env.rs), a diagnostic of the product path, not a state root
 cmux-tui/crates/cmux-window-rules/src/onboarding_first_run.rs	com.cmuxterm.app"	1	keep	the Classic importer lists Classic's shipping bundle ids (Rust port of AppOnboardingServices+ClassicMigration.swift)
 scripts/cmux-next/cloud-journey.ts	.config/cmux/	5	move	lane A: harness assumes the shared state root; changes with the roots (lane/next-own-state-roots)
+cmux-tui/crates/acpmux/src/agent_tools.rs	join("cmux")	1	keep	the bundled cmux CLI binary beside this executable (cmux_cli), a file name in the app bundle, not a state root
