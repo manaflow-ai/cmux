@@ -9,6 +9,7 @@
 # bundle lays out, with a manifest.json of every file's sha256 and bytes:
 #   bin/cmux-vmd                     from --bins (cargo build --release -p cmux-vmd)
 #   bin/firecracker                  the pinned Firecracker release below, its tarball's sha256 checked
+#   bin/jailer                       the same release's jailer (cmux-vmd --jailer bin/jailer runs each VM under it)
 #   images/autocloud/vmlinux         the pinned Firecracker CI guest kernel (virtio-vsock built in), sha256 checked
 #   images/autocloud/rootfs.ext4.zst the rolled cmux VM image's root filesystem (cloud-vm-image-roll.yml's qcow2
 #                                    job writes cmux-vm-image/<tag>/rootfs.tar.zst), as ext4 with cmux-vmd-guest
@@ -58,14 +59,23 @@ WantedBy=multi-user.target'
 
 rootfs_ext4() { # TARBALL GUEST_BIN OUT
   local tarball="$1" guest="$2" out="$3" work
-  for t in mkfs.ext4 fakeroot zstd; do command -v "$t" >/dev/null || die "$t not found (apt-get install e2fsprogs fakeroot zstd)"; done
+  # As root (sudo on a host) the unpack runs directly: owners are real and nothing pays fakeroot's per-file round
+  # trip, which on a loaded host ran a 1.7 GB image at ~6 MB/min. Otherwise one fakeroot session holds unpack, inject
+  # and mkfs, since the tarball's owners live only in fakeroot's database. ROOTFS_FAKEROOT=1 forces fakeroot.
+  local as=(fakeroot --)
+  if [ "$(id -u)" = 0 ] && [ "${ROOTFS_FAKEROOT:-0}" != 1 ]; then as=(); fi
+  for t in mkfs.ext4 zstd ${as[0]:+fakeroot}; do command -v "$t" >/dev/null || die "$t not found (apt-get install e2fsprogs fakeroot zstd)"; done
   work="$(mktemp -d "${TMPDIR:-/tmp}/host-artifacts.XXXXXX")"
-  # One fakeroot session for unpack, inject and mkfs: the tarball's owners live only in fakeroot's database.
+  # No --acls: the exported images carry none, and fakeroot cannot set them (every file failed "Cannot set POSIX
+  # ACLs: Operation not supported"). --xattrs keeps file capabilities; mkfs.ext4 -d copies them into the image.
   WORK="$work" TARBALL="$tarball" GUEST="$guest" UNIT="$GUEST_UNIT" FREE_MIB="$ROOTFS_FREE_MIB" \
-    fakeroot -- bash -euo pipefail -c '
+    "${as[@]}" bash -euo pipefail -c '
       r="$WORK/root"; mkdir "$r"
-      zstd -dc "$TARBALL" | tar -x --numeric-owner --xattrs --acls -p -f - -C "$r"
+      zstd -dc "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$r"
       [ -x "$r/sbin/init" ] || [ -L "$r/sbin/init" ] || { echo "host-artifacts: rootfs has no /sbin/init" >&2; exit 1; }
+      # An image exported from a running machine carries that machine'\''s remote session state (lifecycle fence,
+      # runtime.json, socket locks). A fresh machine reading it refuses to start its session host, so drop it here.
+      rm -rf "$r"/root/.local/state/cmux/remote/sessions "$r"/home/*/.local/state/cmux/remote/sessions
       install -D -m 0755 -o 0 -g 0 "$GUEST" "$r/usr/local/bin/cmux-vmd-guest"
       install -d -m 0755 "$r/etc/systemd/system/multi-user.target.wants"
       printf "%s\n" "$UNIT" > "$r/etc/systemd/system/cmux-vmd-guest.service"
@@ -105,8 +115,10 @@ bundle() {
   local tmp; tmp="$(mktemp -d "${TMPDIR:-/tmp}/host-artifacts-fc.XXXXXX")"
   fetch "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/firecracker-$FIRECRACKER_VERSION-x86_64.tgz" \
     "$tmp/fc.tgz" "$FIRECRACKER_TGZ_SHA256"
-  tar -xzf "$tmp/fc.tgz" -C "$tmp" "release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
-  install -m 0755 "$tmp/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64" "$out/bin/firecracker"
+  local rel="release-$FIRECRACKER_VERSION-x86_64"
+  tar -xzf "$tmp/fc.tgz" -C "$tmp" "$rel/firecracker-$FIRECRACKER_VERSION-x86_64" "$rel/jailer-$FIRECRACKER_VERSION-x86_64"
+  install -m 0755 "$tmp/$rel/firecracker-$FIRECRACKER_VERSION-x86_64" "$out/bin/firecracker"
+  install -m 0755 "$tmp/$rel/jailer-$FIRECRACKER_VERSION-x86_64" "$out/bin/jailer"
   rm -rf "$tmp"
   fetch "$VMLINUX_URL" "$out/images/autocloud/vmlinux" "$VMLINUX_SHA256"
   install -m 0755 "$root/scripts/cmux-vmd/autocloud-template.sh" "$out/autocloud-template.sh"

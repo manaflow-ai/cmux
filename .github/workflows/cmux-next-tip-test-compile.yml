@@ -120,7 +120,7 @@ jobs:
             git ls-files > "$RUNNER_TEMP/changed.txt"
             range="All tracked paths"
           else
-            git fetch --no-tags --depth=1 origin "$base"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base"
             git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
             range="Changes since \`$base\`"
           fi

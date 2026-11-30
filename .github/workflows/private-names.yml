@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
@@ -169,7 +170,7 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           wrapper="$RUNNER_TEMP/private_names_local.py"
           if [ -n "${HEAD_SHA:-}" ] && [ -n "${BASE_SHA:-}" ] \
-              && git -C "$gitdir" -c "http.https://github.com/.extraheader=$auth" fetch --quiet --no-tags --depth=1 \
+              && git -C "$gitdir" -c "http.https://github.com/.extraheader=$auth" fetch --no-recurse-submodules --quiet --no-tags --depth=1 \
                 --filter=blob:none pr-head "$HEAD_SHA" "$BASE_SHA" \
               && git -C "$gitdir" cat-file blob "$BASE_SHA:scripts/ci/private_names_local.py" > "$wrapper" 2>/dev/null; then
             python3 -I "$wrapper" "$checker" "$gitdir" "$HEAD_SHA" "$GITHUB_REPOSITORY" "$PR_NUMBER"
