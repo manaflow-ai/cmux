@@ -470,6 +470,14 @@ path = "tests/test_shell_cli_shim_private_dir.py"
 lane = "macos-shell"
 
 [[test]]
+path = "tests/test_zsh_terminal_gone_exits.py"
+lane = "macos-shell"
+
+[[test]]
+path = "tests/test_fuzz_app_stop_ends_shells.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_workspace_initial_command_shim_root_owner.py"
 lane = "macos-shell"
 
