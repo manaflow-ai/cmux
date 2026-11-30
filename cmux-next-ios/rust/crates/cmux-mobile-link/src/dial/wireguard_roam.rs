@@ -594,7 +594,7 @@ enum Escalated {
 /// The roaming messages (JSON in one overlay UDP datagram).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
-enum RoamMessage {
+pub enum RoamMessage {
     /// This side's endpoints now; `gen` grows with every announcement.
     Endpoints {
         generation: u64,
@@ -2131,6 +2131,8 @@ async fn run_control(
 pub async fn network_changed() -> Vec<(String, Timeline)> {
     // The new network's proxy (and whether it inspects TLS) is asked afresh.
     crate::egress::network_changed();
+    // Relay placement's netcheck is measured again on the new network.
+    crate::netcheck::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });

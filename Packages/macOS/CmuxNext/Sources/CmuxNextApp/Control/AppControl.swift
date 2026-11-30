@@ -35,12 +35,11 @@ final class AppControl {
     /// `perf.*`: the frame and layout probes in every build, off until `perf.probes.enable` (`cmux perf profile --frames`).
     private lazy var perfProbes = PerfProbes(
         watchdog: watchdog,
-        frames: { [probe = DebugFrameProbe()] in
-            CmuxNextSettings.JSONValue(foundation: probe.handle(action: $0["action"]?.stringValue, raw: $0["raw"]?.boolValue == true)) ?? .null
-        },
+        frames: PerfProbes.foundation { [probe = DebugFrameProbe()] in probe.handle(action: $0["action"] as? String, raw: $0["raw"] as? Bool == true) },
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
-        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") })
+        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
+        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) })
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -84,8 +83,8 @@ final class AppControl {
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
         await settings.waitForLoad(atLeast: 1)
-        let service = try await ControlService.startAfterFirstFrame(firstFrame: afterFirstFrame, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") })
-        self.service = service
+        let service = try await ControlService.startAfterFirstFrame(firstFrame: { await afterFirstFrame(); DebugTimings.markLaunch("control.first_frame_seen") }, registry: registry, settings: settings, launch: launch, frameSource: frames, watchdog: watchdog, sessionConsent: .forNightly(launch: launch, auth: services.cloud.auth) { await CmuxDialogCenter.shared.askConsent(title: $0, lines: $1, allow: $2, deny: $3, identifier: "session-consent") }); DebugTimings.markLaunch("control.socket_bound")
+        self.service = service; DebugTimings.markLaunch("control.socket_bound")
         let budget = ActionBudgetReporter(monitor: services.actionBudget, naming: ActionReportNaming(catalog: Set(registry.descriptors.map(\.id.rawValue))),
                                           overBudget: watchdog.overBudget, sampling: recordsTaskBudgets,
                                           logsRuns: ControlService.isDebugBuild)
@@ -122,7 +121,7 @@ final class AppControl {
         // The error journal (`cmux errors`): app log, page consoles, acpmux, Chief, crash reports.
         let errors = ErrorJournalService.make(environment: services.environment)
         errorJournal = errors
-        services.errorJournal = errors
+        services.errorJournal = errors; DebugTimings.markLaunch("control.errors_made")
         service.router.register(ErrorJournalControl(journal: errors.journal, sources: errors.sources).methods)
         service.router.register([
             // CPU and memory per tab and workspace, two samples `interval_ms` apart.
@@ -152,7 +151,7 @@ final class AppControl {
             AgentChatPerfControl { [weak services] id in
                 guard let services, let (tab, _) = services.locateTab(id) else { return .missing }
                 guard tab.agentSession != nil else { return .notAgentChat }
-                return services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }.map { .page($0) } ?? .notLoaded
+                return services.madeAgentTabs.map { tabs in let key = tabs.tabKey(of: tab); return tabs.views[key].map { .page($0) } ?? tabs.pageStampBook.log("\(key)").map { .notLoadedStamped($0) } ?? .notLoaded } ?? .notLoaded
             }.controlMethod(sources: { [weak services] in services?.madeAgentTabs?.retirer.sources }, pages: { [weak services] in services?.madeAgentTabs.map { .init(views: $0.views.count, newTab: $0.views.marked.count, frozen: services?.cache.hibernation?.agentPages?.pages.frozen.count ?? 0, released: services?.cache.hibernation?.agentPages?.pages.releasedCount ?? 0) } }),
             AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints) and `cmux app clicks` (where the last presses went, every build)
         ])
@@ -160,12 +159,12 @@ final class AppControl {
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
-        service.router.register(BrowserPromptsControl.methods(services))
+        service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
         service.router.register([budget.method(registry: registry)])
-        service.router.register(DebugHibernationControl.methods(services))
+        service.router.register(DebugHibernationControl.methods(services) + [services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + the CU floating preview for ui-proof looks
         service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
@@ -712,7 +711,7 @@ final class AppControl {
         #endif
         let publisher = ControlSnapshotPublisher(router: service.router, services: services, frames: frames)
         self.publisher = publisher
-        publisher.start()
+        publisher.start(); DebugTimings.markLaunch("control.publisher_started")
     }
 
     func stop() {
