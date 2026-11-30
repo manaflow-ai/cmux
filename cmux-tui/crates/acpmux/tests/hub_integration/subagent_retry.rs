@@ -240,7 +240,8 @@ async fn a_subagent_that_keeps_failing_is_given_up_after_the_attempts() {
     assert_eq!(provenance["kind"], "subagent_failed", "{told}");
     assert_eq!(provenance["agentId"], "a503a503a503a503");
     assert_eq!(provenance["attempts"], 2);
-    assert_eq!(provenance["reason"], "capacity");
+    // The failure this test makes: a dropped connection (an outage is waited out, never given up).
+    assert_eq!(provenance["reason"], "transport");
     let text = told["text"].as_str().unwrap();
     assert!(text.contains("failed for good") && text.contains("not done"), "{text}");
     assert!(text.contains("\"Push relay\""), "{text}");
@@ -682,7 +683,9 @@ async fn restarts_after_every_failure_neither_lose_a_subagent_nor_reset_its_atte
     let faults: usize =
         std::env::var("DURESS_FAULTS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     let dir = std::env::temp_dir().join(format!("acpmux-duress-{}", uuid::Uuid::now_v7()));
-    let env = || BTreeMap::from([("FAKE_CLAUDE_RESUME_FAILS".to_owned(), "1".to_owned())]);
+    // A dropped connection, which spends the attempt budget; a capacity outage (agent-503) is
+    // waited out to the outage horizon instead (#58817), so it never reaches `exhausted`.
+    let env = repeated_transport_failure;
     // The daemon that restarts `k` times waits 30 ms for attempt `k` (the one it re-armed) and
     // a minute for every other: each next attempt is cut off by the next restart.
     let delays = |k: usize| (0..faults).map(|i| if i + 1 == k { 30 } else { 60_000 }).collect();
@@ -690,7 +693,7 @@ async fn restarts_after_every_failure_neither_lose_a_subagent_nor_reset_its_atte
     let mut c = connect_to(&hub).await;
     let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
-    c.request(method::SESSION_PROMPT, prompt(&id, "agent-503", Some("p-first"))).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "agent-reset", Some("p-first"))).await.unwrap();
     until(&hub, &id, |o| o.iter().any(|o| o == "scheduled")).await;
     hub.shutdown_all().await;
     drop(c);

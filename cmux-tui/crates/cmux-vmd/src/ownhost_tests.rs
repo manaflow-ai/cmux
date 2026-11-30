@@ -13,6 +13,7 @@ fn a_snapshot_record_keeps_its_snapshot_and_old_records_still_load() {
         vm_id: "vm-1".into(),
         at_ms: 6,
         snapshot_id: Some("snap-1".into()),
+        edge: None,
     };
     let back: Record = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
     assert_eq!(back.verb, Verb::Snapshot);
@@ -81,6 +82,7 @@ fn create_key_ignores_tag_order() {
             disk_gib: 10,
             name: "n",
             tag,
+            edge_rules: &[],
         })
     };
     let mut b = BTreeMap::new();
@@ -89,6 +91,92 @@ fn create_key_ignores_tag_order() {
     assert_eq!(k(&a), k(&b));
     b.insert("a".to_owned(), "9".to_owned());
     assert_ne!(k(&a), k(&b));
+}
+
+fn key_with(rules: &[EdgeRule]) -> String {
+    digest(&CreateKey {
+        template_id: "t",
+        vcpus: 2,
+        mem_mib: 4096,
+        disk_gib: 10,
+        name: "n",
+        tag: &BTreeMap::new(),
+        edge_rules: rules,
+    })
+}
+
+fn rule(domain: &str, token: &str) -> EdgeRule {
+    serde_json::from_value(json!({
+        "domain": domain,
+        "destination": {"host": "gateway.example.com", "port": 443},
+        "headers": {"x-edge-auth": token},
+    }))
+    .unwrap()
+}
+
+#[test]
+fn create_fingerprint_covers_edge_rules_and_keeps_old_keys() {
+    // No rules: the same digest as a create from before edge rules (no `edge_rules` key).
+    #[derive(Serialize)]
+    struct OldKey<'a> {
+        template_id: &'a str,
+        vcpus: u32,
+        mem_mib: u32,
+        disk_gib: u32,
+        name: &'a str,
+        tag: &'a BTreeMap<String, String>,
+    }
+    let old = digest(&OldKey {
+        template_id: "t",
+        vcpus: 2,
+        mem_mib: 4096,
+        disk_gib: 10,
+        name: "n",
+        tag: &BTreeMap::new(),
+    });
+    assert_eq!(key_with(&[]), old);
+    let a = key_with(&[rule("coderouter.cmux.internal", "one")]);
+    assert_ne!(a, old);
+    assert_eq!(a, key_with(&[rule("coderouter.cmux.internal", "one")]));
+    // Another header value (a fresh token) is another request.
+    assert_ne!(a, key_with(&[rule("coderouter.cmux.internal", "two")]));
+}
+
+#[test]
+fn a_create_body_reads_its_edge_rules() {
+    let b: CreateBody = serde_json::from_value(json!({
+        "request_id": "r", "template_id": "t", "vcpus": 2, "mem_mib": 4096, "disk_gib": 10,
+        "name": "n",
+        "edge_rules": [{"domain": "platform.cmux.internal",
+                        "destination": {"host": "platform.example.com", "port": 443},
+                        "headers": {"x-cmux-machine-authorization": "Bearer t"}}],
+    }))
+    .unwrap();
+    assert_eq!(b.edge_rules.len(), 1);
+    assert!(edge::validate_rules(&b.edge_rules).is_ok());
+    let none: CreateBody = serde_json::from_value(json!({
+        "request_id": "r", "template_id": "t", "vcpus": 2, "mem_mib": 4096, "disk_gib": 10, "name": "n",
+    }))
+    .unwrap();
+    assert!(none.edge_rules.is_empty());
+}
+
+#[test]
+fn an_edge_rule_record_replays_its_answer() {
+    let r = Record {
+        request_id: "r3".into(),
+        verb: Verb::EdgeRule,
+        body: digest(&EdgeRuleKey { vm_id: "vm-1", rule: &rule("a.example.com", "t") }),
+        vm_id: "vm-1".into(),
+        at_ms: 7,
+        snapshot_id: None,
+        edge: Some(("a.example.com".into(), true)),
+    };
+    let line = serde_json::to_string(&r).unwrap();
+    assert!(!line.contains("\"t\""), "a header value is never kept in the ledger: {line}");
+    let back: Record = serde_json::from_str(&line).unwrap();
+    assert_eq!(back.verb, Verb::EdgeRule);
+    assert_eq!(back.edge, Some(("a.example.com".into(), true)));
 }
 
 #[test]
@@ -105,6 +193,7 @@ fn prune_drops_oldest() {
                 vm_id: "v".into(),
                 at_ms: i as u64,
                 snapshot_id: None,
+                edge: None,
             },
         );
     }

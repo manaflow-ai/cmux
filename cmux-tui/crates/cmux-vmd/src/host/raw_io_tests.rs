@@ -1,3 +1,6 @@
+//! Raw guest I/O against a guest agent on a Unix socket: the real [`crate::proto::serve_one`]
+//! for a current guest, and a hand-rolled older one that knows only base64.
+
 use std::collections::HashMap as Map;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
