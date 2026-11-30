@@ -390,3 +390,70 @@ async fn auto_waits_for_the_provider_machine_join_but_falls_back_safely() {
     assert!(should_wait_for_scale_up(true, true), "a movable create waits with no room");
     assert!(!should_wait_for_scale_up(true, false), "a peer with room takes it at once");
 }
+
+fn agent_ask(person: bool, force: bool) -> Ask<'static> {
+    Ask {
+        force,
+        can_force: true,
+        person,
+        name: None,
+        who: "test",
+        local: true,
+        peers: true,
+        redirect: false,
+        auto: false,
+        waiting: None,
+        harness: None,
+        caller: Some("lane-session"),
+    }
+}
+
+/// Opted in, past the cap and saturated, a create no person asked for is held; a calm host
+/// past its count only warns (the caller checks `over` first).
+#[test]
+fn an_over_cap_saturated_host_holds_a_create_no_person_asked_for() {
+    assert!(holds_saturated(true, true, &agent_ask(false, false), false));
+    // Off (the default), it only warns.
+    assert!(!holds_saturated(false, true, &agent_ask(false, false), false));
+    // A count alone on a calm host only warns.
+    assert!(!holds_saturated(true, false, &agent_ask(false, false), false));
+    // A person's own start, a forced one, and one a peer or a filler's room took go ahead.
+    assert!(!holds_saturated(true, true, &agent_ask(true, false), false));
+    assert!(!holds_saturated(true, true, &agent_ask(false, true), false));
+    assert!(!holds_saturated(true, true, &agent_ask(false, false), true));
+}
+
+/// The hold is off unless the registry or the environment turns it on; `0` wins over both.
+#[test]
+fn the_saturated_hold_is_off_unless_opted_in() {
+    let none = |_: &str| None;
+    let env = |v: &'static str| move |k: &str| (k == SATURATED_HOLD_ENV).then(|| v.to_owned());
+    let on = json!({"lane_place": {"hold_saturated": true}});
+    let off = json!({"lane_place": {}});
+    assert!(!saturated_hold_on(None, none));
+    assert!(!saturated_hold_on(Some(&off), none));
+    assert!(saturated_hold_on(Some(&on), none));
+    assert!(saturated_hold_on(Some(&off), env("1")));
+    assert!(!saturated_hold_on(Some(&on), env("0")));
+}
+
+/// The refusal names the host, its count, why it is saturated and where to start instead.
+#[test]
+fn the_saturated_refusal_names_the_next_step() {
+    let over = OverCap { live: 64, max: 4, machine: "m".into(), source: "/r.json".into() };
+    for (peer, scaling, want) in [
+        (Some("peer-3"), false, "acpmux new --machine peer-3"),
+        (None, true, "a machine is being added"),
+        (None, false, "no connected host has room"),
+    ] {
+        let e = saturated_refusal(&over, "saturated: load1 148 >= 8", peer, scaling);
+        let text = e.message.clone();
+        assert!(text.contains("64 live sessions, past its cap of 4"), "{text}");
+        assert!(text.contains("saturated: load1 148 >= 8"), "{text}");
+        assert!(text.contains(want), "{text}");
+        assert!(text.contains("--force-admit"), "{text}");
+        let data = e.data.clone().unwrap();
+        assert_eq!(data["reason"], json!(REASON));
+        assert_eq!(data["suggestedHost"], json!(peer));
+    }
+}

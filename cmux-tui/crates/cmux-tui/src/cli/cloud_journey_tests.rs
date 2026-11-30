@@ -315,3 +315,11 @@ fn seeded_secrets_ride_only_in_authorization_the_team_header_and_the_write_body(
     assert_eq!(places.len(), 1, "{places:?}");
     assert!(places[0].contains("/fs/write") && places[0].ends_with(": body"), "{places:?}");
 }
+
+#[test]
+fn the_create_step_names_the_backend_when_the_server_does() {
+    let mut m = machine("vm_a", "a", "provisioning", None);
+    assert_eq!(sweep::created_detail(&m), "vm_a status provisioning");
+    m.provider = Some(Some("own-host".into()));
+    assert_eq!(sweep::created_detail(&m), "vm_a status provisioning provider own-host");
+}
