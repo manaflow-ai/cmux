@@ -1,4 +1,4 @@
-//! Part of `Hub` (`hub/views.rs`). One `_acpmux/status` build shared by every caller within
+//! Part of `Hub`. One `_acpmux/status` build shared by every caller within
 //! [`STATUS_REUSE`]. On Leo's Mac (2026-11-29, 22:3xZ) one app pane asked status 548 times in
 //! 10 min, each on a new connection, and each ask built the whole reply again (its host, disk
 //! and agent reads, ~0.5 MB, ~650 ms busy): 358 s of daemon time per 10 min. Status now costs

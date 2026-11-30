@@ -6,7 +6,6 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
-pub(crate) mod status_share;
 mod update_turns;
 
 pub(crate) use host_build::{
