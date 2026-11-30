@@ -10,7 +10,7 @@
 //! the person's own machine (`link/start_chat_cli/pick.rs` `reuse`), and this rule follows it.
 //!
 //! The agent VM is the person's own chat VM (made by the signed-in person when the list names
-//! them, not made for something else: `chat_start.rs` `made_for_other_than_chat`) that takes
+//! them, not made for something else: [`made_for_other_than_chat`]) that takes
 //! work now or after a resume. Among those, a running one comes before a paused one (the start resumes
 //! it). Then the most recently used, and the machine id breaks a tie, so the same list always
 //! picks the same VM and two chats in a row share one. If the person has none, the chat gets a
@@ -21,7 +21,7 @@ use cmux_json::JsonGet as _;
 use serde_json::Value;
 
 use super::super::super::cloud_start_chat::Machine;
-use super::super::{last_used, made_for_other_than_chat, usable_vms};
+use super::super::cloud_vm::usable_vms;
 
 /// The statuses of a VM that takes work now: running or on its way up.
 const OPEN: &[&str] = &["running", "starting", "provisioning"];
@@ -66,6 +66,24 @@ pub(super) fn pick(listed: &Value) -> AgentVm {
         .and_then(Value::as_array)
         .is_some_and(|rows| rows.iter().any(|row| row.get_str("status") != Some("failed")));
     if making { AgentVm::Making } else { AgentVm::On(Machine::New) }
+}
+
+/// The words of a VM title that mark a machine made for something other than chat: a fleet lease
+/// (`lease-…`), a probe, the Cloud dev loop's machine (`cloud-devloop`).
+const NOT_FOR_CHAT: &[&str] = &["lease", "probe", "devloop"];
+
+/// Whether a VM titled `title` was made for something other than chat: one of its words (split
+/// at anything not a letter or digit, any case) is in [`NOT_FOR_CHAT`].
+fn made_for_other_than_chat(title: &str) -> bool {
+    title
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| NOT_FOR_CHAT.iter().any(|other| word.eq_ignore_ascii_case(other)))
+}
+
+/// When VM `row` was last used: its `last_active_at`, else its `created_at`. The list's times are
+/// one fixed form (`2026-11-10T23:56:32Z`), so their text sorts as they do.
+fn last_used(row: &Value) -> Option<&str> {
+    row.get_str("last_active_at").or_else(|| row.get_str("created_at"))
 }
 
 #[cfg(test)]
