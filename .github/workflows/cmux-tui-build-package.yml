@@ -108,8 +108,18 @@ on:
         required: false
         type: string
         default: ""
+      targets_matrix:
+        description: "The build matrix plan-build would choose, from scripts/ci/cmux_tui_select_targets.py run by the caller (its matrix= line). Set, plan-build does not run: a caller that already holds a runner skips its pool-queue wait. Unix targets only, no packages."
+        required: false
+        default: ""
+        type: string
       linux_runner:
         description: "Retained for callers that supply a Linux x64 label. Own-branch jobs use cmux-linux."
+        required: false
+        default: ""
+        type: string
+      linux_fat_runner:
+        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-gcp-build-jit-x64)"
         required: false
         default: ""
         type: string
@@ -197,12 +207,15 @@ env:
   # tests in cmux-tui-artifacts.yml (cmuxterm-hq#1279 item 1).
   CARGO_NET_RETRY: "10"
   CARGO_HTTP_TIMEOUT: "120"
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan-build:
     name: select binary targets
+    # Skipped when the caller passes targets_matrix: cmux-machine-channel.yml's plan job computes it with the same
+    # script, so this 6-second job's pool-queue wait (p50 3.2 min, max 10.7, 2026-11-29) is off the channel's path.
+    if: inputs.targets_matrix == ''
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.nightly_runner && github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     outputs:
@@ -210,6 +223,13 @@ jobs:
       unix_targets: ${{ steps.targets.outputs.unix_targets }}
       linux_package_matrix: ${{ steps.targets.outputs.linux_package_matrix }}
     steps:
+      - name: Checkout the target selection script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: true
+
       - name: Select binary targets
         id: targets
         env:
@@ -218,7 +238,9 @@ jobs:
           PACKAGE_PYPI: ${{ inputs.package_pypi }}
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           DARWIN_BUILDER: ${{ inputs.darwin_builder }}
-          MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+          MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+          # linux_runners() in scripts/ci/cmux_tui_select_targets.py repeats these two for a caller's targets_matrix;
+          # tests/test_cmux_tui_select_targets.py fails when they drift.
           LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
           # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
           # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
@@ -228,7 +250,9 @@ jobs:
           # The Cloud machine channel cargo seed's thin legs (lto thin, feat-cmux-next pushes) go there too: on a slot
           # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
           # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
-          # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
+          # so neither the giant lock (#65281) nor a lone rerun fits it in a slot. A caller's linux_fat_runner names
+          # another one-job VM for those legs: the machine channel's x86_64 build takes a highmem-8 (62-64 GB) so its two
+          # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
           # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
@@ -240,155 +264,14 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-build-jit-x64' || '' }}
-          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
+          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
         shell: bash
         run: |
-          python3 <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          import os
-
-          targets = [
-              {
-                  "target": "aarch64-apple-darwin",
-                  "build_target": "aarch64-apple-darwin",
-                  "runner": os.environ["MACOS_RUNNER"],
-                  "cross": False,
-                  "ext": "",
-                  "compatibility_target": "",
-              },
-              {
-                  "target": "x86_64-apple-darwin",
-                  "build_target": "x86_64-apple-darwin",
-                  "runner": os.environ["MACOS_RUNNER"],
-                  "cross": True,
-                  "ext": "",
-                  "compatibility_target": "",
-              },
-              {
-                  "target": "x86_64-unknown-linux-musl",
-                  "build_target": "x86_64-unknown-linux-musl",
-                  "runner": os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"],
-                  "cross": True,
-                  "ext": "",
-                  "compatibility_target": "x86_64-unknown-linux-gnu",
-              },
-              {
-                  "target": "aarch64-unknown-linux-musl",
-                  "build_target": "aarch64-unknown-linux-musl",
-                  "runner": os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"],
-                  "cross": True,
-                  "ext": "",
-                  "compatibility_target": "aarch64-unknown-linux-gnu",
-              },
-          ]
-          darwin_builder = os.environ["DARWIN_BUILDER"] or "mac"
-          if darwin_builder not in ("mac", "linux", "mac-arm64"):
-              raise SystemExit(f"unsupported darwin_builder: {darwin_builder!r}")
-          if darwin_builder == "linux":
-              # The Linux path builds the raw binaries only: no npm/PyPI
-              # bootstrap stamp and no separate agent plugin artifact
-              # (build_agent_plugin). The bundled detector still rides the
-              # cmux-tui artifact: scripts/ci/macos-cross.sh hosts builds it.
-              if os.environ["PACKAGE_NPM"] == "true" or os.environ["PACKAGE_PYPI"] == "true":
-                  raise SystemExit("darwin_builder=linux does not build npm or PyPI packages")
-              if os.environ["BUILD_AGENT_PLUGIN"] == "true":
-                  raise SystemExit("darwin_builder=linux does not build the agent plugin")
-          # mac-arm64: the full hosted gate (cmux-tui.yml) keeps a real-SDK Mac build and its npm/PyPI
-          # packaging on aarch64-apple-darwin, and cross-compiles only x86_64-apple-darwin on Linux. The
-          # Intel leg was a cold ~37 min compile on a hosted Mac on every full run (13 runs, 13 distinct
-          # cmux-tui trees on 2026-11-28, so no cache would hit): ~184 of 200 Intel-Mac min/day. The
-          # Linux leg stamps CMUX_TUI_NPM_BOOTSTRAP_VERSION and builds the detector itself
-          # (the cross script's one-command build). The release workflow keeps darwin_builder mac.
-          for target in targets:
-              target["darwin_on_linux"] = target["target"].endswith("-apple-darwin") and (
-                  darwin_builder == "linux"
-                  or (darwin_builder == "mac-arm64" and target["target"] == "x86_64-apple-darwin")
-              )
-              if target["darwin_on_linux"]:
-                  # The darwin cross leg compiles the same fat-LTO acpmux lib as the musl legs, so on the nightly
-                  # path it takes LINUX_FAT_RUNNER on attempt 1 too: on a cmux-linux slot (memory.max 14 GiB) the
-                  # kernel SIGKILLed that rustc every hour, so no cmux-tui tree published from 11-27 23:02Z on and
-                  # nightly-next could not promote (cmux-tui-artifacts run 46173475162, job 141071546232, groups 2
-                  # and 10). Leo: "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES."
-                  target["runner"] = os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"]
-                  target["cross"] = True
-
-          target_set = os.environ["TARGET_SET"]
-          if target_set == "all":
-              selected = targets
-          elif target_set == "linux":
-              # cmux-tui-artifacts.yml builds Linux in its own call so the Cloud
-              # machine channel moves without waiting for the macOS legs.
-              selected = [target for target in targets if target["target"].endswith("-unknown-linux-musl")]
-          elif target_set in ("linux-x86_64", "linux-aarch64"):
-              # cmux-tui-artifacts.yml builds each Linux target in its own call so the
-              # Cloud machine channel points from x86_64 without waiting for aarch64.
-              arch = target_set.removeprefix("linux-")
-              selected = [target for target in targets if target["target"] == f"{arch}-unknown-linux-musl"]
-          elif target_set == "macos":
-              selected = [target for target in targets if target["target"].endswith("-apple-darwin")]
-          elif target_set == "macos-arm64":
-              selected = [
-                  target for target in targets
-                  if target["target"] == "aarch64-apple-darwin"
-              ]
-          elif target_set == "linux-macos-arm64":
-              # cmux-tui-artifacts.yml's fat build off main and rc/**: every shipped
-              # Linux target and the arm64 Mac, no Intel (CMUX_TUI_DARWIN_X86_64).
-              selected = [
-                  target for target in targets
-                  if target["target"].endswith("-unknown-linux-musl") or target["target"] == "aarch64-apple-darwin"
-              ]
-          elif target_set == "macos-x86_64":
-              selected = [
-                  target for target in targets
-                  if target["target"] == "x86_64-apple-darwin"
-              ]
-          elif target_set == "windows":
-              # cmux-tui-artifacts.yml builds Windows in its own call so the
-              # macOS and Linux tree never waits for the Windows leg.
-              selected = []
-          else:
-              raise SystemExit(f"unsupported target_set: {target_set!r}")
-
-          packages_requested = (
-              os.environ["PACKAGE_NPM"] == "true"
-              or os.environ["PACKAGE_PYPI"] == "true"
-          )
-          if packages_requested and target_set != "all":
-              raise SystemExit("npm and PyPI packaging require target_set=all")
-          lto = os.environ["LTO"]
-          if lto not in ("fat", "thin"):
-              raise SystemExit(f"unsupported lto: {lto!r}")
-          if lto == "thin" and (target_set not in ("linux", "linux-x86_64", "linux-aarch64") or packages_requested or not os.environ["ARTIFACT_PREFIX"]):
-              # Thin is only for the Cloud machine channel's own copy of the Linux binaries.
-              raise SystemExit("lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix")
-
-          print("matrix=" + json.dumps({"include": selected}, separators=(",", ":")))
-          print("unix_targets=" + ("true" if selected else "false"))
-
-          linux_package_targets = [
-              {
-                  "architecture": "x64",
-                  "runner": os.environ["LINUX_RUNNER"],
-              }
-          ]
-          if os.environ["VERIFY_LINUX_ARM64"] == "true":
-              linux_package_targets.append(
-                  {
-                      "architecture": "arm64",
-                      "runner": os.environ["LINUX_ARM64_RUNNER"],
-                  }
-              )
-          print(
-              "linux_package_matrix="
-              + json.dumps({"include": linux_package_targets}, separators=(",", ":"))
-          )
-          PY
+          python3 -I scripts/ci/cmux_tui_select_targets.py >> "$GITHUB_OUTPUT"
 
   build:
     env:
@@ -407,8 +290,14 @@ jobs:
     # feat-cmux-next only (note-171, note-210c); every other ref has none and only reads.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     # target_set=windows selects no Unix target (an empty matrix is an error).
-    if: needs.plan-build.outputs.unix_targets == 'true'
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || github.run_attempt > 1 && inputs.linux_retry_runner != '' && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    # plan-build's, or the caller's targets_matrix (plan-build skipped): never a skipped plan-build without one.
+    if: >-
+      ${{
+        !cancelled() &&
+        (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
+         inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
+      }}
+    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || github.run_attempt > 1 && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -430,7 +319,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan-build.outputs.matrix) }}
+      matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
     steps:
       - name: Checkout caller or requested ref
         id: checkout
@@ -1836,7 +1725,7 @@ jobs:
       - name: Upload the Windows test binary
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           name: cmux-tui-core-tests-x86_64-pc-windows-gnu
           path: |
             dist-tests/cmux-tui-core-tests.exe
@@ -1968,7 +1857,7 @@ jobs:
     # cmux-tui-artifacts.yml: a Windows failure must not block the macOS and
     # Linux tree; its publish jobs go on without the Windows daemon.
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
+    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
     timeout-minutes: 20
     outputs:
       built: ${{ steps.built.outputs.built }}
