@@ -7,6 +7,11 @@ import Foundation
 /// (cmux-rd-screen through cmux-layout-reducer-ffi's `screen_*` ops), handed to every host and
 /// capture this app starts (``MacScreenStreamChild``, ``MacScreenRdHost``, ``MacDisplayCapture``).
 nonisolated enum MacScreenRules {
+    /// `value` as the JSON object an `rd_devices_*` request carries (Settings > Devices' history rows and relay drafts).
+    static func wireObject(_ value: some Encodable) -> Any? {
+        (try? JSONEncoder().encode(value)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+    }
+
     static var rules: ScreenRules {
         ScreenRules { operation, data in call(operation, data) }
     }
