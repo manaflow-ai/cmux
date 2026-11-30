@@ -127,6 +127,53 @@
           ]
         },
         {
+          "key": "experiments.lookDescriptions",
+          "note": "Taste prototype (Leo 2026-11-27: \"im not a fan of the descriptions on our themes and whatnot\"): how Settings > Appearance > Looks words each tile (webviews LooksGalleryCard.tsx, lookDescriptions.ts). A, the shipped one: one short plain phrase. B: the name and preview only. C: the phrase over a two or three word tag line from the catalog's traits (Dark · Compact). Default A; B and C change nothing else.",
+          "title": {
+            "key": "settings.experiments.lookDescriptions",
+            "text": "Look Descriptions"
+          },
+          "help": {
+            "key": "settings.experiments.lookDescriptions.help",
+            "text": "How each look in the Looks gallery is described."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "phrase",
+              "title": {
+                "key": "settings.choice.lookDescriptions.phrase",
+                "text": "A: One Short Phrase"
+              }
+            },
+            {
+              "value": "name",
+              "title": {
+                "key": "settings.choice.lookDescriptions.name",
+                "text": "B: Name Only"
+              }
+            },
+            {
+              "value": "tagged",
+              "title": {
+                "key": "settings.choice.lookDescriptions.tagged",
+                "text": "C: Phrase and Tag Line"
+              }
+            }
+          ],
+          "default": "phrase",
+          "keywords": [
+            "experiments",
+            "experimental",
+            "prototype",
+            "looks",
+            "gallery",
+            "descriptions",
+            "tagline",
+            "themes"
+          ]
+        },
+        {
           "key": "experiments.paletteV2",
           "note": "Taste prototype: the native command palette (CmuxNextPalette, PaletteV2Look) groups its results under Workspaces, Sessions, Commands and Agents, regrouping as you type, the top match selected, an Esc chip in the field. A: grouped list; B: a category rail with counts; C: grouped with a scope bar (All, This Workspace, Sessions) and typed tokens. Read on every open (PaletteSourcesBridge). Off by default; off keeps today's palette.",
           "title": {
@@ -529,6 +576,29 @@
             "toast",
             "undo",
             "spinner"
+          ]
+        },
+        {
+          "key": "experiments.quietToasts",
+          "note": "Quiet Toasts (next-toast-quiet; Leo, 2026-11-28: \"i just dont think toasts all the time popping up is really that useful/interesting/actionable. and it's also kinda ugly and non parseable\"). A person's toast shows only when it has something to do or say back: a real action (Undo, Retry, Open), an error, a run's progress or its result, a prompt that waits, or the echo of a change being made (a zoom percent). A plain confirmation goes only to the toast log, one JSON line each with why it did not show (CmuxToastCenter.notices, `cmux debug toast`). The rule is toast.route in cmux-design-core (CmuxToastCenter.quietToasts, from experimentSwitches). Off by default; off keeps today's toasts.",
+          "title": {
+            "key": "settings.experiments.quietToasts",
+            "text": "Quiet Toasts"
+          },
+          "help": {
+            "key": "settings.experiments.quietToasts.help",
+            "text": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiments",
+            "experimental",
+            "toasts",
+            "toast",
+            "quiet",
+            "notices",
+            "confirmations"
           ]
         },
         {

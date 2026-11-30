@@ -298,6 +298,13 @@ def journey(process, socket_path, env, app, run_out, report):
           f"{info.get('CFBundleIdentifier')}", flush=True)
     cmux = Cmux(process, socket_path, APP_ENV or env, app)
     say(f"acpmux {cmux.acpmux}; harnesses {cmux.acp('--json', 'harness', 'ls', timeout=60)[1][:400] if cmux.acpmux else ''}")
+    if cmux.acpmux:
+        # The daemon the app started does not carry the route (a new chat ended "The agent is not signed in" on
+        # cmux12, step d881b809): restart it from this CLI, whose environment does, as local_chat_first_reply.py does.
+        code, text, err = cmux.acp("daemon", "restart", timeout=90)
+        if code != 0:
+            code, text, err = cmux.acp("daemon", "start", timeout=90)
+        say(f"acpmux daemon with the route: exit {code} {(err or text).strip()[-200:]}")
     codes = {}
     for duress in duress_list.split(","):
         suffix = SUFFIX[duress]
