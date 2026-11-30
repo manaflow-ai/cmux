@@ -2796,6 +2796,22 @@ pub fn settings_row(server: &Server) -> Value {
     })
 }
 
+/// The `waiting` line Settings reads: the sign-in page (and, for a device-code
+/// sign-in, the code the person enters there) from the hub's own record of the
+/// sign-in, not from the agent-facing prose, where a device sign-in's page sits
+/// mid-sentence. The prose is only a fallback for a page on a line of its own.
+fn waiting_line(page: Option<SignInPage>, text: &str) -> Value {
+    let page = page.unwrap_or_else(|| SignInPage {
+        page: text
+            .lines()
+            .find(|l| l.starts_with("https://") || l.starts_with("http://"))
+            .unwrap_or_default()
+            .to_owned(),
+        code: None,
+    });
+    json!({"status": "waiting", "page": page.page, "code": page.code})
+}
+
 /// `optchat-chief integrations --json list | signin NAME | remove NAME`, for
 /// Settings > MCP Servers: one JSON object per line. `signin` prints
 /// `{"status":"waiting","page":URL}` (the page the person opens), waits for
@@ -2837,11 +2853,7 @@ pub fn cli_json(words: &[String], out: &mut dyn std::io::Write) -> i32 {
                     0
                 }
                 Ok(text) if text.starts_with("outcome: waiting") => {
-                    let page = text
-                        .lines()
-                        .find(|l| l.starts_with("https://") || l.starts_with("http://"))
-                        .unwrap_or_default();
-                    emit(json!({"status": "waiting", "page": page}));
+                    emit(waiting_line(hub.sign_in_page(word(1)), &text));
                     match rx.recv_timeout(oauth::SIGN_IN_WINDOW + Duration::from_secs(30)) {
                         Ok(note) if note.contains("signed in and connected") => {
                             emit(json!({"status": "connected"}));
@@ -2890,6 +2902,30 @@ mod tests {
             Arc::new(|_| {}),
         );
         (tmp, hub)
+    }
+
+    #[test]
+    fn settings_reads_a_device_sign_in_page_and_code_from_the_hub_not_the_prose() {
+        // A device sign-in's prose names its page mid-sentence: no line starts with it.
+        let prose = "outcome: waiting. x needs the person to sign in with a code. Open https://example.com/device for them and have them enter the code ABCD-1234.";
+        let line = waiting_line(
+            Some(SignInPage {
+                page: "https://example.com/device".into(),
+                code: Some("ABCD-1234".into()),
+            }),
+            prose,
+        );
+        assert_eq!(
+            line,
+            json!({"status": "waiting", "page": "https://example.com/device", "code": "ABCD-1234"})
+        );
+        // Before: the page was scraped from the prose and came out empty.
+        assert_eq!(waiting_line(None, prose)["page"], "");
+        // A browser sign-in's page on a line of its own still reads without the hub's record.
+        assert_eq!(
+            waiting_line(None, "outcome: waiting.\nhttps://example.com/authorize?x=1\n"),
+            json!({"status": "waiting", "page": "https://example.com/authorize?x=1", "code": null})
+        );
     }
 
     #[test]
