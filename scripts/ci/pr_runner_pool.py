@@ -381,9 +381,9 @@ OWNED_EPHEMERAL_LINUX = ("glaeda-linux-arm64",)
 # exist".
 OWNED_GCP_LINUX = ("cmux-fleet-linux-x64",)
 # The Freestyle Linux rung's own label: same-repository x64 work on Freestyle VMs (hq's freestyle-runners.yml makes
-# an 8 vCPU VM per queued job; it never serves a fork's run). It may follow the owned GCP lead in an x64 RUNNER_POOLS
-# pool whose jobs need no fresh machine and fit 8 vCPU (runner_pools.owned_freestyle(), spec_problems()), so a full
-# GCP pool overflows to Freestyle before Blacksmith; the janitor counts its queue and starts like the labels above.
+# an 8 vCPU VM per queued job; it never serves a fork's run). It follows the owned GCP label in (or may lead) an x64
+# RUNNER_POOLS pool whose jobs need no fresh machine and fit 8 vCPU (runner_pools.owned_freestyle(), spec_problems()):
+# a full GCP pool overflows to Freestyle, then Blacksmith; the janitor counts its queue and starts like the labels above.
 # Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it. [...] We could use Freestyle."
 OWNED_FREESTYLE_LINUX = ("cmux-freestyle-linux-x64",)
 # Every owned Linux label a RUNNER_POOLS pool may lead with, and the janitor counts per label.
@@ -1159,6 +1159,17 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
+                            f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
+                            "move the pin back or give the pin's labels their machines")
     return counted, problems
 
 
