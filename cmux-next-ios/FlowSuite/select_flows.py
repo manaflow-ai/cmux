@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 MANIFEST = HERE / "flows.json"
 MANIFEST_PATH = "cmux-next-ios/FlowSuite/flows.json"
-REGRESSION_ROWS = 20
+REGRESSION_ROWS = 23
 
 
 @functools.lru_cache(maxsize=None)
