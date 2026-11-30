@@ -107,6 +107,71 @@ pub(super) const OTHER_VERBS: &[&str] = &[
     "send", "cd", "move", "pause", "resume", "read", "wait", "list", "create", "replies", "colors",
 ];
 
+/// A lone word after `chat` that is a CLI verb, not a prompt (ask-cbd4994acf): `cmux chat ls`
+/// and `acpmux chat stop` started a chat whose prompt was "ls" or "stop". Each one is refused
+/// with the command it meant; a one-word prompt still runs as `chat new WORD`.
+pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
+    ("ls", "cmux chats ls"),
+    ("show", "cmux info CHAT"),
+    ("info", "cmux info CHAT"),
+    ("status", "cmux info CHAT"),
+    ("state", "cmux agents chat state CHAT"),
+    ("last", "cmux last CHAT"),
+    ("tail", "cmux last CHAT"),
+    ("log", "cmux last CHAT"),
+    ("logs", "cmux last CHAT"),
+    ("history", "cmux history CHAT"),
+    ("search", "cmux search QUERY"),
+    ("stop", "cmux stop CHAT"),
+    ("close", "cmux stop CHAT"),
+    ("kill", "cmux stop CHAT"),
+    ("rm", "cmux stop CHAT"),
+    ("delete", "cmux stop CHAT"),
+    ("open", "cmux chats open CHAT"),
+    ("attach", "cmux chats open CHAT"),
+    ("roots", "cmux chats roots"),
+];
+
+/// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
+/// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
+/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
+/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
+pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+    let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
+    let word = |i: usize| raw_args.get(i).map(String::as_str);
+    let (head, next) = (word(at), word(at + 1));
+    let listed = matches!(next, Some("ls" | "list"));
+    match head {
+        Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
+        Some("agents" | "sessions") if listed => {
+            put(raw_args, at, "agent");
+            put(raw_args, at + 1, "ls");
+        }
+        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
+            put(raw_args, at, "agent");
+            raw_args.insert(at + 1, "ls".to_owned());
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Writes `word` over `args[at]`, a word [`list_spellings`] just read there.
+fn put(args: &mut [String], at: usize, word: &str) {
+    if let Some(slot) = args.get_mut(at) {
+        word.clone_into(slot);
+    }
+}
+
+/// The refusal for `chat VERB` when VERB is a CLI verb on its own ([`VERB_NOT_PROMPT`]).
+pub(super) fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
+    let [word] = words else { return None };
+    let (_, meant) = VERB_NOT_PROMPT.iter().find(|(verb, _)| verb == word)?;
+    Some(UsageError::new(format!(
+        "`chat {word}` is no chat verb, and no chat was started: run `{meant}`; a one-word prompt is `cmux chat new {word}`"
+    )))
+}
+
 /// The environment variable that names the target when `--on` is absent.
 pub(super) const TARGET_ENV: &str = "CMUX_ON";
 
@@ -220,6 +285,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (scope, rest) = command.split_first()?;
     if scope != "chat" {
         return None;
+    }
+    if let Some(error) = verb_not_prompt(rest) {
+        return Some(usage_failure(&error, global.output));
     }
     let rest = start_words(rest)?;
     // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
@@ -977,10 +1045,11 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
                 return super::wire::print_local_error(&error, global.output, 1);
             }
         },
-        Route::Cloud(_) if let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused) => {
-            return usage_failure(&error, global.output);
-        }
-        Route::Cloud(_) | Route::Peer(_) => start,
+        Route::Cloud(_) => match start.repo.as_ref().and_then(cloud_repo_refused) {
+            Some(error) => return usage_failure(&error, global.output),
+            None => start,
+        },
+        Route::Peer(_) => start,
         // A joined machine runs the chat in its own folders: no clone or copy from here.
         Route::Joined(_)
             if start.repo.is_some() || start.from_folder.is_some() || !start.attach.is_empty() =>

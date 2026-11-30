@@ -3208,6 +3208,16 @@
       "title" : "Status Icons",
       "type" : "string"
     },
+    "appearance.statusIndicator.pulse" : {
+      "default" : "smooth",
+      "description" : "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
+      "enum" : [
+        "smooth",
+        "stepped"
+      ],
+      "title" : "Pulse",
+      "type" : "string"
+    },
     "appearance.statusIndicator.showAgentWorkingOnTabs" : {
       "default" : true,
       "description" : "Three dots take the tab's icon place while an agent works.",
