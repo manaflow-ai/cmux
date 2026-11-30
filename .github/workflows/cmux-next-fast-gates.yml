@@ -116,6 +116,8 @@ jobs:
       locks: ${{ steps.compile-route.outputs.locks }}
       # and its Swift route: compile-swift-tests reads the build fleet's test-target compile for the landing verdict.
       swift: ${{ steps.compile-route.outputs.swift }}
+      # and the TS and cargo workspaces compile-affected compiles on the merge (fast_compile_affected.py).
+      affected: ${{ steps.compile-route.outputs.affected }}
       # A receipt step that failed (its status post included) or ran past its bound counts as no receipt: the gates
       # run, and post writes the status.
       receipt_valid: ${{ steps.receipt-verify.outcome == 'success' && steps.receipt-post.outcome != 'failure' && steps.receipt-verify.outputs.valid || '' }}
@@ -483,7 +485,7 @@ jobs:
             python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$changed" --output "$GITHUB_OUTPUT"
           else
             echo "::notice title=compile route::the base's router is not checked out, so the Rust compile and lock check run"
-            { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
+            { echo "rust=true"; echo "locks=true"; echo "swift=true"; echo "affected=mux,web,backend/db,workers/ci-artifacts,cmux-next-ios/backend,cmux-screen,Native/DiffSidecar,services/iroh-relay-minter"; } >> "$GITHUB_OUTPUT"
           fi
 
       # A local test receipt (scripts/ci/ci_receipt.py): a change tested locally counts as a CI pass, and the gates are
@@ -1635,8 +1637,9 @@ jobs:
   # vars.CI_FAST_COMPILE=0 turns it off with the other compile jobs.
   compile-affected:
     name: compile (changed TS and cargo workspaces)
-    needs: compile-route
-    if: ${{ !cancelled() && needs.compile-route.outputs.affected != '' }}
+    needs: [compile-route, resolve]
+    # A pull request event routes in compile-route; a dispatch (the land path) in resolve, on the merge it makes.
+    if: ${{ !cancelled() && (needs.compile-route.outputs.affected != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.affected != '') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
@@ -1662,6 +1665,15 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Merge with the base (dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        timeout-minutes: 8
+        env:
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          BASE: ${{ needs.resolve.outputs.base }}
+        run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1680,14 +1692,14 @@ jobs:
         run: scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)"
 
       - name: Set up pinned Rust
-        if: ${{ contains(needs.compile-route.outputs.affected, 'cmux-screen') || contains(needs.compile-route.outputs.affected, 'DiffSidecar') || contains(needs.compile-route.outputs.affected, 'iroh-relay-minter') }}
+        if: ${{ contains(format('{0},{1}', needs.compile-route.outputs.affected, needs.resolve.outputs.affected), 'cmux-screen') || contains(format('{0},{1}', needs.compile-route.outputs.affected, needs.resolve.outputs.affected), 'DiffSidecar') || contains(format('{0},{1}', needs.compile-route.outputs.affected, needs.resolve.outputs.affected), 'iroh-relay-minter') }}
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Compile the changed workspaces
         timeout-minutes: 20
         env:
-          AFFECTED: ${{ needs.compile-route.outputs.affected }}
+          AFFECTED: ${{ needs.compile-route.outputs.affected || needs.resolve.outputs.affected }}
         run: |
           set -euo pipefail
           if ! git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then

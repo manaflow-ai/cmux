@@ -2930,16 +2930,19 @@ class MergedTreeCompile(unittest.TestCase):
     def test_compile_route_picks_rust_and_swift_paths(self):
         route = self.module.compile_route
         self.assertEqual(route(["cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs"]),
-                         {"swift": "false", "rust": "true", "locks": "false"})
+                         {"swift": "false", "rust": "true", "locks": "false", "affected": ""})
         self.assertEqual(route(["cmux-tui/Cargo.lock"])["rust"], "true")
         self.assertEqual(route(["cmux-tui/Cargo.lock"])["locks"], "true")
-        self.assertEqual(route(["daemon/remote/rust/Cargo.toml"]), {"swift": "false", "rust": "false", "locks": "true"})
+        self.assertEqual(route(["daemon/remote/rust/Cargo.toml"]), {"swift": "false", "rust": "false", "locks": "true", "affected": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
-                         {"swift": "true", "rust": "false", "locks": "false"})
-        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false", "locks": "false"})
+                         {"swift": "true", "rust": "false", "locks": "false", "affected": ""})
+        self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]), {"swift": "false", "rust": "false", "locks": "false", "affected": ""})
+        self.assertEqual(route(["web/app/a.tsx", "cmux-screen/src/main.rs"])["affected"], "web,cmux-screen")
 
     def test_no_file_list_runs_both_compiles(self):
-        self.assertEqual(self.module.compile_route(None), {"swift": "true", "rust": "true", "locks": "true"})
+        none = self.module.compile_route(None)
+        self.assertEqual({k: none[k] for k in ("swift", "rust", "locks")}, {"swift": "true", "rust": "true", "locks": "true"})
+        self.assertIn("workers/ci-artifacts", none["affected"])
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             self.assertEqual(self.module.main(["compile-route", "--changed", str(Path(tmp) / "missing"),
@@ -3100,8 +3103,13 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "skipped", affected="success"), "success")
         self.assertEqual(verdict("success", "skipped", "skipped", affected="skipped"), "success")
         job = self.jobs["compile-affected"]
-        self.assertEqual(job["needs"], "compile-route")
+        self.assertEqual(job["needs"], ["compile-route", "resolve"])
         self.assertIn("needs.compile-route.outputs.affected != ''", job["if"])
+        # The land path is a dispatch: resolve routes it, and the job merges before it compiles.
+        self.assertIn("needs.resolve.outputs.affected != ''", job["if"])
+        self.assertEqual(self.jobs["resolve"]["outputs"]["affected"], "${{ steps.compile-route.outputs.affected }}")
+        names = [s.get("name", "") for s in job["steps"]]
+        self.assertLess(names.index("Merge with the base (dispatch)"), names.index("Compile the changed workspaces"))
         route = next(s for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
         self.assertIn("fast_compile_affected.py route", route["run"])
 
