@@ -66,7 +66,9 @@ jobs:
           CMUX_GHOSTTY_SRC: ""
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build -p cmux-tui --bin cmux-tui --locked
+          # The verbs run through the Cloud app, so the daemon needs cmux-app-host next to it.
+          cargo build -p cmux-tui --bin cmux-tui -p cmux-app-host --bin cmux-app-host --locked
+          test -x "${CARGO_TARGET_DIR:-$PWD/target}/debug/cmux-app-host"
           bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/cmux-tui"
           case "$bin" in /*) ;; *) bin="$PWD/$bin" ;; esac
           test -x "$bin"
