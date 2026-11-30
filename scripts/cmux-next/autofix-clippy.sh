@@ -74,7 +74,49 @@ while IFS= read -r package; do
   if [[ "$package" == --workspace ]]; then args+=(--workspace) fmt_args+=(--all); else args+=(-p "$package") fmt_args+=(-p "$package"); fi
 done <<<"$packages"
 
-if ! (cd "$repo/cmux-tui" && cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" >"$log" 2>&1); then
+# CMUX_AUTOFIX_CLIPPY_BUDGET_S (seconds, 0 or unset: none; the base autofix sets it, base-autofix-repair.sh):
+# one deadline for both clippy passes below. With no successful run to diff from, the base autofix hands every
+# cmux-tui .rs file in, so --affected is the whole workspace, and on a runner with no warm clippy target that
+# build alone outran the job: run 46278765736 (job 141411745478, 2026-11-29) built 37 min, retried, and was
+# cancelled at the job's 65-minute timeout with no repair committed, so the next run again had nothing to diff
+# from. Past the budget clippy is left (its edits undone) and every other repair still commits and pushes.
+budget="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-0}"
+[[ "$budget" =~ ^[0-9]+$ ]] || budget=0
+deadline=0
+((budget == 0)) || deadline=$(($(date +%s) + budget))
+over_budget=0
+clippy_fix() {
+  local limit=() status=0 left
+  if ((deadline)); then
+    left=$((deadline - $(date +%s)))
+    if ((left <= 0)); then over_budget=1; return 124; fi
+    # timeout signals its whole process group, so cargo's rustc jobs stop with it.
+    limit=(timeout --kill-after=30 "$left")
+  fi
+  (cd "$repo/cmux-tui" && ${limit[@]+"${limit[@]}"} cargo clippy --fix --allow-dirty --allow-staged --locked --all-targets "${args[@]}" "$@" >"$log" 2>&1) || status=$?
+  if ((deadline && (status == 124 || status == 137))); then over_budget=1; fi
+  return "$status"
+}
+# rustc's unused_imports fix judges each target alone: an import only the tests use is unused in the lib
+# build, so --fix deletes it there and the lib test no longer builds (run 46206767346: the
+# `pub(crate) use` re-exports of unix_socket_path_fits and ENDPOINT_HARNESS_CAPABILITIES went, E0425 x10,
+# and every other fix in the run was thrown away with them). When the fixes leave the crates unbuildable,
+# they are undone and applied again without that lint; a crate that did not build before any fix stays
+# "could not build" below.
+fix_status=0
+clippy_fix || fix_status=$?
+if ((fix_status != 0 && over_budget == 0)) && ! git -C "$repo" diff --quiet -- cmux-tui && ! stale_lock "$log" >/dev/null; then
+  echo "cargo clippy --fix left $(tr '\n' ' ' <<<"$packages")unbuildable; again without the unused_imports fix" >&2
+  git -C "$repo" checkout --quiet -- cmux-tui
+  fix_status=0
+  clippy_fix -- -A unused_imports || fix_status=$?
+fi
+if ((over_budget)); then
+  git -C "$repo" checkout --quiet -- cmux-tui
+  echo "left: cargo clippy --fix ran past its ${budget}s budget on $(tr '\n' ' ' <<<"$packages")(no warm build; the next run repairs only what changed since this one)"
+  exit 0
+fi
+if ((fix_status != 0)); then
   # The errors first: with dozens of warnings, the last 40 lines held none
   # of them (run 46161670618 showed "9 previous errors" and no error text).
   awk '/^error(\[E[0-9]+\])?: /{show=1} show{print} /^$/{show=0}' "$log" | head -n 200 >&2

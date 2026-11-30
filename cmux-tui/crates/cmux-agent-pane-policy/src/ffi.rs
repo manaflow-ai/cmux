@@ -212,6 +212,11 @@ impl Pane {
 ///   stripped|null, "initialize_keys": [..], "dropped": [..], "params":
 ///   cause|null, "answers": cause|null}` ([`frame_rules`]), the params and
 ///   answers rules for a host that keeps its own pane state.
+/// - `agent_pane_tunables` `{}`: `{"tunables": [..], "choices": {..}}`, the
+///   agent pane's Debug Settings declarations ([`crate::agent_pane_tunables`]).
+/// - `agent_pane_document` `{top_strip, thought_header, thought_fold,
+///   needs_you, needs_you_pill, icon_family|null}`: `{"attributes": {..},
+///   "script": text|null}`, a new page's `<html>` `data-*` attributes.
 /// - `pull_request_view` (gh's `pr view --json` object itself): `{"pullRequest":
 ///   fields|null}`, what Swift `AgentPanePullRequest(ghView:)` reads from it
 ///   ([`crate::pull_request::view`]).
@@ -299,6 +304,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "session_routing" => crate::session_routing::call(request).ok_or(ERR_INVALID),
         "frame_rules" => frame_rules(request).ok_or(ERR_INVALID),
+        "agent_pane_tunables" => Ok(crate::agent_pane_tunables::table()),
+        "agent_pane_document" => crate::agent_pane_tunables::document(request).ok_or(ERR_INVALID),
         "pull_request_view" => crate::pull_request::call_view(request).ok_or(ERR_INVALID),
         "pull_request" => crate::pull_request::call(request).ok_or(ERR_INVALID),
         // A pane's own op without a pane.

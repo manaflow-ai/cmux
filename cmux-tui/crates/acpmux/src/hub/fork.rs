@@ -1017,6 +1017,7 @@ impl Hub {
             title_failures: 0,
             title_thin: false,
             start_pool: None,
+            start_pool_why: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
@@ -1206,6 +1207,7 @@ impl Hub {
         meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
+        self.keep_held_credential(&new);
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {

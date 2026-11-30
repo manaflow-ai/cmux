@@ -147,6 +147,14 @@ PLAN_BEFORE_ONLY = 8
 # A nightly-next tip's nightly.yml push run starts within minutes of the commit; runs created up to this
 # long after the oldest waiting highlight's parent are read for the newest tip at or before it.
 NIGHTLY_TIP_LAG = 6 * 3600
+# The oldest commit whose app builds with the Xcode the tour selects (the macOS 26 pool's line of
+# scripts/ci/xcode-pins.txt, BEFORE_BUILD_FLOOR_XCODE): a before on an older tree is a build the tour
+# cannot finish. Xcode 27.2 (#60808, 2026-11-27) refuses every tree before #61522/#61531
+# (ActionArgument.curatedThemes nonisolated): run 46266408578 (job 141385838445) built the shared before c6ff12463fb (11-27 04:08Z) for six Improved
+# highlights, it failed in SettingDescriptor+Palette.swift:37, and all six befores were lost, as they were
+# on every tour of 11-29. Move both when that pin moves (a test holds them together).
+BEFORE_BUILD_FLOOR = "12b1f9c79ea9017e8f8543399bfaf172f7e65aa2"
+BEFORE_BUILD_FLOOR_XCODE = "27.2"
 AUTO_ROLES = ("after", "before")
 # Spec step keys only `cmux-ci capture` reads: `clip` marks the clip's steps, `record` where its video starts.
 CAPTURE_ONLY_STEP_KEYS = {"clip", "record"}
@@ -789,6 +797,43 @@ def nightly_tips(until: int, get=None) -> list[str]:
     return list(dict.fromkeys(r["head_sha"] for r in runs if re.fullmatch(r"[0-9a-f]{40}", r["head_sha"])))
 
 
+NOTES_INDEX = "https://files-next.cmux.com/nightly-next/notes/index.json"
+
+
+def notes_tips(until: int, read=None) -> list[str]:
+    """The nightly-next tips a nightly shipped, newest first: the `head` of each build in the public notes
+    index (NOTES_INDEX; READ(url) returns its JSON), dated on or before UNTIL's day. Every one built and
+    shipped, and reading it spends no GitHub API quota. On 2026-11-29 the runners' installation token ran out
+    (cmux run 46257456787: "no nightly tips read (ClipError)"), the befores fell back to the bare parent
+    36fa69f1, which does not compile (SettingDescriptor+Palette.swift: main actor-isolated curatedThemes), and
+    run 46235816397 lost every before it planned. A failed read gives none, and the plan asks nightly_tips."""
+    import time
+    if read is None:
+        import urllib.request
+        def read(url):
+            request = urllib.request.Request(url, headers={"User-Agent": "cmux-whats-new-clips/1"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode())
+    day = time.strftime("%Y-%m-%d", time.gmtime(until))
+    try:
+        builds = read(NOTES_INDEX).get("builds") or []
+    except Exception as error:  # a network or JSON error: the REST read is next
+        print(f"::warning title=What's New clip::no notes index read ({type(error).__name__}); "
+              "asking the REST API for nightly tips")
+        return []
+    def number(build):
+        return int(build["build"]) if str(build.get("build", "")).isdigit() else 0
+    builds = sorted((b for b in builds if isinstance(b, dict) and isinstance(b.get("head"), str)
+                     and re.fullmatch(r"[0-9a-f]{40}", b["head"]) and str(b.get("date", "")) <= day),
+                    key=number, reverse=True)
+    return list(dict.fromkeys(b["head"] for b in builds))
+
+
+def shipped_tips(until: int) -> list[str]:
+    """notes_tips, else nightly_tips (the REST read) when the notes index gives none."""
+    return notes_tips(until) or nightly_tips(until)
+
+
 def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=published,
          root: Path = ROOT, days: int = CLIP_REANNOUNCE_DAYS, extra_befores: int = PLAN_EXTRA_BEFORES,
          app: str | None = None, marker=None, tips=None, before_only: int = PLAN_BEFORE_ONLY) -> list[dict]:
@@ -880,10 +925,11 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
     if waiting:
         print(f"::notice title=What's New clip::{waiting} more wait for the next nightly")
     shared_before(earlier, root, tips)
-    return rows
+    return [row for row in rows if row["roles"]]
 
 
-def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None) -> None:
+def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None,
+                  floor: str | None = None) -> None:
     """Records every earlier Mac row's before (EARLIER: (its place in highlight_rows, oldest first on the
     first-parent line), row)) on one app: the newest nightly-next tip a nightly built (TIPS(until), newest
     first) at or before the parent of the oldest highlight commit among them, else that parent. It predates
@@ -891,18 +937,35 @@ def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None)
     tour builds one extra app for all of them. One app per before commit drained them at one a nightly while
     several landed a day, and a highlight aged out of the window with no before (5 befores waited on
     2026-11-16). The bare parent can be a commit that never built: 62da55823d7 failed to compile
-    (SetupCardRoute.swift: no JSONValue) on two tours of 2026-11-16 and lost every before both planned."""
+    (SetupCardRoute.swift: no JSONValue) on two tours of 2026-11-16 and lost every before both planned.
+
+    FLOOR (BEFORE_BUILD_FLOOR) is the oldest commit that builds with the tour's Xcode: a row whose parent
+    predates it loses its before role (no tree before its change builds, and sharing one would cost every
+    other row's before too), and the shared app is a tip at or after FLOOR. A FLOOR this checkout does not
+    have (shallow) is no answer."""
+    if not earlier:
+        return
+    floor = BEFORE_BUILD_FLOOR if floor is None else floor
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
+    builds = lambda sha: True
+    if floor and git("cat-file", "-e", f"{floor}^{{commit}}").returncode == 0:
+        builds = lambda sha: sha == floor or git("merge-base", "--is-ancestor", floor, sha).returncode == 0
+    old = [(order, row) for order, row in earlier if not builds(row["before"])]
+    for _, row in old:
+        row["roles"] = [role for role in row["roles"] if role != "before"]
+        print(f"::notice title=What's New clip::{row['id']}: no before; its tree "
+              f"{row.pop('before')[:12]} predates {floor[:12]}, the oldest that builds with this Xcode")
+    earlier = [item for item in earlier if item not in old]
     if not earlier:
         return
     before = min(earlier, key=lambda item: item[0])[1]["before"]
     if tips is not None:
-        git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
         stamp = git("show", "-s", "--format=%ct", before)
         if stamp.returncode == 0 and stamp.stdout.strip().isdigit():
             for tip in tips(int(stamp.stdout.strip()) + NIGHTLY_TIP_LAG):
                 # A tip outside this checkout's history (past its shallow boundary) is no answer.
                 if tip == before or git("merge-base", "--is-ancestor", tip, before).returncode == 0:
-                    before = tip
+                    before = tip if builds(tip) else before
                     break
             else:
                 print(f"::notice title=What's New clip::no nightly tip at or before {before[:12]}; "
@@ -1311,7 +1374,7 @@ def main(argv: list[str] | None = None) -> int:
             if files is None:
                 files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
-                        marker=listed(files, failure_marker), tips=nightly_tips)
+                        marker=listed(files, failure_marker), tips=shipped_tips)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")
             print(len(rows))
             return 0
