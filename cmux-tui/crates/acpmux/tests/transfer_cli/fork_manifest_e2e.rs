@@ -27,6 +27,11 @@
 //! count in `manifestPrefetch` without a prompt naming them again, and a fork into another folder
 //! carries none. A count only, never a path; a file outside the folder is never kept.
 //!
+//! A same-folder fork's first turn attaches that carried set again (step 20), read from the
+//! folder, without its prompt naming a file: the daemon's `manifestArrival.attached` grows by
+//! the set, once per chat (a later turn attaches nothing more), and the files the turn did not
+//! read again count as `rereadsSaved`.
+//!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
 use super::session_move::prompt;
@@ -292,4 +297,55 @@ async fn a_same_folder_fork_carries_the_working_set_and_another_folder_does_not(
     manifest_with_env(&mut rpc, &away).await;
     let none = info(&mut rpc, &away).await["manifestPrefetch"].clone();
     assert_eq!(none["recorded"], 0, "a fork into another folder carried the working set: {none}");
+}
+
+/// The daemon's `manifestArrival` once `field` reaches `n`, waited for up to 20 s.
+async fn arrival_at(rpc: &mut Rpc, id: &str, field: &str, n: u64) -> Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let arrival = info(rpc, id).await["manifestArrival"].clone();
+        if arrival[field].as_u64() == Some(n) {
+            return arrival;
+        }
+        assert!(std::time::Instant::now() < deadline, "{field} never reached {n}: {arrival}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_same_folder_forks_first_turn_attaches_the_carried_set_once() {
+    let own = json!({NAME: "a-plain-value"});
+    let daemon = Daemon::with_env("fma", None, own, &[SWITCH], "approve-all").await;
+    let folder = daemon.home.join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    std::fs::write(folder.join("notes.md"), "alpha\nbeta\n").unwrap();
+    std::fs::write(folder.join("plan.md"), "one\ntwo\n").unwrap();
+
+    let mut rpc = Rpc::connect(&daemon.socket).await;
+    let made = rpc.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
+    let parent = made["sessionId"].as_str().unwrap().to_owned();
+    rpc.call("session/prompt", prompt(&parent, "p-hi", "hi")).await;
+    manifest_with_env(&mut rpc, &parent).await;
+    rpc.call("session/prompt", prompt(&parent, "p-read", "read notes.md and plan.md")).await;
+    prefetch_recorded(&mut rpc, &parent, 2).await;
+    // The parent's own turns attached the files it named, never a carried set.
+    let before = info(&mut rpc, &parent).await["manifestArrival"].clone();
+    assert_eq!(before["attached"], 0, "{before}");
+    rpc.call("session/prompt", prompt(&parent, "p-again", "hi again")).await;
+
+    let forked = rpc
+        .call("session/fork", json!({"sessionId": parent, "cwd": folder, "mcpServers": []}))
+        .await;
+    let child = forked["sessionId"].as_str().expect("the fork's id").to_owned();
+    rpc.call("session/prompt", prompt(&child, "c-hi", "hi")).await;
+    let shown = arrival_at(&mut rpc, &child, "attached", 2).await;
+    let text = shown.to_string();
+    assert!(!text.contains("notes.md") && !text.contains("plan.md"), "no path shown: {text}");
+    // The fake agent reads neither file again: both re-reads saved.
+    arrival_at(&mut rpc, &child, "rereadsSaved", 2).await;
+    // Once per chat: the child's next turn attaches nothing more.
+    rpc.call("session/prompt", prompt(&child, "c-again", "hi again")).await;
+    let after = info(&mut rpc, &child).await["manifestArrival"].clone();
+    assert_eq!(after["attached"], 2, "a later turn attached the set again: {after}");
 }
