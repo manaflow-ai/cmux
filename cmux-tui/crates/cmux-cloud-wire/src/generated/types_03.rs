@@ -4,6 +4,39 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    HomeInviteStatus {
+        Pending = "pending",
+        PendingApproval = "pending_approval",
+        Accepted = "accepted",
+        Revoked = "revoked",
+        Expired = "expired",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeInviteDelivery {
+    pub state: HomeDeliveryState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    pub at: Timestamp,
+}
+
+/// An ordinary image attachment the sender uploaded to this conversation (intent, then PUT; image/jpeg or image/webp, at most 512000 bytes); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HomeLinkPreviewImage {
+    pub hash: HomeSha256,
+    pub mime_type: HomeLinkPreviewImageMimeType,
+    pub byte_count: i64,
+}
+
+wire_enum! {
+    HomeLinkPreviewImageMimeType {
+        ImageJpeg = "image/jpeg",
+        ImageWebp = "image/webp",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HomeMessage {
     pub id: MessageId,
@@ -567,6 +600,9 @@ pub struct PairingPreview {
 /// user_<id>, agent_<name> or addr_<26> (an invited address).
 pub type ParticipantId = String;
 
+/// An X.509 signing certificate of the IdP, PEM or base64 DER.
+pub type PemCertificate = String;
+
 wire_enum! {
     Platform {
         Macos = "macos",
@@ -608,6 +644,15 @@ wire_enum! {
         CloudSandboxes = "cloud.sandboxes",
         CloudConnectServices = "cloud.connectServices",
         CloudIdlePause = "cloud.idlePause",
+        CloudProviders = "cloud.providers",
+        CloudRegions = "cloud.regions",
+        CloudEgress = "cloud.egress",
+        AgentsHarnesses = "agents.harnesses",
+        AgentsModels = "agents.models",
+        ProjectionFolders = "projection.folders",
+        ProjectionReadOnly = "projection.readOnly",
+        ProjectionSyncBack = "projection.syncBack",
+        SandboxLocal = "sandbox.local",
         TelemetryLevel = "telemetry.level",
         UpdatesChannel = "updates.channel",
         UpdatesMinimumVersion = "updates.minimumVersion",
@@ -769,6 +814,13 @@ pub struct RunWithBodyOutcome {
     pub summary: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SamlSettings {
+    pub idp_entity_id: String,
+    pub sso_url: String,
+    pub certificates: Vec<PemCertificate>,
+}
+
 pub type ServerCapability = String;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -837,65 +889,17 @@ pub struct SshPresenceProof {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SsoConnection {
     pub id: SsoConnectionId,
-    pub kind: LitOidc,
+    pub kind: SsoConnectionKind,
     pub state: SsoConnectionState,
     pub domains: Vec<EmailDomain>,
-    pub oidc: SsoConnectionOidc,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc: Option<SsoConnectionOidc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saml: Option<SamlSettings>,
     pub secret_set: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_generation: Option<i64>,
     pub jit: SsoConnectionJit,
     pub created_at: i64,
     pub updated_at: i64,
-}
-
-wire_enum! {
-    SsoConnectionState {
-        Draft = "draft",
-        Active = "active",
-        Disabled = "disabled",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SsoConnectionOidc {
-    pub issuer: String,
-    pub client_id: String,
-    pub scopes: Vec<String>,
-    pub authorization_endpoint: Option<String>,
-    pub token_endpoint: Option<String>,
-    pub jwks_uri: Option<String>,
-}
-
-wire_enum! {
-    SsoConnectionJitDefaultRole {
-        Member = "member",
-        Admin = "admin",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SsoConnectionJit {
-    pub enabled: bool,
-    pub default_role: SsoConnectionJitDefaultRole,
-}
-
-pub type SsoConnectionId = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum Step {
-    Sleep(StepSleep),
-    Note(StepNote),
-    Op(StepOp),
-    Machine(StepMachine),
-    Agent(StepAgent),
-    /// A member this build does not know (a newer backend), kept verbatim.
-    Unknown(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct StepSleep {
-    pub r#type: LitSleep,
-    pub seconds: i64,
 }

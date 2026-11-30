@@ -24,7 +24,7 @@
 #                (the controller runs this script only at a landed commit; relaunch-restore.sh does the same)
 #   input=       who types (the check's --input): auto posts keys when this process holds the PostEvent grant and
 #                otherwise has the app type its own key: a terminal round's at its first frame (CMUX_NEXT_LAUNCH_TYPE_PROBE=1),
-#                a chat round's when the chat first drew (CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT=1)
+#                a chat round's when the live chat page first drew (CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT=1)
 #   load=busy    one `yes > /dev/null` per core through each measured launch (the check stops them, on any exit too)
 #   chats=N      chats in the session list (the l5 one and N - 1 more)
 #   launch=      open (default): LaunchServices, activated, as a Dock click; exec: the harness execs the app
@@ -87,14 +87,14 @@ if [[ -n "$build_sha" ]]; then
   . scripts/measure/app-at-commit.sh
   # The commit's worktree lives outside $out, so report.tgz holds its build log and not its tree.
   at_dir="$(mktemp -d)"
-  trap 'rm -rf -- "$at_dir"' EXIT
+  trap 'measure_remove_scratch "$at_dir"' EXIT
   app="$(measure_app_at_commit "$build_sha" ttilaunch "$at_dir/at" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload.log")"
   if [[ $? -ne 0 || -z "$app" || ! -d "$app" ]]; then
     echo "TTI build failed: the build at $build_sha printed no app path" >&2
     tail -n 60 "$out/reload.log" >&2
     exit 3
   fi
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
   source_args=(--app "$app")
 elif [[ "$dmg" == build ]]; then
   echo "TTI build $(git rev-parse HEAD) config $config"

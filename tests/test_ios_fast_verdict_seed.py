@@ -44,10 +44,28 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         job = self.seed["jobs"]["seed"]
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
-        self.assertEqual(job["runs-on"], "blacksmith-6vcpu-macos-26")
+        self.assertIn("'blacksmith-6vcpu-macos-26'", job["runs-on"])  # the pool the verdict overflows to
         save = by_name(self.seed_steps, "Save the seed")
         self.assertIn("refs/heads/feat-cmux-next", save["if"])
         self.assertEqual(save["with"]["backend"], "r2")
+
+    def test_the_seed_restores_the_ffi_as_the_verdict_does(self):
+        # A Blacksmith Mac's actions/cache misses the GitHub-store FFI entry, so a seed that required it failed every
+        # run (21 of 21 on 2026-11-28, run 46139239654) and every hosted verdict built cold. The seed falls back to R2
+        # like the verdict, and fails only when both miss.
+        fleet = by_name(self.seed_steps, "Restore the fleet-built CmuxMobileLinkFFI.xcframework")
+        self.assertTrue(fleet.get("continue-on-error"))
+        self.assertNotIn("fail-on-cache-miss", fleet["with"])
+        r2 = by_name(self.seed_steps, "Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2")
+        self.assertEqual(r2["with"]["backend"], "r2")
+        self.assertEqual(r2["with"]["key"], fleet["with"]["key"])
+        reader_r2 = by_name(self.fast, "Restore the fleet-built CmuxMobileLinkFFI.xcframework from R2")
+        self.assertEqual(r2["uses"], reader_r2["uses"])
+        self.assertEqual(r2["with"]["path"], reader_r2["with"]["path"])
+        need = by_name(self.seed_steps, "Require the verdict's CmuxMobileLinkFFI.xcframework")
+        self.assertIn("exit 1", need["run"])
+        names = [s.get("name") for s in self.seed_steps]
+        self.assertLess(names.index(need["name"]), names.index("Build the kit and the app as the verdict does"))
 
     def test_seed_and_reader_share_the_key_the_path_and_the_build(self):
         seed_key = by_name(self.seed_steps, "Key")["run"]
@@ -70,7 +88,7 @@ class IosFastVerdictSeed(unittest.TestCase):
     def test_the_reader_is_hosted_only_and_ordered(self):
         names = [s.get("name") for s in self.fast]
         reader_key = by_name(self.fast, "iOS fast DerivedData seed key (hosted Mac)")
-        self.assertEqual(reader_key["if"], "${{ steps.xcf-key.outputs.fleet_key != '' }}")  # blacksmith or hosted
+        self.assertEqual(reader_key["if"], "${{ steps.xcf-key.outputs.hosted == 'true' }}")  # blacksmith or hosted
         order = ["Restore the fleet-built CmuxMobileLinkFFI.xcframework",
                  "iOS fast DerivedData seed key (hosted Mac)",
                  "Restore the seeded iOS fast DerivedData",
@@ -82,6 +100,29 @@ class IosFastVerdictSeed(unittest.TestCase):
             self.assertTrue(by_name(self.fast, name).get("continue-on-error"), name)  # a miss builds cold
         self.assertFalse(any("cache-save" in str(s.get("uses", "")) for s in self.fast))
         self.assertIn('CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"', by_name(self.fast, "Replay the seed's input times")["run"])
+
+    def test_a_head_whose_ffi_is_not_the_seeds_rebuilds_the_ffi_module(self):
+        # cmux#61425, run 46273819340 (twice): the seed's CmuxMobileLinkFFIFFI .pcm, built from the seed's header,
+        # stopped the build ("has been modified since the module file ... was built"). The mismatch branch drops it
+        # and the framework copy, and keeps every other module of the seed.
+        import subprocess
+        import tempfile
+        run = by_name(self.fast, "Replay the seed's input times")["run"]
+        branch = run.split("\nelse\n", 1)[1].split("\nfi\n", 1)[0]  # the key-mismatch branch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mods = root / "kit/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
+            mods.mkdir(parents=True)
+            (mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").write_text("stale")
+            (mods / "SwiftShims-ABC.pcm").write_text("warm")
+            fw = root / "app/Build/Products/Debug-iphonesimulator/CmuxMobileLinkFFIFFI.framework/Headers"
+            fw.mkdir(parents=True)
+            (fw / "CmuxMobileLinkFFIFFI.h").write_text("old")
+            subprocess.run(["bash", "-euo", "pipefail", "-c", branch], env={"root": str(root), "PATH": "/usr/bin:/bin"},
+                           check=True, capture_output=True)
+            self.assertFalse((mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").exists())
+            self.assertFalse(fw.parent.exists())
+            self.assertTrue((mods / "SwiftShims-ABC.pcm").exists())
 
     def test_the_verdict_keeps_an_owned_slot_first(self):
         text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()

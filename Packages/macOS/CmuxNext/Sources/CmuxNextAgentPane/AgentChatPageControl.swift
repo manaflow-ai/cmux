@@ -236,6 +236,7 @@ public struct AgentChatPageControl: Sendable {
         case .missing: throw ControlError(code: "not_found", message: AgentChatPerfControl.Text.noTab)
         case .notAgentChat: throw ControlError.invalidParams(AgentChatPerfControl.Text.notAgentChat)
         case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
+        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
         case .page(let view):
             // Any call would thaw a frozen page first; reading must not wake it.
             guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }

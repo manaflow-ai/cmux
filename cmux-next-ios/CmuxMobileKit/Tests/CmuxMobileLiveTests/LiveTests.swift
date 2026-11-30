@@ -20,7 +20,7 @@ import Testing
         #expect(machine.handle(.dialSucceeded(generation: 1, path: .turnTLS)) == [])
         #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: nil))
         _ = machine.handle(.linkUpdated(generation: 1, path: .turnTLS, rttMillis: 27))
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
     }
 
     @Test func offlineMacIsNotDialed() {
@@ -66,7 +66,7 @@ import Testing
         #expect(machine.phase == .connecting(.webRTC, attempt: 2))
         #expect(machine.handle(.dialFailed(generation: 2, reason: "ICE timed out")) == [.scheduleRetry(generation: 3, after: .seconds(1))])
         #expect(machine.phase == .waiting(.webRTC, attempt: 2, reason: "ICE timed out", retryIn: .seconds(1)))
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Reconnecting…")
         #expect(machine.handle(.retryDue(generation: 3)) == [.dial(generation: 4, macID: "m1", transport: .webRTC)])
         #expect(machine.handle(.dialFailed(generation: 4, reason: "x")) == [.scheduleRetry(generation: 5, after: .seconds(2))])
         // A stale timer is ignored.
@@ -95,7 +95,7 @@ import Testing
         #expect(machine.handle(.relayOnly(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .webRTC)])
         #expect(machine.relayOnly)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turn)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
     }
 
     /// Settings → Developer "Block UDP": a change redials, like relay only.
@@ -107,7 +107,7 @@ import Testing
         #expect(machine.handle(.blockUDP(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
         #expect(machine.blockUDP)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turnTLS)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == nil)
+        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
         // WebRTC ignores it: a change there does not redial.
         var webRTC = LinkMachine(transport: .webRTC)
         _ = webRTC.handle(.target(mac))
@@ -383,8 +383,11 @@ final class RoamGate: MacLinkDialer, @unchecked Sendable {
     private var released = 0
     private(set) var startedCount = 0
     private(set) var maxConcurrentCount = 0
+    private var finishedCount = 0
     var started: Int { lock.withLock { startedCount } }
     var maxConcurrent: Int { lock.withLock { maxConcurrentCount } }
+    /// Roams that returned to the controller.
+    var finished: Int { lock.withLock { finishedCount } }
 
     func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
         MockMacLink(transport: transport)
@@ -405,7 +408,7 @@ final class RoamGate: MacLinkDialer, @unchecked Sendable {
             }
             if go { continuation.resume() }
         }
-        lock.withLock { running -= 1 }
+        lock.withLock { running -= 1; finishedCount += 1 }
         return [("roam_direct", 1)]
     }
 
@@ -493,30 +496,77 @@ final class RoamGate: MacLinkDialer, @unchecked Sendable {
     /// then one more onto the latest network, however many changes came (a153's phone ran four
     /// within 0.7 s, each moving the path to none and back).
     @Test func changesDuringARoamWaitForItAndRoamOnceMore() async throws {
+        // The link test clock moves the settle, so a busy main actor (a loaded simulator) cannot reorder it:
+        // on ContinuousClock this test failed every attempt of kit runs 11-28 (jobs 140846163318,
+        // 140872862203, 140932566951), and showed a real race: a settle cancelled after its sleep ended still roamed.
+        let clock = LinkTestClock()
         let gate = RoamGate()
-        let controller = LinkController(transport: .wireGuard, dialer: gate, accessToken: { _ in "t" })
+        let controller = LinkController(transport: .wireGuard, dialer: gate, clock: clock, accessToken: { _ in "t" })
+        defer { controller.send(.target(nil)); clock.stop() }
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
-        for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
+        try await pollUntil { controller.phase.isConnected }
         let url = URL(string: "https://x")!
+        let settle = LinkController.networkSettle
+        let first = clock.now.advanced(by: settle)
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while gate.started == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(gate.started == 1)
-        // A burst while the first roam runs.
+        try await pollUntil { clock.isSleeping(until: first) }
+        clock.advance(by: settle)
+        try await pollUntil { gate.started == 1 }
+        // A burst while the first roam runs, with time passing past each settle.
         for _ in 0..<20 {
             controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-            try await Task.sleep(for: .milliseconds(5))
+            clock.advance(by: settle)
+            for _ in 0..<5 { await Task.yield() }
         }
-        try await Task.sleep(for: .milliseconds(300))
         #expect(gate.started == 1)
         gate.release()
-        while gate.started < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // Once more onto the latest network, after its own settle.
+        try await pollUntil { gate.finished == 1 }
+        let again = clock.now.advanced(by: settle)
+        try await pollUntil { clock.isSleeping(until: again) }
+        #expect(gate.started == 1)
+        clock.advance(by: settle)
+        try await pollUntil { gate.started == 2 }
         gate.release()
-        try await Task.sleep(for: .milliseconds(400))
+        try await pollUntil { gate.finished == 2 }
+        clock.advance(by: settle * 4)
+        for _ in 0..<20 { await Task.yield() }
         #expect(gate.started == 2)
         #expect(gate.maxConcurrent == 1)
         #expect(controller.phase.isConnected)
+    }
+
+    /// A settle that already slept but had not yet reached the main actor when a newer change cancelled it
+    /// starts no roam of its own: only the newer change's settle roams.
+    @Test func aSettleCancelledAfterItsSleepStartsNoRoam() async throws {
+        let clock = LinkTestClock()
+        let gate = RoamGate()
+        let controller = LinkController(transport: .wireGuard, dialer: gate, clock: clock, accessToken: { _ in "t" })
+        defer { controller.send(.target(nil)); clock.stop() }
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
+        try await pollUntil { controller.phase.isConnected }
+        let url = URL(string: "https://x")!
+        let settle = LinkController.networkSettle
+        let first = clock.now.advanced(by: settle)
+        controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
+        try await pollUntil { clock.isSleeping(until: first) }
+        // The first settle's sleep ends, and a second change lands before it runs on the main actor (this test
+        // holds the main actor across both lines).
+        clock.advance(by: settle)
+        controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
+        let second = clock.now.advanced(by: settle)
+        try await pollUntil { clock.isSleeping(until: second) }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(gate.started == 0)
+        clock.advance(by: settle)
+        try await pollUntil { gate.started == 1 }
+        gate.release()
+        try await pollUntil { gate.finished == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(gate.started == 1)
+        #expect(gate.maxConcurrent == 1)
     }
 
     @Test func dialFailureWaitsWithReadableReason() async throws {

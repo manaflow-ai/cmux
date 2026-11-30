@@ -36,7 +36,7 @@ import { historyPages } from "../queue/historyPages";
 import type { AllChatsPage } from "../newtab/allChatsListModel";
 import { newTabScreenActions } from "../newtab/screenActions";
 import { cloudSendAgent } from "../cloudModePick";
-import { cloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
 import { jumpSide } from "../jumpPlace";
 import type { ComposerPlace } from "../composerPlace.experiment";
 import { StyleSwitch } from "../newtab/StyleSwitch";
@@ -45,7 +45,7 @@ import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
-import { TourStartContext } from "../repoTour/TourBlock";
+import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
 import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";
@@ -58,7 +58,6 @@ import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
 import { BackgroundTasksPanel } from "../lazyScreens";
-import { backgroundTasksLook } from "../backgroundTasks/backgroundTasksLook.experiment";
 import { AgentTonesContext } from "../subagents/agentTones";
 import { WorkflowSideTab } from "../summary/WorkflowSideTab";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
@@ -88,7 +87,7 @@ import { DeleteChatDialog } from "../header/DeleteChatDialog";
 import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
-import { NewProjectUnsupported } from "../newtab/NewProjectName";
+import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
 import { newWorktree, cloneRepository } from "../startFolderModel";
 import { LiveChatChoice } from "../LiveChatChoice";
 import { WatchBanner } from "../WatchBanner";
@@ -98,7 +97,6 @@ import { ReplayScreen } from "../replay/ReplayScreen";
 import { recordSteer, type SteerAct } from "../steerQueue/log";
 import { SteerQueue, type SteerActions } from "../steerQueue/SteerQueue";
 import { StatusIsland } from "../statusIsland/StatusIsland";
-import { experimentArm } from "../../../experiments/experiment";
 import { sandboxRetryable, type SandboxTab, type RunModeRows, type SandboxRun } from "../sandboxRun";
 import { SandboxRunView } from "../lazyScreens";
 import { PaneFeatureTips } from "../featureTips";
@@ -176,6 +174,8 @@ type CloudStartShown =
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
     knowsWhatItIs: boolean;
+    /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
+    headerToolsWait: boolean;
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
@@ -494,8 +494,26 @@ export type PaneBodyDeps = NewTabShown &
   };
 
 /// The pane's body: clear until it knows what it is, then the New Tab page or the chat view.
+
+/// The stack of a chat view parked under a New Tab page, out of the page's flow at the pane's foot,
+/// where the floating stack lies (bottomStack.css `[data-dock=float] > .acpmux-dock`). The dock is
+/// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
+/// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
+/// (gallery-health `agent-pane.new-tab` undeclared layout move).
+const PARKED_DOCK_STYLE = {
+  visibility: "hidden",
+  position: "absolute",
+  right: 0,
+  bottom: 0,
+  left: 0,
+  display: "flex",
+  flexDirection: "column",
+  pointerEvents: "none",
+} as const satisfies React.CSSProperties;
+
 export function drawPaneBody({
   knowsWhatItIs,
+  headerToolsWait,
   shortcuts,
   setShell,
   inTabRow,
@@ -1026,15 +1044,24 @@ export function drawPaneBody({
                               // The agent the Mode chip names and its pick: a harness with no
                               // Cloud start mode is left out, so the machine starts Claude.
                               // The agent picked for the machine (cloudAgentPick.ts), as the chips show it.
+                              // The agent, model and level the chips drew (cloudAgentPick.ts `cloudStartPick`):
+                              // Cloud's own pick, with its mode, never this Mac's.
                               ...(() => {
-                                const machine = cloudAgentPick();
-                                const agent = machine?.harness ?? harness;
-                                return cloudSendAgent(
-                                  snapshot.catalog.find((entry) => entry.id === agent)?.family,
-                                  agent,
-                                  machine ? machine.model : model,
-                                  machine !== undefined,
-                                );
+                                const family = snapshot.catalog.find((entry) => entry.id === harness)?.family;
+                                const pick = cloudStartPick({
+                                  harness,
+                                  ...(model ? { model } : {}),
+                                  ...(family ? { family } : {}),
+                                });
+                                return {
+                                  ...cloudSendAgent(
+                                    snapshot.catalog.find((entry) => entry.id === pick.harness)?.family ?? pick.harness,
+                                    pick.harness,
+                                    pick.model,
+                                    (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                                  ),
+                                  ...(pick.effort && pick.effort !== "default" ? { effort: pick.effort } : {}),
+                                };
                               })(),
                             },
                             true,
@@ -1369,7 +1396,11 @@ export function drawPaneBody({
                       </span>
                     )}
                   </ChatHeaderStatus>
-                  <div className="acpmux-handoff-header-tools" ref={tabRowTools}>
+                  <div
+                    className="acpmux-handoff-header-tools"
+                    ref={tabRowTools}
+                    style={headerToolsWait ? { visibility: "hidden" } : undefined}
+                  >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
                     )}
@@ -1554,7 +1585,7 @@ export function drawPaneBody({
                     onChoose={(choice) => void callNative("chat.adoptLive", { choice }).catch(() => undefined)}
                   />
                 )}
-                {underHeader.unavailable && cloudUnavailable && (
+                {underHeader.unavailable && cloudUnavailable && cloudUnavailable.reason !== "paused" && (
                   <ChatUnavailableState
                     line
                     unavailable={cloudUnavailable}
@@ -1647,7 +1678,7 @@ export function drawPaneBody({
                       ignoreFailure(callNative("chat.handoff.get").then(() => setReviewReload((value) => value + 1)))
                     }
                   />
-                ) : cloudUnavailable && !missingRows ? (
+                ) : cloudUnavailable && cloudUnavailable.reason !== "paused" && !missingRows ? (
                   // The tab's chat is not here: which case it is, centered where the chat would be.
                   <ChatUnavailableState
                     unavailable={cloudUnavailable}
@@ -1733,7 +1764,7 @@ export function drawPaneBody({
               <div
                 ref={setDock}
                 className="acpmux-dock"
-                style={parkStyle}
+                style={parked ? PARKED_DOCK_STYLE : undefined}
                 inert={parked || undefined}
                 // The stack holds the composer, whose card always draws its quiet row (ComposerFoot):
                 // bottomStack.css gives the transcript up first for it, from this, not from a
@@ -1804,7 +1835,6 @@ export function drawPaneBody({
                   backgroundTaskOutput !== undefined
                 }
                 views={snapshot.subagentViews}
-                look={experimentArm(backgroundTasksLook)}
                 expanded={backgroundPanel.expanded}
                 focus={backgroundFocus}
                 stopsAgents={stopSubagent !== undefined}
