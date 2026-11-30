@@ -306,7 +306,8 @@ const RUNNING = process.env.RUNNING === "1";
 /// SIM=<scenario|long:N|path>: the recorded chat is that chat-sim transcript (bench/simLogs.ts); SIM_RATE: the
 /// records a second a running one streams after the relaunch. Not with FIXTURE=work or replay (those serve their own).
 const SIM = process.env.SIM || undefined;
-if (SIM && process.env.FIXTURE && process.env.FIXTURE !== "plain") throw new Error("SIM takes no FIXTURE (it is the fixture)");
+if (SIM && process.env.FIXTURE && process.env.FIXTURE !== "plain")
+  throw new Error("SIM takes no FIXTURE (it is the fixture)");
 const SIM_RATE = Number(process.env.SIM_RATE ?? 60);
 if (!Number.isFinite(SIM_RATE) || SIM_RATE <= 0) throw new Error("SIM_RATE must be a positive number of records/s");
 const simulated = SIM
