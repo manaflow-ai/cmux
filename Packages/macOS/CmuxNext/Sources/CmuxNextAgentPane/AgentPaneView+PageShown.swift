@@ -51,10 +51,18 @@ extension AgentPaneView {
     private func nextFrameInPlace(_ wait: PageShownWait, counted: Int) {
         guard !wait.done else { return }
         guard let page else { return wait.finish() }
-        let inPlace = pageLiesInPlace
+        // Out of place it draws no frame that counts, and a WebKit page at alpha 0 may draw none at all: a frame asked
+        // for then never came, and the page that showed after it was never counted (cmux#68720's hold step). Look again
+        // a frame later, and ask the page for frames only once it lies in place.
+        guard pageLiesInPlace else {
+            return wait.recheck.schedule(after: .milliseconds(16)) { @MainActor [weak self, wait] in
+                guard let self else { return wait.finish() }
+                nextFrameInPlace(wait, counted: 0)
+            }
+        }
         page.afterNextFrame { [weak self, wait] in
             guard let self else { return wait.finish() }
-            let shown = inPlace && pageLiesInPlace ? counted + 1 : 0
+            let shown = pageLiesInPlace ? counted + 1 : 0
             if shown >= (page.showsChromium ? 2 : 1) { wait.finish() } else { nextFrameInPlace(wait, counted: shown) }
         }
     }
@@ -74,6 +82,7 @@ extension AgentPaneView {
 @MainActor
 private final class PageShownWait {
     let deadline = DemandTimer(owner: "agentPane.pageShown.deadline")
+    let recheck = DemandTimer(owner: "agentPane.pageShown.recheck")
     private var body: (@MainActor () -> Void)?
     var done: Bool { body == nil }
 
@@ -81,6 +90,7 @@ private final class PageShownWait {
 
     func finish() {
         deadline.cancel()
+        recheck.cancel()
         let run = body
         body = nil
         run?()
