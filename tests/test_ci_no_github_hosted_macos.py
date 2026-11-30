@@ -34,7 +34,11 @@ RUNNERS = ROOT / ".github/runners.json"
 # The look-behind keeps owned and Blacksmith labels out (blacksmith-6vcpu-macos-26, glaeda-...-macos-26).
 HOSTED_MACOS = re.compile(r"(?<![A-Za-z0-9_.-])macos-(?:latest|[0-9]+)(?:-(?:intel|large|xlarge|arm64))?(?![A-Za-z0-9_.-])")
 # The fork branch: only a repository owner other than manaflow-ai reaches it.
-FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)")
+# Also a fork pull request in manaflow-ai: #68244 sends it to a hosted Mac ("on fork PR branches, a GitHub-hosted one").
+FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)"
+    r"|github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != github\.repository"
+    r"(?: && !contains\(fromJSON\(inputs\.owned_head_repos\), github\.event\.pull_request\.head\.repo\.full_name\))?"
+    r" && 'macos-(?:latest|\d+)'")
 # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
 # "It's fine to sign on GitHub hosted tonight", while the only owned signer had no power). The variable is
 # compared with macos-26, never used as the label; unset, the jobs keep the trusted signer.
@@ -48,7 +52,24 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".rb", ".js", ".mjs", ".ts", ".json", ".yml", "
 
 # "<path relative to the repository root>:<exact line>" -> why it may name a GitHub-hosted Mac.
 # No job is exempt: every job has an owned or Blacksmith route, x86_64 included (Rosetta).
+# Since #68244 retired the Blacksmith Macs (Leo, 2026-11-29: "don't keep teh bullshit labels around anymore
+# anywhere"), the hosted one-job label is the only ephemeral Mac. A runs-on line that needs one says so with
+# `# ephemeral-required: why` (tests/test_ci_owned_mac_jobs_no_sudo.py reads the same marker).
+ONE_JOB_MAC = re.compile(r"\s#\s+ephemeral-required:\s*\S")
+
 EXEMPT: dict[str, str] = {
+    ".github/workflows/ci-macos.yml:" + '    runs-on: ${{ github.repository_owner != \'manaflow-ai\' && \'macos-15\' || (github.event_name == \'pull_request\' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && \'macos-15\' || github.event_name == \'pull_request\' && !(inputs.full_suite == \'true\' && inputs.release_build == \'true\') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || (github.event_name == \'pull_request\' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON(\'["github-actions[bot]","cmux-bot[bot]"]\'), github.triggering_actor)) || github.event_name == \'workflow_dispatch\' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, \' swift-package \') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == \'1\' && vars.MACOS_RUNNER_DUAL_XCODE || \'macos-15\') }}': (
+        "swift-package-tests' last fallback must be a macOS 15 image (SDK 15 Ghostty helper Xcode); since #68244 retired blacksmith-6vcpu-macos-15 that is hosted macos-15 (#69303)"
+    ),
+    ".github/workflows/cmux-next-frame-pacing.yml:" + "    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.gate.outputs.runner || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || 'macos-26') }}": (
+        'bench_memory.py uses sudo, which fails on an owned mini; the one-job fallback since #68244 is hosted macos-26 (#69303)'
+    ),
+    ".github/workflows/cmux-tui-team-signed.yml:" + '    runs-on: macos-26': (
+        "a sign job outside glaeda's SIGNING_JOBS fails signing-runner-claim.sh on an owned mini (run 46407024805); one-job hosted macos-26 needs no claim"
+    ),
+    ".github/workflows/cmux-tui-team-signed.yml:" + '    runs-on: macos-26': (
+        "the same Team-signed sign job's twin: no claim on an owned mini, so the one-job hosted macos-26"
+    ),
     "scripts/ci/resolve_runners.py:" + '            \'Expected an object of capability -> label, e.g. {"macos_26": "macos-15"}.\'': (
         "an example in the resolver's error message for a malformed fleet override; it selects no runner"
     ),
@@ -72,7 +93,7 @@ def workflow_hits(root: Path) -> list[str]:
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 content = strip_comment(line)
-                if not content:
+                if not content or ONE_JOB_MAC.search(line):
                     continue
                 if HOSTED_MACOS.search(CMUX_CI_LABEL.sub("", HOSTED_SIGNING_SWITCH.sub("", FORK_BRANCH.sub("", content)))):
                     hits.append(f"{path.relative_to(root)}:{number}:{line}")
