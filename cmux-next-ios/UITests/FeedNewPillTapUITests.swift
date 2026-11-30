@@ -6,8 +6,10 @@ import XCTest
 /// Feed row under it and opened that row, and a second quick tap (the pill vanished at the first)
 /// landed on a row mid-jump: it opened that row and stopped the jump short of the top.
 ///
-/// The FlowSuite flow `feed-new-pill-lands-at-top` runs this class. The many-unseen test, which fails
-/// on the base too, is in ``FeedNewPillManyUnseenUITests``, outside the flow.
+/// Not in the FlowSuite flow `feed-new-pill-lands-at-top` yet: it passes on stock simulators only, as every
+/// slim run was killed for memory by the base's WebContent growth (cmux#69446 bounds it; the flow adds
+/// this class back then, REGRESSIONS-2026-11.md row 24). The many-unseen test, which fails on the base
+/// too, is in ``FeedNewPillManyUnseenUITests``.
 final class FeedNewPillTapUITests: FeedNewPillCase {
     /// A tap near each edge of the pill, where its glass shows but its label does not.
     @MainActor
