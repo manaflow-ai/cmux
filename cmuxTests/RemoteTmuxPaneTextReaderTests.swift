@@ -90,6 +90,46 @@ import Testing
         #expect(budget.remaining == 4)
     }
 
+    @Test func aPaneThatFailsMidReadGivesItsBytesBack() async throws {
+        // The screen takes 80 of 100 bytes, then the history chunk gets no reply.
+        let failing = ScriptedTmux(replies: [
+            "display-message": .lines(["100 80 0"]),
+            "capture-pane -p -J -t": .lines([String(repeating: "x", count: 80)]),
+            "capture-pane -p -J -S": .unanswered,
+        ])
+        let budget = RemoteTmuxFindWindowTextBudget(bytes: 100)
+
+        #expect(await RemoteTmuxPaneTextReader(query: failing.query).read(paneId: 3, budget: budget) == nil)
+
+        // The pane kept no text, so the next pane can use the whole budget.
+        #expect(budget.remaining == 100)
+        let next = ScriptedTmux(replies: [
+            "display-message": .lines(["0 80 0"]),
+            "capture-pane -p -J -t": .lines([String(repeating: "y", count: 30)]),
+        ])
+        let text = try #require(await RemoteTmuxPaneTextReader(query: next.query).read(paneId: 4, budget: budget))
+        #expect(text.lines.first?.count == 30)
+    }
+
+    @Test func aReadCancelledMidPaneGivesItsBytesBack() async throws {
+        let budget = RemoteTmuxFindWindowTextBudget(bytes: 100)
+        let script = ScriptedTmux(replies: [
+            "display-message": .lines(["3000 80 0"]),
+            "capture-pane -p -J -t": .lines(["screen"]),
+            "capture-pane -p -J -S": .lines(["history"]),
+        ])
+        // The panel closes while the first history chunk is in flight.
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.contains(" -S ") { withUnsafeCurrentTask { $0?.cancel() } }
+            return await script.query(command)
+        })
+
+        let read = Task { await reader.read(paneId: 3, budget: budget) }
+
+        #expect(await read.value == nil)
+        #expect(budget.remaining == 100)
+    }
+
     @Test func historyPastTheCapIsMarkedTruncated() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["900 80 0"]),
