@@ -8892,8 +8892,10 @@ export class AcpmuxDirectClient {
       if (this.queuedResult(msg, event.at)) return;
       // Queued bg finish draws only once its turn takes it (`bgDoneNotice`; Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
-      // A steer awaiting its turn stays put, then steers in (`steersOnStart`).
-      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
+      // A steer awaiting its turn stays put, then steers in (`steersOnStart`); so does the prompt
+      // behind a running compaction (hub/queue.rs `afterCompaction`), never via the queue row (Leo,
+      // 2026-11-29: "when you press enter, the stuff should just start playing").
+      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
@@ -9733,7 +9735,7 @@ export class AcpmuxDirectClient {
       // The event at attach's lastSeq may be newer than the options it names (acpmux numbers the
       // event before writing them): only earlier events are history.
       if (!Array.isArray(update.configOptions) || (event.seq && event.seq < this.configSeq)) return;
-      this.summary = { ...this.summary, configOptions: update.configOptions };
+      this.summary = { ...this.summary, configOptions: update.configOptions, pendingEffort: undefined };
       if (event.seq) this.configSeq = event.seq;
       return;
     }
@@ -11455,6 +11457,7 @@ export class AcpmuxDirectClient {
           // From Claude Code's last init line.
           ...(start ? { sessionStart: start } : {}),
           effort: effort?.currentValue,
+          pendingEffort: text(summary.pendingEffort),
           // `audio` iff takesAudio.
           promptCapabilities: summary.agentCapabilities?.promptCapabilities && {
             ...summary.agentCapabilities.promptCapabilities,
@@ -12405,7 +12408,9 @@ export class AcpmuxDirectClient {
     }
     // Behind a running turn (`isWorking`): queue row from the send, no bubble first (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
-    const waits = !steer && shown === sessionId && this.workingNow();
+    // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29).
+    const compacting = this.rows.compactionRows().some((row) => row.compaction?.state === "running");
+    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
     const generation = this.selectionGeneration;
     // Delivery (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
@@ -16194,7 +16199,7 @@ export class AcpmuxDirectClient {
     // `summary` is the selected chat's: during a hold it is already the next chat, not the one acted on.
     if (generation !== this.selectionGeneration || sessionId !== this.selectedSessionId) return;
     if (!Array.isArray(result?.configOptions)) return;
-    this.summary = { ...this.summary, configOptions: result.configOptions };
+    this.summary = { ...this.summary, configOptions: result.configOptions, pendingEffort: undefined };
     this.emit();
   }
   /** The harness and model catalog: server state cached with TanStack Query (catalog.ts), so connect doesn't wait.
