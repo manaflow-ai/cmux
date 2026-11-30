@@ -387,16 +387,22 @@ fn runtime_json() -> Value {
     })
 }
 
-/// Polls `fut`, adding the time spent inside each poll to `busy` (microseconds).
+/// Polls `fut`, adding the time spent inside each poll to `busy` (microseconds), less the time it
+/// spent in `qos::off_worker`, which held no worker.
 pub async fn polled<F: std::future::Future>(
     fut: F,
     busy: &std::sync::atomic::AtomicU64,
 ) -> F::Output {
     let mut fut = std::pin::pin!(fut);
     std::future::poll_fn(|cx| {
-        let from = Instant::now();
+        let (from, off) = (Instant::now(), crate::qos::off_worker_micros());
         let out = fut.as_mut().poll(cx);
-        busy.fetch_add(micros(from.elapsed()), std::sync::atomic::Ordering::Relaxed);
+        // Time in `qos::off_worker` held no worker (its tasks went to another): not busy.
+        let off = crate::qos::off_worker_micros().saturating_sub(off);
+        busy.fetch_add(
+            micros(from.elapsed()).saturating_sub(off),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         out
     })
     .await
