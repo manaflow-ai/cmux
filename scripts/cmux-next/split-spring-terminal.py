@@ -306,6 +306,11 @@ def _run_per_session(script, name):
 if "--suite=keep-frames-disk" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keep-frames-disk-bench.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=keep-frames-disk"])
+# `--suite=ephemeral-churn`: 50 ephemeral acpmux sessions a minute against the app, sidebar redraws/s and frames,
+# scripts/cmux-next/sidebar-ephemeral-churn.py.
+if "--suite=ephemeral-churn" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sidebar-ephemeral-churn.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=ephemeral-churn"])
 # `--suite=sidebar-churn`: terminal typing idle and while the sidebar rearranges, scripts/cmux-next/sidebar-churn-typing.py.
 if "--suite=sidebar-churn" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sidebar-churn-typing.py")
