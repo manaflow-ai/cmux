@@ -28,15 +28,32 @@ import Testing
         #expect(gate.admit(Self.steady) == 299)
     }
 
-    @Test func growthLogsAtOnceAndACrossingAfterRecoveryLogsAtOnce() {
+    @Test func growthLogsAtOnce() {
         let clock = Clock()
         let gate = OpenDescriptors.FaultGate(interval: .seconds(60), now: { clock.at.load() })
         #expect(gate.admit(Self.steady) == 0)
         #expect(gate.admit(OpenDescriptors(total: 1_670, pipes: 1_100)) == nil)
         // A leak growing past the last line is the trail a leak hunt reads: logged at once.
         #expect(gate.admit(OpenDescriptors(total: 1_670, pipes: 1_093 + OpenDescriptors.FaultGate.growth)) == 1)
-        // Under budget resets it: the next crossing is a new event.
+    }
+
+    @Test func aCountFlappingAcrossTheBudgetLogsOncePerInterval() {
+        let clock = Clock()
+        let gate = OpenDescriptors.FaultGate(interval: .seconds(60), now: { clock.at.load() })
+        // Each child launch opens and closes a few pipes: 998, 1,003, 998, ... five times a second.
+        var logged: [Int] = []
+        for i in 0..<600 {
+            if let suppressed = gate.admit(i.isMultiple(of: 2) ? OpenDescriptors(total: 1_500, pipes: 1_003) : nil) {
+                logged.append(suppressed)
+            }
+            clock.advance(.milliseconds(100))
+        }
+        #expect(logged == [0])
+        clock.advance(.seconds(1))
+        #expect(gate.admit(OpenDescriptors(total: 1_500, pipes: 1_003)) == 299)
+        // Under budget for longer than the interval: the next crossing is logged at once.
         #expect(gate.admit(nil) == nil)
+        clock.advance(.seconds(61))
         #expect(gate.admit(Self.steady) == 0)
     }
 
