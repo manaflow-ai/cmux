@@ -498,6 +498,25 @@ class Scratch(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.lease()
 
+    def test_a_submodule_gitlinks_empty_directory_stays_in_the_root(self):
+        # The daemon tests' same-tree fetch runs `git status` in the root: a missing gitlink directory
+        # reads ` D ghostty-next` and pin-cmux-tui.sh refuses the tree as dirty.
+        self.checkout()
+        git(self.workspace, "update-index", "--add", "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,ghostty-next")
+        git(self.workspace, "commit", "-qm", "gitlink")
+        (self.workspace / "ghostty-next").mkdir()
+        source = self.lease()
+        self.assertTrue((source / "ghostty-next").is_dir())
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+        status = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--ignore-submodules=dirty",
+                                 "--", "ghostty-next"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(status, "")
+        scratch.release_holders()
+        (source / "ghostty-next/stale.c").write_text("a deinit leaves nothing here")
+        source = self.lease()
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+
     def test_a_directory_the_cleanup_walk_cannot_read_fails_the_mirror(self):
         # os.walk skips a directory it cannot list unless told otherwise: its stale files would stay in the root.
         self.checkout()

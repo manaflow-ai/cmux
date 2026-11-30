@@ -60,12 +60,11 @@ impl Hub {
         joined: &super::digest::DigestTurn,
         admission: &super::prompt_admission::Admission,
     ) -> Result<Value, RpcError> {
-        // Each prompt's setup is ordered by its admission (`prompt_admission.rs`): resolving an
-        // uploaded block can block in a worker, and a later prompt must not claim the chat while
-        // the earlier one is still on its way to the queue. It is let go when the prompt is
-        // accepted (a queued one is accepted inside `queue_slot` and then waits there for the
-        // whole turn ahead of it: held that long, the next prompt would never queue), at the
-        // latest right after `queue_slot`, and in any case when its lease lapses.
+        // Admission (`prompt_admission.rs`) orders each prompt's setup: resolving an upload can
+        // block in a worker, and a later prompt must not claim the chat before the earlier one
+        // queues. It is let go on accept (a queued one inside `queue_slot`, where it waits out
+        // the turn ahead: held that long, the next could not queue), else after `queue_slot`.
+        crate::gauges::prompt_leg(|l| &l.to_admitted);
         let admitted = || admission.release();
         #[cfg(test)]
         {
@@ -169,8 +168,8 @@ impl Hub {
                 }
             }
         };
-        // Another agent's message goes to the chat's inbox, never a turn or steer of its own
-        // (`inbox.rs`), accepted even while startup holds the child lock.
+        // Another agent's message goes to the inbox, not its own turn or steer
+        // (`inbox.rs`), even under startup's lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
@@ -182,13 +181,13 @@ impl Hub {
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn or refusal (`inbox.rs`).
+        // Held until this prompt's turn or refusal ends (`inbox.rs`).
         let first_work = match route {
             Route::First(first) => Some(first),
             Route::Plain => None,
             Route::Inbox(agent, class, given) => {
                 admission.enter("inbox");
-                // The inbox's acceptance callback commits this delivery after its journal write.
+                // The inbox's callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
                     session,
                     &blocks,
@@ -198,6 +197,7 @@ impl Hub {
                     class,
                     given,
                     opts.thread.as_deref(),
+                    opts.supersede.as_deref(),
                     opts.provenance.as_ref(),
                     opts.human_authenticated,
                     opts.wake_or_fail,
@@ -1132,6 +1132,7 @@ impl Hub {
                 json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": device.as_deref().filter(|_| control == Control::Web)}),
             )
             .seq;
+        crate::gauges::prompt_leg(|l| &l.to_turn_started);
         // The chat's page before the turn changes it (`turn_shots.rs`), off the turn's path.
         super::turn_shots::turn_began(session, &turn_id);
         // The gap it ends joins the chat's rhythm (`residency.rs`).
@@ -1236,6 +1237,7 @@ impl Hub {
             // The effective provenance: a fan-in turn's is its digest's (above), not its head's.
             super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
         };
+        crate::gauges::prompt_leg(|l| &l.to_agent);
         let mut result = super::steer_end::agent_prompt_hook(
             session,
             &child,
