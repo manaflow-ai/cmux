@@ -359,6 +359,7 @@ mod tests {
         assert_eq!(prompt_line(sent, "cmux", None), "Yes, add the controller App");
         assert_eq!(prompt_line("> a\n> b\nOk", "cmux", None), "Ok");
         assert_eq!(prompt_line("> only a quote", "cmux", None), "> only a quote");
+        assert_eq!(prompt_line("> a\r\n\r\nOk\r\n", "cmux", None), "Ok");
     }
 
     #[test]
