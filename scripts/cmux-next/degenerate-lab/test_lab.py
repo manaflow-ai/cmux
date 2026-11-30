@@ -163,6 +163,21 @@ class Jobs(unittest.TestCase):
         held.stop()
         self.assertTrue(held.detail.get("hogOomKilled"))
 
+    def test_the_cpu_load_yields_to_the_daemon(self):
+        # At nice 0 the 100 workers took 11/12 of every CPU and the restart a person waits on took 6.2 s
+        # (0.27 s recovered, run 46338597157): the load runs as a background build, at the lowest priority.
+        held = lab.Load("cpu", 1, 0)
+        real = lab.shutil.which
+        lab.shutil.which = lambda name: None
+        try:
+            held.start()
+            burner = held.procs[0]
+            self.assertEqual(int(open(f"/proc/{burner.pid}/stat").read().rsplit(")", 1)[1].split()[16]), 19)
+        finally:
+            lab.shutil.which = real
+            held.stop()
+        self.assertEqual(held.detail["nice"], 19)
+
     def test_the_plan_is_one_job_per_part_scale_and_load(self):
         jobs = lab.plan(lab.PRESETS["nightly"])
         names = [j["name"] for j in jobs]
