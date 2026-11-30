@@ -110,6 +110,11 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                let filter = FeedFilter.allCases.first(where: { "\($0)".lowercased() == name.lowercased() }) {
                 store.filter = filter
             }
+            // Screenshot rig: CMUX_MOBILE_FEED_SHOT_CACHED_AS_OF=SECONDS shows the cold open's
+            // "As of" capsule (RFD 0142 R2) as if the rows came from the relay cache SECONDS ago.
+            if !FeedScreenRig.shotRigApplied, let ago = env["CMUX_MOBILE_FEED_SHOT_CACHED_AS_OF"].flatMap(Double.init) {
+                store.cachedAsOf = Date(timeIntervalSinceNow: -ago)
+            }
             FeedScreenRig.shotRigApplied = true
             #endif
             FeedRouting.shared.sendPrompt = { item, text in
