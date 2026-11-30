@@ -318,7 +318,7 @@ jobs:
             local span="${SAME_KEY_SPAN:-40}" lookups="${SAME_KEY_LOOKUPS:-8}" c found i
             local -a newer=() same=()
             mapfile -t newer < <(git rev-list --first-parent --reverse "$COMMIT..$TIP" | sed -n "1,${span}p")
-            for c in "${newer[@]}"; do
+            for c in ${newer[@]+"${newer[@]}"}; do
               [[ -n "$c" ]] || break
               prefetch_key_inputs "$c"
               [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$c" 2>/dev/null || true)" == "$key" ]] || break
