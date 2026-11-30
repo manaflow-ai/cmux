@@ -20,7 +20,8 @@ set -euo pipefail
 
 # The hosts the "ui shells build" job builds (.github/workflows/cmux-next-ui-shells.yml). Every UiShellShootKit
 # executable in Prototypes/UiLayerHost/Package.swift: scripts/cmux-next/check-ui-shell-scenes.py fails one left out.
-HOST_PRODUCTS=(cmux-ui-layer cmux-ui-home cmux-ui-layout cmux-ui-browser cmux-ui-agentpane cmux-ui-screen cmux-ui-settings cmux-ui-cloud)
+HOST_PRODUCTS=(cmux-ui-layer cmux-ui-home cmux-ui-layout cmux-ui-browser cmux-ui-agentpane cmux-ui-screen cmux-ui-settings
+  cmux-ui-cloud cmux-ui-actions cmux-ui-accounts)
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 package="$repo/Prototypes/UiLayerHost"
@@ -76,7 +77,11 @@ build_product() {
   local log="$out.build-$1.log" status=0
   mkdir -p "$(dirname "$log")"
   swift build --package-path "$package" --product "$1" > "$log" 2>&1 || status=$?
-  if [ "$status" -ne 0 ]; then grep -E '(^|: )error: ' "$log" | head -n 40 || true; fi
+  # Colour codes come before "error:" on a diagnostic: strip them (perl; macOS sed reads no \x1b) before the match,
+  # and keep the source lines under it (run 46298684086 printed "SwiftCompile ... failed" and code, never the message).
+  if [ "$status" -ne 0 ]; then
+    perl -pe 's/\e\[[0-9;]*m//g' "$log" | grep -E -A4 '(^|: )error: ' | head -n 80 || true
+  fi
   tail -n 5 "$log"
   return "$status"
 }
