@@ -33,19 +33,4 @@ extension NSEvent {
         NSApp.postEvent(window.flatMap(event.keyEvent(addressedTo:)) ?? event, atStart: false)
     }
 }
-
-extension NSWindow {
-    /// Orders `shell` front and makes this window the key window, without activating the app.
-    ///
-    /// A never-activated app's `NSApp.keyWindow` can stay nil on macOS 27 while the window's own flag is set,
-    /// so either counts; on some hosts neither is, and the window is not key.
-    ///
-    /// - Parameter shell: The app window to order front first (this window, or the one it belongs to).
-    /// - Returns: Whether this window is the key window now.
-    @MainActor public func makeKeyWithoutActivating(fronting shell: NSWindow) -> Bool {
-        shell.orderFrontRegardless()
-        makeKey()
-        return NSApp.keyWindow === self || isKeyWindow
-    }
-}
 #endif

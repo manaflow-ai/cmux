@@ -65,7 +65,9 @@ extension DebugKey {
             guard let other = NSApp.windows.first(where: { $0.identifier?.rawValue == wanted && $0.isVisible }) else { return "no visible window \(wanted)" }
             window = other
         }
-        let delivery = DebugKeySequence.Delivery(becameKey: window.makeKeyWithoutActivating(fronting: shell), appActive: NSApp.isActive,
+        shell.orderFrontRegardless()
+        window.makeKey()
+        let delivery = DebugKeySequence.Delivery(becameKey: NSApp.keyWindow === window || window.isKeyWindow, appActive: NSApp.isActive,
                                                  addressWhenInactive: params["address_when_inactive"]?.boolValue == true)
         addressee = delivery == .addressed ? window : nil
         return delivery != nil ? nil : "the \(wanted) window did not become key (app active: \(NSApp.isActive))"
