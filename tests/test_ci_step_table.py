@@ -3706,7 +3706,17 @@ class FailFastTest(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
         self.assertIn("CI_RUN_FAIL_FAST:", text)
         self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+
+    def test_a_tooling_tests_base_red_keeps_it_on_unless_the_route_is_unread(self) -> None:
+        # The base's tooling-tests red turned fail-fast off for the whole linux job, though the run drops
+        # tooling-tests-1..5 then (5 of the base's 16 push runs red, 11-30 04:49-06:13Z). Off only on the fail-open
+        # path, where every step runs, the base's red included.
+        for name in ("pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            line = next(l for l in text.splitlines() if "CI_RUN_FAIL_FAST:" in l)
+            self.assertNotIn("base_red", line, name)
+            self.assertRegex(text, r'elif \[ "\$\{TOOLING_TESTS_BASE_RED:-\}" = true \]; then\n(?:\s*#.*\n)*\s*export CI_RUN_FAIL_FAST=0',
+                             name)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things
