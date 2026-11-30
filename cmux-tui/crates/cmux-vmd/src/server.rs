@@ -18,7 +18,11 @@
 //! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
-//! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
+//! POST   /v1/snapshots/{id}/fork      same body as create (image ignored); pulls it from the cold tier if absent
+//! POST   /v1/snapshots/{id}/push      to the cold tier (--r2-env)
+//! POST   /v1/snapshots/{id}/pull      from the cold tier onto this host
+//! POST   /v1/machines/{id}/push       a machine paused on disk, to the cold tier
+//! POST   /v1/machines/{id}/restore    a pushed machine onto this host (any host), paused on disk
 //! GET    /v1/placement                counted capacity for cross-host placement (place.rs, vmd-capacity/v1)
 //! GET    /v1/leases                   every machine's lease, for the hub's diff (host/lease.rs)
 //! POST   /v1/leases/renew             {ids?: [id], all?: bool}: the hub's heartbeat renews what it knows
@@ -105,6 +109,7 @@ pub fn router_with(
         .route("/v1/machines/{id}/exec", post(exec))
         .route("/v1/machines/{id}/ports", get(ports).post(open_port))
         .route("/v1/machines/{id}/ports/{port}", delete(close_port))
+        .route("/v1/machines/{id}/replace", post(replace))
         .route("/v1/machines/{id}/quarantine", post(quarantine))
         .route("/v1/machines/{id}/release", post(release))
         .route("/v1/abuse", get(abuse))
@@ -112,6 +117,10 @@ pub fn router_with(
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
+        .route("/v1/snapshots/{id}/push", post(push_snapshot))
+        .route("/v1/snapshots/{id}/pull", post(pull_snapshot))
+        .route("/v1/machines/{id}/push", post(push_machine))
+        .route("/v1/machines/{id}/restore", post(restore_machine))
         .merge(crate::ownhost::routes(own));
     if let Some(ing) = ingress {
         // A deleted VM's ingress rules go with it.
@@ -182,6 +191,7 @@ impl From<VmdError> for ApiError {
             VmdError::InvalidState { .. } => Self(StatusCode::CONFLICT, "invalid_state", msg),
             VmdError::InvalidInput(_) => Self(StatusCode::BAD_REQUEST, "invalid_input", msg),
             VmdError::HostFull(_) => Self(StatusCode::SERVICE_UNAVAILABLE, "host_full", msg),
+            VmdError::WorkMachineLost(_) => Self(StatusCode::BAD_GATEWAY, "work_machine_lost", msg),
             VmdError::Backend(_) => Self(StatusCode::INTERNAL_SERVER_ERROR, "backend", msg),
         }
     }
@@ -314,6 +324,24 @@ async fn remove_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+async fn push_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    Ok(Json(st.host.push_snapshot(&id).await?).into_response())
+}
+
+async fn pull_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let pulled = st.host.ensure_snapshot_local(&id).await?;
+    Ok(Json(json!({"pulled": pulled.is_some(), "timing": pulled})).into_response())
+}
+
+async fn push_machine(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    Ok(Json(st.host.push_machine(&id).await?).into_response())
+}
+
+async fn restore_machine(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let (machine, timing) = st.host.restore_machine(&id).await?;
+    Ok((StatusCode::CREATED, Json(json!({"machine": machine, "timing": timing}))).into_response())
+}
+
 async fn fork(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -361,11 +389,32 @@ async fn exec(
     Path(id): Path<String>,
     Json(req): Json<ExecRequest>,
 ) -> ApiResult {
-    let (exit_code, stdout, stderr) = st.host.exec(&id, req).await?;
-    Ok(Json(
-        json!({"exit_code": exit_code, "stdout": B64.encode(stdout), "stderr": B64.encode(stderr)}),
-    )
-    .into_response())
+    let (exit_code, stdout, stderr, facts) = st.host.exec(&id, req).await?;
+    let mut out =
+        json!({"exit_code": exit_code, "stdout": B64.encode(stdout), "stderr": B64.encode(stderr)});
+    merge_facts(&mut out, &facts);
+    Ok(Json(out).into_response())
+}
+
+/// Add an exec's facts (signal, oom_killed, disk_full, note) beside its exit code, when any.
+pub(crate) fn merge_facts(out: &mut serde_json::Value, facts: &crate::health::ExecFacts) {
+    if let (Some(o), Ok(serde_json::Value::Object(f))) =
+        (out.as_object_mut(), serde_json::to_value(facts))
+    {
+        o.extend(f);
+    }
+}
+
+/// A new machine in place of a lost (or unwanted) one: same image, size, labels and egress.
+async fn replace(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let (machine, lost, timing) = st.host.replace(&id).await?;
+    let body = json!({
+        "machine": machine,
+        "replaced": id,
+        "reason": lost.as_ref().map(|l| l.reason.as_str()),
+        "timing": timing,
+    });
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 async fn ports(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -435,14 +484,5 @@ async fn abuse(State(st): State<AppState>) -> ApiResult {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::token_matches;
-
-    #[test]
-    fn token_comparison() {
-        assert!(token_matches(b"abc", b"abc"));
-        assert!(!token_matches(b"abd", b"abc"));
-        assert!(!token_matches(b"ab", b"abc"));
-        assert!(!token_matches(b"", b"abc"));
-    }
-}
+#[path = "server_tests.rs"]
+mod tests;
