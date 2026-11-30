@@ -6638,6 +6638,9 @@ GUARD_WORKFLOWS = {
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
         "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
                                "(workflow_start_lint.py), not a declared tree read",
+        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
+                            "(egress_new_sites.py), not a declared tree read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",

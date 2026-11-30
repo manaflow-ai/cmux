@@ -77,6 +77,8 @@ mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
 #[cfg(unix)]
+mod chat_pause;
+#[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
 mod chat_start;
@@ -1134,6 +1136,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
     #[cfg(unix)]
     if let Some(code) = chat_move::run_if_requested(args) {
+        return code;
+    }
+    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
+    #[cfg(unix)]
+    if let Some(code) = chat_pause::run_if_requested(args) {
         return code;
     }
     // `chat send` from a coding agent is the agent's message, not the owner's

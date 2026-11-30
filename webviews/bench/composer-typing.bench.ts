@@ -23,6 +23,10 @@
 //             anything a keypress causes. One render per event is a coalesced draw; more is a frame it will redraw.
 //             STREAM-SPANS lines carry that run's spans (perf.ts `span`), which name the work each streamed frame
 //             spends its time in (flush.scroll, flush.drawn, vt.body, row.renders) where a render count cannot.
+//   thought   with --modes thought: the same as stream, but the chat streams one thought (`loadRun` `stream_kind:
+//             "thought"`, no tool call), the stream Leo types under while an agent thinks. Its per-event run also reports
+//             the pane root's renders per thought chunk (pane_per_stream_event): a chunk under the running turn's closed
+//             "Working for" draws only the live line (liveThought.ts `thoughtOnly`), so it should render the pane 0 times.
 //   reply     with --modes reply: the same keys while one long reply streams, for each --reply-words length (default
 //             2000,20000 words): its first words arrive at once and reveal, then the stream appends to it with no tool
 //             call. frame_p50 / frame_p95 (every mode) are each display frame's work while the keys are typed, rAF to
@@ -68,7 +72,7 @@ const ENGINES = (flag("--engines") ?? flag("--engine") ?? "chromium").split(",")
 const STREAM = Number(flag("--stream") ?? 60);
 const TOOL_LINES = Number(flag("--tool-lines") ?? 2000);
 if (
-  MODES.some((mode) => !["idle", "stream", "reply", "L0", "L1", "L2", "L3"].includes(mode)) ||
+  MODES.some((mode) => !["idle", "stream", "thought", "reply", "L0", "L1", "L2", "L3"].includes(mode)) ||
   ENGINES.some((engine) => !["chromium", "webkit"].includes(engine)) ||
   !Number.isInteger(KEYS) ||
   KEYS < 1 ||
@@ -146,6 +150,10 @@ const ARM_METRICS = [
   "task_ms",
   "longest_task_ms",
   "long_tasks",
+  "pane",
+  "transcript",
+  "pane_per_stream_event",
+  "transcript_per_stream_event",
 ] as const;
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
 const METRICS = [
@@ -467,12 +475,19 @@ async function measure(
     // Stream mode: a reply streams in for the whole typing run (no scrolling), a tool call every 30 deltas.
     // Reply mode: one reply of `replyWords` words is on screen, and the same stream appends to it with no tool call
     // (a tool call would end the reply's row and start a short one), so each frame's cost reads against its length.
+    // Thought mode: the same stream as one thought, no tool call.
     const streaming =
-      mode === "stream"
+      mode === "stream" || mode === "thought"
         ? page.evaluate(
-            (seconds: number) =>
-              (window as any).cmuxAcpmuxDebug.loadRun({ seconds, chunk_ms: 16, tool_every: 30, scroll_speed: 0 }),
-            (KEYS * (GAP_MS + 20)) / 1000 + 1,
+            ([seconds, thought]) =>
+              (window as any).cmuxAcpmuxDebug.loadRun({
+                seconds,
+                chunk_ms: 16,
+                tool_every: thought ? 0 : 30,
+                scroll_speed: 0,
+                ...(thought && { stream_kind: "thought" }),
+              }),
+            [(KEYS * (GAP_MS + 20)) / 1000 + 1, mode === "thought"] as const,
           )
         : mode === "reply"
           ? page.evaluate(
@@ -578,9 +593,18 @@ async function measure(
     /// render per event is a coalesced draw; more than one is the stream drawing a frame it will redraw.
     let transcriptPerEvent: number | undefined;
     let rowsPerEvent: number | undefined;
-    if (mode === "stream") {
-      const run = (await page.evaluate(() =>
-        (window as any).cmuxAcpmuxDebug.loadRun({ seconds: 3, chunk_ms: 16, tool_every: 10, scroll_speed: 0 }),
+    let panePerEvent: number | undefined;
+    if (mode === "stream" || mode === "thought") {
+      const run = (await page.evaluate(
+        (thought) =>
+          (window as any).cmuxAcpmuxDebug.loadRun({
+            seconds: 3,
+            chunk_ms: 16,
+            tool_every: thought ? 0 : 10,
+            scroll_speed: 0,
+            ...(thought && { stream_kind: "thought" }),
+          }),
+        mode === "thought",
       )) as {
         renders: Record<string, number>;
         deltas: number;
@@ -595,10 +619,13 @@ async function measure(
       );
       composerPerEvent = Math.round(((run.renders.composer ?? 0) / runEvents) * 1000) / 1000;
       transcriptPerEvent = Math.round(((run.renders.transcript ?? 0) / runEvents) * 1000) / 1000;
+      panePerEvent = Math.round(((run.renders.pane ?? 0) / runEvents) * 1000) / 1000;
       const runRows = Object.entries(run.renders)
         .filter(([name]) => name.startsWith("row:") || name.startsWith("content:"))
         .reduce((total, [, value]) => total + value, 0);
       rowsPerEvent = Math.round((runRows / runEvents) * 1000) / 1000;
+    }
+    if (mode === "stream") {
       const tick = (await page.evaluate(() =>
         (window as any).cmuxAcpmuxDebug.loadTick({ seconds: 3, tick_ms: 50, sidebar_ms: 100, scroll_speed: 0 }),
       )) as { renders: Record<string, number>; ticks?: number; sidebar?: number };
@@ -653,6 +680,7 @@ async function measure(
       composer_per_stream_event: composerPerEvent,
       composer_per_tick_event: composerPerTick,
       transcript_per_stream_event: transcriptPerEvent,
+      pane_per_stream_event: panePerEvent,
       rows_per_stream_event: rowsPerEvent,
       nativePosts: JSON.stringify(typing.native_posts ?? {}),
       busiest: Object.entries(renders)

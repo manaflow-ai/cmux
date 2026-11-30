@@ -42,19 +42,23 @@ fi
 command -v clang >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq clang libclang-dev pkg-config; }
 export PATH="$HOME/.cargo/bin:$PATH"
 head_sha="$(git -C "$root" rev-parse HEAD)"
+# A fleet step's source has no origin: fetch from the public repository there (step-source-public-v1).
+fetch_url="$(git -C "$root" remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)"
 if [[ -z "$base" ]]; then
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch -q --no-tags --no-recurse-submodules --shallow-since="14 days ago" origin feat-cmux-next 2>/dev/null \
-      || git -C "$root" fetch -q --no-tags --no-recurse-submodules origin feat-cmux-next
-    git -C "$root" fetch -q --deepen=200 origin "$head_sha" 2>/dev/null
+    git -C "$root" fetch -q --no-tags --no-recurse-submodules --shallow-since="14 days ago" "$fetch_url" feat-cmux-next 2>/dev/null \
+      || git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next
+    git -C "$root" -c gc.auto=0 fetch -q --deepen=200 "$fetch_url" "$head_sha" 2>/dev/null
+    git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next 2>/dev/null
   else
-    git -C "$root" fetch -q --no-tags --no-recurse-submodules origin feat-cmux-next
+    git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next
   fi
-  base="$(git -C "$root" merge-base HEAD FETCH_HEAD)" || { echo "FOLD-ERROR no merge base with origin/feat-cmux-next"; exit 1; }
+  base="$(git -C "$root" merge-base HEAD FETCH_HEAD)" || { echo "FOLD-ERROR no merge base with feat-cmux-next"; exit 1; }
 else
-  base="$(git -C "$root" rev-parse -q --verify "$base^{commit}" 2>/dev/null)" \
-    || { git -C "$root" fetch -q --no-tags --no-recurse-submodules --depth=1 origin "$1" && base="$(git -C "$root" rev-parse "$1^{commit}")"; } \
-    || { echo "FOLD-ERROR $1 is not a commit here or on origin"; exit 1; }
+  want="$base"
+  base="$(git -C "$root" rev-parse -q --verify "$want^{commit}" 2>/dev/null)" \
+    || { git -C "$root" fetch -q --no-tags --no-recurse-submodules --depth=1 "$fetch_url" "$want" && base="$(git -C "$root" rev-parse "$want^{commit}")"; } \
+    || { echo "FOLD-ERROR $want is not a commit here or on $fetch_url"; exit 1; }
 fi
 status=0
 for label in base head; do

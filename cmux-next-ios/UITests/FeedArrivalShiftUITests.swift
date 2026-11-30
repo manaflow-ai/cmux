@@ -99,7 +99,7 @@ final class FeedArrivalShiftUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         _ = feedChipsAfterSetup(app)
-        // Finished: no open asks pinned above the events, so the rig's new rows land on top, above the reader.
+        // Finished: only the rig's finished events, newest first, so its new rows land on top, above the reader.
         app.buttons["Finished"].firstMatch.tap()
         let list = app.tables["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 20), "\(which.rawValue): no Feed list")

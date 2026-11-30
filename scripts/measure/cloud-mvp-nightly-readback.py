@@ -352,6 +352,24 @@ def pick_runs_on(pid: int, seen: list, label: str) -> dict:
     return {"picked": label, "role": radio.get("role"), "reply": reply}
 
 
+# errSecInteractionNotAllowed: the keychain the copy's process reaches is locked in its session, so the call could only
+# prompt (LoginKeychain.withoutUI turns the prompt into this status). Run 46226940184 on cmux11s: the install token mint
+# answered keychain(-25308) and this script called the missing Runs On control a product failure.
+KEYCHAIN_LOCKED_MARKS = ("-25308", "User interaction is not allowed")
+
+
+def keychain_locked(gate: dict) -> str:
+    """Why the gate is the rig's when the copy's Keychain was locked in its session (else empty).
+
+    The step's own login keychain (`step_keychain` in the .sh) is made and unlocked before launch, so a -25308 here
+    means the Mac's session refused it anyway: a person's Mac, unlocked at login, does not answer it."""
+    text = json.dumps(gate.get("machines") or {}) + json.dumps(gate.get("auth") or {})
+    if any(mark in text for mark in KEYCHAIN_LOCKED_MARKS):
+        return ("the copy's Keychain is locked in its session (errSecInteractionNotAllowed, -25308), so it could not "
+                "mint its install token: the display Mac's keychain, not the app")
+    return ""
+
+
 def cloud_gate(sock: str) -> dict:
     """What the copy's Cloud account read when AutoCloud stayed off: signed in, machine list loaded, its error.
 
@@ -464,6 +482,9 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         # plan only signed in and after the machine list loads (AgentPaneCloudMachines+App.swift), so name which.
         gate = cloud_gate(sock)
         step["cloud_gate"] = gate
+        locked = keychain_locked(gate)
+        if locked:
+            raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); {gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
