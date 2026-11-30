@@ -22,7 +22,7 @@ pub const DEFAULT_COLUMN_WIDTH: f64 = 0.5;
 pub const ROW_HEIGHT_RANGE: (i64, i64) = (100, 1000);
 
 /// The parts of `LayoutStyle` split geometry reads.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitStyle {
     pub minimum_pane_size: Size,
@@ -283,7 +283,7 @@ pub fn column_fraction(width: f64, viewport_width: f64, gap: f64) -> f64 {
 }
 
 /// One divider's frame as `PushResize` reads it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushDivider {
     pub id: String,
@@ -294,7 +294,7 @@ pub struct PushDivider {
 }
 
 /// A push resize's start (`PushResize.init`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushStart {
     pub split: String,

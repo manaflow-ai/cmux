@@ -5,6 +5,7 @@ fn style() -> SplitStyle {
         minimum_pane_size: Size { width: 120., height: 80. },
         divider_thickness: 1.,
         divider_hit_thickness: 9.,
+        ..Default::default()
     }
 }
 
@@ -51,6 +52,7 @@ fn layout_places_panes_and_divider() {
 
 #[test]
 fn ratio_for_pointer_clamps_and_snaps() {
+    // struct-literal-ok: SplitAxis has no default; every input of the drag is named on purpose
     let mut r = PointerRatio {
         pointer: 250.,
         grab_offset: 0.,
@@ -105,10 +107,12 @@ fn push_resize_widens_the_column() {
             frame: Rect::new(500., 0., 1., 600.),
             container: Rect::new(0., 0., 1001., 600.),
             minimum_a: 120.,
+            ..Default::default()
         }],
         viewport: 2000.,
         gap: 8.,
         divider_thickness: 1.,
+        ..Default::default()
     };
     let push = PushResize::start(&start).unwrap();
     assert_eq!(push.ancestors[0].leading, 500.);
