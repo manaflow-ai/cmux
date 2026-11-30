@@ -1740,35 +1740,6 @@ function Columns({
                   <hr className="acpmux-cols-sep" />
                 </>
               )}
-              {/* A picked model's harness being set up (harnessSetup.ts): installing, signing in or
-              starting, or why it could not, whatever tab or search shows. */}
-              {setup && (
-                <>
-                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
-                    <span className="acpmux-cols-setup-text">
-                      <span>{setup.text}</span>
-                      {setup.detail && (
-                        // tooltip-allow: the installer's last line can run long; the strip shows one line
-                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                          {setup.detail}
-                        </span>
-                      )}
-                    </span>
-                    {setup.actions.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={action.run}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </output>
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
             </div>
             <div className="acpmux-cols-lists">
               <DrivenList
@@ -1838,6 +1809,36 @@ function Columns({
                   </DrivenRow>
                 )}
               </DrivenList>
+
+              {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
+              column, never cutting across the left harness rail. */}
+              {setup && (
+                <div className="acpmux-cols-setup-wrap">
+                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
+                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                    <span className="acpmux-cols-setup-text">
+                      <span>{setup.text}</span>
+                      {setup.detail && (
+                        // tooltip-allow: the installer's last line can run long; the strip shows one line
+                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
+                          {setup.detail}
+                        </span>
+                      )}
+                    </span>
+                    {setup.actions.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        className="acpmux-cols-update-action"
+                        onClick={action.run}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </output>
+                  <hr className="acpmux-cols-sep" />
+                </div>
+              )}
 
               <DrivenList
                 ref={holdModelsList}
