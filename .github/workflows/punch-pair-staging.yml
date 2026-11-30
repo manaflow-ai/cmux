@@ -12,6 +12,11 @@ on:
         description: dials (1-60)
         required: false
         default: "20"
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (the job takes a dispatch only).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/punch-pair-staging.yml]
 
 permissions:
   contents: read
@@ -27,7 +32,7 @@ env:
 
 jobs:
   pair:
-    if: github.ref == 'refs/heads/feat-cmux-next'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -55,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build -p acpmux --bin acpmux --locked
+          cargo build -p acpmux --bin acpmux --features hub-carrier --locked
           binary="${CARGO_TARGET_DIR:-$PWD/target}/debug/acpmux"
           case "$binary" in /*) ;; *) binary="$PWD/$binary" ;; esac
           test -x "$binary"
