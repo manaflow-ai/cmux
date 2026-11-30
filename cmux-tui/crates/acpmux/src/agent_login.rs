@@ -93,6 +93,9 @@ use zeroize::Zeroizing;
 mod cursor_keychain;
 pub mod github;
 mod hot;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "agent_login/lifecycle_journey_tests.rs"]
+mod lifecycle_journey_tests;
 pub mod machine_sign_out;
 pub mod parse;
 #[cfg(all(test, acpmux_tests_rest))]
