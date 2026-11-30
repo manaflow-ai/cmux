@@ -6,6 +6,21 @@ import UIKit
 import UniformTypeIdentifiers
 import os
 
+/// An image picked in Photos, read from its exported file when `Data.self` isn't directly offered
+/// (e.g. HEIC, Live Photo or iCloud originals).
+struct PickedImage: Transferable {
+    let data: Data
+    let name: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            let data = try Data(contentsOf: received.file)
+            let name = received.file.lastPathComponent
+            return PickedImage(data: data, name: name.isEmpty ? "Photo.jpg" : name)
+        }
+    }
+}
+
 /// A video picked in Photos, copied out of the picker's temporary file into this app's own
 /// temporary folder (the picker deletes its copy when the load returns). The composer keeps it
 /// by URL, as a large file from Files: it streams to the Mac at send.

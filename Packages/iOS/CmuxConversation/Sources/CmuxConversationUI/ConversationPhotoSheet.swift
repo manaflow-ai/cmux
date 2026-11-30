@@ -17,6 +17,9 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
 
     /// The selection changed: picked asset identifiers in selection order.
     var onSelection: (([String]) -> Void)?
+    /// Results from the expanded system picker, including their item providers so photos picked
+    /// under limited or denied library access still load when `PHAsset.fetchAssets` omits them.
+    var onPickerResults: (([PHPickerResult]) -> Void)?
     /// The sheet closed from its own drag.
     var onDismiss: (() -> Void)?
     private let grid = ConversationPhotoGridView()
@@ -132,9 +135,15 @@ final class ConversationPhotoSheetController: UIViewController, PHPickerViewCont
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         guard picker === self.picker else { return }
-        let ids = results.compactMap(\.assetIdentifier)
+        let ids = results.enumerated().map { index, result in
+            result.assetIdentifier ?? "picker:\(index)"
+        }
         grid.setSelection(ids)
-        onSelection?(ids)
+        if let onPickerResults {
+            onPickerResults(results)
+        } else {
+            onSelection?(ids)
+        }
     }
 }
 #endif

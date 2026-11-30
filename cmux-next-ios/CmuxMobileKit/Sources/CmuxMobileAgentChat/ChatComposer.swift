@@ -836,7 +836,8 @@ struct ChatComposer: View {
 
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
         for item in items {
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+            let isImage = item.supportedContentTypes.contains(where: { $0.conforms(to: .image) })
+            if !isImage, item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                 let started = ContinuousClock.now
                 let picked = try? await item.loadTransferable(type: PickedMovie.self)
                 let elapsed = ContinuousClock.now - started
@@ -851,8 +852,13 @@ struct ChatComposer: View {
                 readVideo(attachment)
                 continue
             }
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            appendOptimizedImage(data, name: "Photo")
+            if let data = try? await item.loadTransferable(type: Data.self) {
+                appendOptimizedImage(data, name: "Photo.jpg")
+            } else if let picked = try? await item.loadTransferable(type: PickedImage.self) {
+                appendOptimizedImage(picked.data, name: picked.name)
+            } else {
+                store.clientError = String(localized: "Couldn't read the photo.")
+            }
         }
         photoItems = []
     }
