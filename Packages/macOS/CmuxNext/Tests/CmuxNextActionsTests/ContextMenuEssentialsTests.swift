@@ -220,15 +220,15 @@ struct ContextMenuEssentialsTests {
     /// Add Tab to Group opens a submenu that ends with Add Tab to New Group, so a tab with no other group to
     /// join can still be grouped from it (Leo 2026-11-30, ask-19154153e8: "you cant group horizontal tabs").
     @Test func addTabToGroupEndsWithNewGroupEvenWithNoGroups() throws {
-        let registry = registry()
+        let menus = registry()
         let target = ActionTargetRef(kind: .tab, id: "t")
-        let listed = try #require(registry.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.addTab" } == true }?.submenu)
+        let listed = try #require(menus.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.addTab" } == true }?.submenu)
         #expect(listed.items.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["tabGroup.addTab", "tabGroup.create"])
-        registry.targetChoices = { _, _, _ in ActionTargetChoices(cases: []) }
-        let empty = try #require(registry.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true }?.submenu)
+        menus.targetChoices = { _, _, _ in ActionTargetChoices(cases: []) }
+        let empty = try #require(menus.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true }?.submenu)
         #expect(empty.items.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["tabGroup.create"])
-        registry.targetChoices = nil
-        #expect(registry.makeContextMenu(for: .tab, target: target).items.contains { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true })
+        menus.targetChoices = nil
+        #expect(menus.makeContextMenu(for: .tab, target: target).items.contains { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true })
     }
 
     /// New Tab to the Right and the group rows (Lawrence's guard, check-group-menus.py), then the
