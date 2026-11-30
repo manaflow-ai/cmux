@@ -65,7 +65,12 @@ jobs:
     # A CI run whose conclusion is skipped skipped every job, the static checks too, so it has no app
     # build and pr_media.py plan would exit with nothing to tour: the job never asks for a runner. From
     # 15:33Z to 18:30Z on 2026-11-21 that was 280 of the 672 CI runs this condition let through.
-    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped') }}
+    # A CI run a label event started (ci.yml's run-name ends `;trigger=label`; dev-build is never marked, as it
+    # adds the dogfood build) re-tests a head an earlier run tested, and the plan of that earlier run already
+    # toured it or found nothing to tour (or the pull request was a draft: pr-media-ready.yml dispatches this file
+    # when one is marked ready). From 13:02Z to 15:20Z on 2026-11-30, 149 of 467 PR CI completions were such repeats, and each
+    # plan held a one-job secret JIT VM for about 2.8 runner-min (851 runner-min over 307 plans, none toured).
+    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && !endsWith(github.event.workflow_run.display_title, ';trigger=label')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
     # CI has completed, so its reads return at once: over the 24 h to 09Z 2026-11-29, 6753 green plans took p50 19 s,
     # p95 25 s, max 358 s. The 19 that never ended were a one-job runner that went silent (each at its timeout plus
