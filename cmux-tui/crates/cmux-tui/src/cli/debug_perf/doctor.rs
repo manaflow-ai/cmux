@@ -6,8 +6,8 @@
 //! It reads only what the app already counts in every build, over the app socket, and ranks it
 //! ([`report`]): the passes by main-thread ms (`perf.counters`), the worst stalls with their
 //! symbol names (`app.hangs`: the build's own names, no dSYM), frames by surface (the main
-//! thread's missed frames and acpmux's visible-chat frame tally), CPU and RAM of every process
-//! under the app (`ps`), cache hit rates, counts, and the build (`app.doctor`). A read the app
+//! thread's missed frames and acpmux's visible-chat frame tally), CPU and RAM of each of the app's
+//! processes (`perf.counters`), cache hit rates, counts, and the build (`app.doctor`). A read the app
 //! does not answer (an older build) leaves its section empty and is named under `sources`.
 //!
 //! `--json` prints the `cmux.doctor/1` object (the app's Diagnostics pane reads it). `--bundle
@@ -25,21 +25,16 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{GlobalArgs, OutputMode, parse_globals};
+use super::super::app::APP_HANGS_METHOD;
+use super::super::{GlobalArgs, OutputMode};
+
+/// `app.doctor` (AppDoctorControl.swift): the build, counts and caches.
+pub(super) const APP_DOCTOR_METHOD: &str = "app.doctor";
 
 const HELP: &str = "Usage: cmux doctor [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by surface, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n";
 
-/// Each read's deadline: the app answers these off its main thread, so a stalled app still does.
+/// Each read's deadline; `app.doctor` runs on the main actor, so a stalled app times out to "missing".
 const READ_DEADLINE: Duration = Duration::from_secs(4);
-
-/// Handles `cmux doctor` before the app scope.
-pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command_args) = parse_globals(args).ok()?;
-    match command_args.split_first() {
-        Some((first, rest)) if first == "doctor" => Some(run(&global, rest)),
-        _ => None,
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Command {
@@ -65,7 +60,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Option<Command>, String> {
     Ok(Some(command))
 }
 
-fn run(global: &GlobalArgs, rest: &[String]) -> i32 {
+pub(super) fn run(global: &GlobalArgs, rest: &[String]) -> i32 {
     let command = match parse(rest) {
         Ok(Some(command)) => command,
         Ok(None) => {
@@ -125,11 +120,11 @@ fn default_bundle_path(generated_at: &str) -> PathBuf {
 /// Reads the app: one connection, each method on its own deadline; a method the build lacks is
 /// `missing`, not a failure.
 fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
-    let mut stream = super::app::connect_command(global).map_err(|error| {
+    let mut stream = super::super::app::connect_command(global).map_err(|error| {
         error.get("message").and_then(Value::as_str).unwrap_or("connect failed").to_owned()
     })?;
     let mut read = |method: &str, params: Value| -> Result<Value, String> {
-        match super::app::exchange(&mut stream, method, params, READ_DEADLINE) {
+        match super::super::app::exchange(&mut stream, method, params, READ_DEADLINE) {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => {
                 let code = error.get("code").and_then(Value::as_str).unwrap_or("");
@@ -143,17 +138,10 @@ fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
         }
     };
     let identify = read("system.identify", json!({}))?;
-    let doctor = read(super::app::APP_DOCTOR_METHOD, json!({}));
-    let hangs = read(super::app::APP_HANGS_METHOD, json!({"limit": 50}));
+    let doctor = read(APP_DOCTOR_METHOD, json!({}));
+    let hangs = read(APP_HANGS_METHOD, json!({"limit": 50}));
     let perf = read("perf.counters", json!({}));
-    let app_pid = doctor
-        .as_ref()
-        .ok()
-        .and_then(|d| d.get("pid"))
-        .or_else(|| identify.get("pid"))
-        .and_then(Value::as_u64)
-        .and_then(|pid| u32::try_from(pid).ok());
-    let chat_frames = super::debug_perf::frames(global);
+    let chat_frames = super::frames(global);
     Ok(report::Inputs {
         generated_at: now_iso(),
         identify: Some(identify),
@@ -161,17 +149,7 @@ fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
         hangs: Some(hangs),
         perf: Some(perf),
         chat_frames: Some(chat_frames),
-        ps: read_ps(),
-        app_pid,
     })
-}
-
-fn read_ps() -> Option<String> {
-    let output = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,rss=,time=,pcpu=,comm="])
-        .output()
-        .ok()?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn now_iso() -> String {

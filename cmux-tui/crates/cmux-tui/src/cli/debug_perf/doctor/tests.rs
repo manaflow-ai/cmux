@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::report::{self, Inputs};
-use super::{Command, civil_from_days, parse};
+use super::{APP_DOCTOR_METHOD, Command, civil_from_days, parse};
 
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
@@ -18,7 +18,8 @@ fn perf() -> Value {
         {"seq": 2, "wall_ms": 10000.0, "main_cpu_ms": 800.0, "main_longest_gap_ms": 75.0,
          "main_gaps_over_8_3ms": 10, "main_gaps_over_16_7ms": 2, "main_wakes": 600,
          "passes": {"stall.sidebar_rows": {"count": 20, "total_ms": 320.0, "max_ms": 44.0}},
-         "processes": [{"pid": 100, "kind": "app", "name": "cmux NEXT", "cpu_ms": 9000.0, "wakeups": 1234, "footprint_mb": 812.5}]}
+         "processes": [{"pid": 101, "kind": "cef-renderer", "name": "cmux Helper (Renderer)", "cpu_ms": 200.0, "wakeups": 50, "footprint_mb": 300.0},
+                       {"pid": 100, "kind": "app", "name": "cmux NEXT", "cpu_ms": 600.0, "wakeups": 1234, "footprint_mb": 101.0}]}
     ]})
 }
 
@@ -31,13 +32,6 @@ fn hangs() -> Value {
         {"duration_ms": 120.0, "cpu_ms": 100.0, "frames": []}
     ]})
 }
-
-const PS: &str = "    1     0   1000   0:10.00   0.0 /sbin/launchd
-  100     1 500000  12:30.50  25.0 /Applications/cmux NEXT.app/Contents/MacOS/cmux NEXT
-  101   100 200000   1:00.00   8.5 /Applications/cmux NEXT.app/Contents/Frameworks/cmux Helper (Renderer).app/Contents/MacOS/cmux Helper (Renderer)
-  102   101  10000   0:01.00   0.1 /Users/someone/bin/child
-  200     1  99999 1-00:00:00 99.0 /usr/bin/unrelated
-";
 
 fn inputs() -> Inputs {
     Inputs {
@@ -52,8 +46,6 @@ fn inputs() -> Inputs {
         chat_frames: Some(Ok(
             json!({"visible_chat": {"frames": 1200, "window_s": 300, "p50_ms": 8.3, "p95_ms": 16.6, "over_budget": 12}}),
         )),
-        ps: Some(PS.into()),
-        app_pid: Some(100),
     }
 }
 
@@ -113,27 +105,17 @@ fn frames_by_surface() {
     assert_eq!(frames[1]["over_16_7ms"], 12);
 }
 
+/// CPU and RAM by process come from the app's own counters (no process scan).
 #[test]
-fn processes_are_the_app_tree_by_cpu() {
+fn processes_by_cpu_from_the_newest_window() {
     let built = report::build(&inputs());
     let processes = built["processes"].as_array().unwrap();
-    let pids: Vec<u64> = processes.iter().map(|p| p["pid"].as_u64().unwrap()).collect();
-    assert_eq!(pids, vec![100, 101, 102]);
+    assert_eq!(processes[0]["pid"], 100);
     assert_eq!(processes[0]["kind"], "app");
-    assert_eq!(processes[0]["name"], "cmux NEXT");
-    assert_eq!(processes[0]["footprint_mb"], 812.5);
-    assert_eq!(processes[0]["cpu_s"], 750.5);
+    assert_eq!(processes[0]["footprint_mb"], 101.0);
+    assert_eq!(processes[0]["cpu_percent"], 6.0); // 600 of 10000 ms
     assert_eq!(processes[1]["kind"], "cef-renderer");
-    assert_eq!(processes[1]["rss_mb"], 195.3);
-}
-
-#[test]
-fn ps_time_forms() {
-    let rows = report::parse_ps("5 1 10 1-02:03:04 1.5 a\n6 1 10 03:04.50 0.0 b c\nbad line\n");
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].cpu_s, 86_400.0 + 2.0 * 3600.0 + 3.0 * 60.0 + 4.0);
-    assert_eq!(rows[1].cpu_s, 184.5);
-    assert_eq!(rows[1].name, "b c");
+    assert!(report::table(&built).contains("cef-renderer"));
 }
 
 #[test]
@@ -183,9 +165,9 @@ fn dates() {
 /// The CLI and the app name `app.doctor` the same (AppDoctorControl.swift).
 #[test]
 fn method_name_matches_the_app() {
-    assert_eq!(super::super::app::APP_DOCTOR_METHOD, "app.doctor");
+    assert_eq!(APP_DOCTOR_METHOD, "app.doctor");
     let swift = include_str!(
-        "../../../../../../Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppDoctorControl.swift"
+        "../../../../../../../Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/AppDoctorControl.swift"
     );
     assert!(swift.contains("\"app.doctor\""));
 }

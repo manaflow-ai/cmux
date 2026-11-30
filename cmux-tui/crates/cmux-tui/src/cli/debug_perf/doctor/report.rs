@@ -30,9 +30,6 @@ pub(crate) struct Inputs {
     pub perf: Option<Result<Value, String>>,
     /// acpmux `frames`: the visible chat's frame times.
     pub chat_frames: Option<Result<Value, String>>,
-    /// `ps -axo pid=,ppid=,rss=,time=,pcpu=,comm=` output, and the app's pid.
-    pub ps: Option<String>,
-    pub app_pid: Option<u32>,
 }
 
 fn source(map: &mut Map<String, Value>, name: &str, read: &Option<Result<Value, String>>) {
@@ -84,14 +81,13 @@ pub(crate) fn build(inputs: &Inputs) -> Value {
     report.insert("passes".into(), Value::Array(passes(&samples)));
     report.insert("stalls".into(), stalls(ok(&inputs.hangs)));
     report.insert("frames".into(), Value::Array(frames(&samples, ok(&inputs.chat_frames))));
-    report.insert("processes".into(), Value::Array(processes(inputs, &samples)));
+    report.insert("processes".into(), Value::Array(processes(&samples)));
     report.insert("caches".into(), Value::Array(caches(doctor)));
     let mut sources = Map::new();
     source(&mut sources, "app.doctor", &inputs.doctor);
     source(&mut sources, "app.hangs", &inputs.hangs);
     source(&mut sources, "perf.counters", &inputs.perf);
     source(&mut sources, "acpmux.frames", &inputs.chat_frames);
-    sources.insert("ps".into(), json!(if inputs.ps.is_some() { "ok" } else { "skipped" }));
     report.insert("sources".into(), Value::Object(sources));
     Value::Object(report)
 }
@@ -274,116 +270,36 @@ fn frames(samples: &[&Value], chat: Option<&Value>) -> Vec<Value> {
     out
 }
 
-/// One `ps` row.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PsRow {
-    pub pid: u32,
-    pub ppid: u32,
-    pub rss_kb: u64,
-    pub cpu_s: f64,
-    pub cpu_percent: f64,
-    pub name: String,
-}
-
-/// `ps -axo pid=,ppid=,rss=,time=,pcpu=,comm=` rows. `time` is `[[dd-]hh:]mm:ss[.cc]`; `comm` is
-/// cut to its file name (a path names the person's folders).
-pub(crate) fn parse_ps(text: &str) -> Vec<PsRow> {
-    text.lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next()?.parse().ok()?;
-            let ppid = fields.next()?.parse().ok()?;
-            let rss_kb = fields.next()?.parse().ok()?;
-            let cpu_s = parse_cpu_time(fields.next()?)?;
-            let cpu_percent = fields.next()?.parse().ok()?;
-            let comm: Vec<&str> = fields.collect();
-            let comm = comm.join(" ");
-            let name = comm.rsplit('/').next().unwrap_or(&comm).to_owned();
-            Some(PsRow { pid, ppid, rss_kb, cpu_s, cpu_percent, name })
-        })
-        .collect()
-}
-
-fn parse_cpu_time(text: &str) -> Option<f64> {
-    let (days, rest) = match text.split_once('-') {
-        Some((d, rest)) => (d.parse::<f64>().ok()?, rest),
-        None => (0.0, text),
-    };
-    let mut total = 0.0;
-    for part in rest.split(':') {
-        total = total * 60.0 + part.parse::<f64>().ok()?;
-    }
-    Some(days * 86_400.0 + total)
-}
-
-/// The kind of one of the app's processes, from its name.
-fn kind_of(name: &str, is_app: bool) -> &'static str {
-    let lower = name.to_ascii_lowercase();
-    if is_app {
-        "app"
-    } else if lower.contains("renderer") {
-        "cef-renderer"
-    } else if lower.contains("gpu") {
-        "cef-gpu"
-    } else if lower.contains("helper") {
-        "cef-helper"
-    } else if lower.contains("acpmux") {
-        "acpmux"
-    } else if lower.contains("cmux-tui") || lower.contains("daemon") {
-        "daemon"
-    } else {
-        "child"
-    }
-}
-
-/// The app and everything under it, by CPU then RAM. `perf.counters`' newest window adds wakeups
-/// and the footprint (the RAM macOS charges, which `rss` undercounts) where it has the pid.
-fn processes(inputs: &Inputs, samples: &[&Value]) -> Vec<Value> {
-    let (Some(ps), Some(app)) = (inputs.ps.as_deref(), inputs.app_pid) else { return Vec::new() };
-    let rows = parse_ps(ps);
-    let mut keep = std::collections::BTreeSet::from([app]);
-    // Descendants: repeat until no new child (the tree is shallow).
-    loop {
-        let before = keep.len();
-        for row in &rows {
-            if keep.contains(&row.ppid) {
-                keep.insert(row.pid);
-            }
-        }
-        if keep.len() == before {
-            break;
-        }
-    }
-    let newest = samples.last().and_then(|s| s.get("processes")).and_then(Value::as_array);
-    let mut out: Vec<Value> = rows
-        .iter()
-        .filter(|row| keep.contains(&row.pid))
-        .map(|row| {
-            let mut value = json!({
-                "pid": row.pid,
-                "kind": kind_of(&row.name, row.pid == app),
-                "name": row.name,
-                "cpu_percent": round1(row.cpu_percent),
-                "cpu_s": round1(row.cpu_s),
-                "rss_mb": round1(row.rss_kb as f64 / 1024.0),
+/// Each of the app's processes (the app, its Chromium helpers, the daemon, terminal hosts) in
+/// `perf.counters`' newest window, by CPU then RAM: its CPU share of that window, wakeups and
+/// footprint (the RAM macOS charges it). The app counts its own processes, so nothing is scanned.
+fn processes(samples: &[&Value]) -> Vec<Value> {
+    let Some(newest) = samples.last() else { return Vec::new() };
+    let wall = num(newest, "wall_ms");
+    let mut out: Vec<Value> = newest
+        .get("processes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|process| {
+            let mut row = json!({
+                "pid": process.get("pid").cloned().unwrap_or(Value::Null),
+                "kind": process.get("kind").cloned().unwrap_or(json!("?")),
+                "name": process.get("name").cloned().unwrap_or(json!("?")),
+                "cpu_ms": round1(num(process, "cpu_ms")),
+                "wakeups": process.get("wakeups").cloned().unwrap_or(json!(0)),
+                "footprint_mb": round1(num(process, "footprint_mb")),
             });
-            if let Some(counted) = newest.and_then(|list| {
-                list.iter()
-                    .find(|p| p.get("pid").and_then(Value::as_u64) == Some(u64::from(row.pid)))
-            }) {
-                for key in ["kind", "footprint_mb", "wakeups"] {
-                    if let Some(v) = counted.get(key) {
-                        value[key] = v.clone();
-                    }
-                }
+            if wall > 0.0 {
+                row["cpu_percent"] = json!(round1(num(process, "cpu_ms") / wall * 100.0));
             }
-            value
+            row
         })
         .collect();
     out.sort_by(|a, b| {
-        num(b, "cpu_percent")
-            .total_cmp(&num(a, "cpu_percent"))
-            .then_with(|| num(b, "rss_mb").total_cmp(&num(a, "rss_mb")))
+        num(b, "cpu_ms")
+            .total_cmp(&num(a, "cpu_ms"))
+            .then_with(|| num(b, "footprint_mb").total_cmp(&num(a, "footprint_mb")))
     });
     out
 }
@@ -540,22 +456,17 @@ pub(crate) fn table(report: &Value) -> String {
     let processes = report["processes"].as_array().cloned().unwrap_or_default();
     out.push_str("\nProcesses (CPU, RAM)\n");
     if processes.is_empty() {
-        out.push_str("  (not read)\n");
+        out.push_str("  (none counted: perf.counters not in this build, or no window yet)\n");
     }
     for p in processes.iter().take(15) {
-        let ram = p
-            .get("footprint_mb")
-            .or_else(|| p.get("rss_mb"))
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
         out.push_str(&format!(
-            "  {:>7} {:<13} {:<30} {:>6.1}% cpu {:>9.1} s {:>8.1} MB\n",
+            "  {:>7} {:<13} {:<30} {:>6.1}% cpu {:>7} wakeups {:>8.1} MB\n",
             p["pid"],
             text(&p["kind"]),
             text(&p["name"]),
             num(p, "cpu_percent"),
-            num(p, "cpu_s"),
-            ram,
+            p["wakeups"],
+            num(p, "footprint_mb"),
         ));
     }
     let caches = report["caches"].as_array().cloned().unwrap_or_default();
