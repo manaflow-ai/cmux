@@ -176,8 +176,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'ios-streamed-validate.yml': ('not yet on a pool; moves in its own PR',
-     {'validate'}),
     'iroh-release-gate.yml': ('not yet on a pool; moves in its own PR',
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
