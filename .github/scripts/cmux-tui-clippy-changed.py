@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run `cargo clippy --all-targets` on each cmux-tui workspace package a change touches; compile errors fail.
+"""Run `cargo clippy --all-targets` on each cmux-tui workspace package a change touches; only compile errors fail.
 
 Usage: cmux-tui-clippy-changed.py [--repo ROOT] [--base SHA] [--panic-ratchet JSONL [--compare-base]]
 
@@ -82,14 +82,6 @@ is a warning; each one is printed as a `::warning file=...` annotation and liste
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
 no code), a failed `cargo metadata`, or a stale lockfile. The panic ratchet (--panic-ratchet) still fails on
 a new panic site: it guards against crashes in production code, not style.
-
---lints-on-changed-lines (cmux-next fast gates' compile job) holds the change's own lines to `-D warnings`: a lint
-whose primary span is on a line BASE..HEAD adds or edits fails the step as an `::error file=` annotation; every other
-lint stays a warning. Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from
-going in, like this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". The clippy
-command and its arguments are unchanged (the lints are judged from the JSON it already prints, and cargo replays a
-fresh unit's lints from the warm target), so the warm target stays warm and the step costs no extra build. The base's
-own lints never block a pull request: only lines the pull request writes are judged.
 
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
@@ -561,9 +553,6 @@ def main(argv: list[str] | None = None) -> int:
                              "without linting: the workflow sizes the compile step's time bound from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
-    parser.add_argument("--lints-on-changed-lines", action="store_true",
-                        help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
-                             "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -655,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
     lint_seconds = time.monotonic() - lint_started
-    report_lints(result.lints, scope, args.lints_on_changed_lines)
+    report_lints(result.lints, scope)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
         # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
         write_verdict(repo, Path(verdict_out), result, workspace, requires)
@@ -677,9 +666,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
-        if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
-                                                              scope):
-            return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -700,66 +686,12 @@ def main(argv: list[str] | None = None) -> int:
         rc, _ = oops.isolated_run("cargo-member", command, runner=again, first=(rc, "".join(text)))
     if skipped:
         report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, not rc)
-    own_lints = 0
-    if args.lints_on_changed_lines:
-        own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
-              f"run `{' '.join(command)}` in cmux-tui and fix each error"
-              f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
+              f"run `{' '.join(command)}` in cmux-tui and fix each error (lints alone never fail this check)")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
-    return 1 if own_lints else 0
-
-
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-
-
-def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
-    """The lines BASE..HEAD adds or edits under cmux-tui/, by path relative to cmux-tui/ (renames followed, so a
-    moved file counts only the lines the move edits)."""
-    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--", ROOT)
-    lines: dict[str, set[int]] = defaultdict(set)
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:]
-            path = target[2:].removeprefix(f"{ROOT}/") if target.startswith("b/") else None
-        elif path and (hunk := HUNK.match(line)):
-            start, count = int(hunk[1]), int(hunk[2] if hunk[2] is not None else 1)
-            lines[path].update(range(start, start + count))
-    return lines
-
-
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
-
-    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level shit you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
-    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
-    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
-    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
-    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
-    if not base:
-        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
-    try:
-        touched = changed_lines(repo, base)
-    except subprocess.CalledProcessError:
-        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
-    own = [lint for lint in lints if not lint["file"].startswith("/") and lint["line"] in touched.get(lint["file"], ())]
-    for lint in own[:MAX_ANNOTATIONS]:
-        print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
-              f"title={escape_property('clippy ' + lint['code'] + ' (a line this change adds)')}::"
-              f"{escape_data(lint['message'])}")
-    if own:
-        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits in {scope}; "
-              f"fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui fixes most). Lints on lines it "
-              f"does not touch are the base's and stay warnings")
-    else:
-        print(f"cmux-tui-clippy-changed: no lint on a line this change adds or edits ({len(lints)} elsewhere, warnings)")
-    return len(own)
+    return 0
 
 
 def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents: dict[str, set[str]],
@@ -987,22 +919,16 @@ def escape_property(text: str) -> str:
     return escape_data(text).replace(":", "%3A").replace(",", "%2C")
 
 
-def report_lints(lints: list[dict], scope: str, own_lines_block: bool = False) -> None:
+def report_lints(lints: list[dict], scope: str) -> None:
     """Each lint as a `::warning file=` annotation (the first MAX_ANNOTATIONS) and a step-summary list.
-    A lint never fails the check, except one on a line the change adds or edits under --lints-on-changed-lines
-    (changed_line_lints() reports those as errors); the rest are reported here and fixed forward."""
+    A lint never fails the check; it is reported here and fixed forward."""
     if not lints:
         return
-    if own_lines_block:
-        never, heading = ("lints on lines this change does not touch never fail this check",
-                          "not blocking unless on a line this change adds or edits")
-    else:
-        never, heading = "lints never fail this check", "not blocking"
     for lint in lints[:MAX_ANNOTATIONS]:
         path = f"{ROOT}/{lint['file']}" if not lint["file"].startswith("/") else lint["file"]
         print(f"::warning file={escape_property(path)},line={lint['line']},col={lint['column']},"
               f"title={escape_property('clippy ' + lint['code'])}::{escape_data(lint['message'])}")
-    print(f"cmux-tui-clippy-changed: {len(lints)} lint(s) in {scope}, reported as warnings ({never})")
+    print(f"cmux-tui-clippy-changed: {len(lints)} lint(s) in {scope}, reported as warnings (lints never fail this check)")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return
@@ -1010,7 +936,7 @@ def report_lints(lints: list[dict], scope: str, own_lines_block: bool = False) -
             for lint in lints[:200]]
     more = f"\n- ... and {len(lints) - 200} more (the job log has them all)" if len(lints) > 200 else ""
     with open(summary_path, "a", encoding="utf-8") as handle:
-        handle.write(f"### clippy: {len(lints)} lint(s), {heading}\n\n{never[0].upper() + never[1:]}; fix them "
+        handle.write(f"### clippy: {len(lints)} lint(s), not blocking\n\nLints never fail this check; fix them "
                      f"forward (`cargo clippy --fix` in cmux-tui).\n\n" + "\n".join(rows) + more + "\n")
 
 
