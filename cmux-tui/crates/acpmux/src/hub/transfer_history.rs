@@ -56,6 +56,8 @@ mod pack_as_it_grows;
 mod pack_trust;
 #[path = "pack_whole.rs"]
 mod pack_whole;
+#[path = "transfer_history_jit.rs"]
+mod jit;
 use pack_whole::{Counted, PackScratch};
 /// Each chat's newest history-later prepare's pack ([`Hub::prepack_history`]): the seq it packs
 /// through, and its result once done.
