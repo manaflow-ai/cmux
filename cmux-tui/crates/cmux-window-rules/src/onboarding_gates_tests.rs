@@ -61,13 +61,13 @@ fn details_name_the_agent_only_when_known_and_always_the_session() {
 }
 
 fn facts(steps: [Option<bool>; 5]) -> SessionFacts {
-    SessionFacts {
-        revealed: steps[0],
-        found: steps[1],
-        open: steps[2],
-        revealed_after: steps[3],
-        opened_new: steps[4],
-    }
+    let mut facts = SessionFacts::default();
+    facts.revealed = steps[0];
+    facts.found = steps[1];
+    facts.open = steps[2];
+    facts.revealed_after = steps[3];
+    facts.opened_new = steps[4];
+    facts
 }
 
 fn done(outcome: SessionOutcome) -> SessionStep {
@@ -253,23 +253,22 @@ fn the_auth_callback_never_reaches_open() {
 #[test]
 fn current_choices_read_the_settings() {
     assert_eq!(current_choices(None), Choices::default());
-    let settings = ChoiceSettings {
-        new_tab_template: Some("terminal".into()),
-        density: Some("compact".into()),
-        background: Some("none".into()),
-        opacity: Some(1.5),
-        material: Some("glass-clear".into()),
-        new_chats_in: Some("cloud".into()),
-    };
+    let mut settings = ChoiceSettings::default();
+    settings.new_tab_template = Some("terminal".into());
+    settings.density = Some("compact".into());
+    settings.background = Some("none".into());
+    settings.opacity = Some(1.5);
+    settings.material = Some("glass-clear".into());
+    settings.new_chats_in = Some("cloud".into());
     assert_eq!(
         current_choices(Some(&settings)),
         Choices {
             work_style: WorkStyle::Terminal,
             density: "compact".into(),
-            background: None,
             opacity: Some(1.0),
             material: Some(Material::GlassClear),
             chats_run_in: ChatsRunIn::Cloud,
+            ..Default::default()
         }
     );
     let unset = current_choices(Some(&ChoiceSettings {
@@ -452,19 +451,27 @@ fn offer_answers() {
     assert_eq!(offer_answer(OfferChoice::ImportCookies, Some(false)), OfferAction::Nothing);
 }
 
+fn counts(updated: i64, missing: i64, rejected: i64) -> ReplaceCounts {
+    let mut counts = ReplaceCounts::default();
+    counts.updated = updated;
+    counts.missing = missing;
+    counts.rejected = rejected;
+    counts
+}
+
 #[test]
 fn replace_counts_a_failed_store_as_rejected() {
-    let failed = ReplaceCounts { updated: -1, missing: -1, rejected: -1 };
+    let failed = counts(-1, -1, -1);
     let total = replace_total(&[ReplaceBatch { logins: 2, reply: Some(failed) }]);
     assert!(total.failed);
     assert_eq!(total.total, ReplaceCounts { rejected: 2, ..Default::default() });
 
-    let good = ReplaceCounts { updated: 3, missing: 1, rejected: 0 };
+    let good = counts(3, 1, 0);
     let mixed = replace_total(&[
         ReplaceBatch { logins: 4, reply: Some(good) },
         ReplaceBatch { logins: 2, reply: None },
     ]);
     assert!(!mixed.failed);
-    assert_eq!(mixed.total, ReplaceCounts { updated: 3, missing: 1, rejected: 2 });
+    assert_eq!(mixed.total, counts(3, 1, 2));
     assert!(!replace_total(&[]).failed);
 }
