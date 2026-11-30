@@ -28,7 +28,8 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # a day (12% of all), most of it on heads a newer push replaced before land read a record there. Leo, 2026-11-21:
 # "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_VERIFY_AT_LAND=0 (or
 # CI_HEAVY_AT_LAND=0) requests one on every opened and synchronize head again, and no label event does.
-# A newer request's run cancels the older one's (the fleet steps keep their own per-head keys,
+# A newer head's request cancels the older head's run; a request at a head already queued or running is not
+# dispatched again, so a land retry's ready-to-land pulse leaves it to finish (the fleet steps keep their own per-head keys,
 # ios-verify-PR-HEAD12-..., so a rerun reuses them). The gate is unchanged:
 # vars.CI_IOS_VERIFY_PROOF=0 still turns the requirement off, and vars.CI_IOS_VERIFY_AUTO=0 turns this off.
 # The push on this file's own path registers it, so the first dispatch does not 404
@@ -89,6 +90,10 @@ on:
         type: string
 
 permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   request:
@@ -185,6 +190,27 @@ jobs:
             echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
+          # Already verifying this head: leave it to finish. land-judge pulses ready-to-land at the head it lands, and
+          # each pulse's dispatch took the verify group, cancelling the run already verifying that head (#54206 at
+          # 5d0c16b8: run 46313011606 cut after 59 min at 22:34Z 11-29 by run 46318523422 on the same head). A newer
+          # head still dispatches and cancels the older head's run; an unreadable list dispatches as before.
+          title="cmux ios verify #$PR at $SHA"
+          live=""
+          for t in "${tokens[@]}"; do
+            live=0
+            for st in in_progress queued; do
+              k="$(GH_TOKEN="$t" gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
+                -f event=workflow_dispatch -f status="$st" -f per_page=100 \
+                --jq "[.workflow_runs[] | select(.display_title == \"$title\")] | length" 2>/dev/null)" \
+                && [[ "$k" =~ ^[0-9]+$ ]] || { live=""; break; }
+              live=$((live + k))
+            done
+            [ -z "$live" ] || break
+          done
+          if [ "${live:-0}" -gt 0 ]; then
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: already queued or running; not dispatched again" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           for try in 1 2 3; do
             dispatch && requested
             # Every pool spent: each returns only at its reset. A reset within IOS_VERIFY_RESET_WAIT_S is waited
@@ -392,6 +418,7 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          IOS_VERIFY_SIGNED_QUEUE_S: "3600"
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
