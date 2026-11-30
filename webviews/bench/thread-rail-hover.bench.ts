@@ -326,6 +326,7 @@ async function sweep(page: Page, rate: number) {
     };
     requestAnimationFrame(stamp);
   });
+  if (process.env.COUNT) await page.evaluate(() => { const w = window as any; w.cmuxAcpmuxDebug?.renders(); w.benchFrameCount = 0; const tick = () => { if (!w.benchFrames) return; w.benchFrameCount++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); }); // prettier-ignore
   const stopStream = stream(rate);
   const t0 = Date.now();
   let y = ticks.top;
@@ -338,6 +339,11 @@ async function sweep(page: Page, rate: number) {
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   }
   stopStream();
+  if (process.env.COUNT) {
+    const counted = (await page.evaluate(() => { const w = window as any; return { frames: w.benchFrameCount, has: !!w.cmuxAcpmuxDebug, renders: w.cmuxAcpmuxDebug?.renders() ?? {} }; })) as { frames: number; has: boolean; renders: Record<string, number> }; // prettier-ignore
+    const top = Object.entries(counted.renders).filter(([k]) => !/^(row|frame|content):/.test(k)).sort((x, y) => y[1] - x[1]).slice(0, 25); // prettier-ignore
+    log(`counts @${rate}: frames ${counted.frames} debug ${counted.has} ${top.map(([k, v]) => `${k}=${v}`).join(" ")}`);
+  }
   await page.waitForTimeout(200);
   const latency = (await page.evaluate(() => {
     const w = window as any;
