@@ -316,11 +316,11 @@ fn dead_matches_is_dead_for_every_case() {
     for machine in seen {
         for b in bools(5) {
             let m = MemberFacts {
-                id: "w".into(),
                 alive: b[0],
                 seen: machine,
                 loaded: b[1],
                 machine_left: b[2],
+                ..Default::default()
             };
             let (local, settled) = (b[3], b[4]);
             let swift = if b[0] {
@@ -353,9 +353,12 @@ fn dead_matches_is_dead_for_every_case() {
             },
         ],
         local_loaded: true,
-        cloud_settled: true,
+        ..Default::default()
     };
+    // Cloud not settled: an unseen one stays; the daemon's loaded one is gone either way.
     assert_eq!(dead(&facts), ["x"]);
+    let settled = DeadFacts { cloud_settled: true, ..facts };
+    assert_eq!(dead(&settled), ["x"]);
 }
 
 #[test]
