@@ -203,6 +203,13 @@ class OperationTests(unittest.TestCase):
         builds.assert_not_called()
 
 
+def headers(name, value):
+    import email.message
+    message = email.message.Message()
+    message[name] = value
+    return message
+
+
 class ReaderTests(unittest.TestCase):
     def test_one_bounded_availability_query(self):
         reader = publication.Reader("asc-secret", "github-secret")
@@ -224,6 +231,34 @@ class ReaderTests(unittest.TestCase):
     def test_source_lookup_requires_full_matching_sha(self):
         reader = publication.Reader("asc", "github")
         with patch.object(reader, "read", return_value={"sha": "b" * 40}):
+            with self.assertRaises(ValueError):
+                reader.source("a" * 12)
+
+    def test_source_lookup_survives_exhausted_rest_budget(self):
+        # 2026-11-29: the repository's GITHUB_TOKEN REST budget hit 0 of 5000 and every
+        # publication-snapshot run died on GET commits/PREFIX with HTTP 403. GraphQL has its
+        # own budget and resolves the same abbreviated SHA.
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                          headers("X-RateLimit-Remaining", "0"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "a" * 40}}}}) as graphql:
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(graphql.call_args.args[1], {"expression": "a" * 12})
+        forbidden = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                            headers("X-RateLimit-Remaining", "17"))
+        with patch.object(reader, "read", side_effect=forbidden), patch.object(reader, "graphql") as graphql:
+            with self.assertRaises(publication.ReadFailure):
+                reader.source("a" * 12)
+            graphql.assert_not_called()
+
+    def test_graphql_fallback_requires_full_matching_sha(self):
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = publication.ReadFailure("publication read failed: HTTP 429", 429, headers("Retry-After", "60"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "b" * 40}}}}):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
 

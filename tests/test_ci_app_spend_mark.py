@@ -197,7 +197,6 @@ class Workflows(unittest.TestCase):
         ("nightly-next-rollback-drill.yml", "start"),
         ("pr-media.yml", "plan"),
         ("pr-media.yml", "tour"),
-        ("real-login-canaries.yml", "dispatch"),
         ("required-checks-drift.yml", "reconcile"),
         ("resume-nightly-notarization.yml", "resume"),
         ("risk-tier.yml", "evidence"),
