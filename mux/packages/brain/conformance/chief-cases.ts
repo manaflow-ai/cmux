@@ -1889,7 +1889,7 @@ function policyCases(): PolicyCase[] {
   const sr = { kind: "claude-stdio", argv: ["/Users/me/bin/sr", "claude", "proxy"], family: "claude" };
   const acp = { kind: "acp", argv: ["/opt/homebrew/bin/claude-code-acp"], family: "claude", description: "imported from ~/.acpx" };
   const direct = { kind: "claude-stdio", argv: ["/Users/me/.local/bin/claude"], family: "claude" };
-  const viaUrl = { kind: "claude-stdio", argv: ["claude"], family: "claude", env: { ANTHROPIC_BASE_URL: "http://100.89.225.106:31415/" } };
+  const viaUrl = { kind: "claude-stdio", argv: ["claude"], family: "claude", env: { ANTHROPIC_BASE_URL: "http://cmux-lawrences-mac-mini:31415/" } };
   const codex = { kind: "acp", argv: ["/usr/local/bin/codex-acp"] };
   add("claude-sr routes to the claude-stdio profile that runs sr claude proxy", "harness_admit", { requested: "claude-sr", answer: { harnesses: { "claude-sr": sr } } }, {
     admitted: { profile: "claude-sr", kind: "claude-stdio", argv0: "/Users/me/bin/sr", family: "claude" },

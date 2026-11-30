@@ -26,7 +26,7 @@ fn any_other_route_is_stock() {
         None,
         Some(""),
         Some("https://api.anthropic.com"),
-        Some("http://100.89.225.106:31415"),
+        Some("http://192.0.2.10:31415"),
         Some("http://example.com/pool-gateway"),
         Some("http://notpool-gateway.example.com"),
     ] {

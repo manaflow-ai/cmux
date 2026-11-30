@@ -1414,7 +1414,7 @@ impl Hub {
                 .and_then(|c| c.argv.first().cloned());
             let route = {
                 let servers = dirs::home_dir()
-                    .map(|home| home.join(".subrouter/codex/servers.json"))
+                    .map(|home| home.join(cmux_upstream_error::pool_wire::SERVERS_JSON))
                     .unwrap_or_default();
                 let env = std::env::var("SUBROUTER_URL")
                     .ok()

@@ -1,4 +1,4 @@
-    cmux_upstream_error::pool_wire::is_launcher(program)//! pool person priority: a chat a person started asks the pool gateway for the
+//! pool person priority: a chat a person started asks the pool gateway for the
 //! last usable Claude accounts, so agent lanes that drain the pool never lock
 //! the person out of their own chats (Leo, 2026-11-23: "man i cant even
 //! fucking talk to the gui chats rn cuz of alleged "overload@"). The pool's
@@ -50,8 +50,7 @@ pub fn mark(env: &mut std::collections::BTreeMap<String, String>, person: bool) 
 /// its family derives to plain `claude`: the program and profile name are what
 /// say it goes to pool.
 pub fn is_pool_launcher(program: &str) -> bool {
-    let base = std::path::Path::new(program.trim()).file_name().and_then(|n| n.to_str());
-    base.is_some_and(|b| b == "pool" || b == "claude-pool" || b.starts_with("claude-pool-"))
+    cmux_upstream_error::pool_wire::is_launcher(program)
 }
 
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a launch whose final env is `get`,

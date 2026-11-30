@@ -53,10 +53,9 @@ pub mod harness {
 
     /// The team model pool's addresses (a `claude` profile with one of them as
     /// `ANTHROPIC_BASE_URL` is the model pool route too).
-    pub const TEAM_POOL_URLS: [&str; 3] = [
+    pub const TEAM_POOL_URLS: [&str; 2] = [
         "http://cmux-lawrences-mac-mini:31415",
         "http://cmux-lawrences-mac-mini.example.ts.net:31415",
-        "http://100.89.225.106:31415",
     ];
 
     /// An admitted harness: the profile a session asks for and what acpmux

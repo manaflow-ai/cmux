@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
-const POOL: &str = "http://100.89.225.106:31415";
+const POOL: &str = "http://192.0.2.10:31415";
 
 struct Rpc {
     lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
@@ -507,7 +507,7 @@ async fn an_agent_on_another_claude_home_names_both_homes() {
     for part in [
         "Claude is not signed in here.",
         "This agent found no sign-in (Claude home ~/.chief/claude).",
-        "Your terminal signs in with ANTHROPIC_AUTH_TOKEN in ~/.claude/settings.json through a custom API endpoint (100.89.225.106:31415, ANTHROPIC_BASE_URL).",
+        "Your terminal signs in with ANTHROPIC_AUTH_TOKEN in ~/.claude/settings.json through a custom API endpoint (192.0.2.10:31415, ANTHROPIC_BASE_URL).",
         "Remove CLAUDE_CONFIG_DIR from this agent's profile",
     ] {
         assert!(text.contains(part), "missing {part:?} in {text:?}");

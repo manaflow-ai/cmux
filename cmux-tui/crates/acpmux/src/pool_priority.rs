@@ -169,5 +169,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> O
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "pool_wire::PRIORITY_ENV_tests.rs"]
+#[path = "pool_priority_tests.rs"]
 mod tests;

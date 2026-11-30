@@ -33,7 +33,6 @@ export const CLAUDE_STDIO = "claude-stdio";
 export const TEAM_POOL_URLS = [
   "http://cmux-lawrences-mac-mini:31415",
   "http://cmux-lawrences-mac-mini.example.ts.net:31415",
-  "http://100.89.225.106:31415",
 ];
 
 export interface Admission {

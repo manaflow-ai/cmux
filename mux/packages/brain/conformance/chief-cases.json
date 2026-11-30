@@ -428,7 +428,7 @@
        ],
        "family": "claude",
        "env": {
-        "ANTHROPIC_BASE_URL": "http://100.89.225.106:31415/"
+        "ANTHROPIC_BASE_URL": "http://cmux-lawrences-mac-mini:31415/"
        }
       },
       "mine": {
@@ -466,7 +466,7 @@
        ],
        "family": "claude",
        "env": {
-        "ANTHROPIC_BASE_URL": "http://100.89.225.106:31415/"
+        "ANTHROPIC_BASE_URL": "http://cmux-lawrences-mac-mini:31415/"
        }
       }
      }

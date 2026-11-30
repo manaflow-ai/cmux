@@ -8,7 +8,7 @@ import Foundation
 /// or `(turn failed on <harness> (fallback for <other>): …)` at the end of
 /// Chief's message (optchat-chief `brain/turns.rs` `turn_ended`). `<error>`
 /// is the harness's own text, such as Claude Code's "API Error: 503 … check
-/// your inference gateway (100.89.225.106:31415)." It names internal hosts
+/// your inference gateway (192.0.2.10:31415)." It names internal hosts
 /// and ports and is written for the Mac's operator, so the phone shows a
 /// plain sentence for its kind instead and keeps the raw text for the
 /// diagnostics view only.

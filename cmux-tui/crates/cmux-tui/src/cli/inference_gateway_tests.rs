@@ -362,10 +362,10 @@ fn plain_http_stays_on_this_computer_or_a_private_network() {
     };
     assert!(parse_up("http://127.0.0.1:8317", true).is_ok());
     assert!(parse_up("http://localhost:8317/v1", true).is_ok());
-    assert!(parse_up("http://100.89.225.106:31415/v1", false).is_ok());
+    assert!(parse_up("http://100.64.0.10:31415/v1", false).is_ok());
     assert!(parse_up("http://192.168.1.4:8317", false).is_ok());
     assert!(parse_up("http://sr.tail1234.ts.net:31415", false).is_ok());
-    assert!(parse_up("http://100.89.225.106:31415/v1", true).is_err());
+    assert!(parse_up("http://100.64.0.10:31415/v1", true).is_err());
     assert!(parse_up("http://proxy.example.com", false).is_err());
     assert!(parse_up("http://8.8.8.8", false).is_err());
     assert!(parse_up("https://proxy.example.com/v1", true).is_ok());

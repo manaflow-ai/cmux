@@ -13,8 +13,9 @@ pub fn verify_launchers(cfg: &mut Config) {
     if crate::harness_fixture::active().is_some() {
         return;
     }
-    let servers =
-        dirs::home_dir().map(|home| home.join(".subrouter/codex/servers.json")).unwrap_or_default();
+    let servers = dirs::home_dir()
+        .map(|home| home.join(cmux_upstream_error::pool_wire::SERVERS_JSON))
+        .unwrap_or_default();
     let env_route =
         std::env::var("SUBROUTER_URL").ok().or_else(|| crate::login_env::var("SUBROUTER_URL"));
     let route = pool_proxy_route(env_route.as_deref(), &servers);

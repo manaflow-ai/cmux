@@ -354,7 +354,7 @@ fn bound(endpoint: Option<Endpoint>) -> Bound {
 #[test]
 fn the_endpoint_is_the_one_claude_uses() {
     let relay = "http://127.0.0.1:41234";
-    let sub = "http://100.89.225.106:31415";
+    let sub = "http://192.0.2.10:31415";
     assert_eq!(
         endpoint(Some(relay), Some(sub), Some("http://x:1")),
         Some(Endpoint { url: relay.into(), own: true })
@@ -412,7 +412,7 @@ fn a_profiles_loopback_route_opens_only_its_port_and_wins_over_user_settings() {
 /// user settings stay (they hold its credential).
 #[test]
 fn the_users_own_route_keeps_the_user_settings() {
-    let b = bound(Some(Endpoint { url: "http://100.89.225.106:31415".into(), own: false }));
+    let b = bound(Some(Endpoint { url: "http://192.0.2.10:31415".into(), own: false }));
     let sb = &b.sandbox_args()[1];
     assert!(sb.contains("(allow network-outbound (remote ip \"*:31415\"))"), "{sb}");
     let p = profile(&["/bin/claude"], &[]);
@@ -421,7 +421,7 @@ fn the_users_own_route_keeps_the_user_settings() {
     assert!(!out.iter().any(|a| a == "--setting-sources"), "{out:?}");
     let at = out.iter().position(|a| a == "--settings").unwrap();
     let settings: Value = serde_json::from_str(&out[at + 1]).unwrap();
-    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "http://100.89.225.106:31415");
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], "http://192.0.2.10:31415");
     // No route at all: no env pin, no port.
     let none = bound(None);
     assert!(!none.sandbox_args()[1].contains("Claude Code's own API route"));
@@ -460,13 +460,13 @@ fn sr_claude_proxy_runs_claude_on_the_pool_server() {
         &sr,
         args.clone(),
         Some("/u/.local/bin/claude".into()),
-        Some("http://100.89.225.106:31415".into()),
+        Some("http://192.0.2.10:31415".into()),
     )
     .unwrap();
     assert_eq!(program, "/u/.local/bin/claude");
     assert_eq!(out, vec!["-p".to_string(), "--verbose".into()]);
     assert_eq!(routed.argv, vec!["/u/.local/bin/claude".to_string()]);
-    assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://100.89.225.106:31415");
+    assert_eq!(routed.env["ANTHROPIC_BASE_URL"], "http://192.0.2.10:31415");
     assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "pool");
     assert!(pool_proxy_plan(&sr, args.clone(), Some("c".into()), None).is_err());
     assert!(pool_proxy_plan(&sr, args.clone(), None, Some("http://r:1".into())).is_err());
