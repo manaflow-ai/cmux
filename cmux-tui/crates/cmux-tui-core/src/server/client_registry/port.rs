@@ -189,4 +189,33 @@ impl ClientsPort for ClientRegistry {
     fn daemon_handoff_held_by(&self, client: u64) -> bool {
         ClientRegistry::daemon_handoff_held_by(self, client)
     }
+
+    #[cfg(test)]
+    fn set_input_lane_for_test(&self, on: bool) {
+        ClientRegistry::set_input_lane_for_test(self, on)
+    }
+
+    #[cfg(test)]
+    fn attach_test_stream(&self, surface: SurfaceId) -> u64 {
+        ClientRegistry::attach_test_stream(self, surface)
+    }
+
+    #[cfg(test)]
+    fn note_test_frontend(&self) {
+        ClientRegistry::note_test_frontend(self)
+    }
+
+    #[cfg(test)]
+    fn connect_test_frontend(&self) -> u64 {
+        ClientRegistry::connect_test_frontend(self)
+    }
+
+    #[cfg(test)]
+    fn detach_test_client(&self, client: u64) {
+        ClientRegistry::detach_test_client(self, client)
+    }
 }
+
+#[cfg(test)]
+#[path = "port_tests.rs"]
+mod tests;
