@@ -303,6 +303,8 @@ mod peer_notice_cost_tests;
 mod peer_refresh_cost_tests;
 mod peer_row;
 pub(crate) mod peer_snapshot;
+#[cfg(all(test, unix))]
+mod peer_snapshot_bench_tests;
 mod peer_table;
 mod peers;
 mod permission_groups;
