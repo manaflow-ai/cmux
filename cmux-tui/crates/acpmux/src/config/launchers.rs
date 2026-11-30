@@ -297,7 +297,7 @@ pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
 }
 
 /// Where installers put a harness CLI, relative to home, whether or not the login PATH lists them.
-/// Claude Code's and Codex's own installers use `~/.local/bin`; OpenCode's (`opencode.ai/install`)
+/// Claude Code's, Codex's and Antigravity's (`agy`) own installers use `~/.local/bin`; OpenCode's (`opencode.ai/install`)
 /// uses `~/.opencode/bin` and only adds it to `.zshrc`; bun, npm's user prefix, pnpm, Volta, Deno,
 /// cargo and mise put global installs in their own directories. The login PATH misses all of them
 /// when the login-shell read timed out (a slow `.zshrc`), or when the CLI was installed after the
@@ -380,7 +380,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        for name in ["codex", "claude"] {
+        for name in ["codex", "claude", "agy"] {
             let file = bin.join(name);
             std::fs::write(&file, "#!/bin/sh\n").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
