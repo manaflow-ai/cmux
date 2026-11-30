@@ -955,5 +955,93 @@ class SparseCheckoutReadTests(unittest.TestCase):
         self.assertEqual(len(self._misses(files, tests_only=False)), 1)
 
 
+# --- the step table's derived input lists ------------------------------------------------------
+# ci_steps.load reads each step's `inputs_from` file (a derived glob list) and raises TableError without it. #67120
+# (09:06Z 2026-11-29) gave python-tests-reading-changes `inputs_from = "ci/test-reads.txt"`; pr-router.yml's route
+# job checked out ci/steps.toml and ci/steps.d/ but not that file, so pr_router.nightly_gates read no table and every
+# landing head of the affected tier ran phone-speed-icount alone: no land_gate step ran before a merge, and #67817 and
+# #68328 landed red on test_needs_verdict and test_ci_cmux_next_compile_status, which that step selects. The files
+# come from the table itself, so a new `inputs_from` is checked the moment it is added.
+TABLE_FILES = ("ci/steps.toml",)
+TABLE_DIR = "ci/steps.d"
+
+
+def table_inputs_from(root: Path) -> set[str]:
+    """Every `inputs_from` file ci/steps.toml and ci/steps.d/*.toml name, read as TOML (no table module import)."""
+    import tomllib
+    files = [root / rel for rel in TABLE_FILES] + sorted((root / TABLE_DIR).glob("*.toml"))
+    named: set[str] = set()
+    for path in files:
+        if not path.is_file():
+            continue
+        doc = tomllib.loads(path.read_text(encoding="utf-8"))
+        steps = doc.get("step") or {}
+        for raw in (steps.values() if isinstance(steps, dict) else steps):
+            if isinstance(raw, dict) and raw.get("inputs_from"):
+                named.add(str(raw["inputs_from"]))
+    return named
+
+
+def find_table_input_misses(root: Path) -> list[str]:
+    """`workflow job (step): file` for each sparse list that checks out the step table but not a file it loads."""
+    derived = {rel for rel in table_inputs_from(root) if (root / rel).is_file()}
+    if not derived:
+        return []
+    misses = []
+    for workflow, job, step, entries in non_cone_sparse_steps(root):
+        if not checked_out(entries, set(TABLE_FILES), root):
+            continue
+        for rel in sorted(derived - checked_out(entries, derived, root)):
+            misses.append(f"{workflow} {job} ({step}): checks out the step table but not its inputs_from {rel}")
+    return misses
+
+
+TABLE_SPARSE_YML = """\
+on: pull_request
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ci/steps.toml
+            ci/steps.d/
+EXTRA
+          sparse-checkout-cone-mode: false
+"""
+
+
+class SparseCheckoutTableInputsTests(unittest.TestCase):
+    def test_workflows_that_check_out_the_table_check_out_its_inputs_from_files(self) -> None:
+        misses = find_table_input_misses(ROOT)
+        self.assertEqual(misses, [], "add each file to that sparse list:\n" + "\n".join(misses))
+
+    def _misses(self, extra: str, table: str = 'inputs_from = "ci/test-reads.txt"\n') -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                "ci/steps.toml": f'[step.python-tests-reading-changes]\njob = "linux"\n{table}',
+                "ci/steps.d/more.toml": "",
+                "ci/test-reads.txt": "tests/x.py\n",
+                ".github/workflows/pr-router.yml": TABLE_SPARSE_YML.replace("EXTRA", extra),
+            }
+            for rel, body in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(body, encoding="utf-8")
+            return find_table_input_misses(root)
+
+    def test_pr_router_before_the_fix_reports_test_reads(self) -> None:
+        self.assertEqual(self._misses(""), [
+            "pr-router.yml route (step 0): checks out the step table but not its inputs_from ci/test-reads.txt"])
+
+    def test_listing_the_file_or_its_folder_passes(self) -> None:
+        self.assertEqual(self._misses("            ci/test-reads.txt"), [])
+        self.assertEqual(self._misses("            ci/"), [])
+
+    def test_a_table_without_inputs_from_needs_nothing_more(self) -> None:
+        self.assertEqual(self._misses("", table=""), [])
+
+
 if __name__ == "__main__":
     unittest.main()
