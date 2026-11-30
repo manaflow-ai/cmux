@@ -2449,7 +2449,7 @@ jobs:
           started="${CMUX_WEB_TEST_JOB_STARTED:-}"
           [[ "$started" =~ ^[0-9]+$ ]] || started=$(( $(date +%s) - 180 ))
           export CMUX_WEB_TEST_STOP_AT=$(( started + 8 * 60 - 60 ))
-          CMUX_WEB_TEST_FILES="$(cat "$early/files")" \
+          CMUX_WEB_TEST_FILES="" CMUX_WEB_TEST_FILES_FROM="$(grep -q . "$early/files" && echo "$early/files")" \
             CMUX_WEB_TEST_RESULTS="$early/results.json" \
             env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
             bash "$early/runner/run-webviews-tests.sh" || true
@@ -2840,7 +2840,7 @@ jobs:
             first_started="$(cat "$RUNNER_TEMP/job-started" 2>/dev/null || echo 0)"
             stop_at="$(python3 "$RUNNER_TEMP/head-results/runner/webviews_test_results.py" --first-replay-stop-at \
               "$first_started" "${JOB_TIMEOUT_MINUTES:-55}" "${REPLAY_RESERVE:-0}" || true)"
-            CMUX_WEB_TEST_FILES="$(cat "$files")" \
+            CMUX_WEB_TEST_FILES="" CMUX_WEB_TEST_FILES_FROM="$(grep -q . "$files" && echo "$files")" \
               CMUX_WEB_TEST_RESULTS="$BASE_RESULTS" \
               CMUX_WEB_TEST_STOP_AT="$stop_at" \
               env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
@@ -2911,7 +2911,7 @@ jobs:
                 break
               fi
               echo "replaying on the base again ($n of $base_again):"; sed 's/^/  /' "$RUNNER_TEMP/base-again-files"
-              CMUX_WEB_TEST_FILES="$(cat "$RUNNER_TEMP/base-again-files")" \
+              CMUX_WEB_TEST_FILES="" CMUX_WEB_TEST_FILES_FROM="$(grep -q . "$RUNNER_TEMP/base-again-files" && echo "$RUNNER_TEMP/base-again-files")" \
                 CMUX_WEB_TEST_RESULTS="$RUNNER_TEMP/base-again-$n.json" \
                 env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
                 bash "$runner/run-webviews-tests.sh" || true
@@ -3012,7 +3012,7 @@ jobs:
           [[ "$started" =~ ^[0-9]+$ ]] || started=0
           stop_at=""
           if [ "$started" -gt 0 ]; then stop_at=$(( started + JOB_TIMEOUT_MINUTES * 60 - 120 )); fi
-          CMUX_WEB_TEST_FILES="$(cat "$RUNNER_TEMP/head-rerun-files")" \
+          CMUX_WEB_TEST_FILES="" CMUX_WEB_TEST_FILES_FROM="$(grep -q . "$RUNNER_TEMP/head-rerun-files" && echo "$RUNNER_TEMP/head-rerun-files")" \
             CMUX_WEB_TEST_STOP_AT="$stop_at" \
             CMUX_WEB_TEST_RESULTS="$HEAD_RERUN" \
             env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
