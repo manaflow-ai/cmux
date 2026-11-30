@@ -78,7 +78,7 @@ extension RemoteTmuxControlConnection {
                 continuation.resume(
                     returning: .loaded(
                         historyRows: painted.historyRows,
-                        truncated: plan.isTruncated || painted.droppedRows > 0
+                        truncated: plan.isTruncated || painted.droppedRows > 0 || painted.mayHaveMissedOlderRows
                     )
                 )
             }
@@ -103,6 +103,7 @@ extension RemoteTmuxControlConnection {
                   loadsHistory: true
               )
         else { return false }
+        pendingPaneSeeds[paneId]![pendingPaneSeeds[paneId]!.count - 1].historyPlan = plan
         // Keyed by the seed id in the tracked-send table, so a stream reset fails
         // it with every other tracked block (``failPendingTrackedSends()``).
         trackedSendCompletions[seedID] = { [weak self] installed in
@@ -153,10 +154,17 @@ extension RemoteTmuxControlConnection {
     /// can still deliver it. A chunk the pending-seed budget cannot hold ends the seed:
     /// painting the screen without it would leave a hole in the history.
     func appendPaneSeedHistory(paneId: Int, seedID: UUID, lines: [String]) {
-        guard !lines.isEmpty,
-              pendingPaneSeeds[paneId]?.first?.id == seedID,
+        guard pendingPaneSeeds[paneId]?.first?.id == seedID,
               pendingPaneSeeds[paneId]?.first?.isCaptureInstalled == false,
               pendingPaneSeeds[paneId]?.first?.isOnAlternateScreen == false else { return }
+        // The first chunk to arrive is the oldest one.
+        if let plan = pendingPaneSeeds[paneId]![0].historyPlan {
+            pendingPaneSeeds[paneId]![0].historyPlan = nil
+            if plan.oldestChunkMayHaveMissedRows(returnedRows: lines.count) {
+                pendingPaneSeeds[paneId]![0].mayHaveMissedOlderHistory = true
+            }
+        }
+        guard !lines.isEmpty else { return }
         var rows = lines.map { line -> Data in
             var row = Data(line.utf8)
             row.append(contentsOf: [0x0d, 0x0a])

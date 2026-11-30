@@ -119,6 +119,7 @@ extension RemoteTmuxControlConnection {
                 painted: .init(
                     historyRows: completed.paintedHistoryRows,
                     droppedRows: completed.droppedHistoryRows,
+                    mayHaveMissedOlderRows: completed.mayHaveMissedOlderHistory,
                     onAlternateScreen: completed.isOnAlternateScreen
                 )
             )

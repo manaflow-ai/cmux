@@ -1,3 +1,4 @@
+import CmuxRemoteSession
 import Foundation
 
 /// Mutable control-channel state for one pane snapshot transaction.
@@ -19,6 +20,11 @@ struct RemoteTmuxPendingPaneSeed {
     var historyByteCount = 0
     /// History rows dropped from the oldest end to stay within the byte budget.
     var droppedHistoryRows = 0
+    /// A full-history load's capture plan, until its oldest chunk arrives and is checked
+    /// for rows that scrolled in past it.
+    var historyPlan: RemoteTmuxPaneHistoryPlan?
+    /// Set when the oldest chunk came back full, so history older than it may exist.
+    var mayHaveMissedOlderHistory = false
     /// History rows moved into `snapshot` when the screen capture was installed.
     var paintedHistoryRows = 0
     var catchUpOutput: [Data] = []

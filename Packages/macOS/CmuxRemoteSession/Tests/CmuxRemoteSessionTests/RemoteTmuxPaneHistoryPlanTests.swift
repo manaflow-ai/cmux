@@ -20,7 +20,9 @@ import Testing
             .init(start: "-4000", end: "-2001"),
             .init(start: "-2000", end: "-1"),
         ])
+        #expect(plan.chunks.map(\.rowCount) == [2_000, 2_000, 2_000])
         #expect(plan.historyRows == 5_000)
+        #expect(plan.growthRows == 1_000)
         #expect(!plan.isTruncated)
     }
 
@@ -43,6 +45,22 @@ import Testing
         }
     }
 
+    @Test func aFilledOldestChunkMayHaveMissedRowsThatScrolledIn() {
+        let plan = RemoteTmuxPaneHistoryPlan(
+            historySize: 5_000, paneWidth: 200, maximumCommandBlockBytes: 400_000 * 128)
+        // tmux held the 1,000 planned rows of the oldest chunk, or a few more.
+        #expect(!plan.oldestChunkMayHaveMissedRows(returnedRows: 1_000))
+        #expect(!plan.oldestChunkMayHaveMissedRows(returnedRows: 1_999))
+        // The chunk came back full, so rows may sit above it that this plan never reads.
+        #expect(plan.oldestChunkMayHaveMissedRows(returnedRows: 2_000))
+
+        // A truncated plan already says it left rows out.
+        let truncated = RemoteTmuxPaneHistoryPlan(
+            historySize: 250_000, paneWidth: 100, maximumCommandBlockBytes: Self.commandBlockBytes)
+        #expect(truncated.growthRows == 0)
+        #expect(!truncated.oldestChunkMayHaveMissedRows(returnedRows: truncated.chunks[0].rowCount))
+    }
+
     @Test func aWidePaneGetsShorterChunks() {
         let plan = RemoteTmuxPaneHistoryPlan(
             historySize: 300, paneWidth: 1_000, maximumCommandBlockBytes: Self.commandBlockBytes)
@@ -50,6 +68,7 @@ import Testing
         // 40 of them and starts 131 rows above its end.
         #expect(plan.chunks.map(\.end) == ["-261", "-130", "-1"])
         #expect(plan.chunks.first?.start == "-391")
+        #expect(plan.chunks.allSatisfy { $0.rowCount <= 131 })
     }
 
     @Test func aSmallerBlockLimitGivesShorterChunks() {
@@ -57,6 +76,7 @@ import Testing
         let plan = RemoteTmuxPaneHistoryPlan(
             historySize: 300, paneWidth: 1_000, maximumCommandBlockBytes: Self.commandBlockBytes / 2)
         #expect(plan.chunks.map(\.end) == ["-289", "-224", "-159", "-94", "-29", "-1"])
+        #expect(plan.chunks.allSatisfy { $0.rowCount <= 65 })
     }
 
     @Test func historyPastTheCapStartsAtTheCapAndSaysSo() {
@@ -79,9 +99,7 @@ import Testing
             let plan = RemoteTmuxPaneHistoryPlan(
                 historySize: historySize, paneWidth: width, maximumCommandBlockBytes: Self.commandBlockBytes)
             for chunk in plan.chunks {
-                let top = chunk.start == "-" ? historySize : -(Int(chunk.start) ?? 0)
-                let bottom = -(Int(chunk.end) ?? 0)
-                let bytes = (top - bottom + 1) * width * measuredBytesPerCell
+                let bytes = chunk.rowCount * width * measuredBytesPerCell
                 #expect(
                     bytes < Self.commandBlockBytes,
                     "width \(width): chunk \(chunk.captureArguments) can be \(bytes) bytes"
@@ -137,7 +155,7 @@ import Testing
             maximumBytes: 12 * 1_024 * 1_024, bytesPerRow: 82)
         #expect(plan.historyRows == 100_000)
         #expect(!plan.isTruncated)
-        #expect(plan.chunks.first?.start != "-")
+        #expect(plan.growthRows > 0)
     }
 
     @Test func theSampleOfTheDensestOutputStaysWithinItsBudget() {

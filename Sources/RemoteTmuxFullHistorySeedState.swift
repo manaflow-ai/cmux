@@ -28,6 +28,9 @@ struct RemoteTmuxPaintedFullHistory: Equatable {
     let historyRows: Int
     /// Oldest rows left out to stay within the byte budget.
     let droppedRows: Int
+    /// Whether the oldest history chunk came back full, so rows that scrolled into
+    /// history after the load was planned may lie past it.
+    var mayHaveMissedOlderRows = false
     /// Whether the pane was on the alternate screen when tmux ran the load's queue, so
     /// only its screen was painted.
     var onAlternateScreen = false
