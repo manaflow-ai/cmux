@@ -171,8 +171,7 @@ impl HubCarrier {
         mux::spawn_reopening(async move {
             // Read the book again until every name resolves, then every [`HOLD_NAME_RECHECK`]:
             // one read at start left a whole daemon's life unheld when the hub's first read
-            // came late (a 503) or a machine was not listed yet (ovh-2, 2026-11-30: 3 of 13
-            // starts in 2 h held neither or only one of cmux-cp-1/2).
+            // came late or a machine was not listed yet.
             let mut held: Vec<String> = Vec::new();
             let mut said: Option<(bool, Vec<String>)> = None;
             loop {
