@@ -37,7 +37,7 @@ drop_stale_shallow() {
   else
     printf '%s\n' "${kept[@]}" > "$file"
   fi
-  echo "shallow boundaries: $(wc -l < "$file" 2>/dev/null || echo 0) left of the ones checkout wrote" >&2
+  echo "shallow boundaries whose parents are missing: ${#kept[@]} (an incremental fetch when 0)" >&2
 }
 drop_stale_shallow
 # A reused pool workspace can hold full history already, and --unshallow refuses a complete repository.
