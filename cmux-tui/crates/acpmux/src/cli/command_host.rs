@@ -45,6 +45,10 @@ pub enum PeerCmd {
         /// For a build or test suite: only build machines.
         #[arg(long)]
         build: bool,
+        /// Leave this machine out (repeatable): one that just refused a start you made from
+        /// the pick, as `new --machine auto` leaves out a machine whose remote chain refused it.
+        #[arg(long, value_name = "MACHINE")]
+        skip: Vec<String>,
     },
     /// The lane hosts as one cell (RFD 0181): each one's live sessions against its lane cap,
     /// the hosts past it, and the ones fleet-registry.json keeps work off (held or stopped)
