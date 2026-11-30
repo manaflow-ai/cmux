@@ -116,8 +116,8 @@ public final class SidebarModel {
     /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the moved
     /// active row; nil, none waits. Changes from others never move the view (DESIGN.md scroll reveal, cx-ml98q).
     @ObservationIgnored public private(set) var userMoveRevision: UInt64?
-    /// Members a collapsed group keeps drawing after the selection left them, until it folds or opens (a click moves no row).
-    @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:]
+    /// Rows the selection left that keep drawing: a collapsed group's members, shown agent sessions (``keptStartedRows``).
+    @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:], lookedStarted: Set<WorkspaceID> = []
     /// The user moved rows: the structural set that shows the move may reveal the active row.
     public func noteUserMove() {
         userMoveRevision = sectionsRevision

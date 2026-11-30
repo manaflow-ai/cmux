@@ -365,9 +365,8 @@ public final class SidebarSessionTree {
     public var drawn: SidebarSessionTreeState? { drawn(keeping: []) }
 
     /// ``drawn`` with `selection` drawn too: while agent-started sessions hide (``showsStarted`` off), a selected one
-    /// (opened from Command-K, a notification, the needs-you tray or its parent chat's list) shows under its parent
-    /// until the selection moves on. Only selected sessions that have a parent change the answer, so selecting a
-    /// person's row lays nothing out again.
+    /// (Command-K, a notification, the needs-you tray, its parent chat's list) shows as its own row, and stays after
+    /// the selection moves on (`SidebarModel.keptStartedRows`). Only sessions with a parent change the answer.
     public func drawn(keeping selection: Set<WorkspaceID>) -> SidebarSessionTreeState? {
         let hides = !showsStarted
         return state.map { live in
