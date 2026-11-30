@@ -67,6 +67,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
+import proof_model_stub  # noqa: E402
 from app_launch_env import launch_env  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
@@ -100,6 +101,9 @@ parser.add_argument("--login", choices=("", "none", "machine", "pass"), default=
 parser.add_argument("--cache-claude-login", action="store_true",
                     help="store CLAUDE_CODE_OAUTH_TOKEN (environment only) as the signed-in account's cached Claude "
                          "login for this run, the one a start copies to the account's own machine; removed at the end")
+parser.add_argument("--model-stub", action="store_true",
+                    help="the agent's model is the shared model stub on the machine (proof_model_stub.py), not "
+                         "Anthropic or OpenAI: a made-up login, and the stub plays the turn a real agent makes")
 args = parser.parse_args()
 
 
@@ -114,7 +118,11 @@ def claude_chat(agent: str) -> bool:
 # A Claude login serves only a Claude chat: a Codex proof (its login is CODEX_AUTH_JSON) neither checks nor picks one, so
 # a spent Claude pool never fails it (run 46278387862: the codex prod proof stopped at "pick claude login", HTTP 429).
 CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
-CLAUDE_TOKEN = claude_login_cache.token_from(os.environ) if CACHE_CLAUDE_LOGIN else ""
+# --model-stub: a made-up login (no real credential exists); the stub checks it reached the agent process.
+CLAUDE_TOKEN = ((proof_model_stub.claude_login() if args.model_stub else claude_login_cache.token_from(os.environ))
+                if CACHE_CLAUDE_LOGIN else "")
+if args.model_stub and args.empty_folder:
+    parser.error("--model-stub plays the browser and folder-read turn; --empty-folder's this_folder turn is not scripted")
 if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
@@ -159,7 +167,7 @@ ENV.pop(claude_login_cache.TOKEN_ENV, None)
 ENV.pop(claude_login_cache.POOL_ENV, None)
 ENV.pop(claude_login_cache.JOURNEY_TOKEN_ENV, None)
 # The Codex login goes only to the import's 0600 file (codex_chatgpt_import.py); no CLI call inherits it.
-CODEX_AUTH = os.environ.get("CODEX_AUTH_JSON", "")
+CODEX_AUTH = proof_model_stub.codex_login() if args.model_stub else os.environ.get("CODEX_AUTH_JSON", "")
 ENV.pop("CODEX_AUTH_JSON", None)
 # A Codex chat's imported chatgpt-plan connection (codex_chatgpt_import.Import), cleared in finish() after the quit.
 CODEX_IMPORT = None
@@ -1187,7 +1195,8 @@ if args.paused_capture:
 
 if CACHE_CLAUDE_LOGIN:
     # The first login of the pool whose account still has quota (claude_login_cache.pick), before any machine.
-    CLAUDE_TOKEN, rotation = claude_login_cache.pick(os.environ)
+    CLAUDE_TOKEN, rotation = ((CLAUDE_TOKEN, ["made-up login for the model stub"]) if args.model_stub
+                              else claude_login_cache.pick(os.environ))
     evidence["claude_login"]["rotation"] = rotation
     if not CLAUDE_TOKEN:
         record("pick claude login", 1, "", "infra: claude login spent: every slot is spent or refused: " + "; ".join(rotation))
@@ -1243,6 +1252,34 @@ if FOLDER_PROOF_DIR:
     if code != 0:
         finish("fail: trust proof folder")
     FOLDER_TRUSTED = True
+STUB_NONCE = secrets.token_hex(8)
+if args.model_stub:
+    stub_started = time.monotonic()
+    code, out_text, err = cmux("cloud", "new-machine", "--name", args.tag, "--json", timeout=180)
+    stub_machine = (parsed(out_text) if code == 0 else {}).get("machine_id") \
+        or (error_object(err, out_text).get("details") or {}).get("machine_id") \
+        or poll(600, 10, lambda: machine_by_title(args.tag).get("machine_id"))
+    record("cloud new-machine (for the model stub)", 0 if stub_machine else (code or 1), "",
+           "" if stub_machine else failure_text(err, out_text), machine_id=clean(stub_machine or "") or None,
+           elapsed_ms=round((time.monotonic() - stub_started) * 1000))
+    if not stub_machine:
+        finish("fail: cloud new-machine made no machine for the model stub")
+    running = poll(900, 10, lambda: (lambda s: s if s == "running" else "")(str(machine_status(stub_machine)[1].get("status") or "")))
+    record("machine running (model stub)", 0 if running else 1, "", "" if running else "the machine never reached running")
+    if not running:
+        kill_titled(stub_machine, args.tag)
+        finish("fail: the model stub's machine never reached running")
+    turn_script = proof_model_stub.script(BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
+                                          FOLDER_PROOF_FILE if FOLDER_PROOF_DIR else None)
+    install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script)
+    code, out_text, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in parsed(r[1]).get("stdout", "") else None)(
+        cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", install, "--json", timeout=120))) \
+        or (1, "", "the model stub did not start on the machine in 120 s")
+    said = parsed(out_text).get("stdout", "") if code == 0 else ""
+    record("model stub on the machine", 0 if "stub-ready" in said else 1, clean(said[-400:]), err if code else "")
+    if "stub-ready" not in said:
+        kill_titled(stub_machine, args.tag)
+        finish("fail: model stub on the machine")
 chat_started = time.monotonic()
 chat_deadline = chat_started + 600
 while True:  # bounded: the same start-chat again while its machine is still being made
@@ -1324,10 +1361,24 @@ if args.empty_folder and FOLDER_PROOF_DIR:
     record("empty folder projection proof", 0 if empty_proof["word_matches"] and empty_proof["projected_said"] == "true" else 1,
            "", "", empty_folder_proof=empty_proof)
 
+# 4c. --model-stub: the agent's model requests reached the stub, each with the login this run passed.
+stub_ok, stub_cause = True, ""
+if args.model_stub:
+    log_code, log_out, log_err = (cmux("cloud", "exec", "--target", f"machine:{machine}", "--command",
+                                       proof_model_stub.LOG_COMMAND, "--json", timeout=120)
+                                  if machine else (1, "", "no machine to read the stub log on"))
+    want = proof_model_stub.bearer(claude_chat(args.agent), CLAUDE_TOKEN if claude_chat(args.agent) else CODEX_AUTH)
+    stub_ok, stub_cause, stub_summary = proof_model_stub.verdict(
+        parsed(log_out).get("stdout", "") if log_code == 0 else "", want)
+    record("model stub route", 0 if stub_ok else 1, "", "" if stub_ok else f"cause: {stub_cause}",
+           model_stub={"verdict": stub_cause, **stub_summary})
+
 # 5. The machine the chat made goes, pass or fail.
 killed = kill_titled(machine, args.tag) if machine else False
 evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
 
+if not stub_ok:
+    finish(f"fail: model stub route: {stub_cause}")
 if not (code == 0 and reply_text):
     finish("fail: cloud start-chat gave no reply")
 if empty_proof is not None and empty_proof["projected_said"] != "true":
