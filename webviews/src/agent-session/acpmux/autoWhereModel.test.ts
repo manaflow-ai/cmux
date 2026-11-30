@@ -97,7 +97,12 @@ test("from a chat on a Cloud machine, Auto sends the parent and this start's key
     { parent: parent!, key: "k1" },
   );
   expect(asked).toEqual([
-    { where: "auto", targets: [{ place: "cloud", headroom: "room" }], parent: { machine: "vm_a", fork: true }, key: "k1" },
+    {
+      where: "auto",
+      targets: [{ place: "cloud", headroom: "room" }],
+      parent: { machine: "vm_a", fork: true },
+      key: "k1",
+    },
   ]);
   // A machine whose record says no fork, or one the list does not hold yet: sent unforkable, the daemon keeps the warm path.
   expect(autoParent("vm_b", machines)).toEqual({ machine: "vm_b", fork: false });
