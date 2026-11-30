@@ -369,8 +369,8 @@ extension CloudStartChat {
             guard let host = services?.agentTabs.host as? AcpmuxHost,
                   let environment = try? await host.readyEnvironment() else { return nil }
             let (changes, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-            let socket = environment.watchConnections(onEnd: { continuation.finish() },
-                                                      onReady: { continuation.yield(()) }) { _ in continuation.yield(()) }
+            let socket = environment.watchConnectionChanges(onEnd: { continuation.finish() },
+                                                            onReady: { continuation.yield(()) }) { continuation.yield(()) }
             continuation.onTermination = { _ in socket.cancel() }
             return changes
         }
@@ -379,9 +379,9 @@ extension CloudStartChat {
         services.cloud.setup.claudeMachines = { [weak services] in
             services.map { app in app.machines.cloud.filter { app.cloud.listedMachineIDs.contains($0.machineID) }.map(\.machine) } ?? []
         }
-        services.cloud.setup.readClaudeMachineLogin = { [weak services] id in
-            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.liveIdentity != nil else { return false }
-            return await AgentSessionAttachClient.isClaudeSignedIn(endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
+        services.cloud.setup.readMachineLogin = { [weak services] id, agent in
+            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.isLive else { return false }
+            return await AgentSessionAttachClient.isAgentSignedIn(agent, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
                                                                   ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink)
         }
         services.cloud.setup.machineHarnesses = { [weak services] id in
