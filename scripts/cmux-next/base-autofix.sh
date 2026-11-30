@@ -137,6 +137,20 @@ frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a pat
   return "$hit"
 }
 
+# A repair's cargo build or test, bounded by CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S seconds (0 or unset: no limit).
+# The base autofix sets it (base-autofix-repair.sh): on its JIT runner nothing is warm, and run 46301641807 spent 32
+# minutes compiling acpmux's tests cold for a bless that then failed, with the job's commit and push still ahead. Past
+# the budget the step fails like any other, so its files are put back and it is left; the line it adds to the step's
+# log names the budget for the left: message.
+cargo_step() {
+  local budget="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-0}" status=0
+  [[ "$budget" =~ ^[0-9]+$ ]] || budget=0
+  if ((budget == 0)); then cargo "$@"; return; fi
+  timeout --kill-after=30 "$budget" cargo "$@" || status=$?
+  if ((status == 124 || status == 137)); then echo "error: cargo $1 ran past its ${budget}s budget (no warm build)"; fi
+  return "$status"
+}
+
 # 1. Generated files.
 if [[ -n "$generated" && -d "$generated" ]]; then
   while IFS= read -r -d '' file; do
@@ -592,7 +606,7 @@ if (( sdk )) && [[ -f "$repo/cmux-tui/crates/cmux-api-compat/Cargo.toml" ]]; the
   else
     abi_before="$(mktemp)" abi_log="$(mktemp)"
     cp "$repo/$daemon_surface" "$abi_before"
-    if (cd "$repo/cmux-tui" && cargo run --locked -p cmux-api-compat --bin api-compat-check -- --write >"$abi_log" 2>&1); then
+    if (cd "$repo/cmux-tui" && cargo_step run --locked -p cmux-api-compat --bin api-compat-check -- --write >"$abi_log" 2>&1); then
       if ! cmp -s "$abi_before" "$repo/$daemon_surface"; then
         echo "fixed: refreshed $daemon_surface"
       fi
@@ -618,7 +632,7 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
     echo "left: $acpmux_spec not blessed (no cargo on PATH)"
   else
     ir_log="$(mktemp)"
-    if (cd "$repo/cmux-tui" && ACPMUX_PROTOCOL_BLESS=1 cargo test --locked -p acpmux --lib -- protocol:: >"$ir_log" 2>&1); then
+    if (cd "$repo/cmux-tui" && ACPMUX_PROTOCOL_BLESS=1 cargo_step test --locked -p acpmux --lib -- protocol:: >"$ir_log" 2>&1); then
       for rel in "${acpmux_ir_files[@]}"; do
         git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
         if frozen "$rel"; then
@@ -650,7 +664,7 @@ if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Ca
     echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
   else
     phone_log="$(mktemp)"
-    if (cd "$repo/cmux-next-ios/rust" && CMUX_UPDATE_PHONE_API=1 cargo test --locked -p cmux-mobile-host --test phone_api_contract >"$phone_log" 2>&1); then
+    if (cd "$repo/cmux-next-ios/rust" && CMUX_UPDATE_PHONE_API=1 cargo_step test --locked -p cmux-mobile-host --test phone_api_contract >"$phone_log" 2>&1); then
       for rel in "${phone_api_files[@]}"; do
         git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
         if frozen "$rel"; then
@@ -684,7 +698,7 @@ if [[ -f "$repo/cmux-tui/crates/cmux-config/tests/published_keys.rs" && -f "$rep
     echo "left: $published_keys not checked (no cargo on PATH)"
   else
     keys_log="$(mktemp)"
-    if (cd "$repo/cmux-tui" && CMUX_PUBLISHED_KEYS_WRITE=1 cargo test --locked -p cmux-config --test published_keys >"$keys_log" 2>&1); then
+    if (cd "$repo/cmux-tui" && CMUX_PUBLISHED_KEYS_WRITE=1 cargo_step test --locked -p cmux-config --test published_keys >"$keys_log" 2>&1); then
       if ! git -C "$repo" diff --quiet -- "$published_keys"; then
         if frozen "$published_keys"; then
           git -C "$repo" checkout --quiet -- "$published_keys"

@@ -3212,7 +3212,12 @@ def supported_parts_at(sha):
         elif need == "web-ui-flat":
             ok = has_path(sha, f"{FLAT_100K_BENCH}")
         elif need == "web-ui-ladder":
-            ok = has_path(sha, f"{SIM_LADDER_BENCH}")
+            # Three parts share the bench file, each its own entry of the suite, and an entry can land later than the
+            # file (suite_has_bench).
+            suite = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{WEBUI_SUITE}"],
+                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
+            ok = has_path(sha, f"{SIM_LADDER_BENCH}") and suite_has_bench(
+                suite.stdout if suite.returncode == 0 else None, suite_bench_of(p["name"]))
         elif need == "web-ui-god-curve":
             ok = has_path(sha, f"{GOD_CURVE_BENCH}")
         elif need == "web-ui-scroll-up":
@@ -3348,6 +3353,24 @@ DAEMON_RESTART = "scripts/measure/daemon-restart-linux.sh"
 COORD_SIM = "scripts/measure/coord-sim-linux.sh"
 COORD_SIM_DRIVE = "cmux-tui/crates/coord-sim/src/drive.rs"
 COORD_SIM_STUB = "not built yet"
+
+
+def suite_bench_of(part):
+    """The web-ui-suite.ts entry a Linux part runs alone (`--only NAME` in linux_bench_runs), or None (pure)."""
+    cmd = (linux_bench_runs(ROOT, part).get("suite") or ([],))[0]
+    return cmd[cmd.index("--only") + 1] if "--only" in cmd and cmd.index("--only") + 1 < len(cmd) else None
+
+
+def suite_has_bench(suite_source, bench):
+    """web-ui-suite.ts at a commit (its text, None when the commit has no such file) lists the entry `bench` (pure).
+
+    The bench file is not enough: sim-ladder.bench.ts serves sim-ladder, sim-fidelity and sim-ladder-500, and
+    web-ui-ladder-500 needed only the file. 2026-11-29: cmux#68221 (18:06Z) added the sim-ladder-500 entry and the
+    part; at 18:17Z the cron gave up the 28 Mac parts still to do of tip e21b12629599 for ea55962b89f8 (11:48Z)
+    ("web-ui-ladder-500 never produced a reading; ea55962b89f8 has it"), where the suite then answered
+    `web-ui-suite: unknown bench sim-ladder-500` (run 46295522453): a Mac pass thrown away for a part that could not
+    run, and a tip measurement that could not finish, 349 h after the last one that did (#24569)."""
+    return bool(bench and isinstance(suite_source, str) and re.search(rf'name:\s*"{re.escape(bench)}"', suite_source))
 
 
 def coord_sim_ready(has_script, drive_source):
