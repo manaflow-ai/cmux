@@ -1628,6 +1628,8 @@ class PresenceConditionTests(unittest.TestCase):
                         'needs.decide.outputs.track': 'nightly-next',
                         'vars.CI_NIGHTLY_MINI': mini,
                         'vars.CI_NIGHTLY_SIGN_RUNNER': 'glaeda-trusted-next-signing',
+                        # #69145: republish-nightly-deltas keeps the signer only with this switch on.
+                        'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on',
                     })
                     if isinstance(route, list):
                         self.assertEqual(route, ['glaeda-trusted-next-signing', 'glaeda-nightly-mini'])

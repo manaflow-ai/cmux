@@ -81,7 +81,10 @@ class SigningOnCmux15Test(unittest.TestCase):
                 context = never_blacksmith.sample(source, rng)
                 context.update({"github.event_name": "push", "github.ref": "refs/heads/nightly-next",
                                 "github.ref_name": "nightly-next", "vars.CI_NIGHTLY_MINI": "",
-                                "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)), "github.run_attempt": 1})
+                                "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)), "github.run_attempt": 1,
+                                # #69145: republish-nightly-deltas signs only with its switch on; its default route
+                                # (off the signer) is tests/test_nightly_next_republish_off_signer.py's.
+                                "vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": "on"})
                 outputs = [ref for ref in context if ref.endswith((".outputs.sign_owned", ".outputs.sign_owned_pool",
                                                                    ".outputs.pin"))]
                 for ref in context:
@@ -113,7 +116,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                     context.update({"github.event_name": event, "github.ref": ref,
                                     "github.ref_name": ref.removeprefix("refs/heads/"),
                                     "vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice(("", LABEL, *DRIFTED)),
-                                    "vars.CI_NIGHTLY_MINI": ""})
+                                    "vars.CI_NIGHTLY_MINI": "", "vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": "on"})
                     expected = evaluate(parse_expression(
                         earlier.strip().removeprefix("${{").removesuffix("}}").strip()), context)
                     with self.subTest(job=name, event=event, ref=ref):
@@ -166,7 +169,10 @@ class SigningOnCmux15Test(unittest.TestCase):
                                 "vars.CI_NIGHTLY_SIGNING_POOL": rng.choice((LABEL, "", *DRIFTED)),
                                 "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-26.6",
                                 "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6",
-                                "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"})
+                                "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro",
+                                # #69145: republish-nightly-deltas leaves the signer unless this is on; the route
+                                # under test here is its signer one.
+                                "vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": "on"})
                 value = route(name, context)
                 if name in NIGHTLY_NEXT_ONLY_OWNED and context["github.ref"] != "refs/heads/nightly-next":
                     # Classic and RC: the one-job JIT VM (deleted after the job, so not shared), never a shared mini,
