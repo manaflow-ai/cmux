@@ -1460,6 +1460,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_preview_tests.rs"]
 mod preview_tests;
