@@ -375,8 +375,6 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
-      - scripts/blacksmith-testbox-source-mtimes.py
-      - scripts/lib/bun-options.sh
       - .cargo/config.toml
       # Scripts and actions its steps run (as on push).
       - scripts/install-rust-ci.sh
@@ -764,8 +762,6 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
-      - scripts/blacksmith-testbox-source-mtimes.py
-      - scripts/lib/bun-options.sh
       - .cargo/config.toml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - scripts/install-rust-ci.sh
@@ -7384,22 +7380,12 @@ jobs:
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-gcp-pr-control-jit-x64' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64') }} # ephemeral-required: holds a statuses write App token; ephemeral Blacksmith VM, checks nothing out
     timeout-minutes: 58
-    permissions:
-      contents: read
+    permissions: {}
     outputs:
       handoff: ${{ steps.wait.outputs.handoff }}
       # Why: note-519
       state: ${{ steps.wait.outputs.state }}
     steps:
-      - name: Check out CI step scripts
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            scripts/ci
-
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
@@ -7441,18 +7427,8 @@ jobs:
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-gcp-pr-control-jit-x64' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64') }} # ephemeral-required: holds a statuses write App token; ephemeral Blacksmith VM, checks nothing out
     timeout-minutes: 58
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - name: Check out CI step scripts
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            scripts/ci
-
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'

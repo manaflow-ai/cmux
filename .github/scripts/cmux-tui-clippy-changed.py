@@ -453,11 +453,7 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
     marker = Path(target) / SEED_MARKER if target else None
     if marker is None or not marker.is_file():
         return packages
-    # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
-    # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
-    # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
-    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
-        marker.unlink(missing_ok=True)
+    marker.unlink(missing_ok=True)
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]

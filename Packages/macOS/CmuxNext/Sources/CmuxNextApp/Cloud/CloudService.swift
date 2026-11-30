@@ -89,7 +89,6 @@ final class CloudService {
     @ObservationIgnored let sendTimelines = CloudSendTimelines()
     /// The last list or connection failure, for diagnostics and refusals.
     private(set) var lastError: String?
-    @ObservationIgnored private(set) var lastListFailure: CloudAppOpFailure? // the last list's refusal as the daemon answered it: a start reads a down link from it (CloudMoveFailure.linkDown)
     private(set) var planReadError: String? // the last failed plan read's reason, nil once one answers: the Chief's Computer tab shows it, not an upsell (#59902)
     private(set) var hasLoadedMachines = false
     /// Whom the loaded list is for (``listAccount`` when it landed).
@@ -505,7 +504,7 @@ final class CloudService {
         do {
             let list = try await appServerMachines()
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
-            (lastError, lastListFailure) = (nil, nil)
+            lastError = nil
             reconcile(list, read: read, connectsAtRead: connectsAtRead)
             readPlan(account: account)
             changes.listed(machines.cloud.map(\.machine)) { [weak self] in _ = await self?.refresh() }
@@ -516,7 +515,7 @@ final class CloudService {
             return true
         } catch {
             guard listGeneration == generation, auth.isSignedIn, listAccount == account, unavailableReason == nil, !Task.isCancelled else { return false }
-            (lastError, lastListFailure) = (CloudStrings.errorText(error), error as? CloudAppOpFailure)
+            lastError = CloudStrings.errorText(error)
             logger.error("machine list failed: \(CloudAppOpFailure.logText(error), privacy: .public)")
             // The plan is its own read: a list that fails (the API not answering at launch) must not
             // leave a paying account behind a paywall until the next list.

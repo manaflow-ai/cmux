@@ -125,8 +125,6 @@ on:
       - "cmux-tui/crates/cmux-phone-core/**"
       - "cmux-tui/crates/cmux-share-approval/**"
       - "cmux-tui/crates/cmux-vnc/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       # Reached through cmux-tui workspace dependencies (`name.workspace = true`), as check-app-ffi-pin.sh derives.
       - "cmux-tui/crates/cmux-app-host/**"
       - "cmux-tui/crates/cmux-egress/**"

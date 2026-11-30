@@ -955,9 +955,6 @@ export class MockSettingsProvider {
           if (run.machineName) await this.holdNamedClaudeStatus;
           return {};
         }
-        if (run.action === "checkGoogleLogin") {
-          return {};
-        }
         this.modelRuns.push(run);
         if (!this.models) throw new ProtocolError("cmux.settings.unavailable", "this host has no Models part");
         if (run.action === "signOutClaude" && this.claudeSignOutRefused)

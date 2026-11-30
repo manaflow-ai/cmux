@@ -164,14 +164,13 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 /// as for Claude and Codex.
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
-    Agent::parse(login_family(family)).filter(|a| {
-        matches!(a, Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode)
-    })
+    Agent::parse(login_family(family))
+        .filter(|a| matches!(a, Agent::Gemini | Agent::Grok | Agent::Cursor | Agent::OpenCode))
 }
 
-/// Antigravity signs in to its own store (under `~/.gemini`), which also holds its API key.
+/// Antigravity's API key is saved in Gemini's store and loaded at spawn.
 fn login_family(family: &str) -> &str {
-    family
+    if family == "antigravity" { "gemini" } else { family }
 }
 
 fn mark_credentials_changed(meta: &mut SessionMeta, at: u64) {

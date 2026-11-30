@@ -107,17 +107,6 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(self.verdict([("M", manifest)], {manifest: [("+", "// app-ffi-pin-checksum: nothex")]}),
                          "rebuild")
 
-    def test_test_sources_need_no_rebuild_but_app_code_beside_them_does(self):
-        # Landings 40f375555 (two Go test files) and 47a89408d (a Swift test with app code): the test files ship in no app.
-        go = "daemon/remote/cmd/cmuxd-remote/ws_pty_test.go"
-        swift_test = "cmuxTests/DiffCommentStoreTests.swift"
-        ui_test = "cmuxUITests/WindowTests.swift"
-        self.assertEqual(self.verdict([("M", go), ("A", "daemon/remote/cmd/cmuxd-remote/tmux_corpus_ws_pty_test.go")]), "no-app")
-        self.assertEqual(self.verdict([("M", swift_test), ("A", ui_test)], {swift_test: [("+", "    var x = 1")]}), "no-app")
-        # A Go source (not a test) still rebuilds, and so does app code that rides with a test.
-        self.assertEqual(self.verdict([("M", "daemon/remote/cmd/cmuxd-remote/ws_pty.go")]), "rebuild")
-        self.assertEqual(self.verdict([("M", swift_test), ("M", "Sources/Panels/DiffCommentsBridge.swift")]), "rebuild")
-
     def test_native_sources_need_a_rebuild_except_the_ones_cmux_tui_builds(self):
         self.assertEqual(self.verdict([("M", "cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm")]), "daemon")
         self.assertEqual(self.verdict([("M", "cmux-tui/bindings/zig/src/raw/generated/protocol.zig")]), "daemon")

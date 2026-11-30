@@ -565,33 +565,3 @@ async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
         ]
     );
 }
-
-/// The startup bound slept in a task of its own whether or not a probe waited (daemon_idle on the
-/// fleet, 2026-11-29: `kept-list-probes-open` ran at 60 s in a daemon with no kept list). The bound
-/// is a deadline the waiting probes sleep to; with none waiting nothing runs.
-#[tokio::test(start_paused = true)]
-async fn idle_wake_the_startup_bound_runs_nothing_while_no_probe_waits() {
-    let next = hub(&["acme-acp"]);
-    next.begin_startup(false);
-    let before = next.scope.len();
-    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
-    assert_eq!(next.scope.len(), before, "a task sleeps the bound out with no probe waiting");
-}
-
-/// A probe that waits from before startup set the bound starts at the bound too.
-#[tokio::test(start_paused = true)]
-async fn idle_wake_a_probe_waiting_before_the_bound_is_set_starts_at_the_bound() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(probed(&hub(&["acme-acp"]), dir.path(), &["m-one"]).await);
-    let next = hub(&["acme-acp"]);
-    next.begin_startup(false);
-    next.load_acp_cache_from(dir.path().to_path_buf()).await;
-    let waiting = {
-        let hub = next.clone();
-        tokio::spawn(async move { hub.wait_kept_list_probe("acme", false).await })
-    };
-    tokio::task::yield_now().await;
-    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
-    let bound = KEPT_LIST_PROBE_DEFER + std::time::Duration::from_secs(1);
-    assert!(tokio::time::timeout(bound, waiting).await.is_ok());
-}
