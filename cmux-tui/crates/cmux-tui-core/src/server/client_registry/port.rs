@@ -70,7 +70,7 @@ impl ClientsPort for ClientRegistry {
     }
 
     fn forget_surface_attach_epoch(&self, surface: SurfaceId) {
-        ClientRegistry::forget_surface_attach_epoch(self, surface)
+        ClientRegistry::forget_surface_attach_epoch(self, surface);
     }
 
     fn surface_attachment_is_retired_without_current(
@@ -82,7 +82,7 @@ impl ClientsPort for ClientRegistry {
     }
 
     fn set_detach_waker(&self, waker: Box<dyn Fn() + Send + Sync + 'static>) {
-        ClientRegistry::set_detach_waker(self, waker)
+        ClientRegistry::set_detach_waker(self, waker);
     }
 
     fn record_size(
@@ -96,7 +96,7 @@ impl ClientsPort for ClientRegistry {
     }
 
     fn restore_size(&self, client: u64, surface: SurfaceId, size: Option<(u16, u16)>) {
-        ClientRegistry::restore_size(self, client, surface, size)
+        ClientRegistry::restore_size(self, client, surface, size);
     }
 
     fn restore_size_and_report_order(
@@ -106,11 +106,11 @@ impl ClientsPort for ClientRegistry {
         size: Option<(u16, u16)>,
         report_order: Option<u64>,
     ) {
-        ClientRegistry::restore_size_and_report_order(self, client, surface, size, report_order)
+        ClientRegistry::restore_size_and_report_order(self, client, surface, size, report_order);
     }
 
     fn set_report_order(&self, client: u64, surface: SurfaceId, report_order: u64) {
-        ClientRegistry::set_report_order(self, client, surface, report_order)
+        ClientRegistry::set_report_order(self, client, surface, report_order);
     }
 
     fn sizing_identity(&self, client: u64) -> Option<ClientSizingIdentity> {
@@ -123,7 +123,7 @@ impl ClientsPort for ClientRegistry {
         runtime: SurfaceId,
         size_state: &TerminalSizingState,
     ) {
-        ClientRegistry::send_size_state(self, surface, runtime, size_state)
+        ClientRegistry::send_size_state(self, surface, runtime, size_state);
     }
 
     fn supports_capability(&self, client: u64, capability: &str) -> bool {
@@ -147,7 +147,7 @@ impl ClientsPort for ClientRegistry {
     }
 
     fn notify_client_presence(&self) {
-        ClientRegistry::notify_client_presence(self)
+        ClientRegistry::notify_client_presence(self);
     }
 
     fn main_frontend_connected(&self) -> bool {
@@ -159,7 +159,7 @@ impl ClientsPort for ClientRegistry {
     }
 
     fn kept_seat_ended(&self, connections: &crate::diagnostics::ConnectionStats) {
-        ClientRegistry::kept_seat_ended(self, connections)
+        ClientRegistry::kept_seat_ended(self, connections);
     }
 
     fn begin_daemon_handoff(&self, requesting_client: u64, force: bool) -> anyhow::Result<()> {
@@ -189,4 +189,33 @@ impl ClientsPort for ClientRegistry {
     fn daemon_handoff_held_by(&self, client: u64) -> bool {
         ClientRegistry::daemon_handoff_held_by(self, client)
     }
+
+    #[cfg(test)]
+    fn set_input_lane_for_test(&self, on: bool) {
+        ClientRegistry::set_input_lane_for_test(self, on)
+    }
+
+    #[cfg(test)]
+    fn attach_test_stream(&self, surface: SurfaceId) -> u64 {
+        ClientRegistry::attach_test_stream(self, surface)
+    }
+
+    #[cfg(test)]
+    fn note_test_frontend(&self) {
+        ClientRegistry::note_test_frontend(self)
+    }
+
+    #[cfg(test)]
+    fn connect_test_frontend(&self) -> u64 {
+        ClientRegistry::connect_test_frontend(self)
+    }
+
+    #[cfg(test)]
+    fn detach_test_client(&self, client: u64) {
+        ClientRegistry::detach_test_client(self, client)
+    }
 }
+
+#[cfg(test)]
+#[path = "port_tests.rs"]
+mod tests;
