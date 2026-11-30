@@ -128,7 +128,7 @@ export function installStabilityProbe(options: {
   }) as typeof w.setInterval;
   w.requestAnimationFrame = (callback: FrameRequestCallback) => {
     // A stack per frame request only inside the window: outside it, frames are the page's load and not counted.
-    const error = counting ? new Error() : undefined;
+    const error = new Error(); // DIAG
     return raf((time) => {
       if (counting) note("frames", error);
       callback(time);
