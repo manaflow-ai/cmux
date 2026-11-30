@@ -60,6 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$KEY_GLASS_KEYS" in ''|*[!0-9]*) echo "keys must be a number" >&2; exit 2 ;; esac
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-mobile-link --test key_glass_probe -- --nocapture --test-threads=1 2>&1 \
             | tee "$RUNNER_TEMP/probe.log"
           grep '^KEY_GLASS ' "$RUNNER_TEMP/probe.log" | sed 's/^KEY_GLASS //' > "$RUNNER_TEMP/key-glass.jsonl"
