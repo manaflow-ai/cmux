@@ -4,9 +4,11 @@ import CmuxNextCompat
 import CmuxVisibleRows
 
 /// The result list: an `NSTableView` with reused row views. Only visible
-/// rows exist. Results apply in place by id without animation (no flicker,
-/// ``setSections(_:)``), configuring only mounted rows whose content changed;
-/// selection and hover update just the affected row views.
+/// rows exist. New results update the rows on screen in place without
+/// animation (no flicker, ``setSections(_:)``); selection and hover update
+/// just the affected row views.
+/// Rows that keep their ids move by id, and a mounted kept row is configured
+/// again only when what it draws changed.
 final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableViewDelegate {
     enum DisplayRow {
         case header(String)
@@ -45,7 +47,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     var onMiddleClick: ((String) -> Void)?
 
     /// Internal for the render count tests.
-    let table = PaletteTableView()
+    private let table = PaletteTableView()
+    /// The table, for tests that read its rows.
+    var shownTable: NSTableView { table }
     /// The row a middle press went down on (`onMiddleClick`).
     private var middlePressID: String?
     private var rows: [DisplayRow] = []
@@ -53,6 +57,8 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     /// The header and result row heights the table holds (``rowHeights``): rows kept in place keep theirs, so
     /// results set under other heights (a settings change no text size or window size follows) reload.
     private var heldHeights: [CGFloat] = []
+    /// The row ids the table holds, in order (``apply(from:oldRows:)``).
+    private var heldKeys: [String] = []
     private var selectedID: String?
     private var hoveredID: String?
     /// No rubber band while every result fits.
@@ -114,10 +120,8 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         var keys: [String] = []
         var index: [String: Int] = [:]
         for section in sections {
-            if !section.title.isEmpty {
-                rows.append(.header(section.title))
-                keys.append(Self.headerKey(section.id))
-            }
+            if !section.title.isEmpty { rows.append(.header(section.title)) }
+            if !section.title.isEmpty { keys.append(Self.headerKey(section.id)) }
             for row in section.rows {
                 index[row.id] = rows.count
                 rows.append(.item(row))
@@ -127,15 +131,17 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         // The model hands every result each version: mapping them to rows and ids is the one pass over N
         // (an index update; no row is configured or measured for it). The diff adds the ids it hashed.
         listWork.walked(rows.count)
-        let oldRows = self.rows, oldKeys = rowKeys, heights = rowHeights
+        let shown = self.rows, heights = rowHeights
         let toggleStyle = PaletteTunables.toggleStyle.value
         self.rows = rows
         rowKeys = keys
         rowIndexByID = index
-        if heights != heldHeights || toggleStyle != appliedToggleStyle || !apply(from: oldKeys, oldRows: oldRows) {
-            table.reloadData()
-        }
-        (heldHeights, appliedToggleStyle) = (heights, toggleStyle)
+        // A new toggle style draws every row again.
+        if toggleStyle != appliedToggleStyle { heldHeights = [] }
+        if heights != heldHeights || !updateInPlace(from: shown) { table.reloadData() }
+        heldHeights = heights
+        heldKeys = keys
+        appliedToggleStyle = toggleStyle
         syncTableSelection()
         // Size the table now, not at the next display, so the rubber band
         // matches the new results before the next scroll event.
@@ -160,6 +166,38 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         table.enumerateAvailableRowViews { _, row in mounted.append(row) }
         let changed = diff.rowsToReconfigure(mounted) { old, new in !Self.drawsSame(oldRows[old], rows[new]) }
         if !changed.isEmpty { table.reloadData(forRowIndexes: IndexSet(changed), columnIndexes: IndexSet(integer: 0)) }
+        return true
+    }
+
+    /// Shows `rows` in the rows the table has, when they keep the shape of `shown` (a header where a header was, a
+    /// result where a result was, so every height stays): each row view and cell the table holds is configured again
+    /// with its new row, as a reused one is, and rows past the old end are inserted or removed. False when the shape
+    /// changed (the caller reloads). A reload took every row out of the table and made each one again, with its first
+    /// layout: every palette open (its first frame, then the full list after it) paid that for rows it already showed.
+    private func updateInPlace(from shown: [DisplayRow]) -> Bool {
+        // By id first: kept ids move, and a kept row is configured only when it draws differently.
+        if apply(from: heldKeys, oldRows: shown) { return true }
+        let kept = min(shown.count, rows.count)
+        guard kept > 0, table.numberOfRows == shown.count,
+              (0..<kept).allSatisfy({ shown[$0].isHeader == rows[$0].isHeader }) else { return false }
+        if rows.count > shown.count {
+            table.insertRows(at: IndexSet(integersIn: shown.count..<rows.count), withAnimation: [])
+        } else if rows.count < shown.count {
+            table.removeRows(at: IndexSet(integersIn: rows.count..<shown.count), withAnimation: [])
+        }
+        var stale = IndexSet()
+        table.enumerateAvailableRowViews { rowView, row in
+            // Rows past the kept ones were just inserted (made for their rows); -1 is a row view leaving.
+            guard (0..<kept).contains(row) else { return }
+            if let rowView = rowView as? PaletteTableRowView {
+                // Another row in this place: a hover fade asked for the old one is dropped, as on reuse.
+                if shown[row].key != rows[row].key { rowView.dropPendingFade() }
+                style(rowView, row: row)
+            }
+            if !fill(table.view(atColumn: 0, row: row, makeIfNecessary: false), row: row) { stale.insert(row) }
+        }
+        // A cell of another kind than its row's (none expected while the shape holds) is asked for again.
+        if !stale.isEmpty { table.reloadData(forRowIndexes: stale, columnIndexes: IndexSet(integer: 0)) }
         return true
     }
 

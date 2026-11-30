@@ -87,7 +87,7 @@ struct PaletteListVisibleRowsTests {
         #expect(f.list.listWork.take().rowsConfigured == 0)
         f.show(Array(PaletteListRows.rows(n).dropFirst()))
         // The header, then item1...: item6 is row 6.
-        #expect(f.list.table.selectedRow == 6)
+        #expect(f.list.shownTable.selectedRow == 6)
     }
 
     /// Typing over 10,000 results: each keystroke's new results reach the list and draw (set, lay out, display,
@@ -170,7 +170,7 @@ struct PaletteListVisibleRowsTests {
     }
 
     var viewportRows: Int {
-        let range = list.table.rows(in: list.table.visibleRect)
+        let range = list.shownTable.rows(in: list.shownTable.visibleRect)
         return range.length
     }
 
@@ -184,7 +184,7 @@ struct PaletteListVisibleRowsTests {
     /// From the middle of the list (that move is not measured), one row down.
     func scrollOneRow() async throws -> Bool {
         let clip = list.contentView
-        let maxY = max(0, list.table.frame.height - clip.bounds.height)
+        let maxY = max(0, list.shownTable.frame.height - clip.bounds.height)
         guard maxY > 0 else { return false }
         scroll(to: min(maxY / 2, 2_000))
         _ = list.listWork.take()
@@ -206,9 +206,9 @@ struct PaletteListVisibleRowsTests {
 
     /// The mounted rows' text, by row, against what `rows` lists there.
     func expectMountedRows(match rows: [PaletteRow], sourceLocation: SourceLocation = #_sourceLocation) {
-        #expect(list.table.numberOfRows == rows.count + 1, sourceLocation: sourceLocation)
-        list.table.enumerateAvailableRowViews { _, row in
-            let view = list.table.view(atColumn: 0, row: row, makeIfNecessary: false)
+        #expect(list.shownTable.numberOfRows == rows.count + 1, sourceLocation: sourceLocation)
+        list.shownTable.enumerateAvailableRowViews { _, row in
+            let view = list.shownTable.view(atColumn: 0, row: row, makeIfNecessary: false)
             if row == 0 {
                 #expect((view as? PaletteSectionHeaderCell)?.title == "Results", sourceLocation: sourceLocation)
             } else {
