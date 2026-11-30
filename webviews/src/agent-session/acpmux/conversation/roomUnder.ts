@@ -100,6 +100,8 @@ export type RoomUnderInput = {
   /// The rows' height from the newest prompt's top to the rows' end (`roomUnderRows`' `tail`); read
   /// only while room is held or kept. Absent: the kept room stays a fixed height.
   promptTail?: () => number;
+  /// A turn's end fold plays from this pass (`roomUnderRows` `folding`).
+  folding?: boolean;
   /// The room that puts the newest prompt, one this view sent, at the view's top while the view follows
   /// (Settings `agentPane.display.sendScrollsToTop`, off by default). Absent: none. Read only while following.
   sendTop?: () => number;
@@ -205,10 +207,16 @@ export function roomUnderRows(
     prompt: string | undefined;
     /// Read only while room is held or kept.
     tail?: () => number;
+    /// A turn's end fold plays from this pass (VirtualTranscript `turnEndCapture`): the rows move anyway,
+    /// so the room kept for the reader goes in that motion and the newest row rests the rest gap over the
+    /// stack again. Kept on, a tray that left while the reader was scrolled up stayed as room under the
+    /// reply once the work had folded (agent-pane-turn-end-at-latest, the tray case: 34 px over the rest gap).
+    folding?: boolean;
   },
 ): { room: number; kept: ReaderRoom["kept"] } {
   if (pass.sessionSwitched) return { room: pass.followedRoom, kept: undefined };
   if (!pass.following) return { room: held, kept: undefined };
+  if (pass.folding) return { room: pass.followedRoom, kept: undefined };
   const fresh = !reader.followed && reader.left === true && held > pass.followedRoom + 0.5;
   const carried = reader.followed && reader.kept !== undefined && reader.kept.prompt === pass.prompt;
   if (!fresh && !carried) return { room: pass.followedRoom, kept: undefined };
@@ -321,6 +329,7 @@ export function roomUnder(input: RoomUnderInput): RoomUnder {
     followedRoom,
     prompt: input.prompt,
     tail: input.promptTail,
+    folding: input.folding,
   });
   // A sent prompt at the view's top (opt-in): room enough under the rows that the followed view's top is
   // the prompt's, and the reply fills it as it comes; once the reply is taller, the stack's room as before.
