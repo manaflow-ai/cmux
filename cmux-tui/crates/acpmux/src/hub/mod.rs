@@ -245,6 +245,7 @@ mod model_alias;
 pub(crate) mod model_availability;
 mod model_hint;
 mod model_lists;
+mod level_variants;
 mod model_options;
 mod model_probe;
 mod models_view;
