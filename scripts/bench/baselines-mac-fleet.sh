@@ -5,7 +5,9 @@
 # 108-118 min it was cancelled unrun at --queue-timeout 1200 on every run, so the Mac class never got one record,
 # and each run held a gateway runner 21 min to learn that). Its id is kept in R2 at PENDING_KEY; each later due run
 # reads it:
-#   still queued or running  -> a notice, exit 0 within seconds (the step keeps its place in the queue)
+#   still queued or running  -> a notice, exit 0 within seconds (the step keeps its place in the queue); a step
+#                               queued past STALE_QUEUED_SECONDS (6 h) is cancelled and resubmitted
+# Steps go in with --deadline MAC_BENCH_DEADLINE (6h): the earliest-deadline-first tier, never ahead of a nightly.
 #   ended (done or failed)   -> its log goes to $RUNNER_TEMP/mac-bench.log and log=... to $GITHUB_OUTPUT, so the
 #                               workflow's from-log and upload steps record it (no bench line is red there)
 #   cancelled, unknown, none -> a new step is submitted and its id kept
@@ -53,7 +55,19 @@ if [[ "$id" =~ ^[0-9a-f]{6,64}$ ]]; then
       keep_pending "{\"id\": \"\", \"recorded_from\": \"$id\"}" || true
       { echo "log=$log"; echo "sha=$(field "$pending" sha)"; } >> "$out"
       exit 0 ;;
-    queued|leased|claimed|running)
+    queued)
+      # A step queued with no --deadline sat 18 h unplaced (a710b319, 2026-11-29: agent class at priority -10, and
+      # its 30 GiB memory estimate fits only the 48 GiB workers), so one older than STALE_QUEUED_SECONDS is
+      # cancelled and resubmitted below with a deadline, which puts it in the earliest-deadline-first tier.
+      since="$(field "$pending" submitted_at)"
+      age=$(( $(date -u +%s) - $(date -u -d "${since:-now}" +%s 2>/dev/null || date -u +%s) ))
+      if (( age < ${STALE_QUEUED_SECONDS:-21600} )); then
+        echo "::notice title=Mac bench baselines::step $id is queued (${age}s) on the fleet; the next due feat-cmux-next push records it once it ends"
+        exit 0
+      fi
+      echo "step $id has been queued ${age}s: cancelling it and submitting a new one with a deadline"
+      "$client" cancel "$id" --reason "bench-baselines: queued ${age}s unplaced; resubmitted with --deadline" || true ;;
+    leased|claimed|running)
       echo "::notice title=Mac bench baselines::step $id is $state on the fleet light queue; the next due feat-cmux-next push records it once it ends"
       exit 0 ;;
   esac
@@ -67,7 +81,7 @@ status=0
   --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --no-supersede \
   --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
   --report-check "Mac bench baselines (fleet)" --detach \
-  --timeout 2400 --queue-timeout 1200 > "$log" 2>&1 || status=$?
+  --deadline "${MAC_BENCH_DEADLINE:-6h}" --timeout 2400 --queue-timeout 1200 > "$log" 2>&1 || status=$?
 cat "$log"
 new="$(grep -oE '^\{"id": *"[0-9a-f]{6,64}"' "$log" | head -1 | grep -oE '[0-9a-f]{6,64}' || true)"
 if [[ "$status" == 0 && -n "$new" ]]; then
