@@ -39,19 +39,38 @@ public nonisolated struct AgentPaneCloudReservationRequest: Equatable, Sendable 
         self.auto = auto as? Bool ?? false
     }
 
-    /// Instance-owned gate limiting speculative `atOpen` reserves to one in flight at a time across panes:
-    /// two New Tab panes opening simultaneously otherwise race the platform's per-user warm pool and stall
-    /// ~33 s on `reservation.unavailable`.
+    /// App-owned gate limiting speculative `atOpen` reserves to one active lease across all New Tab panes:
+    /// multiple New Tab panes opening with Cloud selected otherwise each claim a separate warm spare and
+    /// drain the per-user warm pool before the user even types, forcing Send into cold creates.
+    /// Real user intent (`atOpen == false`, e.g. typing) is never blocked and promotes its key out of the
+    /// speculative slot so future New Tabs can reserve again.
     @MainActor
     public final class OpenLeaseGate {
         private var inFlight = false
+        private var activeKey: String?
         public init() {}
-        func tryBegin() -> Bool {
+
+        public func tryBegin(composeKey: String?) -> Bool {
             guard !inFlight else { return false }
+            if let activeKey, activeKey != composeKey { return false }
             inFlight = true
             return true
         }
-        func end() { inFlight = false }
+
+        public func finish(composeKey: String?, ok: Bool) {
+            inFlight = false
+            if ok {
+                activeKey = composeKey
+            } else if activeKey == composeKey {
+                activeKey = nil
+            }
+        }
+
+        /// Clears the speculative slot when a key is released, promoted to user intent, or bound by Send.
+        public func clear(composeKey: String?) {
+            guard let composeKey, activeKey == composeKey else { return }
+            activeKey = nil
+        }
     }
 
     /// Supplies only the native client's trusted platform and human-session credentials to Rust. `install` is the
@@ -64,22 +83,29 @@ public nonisolated struct AgentPaneCloudReservationRequest: Equatable, Sendable 
         guard allowed, let binary, let platform = configuration.artifactsAPIBaseURL() else {
             return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
         }
+        if release {
+            openLeaseGate?.clear(composeKey: composeKey)
+        } else if !atOpen {
+            openLeaseGate?.clear(composeKey: composeKey)
+        }
         let gatedOpen = atOpen && !release && openLeaseGate != nil
         if gatedOpen {
-            guard openLeaseGate?.tryBegin() == true else {
-                Self.log.notice("cloud reserve at open: skipped (another open reserve is already in flight)")
+            guard openLeaseGate?.tryBegin(composeKey: composeKey) == true else {
+                Self.log.notice("cloud reserve at open: skipped (an open reserve is already active or in flight)")
                 return AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
             }
         }
-        defer { if gatedOpen { openLeaseGate?.end() } }
+        var openSucceeded = false
+        defer { if gatedOpen { openLeaseGate?.finish(composeKey: composeKey, ok: openSucceeded) } }
         // One line as it begins and one as it ends, with its time and outcome: a Send waits on the reserve
         // (cloudComposeReservation.ts), and a slow one used to leave nothing at all in the app log.
         let verb = release ? "release" : (atOpen ? "reserve at open" : "reserve") + (auto ? " for auto" : "")
         let began = ContinuousClock.now
         Self.log.notice("cloud \(verb, privacy: .public): begin")
         let reply = await call(binary: binary, platform: platform, auth: auth, install: install, reserved: reserved)
+        openSucceeded = reply["ok"] as? Bool == true
         let ms = Int((ContinuousClock.now - began) / .milliseconds(1))
-        let outcome = reply["ok"] as? Bool == true ? "ok" : ((reply["error"] as? [String: Any])?["code"] as? String ?? "failed")
+        let outcome = openSucceeded ? "ok" : ((reply["error"] as? [String: Any])?["code"] as? String ?? "failed")
         Self.log.notice("cloud \(verb, privacy: .public): end \(ms, privacy: .public) ms \(outcome, privacy: .public)")
         return reply
     }
