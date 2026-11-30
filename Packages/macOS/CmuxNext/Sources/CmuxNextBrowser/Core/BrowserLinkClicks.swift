@@ -1,7 +1,7 @@
 public import AppKit
 
 /// A click on a link, by its modifiers and button.
-public nonisolated enum BrowserLinkGesture: Hashable, Sendable, CaseIterable {
+public nonisolated enum BrowserLinkGesture: String, Hashable, Sendable, CaseIterable {
     /// No modifier, left button.
     case plain
     case cmd
@@ -15,23 +15,14 @@ public nonisolated enum BrowserLinkGesture: Hashable, Sendable, CaseIterable {
     /// The middle button with Shift.
     case middleShift
 
-    /// Pure: the gesture of a click with `flags` on `button` (2 is the
-    /// middle button). Command wins over Shift alone and Option; Control
-    /// and other modifiers are ignored, as in Chrome.
+    /// The gesture of a click with `flags` on `button` (2 is the middle button), from Rust
+    /// (cmux-browser-rules `links.rs`, op `browser_rules_link_gesture`); a plain click when it gives none.
     public init(flags: NSEvent.ModifierFlags, button: Int) {
-        let flags = flags.intersection([.command, .shift, .option])
-        let shift = flags.contains(.shift)
-        if flags.contains(.command) {
-            self = shift ? .cmdShift : .cmd
-        } else if button == 2 {
-            self = shift ? .middleShift : .middle
-        } else if flags == .shift {
-            self = .shift
-        } else if flags == .option {
-            self = .option
-        } else {
-            self = .plain
-        }
+        let reply = BrowserLinkRulesFFI.rules("link_gesture", [
+            "command": flags.contains(.command), "shift": flags.contains(.shift), "option": flags.contains(.option),
+            "button": button,
+        ]) as? String
+        self = reply.flatMap(BrowserLinkGesture.init(rawValue:)) ?? .plain
     }
 }
 
@@ -89,16 +80,15 @@ public nonisolated struct BrowserLinkClickMapping: Hashable, Sendable {
         self.middleClick = middleClick
     }
 
-    /// Pure: what `gesture` does. Chrome treats the middle button like
-    /// Command, so a Shift-middle click follows `cmdShiftClick`.
+    /// What `gesture` does, from Rust (op `browser_rules_link_action`); the current tab when it gives none.
     public func action(for gesture: BrowserLinkGesture) -> BrowserLinkAction {
-        switch gesture {
-        case .plain: .currentTab
-        case .cmd: cmdClick
-        case .cmdShift, .middleShift: cmdShiftClick
-        case .shift: shiftClick
-        case .option: optionClick
-        case .middle: middleClick
-        }
+        let reply = BrowserLinkRulesFFI.rules("link_action", ["mapping": wire, "gesture": gesture.rawValue]) as? String
+        return reply.flatMap(BrowserLinkAction.init(rawValue:)) ?? .currentTab
+    }
+
+    /// The mapping as the Rust ops take it (`ClickMapping`).
+    var wire: [String: Any] {
+        ["cmdClick": cmdClick.rawValue, "cmdShiftClick": cmdShiftClick.rawValue, "shiftClick": shiftClick.rawValue,
+         "optionClick": optionClick.rawValue, "middleClick": middleClick.rawValue]
     }
 }
