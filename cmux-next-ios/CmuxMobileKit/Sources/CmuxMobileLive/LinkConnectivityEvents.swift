@@ -61,6 +61,18 @@ struct LinkConnectivityEvents: Sendable {
         telemetry.record(.link, "dial_ok", outcome: .success, fields: fields)
     }
 
+    /// The link is up after an outage or at launch: the time from the first dial of it to now,
+    /// across every retry and backoff, and how many dials it took. Connect success is
+    /// `link_up` over `dial_start`; time to connect is `ms_to_connect`.
+    func linkUp(after waited: Duration, dials: Int, path: LinkPathKind) {
+        let ms = Double(waited.components.seconds) * 1000 + Double(waited.components.attoseconds) / 1e15
+        telemetry.record(.link, "link_up", outcome: .success, fields: [
+            "ms_to_connect": .number(ms.rounded()),
+            "dials": .number(Double(dials)),
+            "path": .code(path.rawValue),
+        ])
+    }
+
     func dialFailed(_ error: any Error, transport: TransportKind) {
         var fields: [String: ConnectivityEvent.Value] = ["transport": .code(transport.rawValue)]
         if let error = error as? LinkError {
