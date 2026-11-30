@@ -12,14 +12,7 @@ public nonisolated enum GlassLensMode: String, Sendable, CaseIterable, Codable, 
     case spectrum
     case engine
 
-    public var tunableTitle: String {
-        switch self {
-        case .lens: "Lens (refracts at the rim)"
-        case .plain: "Plain Glass (blur only)"
-        case .spectrum: "Spectrum (lens with a chromatic rim)"
-        case .engine: "Glass Engine (refraction, lit rim, adaptive tint)"
-        }
-    }
+    public var tunableTitle: String { lens().title }
 
     /// Debug Settings > Glass and Overlays > Liquid Glass; Release keeps `plain`, since its store never activates.
     public static let tunable = Tunable<GlassLensMode>.choice(
@@ -29,14 +22,24 @@ public nonisolated enum GlassLensMode: String, Sendable, CaseIterable, Codable, 
 
     /// The mode pages draw: `plain` under Reduce Transparency or Low Power Mode, else this one.
     public func effective(reduceTransparency: Bool, lowPowerMode: Bool) -> GlassLensMode {
-        reduceTransparency || lowPowerMode ? .plain : self
+        lens(reduceTransparency: reduceTransparency, lowPowerMode: lowPowerMode).current
     }
 
     /// Whether pages refract a wallpaper still (the host feeds them one, `GlassBackdropFeed`).
-    public var refracts: Bool { self != .plain }
+    public var refracts: Bool { lens().refracts }
 
     /// The palette's Toggle Liquid Glass Lens: plain turns the lens on; lens, spectrum or the engine turn it off.
-    public var lensToggled: GlassLensMode { self == .plain ? .lens : .plain }
+    public var lensToggled: GlassLensMode { lens().lensToggled }
+
+    /// cmux-design-core `theme.glass_lens_mode` (`theme/colors/looks.rs`).
+    private func lens(reduceTransparency: Bool = false, lowPowerMode: Bool = false) -> Lens {
+        ThemeColorsRequest(stored: rawValue, reduceTransparency: reduceTransparency, lowPowerMode: lowPowerMode)
+            .run("glass_lens_mode", else: Lens(current: self, title: rawValue, refracts: self != .plain, lensToggled: self))
+    }
+
+    private struct Lens: Decodable {
+        let current: GlassLensMode, title: String, refracts: Bool, lensToggled: GlassLensMode
+    }
 }
 
 extension GlassLensMode {
