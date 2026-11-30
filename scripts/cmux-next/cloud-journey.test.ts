@@ -10,7 +10,7 @@ import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineSt
 import { rpcFailureReason } from "./cloud-journey";
 import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
-import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyReadPrompt,
+import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
 import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
@@ -229,6 +229,24 @@ describe("cloud journey", () => {
     expect(out.prepared.spare).toBe("vm_spare");
     expect(out.wait).toEqual({ waited_ms: 30_000, attempts: 3, cold_after_wait: false, ready_by: "warm" });
     expect(sleeps).toEqual([15_000, 15_000]);
+  });
+
+  test("a wait names the warms that missed, each reason once with its count, on a hit and on a bound that ran out", async () => {
+    // Prod stub runs 46332232913, 46334606420: a spare came after 8-10 warms (146-178 s) and the row named no miss.
+    let t = 0;
+    const answers = [
+      { spare: null, warmMiss: "reason spare.none; spares 0" },
+      { spare: null, warmMiss: "reason spare.owner; spares 1" },
+      { spare: null, warmMiss: "reason spare.none; spares 0" },
+      { spare: null },
+      { spare: "vm_spare" },
+    ];
+    const hit = await waitForReadySpare(async () => answers.shift() ?? { spare: null }, 120_000, { pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; } });
+    expect(hit.wait).toEqual({ waited_ms: 60_000, attempts: 5, cold_after_wait: false, ready_by: "warm", misses: "2x reason spare.none; spares 0, 1x reason spare.owner; spares 1" });
+    t = 0;
+    const cold = await waitForReadySpare(async () => ({ spare: null, warmMiss: "reason spare.none; spares 0" }), 20_000, { pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; } });
+    expect(cold.wait?.misses).toBe("2x reason spare.none; spares 0");
+    expect(journey.spareMissesText([])).toBeUndefined();
   });
 
   test("a wait that runs out claims anyway and marks the claim cold after the wait; no wait asks once", async () => {
@@ -592,6 +610,27 @@ describe("cloud journey", () => {
     expect(JOURNEY_STUB_SCRIPT.turns).toEqual(expect.arrayContaining([
       { match: "\\[chaos-felt \\S+\\]", steps: [{ text: "Felt reply {{prompt}}." }] },
     ]));
+  });
+  test("the stub file's cwd read and write run as one guest exec, a tab or bare cwd line, and fail plainly without one", () => {
+    // Run 46347240102: two execs (session info, then the write) held the first-text clock 2626 ms.
+    const dir = mkdtempSync(join(tmpdir(), "journey-chatfile-"));
+    try {
+      const fake = join(dir, "fake");
+      writeFileSync(fake, `#!/bin/sh\ncase "$FAKE" in tab) printf 'cwd\\t%s\\n' "$CWD";; bare) printf '%s\\n' "$CWD";; *) echo "error: no session"; exit 1;; esac\n`, { mode: 0o755 });
+      const chat = join(dir, "chat");
+      mkdirSync(chat);
+      const cmd = journeyChatFileCommand(`c=${fake}; `, "s'1", "3bde18dfd6b9");
+      for (const mode of ["tab", "bare"]) {
+        const w = spawnSync("bash", ["-c", cmd], { encoding: "utf8", env: { ...process.env, FAKE: mode, CWD: chat } });
+        expect(/@@file (\S+)/.exec(w.stdout)?.[1]).toBe(`${chat}/.journey-3bde18dfd6b9.txt`);
+      }
+      expect(readFileSync(`${chat}/.journey-3bde18dfd6b9.txt`, "utf8")).toBe("3bde18dfd6b9-tool\n");
+      const none = spawnSync("bash", ["-c", cmd], { encoding: "utf8", env: { ...process.env, FAKE: "none", CWD: chat } });
+      expect(none.status).toBe(3);
+      expect(none.stdout).toContain("no cwd: error: no session");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   test("the reserved home chat's stub turn is a Read in the chat's folder, never a shell call (policy ask holds shell)", () => {
     // Prod run 45585084079: the reserved chat runs under policy `ask`, the default turn's shell call waited on a permission.
@@ -4175,6 +4214,10 @@ open(out, 'w').write(json.dumps(seen))
     const a = launchCredentialStartProgram("journey-jr-1", "claude", null, null, "hi");
     expect(a).toContain("uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt:'");
     expect(a).not.toContain("uuid.uuid4()");
+    // A prompt cut by acpmux's restart whose resend reads "stopped" (run 46442117519) goes again under the name's
+    // second id, only after a restart was seen.
+    expect(a).toContain("'cmux-journey-first-prompt-reissue:'");
+    expect(a).toContain("if restarted and (err.get('data') or {}).get('reason') == 'stopped':");
   });
   test("no acpmux socket is a failed start that names the paths it tried, after the retry window", { timeout: 30_000 }, () => {
     const home = mkdtempSync(join(tmpdir(), "journey-launch-"));

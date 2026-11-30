@@ -645,6 +645,7 @@ import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { usePublishHostRecovery } from "./composerStatusStore";
@@ -850,6 +851,7 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
+import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
 /// The changes view is its own chunk (bd cx-z9kz0): it carries the diff and file-tree packages a New Tab page never shows.
@@ -1439,11 +1441,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setComputerUseAsked(place);
       if (toast) notices.transient(translate(computerUseHoldText(gate).title), "computerUseSetup");
     };
-    if (!opensSetup || !holdOpensSetup(gate)) say();
-    else {
-      setComputerUseAsked(undefined);
-      void callNative("action.run", { id: "palette.computerUse.setup" }).catch(say);
-    }
+    // Always say why the send waits, also when setup opens: a window that opens behind another app, or
+    // that the person closes without setting up, otherwise leaves a Return that seems to do nothing.
+    say();
+    if (opensSetup && holdOpensSetup(gate))
+      void callNative("action.run", { id: "palette.computerUse.setup" }).catch(() => {});
     return true;
   };
   /// Where the shown chat runs for `@computer-use`: the route-aware check of the Session Info row (chatMachine.ts), so a chat on another daemon over the app's wire is that machine's.
@@ -1994,6 +1996,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [signedOut, setSignedOut] = useState<Record<string, string>>({});
   // The same rows, for Harness updates available (harnessUpdateList.ts): every outdated agent CLI.
   const [healthRows, setHealthRows] = useState<readonly unknown[]>([]);
+  const healthRowsRef = useRef(healthRows);
+  healthRowsRef.current = healthRows;
+  // The chat's folder, where a login terminal opens.
+  const cwdRef = useRef(snapshot.summary?.cwd);
+  cwdRef.current = snapshot.summary?.cwd;
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
@@ -2220,10 +2227,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             set: switchRoute,
             add: async (account) => {
               await postNative("account.add", account);
+              // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
+              recheckHealth();
+            },
+            // A new Claude or ChatGPT login signs in in place; once it did, acpmux checks the
+            // harnesses again and the picker's models follow (cmux#68911).
+            signIn: localAccountSignIn({
+              client: () => directClient.current ?? undefined,
+              openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
+              onSignedIn: recheckHealth,
+            }),
+            // A CLI with one login of its own signs in with the command acpmux names for it, in a
+            // terminal tab on this click; coming back to the chat checks the harnesses again.
+            logIn: async (harness) => {
+              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
+              if (!login) return "none";
+              healthStale.current = true;
+              return callNative("tab.open", {
+                kind: "terminal",
+                text: login,
+                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
+                run: true,
+              }).then(
+                () => "opened" as const,
+                () => "refused" as const,
+              );
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute],
+    [connected, healthLocal, switchRoute, recheckHealth],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -2441,6 +2473,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         : undefined,
     [headerBreadcrumbOn, titleCwd, titleWorktree, titleBranch, titleOnCloud],
   );
+  // One stable caller per place for the draw functions' inline callbacks, per chat (pane/paneHeld.ts).
+  const held = usePaneHeld(snapshot.sessionId);
   // Running subagents sit in the tray above the composer; one that ended leaves a line where it
   // ended (subagents/runningTray.ts).
   const trayPlacement = useSubagentTrayPlacement();
@@ -3172,9 +3206,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // node (transcript-motion-model step 7).
   const dockLit = useRef(false);
   const dockNow = useRef<HTMLElement | null>(null);
+  const wakeOnComposerFocus = useRef<() => void>(() => undefined);
   const markDockEdge = useCallback((lit: boolean) => {
     dockLit.current = lit;
     dockNow.current?.toggleAttribute("data-focused", lit);
+    if (lit) wakeOnComposerFocus.current();
   }, []);
   useLayoutEffect(() => {
     dockNow.current = dock;
@@ -4521,7 +4557,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [snapshot.rows]);
   const cloudPreviewChat = snapshot.summary?.hostKind === "cloud" || cloudMachineID !== undefined;
   // A Cloud chat's agent by name: its first prompt's line names it while it starts (conversation/CloudAgentStartLine.tsx).
-  const cloudAgentStart = cloudPreviewChat ? (snapshot.switching?.name ?? asker) : undefined;
+  const hasAssistantReply = snapshot.rows.some((r) => r.kind === "assistant");
+  const cloudAgentStart = cloudPreviewChat && !hasAssistantReply ? (snapshot.switching?.name ?? asker) : undefined;
   const cloudPreviewPortList = useCloudPreviewPorts();
   // Only a Cloud pane with a card gets an after-latest footer: an empty one would still take composer room and shorten the transcript.
   const showOpenAppCard = !quick && cloudPreviewChat && cloudPreviewPortList.length > 0;
@@ -6831,6 +6868,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A chat switch, a subagent shown in place or back, or a placement change is not the tray
   // leaving: its kept copy goes before the frame paints.
   useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
+  // Tucked, the hat's band over the composer stays whether or not anything runs (Leo, 2026-11-30: "the
+  // composer hat is causing layout shifts when it's tucked in the small only number variation"): the band
+  // came with the first running line and went with the last, so the composer's top and the transcript's
+  // foot moved by it each time. Kept, the count pill coming and going moves nothing (PaneComposer.tsx).
+  const hatBandKept = trayPlacement === "tray" && trayTucked && !quick && !freshView && shownSubagentId === undefined;
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
@@ -9302,7 +9344,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       turnActions,
     });
   // Double-clicking the plain title renames, as ⌘R does; Quick Chat's panel is not a tab.
-  const renameFromTitle = quick ? undefined : () => runHeaderAction(HEADER_ACTIONS.rename);
+  const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
   const showNewTab =
@@ -9822,8 +9864,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [newChatPrewarm, cloudReservation],
   );
-  // Wake on intent (cloudWakeHint.ts): focusing or showing this Cloud chat's page hints its machine
-  // before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, default on).
+  // Wake on intent (cloudWakeHint.ts): this Cloud chat's page becoming focused or visible hints its
+  // machine before any key. The host's Rust rules decide (`cloud.wakeOnIntent`, on; `cloud.openWithoutWake`, on, skips it).
   const [cloudWakeHint] = useState(
     () => new CloudWakeHint({ call: (method, params) => callNative<unknown>(method, params) }),
   );
@@ -9835,6 +9877,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       bound: cloudIdentityBound.current ? cloudChatIdentity?.id : undefined,
       sleeping: cloudWakeSleeping,
     });
+  wakeOnComposerFocus.current = () => cloudWakeHint.signal(cloudWakeTarget.current(), "composerFocus");
   // Leo, c-0104192178: "when you press enter, the stuff should just start playing". Focus usually
   // precedes knowing the machine (a paused machine's chat never handshakes; the paused link arrives
   // after the open), so the focus hint named none. A machine becoming known while the chat is in
@@ -11084,6 +11127,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     );
   }, [newTabHybridShown, autoPicked, sandbox.mode]);
   const composer = drawPaneComposer({
+    held,
     markDockEdge,
     composerTurnQueue,
     readOnlySubagent,
@@ -11174,6 +11218,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     hatQuestionActions,
     trayPlacement,
     trayTucked,
+    hatBandKept,
     trayNode,
     trayList,
     waitingAgents,
@@ -11605,6 +11650,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const pane = drawPaneBody({
+    held,
     framesDock,
     knowsWhatItIs,
     headerToolsWait,

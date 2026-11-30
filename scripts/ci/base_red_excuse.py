@@ -6689,7 +6689,7 @@ GUARD_WORKFLOWS = {
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
                          "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
-                         "release-compile-fast", "release-compile", "swift-exports-cache", "cmux-scheme-compile",
+                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
                          "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
                          "compile-status",
                          "generated-files-linux"), _PRODUCT),
@@ -6800,6 +6800,10 @@ PACKAGE_JOBS = {
                   # which reads the bundle rule from cmux-agent-pane-policy; its `testing` feature adds cmux-scope
                   "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-agent-pane-policy/",
                   "cmux-tui/crates/cmux-scope/", "cmux-tui/crates/cmux-unix-socket/",
+                  # cmux-mobile-link depends on cmux-wire-lockstep (#54206); its tests read the committed wire
+                  # manifests and the backend relay sources they are checked against
+                  "cmux-tui/crates/cmux-wire-lockstep/", "cmux-tui/spec/wire/",
+                  "cmux-next-ios/backend/src/link-relay.ts", "cmux-next-ios/backend/src/team-hub.ts",
                   # cmux-next-ios/rust names the phone's message preview words (cmux-message-preview, d1024754)
                   "cmux-tui/crates/cmux-message-preview/",
                   # cmux-agent-pane-policy's bundle rule tests read the shared build-identity vectors
@@ -6827,6 +6831,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-relay-snapshot/", "cmux-tui/crates/cmux-remote-protocol/",
                   "cmux-tui/crates/cmux-share-approval/", "cmux-tui/crates/cmux-tab-snapshots/",
                   "cmux-tui/crates/cmux-tailnet-join/", "cmux-tui/crates/cmux-tailnet/",
+                  # cmux-mobile-host reads tailscaled's path for a peer (direct-only, #68094)
+                  "cmux-tui/crates/cmux-tailnet-local/",
                   "cmux-tui/crates/cmux-terminal-sizing/", "cmux-tui/crates/ghostty-vt-sys/",
                   "cmux-tui/crates/ghostty-vt/",
                   # cmux-remote reaches cmux-proxy (#53785); ghostty-vt-sys and cmux-tui-core reach

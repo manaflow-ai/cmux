@@ -287,6 +287,8 @@ async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) -> Result<Stopped> {
+    // Off the first keystroke's path (services::warm_contract).
+    let _ = crate::services::warm_contract();
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -328,7 +330,7 @@ async fn run_with_changes(
     let _relay_feed = (crate::relay_feed::enabled() && services.pairing.is_some()).then(|| {
         AbortTask(tokio::spawn(crate::relay_feed::run(
             Arc::clone(&services),
-            config.base_url.clone(),
+            crate::relay_feed::cache_base_url(&config.base_url),
             config.build_space.clone(),
             config.device_id.clone(),
             Arc::clone(&tokens),
