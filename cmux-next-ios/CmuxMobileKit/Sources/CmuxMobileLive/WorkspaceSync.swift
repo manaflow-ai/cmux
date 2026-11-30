@@ -206,7 +206,7 @@ public final class WorkspaceSync {
                 ("list-agents", [:]),
                 ("list-workspaces", listParams),
                 ("list-personal", [:]),
-            ], resources: [("sidebar_layout.get", [:])], deadline: authorizationTimeout + replyTimeout)
+            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
@@ -295,11 +295,12 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            if replies.count == Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
+            if replies.count >= Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
                case .success(let layout) = replies[Self.setupCount + 1] {
                 // Read on this connection after the subscribe: events before the first of the
-                // two replies are already in it.
-                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data) }.value
+                // replies are already in it. The document (third) is best effort: an older Mac refuses it.
+                let document: Data? = replies.count > Self.setupCount + 2 ? (try? replies[Self.setupCount + 2].get())?.data : nil
+                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data, document: document) }.value
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -713,7 +714,8 @@ public final class WorkspaceSync {
         arrangementStale = false
         let personal = try? await client.request("list-personal")
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout) }.value
+        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
         arrangement = next
@@ -722,9 +724,10 @@ public final class WorkspaceSync {
     /// The setup batch's requests before the arrangement's two (`prepare`).
     nonisolated static let setupCount = 5
 
-    /// The Mac's order, groups, rooms and pins from `list-personal` and `sidebar_layout.get`
-    /// replies; a missing or failed one leaves its part empty.
-    nonisolated static func arrangement(personal: Data?, layout: Data?) -> SidebarArrangement {
+    /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
+    /// `sidebar_layout.get` replies; a missing or failed one leaves its part empty. Pins come
+    /// from the sidebar document when the Mac answers one (its old layout is frozen then).
+    nonisolated static func arrangement(personal: Data?, layout: Data?, document: Data? = nil) -> SidebarArrangement {
         var next = SidebarArrangement()
         if let personal, let reply = try? check(personal) {
             next.rows = SidebarArrangement.rows(personal: reply)
@@ -732,7 +735,11 @@ public final class WorkspaceSync {
             next.rooms = SidebarArrangement.rooms(personal: reply)
             next.roomPins = SidebarArrangement.roomPins(personal: reply)
         }
-        if let layout, let reply = try? checkResource(layout) {
+        if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
+            next.pins = doc.pins
+            next.documentItems = doc.items
+            next.documentRows = doc.rows
+        } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
         return next
