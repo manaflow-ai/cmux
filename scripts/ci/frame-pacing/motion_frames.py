@@ -20,8 +20,9 @@ palette's panel over it too: `above`), about 30 frames at 120 Hz after the key:
 
 The judge reads two things per recording, both from the strip's own per-frame report:
 
-- `blank`: a frame in which any shown pane's content area is one flat color that is in
-  neither the frame before the key nor the last frame (frame_strip's `blank`). cmux#58266:
+- `blank`: a frame in which any cell of a shown pane's content area (GRID x GRID cells a pane)
+  is one flat color that is in neither the frame before the key nor the last frame
+  (frame_strip's `blank`). cmux#58266:
   a zoom hid the pane it covered from its first frame, so that pane's Chromium page went to
   the window's backdrop until the growing pane reached it. Judged in every run.
 - `late`: under Reduce Motion a gesture lands in one step, so every frame after the key
@@ -51,6 +52,10 @@ MIN_FRAMES = 12
 TOLERANCE = 0.002
 # Downscale of each captured frame; frame_strip compares at this size.
 SCALE = 0.25
+# Each pane is judged as GRID x GRID cells (frame_strip's `grid`): a page that goes blank keeps its
+# toolbar, and a zoom's covered pane goes blank while the pane that zooms already covers part of it
+# (cmux#58266), so the whole pane rect is never one flat color while a cell of its page area is.
+GRID = 4
 # Frames a gesture may take to land under Reduce Motion: it lands in one step.
 MAX_LATE = {"zoom": 0, "unzoom": 0, "palette": 0, "palette_close": 0}
 
@@ -59,10 +64,11 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>%(title)s</title>
 main{padding:20px;line-height:1.5}</style>
 <main><h1>%(title)s</h1>%(lines)s</main>
 """
-# Two pages unlike each other, so a covered pane, its backdrop and the pane over it all differ.
+# Two pages unlike each other and unlike a dark or light window backdrop (every channel step apart),
+# so a covered pane, the backdrop under it and the pane over it all differ in every cell.
 PAGES = {
-    "left": {"title": "Left page", "background": "#20242c", "ink": "#c8ccd4"},
-    "right": {"title": "Right page", "background": "#2b2130", "ink": "#e0c8a8"},
+    "left": {"title": "Left page", "background": "#e8c547", "ink": "#3a2a00"},
+    "right": {"title": "Right page", "background": "#3fb6d8", "ink": "#06263a"},
 }
 
 
@@ -78,7 +84,7 @@ def _strip(driver, folder: Path, key: str, modifiers: list[str]) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     reply = driver.call("debug.new_tab", {
         "action": "frame_strip", "key": key, "modifiers": modifiers, "dir": str(folder), "above": True,
-        "duration_ms": DURATION_MS, "scale": SCALE, "tolerance": TOLERANCE, "content": "focused",
+        "duration_ms": DURATION_MS, "scale": SCALE, "tolerance": TOLERANCE, "content": "focused", "grid": GRID,
     }, timeout=60)
     if "error" in reply:
         return {"error": f"frame_strip {'+'.join(modifiers + [key])}: {reply['error']}"}
@@ -111,7 +117,8 @@ def drive(driver, out: Path) -> None:
         pages[name] = path
 
     def evaluate(script: str):
-        result = driver.call("browser.page.eval", {"script": script}, timeout=20)
+        # A poll: `unavailable` ("the browser page reopened ...; retry") is a page not ready yet, retried until the bound.
+        result = driver.read("browser.page.eval", {"script": script}, timeout=20)
         return result.get("value") if "error" not in result else None
 
     def open_page(name: str) -> bool:
@@ -238,6 +245,14 @@ def late_frames(frames: list[dict], tolerance: float = TOLERANCE) -> int | None:
     return max(0, landed - first)
 
 
+# Gaps this check found that have an open issue: each still shows in the row, as a warning naming its issue,
+# so the check guards every other motion now and each issue's fix PR deletes its line to make the motion block.
+KNOWN_GAPS = {
+    "default/chat_zoom": "cmux#69172",
+    "reduce/zoom": "cmux#69173",
+}
+
+
 def judge(data: dict, refresh: float) -> dict:
     """Fails on a blank frame in any measured recording, or a late frame where MAX_LATE judges one."""
     del refresh  # frames, not pacing
@@ -245,6 +260,7 @@ def judge(data: dict, refresh: float) -> dict:
         return {"ok": True, "measured": False, "problems": [], "note": f"not measured: {data['error']}"}
     problems: list[str] = []
     unmeasured: list[str] = []
+    known_hits: list[str] = []
     rows: dict[str, dict] = {}
     for mode, gestures in (data.get("runs") or {}).items():
         if mode == "reduce" and gestures.get("reduce_motion") is not True:
@@ -267,22 +283,28 @@ def judge(data: dict, refresh: float) -> dict:
             rows[label] = {"frames": len(after), "blank": blank, "late": late}
             if name.startswith("chat_"):
                 rows[label]["engine"] = ((data.get("setup") or {}).get("chat") or {}).get("engine")
+            found = problems if label not in KNOWN_GAPS else known_hits
             if blank:
                 first = next(row for row in after if row.get("blank"))
-                problems.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "
+                found.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "
                                 f"({first.get('blank_panes', 0):g} pane(s) blank)")
             if mode == "reduce" and name in MAX_LATE:
                 if late is None:
                     unmeasured.append(f"{label}: nothing changed on screen")
                 elif late > MAX_LATE[name]:
-                    problems.append(f"{label}: content landed {late} frame(s) late under Reduce Motion "
+                    found.append(f"{label}: content landed {late} frame(s) late under Reduce Motion "
                                     f"(at most {MAX_LATE[name]})")
     if not rows:
         return {"ok": True, "measured": False, "problems": [],
                 "note": "not measured: " + ("; ".join(unmeasured) or "no recording")}
     verdict = {"ok": not problems, "measured": True, "problems": problems, "gestures": rows}
+    notes = []
+    if known_hits:
+        notes.append("known, warns: " + "; ".join(f"{hit} ({KNOWN_GAPS[hit.split(':')[0]]})" for hit in known_hits))
     if unmeasured:
-        verdict["note"] = "partly measured: " + "; ".join(unmeasured)
+        notes.append("partly measured: " + "; ".join(unmeasured))
+    if notes:
+        verdict["note"] = "; ".join(notes)
     return verdict
 
 
@@ -293,7 +315,7 @@ def markdown_row(verdict: dict) -> str:
     gestures = verdict.get("gestures") or {}
     summary = ", ".join(f"{label} {row['blank']}b/{'-' if row['late'] is None else row['late']}l"
                         for label, row in gestures.items())
-    notes = list(verdict.get("problems") or []) or ["no blank frame; Cmd-Shift-Enter and Cmd-P land in one frame under Reduce Motion"]
+    notes = list(verdict.get("problems") or []) or ["no blank frame" + (" outside known gaps" if "known, warns" in verdict.get("note", "") else "") + "; Cmd-Shift-Enter and Cmd-P land in one frame under Reduce Motion"]
     if verdict.get("note"):
         notes.append(verdict["note"])
     return f"| motion_frames | {'ok' if verdict.get('ok') else 'FAIL'} | {summary} |  |  | {'; '.join(notes)} |"

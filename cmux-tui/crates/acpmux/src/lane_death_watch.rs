@@ -412,6 +412,6 @@ impl Watch {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "lane_death_watch_tests.rs"]
 mod tests;

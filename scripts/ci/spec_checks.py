@@ -100,6 +100,7 @@ INPUTS: tuple[str, ...] = (
     # they read, and the hand Swift they check.
     "cmux-tui/crates/cmux-window-rules/src/**",
     "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*.rs",
+    "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*/*.rs",
     "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/**",
     "webviews/src/pages/shared/generated/pageRouter.ts",
     "scripts/cmux-next/gen-phone-lane-fields.py",
