@@ -198,9 +198,10 @@ class WorkflowShape(unittest.TestCase):
                 # The panic ratchet builds cmux-tui twice, as cmux-tui-spec.yml's clippy job (40) does once. The gates
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
-                # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (18.7-21.0 min
+                # green on 2026-11-30, so its step's 30 and its own 28-min deadline, plus setup).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 30, "compile-ios-rust": 30}.get(key, 15)
+                         "compile-rust": 36, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -2907,6 +2908,47 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "skipped"), "success")
         self.assertEqual(verdict("success", "skipped", "cancelled"), "pending")
         self.assertEqual(verdict("failure", "skipped", "success"), "failure")
+
+    def test_a_compile_past_its_deadline_with_no_error_is_runner_time(self):
+        """cmux#67627 (run 46319160663), #67460 (46321013548), #68047 (46319870912), 2026-11-30: the compile step's
+        25-min cap killed a build that logged only warnings, and post read it as the pull request's red."""
+        compile_rust = self.jobs["compile-rust"]
+        step = next(s for s in compile_rust["steps"] if s.get("id") == "compile")
+        self.assertEqual(compile_rust["outputs"]["runner_time"], "${{ steps.compile.outputs.runner_time }}")
+        self.assertIn("needs.compile-rust.outputs.runner_time != 'true'", self.jobs["compile-rust-fail-fast"]["if"])
+        # The deadline fires before the step's cap, and the step's cap before the job's.
+        self.assertLess(1680 + 30, int(step["timeout-minutes"]) * 60)
+        self.assertLess(int(step["timeout-minutes"]) + 3, int(compile_rust["timeout-minutes"]))
+        run = step["run"]
+        start = run.index("deadline=$((start")
+        body = textwrap.dedent(run[start:])
+
+        def outcome(script: str) -> tuple[int, str, str]:
+            with tempfile.TemporaryDirectory(prefix="compile-deadline-") as tmp:
+                root = Path(tmp)
+                fake = root / "python3"
+                fake.write_text("#!/bin/bash\n" + script + "\n")
+                fake.chmod(0o755)
+                env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "CARGO_BUILD_JOBS": "4",
+                       "CMUX_TUI_COMPILE_DEADLINE_S": "1", "GITHUB_WORKSPACE": tmp, "RUNNER_NAME": "hetzner-x",
+                       "GITHUB_OUTPUT": str(root / "out"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+                done = subprocess.run(["bash", "-c", f"set -uo pipefail\nstart=$SECONDS\nbase=b\nlog={root}/log\n"
+                                       + body], env=env, capture_output=True, text=True, timeout=60)
+                out = (root / "out").read_text() if (root / "out").exists() else ""
+                return done.returncode, out, done.stdout
+
+        rc, out, stdout = outcome("echo 'warning: unused'; exec sleep 20")
+        self.assertEqual(rc, 124)
+        self.assertIn("runner_time=true", out)
+        self.assertIn("title=cmux-tui compile: runner time::", stdout)
+        rc, out, stdout = outcome("echo 'error[E0308]: mismatched types'; exec sleep 20")
+        self.assertEqual(rc, 124)
+        self.assertEqual(out, "")
+        self.assertIn("this change's red", stdout)
+        rc, out, _ = outcome("echo 'error[E0004]: x'; exit 101")
+        self.assertEqual((rc, out), (101, ""))
+        rc, out, _ = outcome("exit 0")
+        self.assertEqual((rc, out), (0, ""))
 
     @staticmethod
     def _verdict(run: str):
