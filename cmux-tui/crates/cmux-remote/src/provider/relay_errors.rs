@@ -9,6 +9,17 @@ pub(super) fn relay_authentication_error(code: &str) -> bool {
     matches!(code, "unauthorized" | "invalid-ticket" | "ticket-expired" | "registration-expired")
 }
 
+/// A Connect refused for its credential: the ticket (`relay_authentication_error`) or the
+/// CarrierGrant beside it (cmux-platform `workers/cmux-remote-relay/src/grant.rs`
+/// `GrantRefusal::code`: spent on this lane already, out of lanes, expired, not the ticket's, or
+/// missing). A fresh ticket and grant cure each, and the dial's next attempt fetches both
+/// afresh, so the refusal is a retryable carrier failure ([`relay_credential_rejection`]); a relay
+/// with no grant keyset (`grant-unverifiable`) is not cured by one and stays terminal.
+pub(super) fn relay_credential_refusal(code: &str) -> bool {
+    relay_authentication_error(code)
+        || matches!(code, "grant-replayed" | "grant-expired" | "grant-rejected" | "grant-required")
+}
+
 pub(super) fn relay_carrier_error(message: impl Into<String>) -> ProviderError {
     ProviderError::Link(LinkError::Transport(message.into()))
 }
@@ -21,7 +32,7 @@ pub(super) fn relay_operation_rejection(
     if retryable && !relay_authentication_error(code) {
         relay_unavailable(retryable_message, code)
     } else {
-        relay_rejection()
+        relay_rejection(code)
     }
 }
 
@@ -92,6 +103,24 @@ pub(super) fn relay_version_refusal(message: &str) -> ProviderError {
     ProviderError::Transport(format!("{VERSION_INCOMPATIBLE}: {message}"))
 }
 
-pub(super) fn relay_rejection() -> ProviderError {
-    ProviderError::Transport("relay rejected the authenticated operation".into())
+/// A Connect refused for its ticket or grant ([`relay_credential_refusal`]): retryable, so the
+/// dial's next attempt asks the platform for a fresh pair inside the dial's own deadline instead
+/// of failing the dial (cloud-link-connect-production, 2026-11-30 09:55Z: dial 19 of both runners
+/// ended on its second attempt's refusal, as did dials 16-19 of the Mac's 2026-11-29 22:05Z run).
+pub(super) fn relay_credential_rejection(code: &str) -> ProviderError {
+    relay_carrier_error(format!(
+        "relay refused the connection's credential (relay code {})",
+        sanitize_relay_code(code)
+    ))
+}
+
+/// A refusal no retry here cures, naming the relay's code (`sanitize_relay_code`): production
+/// probes showed only "relay rejected the authenticated operation" (cloud-link-connect, 2026-11-30
+/// 09:55Z, both runners' dial 19), and the production relay's own log lines are not readable, so
+/// the dial's error is the only place the code can show.
+pub(super) fn relay_rejection(code: &str) -> ProviderError {
+    ProviderError::Transport(format!(
+        "relay rejected the authenticated operation (relay code {})",
+        sanitize_relay_code(code)
+    ))
 }
