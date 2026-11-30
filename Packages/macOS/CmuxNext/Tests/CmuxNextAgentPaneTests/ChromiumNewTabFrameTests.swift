@@ -91,12 +91,13 @@ struct ChromiumNewTabFrameTests {
         view.layoutSubtreeIfNeeded()
         let place = view.pageContent.frame
         #expect(!view.model.hasPainted)
+        // Asked before the hold, as a launch picture set up before its page showed in Chromium asks (frames b267b0e3).
+        var inPlace = false
+        view.whenPageInPlace { inPlace = true }
         view.holdChromiumPageUntilPainted()
         view.layoutSubtreeIfNeeded()
         #expect(!view.pageContent.frame.intersects(view.bounds), "the page lies outside the pane until it paints: \(view.pageContent.frame)")
         #expect(!view.debugPageOnScreen)
-        var inPlace = false
-        view.whenPageInPlace { inPlace = true }
         view.model.markPainted()
         view.layoutSubtreeIfNeeded()
         // The paint report can be the saved copy's: Chromium has drawn nothing in the page's window yet. The page
