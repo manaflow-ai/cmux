@@ -152,6 +152,24 @@
    ],
    "table_why": "The step table's jobs this workflow runs (ci/steps.toml, `ci/run`). It starts when the change routes a step of one of them: a step's `inputs` are the path filter of the workflow it replaced. It starts on a full-tier head only (pr_router.py FULL_TIER_JOBS lists all four jobs): a cheap head, a draft or a ready head before `ready-to-land` or `full-ci` (head_tier.py), starts none of linux, web-browser, ios or mac; adding either label, or marking the draft ready, runs it on the same head before any merge. Until 11-25 it ran on drafts and cheap heads (`draft` let it), costing about 50k runner-minutes a day (Leo, 2026-11-21: \"de facto, im asking for 99% fewer minutes of ci time, period.\"). `draft` stays so a fast-track head (full tier, docs or tests only) still runs the steps it routes. Each job runs only when the change routes a step of it (the router's `table` output, pr-pipeline.yml's job `if:`s). The `mac` and `ios` jobs are not routed on a pull request since 2026-11-26: in 641 sampled merges over 30 days no Mac compile or Swift/iOS test job had a real catch (a red a later code change on the pull request turned green), and the two legs held 22.8k Mac minutes in the 10 hours to 2026-11-25T23Z, 85% of their jobs red (cmuxterm-hq docs/findings/2026-11-25-ci-value.md). After merge: cmux-next.yml's fast tier on the push, and the post-merge batch (bisect and revert): suite fast-tier for the cargo and script entries, suites pr-pipeline-mac and pr-pipeline-ios for every mac and ios step the window's paths route (`ci/run`, as here)."
   },
+  "cmux-chat-index-bench.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-chat-index/**",
+    ".github/workflows/cmux-chat-index-bench.yml"
+   ],
+   "affects": [
+    "cmux-tui/crates/cmux-chat-index/**",
+    ".github/workflows/cmux-chat-index-bench.yml"
+   ],
+   "affects_why": "The bench is cmux-chat-index's own tests/scale_stress.rs run against the crate (rusqlite, serde, serde_json and tempfile are its only dependencies, none in the repository); nothing outside the crate changes what it measures.",
+   "skip_docs_only": true
+  },
   "screen-share-drop-gate.yml": {
    "types": [
     "opened",
@@ -302,6 +320,7 @@
     "labeled"
    ],
    "affects": [
+    ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/**",
@@ -553,6 +572,11 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
+    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
    "affects": [
@@ -564,9 +588,14 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
+    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
-   "affects_why": "SidebarChiefLagTests and ChiefFaceFlushBenchTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG number.",
+   "affects_why": "SidebarChiefLagTests, ChiefFaceFlushBenchTests and SidebarBridgeBytesPerRowTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, the bridge's metered choke points (BridgeByteMeter, SettingsRust, RustSidebarClient), the app FFI pin a cmux-home-rules or cmux-app-ffi change reaches Swift through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG or SIDEBAR-BRIDGE-BYTES number.",
    "skip_docs_only": true
   },
   "cmux-next-ui-shells.yml": {
@@ -651,6 +680,33 @@
     ".github/workflows/first-run-setup-check.yml"
    ],
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
+  },
+  "cmux-next-cef-shim-compile.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/CEFShim/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+    "scripts/cmux-next/build-cef-shim.sh",
+    "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-manifest.json",
+    "scripts/cmux-next/cef-shim-compile-step.sh",
+    ".github/workflows/cmux-next-cef-shim-compile.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/CEFShim/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+    "scripts/cmux-next/build-cef-shim.sh",
+    "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-manifest.json",
+    "scripts/cmux-next/cef-shim-compile-step.sh",
+    ".github/workflows/cmux-next-cef-shim-compile.yml"
+   ],
+   "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
   }
  }
 }

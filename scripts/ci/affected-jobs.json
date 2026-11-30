@@ -42,7 +42,7 @@
             "tests/test_cargo_test_verdict.py", ".github/actions/cache-restore/", ".github/actions/cache-save/",
             "scripts/ci/cargo-lib-tests-at-once.sh", "scripts/ci/tests/cargo-lib-tests-at-once.test.sh",
             "scripts/ci/acpmux-tests-pr-deferred.txt",
-            "scripts/ci/cargo_target_strip.py"
+            "scripts/ci/cargo_target_strip.py", ".github/actions/mirror-checkout/"
           ]
         },
         "acpmux-sim": {
@@ -70,7 +70,7 @@
         "acpmux-protocol-ir": {
           "name": "acpmux protocol IR is current",
           "crates": ["cmux-tui/crates/acpmux"],
-          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/"]
+          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/", ".github/actions/mirror-checkout/"]
         },
         "remote-web-wasm": {
           "name": "cmux remote web wasm",
@@ -108,7 +108,8 @@
           "inputs": [
             "cmux-tui/bindings/", "cmux-tui/spec/", "ghostty", "ghostty-next", "scripts/install-zig-ci.sh",
             ".github/actions/ghostty-zig-packages/", ".github/actions/zig-global-cache/",
-            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh"
+            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh",
+            ".github/actions/cargo-build-r2/"
           ]
         }
       }
@@ -129,6 +130,7 @@
           ],
           "features": ["tailnet", "hub-carrier"],
           "inputs": [
+            ".github/actions/mirror-checkout/", ".cargo/config.toml",
             "scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh",
             "scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh",
             "scripts/ci/job_input_fingerprint.py",

@@ -14,7 +14,7 @@ fn canonical_terminal_hex_requires_lowercase_uuid_v4() {
 #[test]
 fn host_serves_previous_protocol_for_rollback_clients() {
     use crate::terminal_host_protocol::{PROTOCOL_MIN_VERSION, PROTOCOL_VERSION};
-    assert!(PROTOCOL_MIN_VERSION <= PROTOCOL_VERSION - 1);
+    const { assert!(PROTOCOL_MIN_VERSION < PROTOCOL_VERSION) };
     let n = PROTOCOL_VERSION;
     // N-1 client: an older daemon after a rollback adopts this build's host.
     assert_eq!(negotiate_version(n - 1, n - 1, served_versions()).unwrap(), n - 1);

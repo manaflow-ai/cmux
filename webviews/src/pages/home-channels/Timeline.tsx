@@ -111,6 +111,7 @@ export function Timeline({
         aria-live="polite"
       >
         <div className="hc-timeline-space" style={{ height: total }}>
+          {/* visible-only-ok: `items` is the virtualizer's window (getVirtualItems), not the channel's messages. */}
           {items.map((item) => {
             const row = rows[item.index]!;
             return (
