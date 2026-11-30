@@ -240,6 +240,6 @@ export function grownChatDaemon() {
         },
       };
     },
-    stop: () => server.stop(true),
+    stop: () => void server.stop(true),
   };
 }
