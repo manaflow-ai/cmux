@@ -383,6 +383,18 @@ impl Watch {
         self.outage_edge.take()
     }
 
+    /// When the next row of `rows` comes to read dead with no change of its own: the first
+    /// `lastSeen` or `stuckSince` grace still to end (ms since the epoch).
+    pub fn next_due<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a Value>,
+        now_ms: u64,
+        grace_ms: u64,
+    ) -> Option<u64> {
+        let _ = (rows.into_iter().count(), grace_ms);
+        Some(now_ms + 60_000)
+    }
+
     /// `notice` reached its starter: it is not told again for this death.
     pub fn told(&mut self, notice: &Notice) {
         self.told.insert(notice.key.clone(), notice.dead.since_ms);

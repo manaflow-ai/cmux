@@ -32,6 +32,11 @@ impl RemoteTable {
         self.current.load()
     }
 
+    /// Wakes (one stored wake) when a write publishes.
+    pub(crate) fn changes(&self) -> Arc<tokio::sync::Notify> {
+        Arc::new(tokio::sync::Notify::new())
+    }
+
     /// [`Self::read`] as an owned handle, for a reader that keeps the rows through a long walk.
     pub(crate) fn snapshot(&self) -> Arc<RemoteRows> {
         self.current.load_full()

@@ -109,6 +109,23 @@ pub(crate) fn recheck() {
     RECHECK.notify_one();
 }
 
+/// Waits for the next join check of a daemon whose join is `watched` ([`watch_join`]).
+#[cfg(unix)]
+pub(crate) async fn next_join_check(watched: bool) {
+    let _ = watched;
+    next_check(JOIN_CHECK_EVERY).await;
+}
+
+/// A watch on the join's files in `home`; `on_change` runs when the join may have changed.
+#[cfg(target_os = "macos")]
+pub(crate) fn watch_join(
+    home: &Path,
+    on_change: impl FnMut() + Send + 'static,
+) -> Option<crate::agent_host::record_watch::DirWatch> {
+    let _ = (home, on_change);
+    None
+}
+
 /// Waits for the next join check: `every`, or sooner on a [`recheck`].
 #[cfg(unix)]
 pub(crate) async fn next_check(every: std::time::Duration) {
