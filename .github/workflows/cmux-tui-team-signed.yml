@@ -283,8 +283,9 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts
 
-      - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
+      # No "Select Xcode": /usr/bin/codesign and ditto need none, as in sign. GitHub's macos-26 image carries no
+      # Xcode 27.2 (scripts/ci/xcode-pins.txt's macOS 26 pin), so selecting it failed every run since #69770
+      # (run 46457389374, [cmux-ci machine: xcode-pin-missing]).
 
       # Before any secret: an owned Mac must be held whole (an ephemeral runner passes).
       - name: Claim the whole Mac for signing
