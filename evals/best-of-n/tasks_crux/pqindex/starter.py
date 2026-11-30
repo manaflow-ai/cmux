@@ -4,6 +4,11 @@ Each key is queued at most once with a priority. A smaller priority pops first; 
 their tie stamps, oldest first. A key gets a fresh tie stamp when pushed, and when `update` changes its priority to a
 different value; updating to the priority it already has changes nothing. `shift(delta)` moves every queued
 priority at once; everything after it (pushes, updates, merges, `pushpop`) sees the shifted priorities.
+
+`freeze(key)` parks a queued key: it stays queued (`in`, `len`, `priority`, `update`, `remove`, `shift` and `merge` all
+still see it) but `peek`, `pop`, `pushpop` and `items` skip it, as if it were not there, until `thaw(key)`. Freezing
+and thawing never change a key's tie stamp, so a thawed key takes back exactly the place it would have had.
+Every method but `items`, `merge` and `shift` is O(log n), however many keys are frozen.
 """
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ class PQIndex:
         self._heap = []  # entries [priority, stamp, key]
         self._pos = {}  # key -> index in _heap
         self._stamps = itertools.count()
+        self._frozen = set()
 
     def __len__(self):
         return len(self._heap)
@@ -62,8 +68,10 @@ class PQIndex:
     def peek(self):
         if not self._heap:
             raise IndexError("peek at an empty queue")
-        priority, _, key = self._heap[0]
-        return key, priority
+        for priority, _, key in sorted(self._heap):
+            if key not in self._frozen:
+                return key, priority
+        raise IndexError("peek at an empty queue")
 
     def pop(self):
         """Remove and return the first (key, priority). IndexError if empty."""
@@ -125,6 +133,15 @@ class PQIndex:
         don't change, and every method afterwards reports and compares the shifted priorities."""
         for entry in self._heap:
             entry[0] += delta
+
+    def freeze(self, key):
+        """Park KEY (see the module docstring); freezing a frozen key does nothing. KeyError if not queued."""
+        self._frozen.add(key)
+
+    def thaw(self, key):
+        """Unpark KEY with its old tie stamp; thawing a key that is not frozen does nothing. KeyError if not queued."""
+        self._frozen.discard(key)
+        self.update(key, self.priority(key))
 
     def items(self):
         """(key, priority) pairs in pop order, without changing the queue."""
