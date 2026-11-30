@@ -294,8 +294,51 @@ fn cli_reason(restart: bool, end_agents: bool) -> String {
     };
     match std::env::var("ACPMUX_STOP_REASON") {
         Ok(why) if !why.trim().is_empty() => format!("{command} ({})", why.trim()),
-        _ => command.to_owned(),
+        _ => match caller(std::env::var("ACPMUX_SESSION_NAME").ok(), &parents()) {
+            Some(by) => format!("{command} (by {by})"),
+            None => command.to_owned(),
+        },
     }
+}
+
+/// How many of this command's parents a bare stop names, nearest first.
+const CALLER_HOPS: usize = 3;
+/// The most of each parent's command line it keeps, so the reason fits the daemon's 160 chars
+/// (`server/shutdown_reason.rs`).
+const CALLER_WORD_CHARS: usize = 28;
+
+/// Who ran a stop that named no `ACPMUX_STOP_REASON`: the acpmux session it ran in, then its
+/// nearest parents' command lines (`python3 nightly-update < launchd`). A dogfood Mac 2026-11-30
+/// 12:49Z: NIGHTLY's daemon was stopped every 5-25 min, each stop's whole record was "cli: daemon
+/// restart", and each restart reloaded ~3 GB of peer rows at 100% CPU; nothing said who asked.
+fn caller(session: Option<String>, parents: &[Vec<String>]) -> Option<String> {
+    let mut words: Vec<String> = Vec::new();
+    if let Some(name) = session.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        words.push(format!("session {}", name.chars().take(CALLER_WORD_CHARS).collect::<String>()));
+    }
+    for argv in parents.iter().take(CALLER_HOPS) {
+        let short: Vec<&str> = argv
+            .iter()
+            .take(3)
+            .map(|w| w.rsplit('/').next().unwrap_or(w.as_str()))
+            .filter(|w| !w.is_empty() && !w.starts_with('-'))
+            .collect();
+        if short.is_empty() {
+            continue;
+        }
+        words.push(short.join(" ").chars().take(CALLER_WORD_CHARS).collect());
+    }
+    (!words.is_empty()).then(|| words.join(" < "))
+}
+
+/// The command lines of this process's parents, nearest first; empty where none can be read.
+fn parents() -> Vec<Vec<String>> {
+    crate::sender_harness::ancestors(std::process::id())
+        .into_iter()
+        .skip(1)
+        .take(CALLER_HOPS)
+        .filter_map(|pid| agent_host::tree::argv(pid).filter(|a| !a.is_empty()))
+        .collect()
 }
 
 /// Stop the daemon and wait for its exit. Some when it answered with `handoff` instead: a
@@ -427,3 +470,7 @@ async fn run_on(
     }
     Ok(None)
 }
+
+#[cfg(test)]
+#[path = "shutdown_tests.rs"]
+mod tests;
