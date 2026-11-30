@@ -22,6 +22,9 @@ import Testing
         var seeds: [RemoteTmuxPaneSeed] = []
         let token = fixture.connection.addObserver(onPaneSeed: { paneID, seed in
             if paneID == 7 { seeds.append(seed) }
+            if let deliveryID = seed.deliveryID {
+                fixture.connection.settlePaneSeedDelivery(deliveryID, painted: true)
+            }
         })
         defer { fixture.connection.removeObserver(token) }
 
@@ -114,6 +117,8 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func historyThatOutgrewTheOldestChunkMarksTheLoadTruncated() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
+        let token = paintingEverySeed(fixture)
+        defer { fixture.connection.removeObserver(token) }
 
         let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
         let sent = try await answerQueriesUntilTheSeedQueue(fixture, shape: "120 80 0", sampleRow: "sample")
@@ -126,6 +131,18 @@ import Testing
         #expect(await reseed.value == .loaded(historyRows: 1_638, truncated: true))
     }
 
+    @Test(.timeLimit(.minutes(1))) func aLoadNobodyPaintsFails() async throws {
+        // No mirror is listening, so the rows reach no terminal.
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+
+        let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+
+        #expect(await reseed.value == .failed)
+    }
+
     @Test(.timeLimit(.minutes(1))) func historyOverTheByteBudgetKeepsTheNewestRows() async throws {
         // Each history row here is 10 bytes with its CR LF; a 40-byte budget holds four.
         let fixture = attachedConnection(fullHistoryByteBudget: 40)
@@ -134,6 +151,9 @@ import Testing
         var seeds: [RemoteTmuxPaneSeed] = []
         let token = fixture.connection.addObserver(onPaneSeed: { paneID, seed in
             if paneID == 7 { seeds.append(seed) }
+            if let deliveryID = seed.deliveryID {
+                fixture.connection.settlePaneSeedDelivery(deliveryID, painted: true)
+            }
         })
         defer { fixture.connection.removeObserver(token) }
 
@@ -205,6 +225,9 @@ import Testing
         var seeds: [RemoteTmuxPaneSeed] = []
         let token = fixture.connection.addObserver(onPaneSeed: { paneID, seed in
             if paneID == 7 { seeds.append(seed) }
+            if let deliveryID = seed.deliveryID {
+                fixture.connection.settlePaneSeedDelivery(deliveryID, painted: true)
+            }
         })
         defer { fixture.connection.removeObserver(token) }
 
@@ -230,18 +253,9 @@ import Testing
     @Test(.timeLimit(.minutes(1))) func aPanesLoadOutlivesARebuiltFindBarAndEndsAtTheNextSeed() async throws {
         let fixture = attachedConnection()
         defer { fixture.close() }
-        let manager = TabManager(autoWelcomeIfNeeded: false)
-        let sessionMirror = RemoteTmuxSessionMirror(
-            host: fixture.connection.host,
-            sessionName: "work",
-            connection: fixture.connection,
-            tabManager: manager,
-            workspace: manager.selectedWorkspace!
-        )
-        defer { sessionMirror.detachObserver() }
-        // No window holds pane 7 here, so the mirror sends nothing of its own and the
-        // load's commands are the only ones in the queue.
-        #expect(fixture.connection.pendingCommandKindsForTesting.isEmpty)
+        let held = mirrorHoldingPane7(fixture)
+        let sessionMirror = held.mirror
+        defer { held.close() }
 
         let search = sessionMirror.fullHistorySearch(forPane: 7)
         let load = Task { await search.load() }
@@ -260,6 +274,34 @@ import Testing
         // A reconnect reseed replaces the scrollback with the newest rows again.
         sessionMirror.routeSeed(paneId: 7, seed: Self.seed(.fullHistory))
         #expect(search.state == .notLoaded)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLoadForAPaneNoWindowShowsFails() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = try #require(manager.selectedWorkspace)
+        let sessionMirror = RemoteTmuxSessionMirror(
+            host: fixture.connection.host,
+            sessionName: "work",
+            connection: fixture.connection,
+            tabManager: manager,
+            workspace: workspace
+        )
+        defer {
+            sessionMirror.detachObserver()
+            withExtendedLifetime((manager, workspace)) {}
+        }
+        // No window holds pane 7, so the mirror has no surface to paint the rows on.
+        #expect(fixture.connection.pendingCommandKindsForTesting.isEmpty)
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+
+        #expect(await load.value == false)
+        #expect(search.state == .failed)
     }
 
     // MARK: - A seed that waits for the surface's grid
@@ -348,6 +390,16 @@ import Testing
             mirror.detachObserver()
             withExtendedLifetime((manager, workspace)) {}
         }
+    }
+
+    /// Collects nothing and paints every seed, standing in for a mirror whose surface
+    /// takes the rows at once. Remove the returned observer when the test ends.
+    private func paintingEverySeed(_ fixture: Fixture) -> UUID {
+        fixture.connection.addObserver(onPaneSeed: { _, seed in
+            if let deliveryID = seed.deliveryID {
+                fixture.connection.settlePaneSeedDelivery(deliveryID, painted: true)
+            }
+        })
     }
 
     /// Publishes a grid for pane 7 larger than any surface here has applied.
