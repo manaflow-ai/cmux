@@ -101,6 +101,14 @@
         "product_smoke": "not-run",
         "boot_image": "",
         "at": "2026-11-30T02:13:09Z"
+      },
+      "2": {
+        "commit": "b6c92d1eea1d08e8887278612d0e773ab5aa6f04",
+        "run": "https://github.com/manaflow-ai/cmux/actions/runs/46339500221",
+        "deploy": "skipped",
+        "product_smoke": "not-run",
+        "boot_image": "",
+        "at": "2026-11-30T02:20:39Z"
       }
     }
   },
