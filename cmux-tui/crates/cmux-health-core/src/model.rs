@@ -108,6 +108,11 @@ struct Signals {
     loading_since: Option<u64>,
     unresponsive_since: Option<u64>,
     disconnected: bool,
+    /// The page's last sign of progress other than a beat (`busy`: a long frame it drew while
+    /// visible): its thread runs, slowly. Times a hang after an unanswered probe ([`PAGE_HUNG_MS`]).
+    ///
+    /// [`PAGE_HUNG_MS`]: policy::PAGE_HUNG_MS
+    busy_at: Option<u64>,
     listener_missing: bool,
     load_failures: VecDeque<u64>,
     /// Two `loadFailed` in the window; cleared by `loaded`.
@@ -145,6 +150,8 @@ struct Repair {
     held: bool,
     /// This episode's probe ([`RepairAction::ProbePage`]) was sent; the ladder waits until then.
     probe_until: Option<u64>,
+    /// The person asked for this episode's repair (`repairNow`): no probe, no busy wait.
+    asked: bool,
 }
 
 #[derive(Debug)]
@@ -252,6 +259,19 @@ fn shared_stall(slot: usize, silent_ms: u64, siblings: Siblings, now: u64) -> Op
     let recheck = now.saturating_add(policy::PAGE_SHARED_RECHECK_MS);
     let next = if escalate_at > now { escalate_at.min(recheck) } else { recheck };
     Some(Cond::at(State::Slow, cause, Mode::Wait).until(next))
+}
+
+/// When a page stuck by `cause` counts as hung: [`policy::PAGE_HUNG_MS`] after its last progress (a
+/// beat, a `busy` line, or for unhandled input the input itself). None for any other part or cause.
+fn hung_at(part: &Part, cause: Cause) -> Option<u64> {
+    let s = &part.signals;
+    let since = match cause {
+        Cause::PageSilent { .. } => s.last_beat,
+        Cause::PageInput { .. } => s.input_since.max(s.last_beat),
+        _ => return None,
+    };
+    (part.kind == Kind::Page).then_some(())?;
+    Some(since.max(s.busy_at)?.saturating_add(policy::PAGE_HUNG_MS))
 }
 
 /// The condition of `part` (in `slot`) at `now` (the daemon's start list is pruned).
@@ -539,7 +559,7 @@ impl Health {
             part.visible = visible;
             let r = &mut part.repair;
             (r.attempt, r.next_at, r.failed, r.action) = (0, None, false, RepairAction::None);
-            r.probe_until = None;
+            (r.probe_until, r.asked) = (None, false);
             if visible {
                 let s = &mut part.signals;
                 s.last_beat = Some(now);
@@ -557,6 +577,8 @@ impl Health {
             let s = &mut part.signals;
             match event {
                 "crashed" => s.crashed = true,
+                // The page drew a long frame while visible: busy, its thread alive.
+                "busy" => s.busy_at = Some(now),
                 // The host started loading the page's document (a reload for a web source change,
                 // crash recovery, a repair): it loads, and its old document's input died with it.
                 "navigationStarted" => {
@@ -714,6 +736,7 @@ impl Health {
                 held: part.repair.held,
                 sent: part.repair.sent,
                 probe_until: Some(now),
+                asked: true,
                 ..Repair::default()
             };
             // The click on a stall clears its renderer restarts' cap too.
@@ -884,6 +907,8 @@ impl Health {
         let kind = part.kind;
         // What the host logs with each action: which part, and why.
         let (label, cause) = (part.label.clone(), detail::cause(cond.cause));
+        let hung_at = hung_at(part, cond.cause);
+        let mut busy = false;
         let r = &mut part.repair;
         let mut state = match (cond.level, cond.mode) {
             (State::Stuck, Mode::Ladder(ladder)) => {
@@ -917,6 +942,14 @@ impl Health {
                         deadline = Some(now);
                         State::Stuck
                     }
+                } else if probes && r.attempt == 0 && !r.asked && !probing
+                    && let Some(at) = hung_at.filter(|&at| now < at)
+                {
+                    // Its probe went unanswered, but its process lives: busy, not hung, until it has
+                    // shown no progress for `PAGE_HUNG_MS`. Any beat ends the episode.
+                    busy = true;
+                    deadline = earliest(deadline, Some(at));
+                    State::Slow
                 } else if !due {
                     State::Repairing
                 } else if let Some(out) = actions.as_deref_mut() {
@@ -996,7 +1029,7 @@ impl Health {
             (level, _) => {
                 // Not a stuck the model repairs: any episode is over.
                 r.started_at = None;
-                r.probe_until = None;
+                (r.probe_until, r.asked) = (None, false);
                 if r.attempt > 0 || r.failed {
                     if level == State::Healthy {
                         receipts.push((r.action, Outcome::Ok, detail::receipt_recovered(kind)));
@@ -1031,6 +1064,7 @@ impl Health {
                 detail::repairing(kind, cond.cause, r.action, r.attempt, policy::MAX_REPAIRS)
             }
             State::Failed => detail::failed(kind, cond.cause, policy::MAX_REPAIRS),
+            State::Slow if busy => detail::busy(cond.cause, policy::PAGE_HUNG_MS),
             State::Slow | State::Stuck => detail::cause(cond.cause),
         };
         part.mode = cond.mode;
