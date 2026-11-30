@@ -162,9 +162,14 @@ export function spanDuration(t: Translate, ms: number): string | undefined {
 export const toolCalls = (t: Translate, count = 0) => t("turn.toolCalls", { n: count });
 
 /// How a turn's time reads by how it ended: a turn killed by an API error (429, capacity refusal) says so, never "Worked for" (a coordinator looped on 429s for hours and every dead turn read as work). `turnTimeKey` is the same choice for labels that draw the time themselves (TurnRows.tsx WorkedLabel's TimedLabel).
-export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.worked" {
+/// A stop says "You stopped" only for the person's own Stop (`stoppedBy`); acpmux, another agent or a
+/// capacity wait ending it reads "Stopped after" (Leo: "this wasn't an i stopped case though").
+export function turnTimeKey(
+  row: AcpmuxRow,
+): "turn.failedAfter" | "turn.stopped" | "turn.stoppedAfter" | "turn.worked" {
   if (row.status === "failed" || row.status === "error") return "turn.failedAfter";
-  if (row.status === "cancelled" || row.status === "interrupted") return "turn.stopped";
+  if (row.status === "cancelled" || row.status === "interrupted")
+    return row.stoppedBy === "person" ? "turn.stopped" : "turn.stoppedAfter";
   return "turn.worked";
 }
 
