@@ -1,3 +1,4 @@
+import CmuxRemoteSession
 import CmuxTextMatching
 import Foundation
 import Testing
