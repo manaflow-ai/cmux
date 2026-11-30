@@ -596,6 +596,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Rows to reconfigure on the next reload although their content is the same (a code
     /// card shown in full).
     private var forced: Set<String> = []
+    /// The native rows on screen when the layout environment changed (a width change): the
+    /// reload's apply lays them out on the spot, and they are weighed again after it.
+    private var reflowShown: Set<String> = []
     /// The first reload with a width lays out the newest rows on the spot (what opens on screen).
     private var primed = false
     /// Whether the transcript opens on its newest rows (primed on the main thread then). A
@@ -908,6 +911,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // the new environment changes (native to SwiftUI and back), which `reload` reloads.
         let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
         lookup.layouts.environment = environment
+        reflowShown = Set(wereNative)
         shownTurns = [:]
         forced.formUnion(wereNative)
         forced.formUnion(lookup.shownNative.compactMap { id, native in native != lookup.isNativeCandidate(id) ? id : nil })
@@ -1278,14 +1282,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // on the spot (`configureNative`): no batch is queued for those, so nothing weighed them
             // again and the rows the reader sees kept their estimates after a width change
             // (`ResizeReflowTests`). They are weighed now, as a landed batch is.
+            // Only rows shown at the old width: on first open no row was, and each row is weighed once.
             let madeMeanwhile = missing.filter { id in
-                lookup.layouts.has(id, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
+                reflowShown.contains(id) && lookup.layouts.has(id, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
             }
             prepare(nearestFirst(missing), urgent: false)
             if !madeMeanwhile.isEmpty {
                 Task { @MainActor [weak self] in self?.layoutsReady(madeMeanwhile) }
             }
         }
+        reflowShown = []
         queueWarmUp(weighed)
         spillIfResting()
         // After the layout pass that places what this reload put in.
