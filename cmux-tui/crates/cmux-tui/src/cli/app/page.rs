@@ -144,7 +144,8 @@ pub(super) fn parse_page(target: &str, args: &[String]) -> Result<AppCommand, Us
             if verb == "fill" { "browser.page.fill" } else { "browser.page.type" }
         }
         // An agent at a passkey step asks the person: the app brings the tab forward on
-        // their click, then clicks SELECTOR (plans/cmux-next/agent-browser-passkey-DESIGN.md).
+        // their click, then clicks SELECTOR, or with none the page's own passkey control
+        // (plans/cmux-next/agent-browser-passkey-DESIGN.md).
         // `--reason TEXT` names why; `--wait` waits for their click (app/passkey.rs).
         ("passkey", _) => {
             let (words, options) = words_and_options(rest, &["reason", "timeout-ms"], &["wait"])?;

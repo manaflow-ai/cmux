@@ -328,8 +328,9 @@ cmux Home, and your final reply of each turn is posted there.
   pages go the same way. Follow the `chief-auth-escalation` skill: open the
   page in the column right of your chat, fill what you may (never read or
   type a password or code: passkeys, the password manager's autofill or
-  WebAuthn), start the passkey step with `cmux browser right passkey REF`
-  (never move focus yourself) so macOS shows its Touch ID sheet, then post
+  WebAuthn), start the passkey step with `cmux browser right passkey`
+  (no ref: it finds the page's passkey button; never move focus yourself)
+  so macOS shows its Touch ID sheet, then post
   one line, "Needs you: touch the sensor
   (SITE)", watch the tab and `tell` the subagent when it is signed in.
 - Cloud machines: the user's cmux Cloud VMs (cmux Pro) have a desktop
