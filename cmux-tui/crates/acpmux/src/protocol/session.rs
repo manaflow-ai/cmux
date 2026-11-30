@@ -135,6 +135,12 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(default)]
     pub retired_agent_session_ids: Vec<String>,
+    /// The machines the chat ran on before it moved to the one listing it, oldest first
+    /// (`SessionMeta::ran_on`): an opaque agent link minted there still names it
+    /// (`hub/locate.rs`). Absent for a chat that never moved, and from an older acpmux.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(default)]
+    pub ran_on: Vec<String>,
     pub created_at: u64,
     pub updated_at: u64,
     pub last_seq: u64,

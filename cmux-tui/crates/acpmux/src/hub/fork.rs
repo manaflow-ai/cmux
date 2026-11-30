@@ -1066,6 +1066,8 @@ impl Hub {
             idle_launch: None,
             start_level: None,
             moved_to: None,
+            // A fork is a new chat: links minted for its parent name the parent.
+            ran_on: Vec::new(),
             claude_profile: None,
             last_turn: None,
             auth_change: None,

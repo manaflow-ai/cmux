@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// The most machines [`SessionMeta::ran_on`] keeps: the newest, a chat that hopped more often
+/// than this drops its oldest.
+pub const RAN_ON_KEPT: usize = 8;
+
+impl SessionMeta {
+    /// Adds `hosts` (this machine's names, as a move leaves it) to [`Self::ran_on`]: once each,
+    /// in any case, newest last, at most [`RAN_ON_KEPT`].
+    pub fn note_ran_on<'a>(&mut self, hosts: impl IntoIterator<Item = &'a str>) {
+        for host in hosts {
+            let host = host.trim();
+            if host.is_empty() || host.len() > 253 {
+                continue;
+            }
+            self.ran_on.retain(|h| !h.eq_ignore_ascii_case(host));
+            self.ran_on.push(host.to_owned());
+        }
+        let over = self.ran_on.len().saturating_sub(RAN_ON_KEPT);
+        self.ran_on.drain(..over);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
@@ -400,6 +421,13 @@ pub struct SessionMeta {
     /// and `resolve` follows it there (`hub/locate.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<Value>,
+    /// The machines the chat ran on before it moved here, oldest first, at most
+    /// [`RAN_ON_KEPT`]: each export for a move adds the exporting machine's names
+    /// (`hub/transfer.rs`), and an import keeps them. A link minted while it ran there (an opaque
+    /// `?id=aid-...` PR footer hashes its host, `opaque_agent_id.rs`) so still names it here after
+    /// that machine is gone, a lane VM drained or scaled down (`hub/locate.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ran_on: Vec<String>,
     /// The profile whose Claude store (its CLAUDE_CONFIG_DIR) holds the current Claude
     /// conversation: the one that started or forked it. A respawn on another profile (a failover)
     /// resumes only when that profile's store has the conversation, else starts fresh (E1).

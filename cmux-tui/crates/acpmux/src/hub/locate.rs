@@ -234,38 +234,50 @@ impl Hub {
         let Some(key) = crate::opaque_agent_id::Key::load(&crate::config::home()) else {
             return Err(unfound());
         };
-        // The names this machine's sessions are minted under: its peer name, and the host an
-        // agent here was told it runs on.
-        let mut here = vec![crate::pairing::machine_name()];
-        if let Ok(host) = std::env::var("CMUX_AGENT_HOST")
-            && !host.is_empty()
-            && !here.iter().any(|h| h.eq_ignore_ascii_case(&host))
-        {
-            here.push(host);
-        }
-        let hashes = |s: &Value, hosts: &[&str]| {
-            s["agentSessionId"].as_str().is_some_and(|session| {
-                hosts.iter().any(|h| {
-                    minted_harnesses(family_of(s)).any(|harness| key.id(h, harness, session) == id)
-                })
-            })
+        self.locate_opaque_with(&key, query, id, own, shown, own_only)
+    }
+
+    /// [`Self::locate_opaque`] under `key`. A row is hashed under the host it runs on now and
+    /// every machine it ran on before it moved there (`ranOn`, [`SessionMeta::ran_on`]): a
+    /// footer minted on a lane VM that has since been drained or scaled down names nothing
+    /// that is listed anywhere but the chat it moved to.
+    pub(super) fn locate_opaque_with(
+        &self,
+        key: &crate::opaque_agent_id::Key,
+        query: &str,
+        id: &str,
+        own: &str,
+        shown: Option<&str>,
+        own_only: bool,
+    ) -> Result<Value, RpcError> {
+        let unfound = || RpcError::not_found(self.unfound(query, None, shown));
+        let here = minted_here();
+        // Whether `session` of `family`, minted on any of `hosts`, is the id.
+        let hashes = |family: &str, session: &str, hosts: &[&str]| {
+            hosts
+                .iter()
+                .any(|h| minted_harnesses(family).any(|harness| key.id(h, harness, session) == id))
         };
         let keep = |r: &RemoteSession| {
             r.summary.agent_session_id().is_some_and(|session| {
-                minted_harnesses(r.summary.family().unwrap_or_default())
-                    .any(|harness| key.id(r.peer.as_str(), harness, session) == id)
+                let mut hosts = vec![r.peer.as_str()];
+                hosts.extend(r.summary.ran_on().iter().map(|h| &**h));
+                hashes(r.summary.family().unwrap_or_default(), session, &hosts)
             })
         };
-        let here: Vec<&str> = here.iter().map(String::as_str).collect();
+        let row = |s: &Value| {
+            let Some(session) = s["agentSessionId"].as_str() else { return false };
+            let mut hosts: Vec<&str> = match s["peer"].as_str() {
+                Some(peer) => vec![peer],
+                None => here.iter().map(String::as_str).collect(),
+            };
+            let before = s["ranOn"].as_array().map(Vec::as_slice).unwrap_or_default();
+            hosts.extend(before.iter().filter_map(Value::as_str));
+            hashes(family_of(s), session, &hosts)
+        };
         for all in [false, true] {
             let summaries = self.located_summaries_for(&keep, all, own_only);
-            let found: Vec<&Value> = summaries
-                .iter()
-                .filter(|s| match s["peer"].as_str() {
-                    Some(peer) => hashes(s, &[peer]),
-                    None => hashes(s, &here),
-                })
-                .collect();
+            let found: Vec<&Value> = summaries.iter().filter(|s| row(s)).collect();
             if !found.is_empty() {
                 return self.answer_filtered(found, all, own_only, own, shown, None);
             }
@@ -470,6 +482,20 @@ fn minted_harnesses(family: &str) -> impl Iterator<Item = &str> {
 /// The sessions whose harness session id and family are the link's, those on the host the link
 /// names first, then this daemon's, newest first within. An explicit `handle:` selector is
 /// mutable. The legacy id form never falls back to a handle after its chat disappears.
+/// The names this machine's sessions are minted under: its peer name, and the host an agent
+/// here was told it runs on (`CMUX_AGENT_HOST`). A move adds them to the chat's `ranOn`
+/// (`hub/transfer.rs` export), so its links keep naming it where it lands.
+pub(super) fn minted_here() -> Vec<String> {
+    let mut here = vec![crate::pairing::machine_name()];
+    if let Ok(host) = std::env::var("CMUX_AGENT_HOST")
+        && !host.is_empty()
+        && !here.iter().any(|h| h.eq_ignore_ascii_case(&host))
+    {
+        here.push(host);
+    }
+    here
+}
+
 fn by_link<'a>(
     summaries: &'a [Value],
     link: &AgentLink,

@@ -88,6 +88,9 @@ impl Hub {
             "could not store the chat's newest tool output"
         );
         let mut meta = session.meta();
+        // Where it ran, for the links minted here: the bundle lands on another machine, and this
+        // one may be gone (a lane VM drained or scaled down) by the time a link is opened.
+        meta.note_ran_on(super::locate::minted_here().iter().map(String::as_str));
         // A fork by reference names a chat the other machine does not have: the log below
         // holds that history itself (`store/fork_view.rs` scans through it), under its seqs.
         if let Some(r) = meta.history_from.take() {
@@ -1122,6 +1125,9 @@ mod fork_reference_export_tests;
 #[cfg(test)]
 #[path = "import_publish_tests.rs"]
 mod import_publish_tests;
+#[cfg(test)]
+#[path = "ran_on_tests.rs"]
+mod ran_on_tests;
 
 #[cfg(test)]
 #[path = "transfer_tests.rs"]

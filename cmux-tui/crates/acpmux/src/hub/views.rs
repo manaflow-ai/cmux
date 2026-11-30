@@ -867,6 +867,7 @@ impl Hub {
             harness_sandbox_error: m.harness_sandbox.error.clone(),
             agent_session_id: m.agent_session_id.clone(),
             retired_agent_session_ids: m.retired_agent_session_ids.clone(),
+            ran_on: m.ran_on.clone(),
             created_at: m.created_at,
             updated_at: m.updated_at,
             last_seq: m.last_seq,

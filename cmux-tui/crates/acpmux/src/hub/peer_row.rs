@@ -66,6 +66,8 @@ struct Hot {
     alias: Option<Box<str>>,
     /// Its `formerNames`; None (no allocation) for a row never renamed.
     former_names: Option<Box<[Box<str>]>>,
+    /// Its `ranOn`; None (no allocation) for a row that never moved.
+    ran_on: Option<Box<[Box<str>]>>,
     status: Option<Box<str>>,
     peer: Option<Box<str>>,
     agent_session_id: Option<Box<str>>,
@@ -108,6 +110,13 @@ impl Hot {
                     names.iter().filter_map(Value::as_str).map(Box::from).collect()
                 })
                 .filter(|names| !names.is_empty()),
+            ran_on: summary
+                .get("ranOn")
+                .and_then(Value::as_array)
+                .map(|hosts| -> Box<[Box<str>]> {
+                    hosts.iter().filter_map(Value::as_str).map(Box::from).collect()
+                })
+                .filter(|hosts| !hosts.is_empty()),
             status: text("status"),
             peer: text("peer"),
             agent_session_id: text("agentSessionId"),
@@ -387,6 +396,11 @@ impl PeerRow {
     /// Whether `name` is one of its former names (`formerNames`, `hub/former_names.rs`).
     pub fn has_former_name(&self, name: &str) -> bool {
         self.hot.former_names.as_deref().is_some_and(|names| names.iter().any(|n| &**n == name))
+    }
+
+    /// The machines it ran on before it moved to its peer (`ranOn`, `SessionMeta::ran_on`).
+    pub(super) fn ran_on(&self) -> &[Box<str>] {
+        self.hot.ran_on.as_deref().unwrap_or_default()
     }
 
     pub fn status(&self) -> Option<&str> {
