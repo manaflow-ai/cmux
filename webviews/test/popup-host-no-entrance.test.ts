@@ -4,13 +4,21 @@
 // by choosing showPopupAtOnce instead of openPopup, while close motion stays unchanged.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { createPopupHost, type PopupModel } from "../src/ui/popupHost";
+import type { PopupModel } from "../src/ui/popupHost";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { createPopupHost } = await importWithDom(() => import("../src/ui/popupHost"));
 
 const scope = globalThis as Record<string, unknown>;
 const saved = Object.getOwnPropertyDescriptor(scope, "document");
 const dom = new JSDOM("<!doctype html>");
 beforeAll(() => void (scope.document = dom.window.document));
-afterAll(() => (saved ? Object.defineProperty(scope, "document", saved) : delete scope.document));
+afterAll(async () => {
+  await settleReact();
+  if (saved) Object.defineProperty(scope, "document", saved);
+  else delete scope.document;
+});
 
 const MODEL: PopupModel = {
   items: [{ id: "0", label: "cmux" }],

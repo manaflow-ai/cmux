@@ -36,15 +36,23 @@ extension ControlError {
     /// code; anything else is a `daemon_error`.
     static func actionWork(_ failure: ActionWorkFailure, action: String, method: String) -> ControlError {
         if let code = failure.code {
-            return ControlError(code: code, message: failure.message,
-                                data: ["action": .string(action), "reason": .string(failure.message)])
+            var data: [String: JSONValue] = ["action": .string(action), "reason": .string(failure.message)]
+            for (key, value) in failure.details where data[key] == nil { data[key] = .string(value) }
+            return ControlError(code: code, message: failure.message, data: .object(data))
         }
         if let refusal = failure.refusal {
             let outcome: ControlActionOutcome = switch refusal {
             case .unavailable: .refused(failure.message)
             case .notFound: .notFound(failure.message)
             }
-            if let error = actionOutcome(outcome, action: action) { return error }
+            if var error = actionOutcome(outcome, action: action) {
+                // A refusal's details (a failed Cloud start's facts of the machine it deleted) go in `data` beside its reason.
+                if !failure.details.isEmpty, case .object(var data) = error.data {
+                    for (key, value) in failure.details where data[key] == nil { data[key] = .string(value) }
+                    error.data = .object(data)
+                }
+                return error
+            }
         }
         guard failure.terminalMayAppear else {
             guard failure.mayHaveApplied else {

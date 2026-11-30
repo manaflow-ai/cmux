@@ -49,11 +49,13 @@ export function NewProjectName({
   );
 }
 
-export function NewProjectFailure({ error, onDismiss }: { error: string; onDismiss(): void }) {
+/// New Project's refusal: plain words (the prompt stays in the field to send again) and Dismiss.
+/// `reason`: the pane's own words for why, when it has them; acpmux's are in the log.
+export function NewProjectFailure({ reason, onDismiss }: { reason?: string; onDismiss(): void }) {
   const t = useT();
   return (
     <output className="acpmux-switch-notice acpmux-folder-choice">
-      <span role="alert">{t("project.new.failedBecause", { reason: error })}</span>{" "}
+      <span role="alert">{reason ? t("project.new.failedBecause", { reason }) : t("project.new.failed")}</span>{" "}
       <button type="button" className="acpmux-folder-choice-button" onClick={onDismiss}>
         {t("worktree.dismiss")}
       </button>
