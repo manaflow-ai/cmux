@@ -173,7 +173,7 @@ pub fn is_under_card(frame: Rect, cards: &[Rect]) -> bool {
     cards.iter().any(|card| {
         let overlap_x = frame.max_x().min(card.max_x()) - frame.x.max(card.x);
         let overlap_y = frame.max_y().min(card.max_y()) - frame.y.max(card.y);
-        overlap_x >= 0.0 && overlap_y > 2.0
+        overlap_x > 0.0 && overlap_y > 2.0
     })
 }
 
