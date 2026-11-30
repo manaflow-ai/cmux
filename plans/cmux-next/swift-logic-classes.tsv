@@ -17358,5 +17358,5 @@ CmuxNextCloud	protocol	InstallSigner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sour
 CmuxNextCloud	struct	InstallProfile	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Profile
 CmuxNextCloud	struct	InstallRecord	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	mirror of install_auth::Record (Keychain record)
 CmuxNextCloud	struct	PublicJWK	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Identity/InstallSigners.swift	public JWK of a presence key (HandPresenceKey)
-CmuxHomeCore	enum	HomeChatRules	0	MIRROR	0	100	Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Rules/HomeChatRules.swift	JSON call bridge to the Rust cmux-home-rules chat ops (thoughtHeadline, chiefResponders); request/reply fields mirror the Rust serde wire
+CmuxHomeCore	struct	HomeChatRules	0	MIRROR	0	100	Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Rules/HomeChatRules.swift	JSON call bridge to the Rust cmux-home-rules chat ops (thoughtHeadline, chiefResponders); request/reply fields mirror the Rust serde wire
 CmuxHomeCore	enum	HomeRulesProcess	0	PLATFORM	0	0	Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Rules/HomeRulesProcess.swift	launches the cmux-home-rules-call test binary over stdin for swift test; process glue, no rules

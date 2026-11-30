@@ -11,9 +11,7 @@ public enum CmuxiOSApplication {
 
     /// Call from `application(_:didFinishLaunchingWithOptions:)` so the
     /// notification delegate exists before a cold-start banner tap arrives.
-    public static func prepare() {
-        _ = container
-    }
+    public static func prepare() { _ = container }
 
     public static func didRegisterForRemoteNotifications(deviceToken: Data) {
         Task { await container.push.didRegister(token: deviceToken) }
