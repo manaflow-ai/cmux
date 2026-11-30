@@ -603,7 +603,7 @@ final class CloudService {
                 guard read > recordReadApplied[machine.id, default: 0] else { continue }
                 // The machine's record now comes from this list: older reads land behind it.
                 recordReadApplied[machine.id] = read
-                addSession(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read))
+                addSession(changes.applyingPending(to: setup.machineEnvironment(machine, account: account, defaults: move.ledger), read: read), lazy: CloudLazyCarriers.enabled)
             }
         }
         let ids = Set(visible.map(\.id))
@@ -663,7 +663,7 @@ final class CloudService {
     }
 
     @discardableResult
-    private func addSession(_ machine: CloudMachine) -> CloudMachineSession? {
+    private func addSession(_ machine: CloudMachine, lazy: Bool = false) -> CloudMachineSession? {
         guard !policyDisabled else { return nil }
         // The carrier: one `cmux carrier serve` for the session; the record's creator is a platform user id (`user_…`).
         let serve = spareReadiness.link(for: machine.id, team: machine.team) ?? CloudCarrierDial.Connector(machine: machine.id, service: .mux, cli: binary, auth: auth, platform: configuration.relayAPIBaseURL(),
@@ -684,7 +684,7 @@ final class CloudService {
             if force { _ = await self?.refresh() } else { _ = await self?.refresh(ifOlderThan: .seconds(30)) }
         }
         machines.add(session)
-        session.connect()
+        if lazy { session.appLink.firstUse.waiting = true } else { session.connect() } // a listed machine waits for first use
         return session
     }
 
