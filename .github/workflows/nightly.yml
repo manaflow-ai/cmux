@@ -8185,13 +8185,10 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Comment the build on its PRs
-        # Why: docs/ci/nightly-workflow-notes/2026-11-30-published-in-bounded.md
         timeout-minutes: 12
         env:
           GH_TOKEN: ${{ steps.comment-token.outputs.token || github.token }}
           GH_TOKEN_SPARE: ${{ steps.comment-token.outputs.token && github.token || '' }}
-          GH_BUDGET_WAIT_MAX_SECONDS: "60"
-          COMMENT_BUDGET_SECONDS: "480"
         run: bash scripts/ci/nightly-steps/published-in-comment-prs.sh
       - *drop-mirror-borrowing-git-store
 
