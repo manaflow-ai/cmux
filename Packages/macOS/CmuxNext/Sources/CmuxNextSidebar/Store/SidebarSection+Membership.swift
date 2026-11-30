@@ -9,34 +9,83 @@ nonisolated extension SidebarSection {
     /// only, belongs to no window, so every window can drop into it). A group
     /// whose workspaces only another window lists leaves with its link
     /// members. Section headers always stay: they carry the machine's "new workspace".
+    ///
+    /// It runs on every sidebar pass (`SidebarBridge.sections`, on the main thread), so it allocates only what it
+    /// drops: a window that lists every workspace it is given (one window, the usual case) gets `sections` back as
+    /// they are, no copy, and otherwise only the sections that lose a row are rebuilt. It copied every group and
+    /// every node of the tree each pass, and those allocations, through CEF's PartitionAlloc, stalled the main
+    /// thread in `madvise` for 3.0-3.6 s on Air-Blue (hang-watch f06f1d232a).
     public static func filter(_ sections: [SidebarSection], members: Set<String>) -> [SidebarSection] {
-        let groups = sections.flatMap(\.nodes).compactMap { node -> SidebarGroup? in if case let .group(group) = node { group } else { nil } }
-        let anywhere = holding(groups) { !$0.workspaces.isEmpty }
-        let here = holding(groups) { $0.workspaces.contains { members.contains($0.id.rawValue) } }
-        return sections.map { section in
-            var section = section
-            section.nodes = section.nodes.compactMap { node in
+        guard lists(sections, outside: members) else { return sections }
+        var parents: [GroupID: GroupID?] = [:]
+        var holdsAny: [GroupID] = []
+        var holdsHere: [GroupID] = []
+        for section in sections {
+            for case let .group(group) in section.nodes {
+                if parents.index(forKey: group.id) == nil { parents.updateValue(group.parent, forKey: group.id) }
+                guard !group.workspaces.isEmpty else { continue }
+                holdsAny.append(group.id)
+                if group.workspaces.contains(where: { members.contains($0.id.rawValue) }) { holdsHere.append(group.id) }
+            }
+        }
+        let anywhere = withAncestors(holdsAny, parents)
+        let here = withAncestors(holdsHere, parents)
+        let keepsGroup = { (group: SidebarGroup) in here.contains(group.id) || !anywhere.contains(group.id) }
+        let changes = { (node: SidebarNode) -> Bool in
+            switch node {
+            case let .workspace(workspace): !members.contains(workspace.id.rawValue)
+            case let .group(group): !keepsGroup(group) || group.workspaces.contains { !members.contains($0.id.rawValue) }
+            case .item: false
+            }
+        }
+        var result = sections
+        for index in result.indices where result[index].nodes.contains(where: changes) {
+            let nodes = result[index].nodes
+            var kept: [SidebarNode] = []
+            kept.reserveCapacity(nodes.count)
+            for node in nodes {
                 switch node {
                 case let .workspace(workspace):
-                    return members.contains(workspace.id.rawValue) ? node : nil
+                    if members.contains(workspace.id.rawValue) { kept.append(node) }
                 case var .group(group):
-                    guard here.contains(group.id) || !anywhere.contains(group.id) else { return nil }
-                    group.workspaces.removeAll { !members.contains($0.id.rawValue) }
-                    return .group(group)
+                    guard keepsGroup(group) else { continue }
+                    if group.workspaces.contains(where: { !members.contains($0.id.rawValue) }) {
+                        group.workspaces.removeAll { !members.contains($0.id.rawValue) }
+                        kept.append(.group(group))
+                    } else {
+                        kept.append(node)
+                    }
                 case .item:
-                    return node
+                    kept.append(node)
                 }
             }
-            return section
+            result[index].nodes = kept
         }
+        return result
     }
 
-    /// The groups for which `holds` is true, with every group above one.
-    private static func holding(_ groups: [SidebarGroup], _ holds: (SidebarGroup) -> Bool) -> Set<GroupID> {
-        let parents = Dictionary(groups.map { ($0.id, $0.parent) }, uniquingKeysWith: { first, _ in first })
-        var result = Set<GroupID>()
-        for group in groups where holds(group) {
-            var id: GroupID? = group.id
+    /// Whether `sections` list a workspace that is not in `members`: one walk, no allocation.
+    static func lists(_ sections: [SidebarSection], outside members: Set<String>) -> Bool {
+        for section in sections {
+            for node in section.nodes {
+                switch node {
+                case let .workspace(workspace):
+                    if !members.contains(workspace.id.rawValue) { return true }
+                case let .group(group):
+                    for workspace in group.workspaces where !members.contains(workspace.id.rawValue) { return true }
+                case .item:
+                    break
+                }
+            }
+        }
+        return false
+    }
+
+    /// `ids` with every group above one (`parents`: each group's parent, the first listing's).
+    private static func withAncestors(_ ids: [GroupID], _ parents: [GroupID: GroupID?]) -> Set<GroupID> {
+        var result = Set<GroupID>(minimumCapacity: ids.count)
+        for start in ids {
+            var id: GroupID? = start
             while let current = id, result.insert(current).inserted { id = parents[current] ?? nil }
         }
         return result
