@@ -50,8 +50,10 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux notice delivery" >&2 || exit 3
 app="$("$side" path "$name")"
-build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist" 2>/dev/null)"
-commit="$(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$app/Contents/Info.plist" 2>/dev/null)"
+plist="$app/Contents/Info.plist"
+[[ -f "$plist" ]] || { echo "NDL FAIL rig: the copy has no Info.plist"; exit 3; }
+build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist" 2>/dev/null || true)"
+commit="$(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$plist" 2>/dev/null || true)"
 echo "NDL app build $build commit $commit"
 # The runner's acpmux names are not the copy's (run 46212427562: the CLI asked a daemon no one started).
 unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_TUI_TERMINAL_ID
