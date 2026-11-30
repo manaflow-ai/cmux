@@ -97,8 +97,16 @@ import Testing
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
             try? FileManager.default.removeItem(at: folder)
         }
+        // The same answer as Sparkle's installer launcher: Sparkle's own check runs (a Sparkle that stops
+        // exporting it fails here), and the file-system rule behind it agrees, here and for an owned app.
+        #expect(UpdateInstallAuthorization.usesSparkleCheck, "the loaded Sparkle no longer exports SPUSystemNeedsAuthorizationAccessForBundlePath")
+        #expect(UpdateInstallAuthorization.needsPassword(bundle: app))
+        #expect(UpdateInstallAuthorization.ruleNeedsPassword(bundle: app))
+        #expect(!UpdateInstallAuthorization.needsPassword(bundle: Harness.ownedAppBundle.bundleURL))
+        #expect(!UpdateInstallAuthorization.ruleNeedsPassword(bundle: Harness.ownedAppBundle.bundleURL))
         let harness = Harness(hostBundle: try #require(Bundle(url: app)))
         harness.controller.installsUpdatesInBackground = true
+        #expect(harness.controller.installNeedsPassword)
 
         let found = ChoiceBox()
         find(harness, into: found)

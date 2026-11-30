@@ -265,6 +265,8 @@ public final class UpdaterService {
     /// Callers use ``cancelStagedUpdate()``, which stops the staged build's pre-warm first.
     @ObservationIgnored var cancelStaged: () -> Bool = { false }
     @ObservationIgnored var acceptAvailable: (_ byPerson: Bool) -> Bool = { _ in false } // true: it waits for a click (``UpdateController/acceptAvailableUpdate(byPerson:)``)
+    /// Replacing this app needs an administrator's password (``UpdateController/installNeedsPassword``). Replaced by tests.
+    @ObservationIgnored var installNeedsPassword: () -> Bool = { false }
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -466,6 +468,7 @@ public final class UpdaterService {
             installStaged = { [weak controller] in controller?.installStagedUpdate() }
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
             acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: $0) ?? false }
+            installNeedsPassword = { [weak controller] in controller?.installNeedsPassword ?? false }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()
@@ -663,7 +666,10 @@ public final class UpdaterService {
     /// flow, so never a stale version) whose progress and result show on the
     /// notice card; a found update downloads and waits as the staged update
     /// card (Restart to Update).
-    public func installAvailableUpdate() throws {
+    ///
+    /// `byPerson`: a person at this Mac asked (a click, a menu, the palette), not a command from the CLI, MCP,
+    /// a script or another client.
+    public func installAvailableUpdate(byPerson: Bool = true) throws {
         // The bundle may have been replaced since the last read (an update cycle or activation).
         checkInstalledBuild()
         if relaunchIntoInstalledBuild() { return }
