@@ -264,6 +264,34 @@ struct AgentPaneCloudSetUpTests {
         #expect(model.takeCloudSignInGrant(key) != nil)
     }
 
+    /// A start card's Use my GitHub login turns a setting only the person sets on: never without their click, never in a
+    /// pane with no Cloud, and its answer says whether it counts (a policy that keeps it off answers false).
+    @Test func useMyGitHubLoginTurnsTheSettingOnOnlyOnItsClick() async {
+        let model = AgentPaneModel(host: NoHost(), sessionId: "local-empty")
+        let use = AgentPaneRequest(body: ["method": "cloud.useMyGitHubLogin"])
+        #expect(Self.code(await model.respond(to: use)) == "unsupported")
+        model.onCloudStartChat = { _ in AgentPaneReply.success() }
+        let setup = CloudSetup()
+        var turnedOn = 0
+        var counts = true
+        setup.useMyGitHubLogin = { turnedOn += 1; return counts }
+        model.useCloudSetup(setup)
+        #expect(Self.code(await model.respond(to: use)) == "transport.gesture_required")
+        #expect(turnedOn == 0)
+        model.transport.gestures.record()
+        let on = await model.respond(to: use)
+        #expect(on["ok"] as? Bool == true && (on["value"] as? [String: Any])?["on"] as? Bool == true)
+        #expect(turnedOn == 1)
+        // The click is spent: a second call without one turns nothing on.
+        #expect(Self.code(await model.respond(to: use)) == "transport.gesture_required")
+        counts = false
+        model.transport.gestures.record()
+        #expect((await model.respond(to: use)["value"] as? [String: Any])?["on"] as? Bool == false)
+        model.useCloudSetup(nil)
+        model.transport.gestures.record()
+        #expect(Self.code(await model.respond(to: use)) == "unsupported")
+    }
+
     @Test func pickerConnectAcceptsCatalogFamiliesTheGatewayDoesNotRun() async {
         let model = AgentPaneModel(host: NoHost(), sessionId: "local-empty")
         model.onCloudStartChat = { _ in AgentPaneReply.success() }
