@@ -302,20 +302,39 @@ def record(name: str, code: int, out: str, err: str, **extra) -> dict:
     return step
 
 
-def bundle_pids(bundle: str) -> list[int]:
+def bundle_pids(bundle: str, pattern: str | None = None) -> list[int]:
     """Processes of this user that run from BUNDLE (the app, its cmux-tui owner, its terminal hosts): their command
-    lines name the bundle's Contents. Never this process."""
+    lines name the bundle's Contents. PATTERN, a pgrep regex, replaces the bundle path. Never this process."""
+    match = pattern or str(Path(bundle, "Contents")) + "/"
     try:
-        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", str(Path(bundle, "Contents")) + "/"],
+        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-f", match],
                                  capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return sorted(int(pid) for pid in running.stdout.split() if pid.isdigit() and int(pid) != os.getpid())
 
 
-def stop_bundle(bundle: str, name: str, grace: float = 5.0) -> list[int]:
-    """Stops by exact pid what runs from BUNDLE: SIGTERM, then SIGKILL after GRACE. Recorded as step NAME."""
-    pids = bundle_pids(bundle)
+# Every proof copy of a published app: the NIGHTLY DMG's app under any runner slot's RUNNER_TEMP
+# (`actions-runner-<slot>/_work/_temp/nightly/cmux NIGHTLY.app`). All of them are one user's NIGHTLY, so they share
+# one cmux-tui session and owner socket: a copy left by another slot or an older run serves its own state and
+# refuses this copy's ensure (server.different_state, run 46345728152, which #69129's same-path stop missed).
+PROOF_COPY_PATTERN = r"/_work/_temp/nightly/[^/]*\.app/Contents/"
+
+
+def process_lines(pattern: str) -> list[str]:
+    """`pid command` of this user's processes matching PATTERN, for the evidence (cut to 300 chars each)."""
+    try:
+        running = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), "-lf", pattern],
+                                 capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line[:300] for line in running.stdout.splitlines() if line.strip()][:40]
+
+
+def stop_bundle(bundle: str, name: str, grace: float = 5.0, pattern: str | None = None) -> list[int]:
+    """Stops by exact pid what runs from BUNDLE (or matches PATTERN): SIGTERM, then SIGKILL after GRACE.
+    Recorded as step NAME."""
+    pids = bundle_pids(bundle, pattern)
     if not pids:
         return []
     for pid in pids:
@@ -327,7 +346,7 @@ def stop_bundle(bundle: str, name: str, grace: float = 5.0) -> list[int]:
     left = pids
     while left and time.monotonic() < deadline:
         time.sleep(0.2)
-        left = [pid for pid in left if pid in bundle_pids(bundle)]
+        left = [pid for pid in left if pid in bundle_pids(bundle, pattern)]
     for pid in left:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -914,6 +933,14 @@ if launchable_cleanup and SHIPPED_APP:
     # this launch's ensure (server.different_state) and the app never answers (runs 46313183502, 46320471725).
     # Only an earlier run of this proof started a process from this path; stop those, by exact pid.
     stop_bundle(app_path, "stop a leftover copy of the app")
+    # Copies at another path (another runner slot's RUNNER_TEMP) share this copy's session and owner socket, so
+    # one left up refuses the ensure all the same (run 46345728152: no process at this path, still
+    # server.different_state). Stop every proof copy's processes, then the session's owner itself the way the
+    # refusal says (`cmux daemon stop`), so an owner started from a binary outside any bundle goes too.
+    evidence["owners_before_launch"] = process_lines("cmux-tui")
+    stop_bundle(app_path, "stop leftover proof copies of the app", pattern=PROOF_COPY_PATTERN)
+    stop_code, stop_out, stop_err = cmux("daemon", "stop", timeout=30)
+    record("stop the app session's owner", 0, stop_out, stop_err, daemon_stop_exit=stop_code)
 if launchable_cleanup:
     try:
         LAUNCH_STARTED = time.time()
