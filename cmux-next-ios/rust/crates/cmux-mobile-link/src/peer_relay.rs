@@ -25,6 +25,20 @@ pub const SWITCH_ENV: &str = "CMUX_MOBILE_PEER_RELAY";
 pub const MARGIN_MS: u32 = 10;
 /// ...and by at least this share of the PoP path's round trip.
 pub const MARGIN_PERCENT: u32 = 20;
+/// The wire capability that gates the `peer_relay` frame and presence's `peerRelay`
+/// (`cmux-tui/spec/wire/mobile-link.json`): a Worker before it refuses the frame, and a device
+/// before it ignores the field.
+pub const CAPABILITY: &str = "peer-relay-v1";
+/// The wire names [`CAPABILITY`] gates.
+pub const WIRE_NAMES: &[&str] = &[
+    "event:peer_relay",
+    "field:mac#peerRelay",
+    "field:mac.peerRelay#atMs",
+    "field:mac.peerRelay#deviceId",
+    "field:mac.peerRelay#url",
+    "field:mac.peerRelay#userId",
+    "field:peer_relay#url",
+];
 /// An offer older than this is not used (the machine may have slept or moved).
 pub const OFFER_TTL_MS: u64 = 10 * 60 * 1000;
 
