@@ -13,9 +13,10 @@ filter does not admit cannot reach what that run tests. A workflow with no decla
 every change (the map claims nothing about it). Unknown files (None) reach everything: the map routes more, never
 less.
 
-    python3 scripts/ci/reach_map.py build          # rewrite ci/reach-map.json from the tree
-    python3 scripts/ci/reach_map.py check          # fail when ci/reach-map.json is stale
+    python3 scripts/ci/reach_map.py build          # write ci/reach-map.json (gitignored) from the tree
     python3 scripts/ci/reach_map.py reach FILE...  # the families and workflows those files reach
+
+The map is build output, never committed: `load()` builds it from the tree (about 0.3 s), so it cannot go stale.
 
 Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period."
 """
@@ -149,8 +150,9 @@ def pipeline_reaches(job: str, files: list[str] | None, root: Path = ROOT) -> bo
         return True
 
 
-def load(path: Path = MAP) -> dict:
-    return json.loads(path.read_text())
+def load(root: Path = ROOT) -> dict:
+    """The map, built from ROOT's tree; it is never read from a committed copy, so it cannot drift from the tree."""
+    return build(root)
 
 
 def reached(files: list[str] | None, data: dict | None = None) -> dict[str, list[str]]:
@@ -167,14 +169,9 @@ def render(data: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
-    cmd = argv[1] if len(argv) > 1 else "check"
+    cmd = argv[1] if len(argv) > 1 else "reach"
     if cmd == "build":
         MAP.write_text(render(build()))
-        return 0
-    if cmd == "check":
-        if not MAP.exists() or MAP.read_text() != render(build()):
-            print("ci/reach-map.json is stale: run python3 scripts/ci/reach_map.py build", file=sys.stderr)
-            return 1
         return 0
     if cmd == "reach":
         print(json.dumps(reached(argv[2:]), indent=1, sort_keys=True))
