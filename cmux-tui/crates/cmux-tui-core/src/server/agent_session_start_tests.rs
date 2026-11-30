@@ -535,6 +535,23 @@ fn session_new_unshaped_names_the_failed_pool_rule() {
     assert_eq!(super::session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
+/// `session_new_cold` names which way a `cold` start's pool claim missed, and nothing for a warm
+/// or unshaped start, a malformed reason, or an older acpmux that does not say.
+#[test]
+fn session_new_cold_names_the_claim_miss() {
+    let of = |acpmux: Value| {
+        super::session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
+    };
+    let cold = |why: Value| of(json!({"startPool": "cold", "startPoolWhy": why}));
+    assert_eq!(cold(json!("no_entry")).as_deref(), Some("no_entry"));
+    let key = cold(json!("key_changed,machine,tool_servers"));
+    assert_eq!(key.as_deref(), Some("key_changed,machine,tool_servers"));
+    assert_eq!(cold(json!("Key Changed!")), None);
+    assert_eq!(of(json!({"startPool": "cold"})), None);
+    assert_eq!(of(json!({"startPool": "unshaped", "startPoolWhy": "not_person"})), None);
+    assert_eq!(of(json!({"startPool": "warm"})), None);
+}
+
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran
 /// `background` (this daemon's unix socket proves no person to acpmux) and the gateway refused its
 /// turns from the interactive reserve with a 429. Every start on a Cloud machine, and a phone's,
