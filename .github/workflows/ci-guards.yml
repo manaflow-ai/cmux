@@ -626,6 +626,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/ci/oops/test_retry.py
 
+      - name: Validate the cargo fixit hand-off (patch first, then the revert)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/oops/test_fixit_handoff_cargo.py
+
       - name: Validate the workflow_run handlers' API budget
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_run_api_budget.py
@@ -1067,15 +1071,11 @@ jobs:
         if: ${{ !cancelled() && (matrix.group == 'preflight' || matrix.group == 'ci' || matrix.group == 'app-host-execution' || matrix.group == 'app-host-cache' || matrix.group == 'release-notary' || matrix.group == 'release-tooling') }}
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/workflow-guard-venv"
           packages=(PyYAML==6.0.3)
           if [[ "${{ matrix.group }}" == "release-tooling" ]]; then
             packages+=(bashlex==0.18)
           fi
-          "$RUNNER_TEMP/workflow-guard-venv/bin/python" -m pip install \
-            --disable-pip-version-check \
-            --no-input \
-            "${packages[@]}"
+          bash scripts/ci/venv-with-packages.sh "$RUNNER_TEMP/workflow-guard-venv" "${packages[@]}"
           echo "$RUNNER_TEMP/workflow-guard-venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate the machine join E2E workflow's secret scope
@@ -1392,6 +1392,10 @@ jobs:
       - name: Validate stale run cleanup eligibility
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
+
+      - name: Validate dead-label reaper eligibility
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dead_label_reaper.py
 
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2123,6 +2127,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailnet_oidc_identity_scope.py
 
+      - name: Validate tailscale actions keep a fleet runner's own tailnet node
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py
@@ -2693,6 +2701,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py
 
       - name: Validate the Team-signed tree signs only on nightly-next and holds no merge
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

@@ -82,6 +82,11 @@ SELECTIONS_KEPT_LITERAL = {
         "builds the Ghostty helper with the SDK 15 Xcode, which exists only on macOS 15; the macos_15 pool can fail "
         "over to macOS 26 (cmux#64925), so its last fallback stays the macOS 15 label"
     ),
+    ("cmux-browser-host-release.yml", "jobs.build.strategy.matrix.include.1.runs_on"): (
+        "the aarch64 build: no owned arm64 pool exists and linux_arm64 has the one Blacksmith label, so the literal "
+        "names the same runner; a RUNNER_POOLS read is a repository variable choosing a Linux runner, which "
+        "tests/test_ci_linux_runs_on_no_variable.py refuses (goal linux-pickers-gone)"
+    ),
 }
 # A job that holds signing or release material keeps its route under its own trust rules
 # (tests/test_ci_release_sdk_lane.sh, tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py).
