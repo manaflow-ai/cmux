@@ -48,7 +48,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 
 
 API = "https://api.github.com"
@@ -234,13 +238,19 @@ class GitHub:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(API + path, headers=headers, method="GET")
+        # gh_http waits out a rate limit that names its end (run 46302705482, 2026-11-29 19:46Z, went red on
+        # one installation-wide 403 and was green at the next schedule) and a 5xx; GH_HTTP_DEADLINE_S in the
+        # workflow bounds every wait inside timeout-minutes. A refusal still raises: fail closed.
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", "replace")[:300]
-            raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
-        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
+            status, raw, _ = gh_http.request(request, 30, rate_budget_s=gh_http.RATE_BUDGET_S)
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise DriftCheckError(f"GET {path} failed: {error}") from error
+        if status >= 400 or status == 0:
+            body = raw.decode("utf-8", "replace")[:300]
+            raise DriftCheckError(f"GET {path} failed with HTTP {status}: {body}")
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
 
     def branch_rules(self, branch: str) -> Any:

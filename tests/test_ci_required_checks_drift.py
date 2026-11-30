@@ -156,6 +156,27 @@ class ReportedContexts(unittest.TestCase):
             self.assertEqual(client.merged_heads("main", 1), ["merged-head"])
 
 
+class Reads(unittest.TestCase):
+    """Run 46302705482 (2026-11-29 19:46Z) went red on one installation rate-limit 403 that reset minutes later.
+    Reads go through gh_http, which waits out a named limit; a refusal that outlasts it still fails closed."""
+
+    def test_a_read_waits_out_a_named_rate_limit_through_gh_http(self) -> None:
+        client = checks.GitHub("example/repo", "token")
+        with mock.patch.object(checks.gh_http, "request", return_value=(200, b"[]", {})) as request:
+            self.assertEqual(client.get("/repos/example/repo/pulls"), [])
+        self.assertEqual(request.call_args.kwargs["rate_budget_s"], checks.gh_http.RATE_BUDGET_S)
+
+    def test_a_refusal_that_outlasts_the_wait_still_fails_closed(self) -> None:
+        client = checks.GitHub("example/repo", "token")
+        body = b'{"message": "API rate limit exceeded for installation"}'
+        with mock.patch.object(checks.gh_http, "request", return_value=(403, body, {})):
+            with self.assertRaisesRegex(checks.DriftCheckError, "HTTP 403: .*rate limit"):
+                client.get("/repos/example/repo/pulls")
+
+    def test_the_job_bounds_every_wait_inside_its_timeout(self) -> None:
+        self.assertRegex(WORKFLOW.read_text(), r'GH_HTTP_DEADLINE_S: "540"')
+
+
 class Findings(unittest.TestCase):
     sample = {"aaa": frozenset({"ci-status", "web-validation"})}
 
