@@ -762,6 +762,9 @@ sessions.allowFullAccess
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
+sessions.lockdown
+sessions.lockdownHarnesses
+sessions.lockdownModels
 sessions.promptSuggestions
 sessions.resumeAgents
 shortcuts.showModifierHoldHints

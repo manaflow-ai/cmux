@@ -4,8 +4,8 @@ enum PlaceholderKnownOverBound {
     /// Placeholder id -> the item and pull request that removes it.
     static let ids: [String: String] = [
         "chat.user.empty": "item 1b (ios-optimistic-send), cmux#54993",
-        "cloud.chat.connecting": "item 3 (conn-chip-ios-surfaces), cmux#54994",
-        "feed.connecting": "item 3 (conn-chip-ios-surfaces), cmux#54994",
+        "tabgrid.terminal.connecting": "item 1a (mobile-open-fast), cmux#54985",
+        "tabgrid.terminal.placeholder": "item 1a (mobile-open-fast), cmux#54985",
         "tabgrid.terminal.unavailable": "item 1a (mobile-open-fast), cmux#54985",
         "workspaces.mac.connecting": "item 3 (conn-chip-ios-surfaces), cmux#53778",
     ]

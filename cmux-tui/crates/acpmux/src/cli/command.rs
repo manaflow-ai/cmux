@@ -490,6 +490,14 @@ pub enum Command {
     /// holds any provider login. Names and verdicts only, never a value. Needs no daemon.
     #[command(name = "machine-auth")]
     MachineAuth,
+    /// Break glass: sign this machine out of Claude, Codex or Gemini (the CLI's own logout, its
+    /// login files removed) and read back that no login stays. Paths only, never a value.
+    #[command(name = "machine-logout")]
+    MachineLogout {
+        /// claude, codex, gemini or all (the default).
+        #[arg(long)]
+        provider: Option<String>,
+    },
     /// Show or set presets: `preset`, `preset deepseek harness=opencode model=opencode-go/deepseek-v4-pro effort=low`,
     /// `preset omx harness=codex 'env.CODEX_HOME=${cwd}/.codex'`. `key=` clears one key; `--clear` removes the preset.
     #[command(aliases = aliases::PRESET)]
