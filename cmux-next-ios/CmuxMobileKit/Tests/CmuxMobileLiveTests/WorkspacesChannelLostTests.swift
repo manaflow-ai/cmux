@@ -597,6 +597,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "its first try")
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        try await eventually("the rebind to end on the list it brought back") { rig.session.workspacesRebind == nil }
 
         // Lost again at once: the next try is the second's delay away, not the first's.
         rig.dialer.closeDaemonChannels()
@@ -605,6 +606,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.clock.isSleeping(until: rig.clock.now.advanced(by: Self.tries[0])), "the tries started over")
         rig.clock.advance(by: Self.tries[1])
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        // The list held from when the rebind saw it back: its loop notes that after the store went live
+        // (the try runs in its own task since review M1), so the 30 s start once it has, not before.
+        try await eventually("the rebind to end on the list it brought back") { rig.session.workspacesRebind == nil }
 
         // Held 30 s: a loss now starts over.
         rig.clock.advance(by: .seconds(30))
