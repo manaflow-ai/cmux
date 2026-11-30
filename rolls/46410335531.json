@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46410335531",
+  "recorded_at": "2026-11-30T12:09:11Z",
+  "reason": "cmux-tui efbb2b734693 changes the image's cmux-tui (pinned 1d32ab7f678b)",
+  "dry_run": false,
+  "cmux_tui": "efbb2b7346930289ff8652863da0d523876b129b",
+  "fixes": [
+    {
+      "sha": "efbb2b7346930289ff8652863da0d523876b129b",
+      "mergedAt": "2026-11-30T03:18:32-08:00",
+      "subject": "cmux-rd-proto: unique_name splits its extension with split_at_checked"
+    },
+    {
+      "sha": "30b55b2180cdfbcd2335d5160ab79bb9fdb7bd27",
+      "mergedAt": "2026-11-30T03:18:31-08:00",
+      "subject": "acpmux: re-bless the ABI surface for session pendingEffort"
+    },
+    {
+      "sha": "904b01d5479ba9ddb2a6814d6e5fab08f2fb72f3",
+      "mergedAt": "2026-11-30T03:18:31-08:00",
+      "subject": "cmux-tui: rustfmt the files feat-cmux-next's fmt check names"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T12:09:11Z",
+    "snapshot_id": "sh-d4a246898fd14a7a9567a09716122c17",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46410335531): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ddcebe8bab58ac0c9a4439d80e644e2c4ae7b72c",
+    "image": "cloud-native-auto-efbb2b73-46410335531-1",
+    "revision": "ci-46410335531-1",
+    "at": "2026-11-30T12:09:11Z"
+  },
+  "rolled_back": false
+}
