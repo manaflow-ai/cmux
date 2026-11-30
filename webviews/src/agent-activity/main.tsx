@@ -7,6 +7,11 @@ import { native } from "./native";
 import "../ui/ui.css";
 import "./styles.css";
 import { ActivityView } from "./view";
+import { hostFilterSender } from "./hostFilter";
+
+// Debounced: the host answers every filter it hears with the whole Activity state (hostFilter.ts).
+const filterToHost = hostFilterSender((value) => void native.request("filter", { value }).catch(() => undefined));
+window.addEventListener("pagehide", () => filterToHost.flush());
 
 function App() {
   const [state, setState] = useState(initialActivityState);
@@ -37,7 +42,7 @@ function App() {
     // A frame opened from the timeline or grid: its session and that frame, in one request.
     if (action.type === "open")
       void native.request("open", { id: action.id, seq: action.seq ?? null }).catch(() => undefined);
-    if (action.type === "filter") void native.request("filter", { value: action.value }).catch(() => undefined);
+    if (action.type === "filter") filterToHost.update(action.value);
     if (action.type === "layout") void native.request("layout", { value: action.value }).catch(() => undefined);
   };
   return <ActivityView state={state} dispatch={dispatch} error={error} groups={projectedGroups} />;
