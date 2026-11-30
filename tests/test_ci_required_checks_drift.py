@@ -28,6 +28,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import os
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -266,6 +268,25 @@ class Reads(unittest.TestCase):
         self.assertRegex(str(got), "HTTP 403: .*rate limit")
         self.assertTrue(str(got).startswith("required-checks.rate-limited "), got)  # #69132's marker still names it
         self.assertEqual((len(slept), calls), (checks.GitHub.RATE_LIMIT_WAITS, 3))
+
+    def test_a_reset_past_the_job_deadline_fails_at_once_naming_it(self) -> None:
+        # Review finding F1 on #69147: with the real time.sleep, a reset past JOB_END_EPOCH must not sleep into
+        # the runner's kill. job_deadline.sleep prints the named ::error and raises SystemExit(1), which passes
+        # get()'s HTTPError handling on purpose: the ::error already names the limit and its reset, and the step
+        # fails now with nothing left that could still read the budget.
+        import contextlib
+        import io
+        now = time.time()
+        limit = self.refused(x_ratelimit_remaining="0", x_ratelimit_reset=str(int(now) + 3600))
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {"JOB_END_EPOCH": str(int(now) + 120)}), \
+                mock.patch.object(checks.urllib.request, "urlopen", side_effect=[limit]) as urlopen, \
+                contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaises(SystemExit) as raised:
+            checks.GitHub("example/repo", "token").get("/repos/example/repo/pulls")
+        self.assertEqual((raised.exception.code, urlopen.call_count), (1, 1))
+        self.assertRegex(stderr.getvalue(), r"::error title=GitHub rate limit::GET /repos/example/repo/pulls: "
+                                            r"rate-limited until \d\d:\d\dZ; not waiting")
 
     def test_the_job_records_its_deadline_inside_its_timeout(self) -> None:
         self.assertIn('JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))', WORKFLOW.read_text())
