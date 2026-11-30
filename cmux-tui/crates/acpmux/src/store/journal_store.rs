@@ -77,7 +77,7 @@ mod space;
 #[cfg(test)]
 pub(crate) use space::{RESERVE as DISK_RESERVE, set_test_free};
 pub(super) mod repair;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod seal_tests;
 
 use checkpoint::{frozen_marker, read_checkpoint, remove_checkpoint_temporaries};
@@ -1074,6 +1074,14 @@ impl Store for JournalStore {
         visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
     ) -> Result<()> {
         self.inner.fenced(id, || Store::scan_heads_from(&self.inner.local, id, from, hint, visit))
+    }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.inner.fenced(id, || Store::scan_adoption_heads(&self.inner.local, id, raw_from, visit))
     }
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
         Store::adoption_checkpoint(&self.inner.local, id)

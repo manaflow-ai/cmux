@@ -269,8 +269,7 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     let flag = |names: [&str; 2]| {
         parsed
             .iter()
-            .filter(|w| w.flag.as_deref().is_some_and(|f| names.contains(&f)))
-            .next_back()
+            .rfind(|w| w.flag.as_deref().is_some_and(|f| names.contains(&f)))
             .map(|w| w.value.clone())
     };
     let repo = match flag(["-R", "--repo"]) {
@@ -344,6 +343,6 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     Ok(Target { args: without_ack(), warning: None })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_pr_target_tests.rs"]
 mod tests;

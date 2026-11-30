@@ -54,13 +54,13 @@ pub(super) mod external;
 mod inbound;
 mod pending;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod delivery_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod inbound_close_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod repo_sync_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod review_policy_tests;
 
 impl Hub {
@@ -568,21 +568,6 @@ impl Hub {
                 _ => None,
             }
         };
-        // Full access's stand-in (`start_mode.rs` `FULL_ACCESS_STANDINS`): a harness with no
-        // full-access mode (Antigravity) runs its mode that asks least, and still asks before
-        // each MCP tool call, cmux's own `cmux_exec` included, with no "always" answer. While the
-        // person's start level is full access and the chat has no narrower policy, full access
-        // answers those asks as it does for a real full-access mode. A narrower mode cmux set
-        // (the person's pick: Default, Accept edits, Plan) keeps asking. Judged here, as it reads
-        // the settings; under the permission lock the policy is read again and
-        // `full_access_allow` reads the mode again.
-        let start_standin = {
-            let meta = session.meta();
-            match crate::web_modes::mode_of(&meta) {
-                Some(mode) if self.is_start_standin(&meta, &mode).await => Some(mode),
-                _ => None,
-            }
-        };
         // RFD 0158 §14 (`approval_review.rs`, off by default): a cheap model's verdict on a prompt
         // the chat's policy leaves to the person, judged before the lock (it waits on a model).
         // Under the lock only a clear allow, with no rule, policy, deny or Web turn deciding,
@@ -590,7 +575,6 @@ impl Hub {
         let auto_review = if !needs_person
             && !off.off()
             && start_full_access.is_none()
-            && start_standin.is_none()
             && super::approval_review::offers_allow_once(&request)
             && super::approval_review::enabled()
         {
@@ -728,22 +712,7 @@ impl Hub {
             // off is looked at again here (memory only): a push since the read above answers
             // nothing.
             let full_access = (full_access_on && !off.off() && rule.is_none() && !denied)
-                .then(|| {
-                    full_access_allow(
-                        session,
-                        &request,
-                        start_full_access.as_deref(),
-                        // A policy set since the read above holds: the stand-in is no
-                        // full-access mode, so `policy_mode.rs` moves nothing out of it.
-                        start_standin.as_deref().filter(|_| {
-                            super::policy_mode::narrow_policy(
-                                &session.meta(),
-                                cfg.permission_policy,
-                            )
-                            .is_none()
-                        }),
-                    )
-                })
+                .then(|| full_access_allow(session, &request, start_full_access.as_deref()))
                 .flatten();
             // The reviewer's allow (above): only for what nothing else here decided.
             let reviewed = auto_review
@@ -1358,25 +1327,19 @@ fn full_access_allow(
     session: &Session,
     request: &Value,
     start: Option<&str>,
-    standin: Option<&str>,
 ) -> Option<(String, String)> {
     if !super::permission_groups::plain_tool_ask(request) {
         return None;
     }
     let meta = session.meta();
-    let mode = full_access_mode(&meta)
-        .or_else(|| {
-            // Only with no mark at all: a narrower mode cmux set (the person's pick) still holds.
-            meta.mode_set_by_cmux
-                .is_none()
-                .then(|| crate::web_modes::mode_of(&meta))
-                .flatten()
-                .filter(|now| start == Some(now.as_str()))
-        })
-        .or_else(|| {
-            let now = crate::web_modes::mode_of(&meta)?;
-            (standin == Some(now.as_str())).then_some(now)
-        })?;
+    let mode = full_access_mode(&meta).or_else(|| {
+        // Only with no mark at all: a narrower mode cmux set (the person's pick) still holds.
+        meta.mode_set_by_cmux
+            .is_none()
+            .then(|| crate::web_modes::mode_of(&meta))
+            .flatten()
+            .filter(|now| start == Some(now.as_str()))
+    })?;
     Some((mode, super::permission_groups::option(request, "allow_once")?))
 }
 
@@ -1524,7 +1487,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
     tail.push_back(short_text(clean, STDERR_LINE_CAP));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod stderr_tests {
     /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
     fn feed(lines: &[String]) -> Vec<String> {
@@ -1695,7 +1658,7 @@ fn probe_env(
     local(own)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod probe_env_tests {
     use std::collections::BTreeMap;
 
