@@ -24,6 +24,10 @@ public final class PageInfoModel {
     public internal(set) var certificateWarningScope: BrowserCertificateWarningScope = .site
     /// A change needs a reload to apply (the reload infobar).
     public internal(set) var needsReload = false
+    /// "Agents on this site" (RFD 0125 D9): nil or no rows draws no section.
+    public internal(set) var agents: PageInfoAgents?
+    /// How the section draws (the D9 gallery's three looks).
+    public internal(set) var agentStyle = PageInfoAgentStyle.rows
 
     public init() {}
 

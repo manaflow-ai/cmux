@@ -27,6 +27,9 @@ public final class PageInfoController {
     private let card = PageInfoCardView()
     var observation: ObservationLoop?
     var loadTask: Task<Void, Never>?
+    /// "Agents on this site" (RFD 0125 D9): the bound tab's grant source, and its read.
+    var agentSource: () -> (any PageInfoAgentSource)? = { nil }
+    var agentTask: Task<Void, Never>?
     var certificateTask: Task<Void, Never>?
     var isRetired = false
     var livePermissions: [SitePermissionKind: SitePermissionSetting] = [:]
