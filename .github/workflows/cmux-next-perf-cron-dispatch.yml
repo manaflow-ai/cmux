@@ -118,14 +118,22 @@ jobs:
               const { owner, repo } = context.repo;
               const source = 'feat-cmux-next';
               const workflow = 'cmux-next-perf-budgets.yml';
+              // A long Linux part measures in a run of its own of the same workflow (cmux#68987: its run-name is
+              // `perf cron Linux part at <sha>`, its concurrency group its own, and it reads and writes no state), for
+              // up to 280 minutes. It is not a tick: counting it as one stopped this timer for as long as it ran.
+              const detachedPart = (run) => (run.display_title || '').startsWith('perf cron Linux part at ');
               for (const status of ['queued', 'in_progress']) {
                 const { data } = await github.rest.actions.listWorkflowRuns({
-                  owner, repo, workflow_id: workflow, branch: source, status, per_page: 5,
+                  owner, repo, workflow_id: workflow, branch: source, status, per_page: 30,
                 });
-                if (data.total_count > 0) {
-                  core.notice(`A perf cron tick is already ${status} (run ${data.workflow_runs[0].id}); nothing to start`);
+                const runs = data.workflow_runs || [];
+                const tick = runs.find((run) => !detachedPart(run));
+                // More runs than the page holds and every listed one a part's own: a tick may sit on a later page.
+                if (tick || data.total_count > runs.length) {
+                  core.notice(`A perf cron tick is already ${status} (run ${tick ? tick.id : 'past the first 30'}); nothing to start`);
                   return;
                 }
+                if (runs.length) core.notice(`${runs.length} ${status} run(s) each measure one long Linux part outside the tick (${runs.map((run) => run.id).join(', ')}); not counted as a tick`);
               }
               await github.rest.actions.createWorkflowDispatch({
                 owner, repo, workflow_id: workflow,
