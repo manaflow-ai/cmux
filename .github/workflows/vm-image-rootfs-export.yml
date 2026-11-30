@@ -5,8 +5,8 @@ run-name: VM image rootfs export ${{ inputs.tag || 'registration' }}
 # the same script as cloud-vm-image-roll.yml's qcow2 job) into objects the dispatcher staged: the dispatcher holds a
 # fleet identity, asks the fleet controller's artifact store for presigned URLs (cmuxterm-hq POST /v1/captures/stage,
 # one PUT and one GET per object) and passes them in `urls`. This job holds no store key and mints none; the URLs
-# are masked and dropped from the event file before any other step runs. A cmux-vmd host then fetches the rootfs with
-# its GET and checks the sha256 this job prints (scripts/cmux-vmd/host-artifacts.sh rootfs).
+# are masked and dropped from the event file before any other step runs. A microVM host then fetches the rootfs with
+# its GET and checks the sha256 this job prints.
 
 on:
   workflow_dispatch:

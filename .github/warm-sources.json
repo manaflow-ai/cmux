@@ -34,7 +34,6 @@
     "cmux-tui-build-package.yml:cross-build-windows": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-tui-spec.yml:remote-web-wasm": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-tui-spec.yml:remote-web-interop": {"class": "linux-rust", "warm": ["actions-cache"]},
-    "cmux-vmd-host-artifacts.yml:build": {"class": "linux-rust", "warm": ["actions-cache"]},
     "ios-base-bisect.yml:bisect": {"class": "fleet-dispatch", "warm": [], "exempt": "dispatches simulator probes for candidate merges to the fleet; the gateway does not compile them"},
     "ios-launch-tti-hosted.yml:measure": {"class": "ios", "warm": [], "exempt": "cold: builds the launch measurement harness on the hosted Mac; warm launches reuse it within this job"},
     "ios-link-ffi-cache-seed.yml:mac": {"class": "ios", "warm": ["actions-cache"]},

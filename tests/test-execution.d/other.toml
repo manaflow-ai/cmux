@@ -1408,6 +1408,10 @@ path = "tests/test_vm_scp.py"
 lane = "legacy"
 
 [[test]]
+path = "tests/test_vmd_stays_private.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_warm_verdict_worker.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_verdict_worker.py"

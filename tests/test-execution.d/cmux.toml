@@ -602,14 +602,3 @@ lane = "linux-guard"
 path = "tests/test_cmux_tui_tree_takeover.py"
 lane = "linux-guard"
 
-[[test]]
-path = "tests/test_cmux_vmd_autocloud_template.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_host_artifacts.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_patch_reboot.py"
-lane = "linux-guard"

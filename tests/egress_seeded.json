@@ -239,15 +239,6 @@
   "cmux_vm_pool::http": {
    "test": "cmux-tui/crates/cmux-vm-pool/src/http_seeded_tests.rs::the_pool_key_rides_only_in_authorization"
   },
-  "cmux_vmd::credproxy": {
-   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_credproxy_secret_rides_only_in_the_upstream_authorization"
-  },
-  "cmux_vmd::fleet": {
-   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::each_fleet_token_rides_only_to_its_own_host"
-  },
-  "cmux_vmd::provider": {
-   "test": "cmux-tui/crates/cmux-vmd/tests/seeded_secret.rs::the_vmd_token_rides_only_in_authorization"
-  },
   "cmux_weft::admin": {
    "test": "cmux-tui/crates/cmux-weft/src/admin_seeded_tests.rs::the_admin_token_rides_only_in_authorization"
   },

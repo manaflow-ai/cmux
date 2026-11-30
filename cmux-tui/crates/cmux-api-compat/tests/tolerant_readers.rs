@@ -120,11 +120,7 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         1,
         "ProtocolModifiers: drop deny_unknown_fields",
     ),
-    (
-        "cmux-tui/crates/cmux-vmd/src/proto.rs",
-        1,
-        "GuestResponse: becomes `#[serde(other)] Unknown`",
-    ),
+    (1, "GuestResponse: becomes `#[serde(other)] Unknown`"),
     (
         "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_multipath.rs",
         1,
