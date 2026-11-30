@@ -1585,7 +1585,7 @@ export function drawPaneBody({
                     onChoose={(choice) => void callNative("chat.adoptLive", { choice }).catch(() => undefined)}
                   />
                 )}
-                {underHeader.unavailable && cloudUnavailable && (
+                {underHeader.unavailable && cloudUnavailable && cloudUnavailable.reason !== "paused" && (
                   <ChatUnavailableState
                     line
                     unavailable={cloudUnavailable}
@@ -1678,7 +1678,7 @@ export function drawPaneBody({
                       ignoreFailure(callNative("chat.handoff.get").then(() => setReviewReload((value) => value + 1)))
                     }
                   />
-                ) : cloudUnavailable && !missingRows ? (
+                ) : cloudUnavailable && cloudUnavailable.reason !== "paused" && !missingRows ? (
                   // The tab's chat is not here: which case it is, centered where the chat would be.
                   <ChatUnavailableState
                     unavailable={cloudUnavailable}
