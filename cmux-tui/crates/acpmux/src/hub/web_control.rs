@@ -189,7 +189,12 @@ impl Hub {
                                 .unwrap_or_else(|e| e.into_inner()) = v.as_str().map(str::to_owned);
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => m.config_options = Some(v.into()),
+                    ModeWrite::ConfigOptions(v) => {
+                        // A harness naming its levels in model ids gets acpmux's level option.
+                        let v =
+                            super::model_options::level_variants::with_levels(v, m.models.as_ref());
+                        m.config_options = Some(v.into());
+                    }
                 }
             }
             if settles {

@@ -37,6 +37,30 @@ impl Hub {
         // that comes and goes while it waits on the agent still holds for it (reviews 73, 75 and
         // 77 of #23322).
         let off = self.off_latch();
+        // acpmux's level option (`level_variants.rs`): a level is its model id, so the pick goes
+        // to the agent as `session/set_model`.
+        let level_model = (m == method::SESSION_SET_CONFIG_OPTION
+            && params.get("configId").and_then(Value::as_str)
+                == Some(super::model_options::level_variants::LEVEL_ID))
+        .then(|| {
+            let level = params.get("value").and_then(Value::as_str)?;
+            super::model_options::level_variants::model_for(
+                session.meta().config_options.as_deref(),
+                level,
+            )
+        });
+        let m = match level_model {
+            Some(Some(model)) => {
+                params = json!({"modelId": model});
+                method::SESSION_SET_MODEL
+            }
+            Some(None) => {
+                return Err(RpcError::invalid_params(
+                    "that reasoning level is not one of this model's",
+                ));
+            }
+            None => m,
+        };
         // The idle pass never ends the harness under a mode change (`idle.rs`).
         self.touch(session);
         let _using = session.harness_use.read().await;
@@ -80,6 +104,9 @@ impl Hub {
             && params.get("configId").and_then(Value::as_str) == Some("mode"))
         .then(|| params.get("value").and_then(Value::as_str).map(str::to_owned))
         .flatten();
+        let asked_model = (m == method::SESSION_SET_MODEL)
+            .then(|| params.get("modelId").and_then(Value::as_str).map(str::to_owned))
+            .flatten();
         let asked_option = (m == method::SESSION_SET_CONFIG_OPTION)
             .then(|| super::full_access_bound::asked_option(&params))
             .flatten();
@@ -174,8 +201,22 @@ impl Hub {
                 }
             }
             method::SESSION_SET_MODEL => {
-                if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
+                let options = {
+                    let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(models) = res.get("models").filter(|v| !v.is_null()) {
+                        meta.models = Some(models.clone());
+                    }
+                    // A bare answer took the model asked: the level option reads it.
+                    if let Some(model) = asked_model.as_deref()
+                        && let Some(models) = meta.models.as_mut().and_then(Value::as_object_mut)
+                    {
+                        models.insert("currentModelId".into(), json!(model));
+                    }
+                    meta.config_options.as_deref().cloned()
+                };
+                // The level option follows the model now running (`level_variants.rs`).
+                if let Some(options) = options {
+                    self.write_mode_state(session, [ModeWrite::ConfigOptions(options)]);
                 }
             }
             _ => {}
