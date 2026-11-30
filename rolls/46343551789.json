@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46343551789",
+  "recorded_at": "2026-11-30T03:13:30Z",
+  "reason": "cmux-tui 1511eae15598 changes the image's cmux-tui (pinned 1547386a2538)",
+  "dry_run": false,
+  "cmux_tui": "1511eae15598526ad29717cd9334604d0af7f2af",
+  "fixes": [
+    {
+      "sha": "e25b40b71367e8675b92ab4b3b683cb377972f89",
+      "mergedAt": "2026-11-30T01:47:06Z",
+      "subject": "acpmux pool: a start waiting on a warming pooled Claude Code skips its warm call (#68938)"
+    },
+    {
+      "sha": "d44a702b0fbe1108f8ec10f80c19e7ff3af4eca2",
+      "mergedAt": "2026-11-30T01:41:02Z",
+      "subject": "acpmux: AutoCloud local share (autocloud.localShare) budget in Rust, flagged off (#68234)"
+    },
+    {
+      "sha": "2b46a03b42c255779638a954c83bbc41c3656dd4",
+      "mergedAt": "2026-11-30T01:40:20Z",
+      "subject": "ci(spec checks): the spec inventory checker skips to the next literal or comment and reads each source once (#69009)"
+    },
+    {
+      "sha": "73ca1bb5676e475e138e3c723e0edcdd62e2c181",
+      "mergedAt": "2026-11-30T01:30:24Z",
+      "subject": "browser grants: the ask at the wall, once (RFD 0125 D7.3) (#68807)"
+    },
+    {
+      "sha": "f355fdd6f388a2811b044fa9608ce575f14707b7",
+      "mergedAt": "2026-11-29T17:23:42-08:00",
+      "subject": "Antigravity: Gemini logo everywhere, Gemini tab under Codex, no stale Gemini list (#57130)"
+    },
+    {
+      "sha": "8fe2519ce096f536076bdd039b5fb71e526a7333",
+      "mergedAt": "2026-11-30T01:22:31Z",
+      "subject": "acpmux self-update: ask a settling daemon again before rolling it back as wedged (#68878)"
+    },
+    {
+      "sha": "cfaa99991203628df669a60c52b00526089dc264",
+      "mergedAt": "2026-11-30T01:22:17Z",
+      "subject": "braid session (RFD 0164 B8): key ring for static key rotation and forced re-key (#68813)"
+    },
+    {
+      "sha": "59bf21c3b34f71115a17230e23403699d66a1b80",
+      "mergedAt": "2026-11-30T01:21:00Z",
+      "subject": "screen-share-vs: the pair clock probe dials the viewer's LAN address, not the relay's loopback (#68989)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T03:13:30Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
