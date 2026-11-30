@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
@@ -212,7 +213,7 @@ final class QuitCoordinator {
                     terminalFrames: {
                         await TerminalLaunchFrames.beside(services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())
                             .save(services.cache.terminals.mapValues(\.session))
-                        if services.updater.savedForRelaunch == nil { await services.cache.savePageFramesForQuit() } // and browser pages' (`BrowserPageFrames`); a relaunch saved them on screen
+                        await services.cache.cardPictures?.saveForQuit([:]); if services.updater.savedForRelaunch == nil { await services.cache.savePageFramesForQuit() } // and browser pages' (`BrowserPageFrames`); a relaunch saved them on screen
                     },
                     browserRecords: { await services.cache.browserTabs.flushRecords() },
                     windows: {
@@ -223,7 +224,7 @@ final class QuitCoordinator {
                         await services.incognitoChats.drain(); await services.daemon.connection?.flushLaunchSnapshot()
                     },
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
-                    sidebar: { await services.sidebarSnapshots.flush() },
+                    sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
                     homeCache: { await services.home.flushCacheForQuit() },
                     cloud: { await services.cloud.prepareForTermination() }
                 ).run(steps)

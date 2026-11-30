@@ -21,6 +21,8 @@ pub use compact::{CompactMode, Compaction, Staged};
 mod deferred;
 pub use deferred::{Deferral, HeldBack, Keep, held_file};
 mod cold;
+#[cfg(test)]
+pub(crate) use cold::REHYDRATE_PAUSES;
 pub(crate) mod cold_segments;
 pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
@@ -266,6 +268,26 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan(id, after, visit)
     }
+    /// `scan` as lines: each record past `after` as its log line, without its newline, until
+    /// `visit` returns false. A file store hands over the bytes it read, unparsed, so a reader
+    /// that copies most lines as they are (a pack's lines, `hub/transfer_history.rs`
+    /// `emit_lines`) parses only those it changes; a line may then be one `scan` would skip (a
+    /// torn line, a `seq` at or before `after` it could not read without parsing), and the
+    /// reader decides on it as `scan` does. A store that holds parsed records serializes each.
+    fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
+        let mut failed = None;
+        self.scan(id, after, &mut |rec| match serde_json::to_vec(&rec) {
+            Ok(line) => visit(&line),
+            Err(e) => {
+                failed = Some(e);
+                false
+            }
+        })?;
+        match failed {
+            Some(e) => Err(e.into()),
+            None => Ok(()),
+        }
+    }
     /// `scan`, but a record that cannot be read (a torn or malformed line) is an error instead of
     /// being skipped: a reader that must see every record (the full-access bound's readback of a
     /// left host, #23322) learns that it did not. A memory store holds only whole records.
@@ -291,6 +313,34 @@ pub trait Store: Send + Sync {
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
+    }
+    /// [`Store::scan_back_indexed`] for a read a strict scan follows (a log load's first read
+    /// back, `Hub::catch_up_locked`): a file store makes a segment's copy by reading every line,
+    /// so the strict scans take it instead of reading the segment again (`ReadBackMode::Checked`).
+    fn scan_back_checked(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        self.scan_back_indexed(id, after, before, skip, visit)
+    }
+    /// [`Store::scan_back_checked`] when `checked`, else [`Store::scan_back_indexed`].
+    fn scan_back_read(
+        &self,
+        checked: bool,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        match checked {
+            true => self.scan_back_checked(id, after, before, skip, visit),
+            false => self.scan_back_indexed(id, after, before, skip, visit),
+        }
     }
     /// `scan_back` for a reader that wants only some records: a line `may_match(line, dir, kind)`
     /// is false for holds none of them, and a file store passes it without parsing it (a store
@@ -493,14 +543,30 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
     }
+    /// The heads a fold of an adoption whose host has not started yet steps
+    /// (`hub/hosts/journal.rs`): before `raw_from`, the records of
+    /// [`kind_index::ADOPTION_KINDS`] and the tool calls that name a subagent, with no place,
+    /// which a file store reads from its segments' kind copies; from `raw_from` on (and in the
+    /// open segment), every head with its place, as `scan_heads_from`. A store with no copies
+    /// shows every head, which such a fold passes as it is.
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _ = raw_from;
+        self.scan_heads_from(id, 0, None, visit)
+    }
     /// The adoption checkpoint of `id` (`hub/hosts/checkpoint.rs`), as saved. None in a store
     /// that keeps none.
     fn adoption_checkpoint(&self, _id: &str) -> Option<Vec<u8>> {
         None
     }
     /// Saves `bytes` as `id`'s adoption checkpoint, whole or not at all. A store that keeps none
-    /// drops it.
-    fn save_adoption_checkpoint(&self, _id: &str, _bytes: &[u8]) -> Result<()> {
+    /// drops it. Owned: a long chat's checkpoint is MBs, and a copy of it beside the one the
+    /// caller serialized was the restart's peak (`restartPeakRss`, infinite-chats).
+    fn save_adoption_checkpoint(&self, _id: &str, _bytes: Vec<u8>) -> Result<()> {
         Ok(())
     }
     /// The log's messages (`session_search.rs`), oldest first. A file store reads each segment's
@@ -533,6 +599,12 @@ pub trait Store: Send + Sync {
     /// How durable its appends are (`server/durable_gate.rs`). None: appends are not journaled,
     /// and no connection waits for them.
     fn durability(&self) -> Option<Durability> {
+        None
+    }
+    /// The LSN of the last record appended so far, which [`Durability::durable`] passes once it
+    /// and every record before it is durable (a new chat's folder synced too). None: appends are
+    /// not journaled, and `flush_session` is the only way to make a chat's log durable.
+    fn appended_lsn(&self) -> Option<u64> {
         None
     }
     /// Why the store asks the daemon to stop with a restart, as it changes: `Some(reason)` once
@@ -770,7 +842,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub use log_line::RecordHead;
+pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
 /// (`Store::scan_heads_from`).
@@ -785,7 +857,7 @@ pub(crate) use log_line::PARSED_LINES;
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_seq, start_of_seq,
+    parse_record, record_dir, record_kind, record_reads, record_seq, start_of_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
@@ -1475,6 +1547,10 @@ impl Store for LocalStore {
         self.scan_lines(id, after, false, Some(may_match), visit)
     }
 
+    fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
+        self.log_lines(id, after, false, &mut |line, _| Ok(visit(line)))
+    }
+
     fn scan_strict(
         &self,
         id: &str,
@@ -1484,9 +1560,12 @@ impl Store for LocalStore {
         self.scan_lines(id, after, true, None, visit)
     }
 
-    /// Reads from `hint` when the line there holds `from` (an adoption's checkpoint: no byte
-    /// before it), else from the start of the segment that holds `from`, passing the lines
-    /// before `from` on their `seq` alone.
+    /// Reads from `hint` when the line there holds `from`, or holds `from - 1` and is passed (an
+    /// adoption's checkpoint: no byte before it), else from the start of the segment that holds
+    /// `from`, passing the lines before `from` on their `seq` alone. A checkpoint kept at the
+    /// log's end names its own last line: the line after it was not written yet, and without a
+    /// place each later adoption read that whole segment again (12 MB of a 103 MB god chat at
+    /// every restart, `stress::god_chat`).
     fn scan_heads_from(
         &self,
         id: &str,
@@ -1504,8 +1583,16 @@ impl Store for LocalStore {
                 BufReader::with_capacity(64 * 1024, crate::config::private_state_file(path).ok()?);
             reader.seek(SeekFrom::Start(h.offset)).ok()?;
             line.clear();
-            reader.read_until(b'\n', &mut line).ok()?;
-            (record_seq(&line) == Some(from)).then_some((index, h.offset, reader))
+            let n = reader.read_until(b'\n', &mut line).ok()?;
+            let seq = record_seq(&line)?;
+            if seq == from {
+                return Some((index, h.offset, reader));
+            }
+            // The checkpoint's own last line, whole: the scan starts at the line after it.
+            (from > 0 && seq == from - 1 && line.ends_with(b"\n")).then(|| {
+                line.clear();
+                (index, h.offset + n as u64, reader)
+            })
         });
         let (start, mut first) = match hinted {
             Some((index, offset, reader)) => (index, Some((offset, reader))),
@@ -1553,6 +1640,15 @@ impl Store for LocalStore {
         Ok(())
     }
 
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.scan_adoption_heads_in(id, raw_from, visit)
+    }
+
     /// None once the log was compacted since it was saved: a compaction cuts records' strings
     /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
     /// first line is the digest of the compaction marker it was saved under.
@@ -1567,16 +1663,18 @@ impl Store for LocalStore {
         Some(bytes)
     }
 
-    fn save_adoption_checkpoint(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    fn save_adoption_checkpoint(&self, id: &str, mut bytes: Vec<u8>) -> Result<()> {
         let _open = self.writable()?;
         let dir = self.dir(id);
         // As `save_restore_point`: a chat whose folder went away gets no file of its own again.
         let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
         anyhow::ensure!(folder, "no folder for {id}");
-        let mut file = self.compaction_digest(id).into_bytes();
-        file.push(b'\n');
-        file.extend_from_slice(bytes);
-        write_atomic(&dir.join(ADOPTION_CHECKPOINT), &file)
+        // The digest line goes in front in place (`serde_json::to_vec` leaves room as it
+        // grows), not into a second buffer the size of the checkpoint.
+        let mut head = self.compaction_digest(id).into_bytes();
+        head.push(b'\n');
+        bytes.splice(..0, head);
+        write_atomic(&dir.join(ADOPTION_CHECKPOINT), &bytes)
     }
 
     /// Reads each line's head (`RecordHead::read`) and parses only the lines the reader asks
@@ -1785,7 +1883,7 @@ impl Store for LocalStore {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.scan_back_in(id, after, before, skip, None, visit, false)
+        self.scan_back_in(id, after, before, skip, None, visit, kind_index::ReadBackMode::Raw)
     }
 
     fn scan_back_matching(
@@ -1797,7 +1895,8 @@ impl Store for LocalStore {
         may_match: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.scan_back_in(id, after, before, skip, Some(may_match), visit, false)
+        let mode = kind_index::ReadBackMode::Raw;
+        self.scan_back_in(id, after, before, skip, Some(may_match), visit, mode)
     }
 
     fn scan_back_indexed(
@@ -1808,7 +1907,20 @@ impl Store for LocalStore {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.scan_back_in(id, after, before, skip, None, visit, true)
+        let mode = kind_index::ReadBackMode::Indexed;
+        self.scan_back_in(id, after, before, skip, None, visit, mode)
+    }
+
+    fn scan_back_checked(
+        &self,
+        id: &str,
+        after: u64,
+        before: u64,
+        skip: &dyn Fn(&[u8], &[u8]) -> bool,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> Result<()> {
+        let mode = kind_index::ReadBackMode::Checked;
+        self.scan_back_in(id, after, before, skip, None, visit, mode)
     }
 
     fn flush(&self) -> Result<()> {
@@ -2168,6 +2280,31 @@ impl LocalStore {
         may_match: Option<&dyn Fn(&[u8]) -> bool>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
+        self.log_lines(id, after, strict, &mut |line, path| {
+            if may_match.is_some_and(|may_match| !may_match(line)) {
+                return Ok(true);
+            }
+            let rec = match parse_record(line) {
+                Ok(rec) => rec,
+                Err(e) if strict => {
+                    anyhow::bail!("{}: a record could not be read: {e}", path.display())
+                }
+                Err(_) => return Ok(true),
+            };
+            Ok(rec.seq <= after || visit(rec))
+        })
+    }
+
+    /// The log's lines past `after`, as they are on the disk (no newline, no blank line, none
+    /// whose leading `seq` is at or before `after`), in order, until `visit` says stop. Each
+    /// comes with the segment it was read from.
+    fn log_lines(
+        &self,
+        id: &str,
+        after: u64,
+        strict: bool,
+        visit: &mut dyn FnMut(&[u8], &Path) -> Result<bool>,
+    ) -> Result<()> {
         // A strict read learns that the log's segments could not be listed (`segments` lists
         // none then).
         if strict {
@@ -2205,17 +2342,8 @@ impl LocalStore {
                 if record_seq(&line).is_some_and(|seq| seq <= after) {
                     continue;
                 }
-                if may_match.is_some_and(|may_match| !may_match(&line)) {
-                    continue;
-                }
-                let rec = match parse_record(&line) {
-                    Ok(rec) => rec,
-                    Err(e) if strict => {
-                        anyhow::bail!("{}: a record could not be read: {e}", path.display())
-                    }
-                    Err(_) => continue,
-                };
-                if rec.seq > after && !visit(rec) {
+                let text = line.strip_suffix(b"\n").unwrap_or(&line);
+                if !visit(text, path)? {
                     return Ok(());
                 }
             }

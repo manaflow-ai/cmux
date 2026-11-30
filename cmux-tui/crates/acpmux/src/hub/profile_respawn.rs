@@ -1,8 +1,8 @@
 //! Part of `Hub`; see `hub/mod.rs`. A live agent whose harness profile's launch (its argv and
 //! env, `HarnessProfile::launch_digest`) changed since it started restarts on the new profile
-//! and resumes the same conversation (`claude --resume`, ACP `session/load`), the way an update's
-//! restart does (`route_switch.rs` `restart_harnesses`): between turns now, in a turn when the
-//! turn ends, never cancelled. Checked when the catalog reloads (a profile file changed,
+//! and resumes the same conversation (`claude --resume`, ACP `session/load`). Every idle gate
+//! and the process census must find it quiet (`idle.rs`); it then hibernates until the next
+//! prompt. Never cancelled. Checked when the catalog reloads (a profile file changed,
 //! `cmux harness reload`, `_acpmux/reload_config`) and once the daemon has adopted the agents
 //! the previous one left, by the digest each session keeps on disk (`SessionMeta::launch_digest`).
 //! Until the new agent starts, lists say `respawn pending: profile changed`.
@@ -13,9 +13,9 @@
 
 use super::*;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-/// What `respawnPending` says while a respawn waits for the turn to end.
+/// What `respawnPending` says while a respawn waits for all work to end.
 pub(crate) const PROFILE_CHANGED: &str = "profile changed";
 
 /// The log record a respawn's mark writes, a change every list and watcher sees.
@@ -37,7 +37,7 @@ impl Hub {
                 })
                 .collect()
         };
-        let mut stale = BTreeSet::new();
+        let mut marked = 0;
         for session in self.sessions() {
             let meta = session.meta();
             // A Home Chief session is never swept, as Update Everything never sweeps one.
@@ -45,31 +45,28 @@ impl Hub {
                 continue;
             }
             let Some((now, profile, defaults)) = profiles.get(&meta.harness) else { continue };
-            let changed = match meta.launch_digest.as_deref() {
-                Some(started) => started != now,
-                None => self.legacy_stale(profile, &meta, defaults).await,
-            };
-            if !changed || session.child.lock().await.is_none() {
+            // A hibernated chat starts on the profile as it is then: nothing to judge, and no
+            // launch built for it.
+            if session.child.lock().await.is_none() {
                 continue;
             }
-            tracing::info!(session = %session.id, harness = %meta.harness, "harness profile changed since its agent started: respawning it at its turn end");
+            if !self.launch_changed(&session, &meta, now, profile, defaults).await {
+                continue;
+            }
+            tracing::info!(session = %session.id, harness = %meta.harness, "harness profile changed: hibernating now if quiet, otherwise waiting");
             self.mark_profile_respawn(&session);
-            // A background process or subagent at work would end with the harness, at the turn's
-            // end too: it restarts once nothing runs in it instead (`idle.rs` `respawn_when_quiet`),
-            // as an agent on a replaced binary does (`stale_host_respawn.rs`).
-            if self.holds_work_below(&session) {
+            // A reload of an idle chat should take effect immediately. Work can start after
+            // this snapshot, including an unreported child; the shared quietness/census path
+            // rechecks every gate before ending it and leaves a mark when it refuses.
+            if !self.end_quiet_stale(&session, "profile-changed", None).await {
                 self.respawn_when_quiet(&session);
-                continue;
+                marked += 1;
             }
-            stale.insert(session.id.clone());
         }
-        if stale.is_empty() {
-            return HarnessRestarts::default();
-        }
-        self.restart_harnesses(None, Some(&stale)).await
+        HarnessRestarts { after_turn: marked, ..HarnessRestarts::default() }
     }
 
-    /// The session's agent restarts on its profile's new launch at its turn end. Lists and
+    /// The session's agent hibernates when quiet, then starts on its profile's new launch. Lists and
     /// watchers see it (`respawnPending`, a `respawn_pending` record) until the new agent starts.
     pub(super) fn mark_profile_respawn(&self, session: &Session) {
         if !session.profile_respawn.swap(true, Ordering::SeqCst) {
@@ -80,8 +77,12 @@ impl Hub {
     /// The session's agent ended or a start runs the profile as it is now: no respawn waits.
     pub(super) fn settle_profile_respawn(&self, session: &Session) {
         // So does a restart that waited for its agent to be quiet (`idle.rs` `quiet_respawn`).
-        session.respawn_when_quiet.store(false, Ordering::SeqCst);
-        if session.profile_respawn.swap(false, Ordering::SeqCst) {
+        let quiet_was = session.respawn_when_quiet.swap(false, Ordering::SeqCst);
+        session.respawn_required.store(false, Ordering::SeqCst);
+        // Clear both marks independently: a quiet restart can be set alongside the profile mark,
+        // and short-circuiting the second swap leaves `profile_respawn` stuck until a later spawn.
+        let profile_was = session.profile_respawn.swap(false, Ordering::SeqCst);
+        if quiet_was || profile_was {
             // The next list is built anew; the start's own records follow.
             session.state_seq.fetch_add(1, Ordering::SeqCst);
             self.events.row_changed(session);
@@ -101,8 +102,54 @@ impl Hub {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Launches `legacy_stale` built on this thread (tests are single-threaded runtimes).
+    pub(super) static LEGACY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
-    /// A session started before agents kept their launch digest: stale when the argv its agent
+    /// Whether the session's live agent started from a launch other than `now`, the digest of
+    /// its profile as the catalog holds it. One with no recorded digest is judged by its argv
+    /// (`legacy_stale`, a whole launch built); found current, it keeps `now` as its digest, so
+    /// the next sweep compares two strings instead of building that launch again. Without
+    /// that, every catalog reload rebuilt one launch per adopted agent (one daemon,
+    /// 2026-11-28: 48 adopted chats, 1,170 builds in 3 minutes).
+    async fn launch_changed(
+        &self,
+        session: &Session,
+        meta: &SessionMeta,
+        now: &str,
+        profile: &HarnessProfile,
+        defaults: &BTreeMap<String, String>,
+    ) -> bool {
+        if let Some(started) = meta.launch_digest.as_deref() {
+            return started != now;
+        }
+        match self.legacy_stale(profile, meta, defaults).await {
+            Some(true) => return true,
+            // Not judged (no argv, a remote or cmux-harness chat, a launch not built now): the
+            // next sweep judges it again.
+            None => return false,
+            Some(false) => {}
+        }
+        {
+            let recorded = {
+                let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                let fresh = m.launch_digest.is_none() && m.spawn_argv == meta.spawn_argv;
+                if fresh {
+                    m.launch_digest = Some(now.to_owned());
+                }
+                fresh
+            };
+            if recorded {
+                self.save_meta(session);
+            }
+        }
+        false
+    }
+
+    /// A session started before agents kept their launch digest (`None`: not judged): stale when the argv its agent
     /// last started with (`spawn_argv`, kept on disk since #23322) is not, word for word, the
     /// argv a start would build now (`spawn_profile_for`: the profile expanded, the launcher
     /// resolved, then the preset's args, the system prompt file and the tools it turned off).
@@ -116,14 +163,16 @@ impl Hub {
         profile: &HarnessProfile,
         meta: &SessionMeta,
         defaults: &BTreeMap<String, String>,
-    ) -> bool {
-        let Some(started) = meta.spawn_argv.as_deref() else { return false };
+    ) -> Option<bool> {
+        let started = meta.spawn_argv.as_deref()?;
         if meta.remote_origin || profile.family.as_deref() == Some("cmux-harness") {
-            return false;
+            return None;
         }
+        #[cfg(test)]
+        LEGACY_BUILDS.with(|n| n.set(n.get() + 1));
         match self.spawn_profile_for(meta, profile, defaults).await {
-            Ok(now) => now.argv != started,
-            Err(_) => false,
+            Ok(now) => Some(now.argv != started),
+            Err(_) => None,
         }
     }
 }
