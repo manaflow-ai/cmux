@@ -1284,6 +1284,17 @@ public final class TerminalModel {
         return controller?.surface.screenText()
     }
 
+    /// Demo drivers (`ws-terminal-outage`): the session reports `state`, as a live one does.
+    public func demoConnection(_ state: TerminalConnectionState) {
+        ingest(.connection(state))
+    }
+
+    /// Demo drivers (`ws-terminal-outage`): the session dropped `bytes` of held input
+    /// (``TerminalSessionEvent/inputNotSent(bytes:)``), as a live session does.
+    public func demoInputDropped(bytes: Int) {
+        ingest(.inputNotSent(bytes: bytes))
+    }
+
     /// Demo drivers (`ws-terminal-armed`): arms a modifier as its key-row tap does.
     public func demoArm(_ modifier: TerminalStickyModifiers.Modifier) {
         guard let surface = controller?.surface else { return }
