@@ -4214,6 +4214,10 @@ open(out, 'w').write(json.dumps(seen))
     const a = launchCredentialStartProgram("journey-jr-1", "claude", null, null, "hi");
     expect(a).toContain("uuid.uuid5(uuid.NAMESPACE_URL, 'cmux-journey-first-prompt:'");
     expect(a).not.toContain("uuid.uuid4()");
+    // A prompt cut by acpmux's restart whose resend reads "stopped" (run 46442117519) goes again under the name's
+    // second id, only after a restart was seen.
+    expect(a).toContain("'cmux-journey-first-prompt-reissue:'");
+    expect(a).toContain("if restarted and (err.get('data') or {}).get('reason') == 'stopped':");
   });
   test("no acpmux socket is a failed start that names the paths it tried, after the retry window", { timeout: 30_000 }, () => {
     const home = mkdtempSync(join(tmpdir(), "journey-launch-"));

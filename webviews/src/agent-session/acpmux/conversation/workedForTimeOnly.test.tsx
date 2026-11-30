@@ -84,3 +84,12 @@ test("an arm that names the work still can, so the guard above is what keeps the
   (globalThis as ArmHost).cmuxExperiments = { "worked-line": "outcome" };
   expect(closedLine(turn(commands(2)), "claude")).not.toBe("Worked for 23s");
 });
+
+// A successful turn whose time and call count are unknown (history paged in mid-turn) once drew a
+// bare chevron with an empty label (asks c-f3b471c5d1, c-3868c53401).
+test("a completed fold with no time and no count never draws an empty label", () => {
+  const row = { id: "w", version: 1, at: 0, kind: WORKED, status: "completed" } as AcpmuxRow;
+  const html = renderToStaticMarkup(<WorkedFor row={row} expanded={false} onToggle={() => {}} />);
+  const label = /<span class="cv-worked__label">(.*?)<\/span>/.exec(html)?.[1];
+  expect(label?.trim()).toBeTruthy();
+});
