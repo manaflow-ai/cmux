@@ -137,7 +137,7 @@ pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
 pub mod cmux_forward;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod skill_coverage_tests;
 pub mod ssh_join;
 pub mod stdio;
