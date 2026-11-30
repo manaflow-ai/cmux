@@ -379,9 +379,9 @@ extension CloudStartChat {
         services.cloud.setup.claudeMachines = { [weak services] in
             services.map { app in app.machines.cloud.filter { app.cloud.listedMachineIDs.contains($0.machineID) }.map(\.machine) } ?? []
         }
-        services.cloud.setup.readClaudeMachineLogin = { [weak services] id in
+        services.cloud.setup.readMachineLogin = { [weak services] id, agent in
             guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.isLive else { return false }
-            return await AgentSessionAttachClient.isClaudeSignedIn(endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
+            return await AgentSessionAttachClient.isAgentSignedIn(agent, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
                                                                   ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink)
         }
         services.cloud.setup.machineHarnesses = { [weak services] id in
