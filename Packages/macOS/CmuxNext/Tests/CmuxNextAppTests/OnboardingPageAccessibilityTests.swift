@@ -32,13 +32,9 @@ import Testing
         while !queue.isEmpty, seen < 4000 {
             let next = queue.removeFirst()
             seen += 1
-            if let element = next as? NSAccessibilityProtocol {
-                if let role = element.accessibilityRole()?.rawValue { out.append(role) }
-                queue.append(contentsOf: element.accessibilityChildren() ?? [])
-            } else if let object = next as? NSObject {
-                if let role = object.accessibilityRole()?.rawValue { out.append(role) }
-                queue.append(contentsOf: object.accessibilityChildren() ?? [])
-            }
+            guard let element = next as? NSAccessibilityProtocol else { continue }
+            if let role = element.accessibilityRole?() { out.append(role.rawValue) }
+            if let children = element.accessibilityChildren?() { queue.append(contentsOf: children) }
         }
         return out
     }
