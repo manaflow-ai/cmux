@@ -16,6 +16,9 @@ on:
       - web/**
       - .github/workflows/web-complexity.yml
       - scripts/ci/bun-install.sh
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/fetch-complexity-base.sh
+      - scripts/ci/toolchain-r2.sh
 
 permissions:
   contents: read
