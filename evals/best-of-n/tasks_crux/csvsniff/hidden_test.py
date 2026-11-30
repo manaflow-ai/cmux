@@ -94,3 +94,34 @@ def test_quote_mid_field_is_text():
 
 def test_rows_pad_short_keep_long():
     assert rows("a,b,c\n1\n1,2,3,4", Dialect(",", None, False)) == [["a", "b", "c"], ["1", "", ""], ["1", "2", "3", "4"]]
+
+
+def test_bom_and_sep_hint():
+    text = "﻿sep=;\r\na,b;c\r\n1,5;2"
+    d = sniff(text)
+    assert d.delimiter == ";" and d.header
+    assert rows(text) == [["1,5", "2"]]
+    assert rows("﻿x|y\n1|2") == [["1", "2"]]
+    assert rows("\n  \nsep=|\na|b\nc|d", Dialect(",", None, False)) == [["a|b"], ["c|d"]]
+    raises(SniffError, sniff, "sep=,\n\n")
+
+
+def test_sep_hint_is_only_a_hint_line_when_exact_and_first():
+    assert rows("a,b\nsep=;\n1,2", Dialect(",", None, False)) == [["a", "b"], ["sep=;", ""], ["1", "2"]]
+    assert sniff("sep=\t\nx\ty,z\n1\t2,3").delimiter == "\t"
+    assert rows(" sep=;\na,b", Dialect(",", None, False)) == [["sep=;"], ["a", "b"]]
+
+
+def test_trailing_delimiter_on_every_record_is_dropped():
+    assert rows("a,b,\n1,2,\n3,4, ") == [["1", "2"], ["3", "4"]]
+    assert rows('k;v;\n1;"x;\ny";\n2;"";') == [["1", "x;\ny"], ["2", ""]]
+    # one record without it: nothing is dropped
+    assert rows("a,b,\n1,2,\n3,4", Dialect(",", None, False)) == [["a", "b", ""], ["1", "2", ""], ["3", "4", ""]]
+    # a quoted empty last field is a field, not a trailing delimiter
+    assert rows('a,b,""\n1,2,') == [["1", "2", ""]]
+
+
+def test_trailing_delimiter_and_header_and_padding():
+    text = "n,name,\n1,ann,\n2,\n"
+    assert sniff(text).header
+    assert rows(text) == [["1", "ann"], ["2", ""]]

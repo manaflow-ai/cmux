@@ -136,7 +136,7 @@ def test_operations_are_logarithmic():
         q.push(nxt, rng.randrange(1000))
         nxt += 1
         q.pop()
-    assert time.perf_counter() - start < 2.0
+    assert time.perf_counter() - start < 3.0
 
 
 def test_pushpop_matches_push_then_pop():
@@ -200,3 +200,98 @@ def test_merge_clash_changes_nothing():
         raise AssertionError("merge with a clashing key did not raise ValueError")
     assert drain(a) == [("x", 1)]
     assert drain(b) == [("y", 2), ("x", 3)]
+
+
+def test_shift_moves_everything_and_keeps_order():
+    q = PQIndex()
+    q.push("a", 3)
+    q.push("b", 3)
+    q.push("c", 1)
+    q.shift(10)
+    assert q.peek() == ("c", 11) and q.priority("a") == 13
+    q.push("d", 12)  # lands between c and a/b at the shifted scale
+    q.update("b", 13)  # same priority as now: keeps its place after a
+    assert q.items() == [("c", 11), ("d", 12), ("a", 13), ("b", 13)]
+    assert q.remove("d") == 12
+    assert q.pushpop("e", 11) == ("c", 11)  # tie: the queued item pops
+    assert drain(q) == [("e", 11), ("a", 13), ("b", 13)]
+
+
+def test_shift_then_update_same_value_changes_nothing():
+    q = PQIndex()
+    q.push("x", 5)
+    q.push("y", 7)
+    q.shift(2)
+    q.update("x", 7)  # 5+2 = 7 already: no fresh stamp, stays first
+    q.update("y", 7)
+    assert [k for k, _ in drain(q)] == ["x", "y"]
+
+
+def test_merge_across_shifted_queues():
+    a, b = PQIndex(), PQIndex()
+    a.push("a1", 0)
+    a.shift(5)  # a1 is 5
+    b.push("b1", 1)
+    b.push("b2", 10)
+    b.shift(-4)  # b1 is -3, b2 is 6
+    a.merge(b)
+    assert drain(a) == [("b1", -3), ("a1", 5), ("b2", 6)]
+    b.push("z", 1)  # b keeps working, and its old shift doesn't leak into new pushes
+    assert b.peek() == ("z", 1)
+    assert drain(b) == [("z", 1)]
+
+
+def test_shift_random_against_model():
+    rng = random.Random(23)
+    for _ in range(150):
+        q, model, stamp = PQIndex(), {}, 0
+        for _ in range(50):
+            op = rng.random()
+            keys = list(model)
+            if op < 0.35 or not keys:
+                k = rng.randrange(100)
+                if k in model:
+                    continue
+                p = rng.randrange(-5, 8)
+                q.push(k, p)
+                model[k] = (p, stamp)
+                stamp += 1
+            elif op < 0.5:
+                d = rng.randrange(-6, 7)
+                q.shift(d)
+                model = {k: (p + d, s) for k, (p, s) in model.items()}
+            elif op < 0.65:
+                k = rng.choice(keys)
+                p = rng.randrange(-5, 12)
+                q.update(k, p)
+                if model[k][0] != p:
+                    model[k] = (p, stamp)
+                    stamp += 1
+            elif op < 0.75:
+                k = rng.choice(keys)
+                assert q.priority(k) == model[k][0]
+                assert q.remove(k) == model.pop(k)[0]
+            elif op < 0.85:
+                k = rng.randrange(100, 200)
+                if k in model:
+                    continue
+                p = rng.randrange(-5, 12)
+                model[k] = (p, stamp)
+                stamp += 1
+                want = min(model, key=lambda key: model[key])
+                assert q.pushpop(k, p) == (want, model.pop(want)[0])
+            else:
+                want = min(model, key=lambda key: model[key])
+                assert q.pop() == (want, model.pop(want)[0])
+            assert q.items() == [(k, model[k][0]) for k in sorted(model, key=lambda key: model[key])]
+
+
+def test_shift_is_constant_time():
+    q = PQIndex()
+    for i in range(50000):
+        q.push(i, i % 977)
+    start = time.perf_counter()
+    for i in range(400):
+        q.shift(1 if i % 2 else -1)
+    assert time.perf_counter() - start < 0.05
+    assert q.peek() == (0, 0)

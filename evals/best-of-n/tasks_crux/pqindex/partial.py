@@ -2,7 +2,8 @@
 
 Each key is queued at most once with a priority. A smaller priority pops first; equal priorities pop in the order of
 their tie stamps, oldest first. A key gets a fresh tie stamp when pushed, and when `update` changes its priority to a
-different value; updating to the priority it already has changes nothing.
+different value; updating to the priority it already has changes nothing. `shift(delta)` moves every queued
+priority at once; everything after it (pushes, updates, merges, `pushpop`) sees the shifted priorities.
 """
 from __future__ import annotations
 
@@ -45,7 +46,7 @@ class PQIndex:
             left, right, small = 2 * i + 1, 2 * i + 2, i
             if left < n and self._less(left, small):
                 small = left
-            if right < n and self._less(right, small):
+            if right < n and self._less(right, left):
                 small = right
             if small == i:
                 return
@@ -120,6 +121,12 @@ class PQIndex:
             self.push(k, p)
         other._heap.clear()
 
+    def shift(self, delta):
+        """Add DELTA to the priority of every queued key, in O(1) however many are queued. Order and tie stamps
+        don't change, and every method afterwards reports and compares the shifted priorities."""
+        for entry in self._heap:
+            entry[0] += delta
+
     def items(self):
         """(key, priority) pairs in pop order, without changing the queue."""
-        return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: (e[0], e[1]))]
+        return [(k, p) for p, _, k in sorted(self._heap, key=lambda e: e[0])]

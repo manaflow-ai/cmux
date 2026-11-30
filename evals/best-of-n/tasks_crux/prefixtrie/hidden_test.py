@@ -180,3 +180,68 @@ def test_move_prefix_random_against_model():
             assert t.get(m) == w
         same_as_fresh(t, list(model))
         assert t.complete("", 4) == sorted(model, key=lambda m: (-model[m], m))[:4]
+
+
+def test_best_tracks_deletes_and_reweights():
+    t = PrefixTrie()
+    for k, w in [("git", 9), ("gitk", 4), ("go", 4), ("grep", 7)]:
+        t.insert(k, w)
+    assert t.best("g") == "git" and t.best("gi") == "git"
+    t.insert("git", 1)  # lowered: grep is top now
+    assert t.best("g") == "grep" and t.best("gi") == "gitk"
+    assert t.delete("grep") and t.best("g") == "gitk"  # gitk and go tie at 4: alphabetical
+    assert t.delete_prefix("gi") == 2 and t.best("g") == "go" and t.best("gi") is None
+    assert t.best("") == "go" and t.best("x") is None
+
+
+def test_best_after_move_and_clear():
+    t = PrefixTrie()
+    for k, w in [("ab", 5), ("abc", 8), ("b", 6)]:
+        t.insert(k, w)
+    assert t.move_prefix("ab", "z") == 2
+    assert t.best("a") is None and t.best("") == "zc" and t.best("z") == "zc"
+    assert t.delete_prefix("") == 3 and t.best("") is None
+    t.insert("q", 0)
+    assert t.best("") == "q"
+
+
+def test_best_random_against_model():
+    rng = random.Random(31)
+    for _ in range(250):
+        t, model = PrefixTrie(), {}
+        for _ in range(40):
+            k = "".join(rng.choice("abc") for _ in range(rng.randrange(0, 4)))
+            r = rng.random()
+            if r < 0.5:
+                w = rng.randrange(6)
+                t.insert(k, w)
+                model[k] = w
+            elif r < 0.7:
+                t.delete(k)
+                model.pop(k, None)
+            elif r < 0.85:
+                for m in [m for m in model if m.startswith(k)]:
+                    del model[m]
+                t.delete_prefix(k)
+            else:
+                dst = "".join(rng.choice("abc") for _ in range(rng.randrange(0, 3)))
+                moving = {m: w for m, w in model.items() if m.startswith(k)}
+                for m in moving:
+                    del model[m]
+                for m, w in moving.items():
+                    model[dst + m[len(k):]] = w
+                t.move_prefix(k, dst)
+            for p in ("", "a", "b", "ab", "ca", k[:1], k):
+                got = [m for m in model if m.startswith(p)]
+                want = min(got, key=lambda m: (-model[m], m)) if got else None
+                assert t.best(p) == want, (p, t.best(p), want)
+
+
+def test_best_is_fast():
+    t = PrefixTrie()
+    for i in range(40000):
+        t.insert("k" + str(i), i % 97)
+    start = time.perf_counter()
+    for _ in range(3000):
+        assert t.best("k") == "k10087"
+    assert time.perf_counter() - start < 0.2
