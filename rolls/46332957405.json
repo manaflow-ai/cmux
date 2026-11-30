@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46332957405",
+  "recorded_at": "2026-11-30T01:23:38Z",
+  "reason": "cmux-tui 5f32513fbeb4 changes the image's cmux-tui (pinned f02f04ed1d23)",
+  "dry_run": false,
+  "cmux_tui": "5f32513fbeb4ccd751f119ae548314b367253b0f",
+  "fixes": [
+    {
+      "sha": "5f32513fbeb4ccd751f119ae548314b367253b0f",
+      "mergedAt": "2026-11-30T00:23:10Z",
+      "subject": "cmux-tui carrier supervise-hub: every Cloud session's supervisor in one process (2N -> N+1) (#66520)"
+    },
+    {
+      "sha": "16eee0404ee97a8aa9fb71627ea342e93807b0aa",
+      "mergedAt": "2026-11-30T00:08:18Z",
+      "subject": "projection: a power cut can no longer tear git-mounts.config and break git (#68105)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T01:23:38Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
