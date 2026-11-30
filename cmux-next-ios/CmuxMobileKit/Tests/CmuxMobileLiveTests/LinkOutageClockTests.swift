@@ -19,11 +19,12 @@ import Testing
     }
 
     /// The person's first tap or key at `at` after the return: taken (queued in the session's
-    /// hold, sent on attach) unless the screen refuses it.
+    /// hold, sent on attach) unless the screen refuses it. The pill's "Reattaching…" subtitle is not a refusal: #68450 undid
+    /// #54994's silent pill, so the subtitle is back and the input is still taken.
     func firstInputTaken(_ outage: inout LinkOutageClock, phase: LinkMachine.Phase, at: ContinuousClock.Instant) -> Bool {
         let down = outage.follow(phase, at: at)
         let state = terminal(offline: LinkOutageClock.terminalsOffline(phase, down: down, teamStarted: true))
-        return state.composerNotSentNotice == nil && state.pillSubtitle == nil && state.keepsWarmFrame
+        return state.composerNotSentNotice == nil && state.keepsWarmFrame
     }
 
     @Test func fiveMinutesAwayWithTheLinkLostIsNotOfflineOnReturn() {
