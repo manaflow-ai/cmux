@@ -754,7 +754,7 @@ pub(crate) async fn fetch_model_list(
     timeout: std::time::Duration,
 ) -> Result<Vec<String>, String> {
     // The person typed this endpoint: the gate lets it through (docs/privacy.md "hosts you name").
-    cmux_egress::allow_named(&url);
+    cmux_egress::allow_named(url);
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .timeout(timeout)
@@ -1104,10 +1104,10 @@ pub(crate) fn clears(name: &str, profile_env: &BTreeMap<String, String>) -> bool
         && (name == OPENAI_KEY_ENV || (kind == Kind::Anthropic && cleared(name)))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "byo_endpoint_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "byo_endpoint_opencode_config_tests.rs"]
 mod opencode_config_tests;
