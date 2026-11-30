@@ -324,6 +324,10 @@ path = "tests/test_ext_prompt_composer.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ext_prompt_model_stub.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ext_prompt_palette.py"
 lane = "linux-guard"
 
@@ -737,6 +741,10 @@ path = "tests/test_merge_xcstrings.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merged_before_compile.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_migrate_journey_key.py"
 lane = "linux-guard"
 
@@ -1091,6 +1099,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runner_routing_table.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]
