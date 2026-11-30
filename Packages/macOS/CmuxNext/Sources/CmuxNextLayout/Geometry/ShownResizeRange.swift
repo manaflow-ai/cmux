@@ -1,7 +1,7 @@
 public import CoreGraphics
 
 /// The split ratios and column widths one screen can show as different layouts. Below or above them the
-/// minimum pane sizes hold the divider where it is (``SplitGeometry/firstExtent(ratio:available:minimumA:minimumB:scale:)``,
+/// minimum pane sizes hold the divider where it is (`first_extent` in cmux-layout-reducer's `split_geometry.rs`,
 /// ``ColumnStripGeometry/frames(widths:viewport:gap:scale:minimumWidths:)``): a keyboard resize step there would
 /// change the model and move nothing (RESIZE KEYS, cmux-ad 2026-11-02, P0 "pixel perfect ctrl shift hjkl").
 public nonisolated struct ShownResizeRange {
