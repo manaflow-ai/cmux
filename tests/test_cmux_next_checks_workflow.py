@@ -1823,7 +1823,7 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
         # gateway label since cmux#68646 (no variable picks it), so no mini's reused workspace reaches them either.
         self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
                                            "fast-tier", "fast-tier-fleet-mac", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test"])
+                                           "release-compile", "release-compile-fleet", "swift-canary", "swift-test"])
 
 
 
