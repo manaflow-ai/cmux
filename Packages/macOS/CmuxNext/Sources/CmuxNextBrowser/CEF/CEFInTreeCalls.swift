@@ -10,6 +10,7 @@ struct CEFInTreeCalls {
         static let setInTreeHosting = "cmux_shim_browser_set_in_tree_hosting"
         static let contentView = "cmux_shim_browser_in_tree_content_view"
         static let widgetDrawing = "cmux_shim_browser_in_tree_widget_drawing"
+        static let drawNow = "cmux_shim_browser_in_tree_draw_now"
     }
 
     /// The first fork API with the in-tree calls.
@@ -57,7 +58,7 @@ struct CEFInTreeCalls {
         contentView = { browser in view(browser).map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() } }
         widgetDrawing = { browser in drawing?(browser) ?? -1 }
         resizeFence = CEFLayerHosting.Fork(shim: shim, apiVersion: apiVersion)?.resizeFence
-        drawNow = nil
+        drawNow = apiVersion >= Self.drawNowForkAPI ? shim.browserInTreeDrawNow.map { call in { call($0) } } : nil
     }
 
     /// Whether an engine can host pages in the tree, and why not.

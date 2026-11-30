@@ -275,8 +275,25 @@ final class CEFInTreeHosting {
         let windowResized = windowSizeAtLastResize.map { $0 != windowSize } ?? false
         windowSizeAtLastResize = windowSize
         // `release` (a bench arm, ``CEFFenceMode``): no fence while a person's drag moves; one when it ends.
-        if resizeFences.mode == .release, window.inLiveResize || view?.layerHosting.inPaneDrag == true { return }
-        joinFence(windowResized: windowResized || window.inLiveResize)
+        let moving = window.inLiveResize || view?.layerHosting.inPaneDrag == true
+        if resizeFences.mode != .release || !moving { joinFence(windowResized: windowResized || window.inLiveResize) }
+        // After the fence join: the frame it starts is the one a fence waits for.
+        drawNow()
+    }
+
+    /// Page catch-up lever 1 (fork API 37, ``CEFInTreeCalls/drawNow``): the step that gave the page its new size asks
+    /// its compositor for the frame at that size now, in the step, instead of at the compositor's next BeginFrame,
+    /// which waited behind the rest of a window step (the page 46 ms behind its pane at p50, 169 ms at p95, on the
+    /// other Mac's window-edge drags). The fork's call never waits: its compositor is single-threaded on this thread
+    /// (it declines any other), sends its frame to viz asynchronously, and declines (0) while a frame is unacked, so
+    /// with the GPU process stopped one frame at most is in flight and every later step goes on at once. Nothing
+    /// retries a declined call. The resize log's `draw_now` line has the call's time and result per page.
+    private func drawNow() { // perf-hot: 0.05ms cef-geometry (each in-tree page, each resize step)
+        guard let browser, let draw = calls?.drawNow else { return }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let result = draw(browser)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+        ResizeStepTimes.note("draw_now", ms: ms, detail: " acted=\(result) browser=\(browser)")
     }
 
     /// A person's window resize or pane drag ended (`CEFHostView.viewDidEndLiveResize`, the end of
