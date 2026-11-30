@@ -453,7 +453,7 @@ public final class StreamedBrowserModel: BrowserTabState {
             dropPageUI()
             if let screen, let connection {
                 screenSeq = 0
-                try? connection.send(message: wire.open(tab: tab, viewer: "phone", screen: screen))
+                try? connection.send(message: wire.open(tab: tab, viewer: "phone", screen: screen, maxFps: StreamCostPolicy.current().maxFps))
                 // The host keeps its last viewer's visibility: a page hidden on
                 // the last link (the person went to Settings to switch the
                 // transport) would stay hidden, blank, under this new viewer.

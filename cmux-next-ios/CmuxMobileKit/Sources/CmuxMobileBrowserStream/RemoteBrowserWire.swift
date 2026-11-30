@@ -30,9 +30,11 @@ public struct RemoteBrowserWire: Sendable {
 
     public init() {}
 
-    public func open(tab: String, viewer: String, screen: Screen) -> Data {
+    /// `maxFps`: the most frames a second the sender may send; cellular and Low Data Mode lower
+    /// it (`StreamCostPolicy`).
+    public func open(tab: String, viewer: String, screen: Screen, maxFps: Int = 60) -> Data {
         encode(["t": "rb.open", "tab": tab, "profile": "default", "viewer": viewer, "screen": screen.json,
-                "caps": ["codecs": ["h264"], "tile_codecs": [String](), "max_fps": 60]])
+                "caps": ["codecs": ["h264"], "tile_codecs": [String](), "max_fps": maxFps]])
     }
 
     public func screen(seq: Int, _ screen: Screen) -> Data {
