@@ -23,14 +23,17 @@ on:
   # feat-cmux-next is this workflow's newest push run, and with only this file as a push path a fix to the shell
   # never ran here, so a fixed red stood. 2026-11-29: #68100 fixed run 46275212249's UiShellShootKit.swift error
   # at 17:50Z, and the base red (NOW base-red-cause workflow:ui shells build) stayed on that 14:52Z run, since the
-  # lane-gh broker does not dispatch this workflow. Packages/macOS/CmuxNext/Sources is left to the PR router: a
-  # fleet Mac build on every CmuxNext push is load the shell's own paths do not need.
+  # lane-gh broker does not dispatch this workflow. The CmuxNext sources the hosts link are push paths too:
+  # 2026-11-30 #69330 broke CloudSetup.swift (runs 46364733501, 46368405430), #69396 fixed it at 10:53Z, and with
+  # Sources left to the PR router no push run followed, so the base red stood 13 h past its fix. Concurrency below
+  # cancels a superseded push run, so a burst of CmuxNext merges costs one fleet build of the newest tip.
   push:
     branches: [feat-cmux-next]
     paths:
       - .github/workflows/cmux-next-ui-shells.yml
       - Prototypes/UiLayerHost/**
       - scripts/ci/ui-shell-shoot.sh
+      - Packages/macOS/CmuxNext/Sources/**
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/fleet-client/action.yml
 
