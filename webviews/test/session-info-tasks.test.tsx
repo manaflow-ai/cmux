@@ -466,6 +466,7 @@ test("once the registry has listed the chat, a stale transcript task it does not
 });
 
 test("a task row opens its terminal beside the chat, a running one and a finished one", async () => {
+  setSystemTime(new Date(100_000));
   const container = installDom();
   const posted = recordNative();
   await renderSessionInfo(container, {
@@ -489,6 +490,7 @@ test("a task row opens its terminal beside the chat, a running one and a finishe
 });
 
 test("Stop shows only on a running command the registry lists", async () => {
+  setSystemTime(new Date(100_000));
   const container = installDom();
   const posted = recordNative();
   const stopped: string[] = [];
