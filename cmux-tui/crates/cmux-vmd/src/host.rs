@@ -123,11 +123,18 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// Each machine's root drive bandwidth cap in MB/s (Firecracker `rate_limiter`); 0 is off.
+    pub disk_mbps: u32,
+    /// Each machine's root drive operations-per-second cap; 0 is off.
+    pub disk_iops: u32,
     /// MiB the root filesystem keeps free once every sparse disk is full; 0 is off (S6).
     pub disk_reserve_mib: u64,
     /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
     /// is paused to disk and kept. None (the default) is off.
     pub lease_grace: Option<Duration>,
+    /// Creates restore a base snapshot of a freshly booted machine of the same image and shape
+    /// instead of cold-booting (`--boot-from-base`, [`boot_base`]).
+    pub boot_from_base: bool,
 }
 
 impl Default for Config {
@@ -151,8 +158,11 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_mbps: 0,
+            disk_iops: 0,
             disk_reserve_mib: 0,
             lease_grace: None,
+            boot_from_base: false,
         }
     }
 }
@@ -212,6 +222,8 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 mod paths;
 
+mod boot_base;
+pub use boot_base::BASE_LABEL;
 mod disk_reserve;
 mod drain;
 
@@ -306,6 +318,10 @@ struct State {
     lease_renewed: HashMap<String, u64>,
     /// What the last lease sweep did, for `GET /v1/leases`.
     lease_last: serde_json::Value,
+    /// Base snapshots per `image@VCPUSxMEM` ([`boot_base`]), as in `<root>/bases.json`.
+    bases: BTreeMap<String, boot_base::Base>,
+    /// Shapes whose base is being baked now.
+    baking: BTreeSet<String>,
 }
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
@@ -313,6 +329,8 @@ pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
 mod abuse;
+mod boot;
+mod disk_limit;
 pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
 
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
@@ -506,6 +524,7 @@ impl Host {
             warm_wanted: Arc::new(tokio::sync::Notify::new()),
         });
         host.reattach().await?;
+        host.load_bases().await;
         let mut sigchld = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::child())?;
         let weak = Arc::downgrade(&host);
         host.scope.spawn_until_cancelled("reap-firecracker", async move {
@@ -871,6 +890,10 @@ impl Host {
                     _ => {}
                 }
                 jail::own(&run, uid)?;
+                // The jailer creates its device nodes and `firecracker.pid` on every start and
+                // refuses one already there (EEXIST), so a second spawn in the same chroot, a resume
+                // from disk, never came up. Those are the jailer's alone: drop them before each start.
+                jail::clear_jailer_leftovers(dir)?;
                 for f in ["rootfs.ext4", SNAPSHOT_OUT] {
                     match jail::own(&dir.join(f), uid) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -971,9 +994,32 @@ impl Host {
         }
     }
 
+    /// Make a machine from an image: from the shape's base snapshot with `--boot-from-base` once
+    /// one is baked (timing then has `"boot": "base"` and the fork's fields), else a cold boot.
+    pub async fn create(
+        self: &Arc<Self>,
+        req: CreateRequest,
+    ) -> Result<(MachineMeta, serde_json::Value)> {
+        if self.cfg.boot_from_base {
+            let image = req.image.clone().unwrap_or_else(|| self.cfg.default_image.clone());
+            if valid_name(&image) {
+                let vcpus = req.vcpus.unwrap_or(self.cfg.default_vcpus).clamp(1, 32);
+                let mem_mib =
+                    req.mem_mib.unwrap_or(self.cfg.default_mem_mib).clamp(128, 256 * 1024);
+                if let Some(made) = self.create_from_base(&req, &image, vcpus, mem_mib).await {
+                    return Ok(made);
+                }
+            }
+        }
+        self.create_cold(req).await
+    }
+
     /// Cold-boot a machine from an image. Timing: `boot_ms` runs from the first API call to the
     /// guest agent's first answer.
-    pub async fn create(&self, req: CreateRequest) -> Result<(MachineMeta, serde_json::Value)> {
+    pub async fn create_cold(
+        &self,
+        req: CreateRequest,
+    ) -> Result<(MachineMeta, serde_json::Value)> {
         let image = req.image.clone().unwrap_or_else(|| self.cfg.default_image.clone());
         if !valid_name(&image) {
             return Err(VmdError::InvalidInput(format!("bad image name {image:?}")));
@@ -1021,18 +1067,7 @@ impl Host {
         let t = Instant::now();
         let api = self.api_sock(&dir);
         let booted = async {
-            fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": kernel, "boot_args": boot_args.trim(),
-            }))).await?;
-            fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
-                "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
-            }))).await?;
-            fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
-            fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
-            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": self.vsock_uds()}))).await?;
-            fc::call(&api, "PUT", "/mmds/config", Some(&mmds_config())).await?;
-            fc::call(&api, "PUT", "/mmds", Some(&mmds_data(&id))).await?;
-            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"}))).await?;
+            self.boot_calls(&api, &kernel, boot_args.trim(), vcpus, mem_mib, &id).await?;
             vsock::wait_ready(&self.vsock_path(&dir), self.cfg.boot_timeout).await
         }
         .await;
