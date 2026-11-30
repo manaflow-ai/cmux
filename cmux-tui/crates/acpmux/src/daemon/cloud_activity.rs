@@ -617,7 +617,7 @@ async fn send(path: &Path, line: &Value) -> bool {
     matches!(tokio::time::timeout(SEND_TIMEOUT, write).await, Ok(Ok(())))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cloud_activity_tests.rs"]
 mod tests;
 
