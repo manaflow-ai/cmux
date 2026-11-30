@@ -2188,8 +2188,7 @@ jobs:
           venv="$cache/tooling-tests-venv-$key"
           build() {
             rm -rf "$1"
-            python3 -m venv "$1"
-            "$1/bin/python" -m pip install --disable-pip-version-check --no-input "${pins[@]}"
+            bash scripts/ci/venv-with-packages.sh "$1" "${pins[@]}"
             touch "$1/.complete"
           }
           if [ -e "$venv/.complete" ] && "$venv/bin/python" -c 'import yaml, pytest, xdist' 2>/dev/null; then
