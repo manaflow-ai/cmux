@@ -97,8 +97,15 @@ final class FeedCollectionController: UIViewController {
 final class FeedCollectionView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
     private var lastWidth: CGFloat = 0
+    #if DEBUG
+    /// DEBUG: the list's layout passes so far (tests count what a change costs).
+    private(set) var layoutPasses = 0
+    #endif
 
     override func layoutSubviews() {
+        #if DEBUG
+        layoutPasses += 1
+        #endif
         if abs(bounds.width - lastWidth) > 0.5 {
             lastWidth = bounds.width
             let width = bounds.width
@@ -110,6 +117,18 @@ final class FeedCollectionView: UITableView {
         super.layoutSubviews()
     }
 }
+
+#if DEBUG
+/// The frame recorder's display-link target (a link keeps its target; the list stays weak).
+@MainActor private final class ShownFrameTarget: NSObject {
+    weak var list: FeedListController?
+    init(_ list: FeedListController) { self.list = list }
+    @objc func frame(_ link: CADisplayLink) {
+        guard let list else { return link.invalidate() }
+        list.recordShownFrame(committed: false)
+    }
+}
+#endif
 
 @MainActor
 final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching, FeedRowCellDelegate {
@@ -260,6 +279,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             }
         }
         collectionView = view
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
+        #endif
         scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 3
         view.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (view: FeedCollectionView, _: UITraitCollection) in
             guard let self else { return }
@@ -927,14 +949,68 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func trace(_ line: @autoclosure () -> String) {
         #if DEBUG
         jumpTrace.append(String(format: "%.2f ", CACurrentMediaTime()) + line())
-        if jumpTrace.count > 40 { jumpTrace.removeFirst(jumpTrace.count - 40) }
+        if jumpTrace.count > traceCap { jumpTrace.removeFirst(jumpTrace.count - traceCap) }
         collectionView?.accessibilityValue = jumpTrace.joined(separator: "\n")
         #endif
     }
 
     #if DEBUG
     private var jumpTrace: [String] = []
+    private var traceCap = 40
     private var lastTracedOffset: CGFloat = 0
+    private var shownLink: CADisplayLink?
+    private var lastShown = ""
+
+    /// DEBUG: from now on, what the screen can show of an open reply goes to the trace as a `shown` line
+    /// (its row's top, its field and the keyboard's top, in the window) whenever it changed: what each
+    /// run-loop turn committed (read just after Core Animation's commit, which the screen shows from the
+    /// next vsync unless a later commit replaces it first), and on every display frame where the reader
+    /// sees it mid-animation (the layers' presentation). A move made and undone before a commit is never
+    /// shown and never logged. UI tests: CMUX_MOBILE_FEED_SHOWN_FRAMES=1.
+    func recordShownFrames() {
+        guard shownLink == nil else { return }
+        traceCap = 400
+        let link = CADisplayLink(target: ShownFrameTarget(self), selector: #selector(ShownFrameTarget.frame(_:)))
+        link.add(to: .main, forMode: .common)
+        shownLink = link
+        // Core Animation commits at the end of each turn (its observer's order is 2,000,000); this reads after it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] observer, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+                self.recordShownFrame(committed: true)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    fileprivate func recordShownFrame(committed: Bool) {
+        guard let list = collectionView, let window = list.window else { return }
+        for cell in visibleCells {
+            guard let field = cell.shownComposer, let id = cell.layout?.key.item.id else { continue }
+            let row = Self.frame(cell, in: window, shown: !committed), box = Self.frame(field, in: window, shown: !committed)
+            let keyboard = keyboardEnd.map { window.convert($0, from: window.screen.coordinateSpace).minY }
+            let line = "shown \(id) row \(Int(row.minY.rounded())) field \(Int(box.minY.rounded()))-\(Int(box.maxY.rounded())) keyboard \(keyboard.map { "\(Int($0.rounded()))" } ?? "none")"
+            if line != lastShown {
+                lastShown = line
+                trace(line + (committed ? " (commit)" : " (frame)"))
+            }
+            return
+        }
+    }
+
+    /// Where `view` is in `window`: as committed (the model layers), or as shown now, mid-animation too (each
+    /// layer's presentation).
+    private static func frame(_ view: UIView, in window: UIWindow, shown: Bool) -> CGRect {
+        guard shown else { return view.convert(view.bounds, to: window) }
+        var layer: CALayer? = view.layer
+        var rect = (view.layer.presentation() ?? view.layer).bounds
+        while let current = layer, current !== window.layer {
+            let at = current.presentation() ?? current
+            rect = rect.offsetBy(dx: at.frame.minX - at.bounds.minX, dy: at.frame.minY - at.bounds.minY)
+            layer = current.superlayer
+        }
+        return rect
+    }
     #endif
 
     /// A jump to the top (the "N new" pill) is under way until it lands or the person drags.

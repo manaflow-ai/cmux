@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
+import QuartzCore
 @testable import CmuxMobileFeed
 import Foundation
 import SwiftUI
@@ -26,10 +27,13 @@ import UIKit
                                       control: FeedListControl())
         let window = UIWindow(frame: UIScreen.main.bounds)
         let ids: [String]
+        /// The events as the store last gave them.
+        private(set) var items: [FeedItem]
         var table: UITableView { list.collectionView! }
 
         init(_ items: [FeedItem]) {
             ids = items.map(\.id)
+            self.items = items
             window.rootViewController = FeedCollectionController(collection: list.makeView())
             window.makeKeyAndVisible()
             list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
@@ -40,14 +44,26 @@ import UIKit
             window.isHidden = true
         }
 
+        /// The store changes event `id` (a permission resolved on the Mac, a terminal reply's line landing):
+        /// the list gets every event again, as from the store.
+        func change(_ id: String, _ edit: (inout FeedItem) -> Void) {
+            guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+            edit(&items[index])
+            list.update(items: items, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
+        }
+
+        /// The height of the list's visible area (between its bars and its bottom inset: the keyboard's top).
+        var visibleHeight: CGFloat { table.bounds.height - table.adjustedContentInset.top - table.adjustedContentInset.bottom }
+
         func indexPath(_ id: String) -> IndexPath { IndexPath(row: ids.firstIndex(of: id)!, section: 1) }
         /// The row's top on screen, relative to the visible top (negative: above it, under the bar).
         func top(_ id: String) -> CGFloat { table.rectForRow(at: indexPath(id)).minY - table.contentOffset.y - table.adjustedContentInset.top }
         func height(_ id: String) -> CGFloat { table.rectForRow(at: indexPath(id)).height }
         /// The row's top as the reader sees it now, mid-animation too: the row's and the list's presentation
-        /// layers (the model values when nothing animates). Nil when the row has no cell on screen.
+        /// layers (the model values when nothing animates). Nil when the row has no cell on screen (none, or
+        /// one the table keeps hidden off screen).
         func shownTop(_ id: String) -> CGFloat? {
-            guard let cell = table.cellForRow(at: indexPath(id)) else { return nil }
+            guard let cell = table.cellForRow(at: indexPath(id)), !cell.isHidden else { return nil }
             let row = cell.layer.presentation()?.frame ?? cell.frame
             let origin = table.layer.presentation()?.bounds.minY ?? table.bounds.minY
             return row.minY - origin - table.adjustedContentInset.top
@@ -109,8 +125,13 @@ import UIKit
     /// A row whose quote is long enough to be capped at three lines.
     static let quote = "stress-1"
 
-    static func host() -> Host {
+    /// `longBody`: Show more's row has a body several screens long.
+    static func host(longBody: Bool = false) -> Host {
         var items = items()
+        if longBody, let index = items.firstIndex(where: { $0.id == long }) {
+            items[index].markdown = (1...60).map { "Paragraph \($0) of a long answer: the pricing page now fits a small phone in dark mode too." }
+                .joined(separator: "\n\n")
+        }
         if let index = items.firstIndex(where: { $0.id == quote }) {
             items[index].quote = .init(String(repeating: "Make the pricing page work on small phones and check dark mode too. ", count: 5))
         }
@@ -244,6 +265,289 @@ import UIKit
         await Self.check(host, Self.reply, "Reply again (cancelled)", holds: .rowTop) { host.list.rowToggleReply(Self.reply) }
     }
 
+    // MARK: A reply's lines, however fast they come
+
+    /// How a reply's lines come.
+    enum Lines: String, CaseIterable, CustomStringConvertible {
+        /// A line at a time, each after the last one's table update ended (a person typing).
+        case spaced = "a line at a time"
+        /// All in one run-loop turn (a held Return, a burst of keys on a busy main queue).
+        case oneTurn = "lines in one turn"
+        /// Each in the next run-loop pass, ahead of the last line's update end.
+        case aheadOfTheUpdate = "lines ahead of the last one's update end"
+        /// One each display frame.
+        case eachFrame = "a line each frame"
+        /// Each frame while another row's Show more animates (a line's update starts inside one in flight).
+        case inAnAnimation = "lines while another row animates"
+        /// Three lines at once (a pasted draft).
+        case pasted = "a pasted draft"
+        /// A line at a time on the list's last row, at the list's end (the move may pass the list's old end).
+        case atTheEnd = "lines on the last row at the list's end"
+        /// A line, then a pasted draft, in one run-loop turn.
+        case lineThenPaste = "a line, then a paste, in one turn"
+        var description: String { rawValue }
+    }
+
+    /// A reply open on a row low on the screen, its field just above the keyboard, gains three lines in
+    /// each timing (``Lines``). Every frame committed or shown (the list's frame recorder) has the field
+    /// whole above the keyboard and the row's text never going down (the field grows under it; the list
+    /// moves up for it). Before the reveal moved into the row's update, lines that came before the last
+    /// line's update ended committed a frame with the field 30 pt under the keyboard's top: reading the
+    /// row's cell ended the update in flight and put back the offset it began with, undoing the new line's
+    /// move, and the next turn's update end moved the list again.
+    @Test(arguments: Lines.allCases)
+    func aReplysLinesNeverShowItsFieldUnderTheKeyboard(_ lines: Lines) async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        host.list.setBottomRoom(68)
+        let keyboard = Self.raiseKeyboard()
+        await host.settle()
+        let id = lines == .atTheEnd ? host.ids.last! : Self.reply
+        if lines == .atTheEnd {
+            host.list.scrollTo(id: id, animated: false)
+            await host.settle(.milliseconds(100))
+        }
+        host.list.rowToggleReply(id)
+        host.window.endEditing(true)
+        await host.settle()
+        host.list.rowReplyDraft(id, "one")
+        await host.settle()
+        if lines == .atTheEnd {
+            // The list at its end, the last row's field just above the keyboard.
+            let table = host.table
+            table.contentOffset.y = max(-table.adjustedContentInset.top, table.contentSize.height + table.adjustedContentInset.bottom - table.bounds.height)
+        } else {
+            // The row's field just above the keyboard: each line has to move the list.
+            guard let field = host.layout(id)?.composer else { Issue.record("no reply field"); return }
+            let row = host.table.rectForRow(at: host.indexPath(id))
+            let top = host.table.superview!.convert(host.table.frame.origin, to: host.window).y
+            host.table.contentOffset.y = row.minY + field.maxY + top - (keyboard.minY - 12)
+        }
+        await host.settle()
+        host.list.recordShownFrames()
+        await Self.frames(3)
+        let table = host.table as! FeedCollectionView
+        let traced = Set(host.trace)
+        let passes = table.layoutPasses
+        let drafts = ["one\ntwo", "one\ntwo\nthree", "one\ntwo\nthree\nfour"]
+        switch lines {
+        case .spaced, .atTheEnd:
+            for text in drafts { host.list.rowReplyDraft(id, text); await host.settle(.milliseconds(100)) }
+        case .oneTurn:
+            for text in drafts { host.list.rowReplyDraft(id, text) }
+        case .aheadOfTheUpdate:
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                host.list.rowReplyDraft(id, drafts[0])
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        host.list.rowReplyDraft(id, drafts[1])
+                        RunLoop.main.perform(inModes: [.common]) {
+                            MainActor.assumeIsolated { host.list.rowReplyDraft(id, drafts[2]); done.resume() }
+                        }
+                    }
+                }
+            }
+        case .eachFrame:
+            for text in drafts { host.list.rowReplyDraft(id, text); await Self.frames(1) }
+        case .inAnAnimation:
+            host.list.rowToggleExpanded(Self.long)
+            for text in drafts { host.list.rowReplyDraft(id, text); await Self.frames(1) }
+        case .pasted:
+            host.list.rowReplyDraft(id, drafts[2])
+        case .lineThenPaste:
+            host.list.rowReplyDraft(id, drafts[0])
+            host.list.rowReplyDraft(id, drafts[2])
+        }
+        await host.settle()
+        await Self.frames(3)
+        let moves = host.trace.filter { !traced.contains($0) }
+        let shown = moves.filter { $0.contains(" shown \(id) ") }
+        let state = "\(lines): layout passes \(table.layoutPasses - passes); trace \(moves)"
+        #expect(!shown.isEmpty, "\(state): no frame recorded")
+        var lastRow: Int?
+        for line in shown {
+            guard let frame = Self.shownFrame(line) else { continue }
+            if let top = frame.keyboard {
+                #expect(frame.fieldBottom <= top, "\(lines): a frame shows the field \(frame.fieldBottom - top) pt under the keyboard: \(line) (\(state))")
+            }
+            if let lastRow {
+                #expect(frame.row <= lastRow, "\(lines): a frame shows the row's text going down \(frame.row - lastRow) pt: \(line) (\(state))")
+            }
+            lastRow = frame.row
+        }
+        let field = host.layout(id)?.composer?.height ?? 0
+        #expect(field > 80, "\(state): the field did not grow (\(field) pt)")
+        let replyMoves = moves.filter { $0.contains(" reply ") }
+        print("FEEDLINES \(lines.rawValue): layout passes \(table.layoutPasses - passes), list moves \(replyMoves.count): \(replyMoves + shown)")
+    }
+
+    /// A `shown` trace line's row top, field bottom and keyboard top.
+    static func shownFrame(_ line: String) -> (row: Int, fieldBottom: Int, keyboard: Int?)? {
+        let words = line.split(separator: " ").map(String.init)
+        func after(_ key: String) -> String? { words.firstIndex(of: key).flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil } }
+        guard let row = after("row").flatMap(Int.init), let bottom = after("field")?.split(separator: "-").last.flatMap({ Int($0) }) else { return nil }
+        return (row, bottom, after("keyboard").flatMap(Int.init))
+    }
+
+    /// Posts a docked keyboard's frame (336 pt, no animation), as the keyboard does when it rises.
+    @discardableResult static func raiseKeyboard() -> CGRect {
+        let screen = UIScreen.main.bounds
+        let keyboard = CGRect(x: 0, y: screen.maxY - 336, width: screen.width, height: 336)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: keyboard),
+            UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+            UIResponder.keyboardAnimationCurveUserInfoKey: 7,
+        ])
+        return keyboard
+    }
+
+    /// Waits `count` display frames.
+    static func frames(_ count: Int) async {
+        for _ in 0..<count {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                let link = CADisplayLink(target: FrameTick(done), selector: #selector(FrameTick.frame(_:)))
+                link.add(to: .main, forMode: .common)
+            }
+        }
+    }
+
+    /// A line and Send in one run-loop turn (Send tapped while the line's table update is in flight): the
+    /// row's text never goes down on any frame committed or shown, the field shows whole above the keyboard
+    /// while it is open, and once the reply closes the row stays where its last line left it.
+    @Test func aLineAndSendInOneTurnNeverMoveTheRowDown() async {
+        let host = Self.host()
+        let route = FeedRouting.shared.sendPrompt
+        defer { host.close(); FeedRouting.shared.sendPrompt = route }
+        let summary = AgentSessionSummary(id: "s", name: "S", harness: "codex", agentName: "Codex", cwd: "~", workspaceTitle: "w", macName: "m")
+        let chat = AgentChatStore(source: StartingAgentSource(summary: summary))
+        FeedRouting.shared.sendPrompt = { _, _ in .sent(chat) }
+        await host.settle()
+        host.list.setBottomRoom(68)
+        let keyboard = Self.raiseKeyboard()
+        await host.settle()
+        let id = Self.reply
+        host.list.rowToggleReply(id)
+        host.window.endEditing(true)
+        await host.settle()
+        host.list.rowReplyDraft(id, "one")
+        await host.settle()
+        guard let field = host.layout(id)?.composer else { Issue.record("no reply field"); return }
+        let row = host.table.rectForRow(at: host.indexPath(id))
+        let top = host.table.superview!.convert(host.table.frame.origin, to: host.window).y
+        host.table.contentOffset.y = row.minY + field.maxY + top - (keyboard.minY - 12)
+        await host.settle()
+        host.list.recordShownFrames()
+        let traced = Set(host.trace)
+        var tops: [(CGFloat, String)] = []
+        let sampler = FrameSampler { committed in
+            guard let shown = committed ? host.top(id) : host.shownTop(id) else { return }
+            if tops.last.map({ abs($0.0 - shown) > 0.25 }) ?? true { tops.append((shown, committed ? "commit" : "frame")) }
+        }
+        await Self.frames(2)
+        let start = host.top(id)
+        host.list.rowReplyDraft(id, "one\ntwo")
+        host.list.rowSendReply(id)
+        await host.settle()
+        await Self.frames(3)
+        sampler.stop()
+        let moves = host.trace.filter { !traced.contains($0) }
+        let state = "start \(start), tops \(tops.map { "\(Int($0.0)) (\($0.1))" }), trace \(moves)"
+        #expect(host.layout(id)?.composer == nil, "the reply did not close (\(state))")
+        var last = start
+        for (shown, when) in tops {
+            #expect(shown <= last + 0.5, "a \(when) shows the row's text going down \(shown - last) pt (\(state))")
+            last = shown
+        }
+        for line in moves where line.contains(" shown \(id) ") {
+            guard let frame = Self.shownFrame(line), let top = frame.keyboard else { continue }
+            #expect(frame.fieldBottom <= top, "a frame shows the field \(frame.fieldBottom - top) pt under the keyboard: \(line) (\(state))")
+        }
+        #expect(!moves.contains { $0.contains(" restore ") }, "the list moved for another row (\(state))")
+    }
+
+    // MARK: Changes above the screen
+
+    /// The store resolves a permission whose row is all above the screen (the Mac answered it): its card
+    /// shrinks above the reader, and nothing on screen moves, on any pass.
+    @Test func aStoreChangeAboveTheScreenMovesNothingOnScreen() async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        await host.place(Self.command, above: 0)
+        await host.place(Self.command, above: host.height(Self.command) + 20)
+        await Self.check(host, Self.command, "a permission above the screen is resolved", holds: .nextRowTop) {
+            host.change(Self.command) { $0.resolution = "Allowed once" }
+        }
+    }
+
+    /// The store resolves a permission whose card is above the visible top while the row's footer is on screen
+    /// (the first row on screen): the change starts above the screen, so the row after it stays.
+    @Test func aStoreChangeStartingAboveTheScreenKeepsTheRowAfterIt() async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        await host.place(Self.command, above: 0)
+        guard let card = host.layout(Self.command)?.answer.frames.map(\.maxY).max() else { Issue.record("no card"); return }
+        #expect(host.height(Self.command) > card + 30, "the row (\(host.height(Self.command)) pt) leaves no footer below its card (\(card))")
+        await host.place(Self.command, above: card + 4)
+        await Self.check(host, Self.command, "a permission whose card is above the screen is resolved", holds: .nextRowTop) {
+            host.change(Self.command) { $0.resolution = "Allowed once" }
+        }
+    }
+
+    /// The store resolves a permission more than a screen above the reader: it is laid out before the change
+    /// shows, so the list above the reader has the row's real height. Left to the table's 140 pt guess
+    /// until it came near (the list's offset moved by the guess), the guess was put right as it came in.
+    @Test func aStoreChangeFarAboveGivesTheRowItsRealHeight() async {
+        let host = Self.host()
+        defer { host.close() }
+        await host.settle()
+        let far = "stress-2", kept = "stress-16"
+        await host.place(far, above: 0)
+        let height = host.height(far)
+        await host.place(kept, above: 10)
+        #expect(host.top(far) < -2 * host.table.bounds.height, "the row (\(host.top(far))) is not more than a screen above")
+        await Self.check(host, kept, "a permission far above is resolved", holds: .rowTop, resizes: false) {
+            host.change(far) { $0.resolution = "Allowed once" }
+        }
+        // The height the list gives the table for the row above the reader (read from the list, not the
+        // table: asking the table for the row's frame lays it out), then the row's height laid out.
+        let given = host.list.tableView(host.table, estimatedHeightForRowAt: host.indexPath(far))
+        await host.place(far, above: 0)
+        #expect(abs(host.height(far) - height) > 10, "the far row's height did not change (\(height))")
+        #expect(abs(host.height(far) - given) <= 0.5,
+                "above the reader the list gave the row \(given) pt (it was \(height)); laid out it is \(host.height(far))")
+    }
+
+    /// Show less of a body several screens long, read past its new end, the row filling the screen (no
+    /// other row on it to keep): the row after it stays where it is, so Show more comes back where Show
+    /// less was. `keyboard`: the keyboard is up (less of the row shows).
+    @Test(arguments: [false, true])
+    func showLessOfARowFillingTheScreenKeepsTheRowAfterIt(keyboard: Bool) async {
+        let host = Self.host(longBody: true)
+        defer { host.close() }
+        await host.settle()
+        if keyboard {
+            host.list.setBottomRoom(68)
+            Self.raiseKeyboard()
+            await host.settle()
+        }
+        await host.place(Self.long, above: 0)
+        let cap = host.layout(Self.long)?.body.frame.maxY ?? 0
+        host.list.rowToggleExpanded(Self.long)
+        await host.settle()
+        // The row after it just past the list's bounds (below the keyboard's or the bar's area too): the
+        // table shows no other row.
+        let table = host.table
+        let above = host.height(Self.long) + table.adjustedContentInset.top - table.bounds.height - 20
+        #expect(above > cap + 40, "the open row (\(host.height(Self.long)) pt) does not fill the list past its new end (\(cap))")
+        await host.place(Self.long, above: above)
+        let shown = (table.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }
+        #expect(shown == [host.indexPath(Self.long)], "the list shows other rows too: \(shown)")
+        await Self.check(host, Self.long, "Show less of a row filling the screen", holds: .nextRowTop) { host.list.rowToggleExpanded(Self.long) }
+    }
+
     /// A reply refused at once (no chat to send to): the field closes and the reason shows.
     @Test func aReplyRefusedAtOnceKeepsTheRowsTop() async {
         let host = Self.host()
@@ -345,6 +649,46 @@ import UIKit
         await host.settle(.milliseconds(200))
         #expect(abs(host.table.contentInset.bottom - 68) <= 0.5,
                 "back on the window the inset is \(host.table.contentInset.bottom), not the room (68); with the keyboard up it was \(up)")
+    }
+}
+/// Calls `sample` with what each run-loop turn committed (just after Core Animation's commit: `true`) and on
+/// every display frame (`false`, for the layers' presentation) until stopped.
+@MainActor final class FrameSampler: NSObject {
+    private let sample: (Bool) -> Void
+    private var link: CADisplayLink?
+    private var observer: CFRunLoopObserver?
+
+    init(_ sample: @escaping (Bool) -> Void) {
+        self.sample = sample
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
+            MainActor.assumeIsolated { sample(true) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        self.observer = observer
+    }
+
+    @objc private func frame(_ link: CADisplayLink) { sample(false) }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        observer = nil
+    }
+}
+
+/// One display frame's callback: resumes its waiter once and stops its link.
+@MainActor final class FrameTick: NSObject {
+    private var done: CheckedContinuation<Void, Never>?
+    init(_ done: CheckedContinuation<Void, Never>) { self.done = done }
+    @objc func frame(_ link: CADisplayLink) {
+        link.invalidate()
+        done?.resume()
+        done = nil
     }
 }
 #endif

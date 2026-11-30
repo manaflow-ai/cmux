@@ -174,11 +174,8 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         let traced = Set(trace(list))
         // The refusal's line grows the row. Read from the row's frame and the list's trace: the cell's own
         // accessibility children were still the open field's after it closed (the app's UI hierarchy).
-        var grown = false
-        for _ in 0..<40 where !grown {
-            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a poll apart")], timeout: 0.25)
-            grown = list.cells[row.id].frame.height > sentHeight + 10
-        }
+        let grows = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in list.cells[row.id].frame.height > sentHeight + 10 }, object: nil)
+        let grown = XCTWaiter().wait(for: [grows], timeout: 10) == .completed
         XCTAssertTrue(grown, "the refusal's line never grew the row (\(sentHeight) pt)\n\(list.value as? String ?? "")")
         settle { [list.cells[row.id].frame, list.frame] }
         attach(app, "refused-later")
@@ -212,26 +209,62 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
         assertHoldsStill(app, list, row.id, field: field, "low")
 
-        // A draft that grows by a line at a time: the field stays above the keyboard, moved as each line
-        // grows it (the list's trace says "new line"), never a frame later when the table's update ends
-        // (it said "update end": that frame showed the new line under the keyboard). One line per call:
-        // XCUITest lets the app go idle between calls, so each line's update has ended before the next
-        // line, as with a person typing. In one call, two lines 40 ms apart on a loaded host overlapped
-        // two updates: the older one's end put back its offset and the list moved again in the same
-        // turn (no recorded frame showed it), which this trace cannot tell from a late move.
+        // A draft that grows by a line at a time, one line per call (XCUITest lets the app go idle between
+        // calls, as between a person's lines): every frame committed or shown has the field whole above the
+        // keyboard (``assertShownClear``). The fast and pasted cases below send the lines without the pauses.
         let text = list.cells[row.id].textViews.firstMatch
         let traced = Set(trace(list))
         for line in ["one", "\ntwo", "\nthree", "\nfour"] { text.typeText(line) }
         (field, keyboard) = settledField(app, list, row.id)
-        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" reply ") }
-        XCTAssertFalse(moves.isEmpty, "the growing field never moved the list")
-        XCTAssertTrue(moves.allSatisfy { $0.contains("(new line)") }, "a new line moved the list late: \(moves)")
+        XCTAssertFalse(trace(list).filter { !traced.contains($0) && $0.contains(" reply ") }.isEmpty, "the growing field never moved the list")
+        assertShownClear(list, row.id, since: traced, "four lines")
         attach(app, "low-four-lines")
         note("low-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
         XCTAssertGreaterThan(field.height, 80, "the draft did not grow the field")
         assertAboveKeyboard(field, keyboard, area: area, "four lines")
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the field grew away from the keyboard")
         assertHoldsStill(app, list, row.id, field: field, "four lines")
+    }
+
+    /// The same low row, the four lines typed in one call as fast as XCUITest types (each line's table
+    /// update can still be in flight when the next line comes, as with fast typing on a busy phone or a
+    /// held Return): every frame committed or shown has the field whole above the keyboard and the row's
+    /// text never going down (``assertShownClear``).
+    @MainActor
+    func testLowRowFastLinesStayAboveTheKeyboard() {
+        let (app, list) = launch()
+        guard let row = openLow(app, list, "fast") else { return }
+        let traced = Set(trace(list))
+        list.cells[row.id].textViews.firstMatch.typeText("one\ntwo\nthree\nfour")
+        let (field, keyboard) = settledField(app, list, row.id)
+        attach(app, "fast-four-lines")
+        note("fast-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
+        XCTAssertGreaterThan(field.height, 80, "the draft did not grow the field")
+        assertAboveKeyboard(field, keyboard, area: visibleArea(app), "fast lines")
+        assertShownClear(list, row.id, since: traced, "fast lines")
+    }
+
+    /// The same low row, a four-line draft pasted through the edit menu (the simulator's keyboard drops
+    /// Command-V): the field grows three lines at once, and every frame committed or shown has it whole
+    /// above the keyboard (``assertShownClear``).
+    @MainActor
+    func testLowRowPastedDraftStaysAboveTheKeyboard() {
+        let (app, list) = launch()
+        guard let row = openLow(app, list, "paste") else { return }
+        let text = list.cells[row.id].textViews.firstMatch
+        UIPasteboard.general.string = "one\ntwo\nthree\nfour"
+        let traced = Set(trace(list))
+        text.tap()
+        let paste = app.menuItems["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "the edit menu offers Paste\n\(app.debugDescription)")
+        paste.tap()
+        let (field, keyboard) = settledField(app, list, row.id)
+        attach(app, "paste-four-lines")
+        note("paste-four-lines", ["field": field, "keyboard": keyboard], extra: list.value as? String ?? "")
+        XCTAssertEqual(text.value as? String, "one\ntwo\nthree\nfour", "the paste did not land in the field")
+        XCTAssertGreaterThan(field.height, 80, "the pasted draft did not grow the field")
+        assertAboveKeyboard(field, keyboard, area: visibleArea(app), "pasted draft")
+        assertShownClear(list, row.id, since: traced, "pasted draft")
     }
 
     /// The last row at the list's very end: the list scrolls past its old end (it takes the
@@ -274,6 +307,8 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         for (name, value) in env { app.launchEnvironment[name] = value }
         // A fixed Feed with long bodies and no live traffic: only the test moves anything.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "24"
+        // What each turn commits of an open reply, and each display frame, goes to the list's trace (`shown`).
+        app.launchEnvironment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
@@ -344,6 +379,48 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertTrue(moves.isEmpty, "\(name): closing the reply moved the list, the row's text going down by the field's height: \(moves)")
         XCTAssertEqual(list.cells[id].frame.minY, rowTop, accuracy: 1,
                        "\(name): closing the reply moved the text of a row whose top is under the bar by \(list.cells[id].frame.minY - rowTop) pt")
+    }
+
+    /// Two drags down, then a row whose Reply is low on the screen (where the keyboard will be): opens its
+    /// reply and checks the field came above the keyboard. The row; nil after a failure.
+    @MainActor private func openLow(_ app: XCUIApplication, _ list: XCUIElement, _ name: String) -> Row? {
+        for _ in 0..<2 { drag(app, list, by: 340) }
+        let area = visibleArea(app)
+        let low = app.frame.height * 0.72
+        guard let row = place(app, list, area: area, where: { $0.minY + 46 > low })?.row else {
+            XCTFail("no row with its Reply low on the screen\n\(app.debugDescription)")
+            return nil
+        }
+        list.cells[row.id].buttons["Reply"].firstMatch.tap()
+        let (field, keyboard) = openField(app, list, row.id)
+        attach(app, "\(name)-open")
+        assertAboveKeyboard(field, keyboard, area: area, name)
+        return row
+    }
+
+    /// What the app committed and showed of the reply since `since` (its frame recorder's `shown` trace
+    /// lines: the row's top, the field and the keyboard's top in the window, whenever they changed, at
+    /// each commit and each display frame): no frame has the field's bottom under the keyboard's top, and
+    /// the row's top only goes up (the field grows under the text being read and the list moves up for it;
+    /// a frame where the row went down is the reader's text jumping). A move made and undone before a
+    /// commit is never shown and passes; one that is committed or shown fails.
+    @MainActor private func assertShownClear(_ list: XCUIElement, _ id: String, since: Set<String>, _ what: String) {
+        let event = String(id.dropFirst("feed.row.".count))
+        let shown = trace(list).filter { !since.contains($0) && $0.contains(" shown \(event) ") }
+        XCTAssertFalse(shown.isEmpty, "\(what): no frame recorded (CMUX_MOBILE_FEED_SHOWN_FRAMES)")
+        var lastRow: Int?
+        for line in shown {
+            let words = line.split(separator: " ").map(String.init)
+            func after(_ key: String) -> String? { words.firstIndex(of: key).flatMap { $0 + 1 < words.count ? words[$0 + 1] : nil } }
+            guard let row = after("row").flatMap(Int.init), let bottom = after("field")?.split(separator: "-").last.flatMap({ Int($0) }) else { continue }
+            if let keyboard = after("keyboard").flatMap(Int.init) {
+                XCTAssertLessThanOrEqual(bottom, keyboard, "\(what): a frame shows the field under the keyboard: \(line)\n\(shown)")
+            }
+            if let lastRow {
+                XCTAssertLessThanOrEqual(row, lastRow, "\(what): a frame shows the row's text going down (\(lastRow) -> \(row)): \(line)\n\(shown)")
+            }
+            lastRow = row
+        }
     }
 
     /// The field's frame and the keyboard's, both settled. XCUITest's keyboard element is only its keys
