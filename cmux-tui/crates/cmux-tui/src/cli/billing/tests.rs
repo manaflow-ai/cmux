@@ -153,3 +153,25 @@ fn japanese_strings_cover_every_message() {
     assert_ne!(english.opened_default, japanese.opened_default);
     assert_ne!(english.plan_required_team, japanese.plan_required_team);
 }
+
+/// `GET /api/billing/plan` answers `planId: "pro"` for every paid plan (old clients decode a
+/// two-value enum); the status names the exact plan from `subscriptionPlanId` (cmux issue 66018).
+#[test]
+fn status_names_the_exact_paid_plan_not_the_legacy_pro() {
+    let messages = &crate::localization::catalog().billing;
+    let line = |value: Value| status_text(&value, messages);
+    for (exact, name) in
+        [("max", "Max"), ("go", "Plus"), ("next_max", "Max"), ("next_pro", "Pro"), ("pro", "Pro")]
+    {
+        let text = line(
+            json!({"authenticated": true, "planId": "pro", "subscriptionPlanId": exact, "teamPlanId": "free"}),
+        );
+        assert!(text.contains(name), "{exact}: {text}");
+        if name != "Pro" {
+            assert!(!text.contains("Pro"), "{exact} shown as Pro: {text}");
+        }
+    }
+    // An older server with no exact field still reads the legacy one.
+    let old = line(json!({"authenticated": true, "planId": "pro", "teamPlanId": "free"}));
+    assert!(old.contains("Pro"), "{old}");
+}
