@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46479004069",
+  "recorded_at": "2026-11-30T18:16:51Z",
+  "reason": "cmux-tui 0ea2e46b7cdf changes the image's cmux-tui (pinned 763917b69462)",
+  "dry_run": false,
+  "cmux_tui": "0ea2e46b7cdf55116f812dfadf31ad92fbaf9b6a",
+  "fixes": [
+    {
+      "sha": "42358aeb9914febd800c80f8517a3f0ef425a5da",
+      "mergedAt": "2026-11-30T17:19:44Z",
+      "subject": "cmux/acpmux: chat ls lists chats, sessions/agents ls list sessions in both tools (#69452)"
+    },
+    {
+      "sha": "92292b257cd2bedb69ec728841e9a3ce8cadae06",
+      "mergedAt": "2026-11-30T17:15:55Z",
+      "subject": "perf(acpmux): a stderr line without controls is borrowed, not copied twice (#69703)"
+    },
+    {
+      "sha": "08a0ba183780acf0d6f56a8eccd2adb9ee97405e",
+      "mergedAt": "2026-11-30T17:12:41Z",
+      "subject": "acpmux: size a background task's Go and cargo values to the tasks share (#69390)"
+    },
+    {
+      "sha": "d9f31348255c5cb4a557096a565a9f76c7078a55",
+      "mergedAt": "2026-11-30T17:04:41Z",
+      "subject": "CmuxNextSidebar: generate the sidebar_edits wire types from cmux-layout-reducer (#69845)"
+    },
+    {
+      "sha": "d68546452f706b602da4208ef93f1c6feaff68bd",
+      "mergedAt": "2026-11-30T17:03:54Z",
+      "subject": "acpmux: carry the prefetch working set in the session manifest (RFD 0181 B7 step 19) (#69309)"
+    },
+    {
+      "sha": "e7fc640e2bd53cee8daf7666a4616e5b7c0ebf4e",
+      "mergedAt": "2026-11-30T16:56:57Z",
+      "subject": "rust: tighten comments in 17 most-commented files outside acpmux (no code change) (#69627)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T18:16:51Z",
+    "snapshot_id": "sh-1dc37f4b991e46fd8e5d8eaa6890bb52",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46479004069): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a7e88229ab9515176b50b9e77fac45c4d2c38ac3",
+    "image": "cloud-native-auto-0ea2e46b-46479004069-1",
+    "revision": "ci-46479004069-1",
+    "at": "2026-11-30T18:16:51Z"
+  },
+  "rolled_back": false
+}
