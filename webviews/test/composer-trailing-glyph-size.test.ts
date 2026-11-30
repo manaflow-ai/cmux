@@ -28,12 +28,13 @@ describe("composer trailing glyphs", () => {
       expect(body).toContain("height: var(--acpmux-composer-trail-glyph");
       expect(body).toContain("stroke-width: var(--acpmux-composer-trail-stroke");
     }
-    // + takes the same one glyph.
+    // + shares their rule (test/composer-action-glyph-parity.test.ts holds every rule that sizes it).
     const plus = block(
       css("composerLocation.css"),
-      ":is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button .acpmux-icon,",
+      ":is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,",
     );
-    expect(plus).toContain("width: var(--acpmux-composer-glyph)");
+    expect(plus).toContain("width: var(--acpmux-composer-trail-glyph)");
+    expect(plus).toContain("stroke-width: var(--acpmux-composer-trail-stroke)");
     expect(css("composerLocation.css")).not.toMatch(/\.acpmux-composer-bar \.acpmux-mic \.acpmux-icon\s*\{/);
   });
 
