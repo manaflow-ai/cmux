@@ -22,7 +22,7 @@ fn a_request_error_carries_the_refusals_own_reason() {
     };
     let signed_out =
         cloud_error(&AutoCloudError::not_sent(NotSent::SignedOut, "cmux is not signed in"));
-    assert_eq!(reason(&signed_out).as_deref(), Some("auth.signed_out"));
+    assert_eq!(reason(&signed_out).as_deref(), Some("auto.signed_out"));
     assert!(signed_out.message.contains("cmux is not signed in"), "{}", signed_out.message);
     let silent = cloud_error(&AutoCloudError::transport("connection reset"));
     assert_eq!(reason(&silent).as_deref(), Some("auto.unreachable"));

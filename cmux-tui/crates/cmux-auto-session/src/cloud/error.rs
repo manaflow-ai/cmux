@@ -34,7 +34,7 @@ pub enum AutoCloudError {
 }
 
 /// Why a call to the store was never sent. Each is a refusal of its own, not "the Cloud did
-/// not answer": sending the same call again changes nothing until the person acts.
+/// not answer".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NotSent {
     /// cmux is not signed in, or the app gave no usable token.
@@ -53,7 +53,9 @@ impl NotSent {
     /// The reason code a request's error carries (`data.reason`).
     pub fn as_str(self) -> &'static str {
         match self {
-            NotSent::SignedOut => "auth.signed_out",
+            // The store's reason for it since #69204; `auth.signed_out` is an agent's own
+            // sign-in (its Sign in card), not cmux's.
+            NotSent::SignedOut => "auto.signed_out",
             NotSent::NoAutoMode => "auth.no_auto_mode",
             NotSent::AppUnreachable => "auth.app_unreachable",
             NotSent::PlanRequired => "plan.required",
@@ -61,9 +63,17 @@ impl NotSent {
         }
     }
 
-    /// Only an app that did not answer may answer the same ask later.
+    /// The same ask may be answered later: an app that did not answer, or one not signed in
+    /// yet (right after it starts the app is often still trading its stored sign-in for a
+    /// token; chat-move readback passes 4 and 5). A plan, a backend or a Cloud with no Auto
+    /// mode stays as it is until the person acts.
     pub fn retryable(self) -> bool {
-        matches!(self, NotSent::AppUnreachable)
+        matches!(self, NotSent::AppUnreachable | NotSent::SignedOut)
+    }
+
+    /// The call was not sent for want of a usable cmux sign-in on this computer.
+    pub fn is_sign_in(self) -> bool {
+        matches!(self, NotSent::SignedOut | NotSent::NoAutoMode | NotSent::AppUnreachable)
     }
 }
 
@@ -105,6 +115,20 @@ impl AutoCloudError {
 
     pub fn transport(message: impl Into<String>) -> AutoCloudError {
         AutoCloudError::Transport { message: message.into() }
+    }
+
+    /// The call was not sent: there was no sign-in to send it with, for the reason `message`
+    /// (`cmux is not signed in`).
+    pub fn signed_out(message: impl Into<String>) -> AutoCloudError {
+        AutoCloudError::not_sent(NotSent::SignedOut, message)
+    }
+
+    /// Why there was no sign-in, when that is why the call was not sent.
+    pub fn sign_in_problem(&self) -> Option<&str> {
+        match self {
+            AutoCloudError::NotSent { why, message } if why.is_sign_in() => Some(message),
+            _ => None,
+        }
     }
 
     pub fn decoding(message: impl Into<String>) -> AutoCloudError {

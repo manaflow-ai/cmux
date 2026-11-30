@@ -7107,8 +7107,12 @@ class NoVerdictCompileStatus(InheritedCompileRed):
                         self.judge_status()
 
     def test_the_marker_is_what_cmux_next_yml_posts(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(workflow.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
+        # cmux-next.yml moved its step bodies into scripts/ci/cmux-next-steps/ (its size budget), so the posts
+        # are read from the workflow and the step scripts it runs.
+        root = Path(__file__).resolve().parents[1]
+        texts = [(root / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")]
+        texts += [p.read_text(encoding="utf-8") for p in sorted((root / "scripts/ci/cmux-next-steps").glob("*.sh"))]
+        self.assertGreaterEqual(sum(t.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} ') for t in texts), 5)
 
     def test_a_no_verdict_status_with_nothing_compiled_is_refused(self):
         for description in ("No compile result for this head in 40 minutes (last: running)",
@@ -19513,9 +19517,11 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
             "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml", "migrate-journey-pr.yml",
-            "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
+            "cloud-wake-echo.yml", "executor-journey.yml", "forum-two-owner-run.yml", "helm-chart.yml",
+            "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
+            # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
+            "forum-two-owner-run.yml",
             # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
             "cas-replay.yml",
             # Its W1 row (RFD 0166): the web OTA bundles replayed through cas/1, path-gated on cmux-cas (reports).

@@ -42,7 +42,6 @@ fn retryable(error: &RpcError) -> Option<bool> {
 fn a_move_never_sent_says_why_in_its_own_words_and_is_not_unreachable() {
     use cmux_auto_session::cloud::NotSent;
     let cases = [
-        (NotSent::SignedOut, "cmux is not signed in", "auth.signed_out"),
         (
             NotSent::NoAutoMode,
             "this cmux sign-in is for a cmux Cloud that has no Auto mode",
@@ -61,7 +60,13 @@ fn a_move_never_sent_says_why_in_its_own_words_and_is_not_unreachable() {
         assert_eq!(retryable(&error), Some(false));
         assert!(!error.message.contains("did not answer"), "{}", error.message);
     }
-    // An app that did not answer the sign-in may answer it later.
+    // An app that did not answer the sign-in, or one not signed in yet, may answer it later.
+    let unsigned = move_error(
+        &AutoCloudError::not_sent(NotSent::SignedOut, "cmux is not signed in"),
+        MoveTo::Cloud,
+    );
+    assert_eq!(reason(&unsigned), Some("auto.signed_out"));
+    assert_eq!(retryable(&unsigned), Some(true));
     let app = AutoCloudError::not_sent(
         NotSent::AppUnreachable,
         "the cmux app did not answer the sign-in request",
@@ -87,4 +92,23 @@ fn a_chat_the_cloud_has_not_answered_for_is_not_moved_and_can_be_asked_again() {
     let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
     assert_eq!(retryable, Some(&json!(true)));
     assert!(!error.message.contains("Set it to Auto or Cloud"), "{}", error.message);
+}
+
+/// A move this computer could not send for want of a cmux sign-in says so, and can be asked
+/// again once signed in: not "the Cloud did not answer" (chat-move readback pass 5, run
+/// 46331554035, read `auto.unreachable` for a copy that had not signed in yet).
+#[test]
+fn a_move_with_no_sign_in_says_sign_in_and_can_be_asked_again() {
+    let unsigned = AutoCloudError::signed_out("cmux is not signed in");
+    let error = move_error(&unsigned, MoveTo::Cloud);
+    assert_eq!(reason(&error), Some("auto.signed_out"));
+    assert!(error.message.contains("not signed in"), "{}", error.message);
+    assert!(!error.message.contains("did not answer"), "{}", error.message);
+    let retryable = error.data.as_ref().and_then(|data| data.get("retryable"));
+    assert_eq!(retryable, Some(&json!(true)));
+    let request = super::super::tasks::cloud_error(&unsigned);
+    assert_eq!(reason(&request), Some("auto.signed_out"));
+    // No answer at all is still the Cloud's silence.
+    let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Cloud);
+    assert_eq!(reason(&silent), Some("auto.unreachable"));
 }

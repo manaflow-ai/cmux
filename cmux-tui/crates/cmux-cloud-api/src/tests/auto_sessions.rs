@@ -390,7 +390,8 @@ fn no_sign_in_sends_nothing_and_a_refused_one_is_reported() {
         assert!(!error.is_transport(), "{error}");
         assert_eq!(error.not_sent_why(), Some(NotSent::SignedOut));
         assert_eq!(error.to_string(), "cmux is not signed in");
-        assert!(!error.retryable());
+        assert_eq!(error.sign_in_problem(), Some("cmux is not signed in"));
+        assert!(error.retryable());
         assert!(seen.lock().unwrap().is_empty());
 
         lent.signed_out.store(false, Ordering::SeqCst);

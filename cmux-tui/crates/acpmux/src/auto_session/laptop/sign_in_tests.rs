@@ -54,6 +54,7 @@ fn a_refused_sign_in_names_its_reason_and_is_no_transport_error() {
 
     let no_token = why(br#"{"access_token":"","api_origin":"x"}"#);
     assert_eq!(no_token.not_sent_why(), Some(NotSent::SignedOut));
-    assert!(!no_token.is_transport() && !no_token.retryable());
+    // Not signed in yet: asked again shortly (the app may still be trading its sign-in).
+    assert!(!no_token.is_transport() && no_token.retryable());
     assert_eq!(why(b"not json").not_sent_why(), Some(NotSent::SignedOut));
 }
