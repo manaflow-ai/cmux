@@ -126,6 +126,10 @@ path = "tests/test_ci_cdn_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cef_shim_compile_route.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_change_areas.py"
 lane = "linux-guard"
 
@@ -332,6 +336,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_runs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_rust_target_slots.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1223,6 +1231,10 @@ path = "tests/test_ci_runs_on_fallback.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_runs_on_live_set.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_runs_on_values.py"
 lane = "linux-guard"
 
@@ -1248,6 +1260,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_workspaces_land_head.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
 lane = "linux-guard"
 
 [[test]]
