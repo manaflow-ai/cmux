@@ -55,6 +55,12 @@ _GIT_ENV = {
     "GIT_COMMITTER_NAME": "bench", "GIT_COMMITTER_EMAIL": "bench@example.com",
     "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+    # No background maintenance after a commit: a detached `git maintenance run --auto` still writing in `.git`
+    # when the scratch folder is removed made that removal fail with "Directory not empty: '.git'".
+    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
+    "GIT_CONFIG_KEY_2": "core.fsmonitor", "GIT_CONFIG_VALUE_2": "false",
 }
 
 
@@ -176,7 +182,9 @@ def chromium_page(pages) -> dict | None:
 
 def devtools(app, browser: int, method: str, params: dict | None = None, timeout: float = 40) -> dict:
     """A DevTools method on one of the app's own Chromium pages (`debug.cef_page_devtools`), parsed."""
-    reply = app.call("debug.cef_page_devtools", {"browser": browser, "method": method, "params": params or {}}, timeout=timeout)
+    # `timeout_ms`: how long the app waits for Chromium's answer (builds before it wait 5 s, whatever `timeout` says).
+    reply = app.call("debug.cef_page_devtools", {"browser": browser, "method": method, "params": params or {},
+                                                 "timeout_ms": int(max(timeout - 2, 1) * 1000)}, timeout=timeout)
     if reply.get("error") or not isinstance(reply.get("result"), str):
         return {"error": str(reply.get("error") or "no reply")[:300]}
     try:

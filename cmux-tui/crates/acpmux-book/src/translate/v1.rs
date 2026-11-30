@@ -80,8 +80,6 @@ struct Update<'a> {
     #[serde(borrow)]
     state: Cow<'a, str>,
     #[serde(borrow)]
-    entries: Option<&'a RawValue>,
-    #[serde(borrow)]
     raw_input: Option<&'a RawValue>,
     #[serde(rename = "_meta", borrow)]
     meta: Meta<'a>,
@@ -133,6 +131,7 @@ pub(super) fn validate(bytes: &[u8]) -> Result<(), Error> {
     super::bounded(&msg.old_message_id)?;
     if let Some(params) = msg.params {
         super::bounded(&params.meta.acpmux.segment)?;
+        super::bounded(&params.meta.acpmux.recipient)?;
         if let Some(raw) = params.update {
             let update: Update<'_> = input::value(raw)?;
             super::bounded(&update.session_update)?;
@@ -171,6 +170,8 @@ fn mux(
     let Line { place, span, .. } = line;
     match kind {
         "retracted" | "removed" | "steer_withdrawn" => {
+            // A prompt sent now that an older writer withdraws takes its turn's `continued` back.
+            state.withdrawn(&msg.prompt_id, out);
             state.queue_remove(&msg.prompt_id, out);
             state.settle_prompt(super::prompt_hash(&msg.prompt_id), true, out);
         }
@@ -237,9 +238,10 @@ fn mux(
                 state.claim(&prompt, from, out);
             }
         }
-        "turn_started" if state.turn_key.is_empty() => {
+        "turn_started" if state.turn_key.is_empty() || *state.turn_key == *msg.turn_id => {
             super::bounded(&msg.turn_id)?;
             state.turn_key = msg.turn_id.to_string();
+            state.turn_started(out);
         }
         "turn_result" => {
             if !msg.turn_id.is_empty()
@@ -258,6 +260,12 @@ fn mux(
             state.end_turn(end, &msg.status, out);
         }
         "message_superseded" => state.supersede(&msg.old_message_id, out),
+        _ if super::cards::record(
+            state,
+            kind,
+            super::cards::At { raw: line.raw, line: super::RawLine { place, span } },
+            out,
+        )? => {}
         _ => match kinds::find(kinds::MUX, kind).map(|known| known.draw) {
             Some(kinds::Draw::Row(spec)) => {
                 let mut row = state.drawn(&spec, line.raw, out)?;
@@ -403,6 +411,7 @@ fn agent(
                 ("kind", u.kind.as_ref()),
                 ("status", u.status.as_ref()),
                 ("tool", u.meta.claude.tool.as_ref()),
+                ("recipient", params.acpmux.recipient.as_ref()),
             ] {
                 if !v.is_empty() {
                     metadata.push((k, v));
@@ -429,20 +438,6 @@ fn agent(
                 kind == "tool_call",
                 out,
             )?;
-        }
-        "plan" => {
-            state.close_text(out);
-            if let Some(raw) = u.entries {
-                let mut row = if let Some(row) = state.plan.take() {
-                    row
-                } else {
-                    state.row(RowKind::Plan, out)?
-                };
-                row.fields.insert("hidden".into(), (raw.get() == "[]").to_string());
-                out.row(&row);
-                out.body(row.id, BodyField::Entries, false, raw);
-                state.plan = Some(row);
-            }
         }
         "compaction" => {
             let mut row = if let Some(row) = state.compaction.take() {
