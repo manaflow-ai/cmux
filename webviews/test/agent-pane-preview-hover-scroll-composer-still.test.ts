@@ -31,20 +31,9 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type CDPSession, type Page } from "playwright";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
-
-const COMPOSER = "form.acpmux-composer";
-/// Where the pointer rests: a screenshot sent with a prompt (its title tooltip), or the small image of
-/// a screenshot the agent took (its hover preview card, conversation/ToolVisualPreview.tsx).
-const TARGETS = {
-  sent: ".cv-user__images button",
-  tool: ".cv-tool-visual",
-} as const;
-type Target = keyof typeof TARGETS;
-const TOOL_CARD = ".cv-tool-visual-card";
-const STEPS = 30;
-const STEP_PX = 90;
 
 type Probe = {
   frames: number;
@@ -61,6 +50,18 @@ type Ev = { name: string; ph: string; ts: number; dur?: number; tid: number; pid
 
 await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts", async () => {
   setDefaultTimeout(380_000);
+  const COMPOSER = "form.acpmux-composer";
+  /// Where the pointer rests: a screenshot sent with a prompt (its title tooltip), or the small image of
+  /// a screenshot the agent took (its hover preview card, conversation/ToolVisualPreview.tsx).
+  const TARGETS = {
+    sent: ".cv-user__images button",
+    tool: ".cv-tool-visual",
+  } as const;
+  type Target = keyof typeof TARGETS;
+  const TOOL_CARD = ".cv-tool-visual-card";
+  const STEPS = 30;
+  const STEP_PX = 90;
+
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -83,11 +84,31 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
   const twoFrames = () =>
     new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
+  /// Resolves once the transcript has held one scroll position for 12 painted frames (the wheel's
+  /// scroll and the rows it mounts have settled).
+  const scrollSettled = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let at = Number.NaN;
+          let still = 0;
+          const stop = window.cmuxAfterPaint(() => {
+            const top = document.querySelector<HTMLElement>(".acpmux-scroll")?.scrollTop ?? Number.NaN;
+            still = top === at ? still + 1 : 0;
+            at = top;
+            if (still < 12) return;
+            stop();
+            resolve();
+          });
+        }),
+    );
+
   /// The pane with the screenshot chat, a draft in the focused composer and the pointer resting on a
   /// thumbnail in the middle of the view.
   async function openPane(browser: Browser, target: Target): Promise<Page> {
     const THUMBNAIL = TARGETS[target];
     const page = await browser.newPage({ viewport: { width: 900, height: 760 } });
+    await installPaintedFrames(page);
     await page.goto(`${base}/?mock`);
     await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
     const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.seedRows(240, "images"))) as Record<
@@ -103,7 +124,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
     await page.mouse.move(450, 300);
     for (let i = 0; i < 8; i += 1) await page.mouse.wheel(0, -400);
     // The wheel's scroll and the rows it mounts settle before the thumbnail is picked.
-    await page.waitForTimeout(600);
+    await scrollSettled(page);
     await page.evaluate(twoFrames);
     if (target === "tool") {
       // A finished turn folds its calls into "Worked for 1s": open the one nearest the middle, the
@@ -125,7 +146,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
       });
       expect(opened, "a folded turn in view").toBe(true);
       await page.locator(THUMBNAIL).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
-      await page.waitForTimeout(600);
+      await scrollSettled(page);
       await page.evaluate(twoFrames);
       // The click on the fold took the keyboard: give it back to the prompt, caret at the end.
       await page.locator(COMPOSER_EDITOR).focus();
@@ -141,8 +162,11 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
     }, THUMBNAIL);
     expect(box, "a thumbnail in view").toBeTruthy();
     await page.mouse.move(box!.x, box!.y);
-    // The hover's dwell (hover cards, the title tooltip) has passed: the pointer rests.
-    await page.waitForTimeout(800);
+    // The hover has taken: the thumbnail under the pointer matches :hover.
+    await page.waitForFunction(
+      ({ x, y, selector }) => document.elementFromPoint(x, y)?.closest(selector)?.matches(":hover") === true,
+      { ...box!, selector: THUMBNAIL },
+    );
     await page.evaluate(twoFrames);
     expect(
       await page.evaluate(({ x, y, selector }) => Boolean(document.elementFromPoint(x, y)?.closest(selector)), {
@@ -196,7 +220,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
         let last = performance.now();
         let running = true;
         const tick = (now: number) => {
-          if (!running) return;
+          if (!running) return false;
           probe.frames += 1;
           probe.intervals.push(now - last);
           last = now;
@@ -207,9 +231,8 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
           const nextInactive = document.documentElement.hasAttribute("data-page-inactive");
           if (nextInactive !== inactive) probe.inactiveFlips += 1;
           inactive = nextInactive;
-          requestAnimationFrame(tick);
         };
-        requestAnimationFrame(tick);
+        const stopFrames = window.cmuxAfterPaint(tick);
         const over = (event: PointerEvent | MouseEvent) => {
           const target = event.target as Element | null;
           const row = target?.closest?.(".acpmux-row");
@@ -218,6 +241,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
         document.addEventListener("mouseover", over, true);
         (window as any).__probeStop = () => {
           running = false;
+          stopFrames();
           mutations.disconnect();
           cards.disconnect();
           document.removeEventListener("mouseover", over, true);
@@ -244,8 +268,9 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
         );
       await page.evaluate(twoFrames);
     }
-    // The hover update after the last scroll comes after a short timer in Chromium.
-    await page.waitForTimeout(200);
+    // The hover update after the last scroll comes after a short timer in Chromium: the scroll has
+    // held still for painted frames by then.
+    await scrollSettled(page);
     await page.evaluate(twoFrames);
   }
 
