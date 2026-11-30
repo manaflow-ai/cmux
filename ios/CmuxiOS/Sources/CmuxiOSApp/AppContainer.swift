@@ -6,6 +6,9 @@ import CmuxiOSAuth
 import CmuxiOSIdentity
 import CmuxiOSPush
 import CmuxMobileSupport
+#if canImport(CmuxMobileFFI)
+import CmuxMobileFFI
+#endif
 import Foundation
 import OSLog
 import UIKit
@@ -186,7 +189,7 @@ final class AppContainer {
         dropHome()
         homeKey = key
         let source = makeHomeSource(server: server, account: account)
-        let store = HomeStore(source: source, blobCacheDirectory: HomeStore.defaultBlobCacheDirectory)  // the app's own attachment folder, which this store owns
+        let store = HomeStore(source: source, rules: Self.homeRules, blobCacheDirectory: HomeStore.defaultBlobCacheDirectory)  // the app's own attachment folder, which this store owns
         store.start()
         home = store
         chiefBrain = (source as? any HomeChiefBrainControlling).map { HomeChiefBrainModel(control: $0) }

@@ -128,9 +128,6 @@ struct HomeTurnProgress: Equatable {
 
     // MARK: Narration
 
-    /// A thought's headline (`HomeChatRules.thoughtHeadline`): the store already publishes it this way.
-    static func headline(_ thought: String) -> String? { HomeChatRules.thoughtHeadline(thought) }
-
     /// The Chief's chat message ids ("the thread for 25415", "message 25415", "msg 25415's", "#25415") with the word
     /// that leads to them, so the line names things in words (user 2026-11-09: "I'll post it in the thread for 25415"
     /// over the typing dots). An id is 5 or more digits, or any digits after "msg"/"message" or "#"; years and agent ids

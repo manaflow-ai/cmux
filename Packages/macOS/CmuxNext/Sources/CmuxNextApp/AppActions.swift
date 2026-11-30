@@ -7,7 +7,6 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
-import CmuxNextHomeModel
 import CmuxNextSettings
 import CmuxNextSidebarActions
 import CmuxNextWorkspaceNaming
@@ -125,7 +124,6 @@ enum AppActions {
         TabSelectionTitles(context: context).install(in: registry); laps.lap("TabSelectionTitles")
         TopPages.installActionRules(services); laps.lap("TopPages.installActionRules")
         ActionTargetReasons.refuseHeadlessNameEditors(in: registry) { RefusalStrings.nameArgumentRequired }; laps.lap("ActionTargetReasons.refuseHeadlessNameEditors")
-        CmuxNextHomeModel.HomeRules.installChatRules()
         HomeRules.install(services); laps.lap("HomeRules.install")
         TopPages.registerProviders(services); laps.lap("TopPages.registerProviders")
         context.observeRefusals(); laps.lap("context.observeRefusals")

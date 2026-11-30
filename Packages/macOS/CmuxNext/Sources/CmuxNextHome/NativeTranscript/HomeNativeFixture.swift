@@ -2,6 +2,7 @@
 public import AppKit
 import CmuxHomeCore
 import CmuxHomeRender
+import CmuxNextHomeModel
 import CmuxAgentQuestion
 import Foundation
 #if DEBUG
@@ -24,7 +25,8 @@ public final class HomeNativeFixture {
     public static var title: String { HomeStrings.conversations }
     /// No latency; the Chief types for 1.5 s before it answers (the typing
     /// indicator shows, as in MessagesLab's script).
-    private let source = MockHomeSource(options: .init(chiefHistory: 300, latency: .zero, replyDelay: .milliseconds(1500)))
+    private let source = MockHomeSource(options: .init(chiefHistory: 300, latency: .zero, replyDelay: .milliseconds(1500)),
+                                        rules: HomeRules.chatRules)
     private let store: HomeStore
     private var view: HomeNativeTranscriptView?
     /// Each transcript this fixture shows (the one shown now too), once its `onStartAgent` is set: the fixture page and
@@ -73,7 +75,7 @@ public final class HomeNativeFixture {
         column = compose ? HomeChatColumnView(content: NSView(), compose: HomeChatComposeButton(label: HomeConversationStrings.newMessage)) : nil
         self.attachments = attachments
         self.openPanel = openPanel
-        store = HomeStore(source: source)
+        store = HomeStore(source: source, rules: HomeRules.chatRules)
         if let column {
             column.autoresizingMask = [.width, .height]
             column.showsCompose = true
