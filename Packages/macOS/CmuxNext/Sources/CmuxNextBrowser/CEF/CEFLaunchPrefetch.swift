@@ -16,13 +16,20 @@ public import Foundation
 ///
 /// ```swift
 /// let chromium = CEFLaunchPrefetch()
-/// chromium.start(on: work) { savedPagesExist() }                       // in main
+/// chromium.start(on: work, when: savedPagesExist)                      // in main
 /// cef.initializeAfter(chromium.initializeGate(firstFrame))             // once the engine exists
 /// ```
 public nonisolated final class CEFLaunchPrefetch: Sendable {
-    // concurrency-allow: a short critical section over one optional flag, written once by the lane thread and read
-    // once by the main thread, with no I/O under it.
-    private let restoresPage = Mutex<Bool?>(nil)
+    /// The lane's answer, and what opens the engine's gate when the engine asked before it.
+    private struct Answer {
+        /// Whether the last quit left a page on screen; nil until the lane answers.
+        var restoresPage: Bool?
+        /// Set by ``initializeGate(_:)`` when the lane had not answered: opens the gate it handed out.
+        var openEarly: (@Sendable () -> Void)?
+    }
+    // concurrency-allow: a short critical section over one answer and one closure, written once by the lane thread
+    // and once by the main thread, with no I/O under it.
+    private let answer = Mutex(Answer())
     private let locate: @Sendable () -> CEFRuntimeLayout?
     private let read: @Sendable (CEFRuntimeLayout) -> Void
 
@@ -44,20 +51,43 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
     /// saved pages' reads at user-blocking): asks `likely` whether the last quit left a page on screen, records the
     /// answer for ``initializeGate(_:)``, and when it did, finds the runtime and reads its framework binary into the
     /// file cache.
-    public func start(on work: BackgroundWork, when likely: @escaping @Sendable () -> Bool) {
+    public func start(on work: BackgroundWork, when likely: @escaping @Sendable () -> Bool,
+                      mark: @escaping @Sendable (String) -> Void = { _ in }) {
         work.post(.userVisible, mayBlock: .files) { [self] in
             let likely = likely()
-            restoresPage.withLock { $0 = likely }
+            let openEarly = answer.withLock { answer in
+                answer.restoresPage = likely
+                defer { answer.openEarly = nil }
+                return answer.openEarly
+            }
+            mark(likely ? "chromium_prefetch.restores_page" : "chromium_prefetch.no_page")
+            if likely { openEarly?() }
             guard likely, let layout = locate() else { return }
             read(layout)
         }
     }
 
     /// What `CEFEngine.initializeAfter` gets: nil (`CefInitialize` at once) when the last quit left a page on screen,
-    /// since that page is part of the first frame; `firstFrame` when it did not, or when the lane has not answered yet
-    /// (the base behaviour).
+    /// since that page is part of the first frame; `firstFrame` when it did not.
+    ///
+    /// When the lane has not answered yet, a gate that opens at whichever comes first: the lane's "a page was on
+    /// screen" (one main-thread turn later) or `firstFrame`. Sampling the answer once here kept the first-frame gate on
+    /// every round of the restart-to-chat bench, so the framework's map waited for the first frame
+    /// (`cef.step.map_waited_first_frame`) although the chat's page was restored.
     @MainActor
     public func initializeGate(_ firstFrame: FirstFrameGate) -> FirstFrameGate? {
-        restoresPage.withLock { $0 } == true ? nil : firstFrame
+        let early = FirstFrameGate()
+        let answered = answer.withLock { answer in
+            if answer.restoresPage == nil { answer.openEarly = { Task { @MainActor in early.open() } } }
+            return answer.restoresPage
+        }
+        switch answered {
+        case true?: return nil
+        case false?: return firstFrame
+        case nil:
+            // The engine holds its gate weakly: this closure keeps `early` until the first frame opens it.
+            firstFrame.whenOpen { early.open() }
+            return early
+        }
     }
 }
