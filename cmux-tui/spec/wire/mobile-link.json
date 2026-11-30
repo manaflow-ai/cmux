@@ -67,6 +67,7 @@
     "control:ws-close#4000",
     "control:ws-close#4001",
     "control:ws-close#4002",
+    "control:ws-close#4005",
     "event:ack",
     "event:bye",
     "event:endpoints",
