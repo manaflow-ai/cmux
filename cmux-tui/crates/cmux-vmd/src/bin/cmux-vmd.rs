@@ -29,6 +29,7 @@ async fn main() -> Result<()> {
     let mut token_file: Option<PathBuf> = None;
     let mut edge = false;
     let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
+    let (mut net_instance, mut net_base_octet): (Option<String>, Option<u8>) = (None, None);
     let mut credproxy_rules: Option<PathBuf> = None;
     let mut credproxy_port: u16 = 7071;
     let mut args = std::env::args().skip(1);
@@ -64,7 +65,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io] [--net-instance NAME --net-base-octet N]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -103,6 +104,10 @@ async fn main() -> Result<()> {
             "--quarantine-smtp" => cfg.quarantine_smtp = value.parse()?,
             "--quarantine-rate" => cfg.quarantine_rate = value.parse()?,
             "--forward-bind" => forward_bind = value.parse()?,
+            // A second daemon on the same host (a bench beside a live one) names its own nft
+            // table, namespaces, veths and 10.N.0.0/16 (net::Instance).
+            "--net-instance" => net_instance = Some(value),
+            "--net-base-octet" => net_base_octet = Some(value.parse()?),
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -114,6 +119,14 @@ async fn main() -> Result<()> {
         .to_owned();
     if token.len() < 16 {
         bail!("the token in {} is shorter than 16 characters", token_file.display());
+    }
+    match (net_instance, net_base_octet) {
+        (None, None) => {}
+        (Some(tag), Some(octet)) => {
+            cmux_vmd::net::set_instance(cmux_vmd::net::Instance::named(&tag, octet)?)?;
+        }
+        (Some(_), None) => bail!("--net-instance needs --net-base-octet"),
+        (None, Some(_)) => bail!("--net-base-octet needs --net-instance"),
     }
     let host = Host::open(cfg).await?;
     let listener =
