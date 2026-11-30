@@ -963,6 +963,18 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   :root .acpmux-dock > :is(.acpmux-running-tray[data-card], .acpmux-goal[data-look]) > * {
     --acpmux-composer-edge: var(--acpmux-dock-edge);
   }
+  /* Seam divider between a joined running tray and the composer below it (cmux#68791): clearing the
+     card ring above also cleared the top hairline that previously separated the tray from the prompt
+     row. Draw the same internal hairline as the header/list divider (`subagents.css`
+     `.acpmux-running-tray__fold::before`) so the tray's outer outline stays borderless. */
+  :root:not([data-bottom-stack="cards"])
+    .acpmux-dock
+    > .acpmux-running-tray[data-card]:not([data-crown]):has(+ .acpmux-composer)::after {
+    content: "";
+    flex: none;
+    height: 0;
+    border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-dock-edge, transparent);
+  }
 }
 /* The New Tab box is shared glass (#24593), whose own rim ignores --acpmux-card-ring. Its edge is
    the card ring, as the chat card's is, so focus lifts it a step, Increase Contrast widens it and
