@@ -52,7 +52,10 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # their outputs are committed where the app reads them, cmux-icons.json, AgentBrandCatalog+Generated.swift, brand.rs)
 # and design pages. vault/ is the cmux-vault Go service (its own go.mod; the app's Rust uses cmux-vault-egress);
 # capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift resource or build script copies any of them.
-NOAPP_PATH = re.compile(r"(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/")
+# Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
+# nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
+# the Node pin setup-node and scripts/ci read; no app target reads them.
+NOAPP_PATH = re.compile(r"^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
 WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")

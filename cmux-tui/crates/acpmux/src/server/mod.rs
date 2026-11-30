@@ -111,6 +111,7 @@ mod github_lane;
 mod github_prs;
 mod github_write;
 mod github_write_leaks;
+mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
