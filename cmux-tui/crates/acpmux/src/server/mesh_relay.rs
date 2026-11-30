@@ -512,7 +512,11 @@ async fn heartbeats(
         };
         let listing = Heartbeat { host: host.clone(), sessions, leaving: false, health };
         let mut taken = false;
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let wait = tokio::select! {
+            () = crate::pause_quiet::entered() => continue,
             r = client.heartbeat(&listing) => match r {
                 Ok(reply) => {
                     beat.taken(covered);
@@ -724,11 +728,16 @@ async fn inbox(
                 () = ended(&mut stop, &hub) => break,
             }
         }
+        // No long-poll across a pause: its answer woke the VM (`pause_quiet.rs`).
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let started = Instant::now();
         // Only as many as it can deliver now: a leased message waits for its ack.
         let room = other_room + read_room;
         let polled = tokio::select! {
             r = client.inbox(options.inbox_wait, room) => r,
+            () = crate::pause_quiet::entered() => continue,
             () = ended(&mut stop, &hub) => break,
         };
         let wait = match polled {
