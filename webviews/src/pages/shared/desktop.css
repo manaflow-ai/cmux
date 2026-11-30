@@ -48,6 +48,10 @@
   --transient-surface-gap: var(--ds-space-2);
   --transient-action-fill: var(--ds-color-accent);
   --transient-action-ink: var(--ds-color-on-accent);
+  /* The image lightbox's dim (ImageViewer.tsx), and its solid dim under Reduce Transparency. Hand-written
+     here, outside the generated design-scale block, which the build rewrites from design-scale.json. */
+  --lightbox-scrim: color-mix(in srgb, black 45%, transparent); /* the lightbox's dim: the chat stays visible behind a viewed image */
+  --lightbox-scrim-solid: color-mix(in srgb, black 70%, transparent); /* the same dim with Reduce Transparency on */
   /* The one inset between a page's content and the pane edge: headers, scrollers and first-level
      rows start here. A row with a hover pill pads its list by less so its text still lands on it.
      The pane is the page's only container: no page wraps its content in another rounded box. */
@@ -96,6 +100,15 @@ body {
   --ds-space-40: 40px; /* layout gap */
   --ds-space-48: 48px; /* layout gap */
   --ds-space-56: 56px; /* layout gap */
+  --ds-space-fixed-1: 4px;
+  --ds-space-fixed-2: 8px;
+  --ds-space-fixed-3: 12px;
+  --ds-space-fixed-4: 16px;
+  --ds-space-fixed-5: 24px;
+  --ds-space-fixed-6: 32px;
+  --ds-space-fixed-40: 40px;
+  --ds-space-fixed-48: 48px;
+  --ds-space-fixed-56: 56px;
   --ds-control-icon: 20px; /* an icon-only control's box */
   --ds-control-compact: 24px; /* pills and compact controls */
   --ds-control-row: 28px; /* compact rows, menu rows, default buttons */

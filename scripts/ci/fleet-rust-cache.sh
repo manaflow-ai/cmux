@@ -59,7 +59,69 @@ fleet_rust_target_dir() {
     return 2
   }
   root="${root%/}"
-  printf '%s/%s/%s/%s\n' "$root" "$project_key" "$toolchain_key" "$target_key"
+  fleet_rust_free_slot "$root/$project_key/$toolchain_key/$target_key"
+}
+
+# A host runs several runner slots, and one shared target dir made a sibling's
+# build wait out the other's: on 2026-11-29 a reload build sat 17.5 min in
+# "Blocking waiting for file lock on artifact directory" behind a build of
+# another commit, then rebuilt what that build replaced, and the job hit its
+# 60 min timeout. Return the first of CMUX_FLEET_RUST_TARGET_SLOTS dirs (slot 0
+# is BASE itself, so an uncontended host keeps today's warm dir) whose Cargo
+# locks are free and that no job picked in the last FLEET_RUST_PICK_HOLD_S
+# (setup runs between the pick and Cargo taking its lock; a repeat call from the
+# same job gets its own slot back). All busy: BASE, and
+# Cargo waits as before.
+fleet_rust_free_slot() {
+  local base="$1" slots="${CMUX_FLEET_RUST_TARGET_SLOTS:-3}" hold="${FLEET_RUST_PICK_HOLD_S:-900}"
+  local i dir now picked by me free_but_picked=""
+  me="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${GITHUB_JOB:-$$}"
+  [[ "$slots" =~ ^[1-9][0-9]*$ ]] || slots=1
+  now="$(date +%s)"
+  for ((i = 0; i < slots; i++)); do
+    dir="$base"
+    ((i == 0)) || dir="$base-slot$i"
+    fleet_rust_dir_locked "$dir" && continue
+    picked=0 by=""
+    [[ -r "$dir/.fleet-picked" ]] && read -r picked by <"$dir/.fleet-picked" || true
+    [[ "${picked:-}" =~ ^[0-9]+$ ]] || picked=0
+    # A slot this job picked already is its own.
+    if [[ "${by:-}" != "$me" ]] && ((now - picked < hold)); then
+      [[ -n "$free_but_picked" ]] || free_but_picked="$dir"
+      continue
+    fi
+    mkdir -p "$dir" 2>/dev/null && printf '%s %s\n' "$now" "$me" >"$dir/.fleet-picked" 2>/dev/null
+    printf '%s\n' "$dir"
+    return 0
+  done
+  printf '%s\n' "${free_but_picked:-$base}"
+}
+
+# True when a Cargo build holds a lock under DIR. Cargo takes flock(2) on each
+# profile's .cargo-lock; probe it without blocking.
+fleet_rust_dir_locked() {
+  local dir="$1"
+  [[ -d "$dir" ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "$dir" <<'PY'
+import fcntl, os, sys
+root = sys.argv[1]
+for top, dirs, files in os.walk(root):
+    if top[len(root):].count(os.sep) >= 3:
+        dirs[:] = []
+    if ".cargo-lock" in files:
+        try:
+            fd = os.open(os.path.join(top, ".cargo-lock"), os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            sys.exit(0)
+        finally:
+            os.close(fd)
+sys.exit(1)
+PY
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
