@@ -1,9 +1,9 @@
-import { readSubrouterAccountInput } from "../../../../../../services/subrouter/accountInput";
-import { resolveSubrouterRequestContext } from "../../../../../../services/subrouter/requestContext";
+import { readGatewayAccountInput } from "../../../../../../services/gateway/accountInput";
+import { resolveGatewayRequestContext } from "../../../../../../services/gateway/requestContext";
 import {
   normalizeAccountId,
-  subrouterErrorResponse,
-} from "../../../../../../services/subrouter/routeHelpers";
+  gatewayErrorResponse,
+} from "../../../../../../services/gateway/routeHelpers";
 import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
 import { captureCoderouterEvent } from "../../../../../../services/coderouter/analytics";
 
@@ -22,11 +22,11 @@ export async function POST(
     return jsonResponse({ error: "invalid_request" }, 400);
   }
 
-  const resolved = await resolveSubrouterRequestContext(request);
+  const resolved = await resolveGatewayRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const context = resolved.value;
 
-  const input = await readSubrouterAccountInput(request);
+  const input = await readGatewayAccountInput(request);
   if (!input.ok) {
     return jsonResponse({ error: "invalid_request" }, input.status);
   }
@@ -49,6 +49,6 @@ export async function POST(
     });
     return jsonResponse({ teamId: context.team.teamId, account });
   } catch (err) {
-    return subrouterErrorResponse(err);
+    return gatewayErrorResponse(err);
   }
 }

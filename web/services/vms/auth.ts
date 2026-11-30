@@ -61,16 +61,16 @@ export type AuthedTeam = {
   billingSeats: number | null;
 };
 
-export class SubrouterAuthorizationConfigurationError extends Error {
-  override readonly name = "SubrouterAuthorizationConfigurationError";
+export class GatewayAuthorizationConfigurationError extends Error {
+  override readonly name = "GatewayAuthorizationConfigurationError";
 }
 
-export class SubrouterAuthorizationTimeoutError extends Error {
-  override readonly name = "SubrouterAuthorizationTimeoutError";
+export class GatewayAuthorizationTimeoutError extends Error {
+  override readonly name = "GatewayAuthorizationTimeoutError";
 }
 
-export class SubrouterAuthorizationUnavailableError extends Error {
-  override readonly name = "SubrouterAuthorizationUnavailableError";
+export class GatewayAuthorizationUnavailableError extends Error {
+  override readonly name = "GatewayAuthorizationUnavailableError";
 }
 
 /**
@@ -107,7 +107,7 @@ type VerifyRequestOptions = {
   readonly allowCookie?: boolean;
   readonly allowDeletingAccount?: boolean;
   readonly listAllTeams?: boolean;
-  readonly subrouterAuthorizationSignal?: AbortSignal;
+  readonly gatewayAuthorizationSignal?: AbortSignal;
   /**
    * List every team even when the selected team would have answered this
    * request. Only a complete list may be stored as an identity snapshot: a
@@ -118,8 +118,8 @@ type VerifyRequestOptions = {
   readonly requireFreshTeamMembership?: boolean;
 };
 
-const DEFAULT_SUBROUTER_STACK_AUTH_TIMEOUT_MS = 10_000;
-const MAX_SUBROUTER_STACK_AUTH_TIMEOUT_MS = 30_000;
+const DEFAULT_GATEWAY_STACK_AUTH_TIMEOUT_MS = 10_000;
+const MAX_GATEWAY_STACK_AUTH_TIMEOUT_MS = 30_000;
 const MAX_CONCURRENT_STACK_AUTHORIZATION_CALLS = 8;
 const MAX_QUEUED_STACK_AUTHORIZATION_CALLS = 32;
 
@@ -128,7 +128,7 @@ const MAX_QUEUED_STACK_AUTHORIZATION_CALLS = 32;
 // which surfaced as HTTP 429 rate_limited to end users. Successful verifications are cached
 // for a short TTL keyed by a hash of the exact tokens plus the result-affecting options, so a
 // burst costs one Stack call. Failures and throttles are never cached, and the cookie and
-// subrouter paths are never cached (cookies vary per request; subrouter verification runs
+// account gateway paths are never cached (cookies vary per request; account gateway verification runs
 // under its own deadline and may page through every team).
 const DEFAULT_AUTH_CACHE_TTL_MS = 30_000;
 const MAX_AUTH_CACHE_ENTRIES = 256;
@@ -173,7 +173,7 @@ function nativeAuthCacheKey(
 }
 
 function reusableNativeAuthCacheKey(tokens: NativeStackTokens, options: VerifyRequestOptions): string | null {
-  return options.subrouterAuthorizationSignal === undefined && !options.requireFreshTeamMembership
+  return options.gatewayAuthorizationSignal === undefined && !options.requireFreshTeamMembership
     ? nativeAuthCacheKey(tokens, options) : null;
 }
 
@@ -281,16 +281,16 @@ const stackAuthorizationWaiters: Array<{
   readonly abort: () => void;
 }> = [];
 
-export async function withSubrouterAuthorizationDeadline<T>(
+export async function withGatewayAuthorizationDeadline<T>(
   operation: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  const timeoutMs = subrouterStackAuthorizationTimeoutMs();
+  const timeoutMs = gatewayStackAuthorizationTimeoutMs();
   const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => {
       controller.abort();
-      reject(new SubrouterAuthorizationTimeoutError(
+      reject(new GatewayAuthorizationTimeoutError(
         "Stack authorization deadline exceeded",
       ));
     }, timeoutMs);
@@ -308,7 +308,7 @@ export async function withSubrouterAuthorizationDeadline<T>(
 /**
  * Run a Stack call under a caller's authorization deadline. The call shares
  * the deadline-gated concurrency slots and `cmux.stack_auth.*` span with
- * verification, and rejects with `SubrouterAuthorizationTimeoutError` once the
+ * verification, and rejects with `GatewayAuthorizationTimeoutError` once the
  * signal aborts. A call that has not started when the signal aborts never
  * starts.
  */
@@ -334,14 +334,14 @@ function deferIdentitySnapshotWrite(write: () => Promise<unknown>): void {
   }
 }
 
-export async function verifySubrouterRequest(
+export async function verifyGatewayRequest(
   request: Request,
   signal: AbortSignal,
-  options: Omit<VerifyRequestOptions, "subrouterAuthorizationSignal"> = {},
+  options: Omit<VerifyRequestOptions, "gatewayAuthorizationSignal"> = {},
 ): Promise<AuthedUser | null> {
   return verifyRequest(request, {
     ...options,
-    subrouterAuthorizationSignal: signal,
+    gatewayAuthorizationSignal: signal,
   });
 }
 
@@ -369,32 +369,32 @@ export async function verifyBrowserSessionRequest(
   return user && !user.isAnonymous ? user : null;
 }
 
-export function isSubrouterAuthorizationError(
+export function isGatewayAuthorizationError(
   error: unknown,
 ): error is
-  | SubrouterAuthorizationConfigurationError
-  | SubrouterAuthorizationTimeoutError
-  | SubrouterAuthorizationUnavailableError {
-  return error instanceof SubrouterAuthorizationConfigurationError ||
-    error instanceof SubrouterAuthorizationTimeoutError ||
-    error instanceof SubrouterAuthorizationUnavailableError;
+  | GatewayAuthorizationConfigurationError
+  | GatewayAuthorizationTimeoutError
+  | GatewayAuthorizationUnavailableError {
+  return error instanceof GatewayAuthorizationConfigurationError ||
+    error instanceof GatewayAuthorizationTimeoutError ||
+    error instanceof GatewayAuthorizationUnavailableError;
 }
 
-function subrouterStackAuthorizationTimeoutMs(
+function gatewayStackAuthorizationTimeoutMs(
   raw = process.env.SUBROUTER_STACK_AUTH_TIMEOUT_MS,
 ): number {
   if (raw === undefined || raw.trim() === "") {
-    return DEFAULT_SUBROUTER_STACK_AUTH_TIMEOUT_MS;
+    return DEFAULT_GATEWAY_STACK_AUTH_TIMEOUT_MS;
   }
   if (!/^[1-9][0-9]*$/.test(raw.trim())) {
-    throw new SubrouterAuthorizationConfigurationError(
+    throw new GatewayAuthorizationConfigurationError(
       "SUBROUTER_STACK_AUTH_TIMEOUT_MS must be a positive integer",
     );
   }
   const timeout = Number(raw);
-  if (!Number.isSafeInteger(timeout) || timeout > MAX_SUBROUTER_STACK_AUTH_TIMEOUT_MS) {
-    throw new SubrouterAuthorizationConfigurationError(
-      `SUBROUTER_STACK_AUTH_TIMEOUT_MS must not exceed ${MAX_SUBROUTER_STACK_AUTH_TIMEOUT_MS}`,
+  if (!Number.isSafeInteger(timeout) || timeout > MAX_GATEWAY_STACK_AUTH_TIMEOUT_MS) {
+    throw new GatewayAuthorizationConfigurationError(
+      `SUBROUTER_STACK_AUTH_TIMEOUT_MS must not exceed ${MAX_GATEWAY_STACK_AUTH_TIMEOUT_MS}`,
     );
   }
   return timeout;
@@ -415,7 +415,7 @@ async function stackAuthorizationCall<T>(
     pending = Promise.resolve().then(timedOperation);
   } catch (error) {
     release();
-    throw new SubrouterAuthorizationUnavailableError(
+    throw new GatewayAuthorizationUnavailableError(
       error instanceof Error ? error.message : "Stack authorization failed",
       { cause: error },
     );
@@ -424,11 +424,11 @@ async function stackAuthorizationCall<T>(
   try {
     return await waitForStackAuthorization(pending, signal);
   } catch (error) {
-    if (error instanceof SubrouterAuthorizationTimeoutError) {
+    if (error instanceof GatewayAuthorizationTimeoutError) {
       markTimedOutStackAuthorizationCall(pending);
       throw error;
     }
-    throw new SubrouterAuthorizationUnavailableError(
+    throw new GatewayAuthorizationUnavailableError(
       error instanceof Error ? error.message : "Stack authorization failed",
       { cause: error },
     );
@@ -439,7 +439,7 @@ function acquireStackAuthorizationSlot(
   signal: AbortSignal,
 ): Promise<() => void> {
   if (signal.aborted) {
-    return Promise.reject(new SubrouterAuthorizationTimeoutError(
+    return Promise.reject(new GatewayAuthorizationTimeoutError(
       "Stack authorization deadline exceeded",
     ));
   }
@@ -451,7 +451,7 @@ function acquireStackAuthorizationSlot(
       MAX_CONCURRENT_STACK_AUTHORIZATION_CALLS
   ) {
     // Local overload behind a slow Stack: transient, like the timeouts behind it.
-    return Promise.reject(Object.assign(new SubrouterAuthorizationUnavailableError(
+    return Promise.reject(Object.assign(new GatewayAuthorizationUnavailableError(
       "Stack authorization circuit is open",
     ), { transient: true }));
   }
@@ -467,7 +467,7 @@ function acquireStackAuthorizationSlot(
       MAX_QUEUED_STACK_AUTHORIZATION_CALLS
   ) {
     // Local overload behind a slow Stack: transient, like the timeouts behind it.
-    return Promise.reject(Object.assign(new SubrouterAuthorizationUnavailableError(
+    return Promise.reject(Object.assign(new GatewayAuthorizationUnavailableError(
       "Stack authorization queue is full",
     ), { transient: true }));
   }
@@ -479,7 +479,7 @@ function acquireStackAuthorizationSlot(
       abort: () => {
         const index = stackAuthorizationWaiters.indexOf(waiter);
         if (index >= 0) stackAuthorizationWaiters.splice(index, 1);
-        reject(new SubrouterAuthorizationTimeoutError(
+        reject(new GatewayAuthorizationTimeoutError(
           "Stack authorization deadline exceeded",
         ));
       },
@@ -523,13 +523,13 @@ function waitForStackAuthorization<T>(
   signal: AbortSignal,
 ): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(new SubrouterAuthorizationTimeoutError(
+    return Promise.reject(new GatewayAuthorizationTimeoutError(
       "Stack authorization deadline exceeded",
     ));
   }
   return new Promise((resolve, reject) => {
     const abort = () => {
-      reject(new SubrouterAuthorizationTimeoutError(
+      reject(new GatewayAuthorizationTimeoutError(
         "Stack authorization deadline exceeded",
       ));
     };
@@ -581,7 +581,7 @@ export async function verifyRequest(
         headers: { get(name: string): string | null };
       },
     }),
-    options.subrouterAuthorizationSignal,
+    options.gatewayAuthorizationSignal,
     "get_user",
   );
   if (user) {
@@ -605,7 +605,7 @@ async function verifyNativeRequest(
 ): Promise<AuthedUser | null> {
   const tokens = parseNativeStackTokens(request);
   if (!tokens) return null;
-  const cacheable = options.subrouterAuthorizationSignal === undefined;
+  const cacheable = options.gatewayAuthorizationSignal === undefined;
   const cacheKey = reusableNativeAuthCacheKey(tokens, options);
   if (cacheKey) {
     const cached = readNativeAuthCache(cacheKey);
@@ -614,7 +614,7 @@ async function verifyNativeRequest(
       return cached;
     }
   }
-  // Subrouter calls carry their own deadline and error classes; only the
+  // Account gateway calls carry their own deadline and error classes; only the
   // cacheable native path (device registry, iroh broker, relay) is gated.
   // The check runs inside the operation so it is evaluated when the call
   // actually starts, not when it was queued behind the concurrency limiter.
@@ -625,7 +625,7 @@ async function verifyNativeRequest(
         if (cacheable) assertStackNotThrottled();
         return stackServerApp.getUser({ tokenStore: tokens });
       },
-      options.subrouterAuthorizationSignal,
+      options.gatewayAuthorizationSignal,
       "get_user",
     );
   } catch (error) {
@@ -654,7 +654,7 @@ async function verifyNativeRequest(
         // shared mirror fence decides whether it is still current; a fenced
         // or unavailable result must not authorize the in-flight request.
         if (await writeSnapshot() !== "stored") return null;
-      } else if (options.subrouterAuthorizationSignal) {
+      } else if (options.gatewayAuthorizationSignal) {
         deferIdentitySnapshotWrite(writeSnapshot);
       } else {
         await writeSnapshot();
@@ -872,7 +872,7 @@ async function resolveStackTeamMembership(
     if (typeof user.listTeams !== "function") {
       throw new Error("Stack user cannot list teams; fresh team membership is unavailable");
     }
-    const listedTeams = (await listAllStackTeams(user, options.subrouterAuthorizationSignal))
+    const listedTeams = (await listAllStackTeams(user, options.gatewayAuthorizationSignal))
       .map(billingTeamFromUnknown).filter((team): team is BillingTeamLike => !!team);
     return {
       selectedTeam: listedTeams.find((team) => team.id === selectedTeam?.id) ?? null,
@@ -889,18 +889,18 @@ async function resolveStackTeamMembership(
     selectedTeamNeedsDetails ? selectedTeam.id : undefined,
   ]);
   // Snapshot-capable callers need a complete paginated list. Bounded
-  // subrouter callers resolve only the requested and selected IDs so shared VM
+  // account gateway callers resolve only the requested and selected IDs so shared VM
   // authentication does not inherit an unbounded multi-page dependency.
   const needsListedTeams = options.forceCompleteTeamList === true ||
     !selectedTeam ||
     teamIdsToLookup.length > 0;
   // Whether the branch taken below enumerates every team the user belongs to.
   // Only that case may be stored as an identity snapshot.
-  let completeTeamList = options.subrouterAuthorizationSignal === undefined
+  let completeTeamList = options.gatewayAuthorizationSignal === undefined
     ? needsListedTeams && typeof user.listTeams === "function"
     : options.listAllTeams === true;
   let listedTeamRaw: readonly unknown[];
-  if (options.subrouterAuthorizationSignal === undefined) {
+  if (options.gatewayAuthorizationSignal === undefined) {
     if (!completeTeamList) {
       listedTeamRaw = [];
     } else if (options.forceCompleteTeamList === true) {
@@ -916,12 +916,12 @@ async function resolveStackTeamMembership(
       completeTeamList = listed.complete;
     }
   } else if (options.listAllTeams === true) {
-    listedTeamRaw = await listAllStackTeams(user, options.subrouterAuthorizationSignal);
+    listedTeamRaw = await listAllStackTeams(user, options.gatewayAuthorizationSignal);
   } else if (teamIdsToLookup.length > 0) {
     listedTeamRaw = (await Promise.all(teamIdsToLookup.map((teamId) => findStackTeam(
       user,
       teamId,
-      options.subrouterAuthorizationSignal,
+      options.gatewayAuthorizationSignal,
     )))).flat();
   } else {
     listedTeamRaw = [];

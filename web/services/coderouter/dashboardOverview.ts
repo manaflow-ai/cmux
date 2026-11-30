@@ -16,15 +16,15 @@ import { listTeamMachines } from "@/services/coderouter/teamMachines";
 import { loadCoderouterTeamMetrics } from "@/services/coderouter/teamMetrics";
 import { loadCoderouterTeamMachineMetrics } from "@/services/coderouter/vmMetrics";
 import { teamMachineUsage } from "@/services/coderouter/vmUsageContract";
-import { hostedSubrouterCutoverReadyForTeam } from "@/services/subrouter/cutover";
-import { createHostedSubrouterClient, HostedSubrouterError, HostedSubrouterUnreachableError } from "@/services/subrouter/hostedClient";
-import type { SubrouterAccount } from "@/services/subrouter/types";
+import { hostedGatewayCutoverReadyForTeam } from "@/services/gateway/cutover";
+import { createHostedGatewayClient, HostedGatewayError, HostedGatewayUnreachableError } from "@/services/gateway/hostedClient";
+import type { GatewayAccount } from "@/services/gateway/types";
 import { withPrioritySpan } from "@/services/telemetry";
 import {
-  isSubrouterAuthorizationError,
-  SubrouterAuthorizationUnavailableError,
-  verifySubrouterRequest,
-  withSubrouterAuthorizationDeadline,
+  isGatewayAuthorizationError,
+  GatewayAuthorizationUnavailableError,
+  verifyGatewayRequest,
+  withGatewayAuthorizationDeadline,
 } from "@/services/vms/auth";
 
 const SERVICE = "cmux-coderouter-dashboard";
@@ -108,8 +108,8 @@ async function resolveCoderouterAuthorization(
   requestedTeamId: string | undefined,
 ): Promise<CoderouterAuthorizationResult> {
   try {
-    const authenticated = await withSubrouterAuthorizationDeadline(async (signal) => {
-      const user = await verifySubrouterRequest(request, signal, {
+    const authenticated = await withGatewayAuthorizationDeadline(async (signal) => {
+      const user = await verifyGatewayRequest(request, signal, {
         allowCookie: true,
         listAllTeams: true,
       });
@@ -123,7 +123,7 @@ async function resolveCoderouterAuthorization(
           }),
           { "cmux.auth.flow": "coderouter_dashboard" },
         ).catch(() => {
-          throw new SubrouterAuthorizationUnavailableError("Stack session refresh unavailable");
+          throw new GatewayAuthorizationUnavailableError("Stack session refresh unavailable");
         }),
       ]);
       return { user, authorized, accessToken: authJson?.accessToken ?? null };
@@ -153,7 +153,7 @@ async function resolveCoderouterAuthorization(
       },
     };
   } catch (error) {
-    if (!isSubrouterAuthorizationError(error)) throw error;
+    if (!isGatewayAuthorizationError(error)) throw error;
     return { kind: "unavailable" };
   }
 }
@@ -180,10 +180,10 @@ async function loadSharedAccounts(
   accessToken: string,
 ): Promise<SharedAccountsState> {
   try {
-    if (!await hostedSubrouterCutoverReadyForTeam(team.id)) {
+    if (!await hostedGatewayCutoverReadyForTeam(team.id)) {
       return { kind: "migrationPending" };
     }
-    const client = createHostedSubrouterClient();
+    const client = createHostedGatewayClient();
     if (!client.tenantControlConfigured) return { kind: "notConfigured" };
     const tenant = await client.exchangeTeam(accessToken, {
       teamId: team.id,
@@ -201,17 +201,17 @@ async function loadSharedAccounts(
 
 /** An unreachable hosted service is its own state; any other failure is a load error. */
 export function sharedAccountsFailureState(error: unknown): SharedAccountsState {
-  return error instanceof HostedSubrouterUnreachableError ? { kind: "unavailable" } : { kind: "error" };
+  return error instanceof HostedGatewayUnreachableError ? { kind: "unavailable" } : { kind: "error" };
 }
 
 /** What a failed account source logs: the error class and HTTP status, never its message. */
 function failureFields(error: unknown): { readonly errorType: string; readonly status?: number } {
   const errorType = error instanceof Error ? error.name : typeof error;
-  return error instanceof HostedSubrouterError ? { errorType, status: error.status } : { errorType };
+  return error instanceof HostedGatewayError ? { errorType, status: error.status } : { errorType };
 }
 
 /** The hosted response may carry more than the row shows; forward only that. */
-function publicSharedAccount(account: SubrouterAccount): SubrouterAccount {
+function publicSharedAccount(account: GatewayAccount): GatewayAccount {
   return {
     id: account.id,
     kind: account.kind,

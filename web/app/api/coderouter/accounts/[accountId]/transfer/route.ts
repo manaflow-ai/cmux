@@ -1,10 +1,10 @@
 import { transferAccount } from "../../../../../../services/coderouter/accounts";
 import { resolveCodeRouterRequestContext } from "../../../../../../services/coderouter/requestContext";
-import { authorizedSubrouterTeams } from "../../../../../../services/subrouter/routeHelpers";
+import { authorizedGatewayTeams } from "../../../../../../services/gateway/routeHelpers";
 import {
-  isSubrouterAuthorizationError,
-  verifySubrouterRequest,
-  withSubrouterAuthorizationDeadline,
+  isGatewayAuthorizationError,
+  verifyGatewayRequest,
+  withGatewayAuthorizationDeadline,
   type AuthedUser,
 } from "../../../../../../services/vms/auth";
 
@@ -16,7 +16,7 @@ type TransferDependencies = {
     user: AuthedUser,
     request: Request,
     destinationTeamId: string,
-  ) => ReturnType<typeof authorizedSubrouterTeams> | Promise<ReturnType<typeof authorizedSubrouterTeams>>;
+  ) => ReturnType<typeof authorizedGatewayTeams> | Promise<ReturnType<typeof authorizedGatewayTeams>>;
   readonly transfer: typeof transferAccount;
 };
 
@@ -31,12 +31,12 @@ export async function transferDestinationTeams(
   user: AuthedUser,
   request: Request,
   destinationTeamId: string,
-  verify: typeof verifySubrouterRequest = verifySubrouterRequest,
-): Promise<ReturnType<typeof authorizedSubrouterTeams>> {
-  if (!destinationTeamId || destinationTeamId === user.id) return authorizedSubrouterTeams(user);
-  const verified = await withSubrouterAuthorizationDeadline((signal) =>
+  verify: typeof verifyGatewayRequest = verifyGatewayRequest,
+): Promise<ReturnType<typeof authorizedGatewayTeams>> {
+  if (!destinationTeamId || destinationTeamId === user.id) return authorizedGatewayTeams(user);
+  const verified = await withGatewayAuthorizationDeadline((signal) =>
     verify(request, signal, { requestedTeamId: destinationTeamId, allowCookie: true }));
-  return verified?.id === user.id ? authorizedSubrouterTeams(verified) : [];
+  return verified?.id === user.id ? authorizedGatewayTeams(verified) : [];
 }
 
 const defaultTransferDependencies: TransferDependencies = {
@@ -78,7 +78,7 @@ export function makeCoderouterTransferHandler(
     try {
       teams = await dependencies.listTeams(resolved.value.user, request, destinationTeamId);
     } catch (error) {
-      if (!isSubrouterAuthorizationError(error)) throw error;
+      if (!isGatewayAuthorizationError(error)) throw error;
       return Response.json(
         { error: "authorization_unavailable", retryable: true },
         { status: 503, headers: { "retry-after": "5" } },

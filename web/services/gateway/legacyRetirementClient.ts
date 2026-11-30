@@ -1,69 +1,69 @@
-export type LegacySubrouterRuntimeEnv = Record<string, string | undefined>;
+export type LegacyGatewayRuntimeEnv = Record<string, string | undefined>;
 
-export type LegacySubrouterRetirementConfig = {
+export type LegacyGatewayRetirementConfig = {
   readonly baseUrl: string;
   readonly adminToken: string;
 };
 
-export type LegacySubrouterMigrationInput = {
+export type LegacyGatewayMigrationInput = {
   readonly destinationUrl: string;
   readonly tenantKey: string;
   readonly finalizeSource: boolean;
 };
 
-export type LegacySubrouterRetirementClient = {
+export type LegacyGatewayRetirementClient = {
   readonly revokeTenant: (
     tenantId: string,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<{ readonly revoked: boolean }>;
   readonly migrateTenant: (
     tenantId: string,
-    input: LegacySubrouterMigrationInput,
+    input: LegacyGatewayMigrationInput,
   ) => Promise<{
     readonly migrated: number;
     readonly sourceFinalized: boolean;
   }>;
 };
 
-export class LegacySubrouterRetirementError extends Error {
+export class LegacyGatewayRetirementError extends Error {
   constructor(
     readonly operation: "revoke" | "migrate",
     readonly status: number | null,
   ) {
-    super(`legacy Subrouter ${operation} failed`);
-    this.name = "LegacySubrouterRetirementError";
+    super(`legacy Account gateway ${operation} failed`);
+    this.name = "LegacyGatewayRetirementError";
   }
 }
 
-export function legacySubrouterRetirementConfig(
-  runtimeEnv: LegacySubrouterRuntimeEnv = process.env,
-): LegacySubrouterRetirementConfig {
+export function legacyGatewayRetirementConfig(
+  runtimeEnv: LegacyGatewayRuntimeEnv = process.env,
+): LegacyGatewayRetirementConfig {
   const adminToken = runtimeEnv.SUBROUTER_ADMIN_TOKEN?.trim();
   if (!adminToken) {
-    throw new Error("legacy Subrouter retirement is not configured");
+    throw new Error("legacy Account gateway retirement is not configured");
   }
   // The staging legacy service (subrouter-staging.cmux.dev) is retired, so only
   // production has a default source; other environments must name one.
   const configured = runtimeEnv.SUBROUTER_BASE_URL?.trim() ||
     (runtimeEnv.VERCEL_ENV === "production" ? "https://subrouter.cmux.dev" : "");
   if (!configured) {
-    throw new Error("legacy Subrouter retirement is not configured");
+    throw new Error("legacy Account gateway retirement is not configured");
   }
   const baseUrl = configured.replace(/\/+$/, "");
   assertSafeBaseUrl(baseUrl);
   return { baseUrl, adminToken };
 }
 
-export function createLegacySubrouterRetirementClient(
-  options: LegacySubrouterRetirementConfig & {
+export function createLegacyGatewayRetirementClient(
+  options: LegacyGatewayRetirementConfig & {
     readonly fetch?: typeof fetch;
   },
-): LegacySubrouterRetirementClient {
+): LegacyGatewayRetirementClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   assertSafeBaseUrl(baseUrl);
   const adminToken = options.adminToken.trim();
   if (!adminToken) {
-    throw new Error("legacy Subrouter retirement is not configured");
+    throw new Error("legacy Account gateway retirement is not configured");
   }
   const fetchImpl = options.fetch ?? fetch;
 
@@ -89,7 +89,7 @@ export function createLegacySubrouterRetirementClient(
         },
       );
     } catch {
-      throw new LegacySubrouterRetirementError(action, null);
+      throw new LegacyGatewayRetirementError(action, null);
     }
     return response;
   };
@@ -102,7 +102,7 @@ export function createLegacySubrouterRetirementClient(
       });
       if (response.status === 404) return { revoked: false };
       if (!response.ok) {
-        throw new LegacySubrouterRetirementError("revoke", response.status);
+        throw new LegacyGatewayRetirementError("revoke", response.status);
       }
       return { revoked: true };
     },
@@ -112,7 +112,7 @@ export function createLegacySubrouterRetirementClient(
         body: JSON.stringify(input),
       });
       if (!response.ok) {
-        throw new LegacySubrouterRetirementError("migrate", response.status);
+        throw new LegacyGatewayRetirementError("migrate", response.status);
       }
       const body = await safeJson(response, "migrate");
       if (
@@ -122,7 +122,7 @@ export function createLegacySubrouterRetirementClient(
         (body.migrated as number) < 0 ||
         body.sourceFinalized !== input.finalizeSource
       ) {
-        throw new LegacySubrouterRetirementError("migrate", response.status);
+        throw new LegacyGatewayRetirementError("migrate", response.status);
       }
       return {
         migrated: body.migrated as number,
@@ -139,7 +139,7 @@ async function safeJson(
   try {
     return await response.json();
   } catch {
-    throw new LegacySubrouterRetirementError(operation, response.status);
+    throw new LegacyGatewayRetirementError(operation, response.status);
   }
 }
 
@@ -148,7 +148,7 @@ function assertSafeBaseUrl(raw: string): void {
   try {
     parsed = new URL(raw);
   } catch {
-    throw new Error("legacy Subrouter retirement URL is invalid");
+    throw new Error("legacy Account gateway retirement URL is invalid");
   }
   const loopback = parsed.hostname === "localhost" ||
     parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
@@ -159,7 +159,7 @@ function assertSafeBaseUrl(raw: string): void {
     parsed.hash ||
     (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback))
   ) {
-    throw new Error("legacy Subrouter retirement URL is invalid");
+    throw new Error("legacy Account gateway retirement URL is invalid");
   }
 }
 

@@ -1,4 +1,4 @@
-import { organizationsGet } from "../../subrouter/teams/route";
+import { organizationsGet } from "../../gateway/teams/route";
 
 export async function GET(request: Request): Promise<Response> {
   // The catalog exposes membership capabilities, not API-key administration.

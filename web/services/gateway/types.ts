@@ -1,4 +1,4 @@
-export type SubrouterAccount = {
+export type GatewayAccount = {
   readonly id: string;
   readonly kind: string;
   readonly label?: string | null;
@@ -44,13 +44,13 @@ export type OpenAiApiKeyAccountInput = {
   readonly apiKey: string;
 };
 
-export type SubrouterAccountInput =
+export type GatewayAccountInput =
   | ClaudeAccountInput
   | AnthropicApiKeyAccountInput
   | CodexAccountInput
   | OpenAiApiKeyAccountInput;
 
-export type SubrouterCredentialLeaseInput = {
+export type GatewayCredentialLeaseInput = {
   readonly provider: "codex" | "claude";
   readonly agentType?: string;
   readonly sessionId: string;
@@ -60,7 +60,7 @@ export type SubrouterCredentialLeaseInput = {
   readonly requiredAuthMode?: "oauth" | "apikey";
 };
 
-export type SubrouterCredentialLease = {
+export type GatewayCredentialLease = {
   readonly leaseId: string;
   readonly accountId: string;
   readonly provider: "codex" | "claude";
@@ -75,7 +75,7 @@ export type SubrouterCredentialLease = {
   readonly credentialExpiresAt?: string;
 };
 
-export type SubrouterCredentialLeaseOutcome =
+export type GatewayCredentialLeaseOutcome =
   | "success"
   | "unauthorized"
   | "rate_limited"

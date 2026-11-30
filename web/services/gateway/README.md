@@ -1,11 +1,11 @@
-# Hosted Subrouter
+# Hosted Account gateway
 
 The dashboard and `/api/subrouter/accounts` use the signed-in Stack access
-token to exchange a Stack team for a deterministic tenant on hosted Subrouter.
+token to exchange a Stack team for a deterministic tenant on hosted Account gateway.
 The Go service verifies the token and team membership. The trusted web broker
 also enforces the team allowlist, Stack permissions, and hosted cutover gate
 before it requests a capability-scoped tenant key. Direct client exchange is
-rejected. The web app stores no tenant keys and needs no Subrouter admin token
+rejected. The web app stores no tenant keys and needs no Account gateway admin token
 or database row.
 
 `SUBROUTER_HOSTED_URL` selects the hosted service and has no default. The
@@ -16,7 +16,7 @@ configured and makes no request: the dashboard shows the shared-accounts
 
 `/api/cli/config` publishes the same-origin `/api/subrouter/exchange` broker
 for native clients. `SUBROUTER_STACK_TENANT_DELETE_TOKEN` authenticates the
-web broker to hosted Subrouter for both exchange and tenant retirement.
+web broker to hosted Account gateway for both exchange and tenant retirement.
 
 The legacy `subrouter_tenants` table remains a cutover gate, recovery map, and
 retirement map until every pre-hosted tenant has moved. A mapped team cannot
@@ -25,21 +25,21 @@ and records `hosted_ready_at`. Run the operator from the worktree root in three
 explicit phases:
 
 ```sh
-bun --cwd web subrouter:migrate-legacy production
-bun --cwd web subrouter:migrate-legacy production --apply
-bun --cwd web subrouter:migrate-legacy production --apply --finalize-source
+bun --cwd web gateway:migrate-legacy production
+bun --cwd web gateway:migrate-legacy production --apply
+bun --cwd web gateway:migrate-legacy production --apply --finalize-source
 ```
 
 The first command reads and prints only DB identifiers. `--apply` stages a
 credential-safe copy without changing legacy traffic. `--finalize-source`
 persists a durable finalization marker, refreshes and atomically activates the
-hosted copy, quiesces the legacy source, then opens the hosted gate. Subrouter
+hosted copy, quiesces the legacy source, then opens the hosted gate. Account gateway
 v0.1.54 returns its completed receipt for an identical retry, so rerun the same
 finalization command after an interrupted gate write. The operator derives
 destination tenant keys from short-lived Stack impersonation sessions and
 revokes each session without logging tokens or keys.
 
-The legacy Subrouter (`subrouter.cmux.dev`) is being retired. Account deletion
+The legacy Account gateway (`subrouter.cmux.dev`) is being retired. Account deletion
 no longer calls it: it deletes hosted tenants and the local legacy mapping rows
 before removing the Stack user. Retiring the legacy worker revokes every legacy
 tenant key. `SUBROUTER_BASE_URL` and `SUBROUTER_ADMIN_TOKEN` are read only by
@@ -47,7 +47,7 @@ the migration script above and can be removed from deployments.
 
 ## Capacity and session contract
 
-Hosted Subrouter owns provider-account placement and capacity failover. The
+Hosted Account gateway owns provider-account placement and capacity failover. The
 cmux broker must keep the following boundary intact:
 
 - A model request must carry one stable session or conversation identity for
@@ -61,7 +61,7 @@ cmux broker must keep the following boundary intact:
   requested model silently.
 - A lease holder reports a quota response as `rate_limited` through the lease
   event endpoint. The cmux routes intentionally expose that existing outcome
-  rather than inventing a new outcome name; hosted Subrouter uses it to update
+  rather than inventing a new outcome name; hosted Account gateway uses it to update
   account and model-pool cooldown state.
 - Requests that have already emitted model output must not be replayed by the
   cmux broker. The client can reconnect or start the next turn, but replaying a
@@ -72,5 +72,5 @@ behavior. A useful smoke test is to send a controlled `server_is_overloaded`
 or quota event through both the SSE and WebSocket transports and verify that
 the first account is cooled, the same session is routed to a different
 eligible account, and no capacity error reaches the client. Keep the
-`x-coderouter-request-id` or equivalent request ID alongside the Subrouter
+`x-coderouter-request-id` or equivalent request ID alongside the Account gateway
 session ID so cmux can show which account and fallback decision served a turn.

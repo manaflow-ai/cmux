@@ -46,27 +46,27 @@ mock.module("../app/lib/stack", () => ({
   }),
 }));
 
-class TestSubrouterAuthorizationUnavailableError extends Error {}
+class TestGatewayAuthorizationUnavailableError extends Error {}
 
 // The route's JSON helper imports the rest of the auth module, so only the
 // dashboard authorization entrypoints are replaced.
 const realAuth = { ...await import("../services/vms/auth") };
 mock.module("../services/vms/auth", () => ({
   ...realAuth,
-  withSubrouterAuthorizationDeadline: async (
+  withGatewayAuthorizationDeadline: async (
     operation: (signal: AbortSignal) => Promise<unknown>,
   ) => {
     if (!authorizationAvailable) throw authorizationFailure;
     return await operation(new AbortController().signal);
   },
-  verifySubrouterRequest: async (_request: Request, _signal: AbortSignal, options: unknown) => {
+  verifyGatewayRequest: async (_request: Request, _signal: AbortSignal, options: unknown) => {
     authorizationCalls += 1;
     verifyOptions.push(options);
     return signedIn ? { id: "user-1", selectedTeamId } : null;
   },
-  SubrouterAuthorizationUnavailableError: TestSubrouterAuthorizationUnavailableError,
-  isSubrouterAuthorizationError: (error: unknown) =>
-    error === authorizationFailure || error instanceof TestSubrouterAuthorizationUnavailableError,
+  GatewayAuthorizationUnavailableError: TestGatewayAuthorizationUnavailableError,
+  isGatewayAuthorizationError: (error: unknown) =>
+    error === authorizationFailure || error instanceof TestGatewayAuthorizationUnavailableError,
 }));
 
 mock.module("../services/coderouter/permissions", () => ({
@@ -78,10 +78,10 @@ mock.module("../services/coderouter/permissions", () => ({
     })),
 }));
 
-const realHostedClient = await import("../services/subrouter/hostedClient");
-mock.module("../services/subrouter/hostedClient", () => ({
+const realHostedClient = await import("../services/gateway/hostedClient");
+mock.module("../services/gateway/hostedClient", () => ({
   ...realHostedClient,
-  createHostedSubrouterClient: () => ({
+  createHostedGatewayClient: () => ({
     tenantControlConfigured: hostedControlConfigured,
     exchangeTeam: async () => {
       hostedExchangeCalls += 1;
@@ -99,8 +99,8 @@ mock.module("../services/subrouter/hostedClient", () => ({
   }),
 }));
 
-mock.module("../services/subrouter/cutover", () => ({
-  hostedSubrouterCutoverReadyForTeam: async () => cutoverReady,
+mock.module("../services/gateway/cutover", () => ({
+  hostedGatewayCutoverReadyForTeam: async () => cutoverReady,
 }));
 
 mock.module("../services/coderouter/teamMetrics", () => ({

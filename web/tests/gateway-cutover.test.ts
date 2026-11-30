@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 
-import { hostedSubrouterCutoverReadyForTeam } from "../services/subrouter/cutover";
+import { hostedGatewayCutoverReadyForTeam } from "../services/gateway/cutover";
 
-describe("hosted Subrouter cutover gate", () => {
+describe("hosted Account gateway cutover gate", () => {
   test("allows new teams with no legacy mapping", async () => {
     await expect(
-      hostedSubrouterCutoverReadyForTeam("team-new", async () => undefined),
+      hostedGatewayCutoverReadyForTeam("team-new", async () => undefined),
     ).resolves.toBe(true);
   });
 
   test("blocks a legacy mapping until the migration operator marks it ready", async () => {
     await expect(
-      hostedSubrouterCutoverReadyForTeam(
+      hostedGatewayCutoverReadyForTeam(
         "team-legacy",
         async () => ({ hostedReadyAt: null }),
       ),
@@ -20,7 +20,7 @@ describe("hosted Subrouter cutover gate", () => {
 
   test("allows a legacy mapping after its hosted copy is verified", async () => {
     await expect(
-      hostedSubrouterCutoverReadyForTeam(
+      hostedGatewayCutoverReadyForTeam(
         "team-ready",
         async () => ({ hostedReadyAt: new Date("2026-08-03T00:00:00Z") }),
       ),

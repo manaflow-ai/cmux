@@ -6,26 +6,26 @@ import {
   requiresBrowserMutationProtection,
 } from "../vms/routeHelpers";
 import {
-  isSubrouterAuthorizationError,
+  isGatewayAuthorizationError,
   unauthorized,
-  verifySubrouterRequest,
-  withSubrouterAuthorizationDeadline,
+  verifyGatewayRequest,
+  withGatewayAuthorizationDeadline,
   type AuthedUser,
   parseNativeStackTokens,
 } from "../vms/auth";
 import { getStackServerApp } from "../../app/lib/stack";
 import { withStackAuthSpan } from "../auth/stackTelemetry";
 import {
-  createHostedSubrouterClient,
-  type HostedSubrouterClient,
+  createHostedGatewayClient,
+  type HostedGatewayClient,
 } from "./hostedClient";
-import { hostedSubrouterCutoverReadyForTeam } from "./cutover";
+import { hostedGatewayCutoverReadyForTeam } from "./cutover";
 import {
   resolveTeam,
   serviceUnavailableResponse,
 } from "./routeHelpers";
 
-export type SubrouterRequestContext = {
+export type GatewayRequestContext = {
   readonly user: AuthedUser;
   readonly team: {
     readonly teamId: string;
@@ -34,22 +34,22 @@ export type SubrouterRequestContext = {
     readonly manageAccounts: boolean;
   };
   readonly accessToken: string;
-  readonly client: HostedSubrouterClient;
+  readonly client: HostedGatewayClient;
 };
 
-export async function resolveSubrouterRequestContext(
+export async function resolveGatewayRequestContext(
   request: Request,
   options: {
     readonly allowCookie?: boolean;
   } = {},
 ): Promise<
-  | { readonly ok: true; readonly value: SubrouterRequestContext }
+  | { readonly ok: true; readonly value: GatewayRequestContext }
   | { readonly ok: false; readonly response: Response }
 > {
   try {
-    return await withSubrouterAuthorizationDeadline(async (signal) => {
+    return await withGatewayAuthorizationDeadline(async (signal) => {
       const requestedTeamId = requestedVmTeamIdFromRequest(request);
-      const user = await verifySubrouterRequest(request, signal, {
+      const user = await verifyGatewayRequest(request, signal, {
         requestedTeamId,
         allowCookie: options.allowCookie ?? true,
       });
@@ -73,11 +73,11 @@ export async function resolveSubrouterRequestContext(
 
       let hostedCutoverReady: boolean;
       try {
-        hostedCutoverReady = await hostedSubrouterCutoverReadyForTeam(
+        hostedCutoverReady = await hostedGatewayCutoverReadyForTeam(
           team.teamId,
         );
       } catch (error) {
-        console.error("Subrouter cutover state unavailable", {
+        console.error("Account gateway cutover state unavailable", {
           errorType: error instanceof Error ? error.name : typeof error,
         });
         return {
@@ -95,7 +95,7 @@ export async function resolveSubrouterRequestContext(
         };
       }
 
-      const client = createHostedSubrouterClient();
+      const client = createHostedGatewayClient();
       if (!client.tenantControlConfigured) {
         return {
           ok: false,
@@ -120,7 +120,7 @@ export async function resolveSubrouterRequestContext(
         );
         accessToken = authoritativeTokens?.accessToken;
       } catch (error) {
-        console.error("Subrouter Stack token refresh unavailable", {
+        console.error("Account gateway Stack token refresh unavailable", {
           errorType: error instanceof Error ? error.name : typeof error,
         });
         return {
@@ -146,8 +146,8 @@ export async function resolveSubrouterRequestContext(
       };
     });
   } catch (error) {
-    if (isSubrouterAuthorizationError(error)) {
-      console.error("Subrouter authorization unavailable", {
+    if (isGatewayAuthorizationError(error)) {
+      console.error("Account gateway authorization unavailable", {
         errorType: error.name,
       });
       return {

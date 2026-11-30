@@ -300,7 +300,7 @@ describe("localized pricing page", () => {
     expect(html).not.toContain('style="min-height:4rem"');
     expect(html).toContain("text-3xl font-medium tabular-nums tracking-tight");
     expect(html).not.toContain("CodeRouter");
-    expect(html).not.toContain("Subrouter");
+    expect(html).not.toContain("Account gateway");
     expect(html).not.toContain("cmux Vault");
   });
 

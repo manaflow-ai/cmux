@@ -1,30 +1,30 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  LegacySubrouterRetirementError,
-  createLegacySubrouterRetirementClient,
-  legacySubrouterRetirementConfig,
-} from "../services/subrouter/legacyRetirementClient";
+  LegacyGatewayRetirementError,
+  createLegacyGatewayRetirementClient,
+  legacyGatewayRetirementConfig,
+} from "../services/gateway/legacyRetirementClient";
 
-describe("legacy Subrouter retirement client", () => {
+describe("legacy Account gateway retirement client", () => {
   test("requires the legacy admin credential before retirement", () => {
-    expect(() => legacySubrouterRetirementConfig({
+    expect(() => legacyGatewayRetirementConfig({
       VERCEL_ENV: "production",
       SUBROUTER_ADMIN_TOKEN: "",
-    })).toThrow("legacy Subrouter retirement is not configured");
+    })).toThrow("legacy Account gateway retirement is not configured");
   });
 
   test("has no default legacy source outside production", () => {
-    expect(() => legacySubrouterRetirementConfig({
+    expect(() => legacyGatewayRetirementConfig({
       VERCEL_ENV: "preview",
       SUBROUTER_ADMIN_TOKEN: "admin",
-    })).toThrow("legacy Subrouter retirement is not configured");
-    expect(legacySubrouterRetirementConfig({
+    })).toThrow("legacy Account gateway retirement is not configured");
+    expect(legacyGatewayRetirementConfig({
       VERCEL_ENV: "preview",
       SUBROUTER_ADMIN_TOKEN: "admin",
-      SUBROUTER_BASE_URL: "https://subrouter.example/",
-    }).baseUrl).toBe("https://subrouter.example");
-    expect(legacySubrouterRetirementConfig({
+      SUBROUTER_BASE_URL: "https://gateway.example/",
+    }).baseUrl).toBe("https://gateway.example");
+    expect(legacyGatewayRetirementConfig({
       VERCEL_ENV: "production",
       SUBROUTER_ADMIN_TOKEN: "admin",
     }).baseUrl).toBe("https://subrouter.cmux.dev");
@@ -32,8 +32,8 @@ describe("legacy Subrouter retirement client", () => {
 
   test("revokes the exact legacy tenant without exposing the credential in the URL", async () => {
     const calls: Parameters<typeof fetch>[] = [];
-    const client = createLegacySubrouterRetirementClient({
-      baseUrl: "https://subrouter.example/",
+    const client = createLegacyGatewayRetirementClient({
+      baseUrl: "https://gateway.example/",
       adminToken: "legacy-admin-secret",
       fetch: (async (...args: Parameters<typeof fetch>) => {
         calls.push(args);
@@ -44,7 +44,7 @@ describe("legacy Subrouter retirement client", () => {
     await expect(client.revokeTenant("tenant/a b")).resolves.toEqual({ revoked: true });
 
     expect(String(calls[0]?.[0])).toBe(
-      "https://subrouter.example/admin/tenants/tenant%2Fa%20b/revoke",
+      "https://gateway.example/admin/tenants/tenant%2Fa%20b/revoke",
     );
     expect(new Headers(calls[0]?.[1]?.headers).get("authorization")).toBe(
       "Bearer legacy-admin-secret",
@@ -53,8 +53,8 @@ describe("legacy Subrouter retirement client", () => {
   });
 
   test("treats an already-absent legacy tenant as idempotently retired", async () => {
-    const client = createLegacySubrouterRetirementClient({
-      baseUrl: "https://subrouter.example",
+    const client = createLegacyGatewayRetirementClient({
+      baseUrl: "https://gateway.example",
       adminToken: "legacy-admin-secret",
       fetch: (async () => new Response("missing", { status: 404 })) as typeof fetch,
     });
@@ -64,8 +64,8 @@ describe("legacy Subrouter retirement client", () => {
 
   test("uses the credential-safe migration endpoint and validates its response", async () => {
     const calls: Parameters<typeof fetch>[] = [];
-    const client = createLegacySubrouterRetirementClient({
-      baseUrl: "https://subrouter.example",
+    const client = createLegacyGatewayRetirementClient({
+      baseUrl: "https://gateway.example",
       adminToken: "legacy-admin-secret",
       fetch: (async (...args: Parameters<typeof fetch>) => {
         calls.push(args);
@@ -87,14 +87,14 @@ describe("legacy Subrouter retirement client", () => {
   });
 
   test("does not copy an upstream error body into the thrown error", async () => {
-    const client = createLegacySubrouterRetirementClient({
-      baseUrl: "https://subrouter.example",
+    const client = createLegacyGatewayRetirementClient({
+      baseUrl: "https://gateway.example",
       adminToken: "legacy-admin-secret",
       fetch: (async () => new Response("credential=secret", { status: 409 })) as typeof fetch,
     });
 
     const error = await client.revokeTenant("tenant-1").catch((value) => value);
-    expect(error).toBeInstanceOf(LegacySubrouterRetirementError);
+    expect(error).toBeInstanceOf(LegacyGatewayRetirementError);
     expect(error).toMatchObject({ status: 409 });
     expect(String(error)).not.toContain("credential=secret");
   });

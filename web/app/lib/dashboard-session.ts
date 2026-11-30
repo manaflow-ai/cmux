@@ -4,9 +4,9 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
-  isSubrouterAuthorizationError,
+  isGatewayAuthorizationError,
   verifyBrowserSessionRequest,
-  withSubrouterAuthorizationDeadline,
+  withGatewayAuthorizationDeadline,
 } from "../../services/vms/auth";
 import { isTransientStackFailure } from "../../services/vms/authErrors";
 import {
@@ -106,7 +106,7 @@ async function readCachedDashboardSessionUser(
   let user: Awaited<ReturnType<typeof verifyBrowserSessionRequest>>;
   try {
     const requestHeaders = await headers();
-    user = await withSubrouterAuthorizationDeadline((signal) =>
+    user = await withGatewayAuthorizationDeadline((signal) =>
       verifyBrowserSessionRequest(
         new Request("https://cmux.com/dashboard", {
           headers: Object.fromEntries(requestHeaders.entries()),
@@ -115,7 +115,7 @@ async function readCachedDashboardSessionUser(
       )
     );
   } catch (error) {
-    if (isSubrouterAuthorizationError(error)) {
+    if (isGatewayAuthorizationError(error)) {
       console.error("Dashboard Stack authorization unavailable", {
         errorType: error instanceof Error ? error.name : typeof error,
       });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createHostedSubrouterClient } from "../services/subrouter/hostedClient";
+import { createHostedGatewayClient } from "../services/gateway/hostedClient";
 
-describe("hosted Subrouter client", () => {
+describe("hosted Account gateway client", () => {
   test("exchanges a Stack team and uses the tenant-scoped account API", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
@@ -33,7 +33,7 @@ describe("hosted Subrouter client", () => {
         },
       ]);
     };
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
       fetch: fetchImpl as typeof fetch,
@@ -82,7 +82,7 @@ describe("hosted Subrouter client", () => {
   });
 
   test("treats a structured already-absent tenant result as successfully deleted", async () => {
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
       fetch: (async () =>
@@ -93,7 +93,7 @@ describe("hosted Subrouter client", () => {
   });
 
   test("rejects a hosted tenant credential for a different Stack team", async () => {
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
       fetch: (async () =>
@@ -118,7 +118,7 @@ describe("hosted Subrouter client", () => {
   });
 
   test("rejects duplicated hosted tenant capabilities", async () => {
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
       fetch: (async () =>
@@ -142,22 +142,22 @@ describe("hosted Subrouter client", () => {
     ).rejects.toMatchObject({ status: 502 });
   });
 
-  test("rejects insecure or credential-bearing hosted Subrouter URLs", () => {
+  test("rejects insecure or credential-bearing hosted Account gateway URLs", () => {
     for (const baseUrl of [
       "http://sr.example",
       "https://user:secret@sr.example",
     ]) {
       expect(() =>
-        createHostedSubrouterClient({
+        createHostedGatewayClient({
           baseUrl,
           tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
         })
-      ).toThrow("invalid hosted Subrouter URL");
+      ).toThrow("invalid hosted Account gateway URL");
     }
   });
 
   test("rejects an unexpected tenant deletion route 404", async () => {
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
       fetch: (async () =>
@@ -170,7 +170,7 @@ describe("hosted Subrouter client", () => {
   });
 
   test("preserves a hosted credential refresh result", async () => {
-    const client = createHostedSubrouterClient({
+    const client = createHostedGatewayClient({
       baseUrl: "https://sr.example",
       fetch: (async () =>
         Response.json({ ok: true, refreshState: "refreshed" })) as typeof fetch,
@@ -190,7 +190,7 @@ describe("hosted Subrouter client", () => {
       { id: "kimi-account", provider: "kimi", auth_mode: "oauth" },
       { id: "codex-account", provider: "codex", auth_mode: "token" },
     ]) {
-      const client = createHostedSubrouterClient({
+      const client = createHostedGatewayClient({
         baseUrl: "https://sr.example",
         fetch: (async () => Response.json([account])) as typeof fetch,
       });
@@ -201,12 +201,12 @@ describe("hosted Subrouter client", () => {
     }
   });
 
-  test("makes no request when no hosted Subrouter URL is configured", async () => {
+  test("makes no request when no hosted Account gateway URL is configured", async () => {
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
     delete process.env.SUBROUTER_HOSTED_URL;
     try {
       let requests = 0;
-      const client = createHostedSubrouterClient({
+      const client = createHostedGatewayClient({
         tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
         fetch: (async () => {
           requests += 1;
@@ -216,7 +216,7 @@ describe("hosted Subrouter client", () => {
 
       expect(client.tenantControlConfigured).toBe(false);
       expect(() => client.assertTenantDeletionConfigured()).toThrow(
-        "hosted Subrouter is not configured",
+        "hosted Account gateway is not configured",
       );
       await expect(
         client.exchangeTeam("stack-access", {
@@ -242,12 +242,12 @@ describe("hosted Subrouter client", () => {
     }
   });
 
-  test("reads the hosted Subrouter URL from the environment at construction", () => {
+  test("reads the hosted Account gateway URL from the environment at construction", () => {
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
     process.env.SUBROUTER_HOSTED_URL = "https://sr.example";
     try {
       expect(
-        createHostedSubrouterClient({
+        createHostedGatewayClient({
           tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
         }).tenantControlConfigured,
       ).toBe(true);

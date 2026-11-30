@@ -1,27 +1,27 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  legacySubrouterRetirementConfigForTarget,
+  legacyGatewayRetirementConfigForTarget,
   runLegacyTenantMigration,
-} from "../scripts/subrouter/migrate-legacy-tenants";
+} from "../scripts/gateway/migrate-legacy-tenants";
 
 const mappings = [
   { teamId: "team-b", tenantId: "legacy-b", tenantName: "Team B" },
   { teamId: "team-a", tenantId: "legacy-a", tenantName: "Team A" },
 ];
 
-describe("legacy Subrouter migration operator", () => {
+describe("legacy Account gateway migration operator", () => {
   test("derives the legacy source from the explicit migration target", () => {
-    expect(legacySubrouterRetirementConfigForTarget("production", {
+    expect(legacyGatewayRetirementConfigForTarget("production", {
       SUBROUTER_ADMIN_TOKEN: "production-admin",
     })).toEqual({
       baseUrl: "https://subrouter.cmux.dev",
       adminToken: "production-admin",
     });
-    expect(() => legacySubrouterRetirementConfigForTarget("staging", {
+    expect(() => legacyGatewayRetirementConfigForTarget("staging", {
       VERCEL_ENV: "production",
       SUBROUTER_ADMIN_TOKEN: "staging-admin",
-    })).toThrow("the staging legacy Subrouter is retired");
+    })).toThrow("the staging legacy Account gateway is retired");
   });
 
   test("requires apply before source finalization", async () => {

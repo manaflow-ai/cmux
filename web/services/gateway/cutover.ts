@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 
 import { cloudDb } from "../../db/client";
-import { subrouterTenants } from "../../db/schema";
+import { gatewayTenants } from "../../db/schema";
 
 type LegacyTenantCutover = {
   readonly hostedReadyAt: Date | null;
@@ -11,7 +11,7 @@ type LegacyTenantCutoverLookup = (
   teamId: string,
 ) => Promise<LegacyTenantCutover | undefined>;
 
-export async function hostedSubrouterCutoverReadyForTeam(
+export async function hostedGatewayCutoverReadyForTeam(
   teamId: string,
   lookup: LegacyTenantCutoverLookup = loadLegacyTenantCutover,
 ): Promise<boolean> {
@@ -25,9 +25,9 @@ async function loadLegacyTenantCutover(
   teamId: string,
 ): Promise<LegacyTenantCutover | undefined> {
   const rows = await cloudDb()
-    .select({ hostedReadyAt: subrouterTenants.hostedReadyAt })
-    .from(subrouterTenants)
-    .where(eq(subrouterTenants.teamId, teamId))
+    .select({ hostedReadyAt: gatewayTenants.hostedReadyAt })
+    .from(gatewayTenants)
+    .where(eq(gatewayTenants.teamId, teamId))
     .limit(1);
   return rows[0];
 }
