@@ -120,16 +120,17 @@ extension TabCell {
         if opens {
             // The title rests from the first frame too: no fade sweeping its letters, no frame without it.
             titleFade.follow(samples.map { _ in rest.title }, times: times)
-            reveal(samples.map(\.reveal), rest: rest.reveal, times: times)
+            revealOpening(samples.map(\.reveal), rest: rest.reveal, times: times)
         } else {
             // The title shows where the path's form has it (it shows or hides once); its geometry is the
             // fade's (`TitleFade.follow`), so a title shown at either end fades with the width.
-            let titleShown = samples.map { $0.title != nil }
+            let titles = Self.titlesShownOnce(samples.map(\.title))
+            let titleShown = titles.map { $0 != nil }
             if titleShown.contains(true), titleShown.contains(false),
                let animation = MotionPath.keyframes("opacity", values: titleShown.map { NSNumber(value: $0 ? 1 : 0) }, times: times, on: titleLayer, discrete: true) {
                 titleLayer.add(animation, forKey: Self.innerKeyPrefix + "opacity")
             }
-            titleFade.follow(samples.map(\.title), times: times, steps: steps)
+            titleFade.follow(titles, times: times, steps: steps)
             endOpenClip()
         }
         innerPath = InnerPath(end: end, layers: order, opens: opens)
@@ -146,7 +147,7 @@ extension TabCell {
 
     /// Clips the opening tab to `samples` (the `revealRects` of each sample), ending at `rest`. The clip is the
     /// root's mask, so the parts keep their rest layout and the pill's trailing edge uncovers them as it grows.
-    private func reveal(_ samples: [[CGRect]], rest: [CGRect], times: [CFTimeInterval]) {
+    private func revealOpening(_ samples: [[CGRect]], rest: [CGRect], times: [CFTimeInterval]) {
         let clip: CALayer
         if let openClip {
             clip = openClip
@@ -183,6 +184,22 @@ extension TabCell {
         guard let openClip else { return }
         if layer.mask === openClip { layer.mask = nil }
         self.openClip = nil
+    }
+
+    /// A title that appears along a path that does not open the tab (a tab widening back to a title from its
+    /// icon alone) shows once, as it rests, at the first sample that shows as much of it as the end does. Shown
+    /// at every sample it widened through, its fade swept across the letters as the tab grew ("New Tab" read
+    /// N, Ne, New, New and a fragment: Leo 2026-11-23, "a weird rewritten thing ... and the animations are
+    /// weird"). A title shown at the path's start (a neighbour making room, a close) still follows its width.
+    /// An opening tab's title rests from its first frame instead (`revealOpening`).
+    static func titlesShownOnce(_ titles: [TitleFade.Sample?]) -> [TitleFade.Sample?] {
+        guard titles.count > 1, titles.first == .some(nil), let target = titles.last ?? nil else { return titles }
+        let rest = target.geometry.isTruncated ? target.geometry.fadeEnd : .infinity
+        return titles.map { title in
+            guard let title else { return nil }
+            let shown = title.geometry.isTruncated ? title.geometry.fadeEnd : .infinity
+            return shown >= rest - 0.5 ? title : nil
+        }
     }
 
     /// The form on screen now, from what the parts show (`shown`: the parts whose presentation is
