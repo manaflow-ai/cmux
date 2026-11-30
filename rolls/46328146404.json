@@ -33,16 +33,20 @@
     "revision": "ci-46328146404-1",
     "at": "2026-11-30T00:43:31Z"
   },
-  "rolled_back": false,
+  "rolled_back": true,
   "production": {
-    "commit": "c0b2fd962b843231620162ffc498817391ffe3ea",
-    "run": "https://github.com/manaflow-ai/cmux/actions/runs/46331140508",
+    "commit": "75db565e9d1bc0a0c15ec969f93de606ecdbe8cb",
+    "run": "https://github.com/manaflow-ai/cmux/actions/runs/46331592889",
     "deploy": "skipped",
     "product_smoke": "not-run",
     "boot_image": "",
-    "smoke_done_at": "2026-11-30T00:53:40Z",
+    "smoke_done_at": "2026-11-30T00:59:20Z",
     "green": false,
     "superseded": false
   },
-  "rollback": null
+  "rollback": {
+    "result": "pushed",
+    "commit": "e7071ffef647365cb27ed015f708e1945b1b7c63",
+    "at": "2026-11-30T00:59:20Z"
+  }
 }
