@@ -65,7 +65,14 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
                 if now { waiting.resume() }
             }
         }
-        lock.withLock { probing -= 1 }
+        let silent = lock.withLock { () -> Bool in
+            probing -= 1
+            // An older Mac that refused the park closes the link on silence: what answers after
+            // that is no link. Without this the redial's standby probe (make before break) could
+            // win against the fresh dial under CI load and keep the first link open.
+            return !accepts && parks > 0
+        }
+        if silent { throw LinkError(code: "closed", message: "the Mac closed the link after the refused park") }
         return 1
     }
     func close() async {
