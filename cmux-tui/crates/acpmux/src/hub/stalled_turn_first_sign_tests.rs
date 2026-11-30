@@ -22,3 +22,50 @@ fn a_turn_the_model_never_began_stalls_after_ten_minutes() {
     session.open_tools.lock().unwrap().insert("t".into());
     assert_eq!(Hub::own_period(&session, day), day * OPEN_TOOL_PERIODS);
 }
+
+/// A turn adopted across a daemon restart is not judged before its holds are known again
+/// ([`ADOPTED_HOLDS_KNOWN`]): a swap ended every overdue turn a viewer or busy owner held, in
+/// the new daemon's first second. One whose log shows its model after its start has answered
+/// and keeps its own period; one whose log shows none is still bounded by [`FIRST_SIGN_PERIOD`].
+#[test]
+fn an_adopted_turn_waits_for_its_holds_and_keeps_its_answer() {
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "adopted", "name": "adopted",
+        "harness": "claude", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
+    }))
+    .unwrap();
+    let session = hub.make_session(meta);
+    let started = crate::store::now_ms().saturating_sub(60 * 60 * 1000);
+    *session.turn.lock().unwrap() = Some(TurnInfo {
+        trigger: false,
+        started_at: started,
+        client: "test".into(),
+        prompt_preview: String::new(),
+        masked_preview: String::new(),
+        turn_id: "t-adopted".into(),
+        prompt_id: "p-adopted".into(),
+        turn_seq: 1,
+        control: Control::Local,
+        doing: Default::default(),
+        notice: false,
+        persons: false,
+        accepted: true,
+        device: None,
+    });
+    let day: u64 = 24 * 3_600_000_000_000;
+    // The model's last logged sign was 23 minutes after its start, 37 minutes ago.
+    let now = hub.clock_now();
+    hub.watch_stalled_turn(&session, Some(started + 23 * 60 * 1000));
+    assert_eq!(Hub::own_period(&session, day), day);
+    let settle = ADOPTED_HOLDS_KNOWN.as_nanos() as u64;
+    assert!(Hub::stalled_due(&session, FIRST_SIGN_PERIOD.as_nanos() as u64) >= now + settle);
+    // Its log shows no sign of its model: unanswered, and still not judged at once.
+    hub.watch_stalled_turn(&session, Some(started));
+    assert_eq!(Hub::own_period(&session, day), FIRST_SIGN_PERIOD.as_nanos() as u64);
+    assert!(Hub::stalled_due(&session, day) >= hub.clock_now());
+    // A prompt written now starts no wait.
+    hub.watch_stalled_turn(&session, None);
+    assert_eq!(session.stalled_recheck.load(Ordering::Relaxed), 0);
+}
