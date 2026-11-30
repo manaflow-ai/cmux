@@ -535,6 +535,8 @@ jobs:
       # The signer's wait learns from this marker that no note is coming (it reads no job list).
       - name: Tell the signer no note is coming
         if: failure() || cancelled()
+        timeout-minutes: 1
+        continue-on-error: true
         run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
 
       - name: Hand the failure to the signer

@@ -697,6 +697,9 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           SHA: ${{ github.sha }}
           CMUX_TUI_REF_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          # The pushed head's message, from the event: this job's sparse mirror checkout is a plain archive with
+          # no .git, so `git log HEAD` here exited 128 and failed every nightly-next push's preflight from #68568 on.
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
           CMUX_TUI_RERUN_DAEMON_TESTS: ${{ vars.CMUX_TUI_RERUN_DAEMON_TESTS }}
         run: |
           set -euo pipefail
@@ -718,7 +721,7 @@ jobs:
             case "$REF" in
               refs/heads/main|refs/heads/feat-cmux-next|refs/heads/cmux-tui-pin-*|refs/heads/next-batch/*) ;;
               *)
-                opt_in="$(git log -1 --format='%(trailers:key=Cmux-Daemon-Tests,valueonly)' HEAD | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+                opt_in="$(printf '%s\n' "${HEAD_MESSAGE:-}" | git interpret-trailers --parse | sed -n 's/^Cmux-Daemon-Tests:[[:space:]]*//Ip' | tail -1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
                 if [[ "$opt_in" == run ]]; then
                   echo "The head commit asks for the daemon tests (Cmux-Daemon-Tests: run)."
                 else
