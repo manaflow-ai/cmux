@@ -317,9 +317,9 @@ class PlanAndJudgeTest(unittest.TestCase):
                                   ran=lambda rid, key: rid == 2, now=now)
             self.assertIn("sweep", plan["suites"])
 
-    def test_suite_ran_ignores_skipped_jobs(self) -> None:
-        self.assertTrue(pmb.suite_ran([{"name": "sweep / acpmux simulation sweep", "conclusion": "failure"}], "sweep"))
-        self.assertFalse(pmb.suite_ran([{"name": "sweep / acpmux simulation sweep", "conclusion": "skipped"},
+    def test_batch_ran_suite_ignores_skipped_jobs(self) -> None:
+        self.assertTrue(pmb.batch_ran_suite([{"name": "sweep / acpmux simulation sweep", "conclusion": "failure"}], "sweep"))
+        self.assertFalse(pmb.batch_ran_suite([{"name": "sweep / acpmux simulation sweep", "conclusion": "skipped"},
                                         {"name": "sweeper / x", "conclusion": "success"}], "sweep"))
 
     def test_plan_skips_a_batch_whose_judge_never_succeeded(self) -> None:

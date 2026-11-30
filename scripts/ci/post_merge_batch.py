@@ -971,7 +971,7 @@ CADENCE_ENV = "POST_MERGE_CADENCE"
 CADENCE_LOOKBACK = 32
 
 
-def suite_ran(jobs: list[dict], key: str) -> bool:
+def batch_ran_suite(jobs: list[dict], key: str) -> bool:
     """Whether a batch run's jobs include one of suite key's that ran (any conclusion but skipped or cancelled)."""
     return any((j.get("name") or "").startswith(f"{key} / ") and j.get("conclusion") not in (None, "skipped", "cancelled")
                for j in jobs)
@@ -1112,7 +1112,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     try:
         plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
                           judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
-                          lambda rid, key: suite_ran(jobs_for(rid), key))
+                          lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
         # Past the wait budget the runs are unreadable: run every suite rather than none, so the
         # tip is still tested; the next batch's judge compares against this run as usual.
