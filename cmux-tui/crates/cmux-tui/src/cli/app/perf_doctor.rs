@@ -493,7 +493,7 @@ pub(super) fn processes(measured: &Measured) -> Value {
         handover["daemon_pids"].as_array().into_iter().flatten().filter_map(pid_of).collect();
     let mut rows = Vec::new();
     let (mut cpu_total, mut memory_total) = (0.0, 0u64);
-    let related: BTreeMap<u32, &str> = measured.related.iter().copied().collect();
+    let related: BTreeMap<u32, &'static str> = measured.related.iter().copied().collect();
     let all = pids(handover).into_iter().chain(measured.related.iter().map(|(pid, _)| *pid));
     for pid in all {
         let role = if Some(pid) == app {
@@ -501,7 +501,7 @@ pub(super) fn processes(measured: &Measured) -> Value {
         } else if daemons.contains(&pid) {
             "daemon"
         } else if let Some(role) = related.get(&pid) {
-            role
+            *role
         } else {
             "chat_page"
         };

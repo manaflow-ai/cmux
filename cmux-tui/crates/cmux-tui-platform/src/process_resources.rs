@@ -633,12 +633,11 @@ mod imp {
         pids.truncate(written.min(pids.len()));
         let mut out: Vec<(u32, String)> = pids
             .into_iter()
-            .filter(|pid| *pid > 0)
             .filter_map(|pid| {
-                let name = short_name(pid)?;
-                names.contains(&name.as_str()).then(|| (u32::try_from(pid).ok(), name))
+                let id = u32::try_from(pid).ok().filter(|id| *id > 0)?;
+                let name = short_name(pid).filter(|name| names.contains(&name.as_str()))?;
+                Some((id, name))
             })
-            .filter_map(|(pid, name)| pid.map(|pid| (pid, name)))
             .collect();
         out.sort_unstable();
         out
