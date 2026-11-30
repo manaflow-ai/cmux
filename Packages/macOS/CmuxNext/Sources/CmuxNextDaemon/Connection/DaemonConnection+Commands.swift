@@ -52,9 +52,9 @@ extension DaemonConnection {
     @discardableResult
     public func setWorkspaceMetadata(_ key: WorkspaceKey, color: FieldUpdate<String> = .unchanged, icon: FieldUpdate<String> = .unchanged,
                                      title: FieldUpdate<String> = .unchanged, pinned: Bool? = nil,
-                                     markedUnread: Bool? = nil, keepAwake: Bool? = nil) async throws -> WorkspaceMetadataResult {
+                                     markedUnread: Bool? = nil) async throws -> WorkspaceMetadataResult {
         try await request(SetWorkspaceMetadataRequest(workspace: .key(key), color: color, icon: icon, title: title, pinned: pinned,
-                                                      markedUnread: markedUnread, keepAwake: keepAwake, mutation: mutation()))
+                                                      markedUnread: markedUnread, mutation: mutation()))
     }
 
     /// Closes a workspace. `endTerminals` also ends, in the same daemon
@@ -259,19 +259,6 @@ extension DaemonConnection {
                                                       activate: activate, after: after, split: split).send(on: self)
     }
 
-    /// App-rendered browser tab in workspace `workspace` itself (`frontend-browser-tab-workspace-v1`): in its pane, or in a
-    /// first pane the daemon makes when it has none, so no terminal hosts it. A daemon without the capability gets
-    /// `missingCapabilities` and no request.
-    @discardableResult
-    public func newFrontendBrowserTab(_ request: NewFrontendBrowserTabRequest, inWorkspace workspace: WorkspaceHandle) async throws -> NewFrontendBrowserTabRequest.Response {
-        guard identity?.supports(DaemonCapability.frontendBrowserTabWorkspace.rawValue) == true else {
-            throw DaemonError.missingCapabilities([DaemonCapability.frontendBrowserTabWorkspace.rawValue])
-        }
-        var request = request
-        (request.pane, request.workspace) = (nil, workspace)
-        return try await request.send(on: self)
-    }
-
     @discardableResult
     public func updateFrontendBrowserTab(_ surface: SurfaceID, url: String? = nil, title: String? = nil,
                                          faviconURL: FieldUpdate<String> = .unchanged) async throws -> UpdateFrontendBrowserTabRequest.Response {
@@ -426,12 +413,6 @@ extension DaemonConnection {
 
     public func notificationLedger(limit: Int? = nil) async throws -> [ListNotificationsRequest.Entry] {
         try await requestNew(ListNotificationsRequest(limit: limit)).notifications
-    }
-
-    /// Records what the app did with a notice's banner (`shown` or `suppressed`, and why), which
-    /// `list-notifications` returns as the row's `delivery` (`notification-ack-v1`).
-    public func recordNotificationDelivery(_ notification: NotificationID, desktop: String, reason: String?) async throws {
-        _ = try await requestNew(RecordNotificationDeliveryRequest(notification: notification, desktop: desktop, reason: reason))
     }
 
     /// Hands the session off (the daemon exits). With `endTerminals`

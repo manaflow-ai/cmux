@@ -49,40 +49,8 @@ public final class QuitUnsavedRegistry {
     /// Participants with unsaved changes, one per id, in registration order.
     public func unsaved() -> [any QuitUnsavedParticipant] {
         entries.removeAll { $0.participant == nil }
-        let live = entries.compactMap(\.participant)
-        let weighed = live.map { Weighed(id: $0.quitParticipantID, hasUnsavedChanges: $0.hasUnsavedChanges) }
-        // cmux-design-core's `overlay.quitUnsaved` picks the ids, in registration order.
-        let ids = DesignCore.value("overlay.quitUnsaved", UnsavedRequest(participants: weighed),
-                                   as: [String].self, else: weighed.filter(\.hasUnsavedChanges).map(\.id))
-        var byID: [String: any QuitUnsavedParticipant] = [:]
-        for (participant, facts) in zip(live, weighed) where facts.hasUnsavedChanges && byID[facts.id] == nil {
-            byID[facts.id] = participant
-        }
-        return ids.compactMap { byID[$0] }
-    }
-
-    private nonisolated struct Weighed: Encodable {
-        let id: String
-        let hasUnsavedChanges: Bool
-    }
-
-    private nonisolated struct UnsavedRequest: Encodable {
-        let participants: [Weighed]
-    }
-
-    private nonisolated struct DeadlineRequest: Encodable {
-        let participant: Double
-        let cap: Double?
-    }
-
-    /// `overlay.quitDeadline`: the participant's deadline under `cap` and ``maxDeadline``. The
-    /// answer picks one of those durations back, so the timer waits exactly as long as before.
-    static func flushDeadline(_ participant: Duration, cap: Duration?) -> Duration {
-        let candidates = [participant, cap ?? maxDeadline, maxDeadline]
-        let seconds = DesignCore.value("overlay.quitDeadline",
-                                       DeadlineRequest(participant: participant.quitSeconds, cap: cap?.quitSeconds),
-                                       as: Double.self, else: participant.quitSeconds)
-        return candidates.first { $0.quitSeconds == seconds } ?? min(participant, cap ?? maxDeadline, maxDeadline)
+        var seen: Set<String> = []
+        return entries.compactMap(\.participant).filter { $0.hasUnsavedChanges && seen.insert($0.quitParticipantID).inserted }
     }
 
     /// Saves `participants` concurrently. `deadlineCap` lowers every
@@ -95,7 +63,7 @@ public final class QuitUnsavedRegistry {
         // Every save starts now (each in its own main-actor task with its
         // own deadline); the results are then collected in order.
         let saves = participants.map { participant in
-            let deadline = Self.flushDeadline(participant.quitFlushDeadline, cap: deadlineCap)
+            let deadline = min(participant.quitFlushDeadline, deadlineCap ?? Self.maxDeadline, Self.maxDeadline)
             return Task { @MainActor in await self.saveOne(participant, within: deadline) }
         }
         var outcomes: [QuitFlushOutcome] = []
@@ -139,13 +107,6 @@ public final class QuitUnsavedRegistry {
         }
         timer.cancel()
         return QuitFlushOutcome(id: id, title: title, result: result)
-    }
-}
-
-private extension Duration {
-    var quitSeconds: Double {
-        let (whole, atto) = components
-        return Double(whole) + Double(atto) * 1e-18
     }
 }
 

@@ -78,7 +78,7 @@ extension UpdaterService {
         if case .ready = flow.phase, let staged = stagedBuild(), !staged.isEmpty, pulledWatch.isPulled(staged) {
             // An install click decides for itself (``StagedUpdateRefresh/beforeInstall(updater:install:)``).
             guard !flow.installRequested, !stagedRefresh.clickWaits else { return }
-            if cancelStagedUpdate() {
+            if cancelStaged() {
                 if droppedPulled.insert(staged).inserted {
                     log.append("staged build \(staged) was pulled: dropping it and getting the newest build")
                     let runningPulled = pulledWatch.isPulled(identity.build)
@@ -106,8 +106,7 @@ extension UpdaterService {
             runningPulledHandled = true
             log.append("running build \(identity.build) was pulled: downloading the newest build")
             newestFetch = .runningPulled
-            // An install that needs an administrator's password waits for a click: no fetch waits on it.
-            if acceptAvailable(false) { newestFetch = nil }
+            acceptAvailable()
         case .checking, .downloading, .ready, .installing:
             break
         }
@@ -121,8 +120,7 @@ extension UpdaterService {
         case .available:
             // The click's own request downloads it (``UpdateFlow``); a pulled build's replacement downloads here.
             if fetch != .click {
-                // An install that needs an administrator's password waits for a click: the fetch ends.
-                if isOffManagedChannel || acceptAvailable(false) { newestFetch = nil }
+                if isOffManagedChannel { newestFetch = nil } else { acceptAvailable() }
             }
         case .checking, .downloading:
             break

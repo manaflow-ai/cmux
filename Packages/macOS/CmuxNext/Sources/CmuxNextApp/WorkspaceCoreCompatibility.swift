@@ -57,7 +57,7 @@ extension AppServices: WindowAccessProviding {
     }
 
     func ownerWindowID(workspaceID: String) -> String? {
-        windows.actingWindow(for: workspaceID)
+        windows.registry.value.owner(of: workspaceID)
     }
 }
 

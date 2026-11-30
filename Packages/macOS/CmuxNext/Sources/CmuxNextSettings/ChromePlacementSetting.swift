@@ -25,13 +25,6 @@ public nonisolated struct ChromePlacementSetting {
         snapshot.browserToolbarPosition = choice(root, browserToolbarPositionPath, fallback: browserToolbarPositionDefault, &snapshot.diagnostics)
         _ = PaneToolbarButtonsSetting.parse(root, diagnostics: &snapshot.diagnostics) // the app reads the root (`current`)
         _ = SidebarSurfaceSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applySidebarSurface`)
-        _ = TitleAreaContrastSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyTitleAreaContrast`)
-        _ = TitleAreaToneSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyTitleAreaTone`)
-        _ = CornerFlushSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyCornerFlush`)
-        _ = TabShapeSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyTabShape`)
-        _ = ToolbarButtonStyleSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyToolbarButtonStyle`)
-        _ = HomeCardStyleSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyHomeCardStyle`)
-        _ = GooeyTabsSetting.parse(root, diagnostics: &snapshot.diagnostics) // applied from the root (`applyGooeyTabs`)
     }
 
     private static func choice<Value: RawRepresentable & CaseIterable>(
@@ -47,19 +40,6 @@ public nonisolated struct ChromePlacementSetting {
     }
 }
 
-/// One key of Rust's `chrome_placement.parse` (`appearance.tabShape`, `gooeyTabs`, `cornerFlush`,
-/// `titleAreaTone`, `titleAreaContrast`): its value (the schema default for a missing or bad value, a
-/// number clamped; absent for an unset or bad `cornerFlush`), adding the key's diagnostics.
-func chromePlacementRead(_ root: JSONValue, _ path: [String], _ diagnostics: inout [SettingsDiagnostic]) -> JSONValue? {
-    let key = path.joined(separator: ".")
-    let reply = SettingsRust.answer("chrome_placement.parse", ["root": root.keeping([path])])
-    diagnostics += (reply["diagnostics"]?.arrayValue ?? []).compactMap { item in
-        guard item["path"]?.stringValue == key, let message = item["message"]?.stringValue else { return nil }
-        return SettingsDiagnostic(kind: .invalidValue, path: key, message: message)
-    }
-    return reply["values"]?[key]
-}
-
 extension SettingsApplier {
     /// Copies the chrome placement keys into `design`, writing only changes.
     public static func applyPlacement(_ snapshot: CmuxConfigSnapshot, to design: DesignSettings) {
@@ -69,16 +49,8 @@ extension SettingsApplier {
         if design.tabBarPosition != snapshot.tabBarPosition { design.tabBarPosition = snapshot.tabBarPosition }
         if design.tabBarOrder != snapshot.tabBarOrder { design.tabBarOrder = snapshot.tabBarOrder }
         if design.browserToolbarPosition != snapshot.browserToolbarPosition { design.browserToolbarPosition = snapshot.browserToolbarPosition }
-        if design.browserShowsLoadingBar != snapshot.browserShowLoadingBar { design.browserShowsLoadingBar = snapshot.browserShowLoadingBar }
         if design.paneBackgrounds != snapshot.paneBackgrounds { design.paneBackgrounds = snapshot.paneBackgrounds }
         applyChromeStyle(snapshot, to: design)
-        applyToolbarButtonStyle(snapshot, to: design)
         applySidebarSurface(snapshot, to: design)
-        applyTitleAreaContrast(snapshot, to: design)
-        applyTitleAreaTone(snapshot, to: design)
-        applyCornerFlush(snapshot, to: design)
-        applyTabShape(snapshot, to: design)
-        applyHomeCardStyle(snapshot, to: design)
-        applyGooeyTabs(snapshot, to: design)
     }
 }

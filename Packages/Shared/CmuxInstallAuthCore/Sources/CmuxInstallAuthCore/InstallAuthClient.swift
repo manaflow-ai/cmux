@@ -325,16 +325,13 @@ public actor InstallAuthClient {
             (status, data) = try await transport.post(path, json: body, bearer: bearer,
                                                       headers: Self.headers(clientVersion: clientVersion))
         } catch {
-            throw InstallAuthError.transport(path: path, urlErrorCode: (error as? URLError)?.code.rawValue)
+            throw InstallAuthError.transport
         }
         guard let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw status == 200 ? InstallAuthError.malformedReply : InstallAuthError.refused("http_\(status)")
         }
         guard (200..<300).contains(status) else {
-            // A refusal names its code at the top (`{"code": ...}`, the auth routes) or inside `error`
-            // (`{"error": {"code": ...}}`, the build-space gate production answers a dev build with): either is
-            // the refusal's name, so a log says `build_space.not_allowed`, not a bare `http_403`.
-            let code = reply["code"] as? String ?? (reply["error"] as? [String: Any])?["code"] as? String
+            let code = reply["code"] as? String
             if code == "client.too_old" {
                 throw InstallAuthError.clientTooOld(minimumVersion: reply["minimum_version"] as? String)
             }

@@ -52,11 +52,6 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// equal ones skip the work.
     var placedClips: [CGRect?]?
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        ResizeBands.register(self) // the divider has priority over a scroller's knob under it
-    }
-
     private let line = CALayer()
     /// The accent band over the line while hovered or dragged (`DividerGlowBand`).
     let glow = DividerGlowBand()
@@ -216,8 +211,6 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// rect did. It needs no tracking area of its own for that.
     override func cursorUpdate(with event: NSEvent) {
         guard cursorRectInBounds.contains(convert(event.locationInWindow, from: nil)) else { return super.cursorUpdate(with: event) }
-        // An overlay that takes the mouse here (a toast over the divider) is on top: no resize cursor on it.
-        if let window, WindowOverlayHost.overlayTakesMouse(in: window, atWindowPoint: event.locationInWindow) { return }
         resizeCursor.set()
         (superview as? ScreenContentView)?.dividerPointer.handleDidShow(resizeCursor)
     }
@@ -240,9 +233,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
-        // Every second click of a run is a double-click: a quick third press (clickCount 3) starts a drag, a fourth
-        // equalizes again, so a person double-clicking twice in a row never gets a stray drag in place of the second.
-        if event.clickCount >= 2, event.clickCount.isMultiple(of: 2) {
+        if event.clickCount == 2 {
             onDrag?(.doubleClick)
             return
         }
@@ -265,8 +256,8 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
 
     /// A right-click anywhere in the handle's grab band opens its divider's menu, a hidden divider's too.
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard !isDragging, let contextMenu else { return NSMenu.withoutSystemItems(super.menu(for: event)) }
-        return NSMenu.withoutSystemItems(contextMenu())
+        guard !isDragging, let contextMenu else { return super.menu(for: event) }
+        return contextMenu()
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -319,15 +310,17 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
             if isEdge {
                 if active {
                     color = Palette.focusRing.withAlphaComponent(isRowEdge ? 0.6 : 0.45)
+                } else if isRowEdge, showsIdleLine {
+                    color = Palette.separator.withAlphaComponent(0.32)
                 } else if showsIdleLine {
-                    // A row or column edge: the split's line at rest, the chrome's one divider.
-                    color = Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider
+                    // A column edge between two columns: the split's line at rest.
+                    color = Palette.surfaceOverride(.splitDivider) ?? Palette.separator
                 } else {
                     color = .clear
                 }
             } else {
                 let idle = !isLineHidden && (showsIdleLine || Palette.surfaceOverride(.splitDivider) != nil)
-                color = active ? Palette.focusRing.withAlphaComponent(0.6) : (idle ? (Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider) : .clear)
+                color = active ? Palette.focusRing.withAlphaComponent(0.6) : (idle ? (Palette.surfaceOverride(.splitDivider) ?? Palette.separator) : .clear)
             }
             Motion.feedback.transaction(.hover) {
                 line.backgroundColor = color.cgColor

@@ -63,7 +63,8 @@ extension ActionRegistry {
     /// Binds every ID as unavailable in this build with `failure`'s reason.
     func bindUnavailable(_ ids: [ActionID], _ failure: ActionFailure) {
         for id in ids {
-            bindUnavailable(id, reason: failure.message)
+            let bound = bindUnavailable(id, reason: failure.message)
+            assert(bound, "\(id) is not in the action catalog")
         }
     }
 }

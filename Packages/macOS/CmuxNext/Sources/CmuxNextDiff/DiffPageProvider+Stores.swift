@@ -54,7 +54,7 @@ extension DiffPageProvider {
             do {
                 try await stores.prefs.setPref(key, to: value)
             } catch {
-                throw PageError.failed(error, code: "cmux.diff.prefs_unavailable")
+                throw PageError(code: "cmux.diff.prefs_unavailable", message: String(describing: error))
             }
             return .object([:])
         default:

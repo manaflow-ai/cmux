@@ -23,79 +23,36 @@ extension LayoutModel {
     @discardableResult
     public func equalize(screen id: ScreenID, viewportWidth: CGFloat?) -> EqualizeResult {
         guard let screen = screens.first(where: { $0.id == id }) else { return .nothingToEqualize }
-        let style = style
-        var widths: [String: Double] = [:]
-        if case .columns(let columns) = screen.layout {
-            for column in columns { widths[column.id.rawValue] = Double(column.minimumSize(style: style).width) }
+        let trees: [SplitNode] = switch screen.layout {
+        case .splits(let root): [root]
+        case .columns(let columns): columns.flatMap(\.trees)
         }
-        let request = EqualizeRequest(layout: screen.layout, zoomed: screen.zoomed, visiblePanes: visiblePanes,
-                                      viewportWidth: viewportWidth.map(Double.init), gap: Double(style.stripGap),
-                                      minimumWidths: widths)
-        guard let reply: EqualizeReply = LayoutRules.call("layout_model_equalize", request),
-              reply.outcome == "equalized" else { return .nothingToEqualize }
-        let values: [DividerDragValue] = reply.values.compactMap { value in
-            if let split = value.split, let ratio = value.ratio { return .ratio(split, ratio) }
-            if let column = value.column, let width = value.width { return .width(column, width) }
-            return nil
+        var values: [DividerDragValue] = []
+        var hasSplits = false
+        for tree in trees {
+            for split in tree.splits {
+                hasSplits = true
+                if let ratio = tree.equalizedRatio(for: split), let current = tree.ratio(of: split), abs(current - ratio) > 1e-6 {
+                    values.append(.ratio(split, ratio))
+                }
+            }
         }
+        var hasColumns = false
+        if !screen.zoomed, case .columns(let columns) = screen.layout {
+            let style = style
+            let visibleColumns = Set(columns.filter { $0.root.panes.contains(where: visiblePanes.contains) }.map(\.id))
+            let equalizer = ColumnEqualizer(columns: columns, visible: visibleColumns, viewportWidth: viewportWidth ?? 0,
+                                            gap: style.stripGap) { $0.minimumSize(style: style).width }
+            let shared = DockStripGeometry.docks(columns)
+            hasColumns = shared.scrolling.filter { $0.dock == nil }.count
+                + [shared.left, shared.right].compactMap { $0 }.filter { $0.dock?.mode == .docked }.count > 1
+            values += equalizer.resizes.map { .width($0.column, $0.width) }
+        }
+        guard hasSplits || hasColumns else { return .nothingToEqualize }
         guard !values.isEmpty else { return .equalized }
         let change = EndedValues(values)
         guard change.canSend(in: self) else { return .refused }
         explicitReflowUntil = ProcessInfo.processInfo.systemUptime + Self.explicitReflowWindow
         return change.send(in: self) ? .equalized : .refused
     }
-
-    /// Equalizes the same-axis chain holding `split` (a divider's double-click): every cell of that chain, on both sides
-    /// of the divider and above or below it in the tree, gets an equal share (``EvenSplitRatios``). Setting only
-    /// `split`'s own ratio assumed every nested same-axis split was even already, so a chain with one dragged split
-    /// stayed uneven (#57175). With `geometry` (the screen as laid out) the shares are sized for the chain's container,
-    /// so a cell whose panes need more than an even share keeps its minimum and the other cells still end equal
-    /// (``EvenSplitRatios/changes(equalizing:extent:style:)``); without it, leaf counts. The ratios go out as one change
-    /// (one undo step). An explicit equalize springs (`explicitReflowUntil`); the sizing that follows a split or a close
-    /// moves with that gesture instead.
-    public func equalizeSplit(_ split: SplitID, geometry: ScreenGeometry? = nil) {
-        guard let tree = screens.lazy.compactMap({ $0.layout.tree(containing: split) }).first,
-              let top = EvenSplitRatios.chainTop(of: split, in: tree) else { return }
-        send(Self.evenChanges(top, geometry: geometry, style: style))
-    }
-
-    /// The changes that even the chain under `top`: sized for its container in `geometry` when it has one there.
-    static func evenChanges(_ top: SplitNode, geometry: ScreenGeometry?, style: LayoutStyle) -> [SplitRatioChange] {
-        guard case let .split(id, axis, _, _, _) = top else { return [] }
-        if let container = geometry?.dividers.first(where: { $0.id == id })?.container {
-            return EvenSplitRatios.changes(equalizing: top, extent: container.size.extent(along: axis), style: style)
-        }
-        return EvenSplitRatios.changes(equalizing: top, axis: axis)
-    }
-
-    private func send(_ changes: [SplitRatioChange]) {
-        guard !changes.isEmpty else { return }
-        let change = EndedValues(changes.map { .ratio($0.split, $0.ratio) })
-        guard change.canSend(in: self) else { return }
-        explicitReflowUntil = ProcessInfo.processInfo.systemUptime + Self.explicitReflowWindow
-        change.send(in: self)
-    }
-}
-
-/// `layout_model_equalize` of cmux-layout-reducer (`schemas/layout-model/vectors.json`): even ratios for every split
-/// and, on an unzoomed columns screen, the same width for every column the window shows side by side.
-private nonisolated struct EqualizeRequest: Encodable {
-    var layout: ScreenLayout
-    var zoomed: Bool
-    var visiblePanes: Set<PaneID>
-    var viewportWidth: Double?
-    var gap: Double
-    var minimumWidths: [String: Double]
-}
-
-private nonisolated struct EqualizeReply: Decodable {
-    struct Value: Decodable {
-        var split: SplitID?
-        var ratio: Double?
-        var column: ColumnID?
-        var width: Double?
-    }
-
-    var outcome: String
-    var values: [Value]
 }

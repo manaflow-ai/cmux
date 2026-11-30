@@ -1,4 +1,3 @@
-import Darwin
 import os
 import CmuxNextCompat
 
@@ -26,37 +25,22 @@ extension MainThreadWatchdog {
     /// per `hangReportInterval`. Watchdog thread only.
     func reportHang(beat: UInt64, elapsedNanos: UInt64, now: UInt64, sampler: ThreadStackSampler?, lastReportNanos: inout UInt64?) {
         let duration = Duration.nanoseconds(Int64(clamping: elapsedNanos))
-        lastHangUptime.store(now, ordering: .releasing)
-        // Our code or the Mac: main-thread CPU against wall time so far, and the host load (StallVerdict).
-        let cpu = mainThreadCPU(sinceBeat: beat).map { Duration.nanoseconds(Int64(clamping: $0)) }
-        let host = stallHost(beat: beat)
-        let verdict = StallVerdict.classify(wall: duration, mainThreadCPU: cpu, host: host)
-        let cause = StallCause.classify(verdict: verdict, wall: duration, mainThreadCPU: cpu,
-                                        processCores: stallProcessCores(beat: beat), host: host)
-        logger.fault("main thread hang: busy \(duration.fractionalMilliseconds, format: .fixed(precision: 0)) ms and counting, \(verdict.rawValue, privacy: .public) (\(cause?.rawValue ?? "unknown", privacy: .public)): main thread cpu \(cpu?.fractionalMilliseconds ?? -1, format: .fixed(precision: 0)) ms, host load \(host?.one ?? -1, format: .fixed(precision: 1)) on \(host?.cores ?? 0) cores")
+        logger.fault("main thread hang: busy \(duration.fractionalMilliseconds, format: .fixed(precision: 0)) ms and counting")
         let due = lastReportNanos.map { now >= $0 &+ hangIntervalNanos } ?? true
         let sink = due ? onHang : nil
         let recorder = episodes
         guard sink != nil || recorder != nil else { return }
         // A fresh sample: the stall sample is from the first threshold, this one from the hang.
-        // Taken only while the stall still runs: the beat is read while the main thread is suspended. A stall the
-        // main thread is already ending is over: a sample now would catch its heartbeat logging it, and would
-        // overwrite the stall sample it is about to copy, so the hang keeps that stall sample instead.
-        var stillBlocked = endingBeat.load(ordering: .acquiring) != beat
-        var open = BlockingOpenCall.none
-        let sampled = stillBlocked ? sampler?.sample { _ in
-            stillBlocked = beatSequence.load(ordering: .acquiring) == beat && endingBeat.load(ordering: .acquiring) != beat
-            open = BlockingOpenCall.current()  // two atomic loads: safe while the main thread is suspended
-        } ?? [] : []
-        let addresses = stillBlocked ? sampled : stallSample(beat: beat, sampler: sampler)
-        let blockingCall = stillBlocked ? (sampler == nil ? BlockingOpenCall.current() : open).summary : nil
-        var hangLoad = load(beat: beat, cpuNanos: mainThreadCPU(sinceBeat: beat))
-        hangLoad.blockingCall = blockingCall
+        // Taken only while the stall still runs: the beat is read while the main thread is suspended.
+        var stillBlocked = true
+        let sampled = sampler?.sample { _ in stillBlocked = beatSequence.load(ordering: .acquiring) == beat } ?? []
+        let addresses = stillBlocked ? sampled : []
         let others = sampler.map { ThreadStackSampler.sampleOtherThreads(excluding: $0.thread) } ?? []
-        recorder?.begin(beat: beat, elapsed: duration, main: addresses, others: others, load: hangLoad)
+        recorder?.begin(beat: beat, elapsed: duration, main: addresses, others: others,
+                        load: load(beat: beat, cpuNanos: mainThreadCPU(sinceBeat: beat)))
         if let sink {
             lastReportNanos = now
-            sink(Hang(duration: duration, addresses: addresses, otherThreads: others, blockingCall: blockingCall))
+            sink(Hang(duration: duration, addresses: addresses, otherThreads: others))
         }
     }
 
@@ -93,59 +77,13 @@ extension MainThreadWatchdog {
         return (end.nanos, end.cpuNanos)
     }
 
-    /// The host load the stall of `beat` is judged by: the highest read since the watchdog first
-    /// sampled it (each checkpoint and its end read again), so a hang that began in a load storm
-    /// stays `starved` when the storm is over by its end; the load now for any other beat.
-    func stallHost(beat: UInt64) -> HostLoad? {
-        let now = HostLoad.current()
-        return stallEvents.withLock { base in
-            guard base?.beat == beat else { return now }
-            let peak = HostLoad.peak(base?.host, now)
-            base?.host = peak
-            return peak
-        }
-    }
-
-    /// This process's CPU in cores since the watchdog first sampled the stall of `beat`; nil for
-    /// any other beat or when unread (``StallCause``: a starved stall's own queues or the host).
-    func stallProcessCores(beat: UInt64) -> Double? {
-        guard let counts = stallEvents.withLock({ $0?.beat == beat ? $0?.counts : nil }) else { return nil }
-        return counts.processCores(to: TaskEventCounts.current())
-    }
-
-    /// The hang of `beat`'s load so far: the main thread's CPU (`cpuNanos`), the process's
-    /// page-ins and the host's memory since the watchdog first sampled the stall, and the most
-    /// host load seen meanwhile. Watchdog thread only.
+    /// The hang of `beat`'s load so far: the main thread's CPU (`cpuNanos`) and the process's
+    /// page-ins since the watchdog first sampled the stall. Watchdog thread only.
     func load(beat: UInt64, cpuNanos: UInt64?) -> HangLoad {
         let cpu = cpuNanos.map { Duration.nanoseconds(Int64(clamping: $0)) }
-        let host = stallHost(beat: beat)
         guard let base = stallEvents.withLock({ $0 }), base.beat == beat, let counts = base.counts else {
-            return HangLoad(mainThreadCPU: cpu, host: host)
+            return HangLoad(mainThreadCPU: cpu)
         }
-        var load = counts.load(to: TaskEventCounts.current(), cpu: cpu)
-        load.host = host
-        if let start = base.memory, let now = HostMemory.current() { load.memory = HostMemoryDelta(from: start, to: now) }
-        return load
-    }
-
-    /// The stack sampled during the stall of `beat` (the watchdog's own publish), for a hang seen only once
-    /// that stall was ending: empty when none was. Watchdog thread only: it alone writes the sampler's buffer.
-    func stallSample(beat: UInt64, sampler: ThreadStackSampler?) -> [UInt] {
-        guard let sampler, publishedSampleBeat.load(ordering: .acquiring) == beat else { return [] }
-        return sampler.copy(count: publishedSampleCount.load(ordering: .relaxed))
-    }
-
-    static func nanos(_ duration: Duration) -> UInt64 {
-        UInt64(clamping: max(duration.wholeMilliseconds, 1)).saturatingMultiplication(1_000_000)
-    }
-
-    static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-
-    /// Main-thread CPU used since heartbeat `beat` began the stall (its
-    /// `beatCPUNanos` stamp); nil when the reading failed or `beat` ended.
-    func mainThreadCPU(sinceBeat beat: UInt64) -> UInt64? {
-        let start = beatCPUNanos.load(ordering: .acquiring)
-        guard beatSequence.load(ordering: .acquiring) == beat, let now = busy.mainThreadCPUNanos() else { return nil }
-        return now > start ? now - start : 0
+        return counts.load(to: TaskEventCounts.current(), cpu: cpu)
     }
 }

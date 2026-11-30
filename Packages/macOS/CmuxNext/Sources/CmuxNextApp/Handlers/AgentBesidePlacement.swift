@@ -27,15 +27,6 @@ enum AgentBesidePlacement {
         case failed(ActionWorkFailure?)
     }
 
-    /// The tab an agent's new tab goes right after in a pane it lands in (`tabs`, in strip order): agent `session`'s
-    /// latest tab there (`sessions`, the session that last drove each tab, by tab id), else the pane's `selected` tab;
-    /// nil keeps the strip's end. The CLI sends the same slot to the daemon as `after` (cli/beside.rs `anchor_tab`;
-    /// Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
-    static func anchor(in tabs: [TabModel], session: String?, sessions: [String: String], selected: TabModel?) -> TabModel? {
-        if let session, let own = tabs.last(where: { sessions[$0.id] == session }) { return own }
-        return selected.flatMap { selected in tabs.first { $0 === selected } }
-    }
-
     /// How long the move waits for the new tab: its open, then the store's echo.
     static let openLimit: Duration = .seconds(30)
 
@@ -138,15 +129,18 @@ enum AgentBesidePlacement {
                 return nil
             }
             if let chatID, let (chat, home) = services.locateTab(chatID, onMachine: machineID), home === anchor, let content = lone?.workspace {
-                // The new tab is in the chat's pane, unselected: the chat docks, the tab stays. The dock
-                // is one layout change: the frame that shows it shows the chat in its dock and the tab's
-                // pane right of it.
+                // The new tab is in the chat's pane, unselected: the chat docks, the tab stays. The
+                // chat stays where it shows; only the tab's pane comes in, from the right.
+                if let lone { content.layoutModel.handOffContent(of: lone.layoutPaneID) }
                 let docked = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                     TabMoves.toNewDockColumn(chat, anchor: anchor, edge: .left, role: .agentChat, services: services) {
                         done.resume(returning: $0)
                     }
                 }
-                guard docked else { return "beside-caller: the chat did not dock (see the app log)" }
+                guard docked else {
+                    content.layoutModel.cancelContentHandoff()
+                    return "beside-caller: the chat did not dock (see the app log)"
+                }
                 moved = true
                 // Keyboard focus stays in the chat, now in its dock; a person's click focuses the tab.
                 // Not when the person acted since the run began: their focus stays where they put it.

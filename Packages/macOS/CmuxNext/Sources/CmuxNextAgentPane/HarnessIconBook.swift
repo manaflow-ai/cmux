@@ -1,5 +1,3 @@
-public import CmuxNextCompat
-public import CmuxNextWakeups
 public import CmuxNextDaemon
 public import Foundation
 public import Observation
@@ -10,7 +8,7 @@ public import Observation
 /// icon shows on them as the daemon announces it.
 ///
 /// ```swift
-/// let book = HarnessIconBook(work: work, build: build, mock: false)
+/// let book = HarnessIconBook(environment: { QuitAgents.environment(services) })
 /// book.start()
 /// ```
 @MainActor
@@ -19,24 +17,14 @@ public final class HarnessIconBook {
     /// The icons of the last reply; ``HarnessIcons/none`` until acpmux answered.
     public private(set) var icons: HarnessIcons = .none
 
-    @ObservationIgnored private let environment: @Sendable () -> AcpmuxEnvironment?
-    @ObservationIgnored private let work: BackgroundWork
+    @ObservationIgnored private let environment: @MainActor () -> AcpmuxEnvironment?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var loop: Task<Void, Never>?
 
-    /// The app's resolver runs on the blocking file lane, including executable and signature checks.
-    /// `kept`: the last launch's icons (``seed(_:)``), drawn until acpmux answers.
-    public convenience init(work: BackgroundWork, build: BuildIdentity?, mock: Bool, kept: HarnessIcons = .none) {
-        self.init(work: work, environment: { AcpmuxEnvironment.app(build: build, mock: mock) })
-        seed(kept)
-    }
-
     /// - Parameters:
-    ///   - work: The app's bounded blocking lanes; resolution never runs on the caller's actor.
     ///   - environment: This Mac's acpmux, or nil while it is not known yet.
     ///   - clock: The reconnect delay's clock (tests pass their own).
-    public init(work: BackgroundWork, environment: @escaping @Sendable () -> AcpmuxEnvironment?, clock: any Clock<Duration> = ContinuousClock()) {
-        self.work = work
+    public init(environment: @escaping @MainActor () -> AcpmuxEnvironment?, clock: any Clock<Duration> = ContinuousClock()) {
         self.environment = environment
         self.clock = clock
     }
@@ -54,42 +42,17 @@ public final class HarnessIconBook {
     }
 
     /// Takes the icons of one `_acpmux/harnesses` reply; observers hear only a change.
-    /// - Parameter next: The reply's icons, decoded off the main actor (``decode(_:using:)``).
-    public func apply(_ next: HarnessIcons) {
-        answered = true
+    /// - Parameter reply: The decoded reply.
+    public func apply(harnessesReply reply: [String: Any]) {
+        let next = HarnessIcons(harnessesReply: reply)
         if next != icons { icons = next }
-    }
-
-    /// The icons the last launch's chat tabs drew (`KeptChatFaces.harnessIcons`), laid in before acpmux's first
-    /// reply so a relaunch draws each chat's harness icon in its first frame. A reply already read wins; the
-    /// first reply replaces these, and observers hear it only when it differs.
-    /// - Parameter kept: The kept icons.
-    public func seed(_ kept: HarnessIcons) {
-        guard icons == .none, kept != .none, !answered else { return }
-        icons = kept
-    }
-
-    /// Whether an acpmux reply has been applied: a kept seed never covers it.
-    @ObservationIgnored private var answered = false
-
-    func resolveEnvironment() async -> AcpmuxEnvironment? {
-        try? await work.run(.userVisible, mayBlock: .files, environment)
-    }
-
-    /// Decodes a reply on the CPU lane: image icons are inline base64, so parsing the reply on the
-    /// main actor stalled it (hang-watch 8a1dbcadaa, cmuxterm-hq#11534).
-    /// - Parameters:
-    ///   - data: The reply's JSON bytes.
-    ///   - decode: The decoder (tests pass one that records its thread).
-    func decode(_ data: Data, using decode: @escaping @Sendable (Data) -> HarnessIcons? = { HarnessIcons(harnessesReplyData: $0) }) async -> HarnessIcons? {
-        (try? await work.run(.userVisible, mayBlock: .cpu) { decode(data) }) ?? nil
     }
 
     private func follow() async {
         var delay: Duration = .seconds(1)
         // wakeup-allow: each pass awaits the daemon's watch (event-driven) or the bounded reconnect delay below
         while !Task.isCancelled {
-            if let environment = await resolveEnvironment(), !Task.isCancelled, await refresh(environment) {
+            if let environment = environment(), await refresh(environment) {
                 delay = .seconds(1)
                 for await _ in Self.changes(environment) {
                     _ = await refresh(environment)
@@ -103,8 +66,9 @@ public final class HarnessIconBook {
     }
 
     private func refresh(_ environment: AcpmuxEnvironment) async -> Bool {
-        guard let data = try? await environment.harness(.list), let next = await decode(data) else { return false }
-        apply(next)
+        guard let data = try? await environment.harness(.list),
+              let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        apply(harnessesReply: reply)
         return true
     }
 
