@@ -755,7 +755,7 @@ note() { printf '%s\n' "$*" | tee -a "$summary"; }
 # module file ... was built", exit 65) is cleared and built ONE more time, as the Demo build in $dd is. All three
 # UI build sites use it (mode ui-build, test ui='s one build, the build beside the Demo build, and the duress=,
 # cold-suite and profile builds): only one had a retry, and #63553's verify at 0ddb715 failed sim 1 on the build
-# beside the Demo build (aws-m4pro-7, no test ran). scripts/ci/tests/ios-sim-ui-build-stale-pcm.test.sh fails on
+# beside the Demo build (no test ran). scripts/ci/tests/ios-sim-ui-build-stale-pcm.test.sh fails on
 # a build-for-testing outside it.
 ui_build_for_testing() {
   local s=0
