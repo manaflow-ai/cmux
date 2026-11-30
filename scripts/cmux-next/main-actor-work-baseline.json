@@ -734,7 +734,7 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/DeviceDirectory.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsent.swift": {
+ "Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentModel+Page.swift": {
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift": {
