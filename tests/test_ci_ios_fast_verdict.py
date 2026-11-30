@@ -728,7 +728,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("success() || failure()", record["if"])
         router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())["jobs"]
         status = router["ios-fast-status"]
-        self.assertEqual(status["needs"], ["route", "pipeline"])
+        self.assertEqual(status["needs"], ["route", "fast-gates", "pipeline"])
         self.assertIn("needs.route.outputs.ios_status == 'pending'", status["if"])
         self.assertEqual(status["permissions"]["statuses"], "write")
         # The route's checkout is not its first step (a deadline step leads it): find it by its action.
