@@ -571,6 +571,7 @@ impl ServerConnection {
             }
         };
         let generation = next.generation();
+        let duplicate_window = next.duplicate_window_left();
         let previous = std::mem::replace(&mut *current, next);
         drop(lifecycle.resume_expiry_task.take());
         lifecycle.disconnected_generation = None;
@@ -594,7 +595,14 @@ impl ServerConnection {
         // session and generation are fully published. The detached bounded
         // cleanup keeps cancellation from stranding the old carrier and never
         // delays or closes the replacement.
+        // RFD 0164 A5 (`CMUX_REMOTE_DUPLICATE_MS`): the new session also reads and copies
+        // interactive frames onto the old carrier, so the old session only stops reading now
+        // and closes when the window ends. Off, this is `None` and nothing waits.
+        let duplicate_window = duplicate_window.filter(|_| previous.retire_reader());
         tokio::spawn(async move {
+            if let Some(window) = duplicate_window {
+                tokio::time::sleep(window).await;
+            }
             let _ = tokio::time::timeout(TERMINAL_CLOSE_TIMEOUT, previous.close()).await;
         });
         Ok(())
@@ -1828,7 +1836,7 @@ pub async fn serve_unix_with_shutdown(
                             continue;
                         }
                     };
-                    let Ok(peer) = stream.peer_cred() else { continue };
+                    let Ok(peer_uid) = cmux_unix_socket::peer_uid(&stream) else { continue };
                     let owner = unsafe { libc::geteuid() };
                     let (reader, writer) = stream.into_split();
                     let link = crate::provider::LengthDelimitedLink::new(
@@ -1839,7 +1847,7 @@ pub async fn serve_unix_with_shutdown(
                     );
                     let Some(inbound) = InboundLink::same_owner_kernel_peer(
                         Box::new(link),
-                        peer.uid(),
+                        peer_uid,
                         owner,
                     ) else {
                         continue;
