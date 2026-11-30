@@ -436,7 +436,10 @@ fn a_host_says_it_has_no_remote_claude_sign_in_exactly_when_create_would_refuse(
     std::fs::write(dir.join("claude"), "team\n").unwrap();
     assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "a team choice");
     std::fs::write(dir.join("claude"), "own\n").unwrap();
-    assert!(remote_sign_in_missing(&m.root, &m.home, &none, true), "an own choice signs nothing in");
+    assert!(
+        remote_sign_in_missing(&m.root, &m.home, &none, true),
+        "an own choice signs nothing in"
+    );
     std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
         .unwrap();
     assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "signed in");

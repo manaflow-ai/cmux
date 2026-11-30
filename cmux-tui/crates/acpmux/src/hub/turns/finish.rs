@@ -297,7 +297,11 @@ impl Hub {
             // through the forwarder (`joined_forward.rs`), so restart it rather than fail every
             // send the same way.
             let chose_team = tokio::task::spawn_blocking(|| {
-                crate::joined_model_plane::may_opt_in(&std::collections::BTreeMap::new(), "CMUX_CLAUDE_AUTH", "claude")
+                crate::joined_model_plane::may_opt_in(
+                    &std::collections::BTreeMap::new(),
+                    "CMUX_CLAUDE_AUTH",
+                    "claude",
+                )
             })
             .await
             .unwrap_or(false);

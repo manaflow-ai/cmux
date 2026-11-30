@@ -112,8 +112,11 @@ pub async fn serve_for_tests(listener: tokio::net::TcpListener, origin: String) 
         .read_timeout(READ_TIMEOUT)
         .build()
         .expect("client");
-    serve_with(listener, Arc::new(move || Some(Upstream { origin: origin.clone(), client: client.clone() })))
-        .await;
+    serve_with(
+        listener,
+        Arc::new(move || Some(Upstream { origin: origin.clone(), client: client.clone() })),
+    )
+    .await;
 }
 
 /// Accept on `listener` until it fails, each connection served with `resolve`.
@@ -189,13 +192,23 @@ async fn forward(request: Request<Incoming>, resolve: Resolve, peer: SocketAddr)
             );
         }
     };
-    if cmux_egress::check(upstream.origin.trim_start_matches("https://"), "acpmux::joined_forward").is_err() {
-        return answer(StatusCode::FORBIDDEN, "cmux: the hub's host is not allowed by this machine's egress list");
+    if cmux_egress::check(upstream.origin.trim_start_matches("https://"), "acpmux::joined_forward")
+        .is_err()
+    {
+        return answer(
+            StatusCode::FORBIDDEN,
+            "cmux: the hub's host is not allowed by this machine's egress list",
+        );
     }
     let (parts, body) = request.into_parts();
     let body = match http_body_util::Limited::new(body, MAX_BODY).collect().await {
         Ok(collected) => collected.to_bytes(),
-        Err(_) => return answer(StatusCode::PAYLOAD_TOO_LARGE, "cmux: request body too large or cut off"),
+        Err(_) => {
+            return answer(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "cmux: request body too large or cut off",
+            );
+        }
     };
     let mut headers = reqwest::header::HeaderMap::new();
     for (name, value) in &parts.headers {
@@ -210,16 +223,24 @@ async fn forward(request: Request<Incoming>, resolve: Resolve, peer: SocketAddr)
             headers.append(name, value);
         }
     }
-    if let Ok(value) = reqwest::header::HeaderValue::from_str(&crate::joined_model_plane::header_value()) {
+    if let Ok(value) =
+        reqwest::header::HeaderValue::from_str(&crate::joined_model_plane::header_value())
+    {
         headers.insert(crate::joined_model_plane::HEADER, value);
     }
-    let method = if parts.method == Method::POST { reqwest::Method::POST } else { reqwest::Method::GET };
+    let method =
+        if parts.method == Method::POST { reqwest::Method::POST } else { reqwest::Method::GET };
     let url = format!("{}{target}", upstream.origin);
     let sent = upstream.client.request(method, &url).headers(headers).body(body).send().await;
     let mut reply = match sent {
         Ok(reply) => reply,
         Err(e) => {
-            tracing::warn!(code = "joined_forward.upstream_failed", timeout = e.is_timeout(), connect = e.is_connect(), "joined route forwarder: upstream failed");
+            tracing::warn!(
+                code = "joined_forward.upstream_failed",
+                timeout = e.is_timeout(),
+                connect = e.is_connect(),
+                "joined route forwarder: upstream failed"
+            );
             return answer(StatusCode::BAD_GATEWAY, "cmux: the team route's hub did not answer");
         }
     };

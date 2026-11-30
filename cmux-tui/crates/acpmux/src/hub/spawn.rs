@@ -737,7 +737,8 @@ impl Hub {
         // in), rather than start Direct and answer "Not logged in" every turn (2026-11-28:
         // `acpmux new --machine HOST -m claude/opus` from a peer). Keychain sign-ins are never
         // read, so not on macOS. One that chose team takes the forwarder (below).
-        let claude_remote_joined = sandboxed_remote && claude_unchosen && !cfg!(target_os = "macos");
+        let claude_remote_joined =
+            sandboxed_remote && claude_unchosen && !cfg!(target_os = "macos");
         let resolved = match (claude_on_cloud
             || claude_join.is_some()
             || claude_unchosen
