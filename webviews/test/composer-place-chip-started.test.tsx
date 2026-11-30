@@ -71,10 +71,7 @@ afterEach(() => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
-  for (const popup of dom.window.document.querySelectorAll(
-    ".acpmux-cols, .acpmux-quick-menu",
-  ))
-    popup.remove();
+  for (const popup of dom.window.document.querySelectorAll(".acpmux-cols, .acpmux-quick-menu")) popup.remove();
 });
 
 afterAll(async () => {
@@ -107,8 +104,7 @@ function snapshot(turnCount: number): Snapshot {
 
 async function render(shot: Snapshot) {
   const { createRoot } = await import("react-dom/client");
-  const { QueryClient, QueryClientProvider } =
-    await import("@tanstack/react-query");
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
   root ??= createRoot(host);
   await act(async () => {
@@ -119,13 +115,7 @@ async function render(shot: Snapshot) {
           chips={() => null}
           onSend={() => undefined}
           onStop={() => undefined}
-          placeControl={
-            <button
-              type="button"
-              data-test-place=""
-              aria-label="where this chat runs"
-            />
-          }
+          placeControl={<button type="button" data-test-place="" aria-label="where this chat runs" />}
         />
       </QueryClientProvider>,
     );
@@ -145,7 +135,5 @@ test("a started chat draws its place control in the composer's foot row", async 
 
 test("a new chat's place control stays out of the foot row (the strip owns it there)", async () => {
   await render(snapshot(0));
-  expect(
-    places().filter((each) => each.closest(".acpmux-composer-foot")),
-  ).toHaveLength(0);
+  expect(places().filter((each) => each.closest(".acpmux-composer-foot"))).toHaveLength(0);
 });

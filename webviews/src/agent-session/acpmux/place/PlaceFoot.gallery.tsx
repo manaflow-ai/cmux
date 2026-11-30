@@ -25,10 +25,7 @@ function Stage({ place }: Props) {
         boxSizing: "border-box",
       }}
     >
-      <form
-        className="acpmux-composer"
-        onSubmit={(event) => event.preventDefault()}
-      >
+      <form className="acpmux-composer" onSubmit={(event) => event.preventDefault()}>
         <div className="acpmux-composer-box" data-gallery-box="">
           <textarea aria-label="Prompt" placeholder="Ask anything" rows={2} />
         </div>
