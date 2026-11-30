@@ -49,7 +49,9 @@ def codex_login(now: float | None = None) -> str:
     def b64(o: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
 
-    claims = {"email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
+    # aud: the Codex app's client id; the app's chatgpt import refuses an id_token for another client
+    # (cmux-tui/crates/acpmux/src/chatgpt/mod.rs CODEX_CLIENT_ID).
+    claims = {"aud": "app_EMoamEEZ73f0CkXaXp7hrann", "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
 
