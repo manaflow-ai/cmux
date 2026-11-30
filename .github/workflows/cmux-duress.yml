@@ -39,6 +39,9 @@ on:
       - "scripts/ghostty-zig-version.sh"
       - "scripts/ci/zig-tarballs.sha256"
       - "tests/test_cmux_duress_workflow.py"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/cargo-build-r2/action.yml"
+      - "scripts/ci/cargo_target_strip.py"
   workflow_dispatch:
 
 permissions: {}

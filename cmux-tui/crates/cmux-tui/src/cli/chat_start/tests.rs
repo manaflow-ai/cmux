@@ -1677,6 +1677,32 @@ fn a_failing_cmux_acp_keeps_its_pretty_answer() {
     assert_eq!(error["details"]["answer"]["timedOut"], true, "{error}");
 }
 
+/// A refusal acpmux says may be asked again stays retryable (chat-move readback pass 5, run
+/// 46331554035: `auto.unreachable` with `retryable: true` read back as `retryable: false`); one
+/// that says nothing is not.
+#[test]
+fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
+    let run = |script: &str| {
+        let mut shell = cmux_process::Command::new("/bin/sh");
+        shell.args(["-c", script]);
+        joined::run_acp(shell, &["session", "place"], None, Duration::from_secs(60)).unwrap_err()
+    };
+    let again = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.unreachable","retryable":true},"retryable":true}}' >&2; exit 1"#,
+    );
+    assert_eq!(
+        (again["code"].as_str(), &again["retryable"]),
+        (Some("acpmux.failed"), &json!(true)),
+        "{again}"
+    );
+    let final_ = run(
+        r#"printf '%s' '{"error":{"code":"runtime","data":{"reason":"auto.off","retryable":false}}}' >&2; exit 1"#,
+    );
+    assert_eq!(final_["retryable"], json!(false), "{final_}");
+    let plain = run("echo boom >&2; exit 1");
+    assert_eq!(plain["retryable"], json!(false), "{plain}");
+}
+
 /// Door A timing run (huge-blue/doora-timing, 2026-11-16): `cmux device add` printed
 /// `cmux chat --on doora-vm-1 --prompt '…'`, and on a Mac with no cmux session running that
 /// line failed in 0 s with "cannot connect to cmux session": the catalog read had no app to
