@@ -2533,6 +2533,16 @@ pub fn hop_stats(session_id: &str, dialer: bool) -> Option<crate::link_stat::Hop
 mod tests {
     use super::*;
 
+    /// A newer peer's roam message decodes to `Unknown` (skipped), and a known one still
+    /// decodes (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_peers_roam_message_decodes_to_unknown() {
+        let unknown: RoamMessage = serde_json::from_str(r#"{"t":"path-probe","n":3}"#).unwrap();
+        assert_eq!(unknown, RoamMessage::Unknown);
+        let ack: RoamMessage = serde_json::from_str(r#"{"t":"ack","generation":4}"#).unwrap();
+        assert_eq!(ack, RoamMessage::Ack { generation: 4 });
+    }
+
     /// An answer-side session with `endpoints`, no tunnel (`net` none), and
     /// its announcements collected.
     async fn offering(

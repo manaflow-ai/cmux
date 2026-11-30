@@ -99,3 +99,16 @@ impl Frame {
         line
     }
 }
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer fork's frame decodes to `Unknown` (skipped by the reader); known frames still
+    /// decode.
+    #[test]
+    fn a_newer_forks_frame_decodes_to_unknown() {
+        assert_eq!(serde_json::from_str::<Frame>(r#""heartbeat""#).unwrap(), Frame::Unknown);
+        assert_eq!(serde_json::from_str::<Frame>(r#"{"out":"hi"}"#).unwrap(), Frame::Out("hi".into()));
+    }
+}
