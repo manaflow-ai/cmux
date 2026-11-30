@@ -219,6 +219,7 @@ mod tests {
             state_since_ms: since,
             dirty_base: false,
             own_mem: false,
+            lost: None,
         }
     }
 

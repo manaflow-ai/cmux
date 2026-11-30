@@ -70,6 +70,7 @@ dependencies = [
  "cmux-pool-pod",
  "cmux-presence",
  "cmux-process",
+ "cmux-pty",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",

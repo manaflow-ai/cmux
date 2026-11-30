@@ -9,7 +9,7 @@ use super::Slot;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "after_compaction_tests.rs"]
 mod after_compaction_tests;
 
