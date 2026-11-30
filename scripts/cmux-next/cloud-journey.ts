@@ -485,6 +485,17 @@ export function preclaimPublicMeta(): Record<string, string> {
 /** The step a throw outside every step is recorded as (Journey.unrecorded). */
 export const UNRECORDED_THROW_STEP = "journey stopped outside a step";
 
+/** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
+export function stepErrorRetryable(error: unknown): boolean {
+  const m = String((error as Error)?.message ?? error);
+  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
+}
+/** A retryable step runs once more; a run retries at most this many steps, so a broken platform stays bounded. */
+export const STEP_RETRY_CAP = Number(process.env.CLOUD_JOURNEY_STEP_RETRY_CAP ?? 3);
+/** The pause before a step's retry (CLOUD_JOURNEY_STEP_RETRY_DELAY_MS, read at each retry). */
+const stepRetryDelayMs = () => Number(process.env.CLOUD_JOURNEY_STEP_RETRY_DELAY_MS ?? 5000);
+export const STEP_RETRY_NOTE = "retried once after a retryable error";
+
 export class Journey {
   readonly steps: Step[] = [];
   readonly guestDiagnostics: GuestDiagnostics[] = [];
@@ -504,7 +515,23 @@ export class Journey {
     const notes: string[] = [];
     const withNotes = (detail: string) => (notes.length ? `${detail}; ${[...new Set(notes)].join("; ")}` : detail);
     try {
-      const { value, detail } = await stepNotes.run(notes, fn);
+      let out: { value: T; detail: string };
+      try {
+        out = await stepNotes.run(notes, fn);
+      } catch (first) {
+        // A step the platform answered retryable:true (acpmux restarting, credentials.pending, mutation.indeterminate,
+        // a create that never settled on provider.unavailable) runs once more, loudly; a second fail stays red.
+        // Runs 46430509188, 46428483661, 46411369856 each went red on one such step and rolled staging back.
+        // A step whose API client already asked again (owner.unreachable, notes) is not run a third time.
+        if (!stepErrorRetryable(first) || notes.length > 0 || this.stepRetries >= STEP_RETRY_CAP) throw first;
+        this.stepRetries++;
+        const why = String((first as Error)?.message ?? first).replace(/\s+/g, " ").slice(0, 300);
+        console.log(`::warning title=Cloud journey step retried::${name} failed with a retryable error after ${Date.now() - t0} ms; running it once more: ${scrub(why, this.secrets)}`);
+        notes.push(`${STEP_RETRY_NOTE}: ${why.slice(0, 160)}`);
+        await sleep(stepRetryDelayMs());
+        out = await stepNotes.run(notes, fn);
+      }
+      const { value, detail } = out;
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
@@ -513,6 +540,8 @@ export class Journey {
       throw error;
     }
   }
+  /** Steps run a second time on a retryable error in this run (at most STEP_RETRY_CAP). */
+  stepRetries = 0;
   /** Errors a step recorded as its fail before rethrowing: the run's catch records any other throw (unrecorded). */
   private readonly recordedThrows = new WeakSet<object>();
   /**
