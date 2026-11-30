@@ -2753,6 +2753,7 @@
             "rows" : [
               "experiments.lookDescriptions",
               "experiments.forumCallCard",
+              "experiments.findGlass",
               "experiments.terminalHistoryFind",
               "experiments.cloudToggle",
               "experiments.introWalk",
@@ -2788,7 +2789,6 @@
               "experiments.toastsV2",
               "experiments.quietToasts",
               "experiments.themedPrompts",
-              "experiments.findGlass",
               "experiments.toastGlass",
               "experiments.attachmentTypeIcons"
             ],
@@ -136613,167 +136613,6 @@
     },
     {
       "accepts" : [
-        "phrase",
-        "name",
-        "tagged"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.lookDescriptions.phrase",
-            "text" : "A: One Short Phrase"
-          },
-          "value" : "phrase"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.lookDescriptions.name",
-            "text" : "B: Name Only"
-          },
-          "value" : "name"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.lookDescriptions.tagged",
-            "text" : "C: Phrase and Tag Line"
-          },
-          "value" : "tagged"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "phrase",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.experiments",
-        "text" : "Experiments"
-      },
-      "help" : {
-        "key" : "settings.experiments.lookDescriptions.help",
-        "text" : "How each look in the Looks gallery is described."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "experiments.lookDescriptions",
-      "keywords" : [
-        "experiments",
-        "experimental",
-        "prototype",
-        "looks",
-        "gallery",
-        "descriptions",
-        "tagline",
-        "themes"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "experiments",
-        "lookDescriptions"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "advanced",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:experiments.lookDescriptions"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.experiments.lookDescriptions",
-        "text" : "Look Descriptions"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
         "off",
         "flat",
         "rail",
@@ -139154,7 +138993,7 @@
         false
       ],
       "agent_refusal" : null,
-      "agent_settable" : false,
+      "agent_settable" : true,
       "consumers" : [
         "cmux-next"
       ],
@@ -139216,7 +139055,7 @@
         },
         "mcp" : {
           "aliases" : [
-
+            "settings.unset"
           ],
           "app_aliases" : [
 
@@ -139228,9 +139067,11 @@
           "offered" : true,
           "operations" : [
             "settings.list",
-            "settings.get"
+            "settings.get",
+            "settings.set",
+            "settings.reset"
           ],
-          "reason" : "agent_settable_false",
+          "reason" : null,
           "row" : null
         },
         "palette" : {
