@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("fast_compile_affected", ROOT / "scripts/ci/fast_compile_affected.py")
 mod = importlib.util.module_from_spec(spec)
 assert spec.loader
+sys.modules["fast_compile_affected"] = mod
 spec.loader.exec_module(mod)
 
 
