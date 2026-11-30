@@ -10,7 +10,9 @@
 //! - `--send-env` sets that value for the chat's agent there, and the value is in no file of
 //!   either home (logs, `session.json`, the manifest, the move's record) and not in the CLI's
 //!   output;
-//! - the source keeps a closed row that names where the chat went.
+//! - the source keeps a closed row that names where the chat went;
+//! - the target re-derives none of the chat's setup (`manifestDerives`: tool listing, Codex ask,
+//!   folder record all 0), where the source's first start derived it.
 //!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
@@ -92,6 +94,10 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     // The tool settings its manifest holds (`manifestTools`), read on the source before the move.
     let tools = src.call("_acpmux/info", json!({"sessionId": id})).await["manifestTools"].clone();
     assert!(tools.is_object(), "the manifest shows its tool settings: {tools}");
+    // The source derived its setup at the chat's first start (the before number, step 14).
+    let first = src.call("_acpmux/info", json!({"sessionId": id})).await["manifestDerives"].clone();
+    assert!(first["toolListing"].as_u64() >= Some(1), "the first start derived: {first}");
+    assert_eq!(first["folderRecorded"], 1, "the first start recorded the folder: {first}");
 
     // The person's own shell (no session env: `cli_caller::in_session_env`), its HOME the
     // source's, so the plain folder maps to the same place under the target's home.
@@ -156,6 +162,16 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     dst.call("session/prompt", prompt(&id, "p-env", &format!("env: {NAME}"))).await;
     let replies = dst.texts(&id, "agent_message_chunk").await;
     assert_eq!(replies.last().map(String::as_str), Some(&*format!("{NAME}={SECRET}")));
+
+    // B7's measure (step 14): the target, a daemon that ran nothing else, re-derived none of the
+    // chat's setup over the move and the turn there: no tool listing, no Codex ask, no new folder
+    // record.
+    let there = dst.call("_acpmux/info", json!({"sessionId": id})).await["manifestDerives"].clone();
+    assert_eq!(
+        there,
+        json!({"toolListing": 0, "codexAsked": 0, "folderRecorded": 0}),
+        "the target re-derived setup (the source's first start: {first})"
+    );
 
     // The source keeps a closed row naming where it went.
     let kept = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
