@@ -68,7 +68,10 @@ pub fn start(hub: Arc<Hub>) -> Option<HolderHandle> {
         new_chats: Some(Arc::new(auto_for_new_chats)),
         #[cfg(unix)]
         files: Some(Arc::new(FileSync {
-            sign_in: Arc::new(sign_in::AppSignIn::from_env(hub.scope.child("auto-session files"))),
+            sign_in: Arc::new(sign_in::AppSignIn::from_env(
+                hub.scope.child("auto-session files sign-in"),
+            )),
+            scope: hub.scope.child("auto-session files"),
         })),
     };
     Some(spawn_holder_with(hub, cloud, Holder::device(device), importer, options))
@@ -91,6 +94,7 @@ fn file_sync_on() -> bool {
 #[cfg(unix)]
 struct FileSync {
     sign_in: Arc<sign_in::AppSignIn>,
+    scope: cmux_scope::Scope,
 }
 
 #[cfg(unix)]
@@ -99,7 +103,7 @@ impl super::files::Starter for FileSync {
         use super::files::{engine::Engine, remote::MachineRemote, task};
         let sign_in = self.sign_in.clone();
         let enabled = file_sync_on();
-        super::files::Running(tokio::spawn(async move {
+        super::files::Running(self.scope.spawn_named("auto-session folder sync", async move {
             if !enabled {
                 return;
             }
