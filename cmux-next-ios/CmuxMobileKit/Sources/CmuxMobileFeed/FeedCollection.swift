@@ -144,14 +144,34 @@ final class FeedCollectionView: UITableView {
             if !inLayout, abs(contentSize.height - oldValue.height) > 0.25 { setNeedsLayout() }
             #if DEBUG
             FeedShiftProbe.shared.sizeSet(from: oldValue.height, to: contentSize.height, in: self)
+            if abs(contentSize.height - oldValue.height) > 0.5 {
+                FeedShiftProbe.shared.diagSet(String(format: "size %+.1f to %.1f", contentSize.height - oldValue.height, contentSize.height), in: self)
+            }
             #endif
         }
     }
 
     #if DEBUG
     // The shift probe's stacks: who set the offset or the content height while the list was at rest.
+    private var settingOffset = false
     override var contentOffset: CGPoint {
-        didSet { FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self) }
+        willSet { settingOffset = true }
+        didSet {
+            settingOffset = false
+            FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self)
+            if abs(contentOffset.y - oldValue.y) > 0.5 {
+                FeedShiftProbe.shared.diagSet(String(format: "offset %+.1f to %.1f", contentOffset.y - oldValue.y, contentOffset.y), in: self)
+            }
+        }
+    }
+
+    /// Diag: the offset moved by a bounds set that is not a contentOffset set.
+    override var bounds: CGRect {
+        didSet {
+            if !settingOffset, abs(bounds.origin.y - oldValue.origin.y) > 0.5 {
+                FeedShiftProbe.shared.diagSet(String(format: "bounds-only %+.1f to %.1f", bounds.origin.y - oldValue.origin.y, bounds.origin.y), in: self)
+            }
+        }
     }
 
     #endif

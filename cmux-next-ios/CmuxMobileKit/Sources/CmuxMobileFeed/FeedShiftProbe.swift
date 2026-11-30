@@ -266,6 +266,19 @@ final class FeedShiftProbe {
         if motion.count > 48 { motion.removeFirst(motion.count - 48) }
     }
 
+    /// Diag: every offset, bounds or content height set in any state, in the motion ring; the stacks of
+    /// those made while a finger is down and its pan has not begun (where 12158532's silent -150 fell or not).
+    private var setStacks: [(at: CFTimeInterval, what: String, addresses: [UInt])] = []
+    func diagSet(_ what: String, in table: UITableView) {
+        guard measuring else { return }
+        let pan = table.panGestureRecognizer
+        let state = table.isTracking ? "tracking pan \(pan.state.rawValue)" : table.isDecelerating ? "decel" : "rest"
+        motionLine("set " + what + " " + state + (isCorrecting ? " correcting" : "") + (inTableLayout ? " layout" : ""))
+        guard table.isTracking, pan.state == .possible || what.hasPrefix("bounds-only") || what.hasPrefix("size") else { return }
+        setStacks.append((CACurrentMediaTime(), what + " " + state, Thread.callStackReturnAddresses.dropFirst(2).prefix(30).map { $0.uintValue }))
+        if setStacks.count > 6 { setStacks.removeFirst(setStacks.count - 6) }
+    }
+
     /// Diag: where the finger came down (window points) and its pan then.
     private var touchDownY: CGFloat?
     private var dumpAfterFrames = 0
@@ -323,6 +336,8 @@ final class FeedShiftProbe {
                     dragDumps += 1
                     frameStacks.append(String(format: "%.2f DRAG-UNEXPLAINED move %+.1f finger %+.1f", CACurrentMediaTime() - startedAt, move, part))
                     for line in motion { frameStacks.append("  motion " + line) }
+                    for set in setStacks { frameStacks.append("  setstack " + stackLine(set.at, set.what, set.addresses)) }
+                    setStacks.removeAll()
                     // And the frames after it: did the read row move on screen?
                     dumpAfterFrames = 3
                 }
