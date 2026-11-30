@@ -42,17 +42,16 @@ struct MachineCatalogOwnerReadTests {
         }
     }
 
-    @Test func explicitUnsupportedSelectorStillGetsNativeRefusal() async throws {
+    /// machine.list declares no session selector. Since #49712 the daemon drops a param its catalog does not
+    /// declare for the operation (a newer client's param never refuses a read; only operations whose catalog says
+    /// `"unknown_params": "refuse"` refuse one), so a stray session selector reads the same catalog as none.
+    @Test func undeclaredSessionSelectorIsDroppedAndTheCatalogStillReads() async throws {
         try await withOwner { h in
             let client = ResourceRelayClient(connection: h.connection)
-            do {
-                _ = try await client.send(operation: "machine.list", params: ["session": .string("current")], idempotencyKey: nil)
-                Issue.record("an unsupported session selector was silently discarded")
-            } catch let DaemonError.command(_, _, code, _, _) {
-                #expect(code == "validation.invalid")
-            }
+            let stray = try await client.send(operation: "machine.list", params: ["session": .string("current")], idempotencyKey: nil)
             let listed = try await client.send(operation: "machine.list", params: [:], idempotencyKey: nil)
             #expect(listed.arrayValue?.count == 1)
+            #expect(stray.arrayValue?.count == listed.arrayValue?.count)
         }
     }
 
