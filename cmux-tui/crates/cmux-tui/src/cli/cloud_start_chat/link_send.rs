@@ -8,13 +8,15 @@ use serde_json::{Value, json};
 use super::internal::link_wait;
 use super::{Deadline, GUEST_PRELUDE, Runner, at, exec, sections, shell_quote};
 
-/// The prompt to the chat tab `tab` over the machine's link, within what is left of the deadline. `NotSent`
-/// when there is no link (no app, no socket) or the daemon refused: the exec route takes over.
+/// `settings`, then the prompt (when there is one), to the chat tab `tab` over the machine's link, within what is
+/// left of the deadline ([`link_wait::send`]). `NotSent` when there is no link (no app, no socket) or the daemon
+/// refused: the exec route takes over, settings first.
 pub(super) fn send_over_link(
     runner: &mut dyn Runner,
     machine_id: &str,
     tab: u64,
-    prompt: &str,
+    settings: &[link_wait::Setting],
+    prompt: Option<&str>,
     deadline: Deadline,
 ) -> Result<(), link_wait::SendFailure> {
     use link_wait::SendFailure::NotSent;
@@ -31,7 +33,8 @@ pub(super) fn send_over_link(
         return Err(NotSent("no time left".into()));
     }
     let prompt_id = format!("cli-{}", uuid::Uuid::new_v4().simple());
-    runner.send_link(&socket, tab, &prompt_id, prompt, wait).map(|_| ())
+    let prompt = prompt.map(|text| (prompt_id.as_str(), text));
+    runner.send_link(&socket, tab, settings, prompt, wait).map(|_| ())
 }
 
 /// The longest the link send waits for its answers.
