@@ -106,6 +106,18 @@ if (
   process.exit(2);
 }
 
+/** The pane's production build into OUT, in a child process, so the build's heap is gone before the replay; throws
+ * with the child's output when it fails. */
+async function buildPane(out: string, unminified: boolean): Promise<void> {
+  const script = `const { build } = await import("vite");
+await build({ configFile: ${JSON.stringify(path.join(webviews, "vite.config.acpmux-pane.mjs"))},
+  build: { outDir: ${JSON.stringify(out)}, emptyOutDir: true${unminified ? ", minify: false" : ""} }, logLevel: "error" });`;
+  const child = Bun.spawn([process.execPath, "--eval", script], { cwd: webviews, stdout: "pipe", stderr: "pipe" });
+  const [said, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  process.stderr.write(err);
+  if (code !== 0) throw new Error(`pane build exited ${code}\n${(said + err).trim().slice(-4000)}`);
+}
+
 /** p-th quantile (0..1) of a bucketed tally, in ms (pure). The overflow bucket reads as its floor, 100 ms. */
 export function quantile(counts: Map<number, number>, p: number): number | null {
   const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
@@ -310,17 +322,10 @@ async function run(): Promise<Reading> {
     // ---------- the pane, built as production React ----------
     const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "replay-under-load-"));
     releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
-    const { build } = await import("vite");
-    if (PAINTER !== "dom-floor")
-      await build({
-        configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-        build: {
-          outDir: out,
-          emptyOutDir: true,
-          ...(PROFILE || TRACE ? { minify: false } : {}),
-        },
-        logLevel: "error",
-      });
+    // The build runs in a child process that exits before the replay: in this process its ~1.1 GB stayed resident
+    // through the replay, and under a lane VM's 2 GiB session cap the kernel killed the bench mid-window
+    // ("Killed bun bench/replay-under-load.bench.ts", error "no bench output"; 2026-11-30, 6 runs of 6 with RENDERS=1).
+    if (PAINTER !== "dom-floor") await buildPane(out, PROFILE || Boolean(TRACE));
     const statics = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
