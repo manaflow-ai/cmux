@@ -618,6 +618,12 @@ struct Daemon {
     socket_connect_us: u64,
 }
 
+/// The daemon's log filter: warn, or `ACPMUX_GOD_DAEMON_LOG` (an `EnvFilter`, as
+/// `warn,handoff_timing=debug,acpmux::daemon=info` for the stop's and start's marks).
+fn log_filter() -> String {
+    std::env::var("ACPMUX_GOD_DAEMON_LOG").unwrap_or_else(|_| "warn".to_owned())
+}
+
 impl Daemon {
     fn start(scratch: &Path, home: &Path, dhat: Option<&Path>) -> Self {
         let socket = scratch.join("s.sock");
@@ -632,7 +638,7 @@ impl Daemon {
         let mut command =
             daemon_env::command_at(&binary, scratch, daemon_env::Agents::StandIn, &[]);
         command
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", &log_filter()])
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
             .stdin(Stdio::null())
@@ -767,6 +773,14 @@ impl Daemon {
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
+        if std::env::var_os("ACPMUX_GOD_DAEMON_LOG").is_some() {
+            let text = std::fs::read_to_string(&self.log).unwrap_or_default();
+            for line in text.lines().filter(|l| {
+                l.contains("shutdown took") || l.contains("handoff timing") || l.contains("persistence ran")
+            }) {
+                println!("GOD-DAEMON-LOG {line}");
+            }
+        }
         *self = Self::start(scratch, home, profile);
         let start_ms = ms(started).saturating_sub(shutdown_ms);
         let mut rpc = Rpc::connect(&self.socket);
