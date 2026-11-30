@@ -152,7 +152,7 @@ class WorkflowShape(unittest.TestCase):
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
-        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "compile-swift",
+        self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
                                            "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
@@ -199,8 +199,9 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 30, "compile-ios-rust": 30}.get(key, 15)
+                         "compile-rust": 70, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -775,7 +776,8 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                         "compile-swift-tests", "compile-swift"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -2152,7 +2154,7 @@ class PortableTimeout(unittest.TestCase):
 
 # A `timeout` or `gtimeout` in command position: first on a line or after a separator, `then`, `do`, `exec`, ...
 BARE_TIMEOUT = re.compile(
-    r"(?:^|[;&|({!`]|\$\(|\b(?:then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+    r"(?:^|[;&|({!`]|\$\(|\b(?:if|while|until|then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
     r"(g?timeout)\s")
 
 
@@ -2228,6 +2230,7 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         self.assertEqual(len(bare_timeout_calls('  timeout --kill-after=15 "$s" bun install "$@"\n')), 1)
         self.assertEqual(len(bare_timeout_calls("if command -v timeout >/dev/null; then timeout 5 x; fi\n")), 1)
         self.assertEqual(len(bare_timeout_calls('out="$(FOO=1 gtimeout 9 cmd)"\n')), 1)
+        self.assertEqual(len(bare_timeout_calls('  if timeout 45 git fetch origin "$SHA"; then\n')), 1)
         self.assertEqual(bare_timeout_calls('# timeout 5 cmd\necho "no result in a timeout"\nbun test --timeout 5\n'
                                             'bash "$ci_timeout" 5 cmd\necho "$f: its own retry; timeout budget"\n'), [])
 
@@ -2931,6 +2934,86 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "success", "cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "cancelled"), "failure")
 
+    def test_dispatch_reads_the_swift_test_compile_and_no_verdict_fails_it(self):
+        self.assertEqual(self.jobs["resolve"]["outputs"]["swift"], "${{ steps.compile-route.outputs.swift }}")
+        job = self.jobs["compile-swift-tests"]
+        self.assertIn("resolve", job["needs"])
+        self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
+        self.assertNotIn("outputs", job)  # post reads only its result (the outputs guard above)
+        read = next(s for s in job["steps"] if s.get("id") == "read")
+        self.assertNotIn("--no-record 180", read["run"])
+        plan = next(s for s in job["steps"] if s.get("id") == "plan")
+        self.assertIn("workflow_dispatch", plan["if"])
+        self.assertIn("compile_test_plan.py", plan["run"])
+        # the case arm a no-verdict word takes, run in bash: red on a dispatch, a warning on a push
+        body = read["run"]
+        arm = body[body.index("\n  *)\n") + 1:body.index("\nesac")] + "\n"
+        for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
+            got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                                 env={**os.environ, "word": "none", "why": "", "HEAD_SHA": "a" * 40, "PACKAGES": "CmuxNext",
+                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True)
+            self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
+        post = self.jobs["post"]
+        self.assertIn("compile-swift-tests", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["SWIFT_TESTS"], "${{ needs.compile-swift-tests.result }}")
+        verdict = self._verdict(step["run"])
+        ok = ("success", "skipped", "skipped", "skipped")
+        self.assertEqual(verdict(*ok, swift="failure"), "failure")
+        self.assertEqual(verdict(*ok, swift="success"), "success")
+        self.assertEqual(verdict(*ok), "success")
+        self.assertEqual(verdict(*ok, swift="cancelled"), "pending")
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", swift="cancelled"), "failure")
+
+    # cmux#69330's changed files (merged 2026-11-30 05:50Z into feat-cmux-next with CmuxNext Swift that did not compile).
+    PR_69330_FILES = (
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsModels+GoogleLogin.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsModels.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSignInPage.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineRules+Record.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/CloudSetup.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/AgentSession/AgentSessionAttachClient.swift",
+        "cmux-tui/crates/acpmux/src/agent_credentials.rs",
+        "schemas/settings/settings-schema.json",
+        "webviews/src/agent-session/acpmux/cloudSetup.ts",
+    )
+
+    def test_dispatch_reads_the_app_compile_and_no_verdict_fails_it(self):
+        """cmux#69330 merged CmuxNext Swift that did not compile: compile-swift read "none (the tip check's record of
+        this head went away for 185 s)" and passed with a warning, and no status a merger reads carried the app
+        compile. Its file list routes to the app compile; on the landing dispatch a red compile or no verdict makes
+        cmux-next/fast-gates red."""
+        route = next(s for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")["run"]
+        swift_rule = re.search(r"grep -qE '([^']+)' <<<\"\$changed\" && swift=true", route).group(1)
+        self.assertTrue(any(re.search(swift_rule, f) for f in self.PR_69330_FILES))
+        job = self.jobs["compile-swift"]
+        self.assertIn("resolve", job["needs"])
+        self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])
+        self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
+        self.assertIn("!cancelled()", job["if"])
+        read = step_named(job["steps"], "The build fleet's Debug compile of the app at the head")
+        self.assertIn("needs.resolve.outputs.head_sha", read["env"]["HEAD_SHA"])
+        self.assertIn("inputs.pr", read["env"]["PR"])
+        body = read["run"]
+        arm = body[body.index("\n  *)\n") + 1:body.index("\nesac")] + "\n"
+        for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
+            got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                                 env={**os.environ, "word": "none", "HEAD_SHA": "4" * 40, "GITHUB_EVENT_NAME": event},
+                                 capture_output=True, text=True)
+            self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
+        post = self.jobs["post"]
+        self.assertIn("compile-swift", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["SWIFT_APP"], "${{ needs.compile-swift.result }}")
+        verdict = self._verdict(step["run"])
+        ok = ("success", "skipped", "skipped", "skipped")
+        self.assertEqual(verdict(*ok, app="failure"), "failure")
+        self.assertEqual(verdict(*ok, app="success"), "success")
+        self.assertEqual(verdict(*ok), "success")
+        self.assertEqual(verdict(*ok, app="cancelled"), "pending")
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="cancelled"), "failure")
+
     @staticmethod
     def _verdict(run: str):
         """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
@@ -2938,10 +3021,12 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped") -> str:
+        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
+                    app: str = "skipped") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
+                                      "SWIFT_TESTS": swift, "SWIFT_APP": app,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")

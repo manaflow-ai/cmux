@@ -307,6 +307,29 @@ fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<(
     Ok(())
 }
 
+/// What the jailer creates in a chroot on every start, refusing to start (EEXIST) when one is
+/// already there: its device nodes (`/dev/kvm`, `/dev/net/tun`, `/dev/userfaultfd`, `/dev/urandom`)
+/// and `/firecracker.pid`. The second start in a chroot, a resume from disk, needs them gone.
+const JAILER_LEFTOVERS: [&str; 2] = ["dev", "firecracker.pid"];
+
+/// Drop the jailer's per-start leftovers in chroot `dir` ([`JAILER_LEFTOVERS`]). Neither
+/// `remove_dir_all` nor `remove_file` follows a symlink, so one planted there removes only itself.
+pub fn clear_jailer_leftovers(dir: &Path) -> std::io::Result<()> {
+    for name in JAILER_LEFTOVERS {
+        let p = dir.join(name);
+        let r = match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&p),
+            Ok(_) => std::fs::remove_file(&p),
+            Err(e) => Err(e),
+        };
+        match r {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// A host path in a machine's chroot `dir` as its jailed Firecracker names it (relative to its
 /// `/`). A path outside the chroot comes back as it is.
 pub fn fc_path(dir: &Path, host_path: &Path) -> PathBuf {
@@ -493,6 +516,32 @@ mod tests {
             !a.iter().any(|x| x == "--daemonize" || x == "--new-pid-ns"),
             "the spawned pid must be Firecracker's own: kill_firecracker checks it on the API socket"
         );
+    }
+
+    #[test]
+    fn clear_jailer_leftovers_drops_dev_and_pid_file_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("vmd-clear-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dev/net")).unwrap();
+        std::fs::write(dir.join("dev/net/tun"), b"").unwrap();
+        std::fs::write(dir.join("firecracker.pid"), b"1234").unwrap();
+        std::fs::write(dir.join("rootfs.ext4"), b"disk").unwrap();
+        std::fs::create_dir_all(dir.join("pause")).unwrap();
+        std::fs::write(dir.join("pause/mem"), b"snap").unwrap();
+        let outside = dir.with_extension("outside");
+        std::fs::write(&outside, b"keep").unwrap();
+        clear_jailer_leftovers(&dir).unwrap();
+        assert!(!dir.join("dev").exists());
+        assert!(!dir.join("firecracker.pid").exists());
+        assert_eq!(std::fs::read(dir.join("rootfs.ext4")).unwrap(), b"disk");
+        assert_eq!(std::fs::read(dir.join("pause/mem")).unwrap(), b"snap");
+        // A planted symlink is removed itself; its target stays.
+        std::os::unix::fs::symlink(&outside, dir.join("firecracker.pid")).unwrap();
+        clear_jailer_leftovers(&dir).unwrap();
+        assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
+        clear_jailer_leftovers(&dir).unwrap();
+        std::fs::remove_file(&outside).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
