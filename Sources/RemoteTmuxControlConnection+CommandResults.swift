@@ -36,6 +36,13 @@ extension RemoteTmuxControlConnection {
         let targetGone = errorLines.joined(separator: " ")
             .localizedCaseInsensitiveContains("find pane")
         for kind in skipped {
+            // A skipped raw query never reaches the front, so its timeout would never start.
+            if case let .rawQuery(token) = kind {
+                rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
+                queuedRawQueryTimeouts.removeValue(forKey: token)
+                rawQueryCompletions.removeValue(forKey: token)?(.error(errorLines))
+                continue
+            }
             // A skipped `continue` normally leaves this client's output for the pane paused,
             // which only a fresh client repairs. A pane that is gone has no output to resume.
             if case .paneOutputContinue = kind, targetGone { continue }
@@ -52,6 +59,7 @@ extension RemoteTmuxControlConnection {
         let kind = pendingCommands.removeFirst()
         dequeuedCommandCount += 1
         let skipped = takeCommandsSkippedByQueueFailure(at: position, isError: isError)
+        armRawQueryTimeoutIfAtFront()
         #if DEBUG
         switch kind {
         case .paneRects, .listWindows, .perWindowSize:
@@ -95,6 +103,7 @@ extension RemoteTmuxControlConnection {
             }
             if case let .rawQuery(token) = kind {
                 rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
+                queuedRawQueryTimeouts.removeValue(forKey: token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(lines))
             }
             // A rejected per-window size normally means the server predates
@@ -380,6 +389,7 @@ extension RemoteTmuxControlConnection {
             classifyAndEmitReflow(paneId: paneId, rawValue: lines.first ?? "", source: "oneshot")
         case let .rawQuery(token):
             rawQueryTimeoutTasks.removeValue(forKey: token)?.cancel()
+            queuedRawQueryTimeouts.removeValue(forKey: token)
             rawQueryCompletions.removeValue(forKey: token)?(.lines(lines))
         case let .activityQuery(token):
             guard let completion = activityQueryCompletions.removeValue(forKey: token) else { break }

@@ -180,7 +180,11 @@ final class RemoteTmuxControlConnection {
     /// keyed by the token carried on their `.rawQuery` command. Flushed with
     /// `.unanswered` on any stream reset so an awaiting coordinator never hangs.
     var rawQueryCompletions: [UUID: (RemoteTmuxRawQueryOutcome) -> Void] = [:]
+    /// Running timeouts, one per raw query that has reached the front of ``pendingCommands``.
     var rawQueryTimeoutTasks: [UUID: Task<Void, Never>] = [:]
+    /// Timeouts of raw queries still queued behind earlier commands. Each moves to
+    /// ``rawQueryTimeoutTasks`` when its query reaches the front (``armRawQueryTimeoutIfAtFront()``).
+    var queuedRawQueryTimeouts: [UUID: RawQueryTimeout] = [:]
     /// `true` when this connection is the multiplexer's shared per-host view stream
     /// (a hidden `cmux-view-*` session with other sessions' windows linked in), rather
     /// than a dedicated per-session connection. Enables the host-wide session-digest

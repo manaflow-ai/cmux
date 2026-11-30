@@ -385,13 +385,21 @@ extension RemoteTmuxControlConnection {
         }
         // Raw-line queries share the stream's fate: fail them here too so a
         // coordinator awaiting a reorder/quit verification never hangs on reset.
-        if !rawQueryCompletions.isEmpty || !rawQueryTimeoutTasks.isEmpty {
+        if !rawQueryCompletions.isEmpty || !rawQueryTimeoutTasks.isEmpty || !queuedRawQueryTimeouts.isEmpty {
             for task in rawQueryTimeoutTasks.values { task.cancel() }
             rawQueryTimeoutTasks.removeAll()
+            queuedRawQueryTimeouts.removeAll()
             let completions = Array(rawQueryCompletions.values)
             rawQueryCompletions.removeAll()
             for completion in completions { completion(.unanswered) }
         }
+    }
+
+    /// How long a raw query may wait for its reply once it reaches the front of the FIFO, and
+    /// whether running out drops the stream.
+    struct RawQueryTimeout {
+        var seconds: Double
+        var reconnectOnTimeout: Bool
     }
 
     /// Sends `command` and awaits its `%end` reply lines, giving up after `timeout`
@@ -399,6 +407,9 @@ extension RemoteTmuxControlConnection {
     /// `reconnectOnTimeout` drop and re-establish the control stream on timeout;
     /// others just resolve this one query so a slow quit/new-workspace command does
     /// not flap an otherwise healthy stream.
+    ///
+    /// The `timeout` counts from when every command sent before this one has been answered,
+    /// not from the send (see ``armRawQueryTimeoutIfAtFront()``).
     ///
     /// A `%error` reply is reported as `.error`, separately from `.unanswered`. The
     /// two say opposite things about the stream: the server that answers `%error`
@@ -422,14 +433,31 @@ extension RemoteTmuxControlConnection {
                 rawQueryCompletions.removeValue(forKey: token)?(.unanswered)
                 return
             }
-            rawQueryTimeoutTasks[token] = Task { @MainActor [weak self] in
-                await RemoteTmuxRetryDelay.wait(milliseconds: Int(max(0, timeout) * 1_000))
-                guard !Task.isCancelled, let self,
-                      let completion = self.rawQueryCompletions.removeValue(forKey: token) else { return }
-                self.rawQueryTimeoutTasks.removeValue(forKey: token)
-                if reconnectOnTimeout { self.beginReconnecting() }
-                completion(.unanswered)
-            }
+            queuedRawQueryTimeouts[token] = RawQueryTimeout(
+                seconds: max(0, timeout), reconnectOnTimeout: reconnectOnTimeout)
+            armRawQueryTimeoutIfAtFront()
+        }
+    }
+
+    /// Starts the timeout of the raw query at the front of ``pendingCommands``, if it has one
+    /// waiting.
+    ///
+    /// tmux answers commands in the order they were sent, so a query cannot be answered before
+    /// every command ahead of it. Timed from its send, a query queued behind a long attach
+    /// (thousands of pane-size requests on a host with a few thousand windows) ran out while
+    /// tmux was still answering everything ahead of it, and a reconnecting caller dropped that
+    /// healthy stream, re-queued the same commands and timed out again. Run once at the send
+    /// and again after every reply, so the clock starts the moment the query is next in line.
+    func armRawQueryTimeoutIfAtFront() {
+        guard case let .rawQuery(token)? = pendingCommands.first,
+              let timeout = queuedRawQueryTimeouts.removeValue(forKey: token) else { return }
+        rawQueryTimeoutTasks[token] = Task { @MainActor [weak self] in
+            await RemoteTmuxRetryDelay.wait(milliseconds: Int(timeout.seconds * 1_000))
+            guard !Task.isCancelled, let self,
+                  let completion = self.rawQueryCompletions.removeValue(forKey: token) else { return }
+            self.rawQueryTimeoutTasks.removeValue(forKey: token)
+            if timeout.reconnectOnTimeout { self.beginReconnecting() }
+            completion(.unanswered)
         }
     }
 
