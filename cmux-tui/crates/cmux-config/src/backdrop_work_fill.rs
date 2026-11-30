@@ -18,7 +18,12 @@
 use crate::backdrop_placement::{Placement, Rect, Size, placement_rect, visible};
 
 /// The whole picture: the `work` of a picture that fills its image.
-pub const WHOLE: Rect = Rect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
+pub const WHOLE: Rect = rect(0.0, 0.0, 1.0, 1.0);
+
+/// A rect from its origin and size (the spec's tests and fixture build theirs here).
+pub const fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect { x, y, width, height }
+}
 
 /// The size in points of `work`'s part of an `image`-sized picture.
 fn part(work: Rect, image: Size) -> Size {
@@ -60,7 +65,7 @@ pub fn drawn_rect(work: Rect, image: Size, view: Size) -> Option<Rect> {
 mod tests {
     use super::*;
 
-    const SIDE: Rect = Rect { x: 0.5, y: 0.0, width: 0.5, height: 1.0 };
+    const SIDE: Rect = rect(0.5, 0.0, 0.5, 1.0);
     const IMAGE: Size = Size { width: 1600.0, height: 1000.0 };
 
     fn close(a: Rect, b: Rect) {
@@ -74,8 +79,8 @@ mod tests {
     #[test]
     fn the_layer_shows_the_work_flipped_for_a_bottom_left_layer() {
         close(layer_contents_rect(SIDE), SIDE);
-        let top = Rect { x: 0.2, y: 0.1, width: 0.6, height: 0.5 };
-        close(layer_contents_rect(top), Rect { x: 0.2, y: 0.4, width: 0.6, height: 0.5 });
+        let top = rect(0.2, 0.1, 0.6, 0.5);
+        close(layer_contents_rect(top), rect(0.2, 0.4, 0.6, 0.5));
         close(layer_contents_rect(WHOLE), WHOLE);
     }
 
@@ -110,12 +115,12 @@ mod tests {
     fn the_drawn_picture_puts_the_work_over_the_view() {
         let view = Size { width: 1000.0, height: 600.0 };
         let drawn = drawn_rect(SIDE, IMAGE, view).expect("drawn");
-        let work = Rect {
-            x: drawn.x + SIDE.x * drawn.width,
-            y: drawn.y + SIDE.y * drawn.height,
-            width: SIDE.width * drawn.width,
-            height: SIDE.height * drawn.height,
-        };
+        let work = rect(
+            drawn.x + SIDE.x * drawn.width,
+            drawn.y + SIDE.y * drawn.height,
+            SIDE.width * drawn.width,
+            SIDE.height * drawn.height,
+        );
         assert!((work.width - view.width).abs() < 1e-9, "{work:?}");
         assert!(work.x <= 1e-9 && work.y <= 1e-9 && work.y + work.height >= view.height - 1e-9);
         assert!(drawn.x < 0.0);
@@ -134,7 +139,7 @@ mod tests {
 
     #[test]
     fn no_area_shows_the_work_and_draws_nothing() {
-        let empty = Rect { x: 0.5, y: 0.0, width: 0.0, height: 1.0 };
+        let empty = rect(0.5, 0.0, 0.0, 1.0);
         close(shown(empty, IMAGE, Size { width: 400.0, height: 400.0 }), empty);
         close(shown(SIDE, IMAGE, Size { width: 400.0, height: 0.0 }), SIDE);
         assert_eq!(drawn_rect(empty, IMAGE, Size { width: 400.0, height: 400.0 }), None);

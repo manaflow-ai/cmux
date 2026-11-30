@@ -6,7 +6,9 @@
 //! math here.
 
 use cmux_config::backdrop_placement::{Rect, Size};
-use cmux_config::backdrop_work_fill::{WHOLE, drawn_rect, layer_contents_rect, shown};
+use cmux_config::backdrop_work_fill::{
+    WHOLE, drawn_rect, layer_contents_rect, rect as unit, shown,
+};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = "tests/fixtures/backdrop-work-fill-cases.json";
@@ -22,7 +24,6 @@ fn rect(r: Rect) -> Value {
 /// The shared cases: the work (unit, top-left), the picture size, the view size.
 fn cases() -> Vec<(Rect, Size, Size)> {
     let size = |width, height| Size { width, height };
-    let unit = |x, y, width, height| Rect { x, y, width, height };
     let mut out = Vec::new();
     for work in
         [WHOLE, unit(0.55, 0.0, 0.45, 1.0), unit(0.344, 0.0, 0.656, 1.0), unit(0.2, 0.1, 0.6, 0.5)]
