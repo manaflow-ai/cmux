@@ -39,6 +39,10 @@ on:
         required: false
         default: false
         type: boolean
+      verify_xcode_27_2:
+        description: Build-only NIGHTLY NEXT verification on an idle Xcode 27.2 runner
+        default: false
+        type: boolean
       seed_only:
         description: Warm the Debug and Release caches only. Never builds or publishes an app artifact.
         required: false
@@ -328,6 +332,9 @@ jobs:
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
       - *github-token-for-git
+      - name: Validate the Xcode 27.2 verification dispatch
+        if: inputs.verify_xcode_27_2 && !(github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && inputs.build_only)
+        run: exit 1
       - name: Check out the revision under consideration
         if: github.ref != 'refs/heads/nightly-next'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1397,7 +1404,7 @@ jobs:
         name: Select the SDK of the selected Xcode
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         shell: bash
-        run: |
+        run: &select-configured-macos-sdk |
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
           [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset} (got '$SDKROOT')"; exit 1; }
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
@@ -1687,8 +1694,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-build-runner-1.md
     needs: [decide]
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.one_job != 'true' }}
-    continue-on-error: true
-    # Why: docs/ci/nightly-workflow-notes/2026-11-28-pick-nightly-build-runner-comments.md
+    continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     environment:
       name: ci-routing-agent
@@ -1717,7 +1723,7 @@ jobs:
 
       - name: Mint the owned-pool routing token
         id: route-token
-        if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == '')
+        if: github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1753,9 +1759,10 @@ jobs:
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
         id: pick
         if: github.ref == 'refs/heads/nightly-next'
-        continue-on-error: true
+        continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
         timeout-minutes: 8
         env:
+          VERIFY_XCODE_27_2: ${{ inputs.verify_xcode_27_2 && needs.decide.outputs.build_only == 'true' }}
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           SNAPSHOT_TOKEN: ${{ steps.snapshot-read-token.outputs.token || github.token }}
@@ -1791,6 +1798,11 @@ jobs:
           retention-days: 1  # retention-class: handoff
           overwrite: true
 
+      # A failed marker upload must not leave the app queued on the normal fallback.
+      - name: Require the Xcode 27.2 route receipt
+        if: inputs.verify_xcode_27_2 && (steps.upload-marker.outcome != 'success' || !endsWith(steps.pick.outputs.owned, '-xcode-27.2'))
+        run: exit 1
+
   build-nightly-app:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-app-comments.md
     permissions:
@@ -1809,10 +1821,10 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-app-comments.md
       browser_data_proven: ${{ steps.browser-data-proof.outcome == 'success' && 'true' || '' }}
     # Why: docs/ci/nightly-workflow-notes.md#note-38
-    if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
+    if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
     # Why: docs/ci/nightly-workflow-notes/2026-11-27-builder-cache-context.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-2.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI_BUILDER || github.ref == 'refs/heads/nightly-next' && (needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned)) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI_BUILDER || github.ref == 'refs/heads/nightly-next' && (needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned)) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app.md
     timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 270 || 150 }}
@@ -2205,6 +2217,12 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk-unless-resumed
+      - name: Verify Xcode 27.2
+        if: inputs.verify_xcode_27_2
+        run: |
+          version=$(xcodebuild -version)
+          printf '%s\n' "$version"
+          test "$version" = $'Xcode 27.2\nBuild version 27B52'
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-retain-unsigned-resume-provenance-retry-3.md
       - &x11
@@ -2525,7 +2543,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
+        run: &check-publish-peers |
           # An older resolved build_sha may predate the check: fail open.
           check=scripts/ci/stop_if_publish_doomed.py
           if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
@@ -2700,12 +2718,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # An older resolved build_sha may predate the check: fail open.
-          check=scripts/ci/stop_if_publish_doomed.py
-          if [ ! -f "$check" ]; then echo "::notice::$check is not at this build_sha; carrying on"; exit 0; fi
-          read -ra peers <<< "$NIGHTLY_PUBLISH_PEERS"
-          python3 "$check" "${peers[@]}"
+        run: *check-publish-peers
 
       # Why: docs/ci/nightly-workflow-notes.md#note-6
       - name: Upload unsigned nightly app
@@ -3386,7 +3399,7 @@ jobs:
         name: Clear stale git locks (self-hosted reused workspace)
         if: env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true'
         shell: bash
-        run: |
+        run: &clear-workspace-git-locks |
           # Self-hosted macOS runners reuse the workspace. A job cancelled or
           # killed mid-checkout can leave a stale .git/modules/*/index.lock that
           # fails every later submodule checkout (e.g. ghostty). Clear them first.
@@ -3430,7 +3443,7 @@ jobs:
       - &older-tree-step-scripts
         name: Add the workflow commit's new step scripts to an older build tree
         if: ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == '') && !env.LEFT_SLOT
-        run: |
+        run: &copy-new-nightly-step-scripts |
           for try in 1 2 3; do git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$GITHUB_SHA" && break; [ "$try" != 3 ] || exit 1; sleep $((try * 10)); done
           git diff --name-only --diff-filter=A HEAD FETCH_HEAD -- scripts/ci/nightly-steps | while read -r f; do git checkout FETCH_HEAD -- "$f"; done
 
@@ -3741,15 +3754,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          # Self-hosted macOS runners reuse the workspace. A job cancelled or
-          # killed mid-checkout can leave a stale .git/modules/*/index.lock that
-          # fails every later submodule checkout (e.g. ghostty). Clear them first.
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
-          if [ -d "$ws/.git/modules" ]; then
-            find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
-          fi
+        run: *clear-workspace-git-locks
 
 
       - *github-token-for-git
@@ -3824,10 +3829,7 @@ jobs:
       - &select-xcode-sdk
         name: Select the SDK of the selected Xcode
         shell: bash
-        run: |
-          SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
-          [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset} (got '$SDKROOT')"; exit 1; }
-          echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
+        run: *select-configured-macos-sdk
       # Why: docs/ci/nightly-workflow-notes.md#note-8
       - name: Download prepared app (parallel)
         id: prepared-app-parallel
@@ -4429,9 +4431,7 @@ jobs:
       - &older-tree-step-scripts-plain
         name: Add the workflow commit's new step scripts to an older build tree
         if: hashFiles('scripts/ci/nightly-steps/prepare-thin-bundle.sh') == ''
-        run: |
-          for try in 1 2 3; do git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$GITHUB_SHA" && break; [ "$try" != 3 ] || exit 1; sleep $((try * 10)); done
-          git diff --name-only --diff-filter=A HEAD FETCH_HEAD -- scripts/ci/nightly-steps | while read -r f; do git checkout FETCH_HEAD -- "$f"; done
+        run: *copy-new-nightly-step-scripts
       - &x75
         name: Verify bundled CLI commands run from the bundle alone
         if: env.TRACK == 'nightly-next' && hashFiles('scripts/cmux-next/check-bundled-cli-commands.sh') != '' && !env.LEFT_SLOT

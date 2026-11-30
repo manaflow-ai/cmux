@@ -430,7 +430,7 @@ class DeadLabel(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_main(self, env: dict, argv: tuple = (), **reads) -> dict:
+    def run_main(self, env: dict, argv: tuple = (), expected_status: int = 0, **reads) -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "out"
             base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(output), "GITHUB_RUN_ATTEMPT": "1",
@@ -439,8 +439,37 @@ class Main(unittest.TestCase):
             clock = Clock()
             reads.setdefault("read_admission_fn", lambda token, repo: None)
             self.assertEqual(picker.main({**base, **env}, now=NOW, argv=argv, sleep=clock.sleep, clock=clock,
-                                         **reads), 0)
+                                         **reads), expected_status)
+            if expected_status:
+                self.assertFalse(output.exists())
+                return {}
             return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_xcode_verification_requires_an_idle_versioned_owned_runner(self) -> None:
+        side_27 = "glaeda-side-std-xcode-27.2"
+        flags = {
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "NIGHTLY_ONLY_LABEL": picker.NIGHTLY_ONLY_LABEL,
+            "OWNED_LABELS": f"{SIDE} {side_27}",
+            "VERIFY_XCODE_27_2": "true",
+            "UNREAD_OWNED_FALLBACK": "1",
+        }
+        idle = [runner(picker.NIGHTLY_ONLY_LABEL), runner(SIDE), runner(side_27)]
+        out = self.run_main(flags, read_runners=lambda *_: idle)
+        self.assertEqual(out, {"owned": side_27, "attempt": "1"})
+        for overrides, runners in (
+            ({}, [runner(SIDE), runner(side_27, busy=True)]),
+            ({}, [runner(side_27, status="offline")]),
+            ({"ROUTE_TOKEN": ""}, idle),
+            ({"OWNED_LABELS": SIDE}, idle),
+            ({"GITHUB_EVENT_NAME": "push"}, idle),
+            ({"GITHUB_REF": "refs/heads/main"}, idle),
+            ({"GITHUB_REPOSITORY": "fork/cmux"}, idle),
+            ({"GITHUB_RUN_ATTEMPT": "2"}, idle),
+        ):
+            with self.subTest(overrides=overrides, runners=runners):
+                self.run_main({**flags, **overrides}, expected_status=1, read_runners=lambda *_: runners)
 
     def test_idle_owned_first(self) -> None:
         out = self.run_main({}, read_runners=lambda t, r: [runner(SIDE)], read_snapshot=lambda t, r: snapshot({}))
@@ -675,6 +704,43 @@ class SharedWait(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
+    def test_xcode_verification_only_schedules_the_current_marked_route(self) -> None:
+        job = DOC["jobs"]["build-nightly-app"]
+        picker = DOC["jobs"]["pick-nightly-build-runner"]
+        context = {
+            "inputs.verify_xcode_27_2": True,
+            "github.run_attempt": 1,
+            "github.event_name": "workflow_dispatch",
+            "github.ref": "refs/heads/nightly-next",
+            "github.repository_owner": "manaflow-ai",
+            "vars.CI_NIGHTLY_MINI": "glaeda-nightly-mini",
+            "vars.CI_NIGHTLY_MINI_BUILDER": "glaeda-nightly-mini-builder",
+            "needs.decide.result": "success",
+            "needs.decide.outputs.should_build": "true",
+            "needs.resolve-nightly-cmux-tui-client.result": "success",
+            "needs.pick-nightly-build-runner.result": "success",
+            "needs.pick-nightly-build-runner.outputs.attempt": "1",
+            "needs.pick-nightly-build-runner.outputs.owned": "glaeda-side-std-xcode-27.2",
+        }
+        app_if = parse_nightly_expression(job["if"])
+        route = parse_nightly_expression(job["runs-on"].removeprefix("${{").removesuffix("}}"))
+        self.assertTrue(evaluate(app_if, context))
+        self.assertEqual(evaluate(route, context), context["needs.pick-nightly-build-runner.outputs.owned"])
+        for stale in (
+            {"needs.pick-nightly-build-runner.outputs.owned": ""},
+            {"needs.pick-nightly-build-runner.outputs.owned": SIDE},
+            {"needs.pick-nightly-build-runner.result": "failure"},
+            {"needs.pick-nightly-build-runner.outputs.attempt": "2"},
+            {"github.run_attempt": 2},
+        ):
+            with self.subTest(stale=stale):
+                self.assertFalse(evaluate(app_if, {**context, **stale}))
+        pick_if = parse_nightly_expression(picker["outputs"]["owned"].removeprefix("${{").removesuffix("}}"))
+        for marker in ("success", "failure", "skipped"):
+            actual = evaluate(pick_if, {**context, "steps.upload-marker.outcome": marker,
+                                       "steps.pick.outputs.owned": context["needs.pick-nightly-build-runner.outputs.owned"]})
+            self.assertEqual(actual, context["needs.pick-nightly-build-runner.outputs.owned"] if marker == "success" else "")
+
     def test_only_the_nightly_build_pick_opts_into_the_unread_owned_fallback(self) -> None:
         # nightly.yml's build pick (run 41335987427): on only while the CI_PR_POOL_OWNED kill switch is on.
         import yaml  # noqa: PLC0415
