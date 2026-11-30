@@ -44,6 +44,30 @@ final class AgentComposerPickersCaptureUITests: UIStateCaptureCase {
         ])
     }
 
+    /// The draft has its own full-width line and the picker sits on the row under it, never on the
+    /// field's line (user report 2026-11-30: "the model picker is in the same line" as the input).
+    /// Run on a small and a large phone (device=iPhone-SE-3rd-generation, device=iPhone,17,Pro,Max).
+    @MainActor
+    func testPickerSitsUnderTheFullWidthField() {
+        let app = XCUIApplication()
+        app.launchArguments += Self.chat
+        app.launch()
+        XCTAssertNil(Self.openComposer(app))
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "composer field")
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
+        field.typeText("A draft long enough to wrap past the picker's width on any phone, so a shared row would squeeze it")
+        let picker = app.buttons["agentChat.composer.model"].firstMatch
+        let card = app.descendants(matching: .any)["chat.composer.card"].firstMatch
+        XCTAssertTrue(picker.exists && card.exists, "picker and card")
+        XCTAssertGreaterThanOrEqual(picker.frame.minY, field.frame.maxY - 1, "picker below the field: \(picker.frame) \(field.frame)")
+        XCTAssertGreaterThanOrEqual(field.frame.width, card.frame.width - 40, "field spans the card: \(field.frame) \(card.frame)")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "composer-two-rows-\(Int(app.windows.firstMatch.frame.width))pt"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     @MainActor
     func testComposerPickers() {
         let g = "Composer pickers"
