@@ -149,12 +149,22 @@ for part in sorted(out.glob("keylat-*.json")):
 rows = {m.group(1): {"n": int(m.group(2)), "p50": float(m.group(3)), "p95": float(m.group(4))}
         for m in re.finditer(r"^KEYLAT ([a-z-]+) n (\d+) p50 ([\d.]+) p95 ([\d.]+)", log, re.M)}
 report["rival"] = {}
+# `rows` is what NOW reads (hq now_benches.RIVAL_TYPING_ROWS, published with `now_hand_measures.py step`): p95 ms of
+# Claude Code in Terminal.app, the composer and Claude Code in a cmux terminal per duress, and the composer's ratio.
+report["rows"] = []
 for duress, suffix in (("idle", ""), ("stream", "-stream"), ("long-stream", "-long-stream")):
     rival, ours = rows.get("claude-code-terminal-app" + suffix), rows.get("cmux-composer" + suffix)
     if rival and ours:
         ratio = round(ours["p95"] / rival["p95"], 2) if rival["p95"] else None
         report["rival"][duress] = {"claude_code_terminal_app": rival, "cmux_composer": ours, "ratio_p95": ratio,
                                    "claude_code_cmux_terminal": rows.get("claude-code-cmux-terminal" + suffix)}
+        in_pane = rows.get("claude-code-cmux-terminal" + suffix)
+        for who, got in (("claude-code", rival), ("cmux-composer", ours), ("claude-code-cmux-pane", in_pane)):
+            if got:
+                report["rows"].append({"name": f"typing.rivals.{who}.{duress}.key_to_paint", "p95": got["p95"],
+                                       "p50": got["p50"], "n": got["n"], "unit": "ms"})
+        if ratio is not None:
+            report["rows"].append({"name": f"typing.rivals.ratio.{duress}", "p95": ratio, "unit": "x"})
         print(f"KEYLAT-RIVAL {duress} claude-code-terminal-app p95 {rival['p95']} cmux-composer p95 {ours['p95']} ratio {ratio}")
 report["lines"] = [line for line in log.splitlines() if re.match(r"KEYLAT(-DEL|-DURESS|-RIVAL)? |KEYLAT version ", line)]
 (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True))
