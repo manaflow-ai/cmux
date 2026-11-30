@@ -20,7 +20,7 @@ import { AgentTag } from "../conversation/AgentTag";
 
 export type AgentCardProps = {
   name: string;
-  /// Its harness (`claude`, `codex`, or a profile such as `claude-sr2`), for its mark.
+  /// Its harness (`claude`, `codex`, or a profile such as `claude-pool`), for its mark.
   harness?: string;
   /// Its acpmux session, whose own avatar (Set Avatar…, agentAvatar.ts) replaces the mark.
   sessionId?: string;
@@ -78,7 +78,7 @@ export function AgentCard({
   children,
 }: AgentCardProps) {
   const t = useT();
-  // A profile names its family first (`claude-sr2`): AgentIdentity draws its family's mark when it
+  // A profile names its family first (`claude-pool`): AgentIdentity draws its family's mark when it
   // has none, else the session icon in the card's own stable tone.
   const tone = agentTone(identity ?? sessionId ?? name);
   const avatar = useAgentAvatar(sessionId);

@@ -1,7 +1,7 @@
 //! A subagent an outage failed waits it out (`subagent_retry.rs`), as a cut turn does.
 
 /// How long after a subagent's failure an outage's attempts go on (6 h). A capacity outage (the
-/// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts") or a refused connection
+/// provider's 529, the pool gateway's 503 "no non-exhausted accounts") or a refused connection
 /// ends by itself, so its subagent waits it out as a cut turn does
 /// (`auto_resume::waits_it_out`): one attempt every `auto_resume::capacity_wait` (backing off to
 /// 5 min, jittered per chat and attempt), so it never hammers the upstream. Past this it is given

@@ -16,7 +16,7 @@ pub const TEAM_ONLY: &[&str] = &[
     "cmux_worktree",
     "git cow",
     "manaflow",
-    "sr2",
+    "pool",
     "cmux-ci",
     "glaeda",
     "#NEXT",

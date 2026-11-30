@@ -16,7 +16,7 @@ fn every_chief_claude_session_judges_auto_mode_locally() {
     let home = dir.path().join("mux");
     let paths = optchat_chief::paths::Paths::new(&home);
     let want = "0".to_owned();
-    for harness in ["claude", "claude-sr", "claude-sr2"] {
+    for harness in ["claude", "claude-sr", "claude-pool"] {
         for isolate in [true, false] {
             let turn = turn_preset(&paths, &home, harness, Family::Claude, isolate, "SYS").unwrap();
             assert_eq!(

@@ -288,7 +288,7 @@ impl Hub {
     /// a whole name or an id (a prefix of it), all in one tier, so a name never hides an id
     /// another session has; the whole name in another case; only for sessions here, a name that
     /// starts with `key` in any case (the rule this daemon always had); on any host, the
-    /// sub-sessions whose short name `key` is (`mac-ci-3` for `claude-sr2/mac-ci-3`,
+    /// sub-sessions whose short name `key` is (`mac-ci-3` for `claude-pool/mac-ci-3`,
     /// `session_name::ends_with_segments`), then that short name in another case; last, the
     /// whole name or the short name without case or separators (`crate::name_match`), so
     /// `TD2-A` reaches `coord/td2-A` ahead of `coord/td2_a`. A prefix of a peer's name names nothing, as `resolve_remote` never

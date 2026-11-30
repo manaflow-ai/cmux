@@ -1,4 +1,4 @@
-//! A live compactor call against the real Messages API (the team subrouter
+//! A live compactor call against the real Messages API (the team model pool
 //! unless OPTCHAT_ANTHROPIC_BASE_URL says otherwise). Ignored by default: it
 //! spends real tokens. `cargo test --release --test live -- --ignored --nocapture`.
 
@@ -8,7 +8,7 @@ use std::time::Duration;
 use optchat_host::{Config, Kind, OptChat};
 
 #[test]
-#[ignore = "spends real tokens; run with --ignored on a host that reaches the subrouter"]
+#[ignore = "spends real tokens; run with --ignored on a host that reaches the model pool"]
 fn the_compactor_builds_a_long_message_through_the_real_api() {
     let dir = tempfile::tempdir().unwrap();
     let config = Config {

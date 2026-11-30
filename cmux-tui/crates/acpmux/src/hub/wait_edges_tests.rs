@@ -1,7 +1,7 @@
 use super::super::NewRequest;
 use super::super::host_level::FOR_NO_PERSON;
 use super::*;
-use crate::subrouter_priority::{BACKGROUND, INTERACTIVE};
+use crate::pool_priority::{BACKGROUND, INTERACTIVE};
 use std::sync::atomic::Ordering;
 
 fn test_hub() -> Arc<Hub> {
@@ -31,7 +31,7 @@ async fn chat(hub: &Arc<Hub>, name: &str) -> Arc<Session> {
 }
 
 fn own(hub: &Hub, s: &Session) -> &'static str {
-    hub.subrouter_priority(s, &s.meta(), hub.for_a_person(s))
+    hub.pool_priority(s, &s.meta(), hub.for_a_person(s))
 }
 
 #[cfg(unix)]

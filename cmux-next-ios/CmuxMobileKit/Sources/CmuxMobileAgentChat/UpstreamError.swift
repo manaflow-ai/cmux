@@ -26,7 +26,7 @@ public enum UpstreamError {
     }
 
     /// Whether the provider or the gateway had no capacity for the request a moment ago, whichever account
-    /// asked: HTTP 503 or 529, `overloaded_error`, "at capacity" (Codex), the SR2 gateway's "no
+    /// asked: HTTP 503 or 529, `overloaded_error`, "at capacity" (Codex), the pool gateway's "no
     /// non-exhausted ... accounts", the worker gateway's "at its call limit". An account's own rate limit
     /// (429) is not: it is ``isAccountLimit(_:)``.
     public static func isCapacity(_ message: String) -> Bool {
@@ -50,7 +50,7 @@ public enum UpstreamError {
     }
 
     /// The wait an error's text names, in seconds, in any of the forms our upstreams print: "retry after
-    /// 3596s" (the subrouter), "retry-after: 30" (a header copied into the message), "retry-after 30",
+    /// 3596s" (the model pool), "retry-after: 30" (a header copied into the message), "retry-after 30",
     /// `"retry_after":30` or `"retry-after":"30"` (a JSON body).
     public static func retryAfter(_ message: String) -> Int? {
         let lower = message.lowercased()

@@ -79,7 +79,7 @@ const ids = (rows: readonly AcpmuxRow[]) => rows.map((row) => row.id);
 test("the table is the one place a family's fold is named", () => {
   expect(Object.keys(TURN_FOLD_STYLES).sort()).toEqual(["claude", "codex", "gemini", "muse"]);
   // Variants share their agent's row, and an unknown family folds as Codex does.
-  expect(turnFoldStyle("claude-sr2")).toBe(TURN_FOLD_STYLES.claude!);
+  expect(turnFoldStyle("claude-pool")).toBe(TURN_FOLD_STYLES.claude!);
   expect(turnFoldStyle("muse-code")).toBe(TURN_FOLD_STYLES.muse!);
   expect(turnFoldStyle("opencode")).toBe(TURN_FOLD_STYLES.codex!);
   expect(turnFoldStyle(undefined)).toBe(TURN_FOLD_STYLES.codex!);

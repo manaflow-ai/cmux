@@ -2,7 +2,7 @@
 //! harness (Leo, 2026-10-20: "we need to fix chief"). a4 and a10-a13 ran on
 //! the `claude` login, stopped on "(turn failed: You've hit your weekly limit
 //! · resets Oct 25 at 9pm ...)" and were reported as done; the Chief had
-//! moved to claude-sr2-pipe, but nothing moved them, and a retry on the same
+//! moved to claude-pool-pipe, but nothing moved them, and a retry on the same
 //! login fails the same way until the limit resets five days later.
 
 mod common;

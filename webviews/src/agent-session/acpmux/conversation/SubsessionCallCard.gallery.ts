@@ -46,7 +46,7 @@ const startedResult = (id: string, shortName: string, harness: string) => ({
   depth: 1,
   harness,
   mode: "bypassPermissions",
-  name: `claude-sr2/${shortName}`,
+  name: `claude-pool/${shortName}`,
   // The started session's row, its other fields left out.
   session: {
     children: 0,
@@ -84,7 +84,7 @@ const child = (id: string, shortName: string, fields: Partial<AcpmuxSessionEntry
   session({
     sessionId: id,
     title: `Own the ${shortName} lane`,
-    name: `claude-sr2/${shortName}`,
+    name: `claude-pool/${shortName}`,
     shortName,
     startedBy: SESSION_ID,
     lane: "idle",

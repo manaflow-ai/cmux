@@ -16,7 +16,7 @@
 //! launch uses. acpmux takes it only from its unix socket from a connection that runs in no
 //! agent session (`agent_credentials::admit`), applies it to that agent alone, unsets the dead
 //! route, and never writes it down. Without the opt-in nothing changes: a Mac host keeps its
-//! user's own login and routes (`claude-sr`, `claude-sr2`, a custom base URL).
+//! user's own login and routes (`claude-sr`, `claude-pool`, a custom base URL).
 
 use crate::acpmux::{CHIEF_TAG, SessionSpec};
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ pub const OPT_IN_ENV: &str = "OPTCHAT_CHIEF_TURN_CREDENTIALS";
 pub const NAMES: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
 
 /// The only harness a credential goes to: plain Claude Code. acpmux would apply it to any
-/// `claude-…` family too and unset that harness's own route (claude-sr, claude-sr2).
+/// `claude-…` family too and unset that harness's own route (claude-sr, claude-pool).
 pub const HARNESS: &str = "claude";
 
 /// One credential variable. Its `Debug` never shows the value.

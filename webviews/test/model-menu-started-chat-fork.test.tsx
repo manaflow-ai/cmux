@@ -100,7 +100,7 @@ afterAll(async () => {
 type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
 
 /// This Mac's acpmux: the bundled catalog's harnesses, and a second account of Claude Code and of
-/// Codex (their own profiles, as claude-sr2 is, drawing their brand's mark).
+/// Codex (their own profiles, as claude-pool is, drawing their brand's mark).
 async function acpmuxCatalog(): Promise<Snapshot["catalog"]> {
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
   const models = (id: string) =>
@@ -783,15 +783,15 @@ test("canContinueIn is Continue In…'s whole check", async () => {
 });
 
 // Regression (cmux NEXT nightly, 2026-10-29): #26969 folded every harness drawing the Claude or
-// Codex mark into one tab, so a custom harness such as claude-sr2 (its own profile, `icon =
+// Codex mark into one tab, so a custom harness such as claude-pool (its own profile, `icon =
 // "claude"`) lost its rail tab and its model list. Each harness keeps its own tab and models,
 // whichever harness the chat runs.
-const sr2Catalog = [
+const poolCatalog = [
   { id: "claude", name: "Claude Code", family: "claude", models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }] },
   {
-    id: "claude-sr2",
-    name: "Claude Code (sr2 internal)",
-    family: "claude-sr2",
+    id: "claude-pool",
+    name: "Claude Code (pool internal)",
+    family: "claude-pool",
     icon: "claude",
     models: [
       { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
@@ -802,26 +802,26 @@ const sr2Catalog = [
   { id: "codex-work", name: "Codex (work)", family: "codex-work", icon: "openai", models: [] },
 ] as Snapshot["catalog"];
 
-for (const running of ["claude-sr2", "claude"])
+for (const running of ["claude-pool", "claude"])
   test(`a custom Claude-marked harness is a route of the Claude tab and lists its models (running ${running})`, async () => {
-    const { switched } = await mount(0, undefined, running, sr2Catalog);
+    const { switched } = await mount(0, undefined, running, poolCatalog);
     await open();
-    // One Claude tab and one Codex tab: claude-sr2 and Codex (work) are their routes.
-    expect(tabNames().filter((name) => name.includes("sr2") || name === "Codex (work)")).toEqual([]);
+    // One Claude tab and one Codex tab: claude-pool and Codex (work) are their routes.
+    expect(tabNames().filter((name) => name.includes("pool") || name === "Codex (work)")).toEqual([]);
     const labels = await entryNames();
     expect(labels).toContain("Claude Code");
-    const sr2 = labels.find((label) => label.includes("sr2"));
-    expect(sr2, labels.join(", ")).toBeDefined();
+    const pool = labels.find((label) => label.includes("pool"));
+    expect(pool, labels.join(", ")).toBeDefined();
     expect(labels).toContain("Codex");
     expect(labels).toContain("Codex (work)");
-    await showTab(sr2!);
+    await showTab(pool!);
     expect(switched).toEqual([]);
     const sonnet = models().find((item) => nameOf(item).includes("Sonnet 5.5"));
     expect(sonnet, modelNames().join(" | ")).toBeDefined();
-    if (running === "claude-sr2") return;
+    if (running === "claude-pool") return;
     await click(sonnet!);
     await close();
-    expect(switched).toEqual(["claude-sr2"]);
+    expect(switched).toEqual(["claude-pool"]);
   });
 
 // Two launch entries of one uncatalogued family: the second is a profile of the first, and still
@@ -830,16 +830,16 @@ test("a second launch entry of a family lists its own models and starts itself",
   const catalog = [
     { id: "claude", name: "Claude Code", family: "claude", models: [{ id: "opus", name: "Opus" }] },
     {
-      id: "claude-sr2",
-      name: "Claude Code (sr2)",
-      family: "claude-sr2",
+      id: "claude-pool",
+      name: "Claude Code (pool)",
+      family: "claude-pool",
       icon: "claude",
       models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
     },
     {
-      id: "claude-sr2-alt",
-      name: "Claude Code (sr2 alt)",
-      family: "claude-sr2",
+      id: "claude-pool-alt",
+      name: "Claude Code (pool alt)",
+      family: "claude-pool",
       icon: "claude",
       models: [{ id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }],
     },
@@ -862,7 +862,7 @@ test("a second launch entry of a family lists its own models and starts itself",
   ).toBe(false);
   await click(models().find((item) => nameOf(item).includes("Haiku 5.5"))!);
   await close();
-  expect(switched).toEqual(["claude-sr2-alt"]);
+  expect(switched).toEqual(["claude-pool-alt"]);
 });
 
 // A launch entry whose probe failed (its catalog entry unavailable) keeps its one-click launch tab,

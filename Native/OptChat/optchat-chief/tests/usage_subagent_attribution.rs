@@ -106,7 +106,7 @@ fn an_answer_after_a_host_restart_keeps_its_harness_and_session() {
         let trace = Trace::open(&path, false).unwrap();
         trace.emit(
             "subagent.start",
-            json!({"id":"a47","session":"sess-47","harness":"claude-sr2-pipe"}),
+            json!({"id":"a47","session":"sess-47","harness":"claude-pool-pipe"}),
         );
     }
     // The host restarted: a new trace, whose fold never saw the start.
@@ -114,11 +114,11 @@ fn an_answer_after_a_host_restart_keeps_its_harness_and_session() {
     trace.emit(
         "subagent.answer",
         json!({"id":"a47","cost_usd":7.25,"usage":{"input":20,"output":2219},
-            "harness":"claude-sr2-pipe","session":"sess-47"}),
+            "harness":"claude-pool-pipe","session":"sess-47"}),
     );
     let rows = usage::read(&usage::dir(tmp.path()), 0, u64::MAX).unwrap();
     let row = rows.last().expect("the answer is a ledger line");
-    assert_eq!(row.harness.as_deref(), Some("claude-sr2-pipe"));
+    assert_eq!(row.harness.as_deref(), Some("claude-pool-pipe"));
     assert_eq!(row.session.as_deref(), Some("sess-47"));
     assert_eq!(row.usd, Some(7.25));
 }

@@ -4,7 +4,7 @@
 // one more entry, `{id, state: "failed", agentId, retryable: false}`: no name, no error, and only
 // the record's `_acpmuxRecovery` mark saying recovery wrote it. The pane had not read those
 // subagents' spawns (an older page), so the fold met them first there and drew a nameless line
-// that started and ended at that one event. These are the records of that chat (claude-sr2-260,
+// that started and ended at that one event. These are the records of that chat (claude-pool-260,
 // seq 96661 and 96662), trimmed.
 import { expect, test } from "bun:test";
 import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";

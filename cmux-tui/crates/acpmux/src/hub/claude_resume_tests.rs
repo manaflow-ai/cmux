@@ -73,7 +73,7 @@ fn a_conversation_gone_from_its_own_profiles_store_is_refused() {
     assert_eq!(claude_resume_refusal(&gone, &profile, CHAT), None);
 
     // Another profile's chat still names that store in its reason.
-    let elsewhere = meta(&cwd, "claude-sr2");
+    let elsewhere = meta(&cwd, "claude-pool");
     assert_eq!(claude_resume_refusal(&elsewhere, &profile, CHAT), None);
     std::fs::remove_file(
         root.join("projects")

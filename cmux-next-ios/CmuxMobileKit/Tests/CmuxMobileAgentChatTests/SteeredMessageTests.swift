@@ -140,7 +140,7 @@ import Testing
     @Test func anAgentCommandWaitsForTheTurn() {
         let commands = [ACPAvailableCommand(name: "compact", description: "Compact"), ACPAvailableCommand(name: "loop", description: "Loop")]
         #expect(AgentChatStore.commandWaitsForTurn("/compact", harness: "claude", commands: commands))
-        #expect(AgentChatStore.commandWaitsForTurn("  /Loop keep going\n", harness: "claude-sr2", commands: commands))
+        #expect(AgentChatStore.commandWaitsForTurn("  /Loop keep going\n", harness: "claude-pool", commands: commands))
         #expect(!AgentChatStore.commandWaitsForTurn("/tmp is full, clean it", harness: "claude", commands: commands))
         #expect(!AgentChatStore.commandWaitsForTurn("compact the log", harness: "claude", commands: commands))
         #expect(!AgentChatStore.commandWaitsForTurn("/compact", harness: "codex", commands: commands))

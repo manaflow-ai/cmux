@@ -21,7 +21,7 @@ import Testing
         _ = NSApplication.shared
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let coordinator = SidebarGroup(id: group, name: "Coordinator", color: .blue, workspaces: [
-            SidebarWorkspace(id: leadID, title: "COORDINATOR (claude-sr2) - working view"),
+            SidebarWorkspace(id: leadID, title: "COORDINATOR (claude-pool) - working view"),
             SidebarWorkspace(id: otherID, title: "workspace-95"),
         ])
         let model = SidebarModel(sections: [

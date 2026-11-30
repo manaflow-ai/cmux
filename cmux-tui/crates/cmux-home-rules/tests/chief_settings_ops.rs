@@ -16,9 +16,9 @@ fn harness_ids_read_as_their_engine_and_route() {
     let claude = op("backendTitle", json!({ "id": "claude" }));
     let claude = claude.as_str().expect("a title");
     for (id, name) in [
-        ("claude-sr2-pipe", format!("{claude} (SR2 Pipe)")),
+        ("claude-pool-pipe", format!("{claude} (pool Pipe)")),
         ("claude-cr", format!("{claude} (CodeRouter)")),
-        ("claude-sr", format!("{claude} (Subrouter)")),
+        ("claude-sr", format!("{claude} (Model pool)")),
         ("gemini", "Antigravity".into()),
         ("pi", "Pi".into()),
         ("opencode", "OpenCode".into()),

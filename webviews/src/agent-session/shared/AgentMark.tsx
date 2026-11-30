@@ -121,7 +121,7 @@ function hueFor(seed: string): number {
   return hash % 360;
 }
 
-/// A harness's own icon wins over the mark its id suggests when its profile sets one ("claude-sr2"
+/// A harness's own icon wins over the mark its id suggests when its profile sets one ("claude-pool"
 /// with `icon = "🦊"`); a harness no mark knows draws the icon acpmux picked for it (the mark of the
 /// agent its command runs, else a monogram), so a custom harness is never a blank square.
 export function AgentMark(props: MarkProps) {

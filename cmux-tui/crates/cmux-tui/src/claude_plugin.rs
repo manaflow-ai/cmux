@@ -3,7 +3,7 @@
 //!
 //! The `claude` shim only covers a Claude found on PATH. Launchers that run
 //! Claude by its full path with their own config directory and `--settings`
-//! (`sr2 claude`, version managers, a login shell that puts `~/.local/bin`
+//! (`the pool launcher`, version managers, a login shell that puts `~/.local/bin`
 //! back in front, a typed full path) skip it. Claude Code 2.1 loads every
 //! plugin folder named in `CLAUDE_CODE_PLUGIN_DIRS` for any config directory
 //! and beside any `--settings`, and launchers keep the environment. So each

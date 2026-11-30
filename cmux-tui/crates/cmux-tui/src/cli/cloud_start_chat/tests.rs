@@ -1716,7 +1716,7 @@ fn a_pushed_turn_that_ends_cancelled_without_a_reply_is_a_turn_failure() {
     assert_eq!(error["message"], "the turn ended cancelled");
 }
 
-/// The SR2 gateway's capacity error (production probe cloud-chat-replies-production, 2026-11-25 19:40Z), which
+/// The pool gateway's capacity error (production probe cloud-chat-replies-production, 2026-11-25 19:40Z), which
 /// the guest's acpmux waits out and continues in the same chat (`hub/auto_resume.rs`).
 const CAPACITY: &str = "API Error: 503 no non-exhausted claude accounts available; next account frees up in \
                         18m (retry after 1055s)";

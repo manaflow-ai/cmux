@@ -75,7 +75,7 @@ await requireBrowserLane("subagent-pane-layout-motion.test.ts", async () => {
   const session = {
     sessionId: CHAT,
     cwd: "/home/dev/uploader",
-    title: "claude-sr2-coord-old",
+    title: "claude-pool-coord-old",
     harness: "claude",
     family: "claude",
     status: "working",

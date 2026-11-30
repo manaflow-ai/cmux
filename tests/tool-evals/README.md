@@ -33,7 +33,7 @@ this eval is t3code's `evals/mcp-tool-use`; the cmux side here is real, not simu
 
 ## Run
 
-The model route is `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (the sr2 gateway in a
+The model route is `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (the pool gateway in a
 cmux chat). Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`, `claude-haiku-5-5`.
 
 ```sh

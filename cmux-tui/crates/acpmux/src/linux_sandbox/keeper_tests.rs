@@ -64,7 +64,7 @@ fn options_canonical_round_trip() {
     assert!(parse(argv(&["--api-port", "31415", "--api-loopback-v6"])).is_err());
     assert!(parse(argv(&["--bwrap", "/opt/bwrap"])).is_err());
 }
-/// A non-loopback API port (a tailnet router such as sr2 :4016) is
+/// A non-loopback API port (a tailnet router such as pool :4016) is
 /// reachable through the proxy; loopback on that port stays shut.
 #[test]
 fn remote_api_port_opens_only_that_port_off_loopback() {

@@ -58,7 +58,7 @@ export function markSentNow(promptId: string): void {
 
 /// Whether the chat's X takes a waiting steer back (`_acpmux/steer_withdraw`): only acpmux's Claude
 /// Code adapter does. acpmux's `backgroundsWork` marks a chat that runs it, whatever its family is
-/// named (Leo's claude-sr2); `steering` alone does not, as other ACP agents steer too.
+/// named (Leo's claude-pool); `steering` alone does not, as other ACP agents steer too.
 export function takesSteersBack(summary: { backgroundsWork?: boolean } | undefined, connected: boolean): boolean {
   return connected && summary?.backgroundsWork === true;
 }

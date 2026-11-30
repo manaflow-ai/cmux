@@ -22,7 +22,7 @@ pub enum Fault {
     /// The daemon's machine loses power: a crash that also drops what was not flushed.
     PowerLoss { down: Duration },
     /// Nothing the daemon sends reaches the app for `lasting`, while the app's sends still
-    /// reach the daemon: the node looks online but nothing comes back (sr2-gateway).
+    /// reach the daemon: the node looks online but nothing comes back (pool-gateway).
     OneWay { lasting: Duration },
     /// Both directions are cut for `lasting`.
     Partition { lasting: Duration },

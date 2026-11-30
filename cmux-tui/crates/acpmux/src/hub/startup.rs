@@ -249,7 +249,7 @@ impl Hub {
             return;
         };
         let mut cfg = self.config.write().await;
-        // Launchers the probe rerouted (claude-sr through the subrouter server), unless a
+        // Launchers the probe rerouted (claude-sr through the model pool server), unless a
         // reload changed them meanwhile.
         for (name, routed) in &probe.harnesses {
             let unchanged =

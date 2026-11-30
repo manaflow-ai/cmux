@@ -224,7 +224,7 @@ def _pin_variable_combinations():
 
 
 def test_pin_pushes_never_share_the_side_lane_or_the_promotion_daemon_pool() -> None:
-    # 2026-10-21 (claude-sr2): every merged pull request pushes a
+    # 2026-10-21 (claude-pool): every merged pull request pushes a
     # cmux-tui-pin-* branch, and its daemon tests flooded the pull request side
     # lane; on the feat-cmux-next promotion's daemon pool (CI_NEXT_DAEMON_POOL,
     # else CI_NEXT_PROMOTE_POOL) they stall nightly-next. Whatever the

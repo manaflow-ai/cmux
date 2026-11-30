@@ -33,7 +33,7 @@
 //! The launch and seed (`terminal_respawn/launch.rs`) and the pre-fill
 //! (`terminal_respawn/prefill.rs`): an agent session's resume runs at the
 //! shell's own empty prompt ("Resume Agents After Restart", on by default),
-//! through the launcher and with the flags it was started with (`sr2 claude
+//! through the launcher and with the flags it was started with (`the pool launcher
 //! --resume <id> ...`); a resume command a person set is typed without
 //! Return; a command never runs again, and the marker line names it. The manual
 //! restart of a tab this path leaves dead (`terminal_respawn/manual.rs`,

@@ -49,7 +49,7 @@ const heldByStop = chat(stopped, {
 const MINIMAL = { "sidebar.minimal": true };
 /// A sub-session's note to its parent as acpmux's outbox records it (`acpmux send --no-wait`): no
 /// provenance, its sender only in its "From <name>:" lead.
-const OUTBOX_TEXT = "From claude-sr2/ui-think-tank: merged https://github.com/teamleaderleo/leo-workspace/pull/1234";
+const OUTBOX_TEXT = "From claude-pool/ui-think-tank: merged https://github.com/teamleaderleo/leo-workspace/pull/1234";
 const outboxNote = {
   id: "a-outbox",
   prompt: OUTBOX_TEXT,

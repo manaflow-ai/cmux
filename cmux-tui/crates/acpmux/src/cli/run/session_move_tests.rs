@@ -554,13 +554,13 @@ fn auto_passes_over_a_host_without_the_chats_harness() {
     let w = walk(
         &targets(&["fs-lane", "gcp-lane"]),
         0,
-        "claude-sr2",
+        "claude-pool",
         |_| 0,
         |t| {
             Ok(if t.name == "fs-lane" {
                 with(Some(&["claude"]))
             } else {
-                with(Some(&["claude", "claude-sr2"]))
+                with(Some(&["claude", "claude-pool"]))
             })
         },
     );
@@ -568,27 +568,27 @@ fn auto_passes_over_a_host_without_the_chats_harness() {
     assert_eq!(w.skipped.len(), 1);
     assert_eq!(w.skipped[0].0, "fs-lane");
     assert!(
-        w.skipped[0].1.contains("agent \"claude-sr2\" is not configured there"),
+        w.skipped[0].1.contains("agent \"claude-pool\" is not configured there"),
         "{:?}",
         w.skipped
     );
     assert!(w.unreachable.is_empty(), "a missing harness is not an unreachable host");
 
-    let w = walk(&targets(&["old"]), 0, "claude-sr2", |_| 0, |_| Ok(with(None)));
+    let w = walk(&targets(&["old"]), 0, "claude-pool", |_| 0, |_| Ok(with(None)));
     assert_eq!(w.pick.unwrap().name, "old", "a host that lists no harnesses is not refused here");
 }
 
 /// The about script's fourth line is `acpmux harness list --json`: its ids are the harnesses.
 #[test]
 fn about_reads_the_targets_harness_ids() {
-    let out = "/home/cmux\n{\"socket\":\"/home/cmux/.acpmux/acpmux.sock\"}\n1024\n{\"diagnostics\":[],\"harnesses\":[{\"id\":\"claude\"},{\"id\":\"claude-sr2\"}]}\n";
+    let out = "/home/cmux\n{\"socket\":\"/home/cmux/.acpmux/acpmux.sock\"}\n1024\n{\"diagnostics\":[],\"harnesses\":[{\"id\":\"claude\"},{\"id\":\"claude-pool\"}]}\n";
     let r = parse_about(out).unwrap();
     assert_eq!(r.disk_free, Some(1024 * 1024));
-    assert_eq!(r.harnesses.as_deref(), Some(&["claude".to_owned(), "claude-sr2".to_owned()][..]));
-    assert!(r.lacks("claude-sr2").is_none());
+    assert_eq!(r.harnesses.as_deref(), Some(&["claude".to_owned(), "claude-pool".to_owned()][..]));
+    assert!(r.lacks("claude-pool").is_none());
     assert!(r.lacks("codex").unwrap().contains("not configured there"));
     let old = parse_about("/home/cmux\n{\"socket\":\"/s\"}\n1024\n").unwrap();
-    assert!(old.harnesses.is_none() && old.lacks("claude-sr2").is_none());
+    assert!(old.harnesses.is_none() && old.lacks("claude-pool").is_none());
 }
 
 /// 2026-11-22: a 7 GB chat went to a host reached through a ~96 KB/s relay (about 6 h of copy)

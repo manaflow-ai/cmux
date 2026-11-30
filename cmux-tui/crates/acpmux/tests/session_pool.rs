@@ -1018,7 +1018,7 @@ async fn a_pooled_claude_is_warmed_with_one_side_question_before_it_is_taken() {
 /// Claude Code decides once per process. Such a chat starts cold and asks for none
 /// (`hub/host_level.rs` `start_params`); the person's own chat still takes the warm one. On two
 /// Cloud agent machines 81 of the chats scripts made had taken one, and Claude Code kept
-/// suggesting after every turn (sr2 audit, 2026-11-22).
+/// suggesting after every turn (pool audit, 2026-11-22).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scripts_claude_chat_starts_cold_without_suggestions_and_leaves_the_warm_one() {
     let fake_claude = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");

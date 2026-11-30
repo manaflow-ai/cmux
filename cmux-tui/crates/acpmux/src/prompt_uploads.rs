@@ -3,7 +3,7 @@
 //! bytes, and the daemon that runs the chat puts what the agent gets in its place before anything
 //! else reads the prompt.
 //!
-//! claude-sr2, 2026-10-26: Leo's message with 8 screenshots (about 6.6 MB) failed with "Not
+//! claude-pool, 2026-10-26: Leo's message with 8 screenshots (about 6.6 MB) failed with "Not
 //! sent: no answer from acpmux", and so did its Retry; "fix it so 20 screenshots send in seconds:
 //! attachments go as blobs or files referenced from the prompt, not inlined base64 in one frame".
 //! The app's page host drops a call over 4 MiB unanswered (`ChromiumPageHostBridge`), and every

@@ -272,7 +272,7 @@ pub(super) async fn create(
         credential,
         create_key,
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
-        priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
+        priority: crate::pool_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };
     let s = match &admitted {
         Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await?,

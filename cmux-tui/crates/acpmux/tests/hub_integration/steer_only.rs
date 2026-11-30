@@ -167,7 +167,7 @@ async fn queue_ops_move_and_rewrite_queued_prompts_before_their_turn() {
 
 /// Send now never stops a turn (`interrupt` does): to an agent that cannot steer, the prompt goes
 /// next and runs once the turn ends. A send now that stopped the turn cut the running tool call
-/// off as "rejected" (claude-sr2, 2026-10-20).
+/// off as "rejected" (claude-pool, 2026-10-20).
 #[tokio::test]
 async fn queue_ops_send_now_puts_next_and_never_stops_a_turn_its_agent_cannot_steer() {
     let (_hub, mut c) = setup(PermissionPolicy::ApproveAll).await;

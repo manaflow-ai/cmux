@@ -822,7 +822,7 @@ fn resend_reads(store: &LocalStore, id: &str, prompt: &str) -> u64 {
 /// `ACPMUX_RESEND_BENCH=1 cargo test --release -p acpmux --lib resend_scale_bench -- --ignored
 /// --nocapture`. One coordinator chat of `ACPMUX_RESEND_BENCH_TURNS` turns (default 11,000:
 /// about 470,000 records in 41 segments of 8 MiB, 40,000 indexed heads, a list of prompts in one
-/// head of six, as his `claude-sr2-coord` holds: 484,969 records, 41 segments, 23,349 heads,
+/// head of six, as his `claude-pool-coord` holds: 484,969 records, 41 segments, 23,349 heads,
 /// 3,213 with a list) beside `ACPMUX_RESEND_BENCH_CHATS` small chats (default 10,000), each asked
 /// once first (their heads held as a running daemon holds them). Times a resend's reads of the
 /// coordinator ([`resend_reads`]) and their CPU, after the folders settled.

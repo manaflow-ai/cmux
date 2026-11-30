@@ -164,7 +164,7 @@ fn main() {
         ("LANG", "C.UTF-8"),
         ("ANTHROPIC_BASE_URL", "http://127.0.0.1:4017"),
         // The gateway authenticates the VM by its tailnet identity; Claude Code only needs a non-empty value.
-        ("ANTHROPIC_AUTH_TOKEN", "subrouter"),
+        ("ANTHROPIC_AUTH_TOKEN", "pool"),
         ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
         ("DISABLE_TELEMETRY", "1"),
         ("DISABLE_ERROR_REPORTING", "1"),

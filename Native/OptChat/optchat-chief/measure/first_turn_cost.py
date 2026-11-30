@@ -14,13 +14,13 @@ Two commands:
 
   first_turn_cost.py count DIR --url URL [--limit N]
       Counts the input tokens of every recorded /v1/messages request with
-      URL/v1/messages/count_tokens (the team subrouter: it signs the request
+      URL/v1/messages/count_tokens (the team model pool: it signs the request
       itself), with the request's own anthropic-beta header, so deferred
       tools (ToolSearch) count as the API counts them. Fails (exit 1) when a
       request is over the limit (default 50,000), when no request was
       recorded, or when the largest request names no cmux MCP tool
       (mcp__cmux__): then the cmux MCP server never reached the turn and the
-      guard would measure nothing. When count_tokens fails (the team subrouter
+      guard would measure nothing. When count_tokens fails (the team model pool
       answers 502: Claude subscriptions do not serve it and Bedrock has none),
       the request's tokens are estimated from its bytes (ESTIMATE_RULE) with a
       WARNING line, and the limit still applies; it never passes silently.
@@ -150,7 +150,7 @@ def requests(out):
         yield os.path.basename(p), head, body
 
 
-# The fallback when count_tokens fails (the team subrouter answers 502: Claude
+# The fallback when count_tokens fails (the team model pool answers 502: Claude
 # subscriptions do not serve count_tokens and Bedrock has none): the request's
 # JSON bytes without the deferred tools (the API does not count those either)
 # over 3.2 bytes per token. Real Claude requests run about 3.5-4 bytes per token,
@@ -195,7 +195,7 @@ def count(out, url, limit, timeout=120):
                 "anthropic-version": hdrs.get("anthropic-version", "2023-06-01")}
         if hdrs.get("anthropic-beta"):
             send["anthropic-beta"] = hdrs["anthropic-beta"]
-        # The recorded request is Claude Code's; SR2 admits only its user agent.
+        # The recorded request is Claude Code's; pool admits only its user agent.
         if hdrs.get("user-agent"):
             send["user-agent"] = hdrs["user-agent"]
         r = urllib.request.Request(url.rstrip("/") + "/v1/messages/count_tokens", data=json.dumps(payload).encode(),
@@ -249,7 +249,7 @@ def count(out, url, limit, timeout=120):
     return 0
 
 
-# The user agent of the Claude Code the harness runs (SR2 admits only Claude Code).
+# The user agent of the Claude Code the harness runs (pool admits only Claude Code).
 PROBE_USER_AGENT = "claude-cli/2.1.300 (external, cli)"
 
 

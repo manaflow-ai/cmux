@@ -30,7 +30,7 @@ const turn = (answer: string, reply?: string) =>
     ...(reply ? [user(reply, 2)] : []),
   ]);
 
-// The call_log a real SR2 Claude chat recorded on a DEV build (2026-11-03).
+// The call_log a real pool Claude chat recorded on a DEV build (2026-11-03).
 const SHOWN = {
   recap: "Checked the folder: it is empty.",
   ask: "Should I add a README here?",

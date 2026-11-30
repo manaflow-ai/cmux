@@ -1,11 +1,11 @@
 use super::*;
 use crate::config::HarnessKind;
 
-/// `sr2 claude` is the case that starved (module docs, item 2).
+/// `the pool launcher` is the case that starved (module docs, item 2).
 #[test]
 fn a_claude_launcher_is_normal_whatever_the_default_and_claude_itself_takes_the_default() {
     let default = |kind, program: &str| default_for(kind, &[program.to_owned()]);
-    for launcher in ["/Users/me/.local/bin/claude-sr2", "/Users/me/bin/sr", "sr2", "python3"] {
+    for launcher in ["/Users/me/.local/bin/claude-pool", "/Users/me/bin/sr", "pool", "python3"] {
         assert_eq!(default(HarnessKind::ClaudeStdio, launcher), CpuClass::Normal, "{launcher}");
     }
     for agent in [
@@ -22,7 +22,7 @@ fn a_claude_launcher_is_normal_whatever_the_default_and_claude_itself_takes_the_
     assert_eq!(default_for(HarnessKind::ClaudeStdio, &[]), DEFAULT);
     // Another protocol keeps the default: no case of a relay is known there.
     assert_eq!(default(HarnessKind::Acp, "/Users/me/.local/bin/codex"), DEFAULT);
-    assert_eq!(default(HarnessKind::Acp, "sr2"), DEFAULT);
+    assert_eq!(default(HarnessKind::Acp, "pool"), DEFAULT);
 }
 
 /// 2026-11-15: Codex's app-server at background class failed its own TLS (`UnknownIssuer`)
@@ -70,7 +70,7 @@ fn the_first_valid_source_names_the_class_else_the_default() {
     assert_eq!(launcher(None, bg), CpuClass::Background);
 }
 
-/// The 2026-11-04 stall: `sr2 claude` waits on its `claude`, which does the work. A launcher
+/// The 2026-11-04 stall: `the pool launcher` waits on its `claude`, which does the work. A launcher
 /// that only waits must not read as a harness that does nothing.
 #[cfg(target_os = "macos")]
 #[test]
@@ -121,7 +121,7 @@ fn a_deadline_clause_names_the_launcher_and_the_agent_it_started() {
         threads_running: 0,
         processes: 2,
         pageins: 1800,
-        name: "sr2".to_owned(),
+        name: "pool".to_owned(),
         first_child: Some(ChildSeen {
             pid: 9120,
             name: "claude".to_owned(),
@@ -131,7 +131,7 @@ fn a_deadline_clause_names_the_launcher_and_the_agent_it_started() {
     };
     assert_eq!(
         launcher.to_string(),
-        "its agent process (pid 9104, sr2, 2 processes in all) is alive at normal CPU class \
+        "its agent process (pid 9104, pool, 2 processes in all) is alive at normal CPU class \
              (priority 20), ran 87 s, used 0.1 s of CPU, 0 of 20 threads running, 1800 page-ins; \
              the first process it started is claude (pid 9120), which used 0.0 s of CPU and 1700 \
              page-ins"
@@ -163,7 +163,7 @@ fn a_page_in_or_a_process_change_is_work_and_waiting_alone_is_not() {
     assert!(HarnessState { pageins: 501, ..idle.clone() }.worked_since(&idle, w));
     assert!(HarnessState { processes: 3, ..idle.clone() }.worked_since(&idle, w));
     assert!(HarnessState { cpu_ms: 100 + WORK_CPU_MS, ..idle.clone() }.worked_since(&idle, w));
-    // #36028: an idle launcher's runtime ticks (0.6 ms per 10 s for `sr2`) are not work.
+    // #36028: an idle launcher's runtime ticks (0.6 ms per 10 s for `pool`) are not work.
     assert!(!HarnessState { cpu_ms: 101, ..idle.clone() }.worked_since(&idle, w));
     assert!(HarnessState { threads_running: 1, ..idle.clone() }.worked_since(&idle, w));
     // The bar is a rate: a read 1 s on asks for a whole window's budget, a read 30 s on (a

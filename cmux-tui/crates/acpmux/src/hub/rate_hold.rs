@@ -1,7 +1,7 @@
 //! A chat whose account hit its rate limit starts no turn until the limit resets (Leo,
 //! 2026-11-17: "the old coord keeps running into these rate limit spirals" / "oh i mean not gh").
 //!
-//! claude-sr2-coord-old (a 323K-token context) failed 207 of its last 400 turns with "API Error:
+//! claude-pool-coord-old (a 323K-token context) failed 207 of its last 400 turns with "API Error:
 //! Request rejected (429) · This request would exceed your account's rate limit". Each failed turn
 //! sent the whole context again, against the same account limit: 49.4M input tokens in a day. The
 //! 429 was retried as a 529 (`capacity`), and every message from another agent (26 of them) and
@@ -28,8 +28,8 @@
 //! - A retry (`_acpmux/retry`) while held is refused (`retry.rate_limited`); Stop parks the
 //!   chat (below).
 //!
-//! The same loop came back on 2026-11-18 (Leo: "claude-sr2-coord fell into a weird "rate limited"
-//! loop again 429 and whatever"): from 00:41Z claude-sr2-coord (a 330K-token context) started 159
+//! The same loop came back on 2026-11-18 (Leo: "claude-pool-coord fell into a weird "rate limited"
+//! loop again 429 and whatever"): from 00:41Z claude-pool-coord (a 330K-token context) started 159
 //! turns and 160 failed with the 429, while no other chat on the machine got one. Each new prompt
 //! started its continuation chain at attempt 1 (10 s), and a one-minute watchdog's `acpmux retry`
 //! skipped the wait, so the backoff never grew. Now the backoff belongs to the chat, not to a chain:
@@ -45,7 +45,7 @@
 //!   [`COMPACT_BEFORE_TOKENS`]), with what queued as one turn ([`Hub::unpark_rate_hold`]).
 //!
 //! Two more gaps showed on Leo's Mac on 2026-11-18, 06:50-07:00Z (Leo: "the gui coordinators
-//! keep saying stuff is rate limited and 429 and stuff :("), claude-sr2-coord at 354K context:
+//! keep saying stuff is rate limited and 429 and stuff :("), claude-pool-coord at 354K context:
 //!
 //! - A NIGHTLY update restarted the daemon, and the chat came back with no hold: 5 more turns
 //!   failed on the 429. Every hold, park, lift and unpark is a record with the chat's strikes,
@@ -65,7 +65,7 @@
 //!   person's own prompt sends it on, as above. Any other chat's Stop is as before.
 //!
 //! The audit after the 2026-11-18 loop found three more ways past the hold (Leo, 2026-11-18:
-//! "claude-sr2-coord fell into a weird "rate limited" loop again 429 and whatever"):
+//! "claude-pool-coord fell into a weird "rate limited" loop again 429 and whatever"):
 //!
 //! - A turn Claude Code started itself (a background task's or subagent's notice, a scheduled
 //!   wakeup, a `/loop` tick) that fails on the limit is a strike and holds the chat as a

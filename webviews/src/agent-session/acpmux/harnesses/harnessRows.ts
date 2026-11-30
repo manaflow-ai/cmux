@@ -69,7 +69,7 @@ export type HarnessRow = {
 const CHIEF_FAMILY = "chief";
 /** The Chief's own Claude routes: with one configured the Chief answers through it (optchat-chief
  * `host::default_harness`), so its row is left as acpmux reports it. */
-const CHIEF_ROUTES = ["claude-cr", "claude-sr2"];
+const CHIEF_ROUTES = ["claude-cr", "claude-pool"];
 /** The harness a Chief answers through when no route is configured: the person's own Claude Code. */
 const CHIEF_AGENT = "claude";
 

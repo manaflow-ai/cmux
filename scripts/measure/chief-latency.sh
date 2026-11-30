@@ -19,7 +19,7 @@
 # ref's numbers (a baseline). after= equal to before= is an A/A run: the
 # noise floor of this harness.
 # base_url= is a Claude route that needs no credential (a router that signs
-# requests itself, SR2 http://100.120.48.119:4016); Claude Code gets only that
+# requests itself, pool http://100.120.48.119:4016); Claude Code gets only that
 # base URL and a placeholder key, so no credential reaches the worker.
 # env=KEY=VALUE (repeatable; KEY is OPTCHAT_*, CHIEF_* or MUX_*) goes to the
 # host on both sides.
@@ -94,7 +94,7 @@ case "$(uname -s)" in
   *) echo "chief-latency.sh: unsupported OS $(uname -s)" >&2; exit 2 ;;
 esac
 echo "CHIEF-LAT-MACHINE $machine harness_rev=$(git rev-parse HEAD) before=$before after=${after:-none} harness=$harness model=$model effort=$effort rounds=$rounds env=${host_env[*]+"${host_env[*]}"}"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "CHIEF-LAT the route $base_url is not reachable from this worker" >&2; exit 1; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "CHIEF-LAT the route $base_url is not reachable from this worker" >&2; exit 1; }
 # Ready says nothing about Claude: one tiny real request, else stop before any build.
 probe_status=0
 python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py probe --url "$base_url" || probe_status=$?

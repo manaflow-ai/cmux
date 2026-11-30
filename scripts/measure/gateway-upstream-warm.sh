@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The inference gateway's first model call to the sr2 pool, from a cold connection against one the gateway warmed
+# The inference gateway's first model call to the pool pool, from a cold connection against one the gateway warmed
 # at start (cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs `Provider::warm`): N pairs of one Claude Code
 # style streaming call, cold (a fresh curl, new TCP and tailnet path) and warm (the same curl first sends the
-# warm-up, then the call rides that socket). Time to the response head, which on sr2 is the first token.
+# warm-up, then the call rides that socket). Time to the response head, which on pool is the first token.
 # Run from any host on the tailnet (a lane VM, or the probe Mac to see its own path):
 #   scripts/measure/gateway-upstream-warm.sh N POOL_URL   (POOL_URL: the gateway's --upstream base)
 # Output: GATEWAY-WARM lines, one per side: n, first-token p10/p50/p90 ms, connect p50 ms.

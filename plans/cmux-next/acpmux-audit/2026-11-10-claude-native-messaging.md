@@ -1,7 +1,7 @@
 # Notice to PL-acpmux: Claude Code's own cross-session messaging in acpmux agents (2026-11-10)
 
 Owner W7-A (bench round 6, A5 3 -> 1). `hub/native_messaging.rs` has the design and the measured
-facts (Claude Code 2.1.322 through `sr2 claude`, fleet Mac).
+facts (Claude Code 2.1.322 through `the pool launcher`, fleet Mac).
 
 - Every Claude Code the daemon starts gets `CLAUDE_CODE_HARBOR_KITE=0`: an agent
   (`agent/command.rs`, in the Claude block beside `CLAUDE_CODE_ENABLE_TASKS`) and the model probe

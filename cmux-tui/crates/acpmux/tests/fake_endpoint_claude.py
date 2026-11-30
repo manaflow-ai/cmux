@@ -7,7 +7,7 @@ stream-json [--model M]` reads one user message from stdin, sends one Messages
 API request to $ANTHROPIC_BASE_URL/v1/messages with `Authorization: Bearer
 $ANTHROPIC_AUTH_TOKEN` and prints an init line and Claude Code's result line:
 the reply text, or `API Error: ...` with is_error true and exit 1, as Claude
-Code does. Any other headless shape is refused as `sr2 claude2` refuses it
+Code does. Any other headless shape is refused as `the pool launcher` refuses it
 (cmux#57823), so a doctor that drifts from a session's shape fails here. On an HTTP error it also writes the token it
 sent to stderr, so a test can prove the doctor masks it. An inherited
 ANTHROPIC_API_KEY fails the turn: an endpoint harness must not get one.

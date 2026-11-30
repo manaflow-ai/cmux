@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the always-on Chief brain for the current macOS user
 # (brains/DESIGN-cmux-lawrence.md in the OptChat lab). User LaunchAgents only:
-# no sudo, no system LaunchDaemon, no pf, no change to the subrouter, to the
+# no sudo, no system LaunchDaemon, no pf, no change to the model pool, to the
 # shared acpmux daemon (com.acpmux.daemon) or to ~/.local/bin.
 #
 # usage: install.sh --optchat-chief PATH --cmux-tui PATH --cmux PATH --acpmux PATH [--brain DIR] [--harness H] [--claude-base-url URL] [--no-start]
@@ -16,7 +16,7 @@
 #
 # --claude-base-url URL gives the brain's acpmux its Claude route in its own LaunchAgent
 # environment (ANTHROPIC_BASE_URL, and a placeholder ANTHROPIC_AUTH_TOKEN): a route that signs
-# in by URL, such as the team subrouter, which ignores the client token. Without it acpmux reads
+# in by URL, such as the team model pool, which ignores the client token. Without it acpmux reads
 # the route from a login shell, whose read has a 3 s limit and lost the sign-in on a busy host
 # (2026-10-19). A route that needs a real token keeps the `claude /login` sign-in instead.
 # Every Claude preset of this brain without its own route (turn, compactor, subagents) then

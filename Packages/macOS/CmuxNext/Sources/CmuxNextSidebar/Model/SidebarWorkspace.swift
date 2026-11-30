@@ -127,7 +127,7 @@ public nonisolated struct SidebarWorkspace: Identifiable, Hashable, Sendable {
     /// draws its dot glyph from it (``SidebarAgentSignatures``).
     public var agentSessionID: String?
     /// The name given to that agent's session (acpmux `displayName`, "Mango") and the one it had before
-    /// (the newest of `formerNames`): the hover card's agent line says who it is ("Mango — fka claude-sr2").
+    /// (the newest of `formerNames`): the hover card's agent line says who it is ("Mango — fka claude-pool").
     public var agentDisplayName: String?
     public var agentFormerName: String?
     /// The last message of the workspace's agent chat: an expanded row's second line (cx-13w3.1).

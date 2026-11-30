@@ -121,7 +121,7 @@ const subsessionSend = tool("mcp__cmux-subsessions__send_message", "other", "com
 const CHILD = session({
   sessionId: "sub-tests",
   title: "Own the tests lane",
-  name: "claude-sr2/tests",
+  name: "claude-pool/tests",
   shortName: "tests",
   startedBy: SESSION_ID,
   lane: "working",

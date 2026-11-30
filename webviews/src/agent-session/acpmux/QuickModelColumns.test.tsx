@@ -1173,18 +1173,18 @@ test("the account card's style: its own scrolling popover, and no rule in the me
   expect(css).not.toMatch(/:has\([^)]*acpmux-cols-card/);
 });
 
-// cmux#63167: a chat on Claude Code (sr2 internal) showed "CLI login · Claude Code". With no route
+// cmux#63167: a chat on Claude Code (pool internal) showed "CLI login · Claude Code". With no route
 // bound, the card names the sign-in acpmux reports for the chat, and the harness by its own name.
 const claudeCode: QuickFamily = { ...claude, name: "Claude Code" };
-const sr2: QuickFamily = {
-  id: "claude-sr2",
-  name: "Claude Code (sr2 internal)",
+const pool: QuickFamily = {
+  id: "claude-pool",
+  name: "Claude Code (pool internal)",
   mark: "claude",
-  accountFamily: "claude-sr2",
-  models: [model("claude-sr2", "Opus", { efforts: ["low", "medium", "high"] }), model("claude-sr2", "Haiku")],
+  accountFamily: "claude-pool",
+  models: [model("claude-pool", "Opus", { efforts: ["low", "medium", "high"] }), model("claude-pool", "Haiku")],
   more: [],
 };
-const noRoutes: ChatAccountList = { accounts: [], family: "claude-sr2" };
+const noRoutes: ChatAccountList = { accounts: [], family: "claude-pool" };
 const cardWho = () => {
   const card = accountCard()!;
   return {
@@ -1196,41 +1196,41 @@ const cardWho = () => {
   };
 };
 const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
+const onPool = { family: "claude-pool", current: "claude-pool-Opus", signIn: "Model pool (the pool launcher)" };
 
-test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
-  await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
+test("a chat on pool names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
+  await openMenu([claudeCode, pool, codex], "medium", undefined, { ...onPool, accounts: noRoutes });
   const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("Claude Code (sr2 internal)");
+  expect(who.name).toBe("Claude Code (pool internal)");
   expect(who.detail).toBe("Claude Code");
   expect(who.rows).not.toContain("CLI login");
 });
 
-// cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
+// cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-pool` read "pool token"
 // (a Cloud-only account to the person) while their own new chat on the same harness read "Claude
-// Code (sr2 internal)". Both run the same launcher: whatever a launcher harness reports, the card
+// Code (pool internal)". Both run the same launcher: whatever a launcher harness reports, the card
 // names the account exactly as the composer does before any sign-in is reported.
 // The first case is the composer's default: a new chat on the harness, nothing reported yet.
-const sr2Default = { name: "Claude Code (sr2 internal)", detail: "Claude Code" };
+const poolDefault = { name: "Claude Code (pool internal)", detail: "Claude Code" };
 for (const signIn of [
   undefined,
-  "SR2 token (sr2 claude)",
-  "SR2 account pool (sr2 claude)",
-  "Subrouter account pool (sr claude proxy)",
+  "pool token (the pool launcher)",
+  "Model pool (the pool launcher)",
+  "Model pool (sr claude proxy)",
 ]) {
   test(`a chat on a launcher harness reporting ${signIn ?? "nothing"} shows the composer's default account (#66547)`, async () => {
-    await openMenu([claudeCode, sr2, codex], "medium", undefined, {
-      family: "claude-sr2",
-      current: "claude-sr2-Opus",
+    await openMenu([claudeCode, pool, codex], "medium", undefined, {
+      family: "claude-pool",
+      current: "claude-pool-Opus",
       accounts: noRoutes,
       ...(signIn ? { signIn } : {}),
     });
     await openCard();
     const who = cardWho();
-    expect({ name: who.name, detail: who.detail }).toEqual(sr2Default);
+    expect({ name: who.name, detail: who.detail }).toEqual(poolDefault);
     expect(`${who.name} ${who.detail} ${who.rows.join(" ")}`).not.toMatch(/token|pool/i);
   });
 }
@@ -1257,10 +1257,10 @@ test("a Codex chat, whose sign-in acpmux does not report, keeps its own CLI logi
 });
 
 test("the chat's sign-in never shows on another harness's tab (#63167)", async () => {
-  await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
+  await openMenu([claudeCode, pool, codex], "medium", undefined, { ...onPool, accounts: noRoutes });
   await click(tab("Codex"));
   await openCard();
-  expect(cardWho().name).not.toContain("SR2");
+  expect(cardWho().name).not.toContain("pool");
   expect(cardWho().detail).toBe("Codex");
 });
 
@@ -1296,12 +1296,12 @@ for (const [why, signIn] of [
 }
 
 test("the card never names the account twice: Claude Code over Claude Code (#66053)", async () => {
-  await openMenu([claudeCode, sr2, codex], "medium", undefined, { accounts: { accounts: [], family: "claude" } });
+  await openMenu([claudeCode, pool, codex], "medium", undefined, { accounts: { accounts: [], family: "claude" } });
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("Claude Code");
   expect(who.detail).toBeUndefined();
-  expect(who.rows).toContain("Claude Code (sr2 internal)");
+  expect(who.rows).toContain("Claude Code (pool internal)");
 });
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {

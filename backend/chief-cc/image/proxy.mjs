@@ -1,7 +1,7 @@
 // The model forward of a Cloud Chief VM (chief-brain-cc/, backend/chief-cc/bake.sh). It runs as user
 // `ccproxy` on 127.0.0.1:4017 and is the only way out to the tailnet: the `chief` user (Claude Code)
 // has every tailnet address refused by nftables (boot.sh). It forwards only the Messages calls of Claude
-// Code to the sr2 gateway (/etc/chief-cc/upstream), streamed both ways; every other path is 403, so the
+// Code to the pool gateway (/etc/chief-cc/upstream), streamed both ways; every other path is 403, so the
 // gateway's operator endpoints are out of reach from the agent. It holds no secret: the gateway
 // authenticates this VM by its tailnet identity.
 import http from "node:http"

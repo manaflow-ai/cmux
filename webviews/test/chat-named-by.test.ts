@@ -8,14 +8,14 @@ import { chatNamedBy } from "../src/agent-session/acpmux/direct";
 
 const lane = {
   sessionId: "01a18641-99db-7622-a8bc-496d43d639ca",
-  name: "claude-sr2/cloud-demo",
+  name: "claude-pool/cloud-demo",
   shortName: "cloud-demo",
   agentSessionId: "01a18641-9a05-7c33-8cfd-055af5d4f02a",
 };
 const other = { sessionId: "chat-other", name: "claude/other", agentSessionId: "harness-other" };
 
 test("the harness's session id, the name or the short name names the chat", () => {
-  for (const id of ["01a18641-9a05-7c33-8cfd-055af5d4f02a", "claude-sr2/cloud-demo", "cloud-demo"])
+  for (const id of ["01a18641-9a05-7c33-8cfd-055af5d4f02a", "claude-pool/cloud-demo", "cloud-demo"])
     expect(chatNamedBy(id, [other, lane])).toEqual({ session: lane.sessionId, ambiguous: false });
 });
 

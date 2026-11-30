@@ -62,7 +62,7 @@ test("two messages with the same words and different images are two messages", (
 });
 
 test("every waiting message is in one group, and a later one joins it under the same id", () => {
-  const steers = [steer("s1", "claude-sr2/fanout-infra", "cmux#27143 merged")];
+  const steers = [steer("s1", "claude-pool/fanout-infra", "cmux#27143 merged")];
   const first = [queued("q1", "dep-fleet", "#27133 at a4e09e88: FAIL"), queued("q2", "nx-sidebar", "pushed")];
   const group = pendingMessagesRow(steers, first)!;
   expect(group.id).toBe(PENDING_MESSAGES_ROW_ID);
@@ -79,7 +79,7 @@ test("every waiting message is in one group, and a later one joins it under the 
   expect(later.pendingMessages?.rows).toHaveLength(4);
   // Opened, by sender, each sender once in the order it first wrote.
   expect(bySender(later.pendingMessages!.rows).map((each) => [each.key, each.rows.length])).toEqual([
-    ["s-claude-sr2/fanout-infra", 1],
+    ["s-claude-pool/fanout-infra", 1],
     ["s-dep-fleet", 2],
     ["s-nx-sidebar", 1],
   ]);

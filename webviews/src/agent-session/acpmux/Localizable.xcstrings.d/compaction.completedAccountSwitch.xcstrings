@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "compaction.completedAccountSwitch" : {
-      "comment" : "Agent pane: transcript note where subrouter compacted the conversation and moved it to another subscription account",
+      "comment" : "Agent pane: transcript note where model pool compacted the conversation and moved it to another subscription account",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

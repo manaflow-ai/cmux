@@ -19,7 +19,7 @@
 // the turn runs on. An agent that cannot steer (Antigravity, Gemini) cannot read it mid-turn, so
 // Steer stops the running turn and runs the prompt next (`_acpmux/queue_edit` `steer`): a deliberate Steer
 // reaches the model now, never only after the turn (Lucas, 2026-11-28). Only a
-// click steers, never a key: a held or repeated key once sent row after row (claude-sr2,
+// click steers, never a key: a held or repeated key once sent row after row (claude-pool,
 // 2026-10-20). The row's right-click menu has Steer, Edit message, Open in side chat, Turn off
 // queueing, the moves and Delete.
 //

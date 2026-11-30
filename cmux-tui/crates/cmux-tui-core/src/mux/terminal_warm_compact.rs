@@ -5,7 +5,7 @@
 //! (`acpmux/src/hub/cache_compact.rs`): the compaction reads the still-warm cache (about 12K
 //! read, 23K written) instead of the next prompt rewriting the whole context cold (60K-200K
 //! written). acpmux only sees the chats it runs. A `claude` started in a cmux terminal (by hand,
-//! `sr2 claude`, a workspace command) has nothing between its turns: every prompt after an idle
+//! `the pool launcher`, a workspace command) has nothing between its turns: every prompt after an idle
 //! longer than its cache's TTL pays the full rewrite. The daemon is the one place every terminal
 //! harness passes through: their hooks land in its journal (`agent_hooks.rs`), and it owns the
 //! terminal's screen and input.

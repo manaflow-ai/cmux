@@ -156,7 +156,7 @@ export async function readSendTrace(raw: Raw, id: string): Promise<{ body: unkno
  *
  * ROW.json is a journey probe.json, a journey.json, or an hq probe result row (or a JSON list of them). --floor times
  * the same model and prompt straight through the Messages API (no cmux in the path) FLOOR_RUNS times: ANTHROPIC_API_KEY
- * to api.anthropic.com, else ANTHROPIC_AUTH_TOKEN at ANTHROPIC_BASE_URL (the gateway a Cloud chat's sr2 route uses),
+ * to api.anthropic.com, else ANTHROPIC_AUTH_TOKEN at ANTHROPIC_BASE_URL (the gateway a Cloud chat's pool route uses),
  * else CLAUDE_CODE_OAUTH_TOKEN. The report's last line on stdout is the JSON; no token, URL or id is ever in it.
  */
 

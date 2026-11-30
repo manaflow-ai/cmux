@@ -54,7 +54,7 @@ fn a_spent_weekly_limit_refuses_before_the_lease_with_its_reset_and_the_way_on()
 
 #[test]
 fn the_default_agent_and_claude_profiles_are_claude() {
-    for harness in [None, Some(""), Some("claude-sr2"), Some("team/Claude")] {
+    for harness in [None, Some(""), Some("claude-pool"), Some("team/Claude")] {
         let request = Request { harness: harness.map(str::to_owned), ..claude(weekly_spent()) };
         assert!(check(&request).refusal.is_some(), "{harness:?}");
     }

@@ -4,8 +4,8 @@ import Testing
 
 @Suite struct AgentChatCopyTextTests {
     @Test @MainActor func copyNameActionWritesTheAcpmuxName() async {
-        let outcome = await AgentChatCopyOperations.name(info: { ["name": "sr2/nx-settings"] }, isCurrent: { true })
-        #expect(Self.copiedText(outcome) == "sr2/nx-settings")
+        let outcome = await AgentChatCopyOperations.name(info: { ["name": "pool/nx-settings"] }, isCurrent: { true })
+        #expect(Self.copiedText(outcome) == "pool/nx-settings")
     }
 
     @Test @MainActor func copyHarnessSessionActionWritesTheProviderID() async {
@@ -29,10 +29,10 @@ import Testing
 
     @Test @MainActor func copySessionDetailsActionWritesExplicitMetadata() async {
         let outcome = await AgentChatCopyOperations.details(
-            info: { ["name": "sr2/nx-settings", "cwd": "/repo", "agentSessionId": "claude-456"] }, files: { nil },
+            info: { ["name": "pool/nx-settings", "cwd": "/repo", "agentSessionId": "claude-456"] }, files: { nil },
             identifier: "acp-123", fallbackHarnessSessionID: nil, fallbackCWD: nil, host: "lawrence", isCurrent: { true }
         )
-        #expect(Self.copiedText(outcome) == "Agent name: sr2/nx-settings\nAgent identifier: acp-123\nHarness session ID: claude-456\nCWD: /repo\nHost: lawrence")
+        #expect(Self.copiedText(outcome) == "Agent name: pool/nx-settings\nAgent identifier: acp-123\nHarness session ID: claude-456\nCWD: /repo\nHost: lawrence")
     }
 
     @Test @MainActor func copyCWDAndHostActionsWriteTheirSeparateValues() async {
@@ -52,9 +52,9 @@ import Testing
     }
 
     @Test func agentNameCopiesAsPlainText() {
-        let text = AgentChatCopyText.details(name: "sr2/nx-settings", identifier: "acp-123",
+        let text = AgentChatCopyText.details(name: "pool/nx-settings", identifier: "acp-123",
                                              harnessSessionID: nil, cwd: nil, host: nil, files: [])
-        #expect(text == "Agent name: sr2/nx-settings\nAgent identifier: acp-123")
+        #expect(text == "Agent name: pool/nx-settings\nAgent identifier: acp-123")
     }
 
     @Test func harnessSessionIDCopiesWithoutTheAcpmuxPrefix() {
@@ -117,11 +117,11 @@ import Testing
 
     @Test @MainActor func copySessionDetailsIncludesTheSessionFilePaths() async {
         let outcome = await AgentChatCopyOperations.details(
-            info: { ["name": "sr2/nx-settings"] }, files: { Self.sessionFiles },
+            info: { ["name": "pool/nx-settings"] }, files: { Self.sessionFiles },
             identifier: "acp-123", fallbackHarnessSessionID: nil, fallbackCWD: nil, host: nil, isCurrent: { true }
         )
         let text = Self.copiedText(outcome) ?? ""
-        #expect(text.hasPrefix("Agent name: sr2/nx-settings\nAgent identifier: acp-123\nClaude config: /Users/me/.claude/.claude.json"))
+        #expect(text.hasPrefix("Agent name: pool/nx-settings\nAgent identifier: acp-123\nClaude config: /Users/me/.claude/.claude.json"))
         #expect(text.contains("Transcript: /Users/me/.claude/projects/-repo/claude-456.jsonl"))
     }
 

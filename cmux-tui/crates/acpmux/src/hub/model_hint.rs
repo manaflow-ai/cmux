@@ -50,7 +50,7 @@ impl Hub {
 
 /// The error with its hint: the spelling to use when `spec` is a model id,
 /// or, for a `claude…` name that is no model id (a harness profile such as
-/// `claude-sr2` that this host lacks), never `claude/<name>`, which Claude
+/// `claude-pool` that this host lacks), never `claude/<name>`, which Claude
 /// Code would refuse as an unrecognized model on every turn.
 fn hint_text(err: String, spec: &str, hits: &[String], claude_harness: Option<&str>) -> String {
     if !hits.is_empty() {
@@ -108,7 +108,7 @@ fn missing_harness_step(spec: &str) -> Option<String> {
 /// (`claude-opus-5-5`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`),
 /// the older `claude-3-5-sonnet-…` shape, or an alias Claude Code takes
 /// (`opus`, `sonnet[1m]`). A `[1m]` suffix is allowed. A harness profile
-/// name such as `claude-sr2` or `claude-sr2-pipe` is none of these.
+/// name such as `claude-pool` or `claude-pool-pipe` is none of these.
 pub(super) fn looks_like_claude_model_id(spec: &str) -> bool {
     let base = spec.strip_suffix("[1m]").unwrap_or(spec);
     if matches!(base, "opus" | "sonnet" | "haiku" | "opusplan" | "default") {

@@ -4,7 +4,7 @@
 // Claude Code chat on a profile under its own family name drew Fork on its latest prompt only, and
 // Edit on none. Three prompts of one chat, each answered, with their footers shown as under the
 // pointer, in light and dark:
-//   - custom profile: a Claude Code profile named `claude-sr2`: Fork on every prompt, Edit on every
+//   - custom profile: a Claude Code profile named `claude-pool`: Fork on every prompt, Edit on every
 //     prompt after the first (the first has no turn before it to fork through);
 //   - latest only: an agent that forks only from its latest reply: the earlier prompts keep a dimmed
 //     Fork whose tooltip says why, the latest a live one, no Edit;
@@ -110,7 +110,7 @@ export default componentEntry<Props>({
   },
   variants: {
     "custom-profile": {
-      note: "A Claude Code profile under its own family name (claude-sr2): Fork on every prompt, Edit on the second and third.",
+      note: "A Claude Code profile under its own family name (claude-pool): Fork on every prompt, Edit on the second and third.",
       props: { forkAny: true, theme: "dark" },
     },
     "custom-profile-light": {

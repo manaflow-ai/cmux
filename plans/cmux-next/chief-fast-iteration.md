@@ -88,7 +88,7 @@ correction. 12 dispatch and 12 feedback messages were sampled from 114 and 127 s
 messages (seed 11); 1 was left out because its repo was named only in older memory. 4 rule
 cases: links, short replies, Group lines, landing on feat-cmux-next.
 
-Real brain (`chief_eval`, Opus 5.5, medium effort, sr2 gateway), 3 runs per case:
+Real brain (`chief_eval`, Opus 5.5, medium effort, pool gateway), 3 runs per case:
 
 | Eval | Cases | Pass |
 | --- | ---: | ---: |

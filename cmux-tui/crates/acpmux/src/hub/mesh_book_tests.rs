@@ -459,7 +459,7 @@ async fn a_given_handle_rides_the_heartbeat_and_names_the_hub_row() {
         hub.update_live_session_index(&session);
     };
     let derived_id = "0198f2a4-0000-7000-8000-0000000000d2";
-    add("given", "claude-sr2-coord-old", Some("Mango".into()));
+    add("given", "claude-pool-coord-old", Some("Mango".into()));
     add("plain", "no-handle", None);
     add(derived_id, "derived", Some(crate::session_handle::default_handle(derived_id)));
     let rows = hub.mesh_rows().await;

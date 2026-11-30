@@ -152,7 +152,7 @@ const FLEET_COMMANDS = [
   // (scripts/cmux-next/check-fixture-host-names.py), so the scene starts a session instead.
   "sessions new -n 'Tray command labels' --brief brief.md",
   'cmux-ci test --setup playwright --timeout 2400 --workflow-ref feat-cmux-next -- "$(cat check.sh)"',
-  "cmux-ci run --key sr2c-ctx-34769-$(date +%s) --class light --script check.sh --ref HEAD",
+  "cmux-ci run --key poolc-ctx-34769-$(date +%s) --class light --script check.sh --ref HEAD",
   "deploy staging --wait",
 ];
 const fleetCommands = activity(
@@ -296,10 +296,10 @@ function panel(done: number, running = 2, lead: AcpmuxRow[] = []) {
     ...base,
     sessions: [
       ...base.sessions,
-      child("child-infra", "claude-sr2/fanout-infra", 6, true, INFRA_DOING, INFRA_DOING),
+      child("child-infra", "claude-pool/fanout-infra", 6, true, INFRA_DOING, INFRA_DOING),
       child(
         "child-card",
-        "claude-sr2/subsession-card",
+        "claude-pool/subsession-card",
         5,
         running > 1,
         "Check the card's doing line · Read AgentCard.tsx",

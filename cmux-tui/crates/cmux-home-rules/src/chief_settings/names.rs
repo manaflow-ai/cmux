@@ -1,5 +1,5 @@
 //! The names a person reads for the ids a Chief's engine reports (Leo 2026-10-21, #89: the Chief
-//! settings showed `claude-sr2-pipe` and `claude-opus-5-5`), and the official engines
+//! settings showed `claude-pool-pipe` and `claude-opus-5-5`), and the official engines
 //! (`ChiefNames.swift`, `ChiefBackend.swift`, `HomeChiefSettingsView.harnesses`).
 
 use super::{Strings, strings, trim};
@@ -122,7 +122,7 @@ pub fn harness_items(route_configured: bool, listed: &[String], strings: &String
         .collect()
 }
 
-const ROUTES: &[(&str, &str)] = &[("cr", "CodeRouter"), ("sr", "Subrouter")];
+const ROUTES: &[(&str, &str)] = &[("cr", "CodeRouter"), ("sr", "Model pool")];
 const BUILTINS: &[(&str, &str)] = &[
     ("aider", "Aider"),
     ("gemini", "Antigravity"),
@@ -141,7 +141,7 @@ fn tokens(id: &str) -> Vec<&str> {
     id.split(|c| "-_/: ".contains(c)).filter(|part| !part.is_empty()).collect()
 }
 
-/// One word as a name: a known acronym or a short code (`cr`, `sr2`) in capitals, a version (`5.1`,
+/// One word as a name: a known acronym or a short code (`cr`, `pool`) in capitals, a version (`5.1`,
 /// `4o`) as it is, any other word with a capital first letter.
 pub fn word(part: &str) -> String {
     let lower = part.to_lowercase();

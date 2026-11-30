@@ -18,7 +18,7 @@ const galleryAccounts: ChatAccounts = {
   set: async () => undefined,
 };
 
-/** `claude`: Leo's started claude-sr2 chat (2026-10-21), whose model menu listed nine models. */
+/** `claude`: Leo's started claude-pool chat (2026-10-21), whose model menu listed nine models. */
 /** `managed`: acpmux answered `"fullAccess": "managed"` (MDM keeps full access off, #23322). */
 /** `unlisted`: acpmux has not answered with its harnesses yet; the bundled catalog is the menu. */
 type Props = {
@@ -49,7 +49,7 @@ const directAccounts: ChatAccounts = {
         { id: "personal", name: "Personal", kind: "direct-subscription", serves: true },
         { id: "work", name: "Work API", kind: "direct-api-key", serves: true },
         { id: "codex", name: "Codex account", kind: "direct-subscription", serves: false },
-        ...["subrouter", "cliproxyapi", "custom-anthropic", "custom-openai", "local-coderouter", "cmux-router"].map(
+        ...["pool", "cliproxyapi", "custom-anthropic", "custom-openai", "local-coderouter", "cmux-router"].map(
           (kind) => ({ id: kind, name: kind, kind, serves: true }),
         ),
       ],
@@ -61,7 +61,7 @@ const directAccounts: ChatAccounts = {
 
 /// Claude Code's model list as Leo's chat reported it: its aliases named as the releases they run,
 /// its 1M and plan modes, and Fable 5.1 pinned. The chat runs the pinned release claude-opus-5-5
-/// on claude-sr2, a Claude Code profile the model catalog does not map; Claude Code's `opus` is the
+/// on claude-pool, a Claude Code profile the model catalog does not map; Claude Code's `opus` is the
 /// same model, so the menu lists it once.
 const claudeCodeModels = [
   { id: "default", name: "Default (recommended)" },
@@ -84,11 +84,11 @@ const claudeSnapshot: AcpmuxSnapshot = {
   isWorking: false,
   queue: [],
   canLoadOlder: false,
-  catalog: [{ id: "claude-sr2", name: "Claude Code", family: "claude-sr2", models: claudeCodeModels }],
+  catalog: [{ id: "claude-pool", name: "Claude Code", family: "claude-pool", models: claudeCodeModels }],
   summary: {
     sessionId: "gallery-claude",
-    harness: "claude-sr2",
-    family: "claude-sr2",
+    harness: "claude-pool",
+    family: "claude-pool",
     model: "claude-opus-5-5",
     turnCount: 12,
     usage: { used: 300_000, size: 1_000_000 },
@@ -226,9 +226,9 @@ function GalleryComposerPickers(props: Props) {
 /// the chat starts on Haiku's High, and `effortUnfit` names the person's Max so the chip keeps it.
 const effortUnfitCatalog: AcpmuxSnapshot["catalog"] = [
   {
-    id: "claude-sr2",
+    id: "claude-pool",
     name: "Claude Code",
-    family: "claude-sr2",
+    family: "claude-pool",
     models: claudeCodeModels,
     start: {
       model: "haiku",
@@ -247,7 +247,7 @@ function GalleryEffortUnfit({ place }: { place: "here" | "picked" | "cloud" }) {
     ...claudeSnapshot,
     origin: "local",
     catalog: effortUnfitCatalog,
-    summary: { sessionId: "", harness: "claude-sr2", turnCount: 0, cwd: NEW_CHAT_FOLDER, model: "haiku" },
+    summary: { sessionId: "", harness: "claude-pool", turnCount: 0, cwd: NEW_CHAT_FOLDER, model: "haiku" },
     ...(place === "cloud" ? { startsOnCloud: true as const } : {}),
   };
   const copy = {
@@ -269,7 +269,7 @@ function GalleryEffortUnfit({ place }: { place: "here" | "picked" | "cloud" }) {
           onMode={() => undefined}
           onEffort={() => undefined}
           showPlan
-          {...(place === "picked" ? { startLevel: { harness: "claude-sr2", value: "high" } } : {})}
+          {...(place === "picked" ? { startLevel: { harness: "claude-pool", value: "high" } } : {})}
         />
       </div>
     </ChatAccountsContext.Provider>
@@ -280,9 +280,9 @@ function GalleryEffortUnfit({ place }: { place: "here" | "picked" | "cloud" }) {
 /// chat's saved start, and New Tab's own start (`newTab`) is the chain below that pick, Opus 5.5.
 const afterChatPickCatalog: AcpmuxSnapshot["catalog"] = [
   {
-    id: "claude-sr2",
+    id: "claude-pool",
     name: "Claude Code",
-    family: "claude-sr2",
+    family: "claude-pool",
     models: claudeCodeModels,
     start: { model: "haiku", modelSource: "saved", newTab: { model: "opus", modelSource: "catalog" } },
   },
@@ -360,13 +360,13 @@ const NEW_CHAT_FOLDER = "/Users/gallery/cloud-proof";
 function GalleryNewChatPickers({ start, cloud }: NonNullable<Props["newChat"]>) {
   const [answered, setAnswered] = useState(false);
   useEffect(() => {
-    rememberStartMode("claude-sr2", NEW_CHAT_FOLDER, start);
+    rememberStartMode("claude-pool", NEW_CHAT_FOLDER, start);
     setAnswered(true);
   }, [start]);
   const snapshot: AcpmuxSnapshot = {
     ...claudeSnapshot,
     origin: "local",
-    summary: { sessionId: "", harness: "claude-sr2", turnCount: 0, cwd: NEW_CHAT_FOLDER },
+    summary: { sessionId: "", harness: "claude-pool", turnCount: 0, cwd: NEW_CHAT_FOLDER },
     ...(cloud ? { startsOnCloud: true as const } : {}),
   };
   return (
@@ -852,7 +852,7 @@ export default componentEntry<Props>({
       play: effortPick,
     },
     "claude-model-menu": {
-      note: "Leo's started claude-sr2 chat (2026-10-21; nine numbered rows, Opus 5.5 twice): the menu lists four models, Opus 5.5 once and checked; Effort names Medium, Account names CLI login, Fast mode names Off, and the rest are under More models.",
+      note: "Leo's started claude-pool chat (2026-10-21; nine numbered rows, Opus 5.5 twice): the menu lists four models, Opus 5.5 once and checked; Effort names Medium, Account names CLI login, Fast mode names Off, and the rest are under More models.",
       props: { menu: true, claude: true },
       play: openModel,
     },

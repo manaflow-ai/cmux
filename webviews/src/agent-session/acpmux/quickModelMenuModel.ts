@@ -38,9 +38,9 @@ export type QuickMenu = {
   /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
   account?: { sessionId: string; accounts: ChatAccounts };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
-  /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
+  /// shows it): "Model pool (the pool launcher)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
-  /// (cmux#63167: a chat on SR2 showed "CLI login · Claude Code"). Absent when acpmux reports none.
+  /// (cmux#63167: a chat on pool showed "CLI login · Claude Code"). Absent when acpmux reports none.
   signIn?: string;
   /// The chat's harness picks its own model (the Chief, `picksOwnModel`): the menu says so in place
   /// of its model list, and offers no More models, refresh or account.
@@ -214,7 +214,7 @@ export type QuickFamily = {
 };
 
 /// The tab a rail entry sits under: its model family (its `group`, else the brand its mark draws:
-/// Claude Code, claude-sr2 and a work login are all Claude; Codex and its app server are OpenAI),
+/// Claude Code, claude-pool and a work login are all Claude; Codex and its app server are OpenAI),
 /// or itself when it has neither.
 export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | "mark">) => {
   if (family.starred) return family.id;

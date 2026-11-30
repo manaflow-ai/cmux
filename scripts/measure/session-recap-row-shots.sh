@@ -6,7 +6,7 @@
 #   cmux-ci run --class exclusive --display --label measure --script scripts/measure/session-recap-row-shots.sh \
 #     --ref <sha> --arg=base_url=http://100.120.48.119:4016 [--arg=build=SHA] [--arg=model=claude-haiku-5-5] \
 #     [--arg=claude=2.1.325] --artifact .build/session-recap-row-shots/report.tgz --timeout 3600
-# base_url= is a Claude route that needs no credential (a router that signs requests itself, SR2), as
+# base_url= is a Claude route that needs no credential (a router that signs requests itself, pool), as
 # local-chat-first-reply.sh: Claude Code gets only that base URL and a placeholder key.
 # The recap pair waits for real: the daemon's away threshold (acpmux hub/away_recap.rs AWAY, 5 minutes) is a constant
 # with no setting or environment override, so the two chats stay hidden for AWAY plus a margin.
@@ -41,7 +41,7 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 echo "SRR host=$(scutil --get ComputerName 2>/dev/null || hostname) macos=$(sw_vers -productVersion) harness_rev=$(git rev-parse HEAD) build=${build:-harness} model=$model"
-curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "SRR FAIL rig: the route $base_url is not reachable" >&2; exit 3; }
+curl -fsS -m 10 -o /dev/null "$base_url/_pool/ready" || { echo "SRR FAIL rig: the route $base_url is not reachable" >&2; exit 3; }
 
 dl="https://downloads.claude.ai/claude-code-releases/$claude_version"
 curl -fsSL --proto '=https' -m 60 "$dl/manifest.json" -o "$tmp/claude-manifest.json" || exit 3

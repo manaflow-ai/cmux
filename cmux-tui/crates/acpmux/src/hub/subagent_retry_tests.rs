@@ -54,7 +54,7 @@ async fn chat_argv(
     }
 }
 
-/// A top-level subagent's end on SR2's 503, as the subagent tree reports it.
+/// A top-level subagent's end on pool's 503, as the subagent tree reports it.
 fn failed(id: &str) -> Value {
     json!({"id": id, "parent": null, "state": "failed", "task": "Push relay",
         "agentId": format!("agent-{id}"),
@@ -662,7 +662,7 @@ async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
     assert!(!retry_open(&session), "nothing left open for a load to settle");
 }
 
-/// A subagent an outage failed (SR2's 503) is not given up after the configured attempts: its
+/// A subagent an outage failed (pool's 503) is not given up after the configured attempts: its
 /// attempts go on, each one counted on (`of` grows with them), as a cut turn's do. Before, a
 /// one-attempt loop logged `scheduled, fired, exhausted` and the helper sat failed until its
 /// coordinator resumed it by hand.

@@ -645,7 +645,7 @@ await requireBrowserLane("quick-model-menu-layout.test.ts", async () => {
       expect(marks.filter((name) => /claude/i.test(name ?? ""))).toHaveLength(1);
       expect(marks.filter((name) => /codex/i.test(name ?? ""))).toHaveLength(1);
       await page.getByRole("menuitem", { name: /^Account/ }).hover();
-      for (const route of ["claude-sr2", "Claude Code (work)"])
+      for (const route of ["claude-pool", "Claude Code (work)"])
         await page.getByRole("menuitemradio", { name: route, exact: true }).waitFor();
     } finally {
       await page.close();

@@ -1,5 +1,5 @@
 // A GitHub reference in a reply's prose is the pull request chip, whatever form names it (Leo
-// 2026-11-07, on "Relay deploy (subrouter-internal#54):": "should we auto-render this as a link?").
+// 2026-11-07, on "Relay deploy (the pool service#54):": "should we auto-render this as a link?").
 // A code span, a code block, a link's label and a URL keep theirs as written.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -28,15 +28,15 @@ test("every form links: owner/repo#N and cmux's short name", () => {
 // 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the app and remove
 // them").
 test("a team's short names stay text", () => {
-  expect(hrefs("lw#12, hq#4879, subrouter-internal#54 and leo-workspace#843")).toEqual([]);
+  expect(hrefs("lw#12, hq#4879, the pool service#54 and leo-workspace#843")).toEqual([]);
 });
 
 test("code, a link's label and a URL keep a reference as written", () => {
-  expect(hrefs("`cmux#1`\n\n```\nsubrouter-internal#2\n```")).toEqual([]);
+  expect(hrefs("`cmux#1`\n\n```\nthe pool service#2\n```")).toEqual([]);
   expect(hrefs("[about cmux#3](https://example.com/a)")).toEqual(["https://example.com/a"]);
   expect(hrefs("open https://example.com/?repo=hq#4 now")).toEqual(["https://example.com/?repo=hq#4"]);
 });
 
 test("look-alikes stay text", () => {
-  expect(hrefs("C# and F#7, color #123456, issue #1 of 3, foo#12, subrouter-external#5")).toEqual([]);
+  expect(hrefs("C# and F#7, color #123456, issue #1 of 3, foo#12, pool-external#5")).toEqual([]);
 });

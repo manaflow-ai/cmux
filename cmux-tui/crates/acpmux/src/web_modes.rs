@@ -96,7 +96,7 @@ pub fn remote_start(
             family == "opencode" || crate::config::derive_family(name, &unnamed) == "opencode";
         return Err(if runs_opencode { OPENCODE_REFUSAL } else { NO_ASKING_MODE }.into());
     }
-    // The modes the harness offers: a launcher profile of Claude Code (`claude-sr2`) gets
+    // The modes the harness offers: a launcher profile of Claude Code (`claude-pool`) gets
     // Claude's row, no wider and no narrower.
     let modes = table.modes(&profile_mode_family(name, profile));
     if modes.is_empty() {
@@ -205,7 +205,7 @@ const RUNS_EVERYTHING_MODES: &[(&str, &[&str])] =
 /// Whether mode `mode` of a harness of family `family` (`mode_family`) runs every tool unasked.
 /// A family the table reviewed ([`RUNS_EVERYTHING_MODES`]) is held to its row: its other modes
 /// (opencode's `agent-full-access`, were one named so) say nothing. Any other family (a launcher
-/// such as `codex-sr2`, Gemini, a custom agent) by acpmux's shared rule of a mode that skips
+/// such as `codex-pool`, Gemini, a custom agent) by acpmux's shared rule of a mode that skips
 /// every approval (`start_mode::is_full_access`, `spec/full-access-modes.json`): the rule
 /// acpmux already applies to it for `sessions.allowFullAccess` (review 3 of #39057).
 pub(crate) fn runs_everything_unasked(family: &str, mode: &str) -> bool {
@@ -386,7 +386,7 @@ pub(crate) fn family_of(m: &SessionMeta) -> String {
 
 /// The family whose permission modes `m`'s agent offers: `claude` for every chat on acpmux's own
 /// Claude Code backend (`claude_stdio`), whatever family its profile declares, else `family_of`.
-/// A launcher profile such as `claude-sr2` (`sr2 claude`) names its own family to stay out of
+/// A launcher profile such as `claude-pool` (`the pool launcher`) names its own family to stay out of
 /// the default Claude row, but runs Claude Code with Claude Code's modes: keyed by that family,
 /// the mode tables knew no mode that asks, and a chat under deny-all or review stayed in `auto`.
 pub(crate) fn mode_family(m: &SessionMeta) -> String {
@@ -395,7 +395,7 @@ pub(crate) fn mode_family(m: &SessionMeta) -> String {
 
 /// The one rule of every gate that lets a mode through without the person (the Web gates, and the
 /// local person gates for a client that is not the person): `claude` only when `entry`, the config
-/// entry that runs, is kind `claude-stdio` (a launcher such as `claude-sr2` included), else
+/// entry that runs, is kind `claude-stdio` (a launcher such as `claude-pool` included), else
 /// `family`. It never believes the agent's own `agentInfo`, which any ACP agent writes: an agent
 /// that names itself `claude-stdio` keeps its own family's row. With no config entry (a folder
 /// profile, an entry removed, a config being written) it is `family`, never wider (fail closed).
@@ -413,7 +413,7 @@ pub(crate) fn trusted_mode_family(
 }
 
 /// [`mode_family`] of a profile before its session exists: `claude` for a profile of acpmux's own
-/// Claude Code backend (kind `claude-stdio`, a launcher such as `claude-sr2` included), else its
+/// Claude Code backend (kind `claude-stdio`, a launcher such as `claude-pool` included), else its
 /// family (`config::derive_family`).
 pub(crate) fn profile_mode_family(agent: &str, profile: &crate::config::HarnessProfile) -> String {
     trusted_mode_family(Some(profile), crate::config::derive_family(agent, profile))

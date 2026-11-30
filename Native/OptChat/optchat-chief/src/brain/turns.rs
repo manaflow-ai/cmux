@@ -1980,7 +1980,7 @@ pub(super) enum Cut {
     /// `session/new` after the tries (`turn::new_session_with_retry`). It
     /// runs again once acpmux is back.
     Link,
-    /// The model's endpoint answered a passing error (the sr2 gateway's
+    /// The model's endpoint answered a passing error (the pool gateway's
     /// 502 or a refused connection while it redeploys). It runs again after
     /// an `UPSTREAM_RESUME_BACKOFF` wait. Also any other error a retry may
     /// clear (`auto_resume::classify_error`: 429, 500, overloaded).
@@ -2039,7 +2039,7 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     // Its prompt never reached a harness (`TurnOutcome::unstarted`) and its
     // start stalled or broke off (`turn::is_start_stall`): nothing ran, so it
     // runs again after an upstream wait. Leo, 2026-11-04: "(turn failed on
-    // claude-sr2: session/new: agent_start did not finish within 90s; ...)"
+    // claude-pool: session/new: agent_start did not finish within 90s; ...)"
     // posted as the Chief's reply three times, because only Chief's own "no
     // answer within" wording was matched here. A start refused for a reason
     // (a setup error) still fails at once and shows.
@@ -2061,7 +2061,7 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     }
     // acpmux gave the turn's `session/new` no answer at all within
     // `acpmux::SESSION_NEW_DEADLINE` (a harness start that hung, as on
-    // claude-sr2-pipe 2026-11-03): nothing ran, so the turn runs again after
+    // claude-pool-pipe 2026-11-03): nothing ran, so the turn runs again after
     // an upstream wait instead of posting a dead turn.
     if outcome.reply.is_none()
         && error.starts_with("session/new: ")
@@ -2492,7 +2492,7 @@ mod cut_kind_tests {
         }
     }
 
-    /// Leo, 2026-11-03: "(turn failed on claude-sr2-pipe: session/new: no
+    /// Leo, 2026-11-03: "(turn failed on claude-pool-pipe: session/new: no
     /// answer within 200 s)" posted as the Chief's reply.
     #[test]
     fn session_new_timeout_runs_again() {

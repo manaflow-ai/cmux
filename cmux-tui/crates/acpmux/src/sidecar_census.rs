@@ -38,7 +38,7 @@
 //! name with exactly the same args relays to that child, which is then the harness too: its
 //! children may be servers, and a program beside it named after it (`codex-code-mode-host`) is its
 //! own helper, though what runs under a helper is judged on its own (`relays`, `part_of`). A
-//! native wrapper (`sr2 claude ARGS`: a program, not an interpreter, naming the agent and its
+//! native wrapper (`the pool launcher ARGS`: a program, not an interpreter, naming the agent and its
 //! args) whose own child runs that agent by absolute path with those args unchanged among its own
 //! relays the same way (`wrapper`, `relays_for`). A `bwrap` sandbox the leader runs whose command
 //! holds the leader's own args unchanged (a reviewer's box: `python3 BOX ARGS` -> `bwrap ... --
@@ -169,7 +169,7 @@ impl LaunchServers {
     /// spawn, so the census judges by what the harness could read at its start, never by a
     /// config edited after it.
     /// `kind` decides which configs: Claude Code reads its own whatever family the profile
-    /// names (`claude-sr2`).
+    /// names (`claude-pool`).
     pub(crate) async fn read(
         launch: &crate::agent::Launch,
         family: String,
@@ -250,7 +250,7 @@ impl LaunchServers {
 }
 
 /// The family whose configs a harness reads: Claude Code's stream-json kind is Claude Code under
-/// any family name a profile gives it (`claude-sr2`, a wrapper that runs `claude`).
+/// any family name a profile gives it (`claude-pool`, a wrapper that runs `claude`).
 fn config_family(family: String, kind: crate::config::HarnessKind) -> String {
     if kind == crate::config::HarnessKind::ClaudeStdio { "claude".to_owned() } else { family }
 }
@@ -644,13 +644,13 @@ fn relays(who: &crate::agent_host::tree::Identity, launcher: &Launcher) -> bool 
 /// A native wrapper (`wrapper`): the agent it names and the args it passes on.
 struct Wrapper<'a> {
     name: &'a str,
-    /// `name` with the account number sr2 puts after it dropped (`claude2`: `claude`).
+    /// `name` with the account number pool puts after it dropped (`claude2`: `claude`).
     agent: &'a str,
     args: &'a [String],
 }
 
 /// A native wrapper harness: a program, not an interpreter, run as `WRAPPER NAME ARGS` with at
-/// least one arg (`sr2 claude -p ...`, `sr codex -c ... app-server`; `sr2 claude2 ...` names
+/// least one arg (`the pool launcher -p ...`, `sr codex -c ... app-server`; `the pool launcher ...` names
 /// `claude` for an account, or `claude2` itself). It runs the agent `NAME`
 /// as its child with those args plus its own (`relays_for`), and that child starts the MCP
 /// servers. Argv is the leader's own to rewrite too, so the executable the kernel says it runs
@@ -669,7 +669,7 @@ fn wrapper<'a>(
     if args.is_empty() || !bare || is_interpreter(program) {
         return None;
     }
-    // sr2 names an account's agent with a number after it (`sr2 claude2`) and runs `claude`.
+    // pool names an account's agent with a number after it (`the pool launcher`) and runs `claude`.
     let agent = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let agent = if agent.is_empty() { name.as_str() } else { agent };
     let runs_wrapper = if program.contains('/') {
@@ -927,7 +927,7 @@ pub(crate) fn unknowns<'a>(
             {
                 // Only the wrapper's own child is its agent. A renamed agent (`cmux-codex` for
                 // `sr codex`) has helpers beside it named after the agent the wrapper named
-                // (`codex-code-mode-host`). An agent under its own name (`sr2 claude` runs
+                // (`codex-code-mode-host`). An agent under its own name (`the pool launcher` runs
                 // `/opt/homebrew/bin/claude`) gets none: its folder is often a shared `bin`,
                 // where `claude-*` is any program.
                 harness.push(p.pid);

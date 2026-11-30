@@ -22,7 +22,7 @@ export type SubagentTarget = {
   claude: boolean;
 };
 
-/// Whether `family` is harness `base` or one of its profiles (`claude-sr2`, `codex_work`), as the mode
+/// Whether `family` is harness `base` or one of its profiles (`claude-pool`, `codex_work`), as the mode
 /// menu reads it (harnessModes.ts `familyMenu`).
 export function isHarness(family: string | undefined, base: "claude" | "codex"): boolean {
   const id = (family ?? "").toLowerCase();
@@ -30,7 +30,7 @@ export function isHarness(family: string | undefined, base: "claude" | "codex"):
 }
 
 /// The target for a subagent of a chat whose harness family is `family` (`claude`, `codex`, or a
-/// profile of one, `claude-sr2`). Claude Code reaches a subagent by the agentId its Agent call
+/// profile of one, `claude-pool`). Claude Code reaches a subagent by the agentId its Agent call
 /// answered with; Codex by the agent's thread id, which is its subagent id in acpmux's records
 /// (cmux-tui acpmux `subagents.rs`).
 export function subagentTarget(

@@ -125,7 +125,7 @@ impl Hub {
         self.ready_to_start(session, stops).await?;
         let meta = session.meta();
         // Its requests say interactive (the person's chat, a coordinator) or background
-        // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to.
+        // (pool_wire::PRIORITY_ENV.rs), so the gateways keep a share for the chats Leo talks to.
         let for_person = super::host_level::made_for_a_person(
             meta.created_by.as_ref(),
             session.person.load(std::sync::atomic::Ordering::SeqCst),
@@ -133,10 +133,10 @@ impl Hub {
         // A lane started while a coordinator waits on it asks at the coordinator's class
         // (`wait_edges.rs`).
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        let own = self.subrouter_priority(session, &meta, for_person);
+        let own = self.pool_priority(session, &meta, for_person);
         let priority = self.inherit_priority(session, own);
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        let profile = &crate::subrouter_priority::profile_with(profile, priority);
+        let profile = &crate::pool_priority::profile_with(profile, priority);
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());

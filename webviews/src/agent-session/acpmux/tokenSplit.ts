@@ -45,7 +45,7 @@ export type ResultHarness = { harness?: string; family?: string; backgroundsWork
 /// ACP records (Codex's, Gemini's) counted the cache in the input, so a Codex turn of 314.9K fresh
 /// and 3M cached read "3.3M uncached". A Claude chat is told by how it runs where acpmux says
 /// (`backgroundsWork`: Claude Code over its stream), else by its names: a harness that is a Claude
-/// (`claude`, `claude-acp`), a Claude leaf family (`claude-sr2`), or the `cmux` model router's
+/// (`claude`, `claude-acp`), a Claude leaf family (`claude-pool`), or the `cmux` model router's
 /// profile (harness `cmux`, family `claude`: Claude Code too). Plain family `claude` alone is not
 /// one, as opencode on a Claude model is filed under it with its own usage. With no chat named, the
 /// record's model names a Claude. A record that says none of it is read as counting its cache, the

@@ -304,7 +304,7 @@ pub(crate) struct Spawned {
     /// The bound route's name, when a route supplied the environment (`hub/route_switch.rs`).
     pub route: Option<String>,
     /// Plain Claude Code (family `claude`): its sign-in failures are explained ([`explain`]).
-    /// A launcher family (`claude-sr2`) brings its own sign-in; it is kept for `/status` only.
+    /// A launcher family (`claude-pool`) brings its own sign-in; it is kept for `/status` only.
     pub explains: bool,
     /// The launch carried the joined machine's credential placeholder
     /// ([`crate::joined_model_plane::routes`]), read from the raw spawn env: the header that

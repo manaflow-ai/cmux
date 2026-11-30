@@ -21,7 +21,7 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
 - The daemon starts the router detached, the same way it starts agent hosts. A daemon restart therefore does not stop model streams that are in progress.
 - On an update, `_acpmux/status` shows `routerBuild`. When it is not the daemon's build, the daemon starts the new router with `--takeover`. The old router sends its listen sockets over the router UDS (SCM_RIGHTS), stops `accept`, and drains its streams for at most 15 minutes. The port never closes (the account gateway lesson).
 - Paths: `<ACPMUX_HOME>/router/` (mode 0700) holds `router.sock` (0600), `config.json` (account ids, labels, priority, paused, policy; no secrets) and `state.json` (cooldowns, usage cache, port). A tag teardown and the `agent_host` sweep also end the router, through its record and lock.
-- Migration: import nothing automatically. The CLI logins (`~/.claude`, `~/.codex/auth.json`) stay the user's own. Copying their refresh tokens causes reuse races. The legacy `~/.subrouter` accounts are dead, so the design ignores them.
+- Migration: import nothing automatically. The CLI logins (`~/.claude`, `~/.codex/auth.json`) stay the user's own. Copying their refresh tokens causes reuse races. The legacy `~/.model pool` accounts are dead, so the design ignores them.
 - Objection: "Takeover by fd passing is new and difficult. A library inside the daemon is simpler." Answer: then each update cuts the streams of agents that survive the restart.
 
 ## B. Accounts and routing

@@ -453,14 +453,16 @@ pub mod sim_agent;
 pub(crate) mod slow_notice;
 // The scanner is `test_support`'s, a unix module; the scan reads the same sources anywhere.
 pub mod perf_watch;
+pub mod pool_cost_labels;
+pub mod pool_person;
+pub mod pool_priority;
+pub mod pool_session;
 pub mod scorecard;
 pub mod scorecard_replay;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod single_shot_list_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
-pub mod sr2_cost_labels;
-pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
@@ -475,8 +477,6 @@ mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
 pub mod subagents;
-pub mod subrouter_priority;
-pub mod subrouter_session;
 pub mod subsession_mcp;
 pub mod subsession_settings;
 pub mod subsession_worktree;

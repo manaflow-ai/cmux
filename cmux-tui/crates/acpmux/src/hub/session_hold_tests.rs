@@ -325,7 +325,7 @@ async fn idle_wake_a_fleet_hold_written_to_its_file_thaws_at_its_until() {
 fn thaw_rank_follows_the_first_matching_entry() {
     let hold =
         FleetHold { thaw_order: vec!["*coord*".into(), "lane-*".into()], ..Default::default() };
-    assert_eq!(hold.thaw_rank("sr2-Coord", ""), 0);
+    assert_eq!(hold.thaw_rank("pool-Coord", ""), 0);
     assert_eq!(hold.thaw_rank("lane-coord", ""), 0);
     assert_eq!(hold.thaw_rank("lane-7", ""), 1);
     assert_eq!(hold.thaw_rank("other", ""), 2);

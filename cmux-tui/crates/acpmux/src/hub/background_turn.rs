@@ -40,7 +40,7 @@
 //! [`Hub::hold_at_failure`]): acpmux cannot stop Claude Code from starting it, but what acpmux
 //! would start next waits for the hold, and the strikes grow toward parking. Before, only a turn
 //! acpmux prompted counted, so a chat that a background task or a `/loop` tick woke on its 429
-//! kept getting the queue's turns at once (Leo, 2026-11-18: "claude-sr2-coord fell into a weird
+//! kept getting the queue's turns at once (Leo, 2026-11-18: "claude-pool-coord fell into a weird
 //! "rate limited" loop again 429 and whatever").
 //!
 //! `quiet` says how the transcript draws it, and is decided here only: a turn whose reply is at

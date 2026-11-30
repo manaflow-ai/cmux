@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. `sessions.allowFullAccess` as MDM or the team policy forces
-//! it (#23322). claude-sr2, 2026-10-25: "an MDM-managed value is an upper bound the user can't
+//! it (#23322). claude-pool, 2026-10-25: "an MDM-managed value is an upper bound the user can't
 //! override. If MDM sets allowFullAccess=false, Full access is unavailable and the mode menu says
 //! "Managed by your organization". If MDM is unset, nothing changes."
 //!

@@ -46,10 +46,10 @@ struct AgentSessionIdentityTests {
 
     @Test func theNameAndFormerNamesDecode() throws {
         let identity = try #require(AgentSessionIdentity.of(summary: [
-            "sessionId": "s", "displayName": "Mango", "formerNames": ["first", "claude-sr2-coord-old"],
+            "sessionId": "s", "displayName": "Mango", "formerNames": ["first", "claude-pool-coord-old"],
         ]))
         #expect(identity.displayName == "Mango")
-        #expect(identity.formerName == "claude-sr2-coord-old", "the newest former name")
+        #expect(identity.formerName == "claude-pool-coord-old", "the newest former name")
         #expect(AgentSessionIdentity.of(summary: ["sessionId": "s", "displayName": "  "]) == nil, "a blank name is none")
     }
 
@@ -85,15 +85,15 @@ struct AgentSessionIdentityTests {
 
     /// Leo, 2026-11-24: "if it wasn't manually adjusted and forecd by the user or agent to be a particular way, can
     /// keep being like... the main one's name. which can change." A workspace its launcher named after the agent
-    /// (`claude-sr2-coord`, revision 0) follows the agent's rename to Mango, and its next rename to Kiwi.
+    /// (`claude-pool-coord`, revision 0) follows the agent's rename to Mango, and its next rename to Kiwi.
     @Test func aLauncherNamedWorkspaceFollowsItsAgentsRenames() {
-        let toMango = SidebarMapping.agentRowTitle(workspaceTitle: "claude-sr2-coord", workspaceName: "claude-sr2-coord",
+        let toMango = SidebarMapping.agentRowTitle(workspaceTitle: "claude-pool-coord", workspaceName: "claude-pool-coord",
                                                    workspaceNameSource: .user, sessionName: "mango", displayName: "Mango",
-                                                   formerSessionNames: ["claude-sr2-coord"], chatTitle: nil, taskSummary: nil)
+                                                   formerSessionNames: ["claude-pool-coord"], chatTitle: nil, taskSummary: nil)
         #expect(toMango == "Mango", "the old launcher name is the agent's, not a forced name")
-        let toKiwi = SidebarMapping.agentRowTitle(workspaceTitle: "claude-sr2-coord", workspaceName: "claude-sr2-coord",
+        let toKiwi = SidebarMapping.agentRowTitle(workspaceTitle: "claude-pool-coord", workspaceName: "claude-pool-coord",
                                                   workspaceNameSource: .user, sessionName: "kiwi", displayName: "Kiwi",
-                                                  formerSessionNames: ["claude-sr2-coord", "mango"], chatTitle: nil,
+                                                  formerSessionNames: ["claude-pool-coord", "mango"], chatTitle: nil,
                                                   taskSummary: nil)
         #expect(toKiwi == "Kiwi", "it keeps following each rename")
         let peerQualified = SidebarMapping.agentRowTitle(workspaceTitle: "coord", workspaceName: "coord",
@@ -101,19 +101,19 @@ struct AgentSessionIdentityTests {
                                                          displayName: "Mango", formerSessionNames: ["cosmic-gray/coord"],
                                                          chatTitle: nil, taskSummary: nil)
         #expect(peerQualified == "Mango", "a peer-qualified former name matches its short form")
-        let pinnedThenRenamed = SidebarMapping.agentRowTitle(workspaceTitle: "claude-sr2-coord", workspaceName: "claude-sr2-coord",
+        let pinnedThenRenamed = SidebarMapping.agentRowTitle(workspaceTitle: "claude-pool-coord", workspaceName: "claude-pool-coord",
                                                             workspaceNameSource: .user, workspaceNameRevision: 1, sessionName: "mango",
-                                                            displayName: "Mango", formerSessionNames: ["claude-sr2-coord"],
+                                                            displayName: "Mango", formerSessionNames: ["claude-pool-coord"],
                                                             chatTitle: nil, taskSummary: nil)
         #expect(pinnedThenRenamed == "Mango", "a name pinned to the chat's own name follows the chat's later rename")
         let pinnedNow = SidebarMapping.agentRowTitle(workspaceTitle: "mango", workspaceName: "mango",
                                                      workspaceNameSource: .user, workspaceNameRevision: 1, sessionName: "mango",
-                                                     displayName: "Mango", formerSessionNames: ["claude-sr2-coord"],
+                                                     displayName: "Mango", formerSessionNames: ["claude-pool-coord"],
                                                      chatTitle: "Fix the sidebar", taskSummary: nil)
         #expect(pinnedNow == "mango", "a name the chat still has stays pinned")
         let unrelated = SidebarMapping.agentRowTitle(workspaceTitle: "Release", workspaceName: "Release",
                                                      workspaceNameSource: .user, sessionName: "mango", displayName: "Mango",
-                                                     formerSessionNames: ["claude-sr2-coord"], chatTitle: nil, taskSummary: nil)
+                                                     formerSessionNames: ["claude-pool-coord"], chatTitle: nil, taskSummary: nil)
         #expect(unrelated == "Release", "a name the agent never had is not its launcher's")
         #expect(!SidebarMapping.isSessionNamed("", sessionName: nil, formerSessionNames: [""]))
     }
@@ -121,9 +121,9 @@ struct AgentSessionIdentityTests {
     @Test func theHoverCardNamesTheFormerName() {
         let turns = Self.store()
         turns.apply(session: "mango", state: nil, lastMessage: nil, muted: false, title: "Mango",
-                    identity: AgentSessionIdentity(displayName: "Mango", formerNames: ["claude-sr2-coord-old"]), detail: nil)
+                    identity: AgentSessionIdentity(displayName: "Mango", formerNames: ["claude-pool-coord-old"]), detail: nil)
         let item = TabItemMapping.shared.item(TabModel(Self.chatSnapshot("claude", session: "mango")), fallbackTitle: "Mango", turns: turns)
-        #expect(item.hover.formerName == "claude-sr2-coord-old")
+        #expect(item.hover.formerName == "claude-pool-coord-old")
     }
 
     // MARK: Icons

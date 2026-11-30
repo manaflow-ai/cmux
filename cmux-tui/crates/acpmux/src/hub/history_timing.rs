@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Where a turn's wait went, for `acpmux history` (Leo,
 //! 2026-11-05, a new chat that read "Thinking 46s": "yeah like 44s no response idk if this is
-//! mostly just sr2 tho"). Telling acpmux's part from the model's took a whole session to read out
+//! mostly just pool tho"). Telling acpmux's part from the model's took a whole session to read out
 //! of the log by hand: the agent's start and its start settings took 24 s on a busy Mac, and the
 //! model answered about 2 s after the prompt went out.
 //!

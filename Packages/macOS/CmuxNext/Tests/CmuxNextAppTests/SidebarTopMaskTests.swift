@@ -6,7 +6,7 @@ import Testing
 /// With the minimal titlebar the sidebar list starts at the tab strip's height (level with the
 /// panes' content), above the bottom of the traffic lights' row. Scrolled, rows slid up under the
 /// lights and stayed visible there (an "Agents" group header pill on nightly 3a63d6d9). The rule
-/// (claude-sr2, 2026-10-21): at rest nothing changes; scrolled, the list's top mask hides rows
+/// (claude-pool, 2026-10-21): at rest nothing changes; scrolled, the list's top mask hides rows
 /// under the lights outright and fades them in below, from `Metrics.titlebarHeight` down.
 @MainActor @Suite(.serialized) struct SidebarTopMaskTests {
     /// A document taller than its scroll view, top-down, so offset 0 is the top.

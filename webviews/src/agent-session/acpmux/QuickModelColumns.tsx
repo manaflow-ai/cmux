@@ -1202,7 +1202,7 @@ function Columns({
   const activeAccount = onChatTab
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;
-  // No route bound on the chat's own harness: show the sign-in acpmux reports (SR2, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
+  // No route bound on the chat's own harness: show the sign-in acpmux reports (pool, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
@@ -1230,7 +1230,7 @@ function Columns({
     : onChatTab && activeAccount
       ? activeAccount.name
       : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
-  // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
+  // The harness by its own name ("Claude Code (pool internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
     ? owner?.logInLabel

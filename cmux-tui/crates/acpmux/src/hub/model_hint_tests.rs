@@ -14,7 +14,8 @@ fn claude_model_shapes() {
     ] {
         assert!(looks_like_claude_model_id(id), "{id}");
     }
-    for name in ["claude-sr2", "claude-sr2-pipe", "claude", "claude-opus", "claude-work", "claude-"]
+    for name in
+        ["claude-pool", "claude-pool-pipe", "claude", "claude-opus", "claude-work", "claude-"]
     {
         assert!(!looks_like_claude_model_id(name), "{name}");
     }
@@ -22,9 +23,9 @@ fn claude_model_shapes() {
 
 #[test]
 fn harness_profile_gets_no_claude_model_suggestion() {
-    let err = "unknown harness \"claude-sr2\"".to_owned();
-    let out = hint_text(err, "claude-sr2", &[], Some("claude"));
-    assert!(!out.contains("claude/claude-sr2"), "{out}");
+    let err = "unknown harness \"claude-pool\"".to_owned();
+    let out = hint_text(err, "claude-pool", &[], Some("claude"));
+    assert!(!out.contains("claude/claude-pool"), "{out}");
     assert!(!out.contains("is a model id"), "{out}");
     assert!(out.contains("harness profile this host does not have"), "{out}");
     assert!(out.contains("-m claude/claude-opus-5-5 -e medium"), "{out}");

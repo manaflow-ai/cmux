@@ -13,7 +13,7 @@ import { intl } from "../../ui/intl";
 /** acpmux's `usageStats` (ao-vis-data's contract). Absent while the harness has no readable
  *  transcript; a number acpmux could not read is absent here too. */
 export type SessionUsageStats = {
-  /** The harness executable as launched (`claude-sr2`, `claude`, `codex-acp`). */
+  /** The harness executable as launched (`claude-pool`, `claude`, `codex-acp`). */
   launcher?: string;
   /** Whether the session compacts on its own (acpmux `autocompact`): `capped`, `none` (no
    *  --autocompact or CLAUDE_CODE_AUTO_COMPACT_WINDOW), or `unknown` (also when acpmux sent none).

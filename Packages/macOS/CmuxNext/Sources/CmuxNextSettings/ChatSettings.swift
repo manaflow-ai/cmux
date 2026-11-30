@@ -23,7 +23,7 @@ public nonisolated struct ChatSettings: Sendable, Equatable {
     public let permissionModeManaged: Bool
     /// The `sessions.allowFullAccess` MDM or the team policy forces (`false` for a forced value that is
     /// not `true`), nil when nothing forces it. acpmux takes a forced off as an upper bound the user
-    /// cannot override; a forced on adds nothing; nil changes nothing (claude-sr2, 2026-10-25).
+    /// cannot override; a forced on adds nothing; nil changes nothing (claude-pool, 2026-10-25).
     public let fullAccessManaged: Bool?
     /// The `agents.promptSuggestions` MDM or the team policy forces (`false` for a forced value that is
     /// not a boolean), nil when nothing forces it. acpmux takes a forced value over the settings file at

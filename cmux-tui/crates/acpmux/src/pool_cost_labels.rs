@@ -1,13 +1,13 @@
-//! sr2 cost labels: when a Claude Code agent's final `ANTHROPIC_BASE_URL` is
-//! the sr2 gateway, its requests carry which cmux agent, workspace and
-//! acpmux session they belong to, so `sr2 costs --by agent|workspace` can
-//! split dollars (subrouter `docs/sr2-costs.md`). The gateway reads and
+//! pool cost labels: when a Claude Code agent's final `ANTHROPIC_BASE_URL` is
+//! the pool gateway, its requests carry which cmux agent, workspace and
+//! acpmux session they belong to, so `pool costs --by agent|workspace` can
+//! split dollars (model pool `docs/pool-costs.md`). The gateway reads and
 //! deletes these headers before anything goes upstream; they are labels,
-//! not credentials. A base URL that is not the sr2 gateway gets nothing, so
-//! the ids never go to a provider directly. `sr2 claude` (the `claude-sr2`
+//! not credentials. A base URL that is not the pool gateway gets nothing, so
+//! the ids never go to a provider directly. `the pool launcher` (the `claude-pool`
 //! harness) adds the same lines itself.
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::pool_session::HEADERS_ENV;
 
 const AGENT: &str = "X-Cmux-Agent-Id";
 const WORKSPACE: &str = "X-Cmux-Workspace-Id";
@@ -16,22 +16,22 @@ const SESSION: &str = "X-Cmux-Session";
 pub const OFF_ENV: &str = "SUBROUTER2_COST_LABELS";
 const MAX_LABEL: usize = 128;
 
-/// The lane VM's model front: a loopback relay whose every route is the sr2
+/// The lane VM's model front: a loopback relay whose every route is the pool
 /// gateway, so a request sent to it reaches the gateway with its headers.
 const MODEL_FRONT_PORT: &str = "4026";
 
-/// Whether `url` names the sr2 gateway (its tailnet host or port 4016), or
+/// Whether `url` names the pool gateway (its tailnet host or port 4016), or
 /// the loopback model front that relays only to it. Lane VMs point Claude at
 /// `http://127.0.0.1:4026`; before the front counted here, none of their
 /// requests carried labels, and most of the gateway's spend read as agent
 /// `unknown`, which no per-lane limit can see.
-pub fn is_sr2_gateway(url: &str) -> bool {
+pub fn is_pool_gateway(url: &str) -> bool {
     let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (name, port) = host.rsplit_once(':').unwrap_or((host, ""));
     let loopback = matches!(name, "127.0.0.1" | "localhost" | "[::1]");
-    name.split('.').next() == Some("sr2-gateway")
+    name.split('.').next() == Some("pool-gateway")
         || port == "4016"
         || (loopback && port == MODEL_FRONT_PORT)
 }
@@ -54,7 +54,7 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     if get(OFF_ENV).as_deref().map(str::trim) == Some("0") {
         return None;
     }
-    if !get("ANTHROPIC_BASE_URL").is_some_and(|u| is_sr2_gateway(&u)) {
+    if !get("ANTHROPIC_BASE_URL").is_some_and(|u| is_pool_gateway(&u)) {
         return None;
     }
     let labels = [
@@ -85,5 +85,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "sr2_cost_labels_tests.rs"]
+#[path = "pool_cost_labels_tests.rs"]
 mod tests;

@@ -245,7 +245,7 @@ fn gateway_fallback_allows_codex_when_subagent_routing_is_off() {
     let mut h = Harness::new(default_script());
     h.agents.hold(true);
     let gateway = Arc::new(GatewayHealth::new(
-        "sr2:4016",
+        "pool:4016",
         3,
         GatewayFallback::Harness("codex".into()),
     ));

@@ -1,6 +1,6 @@
 //! Claude Code's PreToolUse policy gate (`policy_gate.rs`): a tool call that can act outside
 //! Claude Code asks the hub, and the hub's answer becomes the hook's (W5-L: under deny-all and
-//! review a `claude-sr2` chat in `auto` ran a `touch` and a Write with no prompt and no deny).
+//! review a `claude-pool` chat in `auto` ran a `touch` and a Write with no prompt and no deny).
 
 use super::*;
 

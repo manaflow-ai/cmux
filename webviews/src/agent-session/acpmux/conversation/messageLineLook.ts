@@ -9,7 +9,7 @@ import { useSyncExternalStore } from "react";
 /// doing it directly in the same line", and "idk why names are ellipses'd so early". This replaced
 /// `stacked` (cmux#33249), which put the first line on its own line under the row after Leo said yes
 /// (2026-11-02) to splitting "Sent to gcp-codex-swarm-10/spinner-chatgpt · and 5 more commands
-/// claude-sr2-coord: Leo's answer (v…": that line cut the chip, count and preview together, so the name
+/// claude-pool-coord: Leo's answer (v…": that line cut the chip, count and preview together, so the name
 /// now never shrinks while the preview has room to give.
 /// The others are gallery versions kept beside it (MessageLineLook.gallery.ts): `stacked`, the first
 /// line under the row; `quiet`, the line alone, with no preview until the row opens. The native host

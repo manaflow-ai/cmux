@@ -41,7 +41,7 @@ struct AgentPeerSessionTests {
 /// never records an id the chat pane cannot find ("Reconnecting…" forever, Leo 2026-11-05).
 struct AgentLocalSessionTests {
     static let lanes = [
-        AgentActivityLane(id: "01a18641-99db-7622-a8bc-496d43d639ca", name: "claude-sr2/cloud-demo", title: "cloud-demo", peer: nil,
+        AgentActivityLane(id: "01a18641-99db-7622-a8bc-496d43d639ca", name: "claude-pool/cloud-demo", title: "cloud-demo", peer: nil,
                           parent: nil, state: .idle, since: nil, error: nil,
                           agentSession: "01a18641-9a05-7c33-8cfd-055af5d4f02a", shortName: "cloud-demo"),
         AgentActivityLane(id: "01a16b00", name: "huge-blue/cloud-demo", title: "Peer", peer: "huge-blue", parent: nil, state: .idle,
@@ -50,7 +50,7 @@ struct AgentLocalSessionTests {
     static let live = "01a18641-99db-7622-a8bc-496d43d639ca"
 
     @Test func theHarnessSessionIdTheNameOrTheShortNameOpensAcpmuxsId() {
-        for given in ["01a18641-9a05-7c33-8cfd-055af5d4f02a", "claude-sr2/cloud-demo", "cloud-demo", Self.live] {
+        for given in ["01a18641-9a05-7c33-8cfd-055af5d4f02a", "claude-pool/cloud-demo", "cloud-demo", Self.live] {
             #expect(Self.lanes.localSession(given) == .session(Self.live))
         }
     }
@@ -75,7 +75,7 @@ struct AgentLocalSessionTests {
 
     @Test func aSummaryCarriesTheHarnessSessionIdAndShortName() throws {
         let lane = try #require(AgentActivityLane.of(summary: [
-            "sessionId": Self.live, "name": "claude-sr2/cloud-demo", "shortName": "cloud-demo",
+            "sessionId": Self.live, "name": "claude-pool/cloud-demo", "shortName": "cloud-demo",
             "agentSessionId": "01a18641-9a05-7c33-8cfd-055af5d4f02a", "lane": ["state": "idle"],
         ]))
         #expect(lane.agentSession == "01a18641-9a05-7c33-8cfd-055af5d4f02a")

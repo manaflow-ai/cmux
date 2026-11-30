@@ -24,11 +24,11 @@ fn default_and_openai_use_the_openai_sign_in() {
 /// a bearer token. `codex login status` says "Not logged in" there.
 #[test]
 fn a_custom_provider_with_a_bearer_token_is_configured() {
-    let config = "model_provider = \"subrouter\"\n[model_providers.subrouter]\nname = \"Subrouter\"\nbase_url = \"http://127.0.0.1:31415/v1\"\nexperimental_bearer_token = \"secret\"\nwire_api = \"responses\"\n";
+    let config = "model_provider = \"pool\"\n[model_providers.pool]\nname = \"Model pool\"\nbase_url = \"http://127.0.0.1:31415/v1\"\nexperimental_bearer_token = \"secret\"\nwire_api = \"responses\"\n";
     let a = auth(config, &[]);
     assert!(configured(&a), "{a:?}");
     let ProviderAuth::Configured(detail) = a else { unreachable!() };
-    assert!(detail.contains("subrouter") && !detail.contains("secret"), "{detail}");
+    assert!(detail.contains("pool") && !detail.contains("secret"), "{detail}");
     // An empty token is no token.
     let empty = "model_provider = \"x\"\n[model_providers.x]\nexperimental_bearer_token = \" \"\nenv_key = \"X_KEY\"\n";
     assert!(matches!(auth(empty, &[]), ProviderAuth::Missing(_)));
@@ -61,12 +61,12 @@ fn requires_openai_auth_defers_to_the_sign_in() {
 
 #[test]
 fn the_active_profile_picks_the_provider() {
-    let config = "profile = \"sr\"\nmodel_provider = \"openai\"\n[profiles.sr]\nmodel_provider = \"subrouter\"\n[model_providers.subrouter]\nexperimental_bearer_token = \"t\"\n";
+    let config = "profile = \"sr\"\nmodel_provider = \"openai\"\n[profiles.sr]\nmodel_provider = \"pool\"\n[model_providers.pool]\nexperimental_bearer_token = \"t\"\n";
     assert!(configured(&auth(config, &[])));
     // A profile without its own provider keeps the top level's.
-    let plain = "profile = \"fast\"\nmodel_provider = \"subrouter\"\n[profiles.fast]\nmodel = \"o3\"\n[model_providers.subrouter]\nexperimental_bearer_token = \"t\"\n";
+    let plain = "profile = \"fast\"\nmodel_provider = \"pool\"\n[profiles.fast]\nmodel = \"o3\"\n[model_providers.pool]\nexperimental_bearer_token = \"t\"\n";
     assert!(configured(&auth(plain, &[])));
-    let back = "profile = \"plain\"\nmodel_provider = \"subrouter\"\n[profiles.plain]\nmodel_provider = \"openai\"\n";
+    let back = "profile = \"plain\"\nmodel_provider = \"pool\"\n[profiles.plain]\nmodel_provider = \"openai\"\n";
     assert_eq!(auth(back, &[]), ProviderAuth::OpenAiLogin);
 }
 

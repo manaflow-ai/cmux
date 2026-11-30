@@ -17,7 +17,7 @@ import { turnReplies, undrawnReplies } from "./repliesDrawn";
 import { turnView } from "./turns";
 
 const SESSION = "01a18a35-b1e8-7951-ba2f-703bf916b9a6";
-const logged: EventRecord[] = readFileSync(new URL("./fixtures/sr2-turn-2414207.ndjson", import.meta.url), "utf8")
+const logged: EventRecord[] = readFileSync(new URL("./fixtures/pool-turn-2414207.ndjson", import.meta.url), "utf8")
   .trim()
   .split("\n")
   .map((line) => JSON.parse(line));

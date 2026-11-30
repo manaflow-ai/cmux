@@ -137,7 +137,7 @@ on the tailnet. Options for the decision:
   that Cloud VMs already receive), with `claude` (direct Claude Code login is
   not available on a VM) replaced by a `claude-stdio` profile whose base URL is
   that route: the harness gate already admits a `claude` profile routed to a
-  known router (cmux_chief::policy::harness, TEAM_SUBROUTER_URLS would gain the
+  known router (cmux_chief::policy::harness, TEAM_pool_wire::PROXY_URL_ENVS would gain the
   Cloud route);
 - or the user's own key, stored per user and given to the VM at start.
 

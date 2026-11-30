@@ -4,7 +4,7 @@
 // coordinator's chat: the pane drew his message, "Used a tool and ran a command / Worked for 18s",
 // no reply, then the next turn's text ("i wonder if there's not great stuff inside of cmux-next's
 // tools/skills/whatever say the wrap up or whatnot where you guys somehow ignore things? or things
-// dont get rendeed?"). The daemon held the reply. The recorded order (session claude-sr2-coord, seq
+// dont get rendeed?"). The daemon held the reply. The recorded order (session claude-pool-coord, seq
 // 1009805..1010120): a finish notice opened the turn; 15 s in, his message came as a steer; the
 // agent ran two calls, another agent's message steered in, the agent wrote him five paragraphs, and
 // the turn ended `completed`. The pane closed every successful finish's turn as quiet, whatever it

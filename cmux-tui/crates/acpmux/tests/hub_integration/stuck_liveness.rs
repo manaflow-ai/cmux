@@ -1,6 +1,6 @@
 //! A persistent harness outage is visible as `stuck` in every local session row.
 //!
-//! The fake ACP harness returns SR2's 503 for three consecutive turns.  The
+//! The fake ACP harness returns pool's 503 for three consecutive turns.  The
 //! fourth turn succeeds, proving that the liveness marker is cleared by the
 //! next successful turn rather than becoming permanent.
 use super::*;

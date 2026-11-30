@@ -34,7 +34,7 @@ fn an_unset_icon_is_the_mark_of_the_agent_the_harness_runs() {
         IconSpec::Brand { brand, source } => (brand, source),
         other => panic!("no brand: {other:?}"),
     };
-    assert_eq!(brand(auto("claude-sr2", &["claude"])), ("claude".into(), IconSource::Id));
+    assert_eq!(brand(auto("claude-pool", &["claude"])), ("claude".into(), IconSource::Id));
     assert_eq!(
         brand(auto("work", &["/opt/bin/codex-acp"])),
         ("openai".into(), IconSource::Command)

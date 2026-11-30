@@ -36,7 +36,7 @@ public enum AgentAvatarMark {
     public static let symbolShare: CGFloat = 0.42
 
     /// The mark a harness draws in a circle `side` points across, or nil when it has none.
-    /// A profile id draws its family's mark (`claude-sr2` → Claude), as `AgentSenderIcon`.
+    /// A profile id draws its family's mark (`claude-pool` → Claude), as `AgentSenderIcon`.
     public static func spec(harness: String, side: CGFloat) -> AgentBrandSpec? {
         AgentBrandCatalog.spec(forAgent: AgentSenderIcon.family(harness), pointSize: Double(side * markShare))
     }

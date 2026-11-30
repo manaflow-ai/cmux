@@ -884,7 +884,7 @@ export function ModelPicker(props: ModelPickerProps) {
   // running one. The menu opens on it and checks no row of the harness being left, so chip, rail and
   // list agree (cmux#66540: a switch from OpenCode drew "Claude Code" over OpenCode's tab). A
   // switch the summary already runs (harnessSwitch.ts) draws its picked model: a launch profile
-  // folded into a family tab ("Claude Code SR2 internal") is in no tab's ids and drew its harness
+  // folded into a family tab ("Claude Code pool internal") is in no tab's ids and drew its harness
   // name until the session answered (#65875). A switch not yet named draws its target harness.
   const switchingTo =
     switching && switching.harness !== harness && !current?.ids.includes(switching.harness) ? switching : undefined;
@@ -1813,7 +1813,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const selectedOther = selected !== undefined && !selected.ids.includes(harness ?? "");
   const columnEffort = reasoningMenu === "column" && !selectedOther ? layoutEffort : undefined;
   const folderProfiles = cloudServed ? [] : harnesses.filter((entry) => entry.folder);
-  // Several harness profiles can draw one brand's mark (Claude Code, Claude Agent, a subrouter
+  // Several harness profiles can draw one brand's mark (Claude Code, Claude Agent, a model pool
   // route), so tooltips add the profile id.
   const markCounts = new Map<string, number>();
   for (const entry of harnesses) {

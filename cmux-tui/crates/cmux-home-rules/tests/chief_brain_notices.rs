@@ -41,7 +41,7 @@ fn the_notice_shows_after_two_minutes_with_no_brain() {
 #[test]
 fn agents_and_retracted_messages_wait_for_nothing() {
     let late = SENT + 600.0;
-    let s = summary("u1", "human", "agent~claude-sr2-coord~result~~abc123", Value::Null);
+    let s = summary("u1", "human", "agent~claude-pool-coord~result~~abc123", Value::Null);
     assert_eq!(watchdog(s, late, false)["notice"], Value::Null);
     let s = summary("agent_mux", "agent", "c1", Value::Null);
     assert_eq!(watchdog(s, late, false)["notice"], Value::Null);
@@ -88,7 +88,7 @@ fn the_settle_line_says_starting_then_organizing() {
 
 #[test]
 fn a_report_turn_carries_its_time_tokens_and_error() {
-    let newer = json!({"turn": 7, "ts": 1_792_600_000_000_u64, "status": "error", "harness": "claude-sr2-pipe",
+    let newer = json!({"turn": 7, "ts": 1_792_600_000_000_u64, "status": "error", "harness": "claude-pool-pipe",
         "harness_profile": null, "model": "claude-opus-5-5", "effort": "high", "ms": 7840, "tools": 3,
         "tool_errors": 1, "cost_usd": null,
         "usage": {"input": 1000, "cache_read": 8000, "cache_write": 1000, "output": 2345},

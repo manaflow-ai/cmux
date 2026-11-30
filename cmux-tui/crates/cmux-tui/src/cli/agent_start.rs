@@ -11,7 +11,7 @@
 //! ```
 //!
 //! - The launcher is a shell command line: `--cmd`, else
-//!   `$CMUX_AGENT_COMMAND`, else `claude` (`sr2 claude`, `codex` and any
+//!   `$CMUX_AGENT_COMMAND`, else `claude` (`the pool launcher`, `codex` and any
 //!   wrapper work). launch.rs builds the argv.
 //! - The name (agent_names.rs grammar) is the tab's name, unique among
 //!   running terminals; it selects the agent everywhere a terminal, tab or

@@ -269,9 +269,9 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     b.turnEnd();
     b.wait(20_000).incoming("chat-scenarios: no lane of mine holds it; it's yours.", {
       kind: "agent_message",
-      fromName: "claude-sr2-coord",
+      fromName: "claude-pool-coord",
     });
-    b.tool("acpmux send map-edge-cases 'claude-sr2-coord says chat-scenarios is ours; carry on.'", { ms: 500 });
+    b.tool("acpmux send map-edge-cases 'claude-pool-coord says chat-scenarios is ours; carry on.'", { ms: 500 });
     b.say("Got it, thanks. My helper owns chat-scenarios, covering the stream edge cases as well as the oddities.");
     b.turnEnd();
     // 1159: the reader opens that turn's "Worked for": the message that opened it is its first entry, then "Sent to".

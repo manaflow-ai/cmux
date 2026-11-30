@@ -21,7 +21,7 @@
 #     [--arg=repeat=3] [--arg=only=links-] --timeout 5400
 # before= and after= are full commit SHAs; after= left out scores one ref (a
 # baseline); after= equal to before= is an A/A run: the noise floor.
-# base_url= is a Claude route that needs no credential (SR2 signs requests
+# base_url= is a Claude route that needs no credential (pool signs requests
 # itself). repeat=N runs each model case N times (pass fraction per case).
 # Output: CHIEF-EVALS-MACHINE, CHIEF-EVALS-BUILD per ref, the per-group table
 # per ref, then CHIEF-EVALS-DIFF (diff.json, one line) and diff.md. Files under

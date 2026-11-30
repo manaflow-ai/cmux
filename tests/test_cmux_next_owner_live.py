@@ -270,7 +270,7 @@ class Holder(unittest.TestCase):
         area = "Package layering, signpost catalog (CmuxNextSignposts names; app moves out of CmuxNextApp)"
         cell = ("PL-arch, else lanes arch-*,*layering*,*signpost* (coordinator rule 2026-11-23: the live lane working "
                 "in it; Performance Lead, 2026-10-23); new signpost names: PL-arch + PL-telemetry")
-        coord = row("cosmic-gray/claude-sr2-coord", "running", owns="coordinator")
+        coord = row("cosmic-gray/claude-pool-coord", "running", owns="coordinator")
         holder_row = row("gcp-agent-lane-13/goal-next-code-shrinks-a-2-2", "ready", owns="package-layering")
         self.assertEqual(live.holder(cell, [coord, holder_row], "", area),
                          ("gcp-agent-lane-13/goal-next-code-shrinks-a-2-2", "holds owns=package-layering"))
@@ -289,9 +289,9 @@ class Holder(unittest.TestCase):
         # a word's start, another area, or a closed session holds nothing
         for tag in ("pack", "layering", "Chromium side of motion", "package-layeringx"):
             rows = [coord, row("h/other", owns=tag)]
-            self.assertEqual(live.holder(cell, rows, "", area)[0], "cosmic-gray/claude-sr2-coord", tag)
+            self.assertEqual(live.holder(cell, rows, "", area)[0], "cosmic-gray/claude-pool-coord", tag)
         closed = [coord, row("h/gone", "closed", owns="package-layering")]
-        self.assertEqual(live.holder(cell, closed, "", area)[0], "cosmic-gray/claude-sr2-coord")
+        self.assertEqual(live.holder(cell, closed, "", area)[0], "cosmic-gray/claude-pool-coord")
         # the notices print a tag that works
         self.assertIn("owns=PL-arch", live.unheld_notice(area, cell, ["a"], "0" * 12, "b", "d"))
         self.assertIn("owns=motion-gate-and-animation-switches",

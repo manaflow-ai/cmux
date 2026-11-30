@@ -117,7 +117,7 @@ fn p_wake_reads_what_acpmux_knows_of_the_chat() {
     assert_eq!(p_wake(false, true, false), P_WAKE_DELEGATING, "its lanes or sub-sessions report");
     assert_eq!(p_wake(false, false, true), P_WAKE_COORDINATOR);
     assert_eq!(p_wake(false, false, false), P_WAKE_OTHER);
-    assert!(coordinator_name("claude-sr2-coord") && coordinator_name("Interim-Chief"));
+    assert!(coordinator_name("claude-pool-coord") && coordinator_name("Interim-Chief"));
     assert!(!coordinator_name("lane/acpmux-fix"));
 }
 

@@ -425,7 +425,7 @@ fn w5q_pane_env_names_this_builds_cmux() {
 /// A new daemon rewrites the shared shims to start the agent through the
 /// terminal's own cmux, here the app's bundled CLI (the terminal has no
 /// `CMUX_TUI_CLI`), also behind the person's `claude` shell function and a
-/// launcher that execs `claude` with its own `--settings` (as `claude-sr2`).
+/// launcher that execs `claude` with its own `--settings` (as `claude-pool`).
 #[test]
 fn shared_shim_of_a_gone_build_starts_claude_through_the_terminals_own_cmux() {
     let root = unique_root();
@@ -453,10 +453,10 @@ fn shared_shim_of_a_gone_build_starts_claude_through_the_terminals_own_cmux() {
             root.display()
         ),
     );
-    // A launcher like `claude-sr2`: its own settings, then `exec claude`.
+    // A launcher like `claude-pool`: its own settings, then `exec claude`.
     write_executable(
-        &launcher.join("claude-sr2"),
-        "#!/bin/sh\nexec claude --settings '{\"env\":{\"OB_LAUNCHER\":\"sr2\"}}' \"$@\"\n",
+        &launcher.join("claude-pool"),
+        "#!/bin/sh\nexec claude --settings '{\"env\":{\"OB_LAUNCHER\":\"pool\"}}' \"$@\"\n",
     );
     let exe_a = install_build(&root.join("build-a"), "build-a", &hook_log);
     // The app bundle's `cmux` beside its `cmux-tui`.
@@ -501,7 +501,7 @@ fn shared_shim_of_a_gone_build_starts_claude_through_the_terminals_own_cmux() {
             "unset CMUX_TUI_CLI; CMUX_TUI_AGENT_SHIMS='{shared}'; CMUX_TUI_HOOK='{helper}'; \
              CMUX_BUNDLED_CLI_PATH='{cli}'; CMUX_NEXT_CONFIG_FILE='{settings}'; PATH='{shared}:{path}'; \
              export CMUX_TUI_AGENT_SHIMS CMUX_TUI_HOOK CMUX_BUNDLED_CLI_PATH CMUX_NEXT_CONFIG_FILE PATH; \
-             claude() {{ command claude-sr2 \"$@\"; }}; claude hi; sleep 600",
+             claude() {{ command claude-pool \"$@\"; }}; claude hi; sleep 600",
             shared = shared.display(),
             helper = shared_helper.display(),
             cli = bundled_cli.display(),
@@ -527,7 +527,7 @@ fn shared_shim_of_a_gone_build_starts_claude_through_the_terminals_own_cmux() {
         root.join("build-a/cmux-tui-hook"),
         "the older terminal's claude ran another helper"
     );
-    assert_eq!(settings["env"]["OB_LAUNCHER"], "sr2", "the launcher's own settings were dropped");
+    assert_eq!(settings["env"]["OB_LAUNCHER"], "pool", "the launcher's own settings were dropped");
     let session_start = hook_commands(&settings, "SessionStart").join("\n");
     assert!(
         session_start.contains(&exe_a.display().to_string()),

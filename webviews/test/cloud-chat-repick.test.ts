@@ -1,5 +1,5 @@
 // Leo, 2026-10-31: he "picked zesty-indigo-lemur in the machine picker, but the chat stayed on
-// sr2-tunnel-probe (the location menu's top row and the tab title still show sr2-tunnel-probe) and
+// pool-tunnel-probe (the location menu's top row and the tab title still show pool-tunnel-probe) and
 // failed again". A Cloud chat whose first send has not run moves to the Cloud machine picked, and its
 // first prompt is sent again there (`cloud.repickChat`); any other pick does what it did before.
 import { expect, test } from "bun:test";
@@ -7,7 +7,7 @@ import { repickCloudChat, repickMachine } from "../src/agent-session/acpmux/clou
 
 const rows = [
   { id: "local", label: "This Mac", kind: "local" as const },
-  { id: "sr2-tunnel-probe", label: "sr2-tunnel-probe", kind: "cloud" as const },
+  { id: "pool-tunnel-probe", label: "pool-tunnel-probe", kind: "cloud" as const },
   { id: "devbox", label: "devbox", kind: "ssh" as const },
   {
     id: "cloud-machine:m_zesty",
@@ -19,15 +19,15 @@ const rows = [
 ];
 
 test("a pick of another Cloud machine moves the chat there; the account's row by id, acpmux's by name", () => {
-  expect(repickMachine(rows, "cloud-machine:m_zesty", "sr2-tunnel-probe")).toEqual({ machine: "m_zesty" });
-  expect(repickMachine(rows, "teal-otter", "sr2-tunnel-probe")).toEqual({ name: "teal-otter" });
+  expect(repickMachine(rows, "cloud-machine:m_zesty", "pool-tunnel-probe")).toEqual({ machine: "m_zesty" });
+  expect(repickMachine(rows, "teal-otter", "pool-tunnel-probe")).toEqual({ name: "teal-otter" });
 });
 
 test("the machine it is on, this Mac, an SSH machine or an unknown row is no move", () => {
-  expect(repickMachine(rows, "sr2-tunnel-probe", "sr2-tunnel-probe")).toBeUndefined();
-  expect(repickMachine(rows, "local", "sr2-tunnel-probe")).toBeUndefined();
-  expect(repickMachine(rows, "devbox", "sr2-tunnel-probe")).toBeUndefined();
-  expect(repickMachine(rows, "action:connect", "sr2-tunnel-probe")).toBeUndefined();
+  expect(repickMachine(rows, "pool-tunnel-probe", "pool-tunnel-probe")).toBeUndefined();
+  expect(repickMachine(rows, "local", "pool-tunnel-probe")).toBeUndefined();
+  expect(repickMachine(rows, "devbox", "pool-tunnel-probe")).toBeUndefined();
+  expect(repickMachine(rows, "action:connect", "pool-tunnel-probe")).toBeUndefined();
 });
 
 test("the app's answer: taken when it moved or ran the move, else the pick goes on as before", async () => {

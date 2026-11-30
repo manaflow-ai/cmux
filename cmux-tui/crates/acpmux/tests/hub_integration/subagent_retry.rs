@@ -1,6 +1,6 @@
 //! A Claude subagent that failed on a transient upstream error is resumed in its chat
 //! (`hub/subagent_retry.rs`). Leo, 2026-10-26: "this needs to retry :(" — two of his chat's
-//! subagents ended "Subagent failed" on SR2's "503 no non-exhausted claude accounts available",
+//! subagents ended "Subagent failed" on pool's "503 no non-exhausted claude accounts available",
 //! and nothing brought them back.
 use super::*;
 
@@ -38,7 +38,7 @@ async fn until(hub: &Hub, id: &str, pred: impl Fn(&[String]) -> bool) -> Vec<Str
 }
 
 /// A chat whose resumed subagent fails again on a dropped connection: a transport error, which
-/// keeps its configured attempts (SR2's 503 is an outage, waited out past them, #58817).
+/// keeps its configured attempts (pool's 503 is an outage, waited out past them, #58817).
 #[allow(dead_code)]
 fn resume_fails() -> BTreeMap<String, String> {
     BTreeMap::from([("FAKE_CLAUDE_RESUME_FAILS".to_owned(), "agent-reset".to_owned())])

@@ -110,8 +110,8 @@ fn only_host_start_failures_are_transient() {
 }
 
 /// acp-chief-issues.md #3: "session/new: agent process closed" (a96, a198,
-/// 22 compactor and subagent starts on 2026-10-19) is sr2 or Claude Code
-/// exiting while it starts, mostly while the sr2 gateway is slow (its stderr:
+/// 22 compactor and subagent starts on 2026-10-19) is pool or Claude Code
+/// exiting while it starts, mostly while the pool gateway is slow (its stderr:
 /// "read rotation: ... context deadline exceeded", "connection refused").
 /// The same spawn a moment later starts. It is tried again, with a pause,
 /// up to three tries in all.
@@ -124,7 +124,7 @@ fn a_harness_that_dies_while_it_starts_is_started_again() {
             .session_errors_once
             .push_back("session/new: agent process closed".into());
         inner.session_errors_once.push_back(
-            "session/new: agent process closed (claude-sr2): claude2: read rotation: context deadline exceeded".into(),
+            "session/new: agent process closed (claude-pool): claude2: read rotation: context deadline exceeded".into(),
         );
     }
     let answer = spawn_one(&mut h).expect("the spawn answers");

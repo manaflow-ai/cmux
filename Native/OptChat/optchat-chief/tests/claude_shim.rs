@@ -1,6 +1,6 @@
 //! A background agent a Chief session starts with `claude` (no terminal)
 //! runs the user's own Claude CLI with the user's own config, never the
-//! session harness's: a subrouter session plants `CLAUDE_CONFIG_DIR` (an
+//! session harness's: a model pool session plants `CLAUDE_CONFIG_DIR` (an
 //! account home whose settings name `http://127.0.0.1:1`) and its route in
 //! its process env, and a `claude -p` that inherited them retried a dead
 //! base URL until it timed out (a103, 2026-10-19).
@@ -14,7 +14,7 @@ use optchat_chief::session_dir::{SessionSetup, write};
 const POISON: [(&str, &str); 4] = [
     ("CLAUDE_CONFIG_DIR", "/x/.codex-accounts/claude/_p1"),
     ("ANTHROPIC_BASE_URL", "http://127.0.0.1:1"),
-    ("ANTHROPIC_AUTH_TOKEN", "sr2-session-token"),
+    ("ANTHROPIC_AUTH_TOKEN", "pool-session-token"),
     ("CLAUDECODE", "1"),
 ];
 

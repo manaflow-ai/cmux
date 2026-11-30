@@ -18,12 +18,12 @@ fn the_base_is_the_continuations_minute() {
 
 #[test]
 fn the_park_line_says_how_to_go_on() {
-    let line = park_line("claude-sr2-coord", 6, Some(334_751));
+    let line = park_line("claude-pool-coord", 6, Some(334_751));
     assert_eq!(
         line,
-        "acpmux: claude-sr2-coord is waiting out the rate limit: its last 6 turns failed on \
+        "acpmux: claude-pool-coord is waiting out the rate limit: its last 6 turns failed on \
              it (HTTP 429), context 334K tokens. It is parked with its queue kept and tries \
-             again by itself every half hour (compacted first); `acpmux retry claude-sr2-coord` \
+             again by itself every half hour (compacted first); `acpmux retry claude-pool-coord` \
              or the person's own prompt sends it on now."
     );
 }

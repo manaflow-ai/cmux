@@ -13,7 +13,7 @@ import Testing
 /// the tab row's + and the sidebar's New Workspace + are one size, between the two they were.
 @MainActor @Suite(.serialized) struct TabHoverCardProportionsTests {
     private func card(subtitle: String) -> TabHoverCardView {
-        var item = TabItem(id: TabID("agent"), title: "claude-sr2-coord", subtitle: subtitle, icon: .icon(.agentChat))
+        var item = TabItem(id: TabID("agent"), title: "claude-pool-coord", subtitle: subtitle, icon: .icon(.agentChat))
         item.hover = TabHoverFacts(kind: .agentChat, activity: .idle, since: Date().addingTimeInterval(-22), model: "claude-opus-5-5")
         let card = TabHoverCardView()
         card.configure(.tab(item))

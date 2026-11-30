@@ -18,7 +18,7 @@
 //! trigger's delivery, a continuation) acpmux pauses them, and lifts the pause before the
 //! person's next prompt. Each suggestion is a model call that reads the whole conversation, and
 //! no agent reads one: on the team gateway 84% of them followed such turns (15,315 a day, about
-//! $0.10 each at list price; sr2 audit 2026-11-20).
+//! $0.10 each at list price; pool audit 2026-11-20).
 //!
 //! The line is marked internal in Claude Code's schema: a line without a usable `suggestion`
 //! string is dropped, never an error.

@@ -7,7 +7,7 @@
 //! the host, as Claude Code's translator does, never reached the chats that needed it most: after
 //! the next-prompt suggestions moved behind a person's own turn
 //! (`claude_stdio/prompt_suggestions.rs`), 35 of 41 live hosts on one Mac and the busy lanes still
-//! ran the build before it, and the team gateway still saw about 1,100 suggestions an hour (sr2
+//! ran the build before it, and the team gateway still saw about 1,100 suggestions an hour (pool
 //! audit, 2026-11-21).
 //!
 //! A host whose record says a lower [`crate::agent_host::HOST_LEVEL`] (an older build's says none:
@@ -50,7 +50,7 @@ pub(super) fn start_for(run: &super::queue::PromptRun, provenance: Option<&Value
 /// an adopt, a move's target), which `person` (`NewRequest::person`) says the person asked for or
 /// not. Counted as the person's before, so a lane's adopt (a failover, a successor) asked Claude
 /// Code for a suggestion after every turn: on one lane Mac most chats made on 2026-11-20 and 21
-/// had no creator (sr2 audit).
+/// had no creator (pool audit).
 pub(super) fn start_for_creator(person: bool) -> u8 {
     if person { FOR_A_PERSON } else { FOR_NO_PERSON }
 }
@@ -71,7 +71,7 @@ pub(super) fn pool_serves_person(
 ) -> bool {
     made_for_a_person(created_by, person)
         // fleet-only-ok: every Cloud chat user's start sends this tag (not fleet tooling).
-        || (priority == Some(crate::subrouter_priority::INTERACTIVE)
+        || (priority == Some(crate::pool_priority::INTERACTIVE)
             && created_by.is_none_or(|c| c.kind == crate::store::CreatorKind::Script))
 }
 
@@ -79,7 +79,7 @@ pub(super) fn pool_serves_person(
 /// creation: the person made it, or it records no creator and the person asked for it. A pooled
 /// Claude Code is taken only by such a chat (`lifecycle.rs` `shaped`): the pool started it for
 /// the person, with suggestions, so a lane's chat that took one kept them for the process's life.
-/// On two Cloud agent machines 81 of the chats scripts made had taken one (sr2 audit,
+/// On two Cloud agent machines 81 of the chats scripts made had taken one (pool audit,
 /// 2026-11-22: about 20 suggestions an hour through one team gateway).
 pub(super) fn made_for_a_person(
     created_by: Option<&crate::store::CreatedBy>,
@@ -96,10 +96,10 @@ pub(super) fn made_for_a_person(
 pub(super) const MOVE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl Hub {
-    /// The subrouter priority `session`'s agent starts with (`subrouter_priority.rs`
-    /// [`crate::subrouter_priority::classify_role`]): its tag `priority`, else its role, from
+    /// The model pool priority `session`'s agent starts with (`pool_wire::PRIORITY_ENV.rs`
+    /// [`crate::pool_wire::PRIORITY_ENV::classify_role`]): its tag `priority`, else its role, from
     /// how many live chats on this machine report to it (`lane.reportsTo`), else its name.
-    pub(super) fn subrouter_priority(
+    pub(super) fn pool_priority(
         &self,
         session: &Session,
         meta: &crate::store::SessionMeta,
@@ -116,8 +116,8 @@ impl Hub {
                 })
             })
             .count();
-        let tag = meta.tags.get(crate::subrouter_priority::TAG).map(|t| t.value.as_str());
-        crate::subrouter_priority::classify_role(&meta.name, for_person, leads, tag)
+        let tag = meta.tags.get(crate::pool_priority::TAG).map(|t| t.value.as_str());
+        crate::pool_priority::classify_role(&meta.name, for_person, leads, tag)
     }
 
     /// Whether the agent start of `session` beginning now is a person's: the chat on a person's
@@ -152,7 +152,7 @@ impl Hub {
     /// own, `tengu_chomp_sable`, off by default ("a CLI build where this is not yet enabled
     /// acknowledges and keeps generating"), and reads `promptSuggestions` once, at `initialize`:
     /// a later one only turns it on. So a process started for another agent's message, which no
-    /// person reads, suggested a next prompt after every turn, about $0.10 each (sr2 audit,
+    /// person reads, suggested a next prompt after every turn, about $0.10 each (pool audit,
     /// 2026-11-21: 1,022 an hour, 15:30-16:30Z, after both host fixes had reached the lanes). A
     /// process a person started keeps them for its whole life, agent turns included; one an
     /// agent started has none until it hibernates and a person's prompt, typing or open starts
@@ -196,7 +196,7 @@ impl Hub {
     /// `RESTART_WINDOW_SECS`), and each host started meanwhile ran the new build but was asked,
     /// by the old daemon, for a next-prompt suggestion after every turn. Its record says this
     /// build's level, so it never moved: on one lane, starts with suggestions until 20:37Z,
-    /// about 80 minutes after its new binary came (sr2 audit, 2026-11-21).
+    /// about 80 minutes after its new binary came (pool audit, 2026-11-21).
     pub(super) fn host_moves(&self, session: &Session) -> bool {
         let level = crate::agent_host::HOST_LEVEL;
         let (below, incarnation) = session
@@ -228,7 +228,7 @@ impl Hub {
 
     /// The idle period of `session`: [`MOVE_AFTER`] when its host moves (`idle.rs`
     /// `quiet_respawn` when it is marked to restart once quiet, `Session::respawn_when_quiet`),
-    /// else `pool_pressure::SHED_IDLE` for background work while the sr2 pool sheds
+    /// else `pool_pressure::SHED_IDLE` for background work while the pool pool sheds
     /// (`pool_pressure.rs`), else `idle` bounded by the chat's next known event
     /// (`idle_governor.rs`: at least 7 min with a background task that will report to it, 30 s
     /// with a continuation due later than that).

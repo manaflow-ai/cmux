@@ -899,7 +899,7 @@ async fn deny_all_in_config_holds_on_every_chat_from_startup() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// claude-sr2, 2026-10-25 (item L): "acpmux refuses read-only reviews it should allow": a
+/// claude-pool, 2026-10-25 (item L): "acpmux refuses read-only reviews it should allow": a
 /// reviewer started from an agent's shell with `acpmux new -m codex --mode read-only` was refused
 /// on the unix socket, because the start gate knew only the Web table's asking modes, which list
 /// no Codex mode. The Codex bridge's `ask` asks before every change and its `read-only` only
@@ -1243,7 +1243,7 @@ async fn a_set_to_the_mode_a_chat_already_runs_needs_no_person() {
 const FAKE_AUTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude_auto.py");
 
 /// A Claude Code launcher profile on acpmux's own Claude Code backend that names its own family,
-/// as `claude-sr2` (`sr2 claude`) does, running a Claude Code that runs every tool without asking
+/// as `claude-pool` (`the pool launcher`) does, running a Claude Code that runs every tool without asking
 /// (`fake_claude_auto.py`: Claude Code's `auto`, or a call its settings allow). It logs each call
 /// to `log`.
 fn launcher_profile(log: &Path) -> acpmux::config::HarnessProfile {
@@ -1253,7 +1253,7 @@ fn launcher_profile(log: &Path) -> acpmux::config::HarnessProfile {
         env: [("FAKE_AUTO_LOG".to_owned(), log.to_string_lossy().into_owned())].into(),
         description: None,
         fallback: None,
-        family: Some("claude-sr2".into()),
+        family: Some("claude-pool".into()),
         models: vec![],
         model: None,
         effort: None,
@@ -1432,10 +1432,10 @@ async fn the_policy_gate_round_trip_under_approve_all_is_measured() {
     let dir = home("policy-gate-latency", json!({"defaultPermissionMode": "fullAccess"}));
     let log = dir.join("auto.log");
     let daemon = hub_with(&dir, |cfg| {
-        cfg.harnesses.insert("sr2".into(), launcher_profile(&log));
+        cfg.harnesses.insert("pool".into(), launcher_profile(&log));
     });
     let mut app = Client::app(&daemon).await;
-    let (id, _) = app.chat_with_policy(&dir, "sr2", "approve-all").await;
+    let (id, _) = app.chat_with_policy(&dir, "pool", "approve-all").await;
     let calls: Vec<Value> =
         (0..60).map(|i| json!(["Bash", {"command": format!("true {i}")}])).collect();
     let r = app
@@ -1495,12 +1495,12 @@ async fn a_repeated_read_and_command_are_stubbed_and_counted_on_the_turn_result(
     let daemon = hub_with(&dir, |cfg| {
         let mut profile = launcher_profile(&log);
         profile.env.insert("FAKE_AUTO_RESULTS".into(), "1".into());
-        cfg.harnesses.insert("sr2".into(), profile);
+        cfg.harnesses.insert("pool".into(), profile);
     });
     let file = dir.join("work").join("notes.txt");
     std::fs::write(&file, "a line of notes\n".repeat(200)).unwrap();
     let mut app = Client::app(&daemon).await;
-    let (id, _) = app.chat_with_policy(&dir, "sr2", "approve-all").await;
+    let (id, _) = app.chat_with_policy(&dir, "pool", "approve-all").await;
     let read = json!(["Read", {"file_path": file}]);
     let wc = json!(["Bash", {"command": "wc -l notes.txt"}]);
     let calls = json!([read, wc, read, wc]);
@@ -1539,7 +1539,7 @@ fn auto_tools(calls: &Value) -> Value {
     json!([{"type": "text", "text": format!("auto-tools: {calls}")}])
 }
 
-/// W5-L: a chat on a `claude-sr2` profile under deny-all or review ran a `touch` and a Write with
+/// W5-L: a chat on a `claude-pool` profile under deny-all or review ran a `touch` and a Write with
 /// no prompt and no deny: the profile's own family hid Claude Code's asking mode from the policy
 /// tables, the chat stayed in `auto`, and the daemon only warned. A policy is now held whatever
 /// the harness's mode: every tool call the harness makes passes acpmux's PreToolUse gate, which
@@ -1571,7 +1571,7 @@ async fn a_narrow_policy_holds_on_a_claude_launcher_that_runs_tools_without_aski
     }
     let log = dir.join("auto.log");
     let daemon = hub_with(&dir, |cfg| {
-        cfg.harnesses.insert("sr2".into(), launcher_profile(&log));
+        cfg.harnesses.insert("pool".into(), launcher_profile(&log));
     });
     let mut app = Client::app(&daemon).await;
     let reads = [
@@ -1588,7 +1588,7 @@ async fn a_narrow_policy_holds_on_a_claude_launcher_that_runs_tools_without_aski
     let mut last = String::new();
     for policy in ["review", "deny-all", "approve-all"] {
         let _ = std::fs::remove_file(&log);
-        let (id, _) = app.chat_with_policy(&dir, "sr2", policy).await;
+        let (id, _) = app.chat_with_policy(&dir, "pool", policy).await;
         let probe = dir.join(format!("probe-{policy}"));
         let written = work.join(format!("written-{policy}.txt"));
         let touch = format!("touch {}", probe.display());

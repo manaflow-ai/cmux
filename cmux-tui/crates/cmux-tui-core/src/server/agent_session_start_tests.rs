@@ -42,7 +42,7 @@ fn a_named_auto_start_is_sent_again_without_its_mode() {
 #[test]
 fn an_owner_cloud_claude_start_defaults_to_auto() {
     assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude"), Some("auto"));
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude-sr2"), Some("auto"));
+    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude-pool"), Some("auto"));
     assert_eq!(cloud_default_mode(Some("bypassPermissions"), Some("fullAccess"), "claude"), None);
     assert_eq!(cloud_default_mode(Some("default"), Some("fullAccess"), "claude"), None);
     assert_eq!(cloud_default_mode(None, Some("standard"), "claude"), None);

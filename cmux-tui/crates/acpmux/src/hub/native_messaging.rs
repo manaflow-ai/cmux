@@ -8,7 +8,7 @@
 //! asked to message another agent used that route, not acpmux: the receiver, in another
 //! permission class, held the message (Claude Code's default inbound rule), ran no turn and said
 //! nothing, `acpmux pending` showed nothing, and `ListAgents` listed a session of another acpmux
-//! daemon. Measured on a fleet Mac (Claude Code 2.1.322 through `sr2 claude`, two headless
+//! daemon. Measured on a fleet Mac (Claude Code 2.1.322 through `the pool launcher`, two headless
 //! sessions): the receiver's stream had `system/peer_message_hold` `held` (cause
 //! `mode-mismatch`), later `dropped`.
 //!

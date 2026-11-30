@@ -99,7 +99,7 @@ async fn the_team_plane_comes_from_the_model_plane_file_too() {
     assert_eq!(reason(&m, &vars(&[]), false, true).await, Some("no-team-plane"));
     std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
     assert_eq!(reason(&m, &vars(&[]), false, true).await, Some("no-team-plane"));
-    // The same plane persisted without its origin (only the OpenAI pair, the 2026-11-25 sr2
+    // The same plane persisted without its origin (only the OpenAI pair, the 2026-11-25 pool
     // rows): the image's origin, as the shell heals it.
     std::fs::write(
         dir.join("model-plane.env"),

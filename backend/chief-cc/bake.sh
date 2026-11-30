@@ -99,7 +99,7 @@ exec_root 'cat > /etc/chief-cc/upstream && chmod 644 /etc/chief-cc/upstream' /tm
 rm -f /tmp/chief-cc-upstream.$$
 cat > /tmp/chief-cc-unit.$$ <<'UNIT'
 [Unit]
-Description=Cloud Chief model forward (POST /v1/messages to the sr2 gateway only)
+Description=Cloud Chief model forward (POST /v1/messages to the pool gateway only)
 [Service]
 User=ccproxy
 ExecStart=/opt/node/bin/node /opt/chief-cc/proxy.mjs

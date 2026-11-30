@@ -200,7 +200,7 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
 /// CmuxNextApp `CloudStartChat+Repick`), rather than leaving it on the machine it was on. `machine`: an
 /// account Cloud machine's id (a row acpmux does not list); `name`: the machine's name as acpmux lists
 /// it as a peer. At least one. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the machine picker,
-/// but the chat stayed on sr2-tunnel-probe".
+/// but the chat stayed on pool-tunnel-probe".
 public nonisolated struct AgentPaneCloudRepick: Sendable, Equatable {
     public var machine: String?
     public var name: String?

@@ -2,7 +2,7 @@
 //!
 //! Leo, 2026-10-30: "that visibility into huge-blue guys was (and is?) pretty bad". Four
 //! deputies were relaunched with only `area` and `role` tags: each came back on the bare
-//! `claude` default instead of its `claude-sr2` profile, without the autocompact cap, and ran
+//! `claude` default instead of its `claude-pool` profile, without the autocompact cap, and ran
 //! that way for hours. Nothing said so.
 //!
 //! A `session/new` names a predecessor when it has, first match wins:

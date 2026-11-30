@@ -1,6 +1,6 @@
 //! A prompt's files by reference (`src/prompt_uploads.rs`): uploaded first in chunks
 //! (`_acpmux/file_put_begin`/`_chunk`/`_finish`), then named in a prompt of a few hundred bytes,
-//! so 50 screenshots reach a busy chat with no frame over one MiB (claude-sr2, 2026-10-26: Leo's
+//! so 50 screenshots reach a busy chat with no frame over one MiB (claude-pool, 2026-10-26: Leo's
 //! 8 screenshots in one frame never reached acpmux), with no size or count cap. What the agent
 //! gets (inline images within the model's room, every other file by path), a peer's chat and a
 //! peer that cannot read them are checked. An upload past the old 1 GiB cap begins.

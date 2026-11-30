@@ -46,13 +46,13 @@ fn err(r: Result<Arc<Session>, RpcError>) -> RpcError {
 }
 
 /// `acpmux send mac-ci-3` was no_session when the lane is the coordinator's sub-session
-/// `claude-sr2/mac-ci-3`: its last name segments name it, on a `/` boundary only.
+/// `claude-pool/mac-ci-3`: its last name segments name it, on a `/` boundary only.
 #[test]
 fn a_sub_session_is_found_by_its_short_name() {
-    let hub = hub_with(&[("m1", "claude-sr2/mac-ci-3"), ("m2", "claude-sr2"), ("m3", "x")]);
+    let hub = hub_with(&[("m1", "claude-pool/mac-ci-3"), ("m2", "claude-pool"), ("m3", "x")]);
     assert_eq!(id(hub.resolve("mac-ci-3")), "m1");
-    assert_eq!(id(hub.resolve("claude-sr2/mac-ci-3")), "m1");
-    assert_eq!(id(hub.resolve("claude-sr2")), "m2", "a whole name beats a prefix");
+    assert_eq!(id(hub.resolve("claude-pool/mac-ci-3")), "m1");
+    assert_eq!(id(hub.resolve("claude-pool")), "m2", "a whole name beats a prefix");
     let e = err(hub.resolve("ci-3"));
     assert!(e.message.starts_with("no session matches \"ci-3\""), "{}", e.message);
     assert!(e.data.is_none(), "a probe's miss lists nothing: {e:?}");
@@ -72,9 +72,9 @@ fn remote_id(hub: &Hub, key: &str) -> Option<String> {
 /// A whole name is meant over a short name: here, and on a peer.
 #[test]
 fn a_whole_name_beats_a_short_name_here_or_on_a_peer() {
-    let hub = hub_with(&[("m1", "claude-sr2/lane"), ("m2", "lane")]);
+    let hub = hub_with(&[("m1", "claude-pool/lane"), ("m2", "lane")]);
     assert_eq!(id(hub.resolve("lane")), "m2");
-    let hub = hub_with(&[("m1", "claude-sr2/lane")]);
+    let hub = hub_with(&[("m1", "claude-pool/lane")]);
     add_peer(&hub, "hb");
     peer_row(&hub, "hb", "r1", "hb/lane");
     assert!(hub.resolve("lane").is_err(), "the peer's `lane` is the one meant");
@@ -129,7 +129,7 @@ fn a_short_name_here_and_on_a_peer_is_a_tie_on_both_routes() {
     // A peer's alone is the peer route's.
     let hub = hub_with(&[("m1", "other")]);
     add_peer(&hub, "hb");
-    peer_row(&hub, "hb", "r1", "hb/claude-sr2/mac-ci-3");
+    peer_row(&hub, "hb", "r1", "hb/claude-pool/mac-ci-3");
     assert!(hub.resolve("mac-ci-3").is_err());
     assert_eq!(remote_id(&hub, "mac-ci-3").as_deref(), Some("hb/r1"));
     assert_eq!(remote_id(&hub, "hb/mac-ci-3").as_deref(), Some("hb/r1"));
@@ -169,12 +169,12 @@ fn this_machines_qualified_name_keeps_its_exact_match_first() {
 /// The refusal a caller reads names the close matches, here and on peers.
 #[test]
 fn an_unknown_name_is_told_with_the_close_matches() {
-    let hub = hub_with(&[("m1", "claude-sr2/mac-ci-3"), ("m2", "unrelated")]);
+    let hub = hub_with(&[("m1", "claude-pool/mac-ci-3"), ("m2", "unrelated")]);
     peer_row(&hub, "hb", "r1", "hb/mac-ci-30");
     let e = err(hub.resolve_told("mac-ci", true));
     assert!(e.message.starts_with("no session matches \"mac-ci\""), "{}", e.message);
     let close = e.data.unwrap()["candidates"].clone();
-    assert_eq!(close, json!(["claude-sr2/mac-ci-3", "hb/mac-ci-30"]));
+    assert_eq!(close, json!(["claude-pool/mac-ci-3", "hb/mac-ci-30"]));
     let untold = err(hub.resolve_told("mac-ci", false));
     assert!(untold.data.is_none(), "{untold:?}");
 }

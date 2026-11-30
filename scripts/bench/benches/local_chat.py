@@ -12,7 +12,7 @@ gesture), timed to the turn's end. The line it reads:
 Rows (ms, better = lower): select_to_first_text, stage.before_turn, stage.turn, stage.after_turn, and mark.agent_ready,
 mark.first_prompt, mark.to_agent, mark.first_model, mark.turn_wall; failed_rounds (count).
 
-Run: `cmux-bench local-chat --host fleet [--arg build=SHA] [--arg rounds=5]` (base_url defaults to SR2, the team route
+Run: `cmux-bench local-chat --host fleet [--arg build=SHA] [--arg rounds=5]` (base_url defaults to pool, the team route
 that signs requests itself, so no credential reaches the worker).
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/local-chat-first-reply.sh"
 ARTIFACT = "artifacts/local-chat-first-reply.json"
-SR2 = "http://100.120.48.119:4016"
+pool = "http://100.120.48.119:4016"
 PASS_THROUGH = ("base_url", "build", "rounds", "model", "claude")
 MARK = "LOCAL-CHAT-FIRST-REPLY "
 
@@ -52,7 +52,7 @@ class LocalChat(Bench):
     nightly = False
 
     def run(self, ctx: Context) -> None:
-        args = {"base_url": SR2} | {k: v for k, v in ctx.args.items() if k in PASS_THROUGH}
+        args = {"base_url": pool} | {k: v for k, v in ctx.args.items() if k in PASS_THROUGH}
         res = ctx.fleet_step(HARNESS, [f"{k}={v}" for k, v in args.items()], ARTIFACT, step_class="exclusive",
                              labels=("measure",), timeout=5400, display=True)
         self.ingest(ctx, res.log_path)

@@ -70,7 +70,7 @@ fn the_send_agents_skill_ships_with_the_whole_recipe() {
 fn the_send_agents_skill_names_no_person() {
     let text = shipped();
     for word in [
-        "sr2",
+        "pool",
         "gpt-",
         "--dangerously-skip-permissions",
         "Austin",

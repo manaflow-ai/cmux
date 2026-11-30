@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "sessionStart.routeShort.sr2" : {
-      "comment" : "Agent pane: a Claude Code chat's short session start line: the chat reaches Claude through sr2 (the team's subrouter gateway). sr2 is a name; keep it.",
+    "sessionStart.route.pool" : {
+      "comment" : "Agent pane: a Claude Code chat's session start line: the chat reaches Claude through pool (the team's model pool gateway; pool is a name, keep it)",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "عبر pool"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "preko pool"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "via pool"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "über pool"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "sr2"
+            "value" : "through pool"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "a través de pool"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "via pool"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "tramite pool"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "pool 経由"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "តាមរយៈ pool"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "pool 경유"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "via pool"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "przez pool"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "via pool"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "через pool"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "ผ่าน pool"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "pool üzerinden"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "через pool"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "qua pool"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "经由 pool"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "sr2"
+            "value" : "經由 pool"
           }
         }
       }

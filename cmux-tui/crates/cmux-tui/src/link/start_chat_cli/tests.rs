@@ -315,7 +315,7 @@ fn a_free_machine_of_mine_is_not_reused_for_a_new_workspace() {
         machine("vm-chats", "cloud-chats"),
         machine("vm-idle", "spare-2"),
         machine("vm-lane", "fs-lane-3"),
-        machine("vm-probe", "sr2-tunnel-probe"),
+        machine("vm-probe", "pool-tunnel-probe"),
         machine("vm-nobody", "spare-3"),
         machine("vm-team", "austin-box"),
     ];
@@ -1465,7 +1465,7 @@ fn the_ledger_keeps_the_newest_workspaces_apart_from_the_sends() {
 }
 
 /// Leo, 2026-10-31: he "picked zesty-indigo-lemur in the machine picker, but the chat stayed on
-/// sr2-tunnel-probe". Another machine picked for a send whose first try did not run there re-pins
+/// pool-tunnel-probe". Another machine picked for a send whose first try did not run there re-pins
 /// the send (`pin`): its retry plans the picked machine, copies afresh there, and the workspace takes
 /// the picked machine too.
 #[test]
@@ -1474,14 +1474,14 @@ fn a_repick_moves_a_sends_retry_to_the_picked_machine() {
     let path = ledger_in(dir.path());
     let send_key = key();
     let machines = json!([
-        {"id": "vm-sr2", "title": "sr2-tunnel-probe", "created_by": ME, "status": "running", "connected": true, "chats": 0},
+        {"id": "vm-pool", "title": "pool-tunnel-probe", "created_by": ME, "status": "running", "connected": true, "chats": 0},
         {"id": "vm-zesty", "title": "zesty-indigo-lemur", "created_by": ME, "status": "running", "connected": true, "chats": 0},
     ]);
     let request = json!({"key": send_key, "account": ACCOUNT, "workspace": "ws-a", "user": ME, "loaded": true, "machines": machines})
         .to_string();
     // A first send makes its own machine, never the person's open one.
     assert_eq!(plan(&path, &request)["machine"], Value::Null);
-    let (from, to) = ("vm-sr2", "vm-zesty");
+    let (from, to) = ("vm-pool", "vm-zesty");
     assert_eq!(pin(&path, &send_key, ACCOUNT, from, Some("ws-a"))["ok"], json!(true));
     // The first try's copy finished there.
     let copy = StartCopy {

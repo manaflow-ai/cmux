@@ -114,7 +114,7 @@ export class SubagentFold {
   session: string | undefined;
   /// Every id a record named as subagent, parent or owner (``names``).
   private readonly named = new Set<string>();
-  /// The chat's harness (`claude`, `codex`, a profile like `claude-sr2`), when known: a shell call
+  /// The chat's harness (`claude`, `codex`, a profile like `claude-pool`), when known: a shell call
   /// starting an agent of its own family stays a command.
   harness: string | undefined;
   /// The agent each starting shell call is (``reduceRun``), by call id; and calls starting none.

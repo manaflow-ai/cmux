@@ -178,7 +178,7 @@ async fn a_harness_title_after_a_hand_rename_keeps_the_new_name() {
 #[tokio::test]
 async fn a_given_name_and_every_older_name_reach_the_session() {
     let hub = hub();
-    let s = chat(&hub, "s1", "claude-sr2-coord-old");
+    let s = chat(&hub, "s1", "claude-pool-coord-old");
     hub.rename_spoken_handle(&s, "Honey").unwrap();
     hub.rename_spoken_handle(&s, "Mango").unwrap();
     assert_eq!(s.meta().handle.as_deref(), Some("Mango"));
@@ -187,10 +187,10 @@ async fn a_given_name_and_every_older_name_reach_the_session() {
     for key in [
         "Mango".to_owned(),
         "mango".to_owned(),
-        "claude-sr2-coord-old".to_owned(),
+        "claude-pool-coord-old".to_owned(),
         "Honey".to_owned(),
         format!("{own}/Mango"),
-        format!("{own}/claude-sr2-coord-old"),
+        format!("{own}/claude-pool-coord-old"),
         format!("{own}/Honey"),
     ] {
         assert_eq!(id_of(hub.resolve(&key)), "s1", "{key}");
@@ -207,7 +207,7 @@ async fn a_given_name_and_every_older_name_reach_the_session() {
     hub.edit_test_meta(&other, |m| m.former_names = vec!["Honey".into()]);
     let Err(e) = hub.resolve("Honey") else { panic!("an old name two sessions kept resolved") };
     assert!(
-        e.message.contains("claude-sr2-coord-old (s1)") && e.message.contains("lane-b (o1)"),
+        e.message.contains("claude-pool-coord-old (s1)") && e.message.contains("lane-b (o1)"),
         "{}",
         e.message
     );

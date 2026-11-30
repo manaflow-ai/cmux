@@ -319,7 +319,7 @@
         },
         "source": {
           "enum": [
-            "subrouter",
+            "pool",
             "coderouter"
           ]
         }

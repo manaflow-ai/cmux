@@ -102,7 +102,7 @@ impl Inputs<'_> {
     /// `CMUX_CODEROUTER_URL` rewrote it) still names the image's plane when its `OPENAI_BASE_URL` is
     /// the image's: the origin then comes from the image's file. Without that, every Claude and Codex
     /// with no sign-in on such a machine ran in own mode with no login ("Not logged in", the
-    /// 2026-11-25 cloud-claude-matrix sr2 rows). A per-home file naming any other plane keeps none.
+    /// 2026-11-25 cloud-claude-matrix pool rows). A per-home file naming any other plane keeps none.
     pub(crate) fn team_origin(&self) -> Option<String> {
         (self.var)("CMUX_CODEROUTER_URL")
             .or_else(|| self.model_plane_var("CMUX_CODEROUTER_URL"))

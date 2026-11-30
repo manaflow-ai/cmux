@@ -75,7 +75,7 @@ pub struct EngineChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
     /// The model gateway an open-source brain (Hermes, OpenClaw: brain_home.rs) sends its model
-    /// calls to, an OpenAI-compatible base URL; None: the team subrouter. Applies at the next
+    /// calls to, an OpenAI-compatible base URL; None: the team model pool. Applies at the next
     /// host start, which writes the brains' homes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brain_base_url: Option<String>,

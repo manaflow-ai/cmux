@@ -4767,7 +4767,7 @@ def cut_short_log(*results, running=()):
 class CancelledWebShardPerFile(unittest.TestCase):
     """A head shard cancelled or timed out mid-run is judged per file against the base's webview runs: cmux#39676's
     `web / react-apps-check (1)` was cancelled after 31 min while every file it failed fails on feat-cmux-next too, and
-    was refused as having no verdict (claude-sr2-coord, 2026-11-09)."""
+    was refused as having no verdict (claude-pool-coord, 2026-11-09)."""
 
     def setUp(self):
         # The fixtures serve cmux-next-web.yml base runs: a manifest without the `web` suite (cmux#48846).

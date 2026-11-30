@@ -151,7 +151,7 @@ export type PickerHarness = {
   probeFailed?: boolean;
   defaultModel?: string;
   docsUrl?: string;
-  /** The catalog harness whose releases a profile the catalog does not map runs ("claude-sr2" runs
+  /** The catalog harness whose releases a profile the catalog does not map runs ("claude-pool" runs
    *  Claude Code's): its curated top models apply, and its releases name the profile's models. */
   kin?: string;
   models: PickerModel[];
@@ -520,7 +520,7 @@ function layeredModel(
 function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join: Join): PickerHarness {
   const { session } = join;
   // The shown chat's profile, else the one this person's chats last finished a turn on (claude-sr
-  // where only the subrouter is signed in), never a bare harness its chats only failed on.
+  // where only the model pool is signed in), never a bare harness its chats only failed on.
   const chosen =
     members.find((entry) => entry.id === session?.harness) ??
     join.worked
@@ -606,7 +606,7 @@ function feedModels(harnessId: string, catalog: ModelCatalog): AcpmuxModel[] {
 function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
   const live = entry.id === join.session?.harness ? join.session.configOptions : undefined;
   const runs = entry.id === join.session?.harness ? runningModel(join.session, live) : undefined;
-  // A profile of a catalogued agent ("claude-sr2" is Claude Code) runs that agent's releases: they
+  // A profile of a catalogued agent ("claude-pool" is Claude Code) runs that agent's releases: they
   // name the release its session pins, and the aliases the agent names as one fold into it.
   const key = agentKey(familyOf(entry));
   const kin = join.catalog.harnesses.find(

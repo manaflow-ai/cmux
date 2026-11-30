@@ -12,7 +12,7 @@
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
 //!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
-//!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
+//!   huge-blue's 12 the stall reconciler's PONG to claude-pool was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
 //!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host
@@ -35,7 +35,7 @@
 //! remains accepted for compatibility; floors and host caps never refuse a session. The one cap that refuses is an agent lane's fan-out cap (`lane_fanout.rs`), which `--force-admit` passes with a warning. `session/new` (with no adopt, or an adopt that may fork), `session/fork`,
 //! the composer's aside (`_acpmux/ask`) and sub-session starts are checked; a
 //! send, a resume, a restart, an adopt that never forks, a side chat (`btw.rs`)
-//! and a handoff target never are. A Claude create while the sr2 model pool is short starts with a
+//! and a handoff target never are. A Claude create while the model pool is short starts with a
 //! warning that suggests Codex when it has room (`pool_pressure.rs`). An admitted create counts as live until it ends, so of concurrent
 //! creates at the cap every one past it is warned.
 
@@ -501,7 +501,7 @@ impl Hub {
             let hosted = Hub::live_host_sessions();
             // This machine's readings for the shadow verdict: none of them waits.
             let here = crate::shadow_admission::local_candidate();
-            // The sr2 pool's pressure, from sr2_pool's cache file (`pool_pressure.rs`).
+            // The pool pool's pressure, from pool_pool's cache file (`pool_pressure.rs`).
             let pool = super::pool_pressure::current();
             (flag, registry, unreadable, source, machine, hosted, here, pool)
         });
@@ -986,7 +986,7 @@ pub(crate) struct Ask<'a> {
     /// (`_acpmux/admission_waiting`); None where nobody listens.
     pub waiting: Option<Waiting<'a>>,
     /// The harness (family or profile) asked for; None: the default harness. A Claude one
-    /// is warned while the sr2 pool is short (`pool_pressure.rs`).
+    /// is warned while the pool pool is short (`pool_pressure.rs`).
     pub harness: Option<String>,
     /// The agent session this create runs in, proven by its connection or the
     /// `start_session` parent; None for a person, the app or a script. Its lane's

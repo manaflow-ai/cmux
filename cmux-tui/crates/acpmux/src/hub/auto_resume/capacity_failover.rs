@@ -1,5 +1,5 @@
 //! A chat whose provider stays overloaded goes on on a smaller model of the same harness, and
-//! back once it recovers (Leo, 2026-11-24: "fix 529s properly with better designs"). The SR2
+//! back once it recovers (Leo, 2026-11-24: "fix 529s properly with better designs"). The pool
 //! gateway admits and sheds load; acpmux fails over.
 //!
 //! - A capacity cut ([`super::super::turn_errors::resume_cause`] `capacity`: HTTP 529 or 503,

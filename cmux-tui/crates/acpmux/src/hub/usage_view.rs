@@ -288,11 +288,11 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
 /// Returns the chats whose stats went. A set of the listed ids: one lookup per chat, where a
 /// walk of every source per chat cost N x N (~9 million compares with 3,000 chats).
 /// The harness whose transcripts a chat of `family` writes: Claude Code's for `claude` and a
-/// profile named for a Claude Code wrapper (`claude-sr2`, `claude-sr2-pipe` declare
-/// `family = "claude-sr2"` and run Claude Code, which writes its own transcript), Codex's for
+/// profile named for a Claude Code wrapper (`claude-pool`, `claude-pool-pipe` declare
+/// `family = "claude-pool"` and run Claude Code, which writes its own transcript), Codex's for
 /// `codex` and a profile named for a Codex wrapper (`codex-review-box` declares
 /// `family = "codex-review-box"` and runs Codex in a box); None for any other family, whose
-/// usage nothing here reads. Before this, a `claude-sr2` chat had no `usageStats`, so its
+/// usage nothing here reads. Before this, a `claude-pool` chat had no `usageStats`, so its
 /// machine read as unmetered, and so did a `codex-review-box` reviewer's.
 pub(super) fn transcript_family(family: &str) -> Option<&'static str> {
     match family {

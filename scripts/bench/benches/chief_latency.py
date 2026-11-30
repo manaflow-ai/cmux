@@ -19,7 +19,7 @@ felt_last_reply, felt_last_reply.p90 (ms), cold_share (%, turns whose first requ
 read), host_started_turns, refused_sends (count). The cost is a note.
 
 Run: `cmux-bench chief-latency --host fleet --arg ref=HARNESS_SHA --arg before=BASE_SHA --arg after=HEAD_SHA`
-(base_url defaults to SR2, the team route that signs requests itself).
+(base_url defaults to pool, the team route that signs requests itself).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from pathlib import Path
 from benchlib.bench import Bench, BenchError, Context
 
 HARNESS = "scripts/measure/chief-latency.sh"
-SR2 = "http://100.120.48.119:4016"
+pool = "http://100.120.48.119:4016"
 PASS_THROUGH = ("before", "after", "base_url", "rounds", "harness", "model", "effort", "only", "claude")
 MARK = "CHIEF-LAT-SUMMARY "
 # (row, summary key, statistic, unit)
@@ -79,7 +79,7 @@ class ChiefLatency(Bench):
     def run(self, ctx: Context) -> None:
         if not ctx.arg("before"):
             raise BenchError("chief-latency: name the refs (--arg before=SHA [--arg after=SHA], full SHAs)")
-        args = {"base_url": SR2} | {k: v for k, v in ctx.args.items() if k in PASS_THROUGH}
+        args = {"base_url": pool} | {k: v for k, v in ctx.args.items() if k in PASS_THROUGH}
         res = ctx.fleet_step(HARNESS, [f"{k}={v}" for k, v in args.items()], None, step_class="exclusive",
                              labels=("measure",), timeout=10800)
         log = res.log_path

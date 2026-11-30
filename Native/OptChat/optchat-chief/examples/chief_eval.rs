@@ -46,7 +46,7 @@ struct Model {
     agent: ureq::Agent,
     url: String,
     key: String,
-    /// The gateway session this model's calls name (`X-Subrouter-Session`):
+    /// The gateway session this model's calls name (`pool_wire::SESSION_HEADER`):
     /// one per case run, so its turns stay on one account and keep its cache.
     session: Option<String>,
 }

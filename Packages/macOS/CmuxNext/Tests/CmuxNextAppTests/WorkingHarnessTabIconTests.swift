@@ -18,7 +18,7 @@ import Testing
         }
     }
 
-    @Test(arguments: ["fox", "hammer", "zeta-bot", "claude-sr2", "claude", "unknown-harness"], Form.allCases)
+    @Test(arguments: ["fox", "hammer", "zeta-bot", "claude-pool", "claude", "unknown-harness"], Form.allCases)
     func workingKeepsHarnessArtwork(harness: String, form: Form) throws {
         let fixture = HarnessIconSurfacesTests()
         var item = TabItemMapping.shared.item(TabModel(HarnessIconSurfacesTests.chatSnapshot(harness)),

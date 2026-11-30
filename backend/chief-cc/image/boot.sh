@@ -32,7 +32,7 @@ if ! nft list table inet chiefcc >/dev/null 2>&1; then
 fi
 systemctl start chief-cc-proxy
 for _ in $(seq 1 50); do
-  code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$upstream/_subrouter/health" || true)"
+  code="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$upstream/_pool/health" || true)"
   [[ "$code" == "200" ]] && { echo ready; exit 0; }
   sleep 0.2
 done

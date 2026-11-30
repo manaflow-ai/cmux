@@ -61,7 +61,7 @@ fn no_title_starts_with_user_has_a_check_mark_or_runs_long() {
         "User",
         "",
         "✓ a12 · done already",
-        "Follow-up to a103 (sr2 for everyone; plans/sr2-everyone/REPORT.md). User said: don't wait on me.",
+        "Follow-up to a103 (pool for everyone; plans/pool-everyone/REPORT.md). User said: don't wait on me.",
     ];
     for task in tasks {
         let t = workspaces::title(task);

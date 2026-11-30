@@ -1,6 +1,6 @@
 //! A Chief turn whose agent does not start (Leo, 2026-11-04: "we need chief to be MUCH more
 //! reliable. this should never be happening"). Every turn on that Mac failed with acpmux's start
-//! deadline, "(turn failed on claude-sr2: session/new: agent_start did not finish within 90s; its
+//! deadline, "(turn failed on claude-pool: session/new: agent_start did not finish within 90s; its
 //! agent process (pid 9104) is alive ...)", posted as the Chief's reply, three times, and the
 //! messages went unanswered. The memory compactor posted the same stall as a fault to fix.
 //!
@@ -229,7 +229,7 @@ fn a_harness_that_is_not_signed_in_still_shows() {
 }
 
 /// acpmux's error for a start whose harness did no work for its whole wait (`start_hung`).
-const HUNG: &str = "session/new: agent_start: its agent did no work for 300 s; its agent process (pid 15023, sr2, 5 processes in all) is alive at normal CPU class (priority 20), ran 502 s, used 0.5 s of CPU, 0 of 36 threads running, 0 page-ins; the first process it started is claude (pid 15041), which used 0.4 s of CPU and 0 page-ins";
+const HUNG: &str = "session/new: agent_start: its agent did no work for 300 s; its agent process (pid 15023, pool, 5 processes in all) is alive at normal CPU class (priority 20), ran 502 s, used 0.5 s of CPU, 0 of 36 threads running, 0 page-ins; the first process it started is claude (pid 15041), which used 0.4 s of CPU and 0 page-ins";
 
 /// #36028: a Chief start waits on its harness (`waitStart`), so a start that stays stuck ends as
 /// acpmux's hung error, never its deadline. Its prompt reached no harness and acpmux ended that

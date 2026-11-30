@@ -325,7 +325,7 @@ export const mockSessions: MockSession[] = [
     ],
   },
   {
-    // A real chat's wrap-up from a code-mode script: a DEV build's SR2 Claude chat called
+    // A real chat's wrap-up from a code-mode script: a DEV build's pool Claude chat called
     // `cmux.acpmux_wrap_up` from `cmux_exec`, and this is the call_log it recorded (code_mode.rs keeps
     // the box as `shown`). The pane reads the box from it; a click sends an answer as the next prompt.
     sessionId: "mock-wrap-up-code-mode",

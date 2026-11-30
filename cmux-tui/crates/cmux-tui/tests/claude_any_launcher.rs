@@ -1,6 +1,6 @@
 //! Claude Code in a cmux-tui pane reports to the pane's session however it
 //! was started: through the `claude` shim on PATH, by its full path, or by a
-//! launcher (`sr2 claude`, a version-manager shim, an alias) that runs it by
+//! launcher (`the pool launcher`, a version-manager shim, an alias) that runs it by
 //! full path with its own `CLAUDE_CONFIG_DIR` and its own `--settings`.
 //!
 //! The `claude` here is a stand-in for Claude Code that loads hooks the way
@@ -370,7 +370,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
     let claude = realbin.join("claude");
     write_executable(&claude, FAKE_CLAUDE);
 
-    // A launcher like `sr2 claude`: its own config directory, its own
+    // A launcher like `the pool launcher`: its own config directory, its own
     // `--settings` with a hook of its own, its supervisor socket variable,
     // and Claude by full path.
     let launcher_log = root.join("launcher-hook.log");
@@ -382,12 +382,12 @@ fn any_launcher_claude_reports_to_the_pane_session() {
         .to_string(),
     )
     .unwrap();
-    let launcher = root.join("fake-sr2");
+    let launcher = root.join("fake-pool");
     write_executable(
         &launcher,
         &format!(
             "#!/bin/sh\n[ \"$1\" = claude ] && shift\n\
-             CLAUDE_CONFIG_DIR='{config}'\nSR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock\n\
+             CLAUDE_CONFIG_DIR='{config}'\nPool_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock\n\
              export CLAUDE_CONFIG_DIR SR2_CLAUDE2_HOOK_SOCKET\n\
              exec '{claude}' --settings '{settings}' \"$@\"\n",
             config = root.join("config-launcher").display(),
@@ -443,7 +443,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
         (
             "full-path",
             format!(
-                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock \
+                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock \
                  '{}'; sleep 600",
                 common("full-path", 1),
                 root.join("config-full").display(),
@@ -459,7 +459,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
         (
             "installed",
             format!(
-                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock \
+                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock \
                  '{}'; sleep 600",
                 common("installed", 3),
                 installed_config.display(),
@@ -470,7 +470,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
         (
             "shim",
             format!(
-                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock \
+                "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock \
                  claude; sleep 600",
                 common("shim", 4),
                 root.join("config-shim").display()
@@ -530,7 +530,7 @@ fn any_launcher_claude_reports_to_the_pane_session() {
     let limited = daemon.run(
         "no-user-settings",
         &format!(
-            "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock \
+            "{}CLAUDE_CONFIG_DIR='{}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock \
              '{}' --setting-sources project,local; sleep 600",
             common("no-user-settings", 5),
             installed_config.display(),
@@ -627,7 +627,7 @@ fn any_launcher_nested_claude_leaves_the_pane_session_and_its_messages_to_the_ou
             "OB_TAG={tag} FAKE_RECORD_DIR='{root}' FAKE_SESSION_ID={outer} \
              FAKE_NESTED_SESSION_ID=00000000-0000-4000-8000-0000000000{n}2 \
              FAKE_NESTED_GO='{root}/go-{tag}' FAKE_REPLY='outer reply' \
-             CLAUDE_CONFIG_DIR='{config}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/sr2.sock; \
+             CLAUDE_CONFIG_DIR='{config}' SR2_CLAUDE2_HOOK_SOCKET=/nonexistent/pool.sock; \
              export OB_TAG FAKE_RECORD_DIR FAKE_SESSION_ID FAKE_NESTED_SESSION_ID \
              FAKE_NESTED_GO FAKE_REPLY CLAUDE_CONFIG_DIR SR2_CLAUDE2_HOOK_SOCKET; \
              {command}; sleep 600",

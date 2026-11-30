@@ -6,7 +6,7 @@
 //! runs or waits, nothing is queued, no permission or question is pending, no
 //! start holds its spawn lock, no background command or subagent runs, and
 //! nothing was logged for `idle_child` (2 min, `IDLE_CHILD`;
-//! `ACPMUX_IDLE_CHILD_SECS`; 30 s for background work while the sr2 model pool sheds,
+//! `ACPMUX_IDLE_CHILD_SECS`; 30 s for background work while the model pool sheds,
 //! `pool_pressure.rs`). A client attached to it, the open chat on screen
 //! included, does not keep it awake: the chat stays where it is and only the
 //! agent goes. Neither does looking at it: only a person's client arriving
@@ -477,7 +477,7 @@ impl Hub {
     /// nothing but its MCP servers runs under it, and nothing moved its deadline meanwhile.
     /// `moving`: its host is below this build's level and moves onto the installed one
     /// (`host_level.rs`), after `idle`, its shorter period. `pressed`: it sleeps sooner while the
-    /// sr2 pool sheds (`pool_pressure.rs`), logged as cause `pool-pressure`.
+    /// pool pool sheds (`pool_pressure.rs`), logged as cause `pool-pressure`.
     async fn idle_exit(
         &self,
         session: Arc<Session>,

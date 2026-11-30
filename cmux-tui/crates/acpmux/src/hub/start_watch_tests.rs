@@ -44,7 +44,7 @@ fn any_work_starts_the_wait_again() {
     assert!(watch.hung(&harness(210, 0), 3 * START_HUNG + 3 * TICK));
 }
 
-/// #36028: `sr2 claude` with its `claude` stopped. The launcher's Go runtime alone moves the tree's
+/// #36028: `the pool launcher` with its `claude` stopped. The launcher's Go runtime alone moves the tree's
 /// CPU time by under a millisecond per read; that is no work, so the start ends as hung.
 #[test]
 fn a_launchers_idle_runtime_ticks_do_not_keep_a_stopped_agent_counted_as_working() {

@@ -3,7 +3,7 @@
 import Foundation
 import Testing
 
-/// Leo 2026-10-30, of a sidebar row titled "claude-sr2-coord" over "local · claude-sr2-coord": "and
+/// Leo 2026-10-30, of a sidebar row titled "claude-pool-coord" over "local · claude-pool-coord": "and
 /// yes ofc remove the second line". A workspace row has no second line of its own: not the computer,
 /// its folder, a Cloud stage or the description. Its second line is only the elements the person turned
 /// on in Settings (`sidebar.workspaceRow`, none by default).
@@ -11,7 +11,7 @@ import Testing
     private let remote = SidebarMachine(id: MachineID("local"), name: "local", kind: .ssh)
 
     @Test func aRowOnAnotherComputerDrawsNoSecondLineByDefault() {
-        var ws = SidebarWorkspace(id: WorkspaceID("w"), machineID: remote.id, title: "claude-sr2-coord", directory: "claude-sr2-coord")
+        var ws = SidebarWorkspace(id: WorkspaceID("w"), machineID: remote.id, title: "claude-pool-coord", directory: "claude-pool-coord")
         ws.workspaceDescription = "Coordinate the GUI push"
         ws.stage = "Starting"
         let content = WorkspaceRowContent(ws, preferences: .defaults, machine: remote.name)

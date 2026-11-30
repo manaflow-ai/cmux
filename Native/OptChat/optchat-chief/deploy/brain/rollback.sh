@@ -2,7 +2,7 @@
 # Stops and removes the Chief brain's LaunchAgents (install.sh). Keeps
 # $BRAIN (memory, install key, logs) unless --purge-binaries; the memory and
 # the install key are never deleted here. Touches nothing else: not the
-# subrouter, not com.acpmux.daemon, not ~/.local/bin.
+# model pool, not com.acpmux.daemon, not ~/.local/bin.
 #
 # usage: rollback.sh [--brain DIR] [--purge-binaries]
 set -euo pipefail

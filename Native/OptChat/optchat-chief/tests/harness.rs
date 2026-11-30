@@ -371,7 +371,7 @@ fn the_harness_is_one_setting_for_turns_and_the_compactor() {
     assert_eq!(
         harness_choice(None, None, None),
         ("claude".to_owned(), "claude".to_owned()),
-        "our Claude Code adapter on the user's own login, never the subrouter by default"
+        "our Claude Code adapter on the user's own login, never the model pool by default"
     );
     assert_eq!(
         harness_choice(Some("codex"), None, None),
@@ -556,7 +556,7 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
         assert_eq!(child.harness, DEFAULT_HARNESS);
     }
     // No route configured (acpmux has no claude-cr): the user's own login,
-    // never the subrouter even when it is installed.
+    // never the model pool even when it is installed.
     let plain = json!({"harnesses": {
         "claude": {"kind": "claude-stdio", "argv": ["/u/bin/claude"]},
         "claude-sr": {"kind": "claude-stdio", "argv": ["/u/bin/sr", "claude", "proxy"]},
@@ -590,7 +590,7 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
     let shown = optchat_chief::harness_gate::refusal(&refused);
     assert!(shown.starts_with("refused: "), "{shown}");
     assert!(!shown.contains("Authentication"), "{shown}");
-    // The subrouter still answers when it is asked for by name.
+    // The model pool still answers when it is asked for by name.
     assert_eq!(
         optchat_chief::harness_gate::admit(&routed, "claude-sr")
             .unwrap()
@@ -725,13 +725,13 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
     let claude = turn_preset(&paths, &home, "claude-sr", Family::Claude, false, "SYS").unwrap();
     assert_eq!(claude.system_prompt.as_deref(), Some("SYS"));
     assert!(!claude.env.contains_key("CODEX_PROMPT_CACHE_KEY"));
-    // claude-sr: one sticky subrouter account per Chief (subrouter PR 511),
+    // claude-sr: one sticky model pool account per Chief (model pool PR 511),
     // so a turn reads the prompt cache the previous turn wrote.
     assert_eq!(
         claude.env.get("SUBROUTER_SESSION_KEY").map(String::as_str),
         Some(format!("optchat-{id}-turn").as_str())
     );
-    // acpmux sends that key as X-Subrouter-Session on every route (sr2 too).
+    // acpmux sends that key as pool_wire::SESSION_HEADER on every route (pool too).
     assert_eq!(
         claude
             .env
@@ -841,7 +841,7 @@ fn turns_and_the_compactor_load_no_user_settings_but_subagents_do() {
 
 /// A turn that loads no user setting source still gets the env of the
 /// user's Claude Code settings (the user's API route, for one: a Mac whose
-/// subrouter route lives only in ~/.claude/settings.json). The session's own
+/// model pool route lives only in ~/.claude/settings.json). The session's own
 /// env wins over it.
 #[test]
 fn the_session_settings_carry_the_users_settings_env() {

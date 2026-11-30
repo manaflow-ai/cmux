@@ -1,5 +1,5 @@
 //! Adopt reads a Claude Code profile's chats from Claude's store, whatever family the profile
-//! declares (`claude-sr2`), and opens the session holding a chat only when its store is known
+//! declares (`claude-pool`), and opens the session holding a chat only when its store is known
 //! to be the asked one.
 
 use super::super::Hub;
@@ -17,15 +17,15 @@ fn home(name: &str) -> PathBuf {
     home
 }
 
-/// `claude` and `claude-sr2` (a Claude Code profile of its own family) over one Claude store,
+/// `claude` and `claude-pool` (a Claude Code profile of its own family) over one Claude store,
 /// and a Codex profile.
 fn config(home: &std::path::Path) -> crate::config::Config {
     serde_json::from_value(json!({
         "harnesses": {
             "claude": {"kind": "claude-stdio", "argv": ["claude"],
                        "env": {"CLAUDE_CONFIG_DIR": home}},
-            "claude-sr2": {"kind": "claude-stdio", "argv": ["sr2", "claude2"],
-                           "family": "claude-sr2", "env": {"CLAUDE_CONFIG_DIR": home}},
+            "claude-pool": {"kind": "claude-stdio", "argv": ["pool", "claude2"],
+                           "family": "claude-pool", "env": {"CLAUDE_CONFIG_DIR": home}},
             "codex": {"argv": ["codex-acp"]},
         },
         "defaultHarness": "claude", "store": {"mode": "memory"}
@@ -54,9 +54,9 @@ fn meta(id: &str, harness: &str, family: &str, native: &str) -> crate::store::Se
 }
 
 /// Red on the base: the folder-trust gate resolved an adopt that names no `cwd` with the
-/// profile name as the family, and `claude-sr2` was "not supported".
+/// profile name as the family, and `claude-pool` was "not supported".
 #[tokio::test]
-async fn the_trust_gate_finds_a_claude_sr2_chats_folder() {
+async fn the_trust_gate_finds_a_claude_pool_chats_folder() {
     let home = home("trust");
     let project = home.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -65,7 +65,7 @@ async fn the_trust_gate_finds_a_claude_sr2_chats_folder() {
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, format!("{}\n", json!({"type": "user", "cwd": project}))).unwrap();
     let hub = hub(&home);
-    for name in ["claude-sr2", "claude"] {
+    for name in ["claude-pool", "claude"] {
         let cwd = hub.adopted_cwd_for_trust(name, chat, false).await;
         assert_eq!(
             cwd.unwrap_or_else(|e| panic!("{name}: {}", e.message)),
@@ -83,14 +83,14 @@ fn the_holding_session_is_matched_by_its_store() {
     let home = home("held");
     let hub = hub(&home);
     let stores = store_families(&hub.config.try_read().unwrap());
-    assert_eq!(stores["claude-sr2"], "claude");
+    assert_eq!(stores["claude-pool"], "claude");
     let sessions = |metas: Vec<crate::store::SessionMeta>| -> HashMap<String, Arc<_>> {
         metas.into_iter().map(|m| (m.id.clone(), hub.make_session(m))).collect()
     };
     let id = |s: Option<Arc<crate::hub::Session>>| s.map(|s| s.id.clone());
 
-    let held = sessions(vec![meta("sr2", "claude-sr2", "claude-sr2", "n1")]);
-    assert_eq!(id(adopted_in(&held, &stores, "claude", "n1")), Some("sr2".into()));
+    let held = sessions(vec![meta("pool", "claude-pool", "claude-pool", "n1")]);
+    assert_eq!(id(adopted_in(&held, &stores, "claude", "n1")), Some("pool".into()));
     assert_eq!(id(adopted_in(&held, &stores, "codex", "n1")), None);
     assert_eq!(id(adopted_in(&held, &stores, "claude", "n2")), None);
 
@@ -108,17 +108,17 @@ fn the_holding_session_is_matched_by_its_store() {
 }
 
 /// Red on the base: the chat list's open plan offered only profiles of the `claude` family, so a
-/// machine whose Claude Code runs on `claude-sr2` alone could not adopt from its store.
+/// machine whose Claude Code runs on `claude-pool` alone could not adopt from its store.
 #[test]
-fn the_open_plan_counts_a_claude_sr2_profile_as_a_claude_store() {
+fn the_open_plan_counts_a_claude_pool_profile_as_a_claude_store() {
     let home = home("open");
     let mut cfg = config(&home);
     cfg.harnesses.remove("claude");
     let homes =
         crate::adopt::HarnessHomes { claude: home.join("default"), codex: home.join("codex") };
     let profiles = crate::chats::store_profiles(&cfg, &homes);
-    let sr2 = profiles.iter().find(|p| p.name == "claude-sr2").expect("claude-sr2 adopts");
-    assert_eq!(sr2.family, "claude");
-    assert_eq!(sr2.claude.as_deref(), Some(home.as_path()));
+    let pool = profiles.iter().find(|p| p.name == "claude-pool").expect("claude-pool adopts");
+    assert_eq!(pool.family, "claude");
+    assert_eq!(pool.claude.as_deref(), Some(home.as_path()));
     let _ = std::fs::remove_dir_all(home);
 }

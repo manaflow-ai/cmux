@@ -2,8 +2,8 @@
 /// signed in here"): the app moves the chat to that machine and sends its first prompt again there
 /// (`cloud.repickChat`, CmuxNextApp CloudStartChat+Repick), rather than the pick starting a new empty
 /// chat through the machine the chat is on. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
-/// machine picker, but the chat stayed on sr2-tunnel-probe (the location menu's top row and the tab
-/// title still show sr2-tunnel-probe) and failed again".
+/// machine picker, but the chat stayed on pool-tunnel-probe (the location menu's top row and the tab
+/// title still show pool-tunnel-probe) and failed again".
 import type { Environment } from "./environments";
 import type { CloudMachine } from "./cloudMachines";
 

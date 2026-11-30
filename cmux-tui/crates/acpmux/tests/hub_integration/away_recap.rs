@@ -424,7 +424,7 @@ impl Away {
 async fn a_shown_chat_only_other_agents_prompted_gets_no_recap() {
     // A person has shown it, but each turn is another agent's message, as a Chief's subagent's
     // are: the person reads that agent's report, not a recap of this chat. These were 87% of all
-    // recaps on the team gateway (sr2 audit 2026-11-20).
+    // recaps on the team gateway (pool audit 2026-11-20).
     let mut a = chat_viewed(0, &[], false).await;
     for n in 0..3 {
         a.agent_turn(n).await;

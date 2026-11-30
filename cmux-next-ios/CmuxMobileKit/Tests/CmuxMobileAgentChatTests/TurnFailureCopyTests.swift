@@ -28,7 +28,7 @@ import Testing
         #expect(TurnFailureCopy(message: unreachable, harness: "cmux").kind == .modelServiceUnreachable)
     }
 
-    /// Leo, 2026-11-17: the error card said "Reviving claude-sr2-coord after rate-limit loop is rate
+    /// Leo, 2026-11-17: the error card said "Reviving claude-pool-coord after rate-limit loop is rate
     /// limited or out of capacity": the tab's title (its session's name) stood in for the agent. The
     /// chat's agent is the harness's name, whatever the tab is called or which route it takes.
     @Test func theSubjectIsTheAgentNeverTheSessionTitle() {
@@ -48,7 +48,7 @@ import Testing
         #expect(TurnFailureCopy(message: "Unable to connect to API (ECONNREFUSED)", harness: "claude", harnessName: "Claude").kind == .unreachable)
         #expect(TurnFailureCopy(message: "Invalid API key · Please run /login", harness: "claude").kind == .subscriptionLogin)
         #expect(TurnFailureCopy(message: "API Error: 401 unauthorized", harness: "claude-sr", harnessName: "Claude").sentence
-            == "subrouter refused Claude’s request (401). Check that route’s key or account.")
+            == "model pool refused Claude’s request (401). Check that route’s key or account.")
         #expect(TurnFailureCopy(message: "trust.pending: answer the trust question").kind == .trustPending)
     }
 
@@ -129,7 +129,7 @@ import Testing
 /// sentence takes the agent, by its harness, as its subject, never that title.
 @MainActor @Suite struct AgentSubjectIsNotTheTabTitleTests {
     @Test func aTitledTabsChatSaysClaude() {
-        let title = "Reviving claude-sr2-coord after rate-limit loop"
+        let title = "Reviving claude-pool-coord after rate-limit loop"
         let tab = WorkspaceTab(id: "t", kind: .agent, title: title, harness: "claude-sr")
         let workspace = Workspace(id: "w", macID: "m", title: "cmux", directory: "~/cmux", tabs: [tab], lastActivityAt: Date())
         let store = AgentSessionDirectory().store(workspace: workspace, tab: tab, macName: "Mac")

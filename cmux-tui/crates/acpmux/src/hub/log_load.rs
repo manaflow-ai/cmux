@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. The chat logs after a daemon restart, live agents first.
 //!
-//! claude-sr2, 2026-10-26: "After each restart, the daemon reads all 685 sessions' logs (453 of
+//! claude-pool, 2026-10-26: "After each restart, the daemon reads all 685 sessions' logs (453 of
 //! them closed) before it reattaches any agent. For about 3–7 minutes every live session shows
 //! idle and the daemon reports 0 live agents, while the agents keep working ... Fix: reattach
 //! running and waiting sessions first, from a small index, and load closed or idle sessions'

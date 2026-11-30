@@ -27,7 +27,7 @@ import Testing
                                         workspace("webview", "webview-engine-spike", status: .todo),
                                     ])
         let coordinator = SidebarGroup(id: GroupID("coordinator"), name: "Coordinator", color: .grey,
-                                       workspaces: [workspace("claude", "claude-sr2", status: .todo)])
+                                       workspaces: [workspace("claude", "claude-pool", status: .todo)])
         return [SidebarSection(kind: .machine(machine), nodes: [.group(sessions), .group(coordinator)])]
     }
 

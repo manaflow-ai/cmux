@@ -402,7 +402,7 @@ pub(super) async fn answer(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     }
     // A read for a chat (`sessionId`) names the agent whose level the gate takes for it
     // (`Hub::session_trust_family`), so the pane asks what the gate asks: a launcher such as
-    // `claude-sr2` is Claude here, never the stricter of Claude's and Codex's (cmux#66062).
+    // `claude-pool` is Claude here, never the stricter of Claude's and Codex's (cmux#66062).
     let reply = match reply {
         Ok(mut value) if !setting => {
             let session = super::session_key(params).ok().and_then(|key| hub.resolve(key).ok());

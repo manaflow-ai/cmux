@@ -885,7 +885,7 @@ async fn a_notice_turn_adopted_across_an_update_restart_answers_its_senders() {
 /// An update restart adopts a running Claude chat without initializing its agent again, so the
 /// agent's `steering` capability came back false: every prompt sent into its turns then stopped
 /// the turn ("Sent now · stopped the turn") instead of steering, and the composer's hint flipped
-/// to "⌘↵ to interrupt" (Leo, 2026-10-20: seven live claude-sr2 chats read steering=false).
+/// to "⌘↵ to interrupt" (Leo, 2026-10-20: seven live claude-pool chats read steering=false).
 #[tokio::test]
 async fn an_adopted_chat_still_steers_after_an_update_restart() {
     let mut daemon = Daemon::claude_steering("steer-adopt");
@@ -2638,7 +2638,7 @@ async fn left_pinned(tag: &str, env: &[(&str, &str)]) -> (Daemon, String, Value)
     (daemon, session, host)
 }
 
-/// #23322 (claude-sr2: "an MDM-managed value is an upper bound the user can't override"): a host
+/// #23322 (claude-pool: "an MDM-managed value is an upper bound the user can't override"): a host
 /// a restart left running in full access (its profile pins `--yolo`) is not reached again when the
 /// next daemon starts with MDM forcing `sessions.allowFullAccess` off (start-mode.json, as a push
 /// recorded it): its agent ends and the chat is refused.

@@ -1,5 +1,5 @@
 //! A daemon restart on a home with hundreds of stored chats reattaches the agents that kept
-//! running before it reads the other chats' logs (claude-sr2, 2026-10-26: "After each restart,
+//! running before it reads the other chats' logs (claude-pool, 2026-10-26: "After each restart,
 //! the daemon reads all 685 sessions' logs (453 of them closed) before it reattaches any agent.
 //! For about 3–7 minutes every live session shows idle and the daemon reports 0 live agents,
 //! while the agents keep working ... Fix: reattach running and waiting sessions first, from a

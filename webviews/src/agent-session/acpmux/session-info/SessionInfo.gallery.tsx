@@ -350,7 +350,7 @@ const spent = (fields: Partial<SessionUsageStats>): SessionUsageStats => ({
   ...fields,
 });
 const ownUsage = spent({
-  launcher: "claude-sr2",
+  launcher: "claude-pool",
   autocompact: "capped",
   autocompactCap: 200_000,
   contextTokens: 94_000,

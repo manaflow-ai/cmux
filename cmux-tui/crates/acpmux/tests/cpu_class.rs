@@ -556,11 +556,11 @@ fn default_class_of_claude_harness_named(tag: &str, name: &str) -> u32 {
     priority
 }
 
-/// `sr2 claude` relays Claude Code's stream (`cpu_class.rs`, item 2): at background class on a busy
+/// `the pool launcher` relays Claude Code's stream (`cpu_class.rs`, item 2): at background class on a busy
 /// Mac the stream fell minutes behind, and tool calls were refused when their hook timed out.
 #[test]
 fn cpu_class_a_claude_launcher_stays_above_background_by_default() {
-    let priority = default_class_of_claude_harness_named("sr2", "sr2");
+    let priority = default_class_of_claude_harness_named("pool", "pool");
     assert!(priority > BACKGROUND_PRI, "the launcher runs at background class (pri {priority})");
 }
 

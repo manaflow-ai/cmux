@@ -8,7 +8,7 @@ import CmuxNextHomeEngine
 import Foundation
 import Testing
 
-/// Multi-view with Home shown (Leo 2026-10-21, sr2-01a1608f-66bb: "you can just drag that workspace into a pane"). Home is
+/// Multi-view with Home shown (Leo 2026-10-21, pool-01a1608f-66bb: "you can just drag that workspace into a pane"). Home is
 /// a pinned chat dock alone (`pinned-dock-alone-v1`), which takes no tab drop, and its screen has the layout's edge
 /// dock bands. A sidebar row dropped on Home's right edge must show that workspace beside Home, and one dropped on
 /// Home's bottom edge (in the pane's split zone or in the edge dock band) must stack it under Home, not merge its tabs

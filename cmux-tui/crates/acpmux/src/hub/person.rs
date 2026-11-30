@@ -1174,7 +1174,7 @@ impl Hub {
                     return Ok(());
                 };
                 // The family whose modes the configured harness offers: a launcher profile of
-                // Claude Code (`claude-sr2`) asks in Claude's `default` and `plan` too; an agent
+                // Claude Code (`claude-pool`) asks in Claude's `default` and `plan` too; an agent
                 // that only names itself Claude Code does not (`Hub::trusted_mode_family`).
                 let family = self.trusted_mode_family(&s.meta());
                 // The built-in Codex bridge validates this option against the model's

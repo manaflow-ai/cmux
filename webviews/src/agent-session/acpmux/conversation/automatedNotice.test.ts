@@ -18,7 +18,7 @@ const SPEND =
 const HOOK =
   "Stop hook feedback:\n[~/.claude/hooks/check.sh]: 2 tests still fail in webviews/test/x.test.ts.\nFix them before stopping.";
 const INBOX =
-  "[inbox] New messages from other agents in 2 threads.\n- claude-sr2 (thread t-1): merged #31356\n- coord-deputy (thread t-2): please rebase";
+  "[inbox] New messages from other agents in 2 threads.\n- claude-pool (thread t-1): merged #31356\n- coord-deputy (thread t-2): please rebase";
 
 const outbox = { client: "acpmux-outbox#01a16e@lane-box-2" };
 const cli = { client: "acpmux-cli#01a2f3@lane-box-2" };

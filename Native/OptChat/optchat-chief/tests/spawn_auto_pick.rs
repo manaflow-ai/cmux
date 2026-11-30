@@ -21,7 +21,7 @@ use optchat_chief::tools::Orchestrator;
 fn families() -> BTreeMap<String, Family> {
     BTreeMap::from([
         ("claude".to_owned(), Family::Claude),
-        ("claude-sr2".to_owned(), Family::Claude),
+        ("claude-pool".to_owned(), Family::Claude),
         ("codex".to_owned(), Family::Codex),
     ])
 }

@@ -359,7 +359,7 @@ const scenarios: Scenario[] = [
     ],
   },
   {
-    name: "sr2-coord-197051-recording",
+    name: "pool-coord-197051-recording",
     after: [
       { id: "worked-u", kind: "worked", top: 640, height: 34 },
       { id: "answer-new", kind: "assistant", top: 674, height: 320 },

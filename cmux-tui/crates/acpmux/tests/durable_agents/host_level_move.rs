@@ -2,7 +2,7 @@
 //! next idle point, long before the idle period, and its next prompt is answered by a new host
 //! (`hub/host_level.rs`). One on this build's level stays up as before. Before, a daemon update
 //! left every busy chat on the host it started from, and with it the translator fix that stops
-//! next-prompt suggestions after agent turns (sr2 audit, 2026-11-21: about 1,100 an hour).
+//! next-prompt suggestions after agent turns (pool audit, 2026-11-21: about 1,100 an hour).
 
 use super::*;
 
@@ -156,7 +156,7 @@ async fn chat_an_older_daemon_started(tag: &str, person: bool) -> (Daemon, Strin
 /// Red on the base: a script's chat whose host an older daemon started kept it, and with it a
 /// next-prompt suggestion after every turn, until its idle period: its host's record says this
 /// build's level. On one lane every start until 20:37Z asked for suggestions, about 80 minutes
-/// after its new binary came (sr2 audit, 2026-11-21). It moves at its next idle point and its next
+/// after its new binary came (pool audit, 2026-11-21). It moves at its next idle point and its next
 /// start is this daemon's.
 #[tokio::test]
 async fn a_scripts_chat_on_a_host_an_older_daemon_started_moves_at_its_next_idle_point() {

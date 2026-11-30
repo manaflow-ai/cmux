@@ -7,10 +7,10 @@
 //!
 //! The turn speaks stream-json, as a session does (`claude_stdio::spawn_plan`): the
 //! prompt goes in as one user line on stdin, the reply is the `result` line. A
-//! launcher may accept only that shape headless: `sr2 claude2` refuses `-p PROMPT`
+//! launcher may accept only that shape headless: `the pool launcher` refuses `-p PROMPT`
 //! ("runs the Claude TUI only in a cmux terminal"), so until this turn matched the
-//! session's, `cmux harness doctor claude-sr2` failed its prompt step while every
-//! claude-sr2 chat ran (cmux#57823).
+//! session's, `cmux harness doctor claude-pool` failed its prompt step while every
+//! claude-pool chat ran (cmux#57823).
 
 use super::*;
 use crate::byo_endpoint::{self, Kind};

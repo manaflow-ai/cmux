@@ -430,7 +430,7 @@ const MOCK_BACKENDS = {
     harnesses: {
       claude: { displayName: "Claude Code" },
       codex: { displayName: "Codex" },
-      "claude-sr2": { displayName: "Claude (SR2)" },
+      "claude-pool": { displayName: "Claude (pool)" },
       opencode: { displayName: "OpenCode" },
       unii: { displayName: "Unii" },
     },

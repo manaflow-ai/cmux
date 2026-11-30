@@ -58,24 +58,25 @@ fn a_resume_starts_the_cli_with_its_flags_and_account() {
     );
 }
 
-/// https://github.com/manaflow-ai/cmux/issues/55601: an `sr2 claude` terminal
-/// resumes through `sr2`, with its flags, and runs by itself, approvals off
+/// https://github.com/manaflow-ai/cmux/issues/55601: an `the pool launcher` terminal
+/// resumes through `pool`, with its flags, and runs by itself, approvals off
 /// included: the person started it that way.
 #[test]
 fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
     let launch = AgentLaunch {
         args: strings(&["--dangerously-skip-permissions"]),
         env: vec![],
-        wrapper: strings(&["sr2"]),
+        wrapper: strings(&["pool"]),
     };
     assert_eq!(
         resume_command("claude", "abc-123", Some(&launch)).as_deref(),
-        Some("sr2 claude --resume abc-123 --dangerously-skip-permissions")
+        Some("the pool launcher --resume abc-123 --dangerously-skip-permissions")
     );
-    let codex = AgentLaunch { args: strings(&["--yolo"]), env: vec![], wrapper: strings(&["sr2"]) };
+    let codex =
+        AgentLaunch { args: strings(&["--yolo"]), env: vec![], wrapper: strings(&["pool"]) };
     assert_eq!(
         resume_command("codex", "s1", Some(&codex)).as_deref(),
-        Some("sr2 codex resume s1 --yolo")
+        Some("pool codex resume s1 --yolo")
     );
     let record = StoredRelaunch {
         cwd: None,
@@ -91,7 +92,7 @@ fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
     assert!(prefill.run, "it runs, with no Return to type");
     assert_eq!(
         prefill.input(&mut screen(PROMPT), true).as_deref(),
-        Some("sr2 claude --resume abc-123 --dangerously-skip-permissions\r")
+        Some("the pool launcher --resume abc-123 --dangerously-skip-permissions\r")
     );
     assert_eq!(agent_prefill(&record, false), None, "Resume Agents After Restart off");
 }

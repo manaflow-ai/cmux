@@ -1070,7 +1070,7 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
 }
 
 /// The harness store a profile's conversations live in, which adopt reads (`adopt::find`):
-/// its family when that names one, else `claude` for any Claude Code profile (`claude-sr2`,
+/// its family when that names one, else `claude` for any Claude Code profile (`claude-pool`,
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
 pub fn store_family(name: &str, profile: &HarnessProfile) -> String {
     let family = derive_family(name, profile);
@@ -2120,7 +2120,7 @@ pub use nested_env::{
 };
 pub use nested_env::{is_caller_scoped_key, is_nested_claude_key};
 mod launchers;
-pub use launchers::{is_subrouter_proxy, subrouter_route, verify_launchers, verify_launchers_with};
+pub use launchers::{is_pool_proxy, pool_proxy_route, verify_launchers, verify_launchers_with};
 pub(crate) use launchers::{user_program, which, which_in};
 mod codex_adapter;
 mod discover;

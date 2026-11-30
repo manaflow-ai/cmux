@@ -6,7 +6,7 @@ acpmux session with the turn loop of Victor Taelin's OptChat spec: every human
 message is logged into one endless OptChat memory, and every turn is a fresh
 model call that reads the memory's view (about 128 KB of one-line summaries of
 the whole chat) plus the new messages. The compactor that builds the summaries
-runs inside the host: on the team subrouter each summary is one short-lived,
+runs inside the host: on the team model pool each summary is one short-lived,
 deny-all acpmux session of the normal harness (claude-sr), see
 [Compactor routes](#compactor-routes).
 
@@ -22,7 +22,7 @@ Two engines run a turn (`OPTCHAT_CHIEF_ENGINE`):
   layout](#harnesses-and-cache-layout)); no Messages API is called. The
   harness is one setting (`OPTCHAT_CHIEF_HARNESS`). By default it is
   acpmux's own Claude Code adapter (`claude_stdio`) running `claude`, the
-  user's own login. claude-sr (the subrouter pool) only when set; codex
+  user's own login. claude-sr (the model pool pool) only when set; codex
   or any acpmux harness also work.
   Claude Code's Task/Agent subagents are denied (their steps would be
   logged as the Chief's); `chief agents` starts agents instead. So are
@@ -150,7 +150,7 @@ The Chief's own path is Rust end to end, checked 2026-10-05:
 ```
 cmux-next app (Swift) --starts--> optchat-chief host (Rust)
 optchat-chief --JSON-RPC over $ACPMUX_SOCKET--> acpmux daemon (Rust, cmux-tui/crates/acpmux)
-acpmux --claude_stdio (Rust adapter)--> sr claude proxy (native subrouter client) --> claude -p (Node)
+acpmux --claude_stdio (Rust adapter)--> sr claude proxy (native model pool client) --> claude -p (Node)
 acpmux --codex harness--> codex-acp (Rust)
 optchat-chief --cmux-sdk (Rust)--> session daemon (Rust); --tools.sock--> optchat-chief mcp (Rust)
 ```
@@ -425,9 +425,9 @@ Hermes' own cron jobs into cmux automations, one confirmed line at a time.
 Every turn (`turn.start`, `turn.end`), every model request in a turn
 (`request`: Claude Code's per-message usage; codex-acp's last request; with
 `message_id` and `harness_session`, Claude Code's session id, which the
-subrouter pins an account to: its responses name no account, so these two
-ids are what joins a cache miss to the subrouter's session assignment
-`GET /_subrouter/sessions` (admin) and its proxy log), every
+model pool pins an account to: its responses name no account, so these two
+ids are what joins a cache miss to the model pool's session assignment
+`GET /_pool/sessions` (admin) and its proxy log), every
 tool call (`tool`: name, argument bytes, result bytes, ok/error, ms from
 acpmux's event times), every compactor node (`node`: ms, prompts, usage, cost,
 ok, context hash and piece hashes), every subagent step (`spawn`,
@@ -580,7 +580,7 @@ replies).
 | `ACPMUX_BIN` | none | started as `$ACPMUX_BIN daemon run` when the socket does not answer |
 | `CMUX_SOCKET_PATH` | none | the app's control socket, passed to the turn's tools |
 | `OPTCHAT_ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | the Messages API of the native engine, and of the compactor's `api` route (a gateway is the person's own setting) |
-| `OPTCHAT_ANTHROPIC_API_KEY` | none | `x-api-key` for that URL; else `ANTHROPIC_API_KEY` for the official API only, or for another URL with `OPTCHAT_SEND_KEY_TO_BASE_URL=1`; else `subrouter` (no real key) |
+| `OPTCHAT_ANTHROPIC_API_KEY` | none | `x-api-key` for that URL; else `ANTHROPIC_API_KEY` for the official API only, or for another URL with `OPTCHAT_SEND_KEY_TO_BASE_URL=1`; else `model pool` (no real key) |
 | `OPTCHAT_COMPACTOR` | `acpmux` | how summaries are built; `api` only when set (see Compactor routes) |
 | `OPTCHAT_COMPACTOR_HARNESS` | the Chief's harness | acpmux route: the harness of the compactor sessions |
 | `OPTCHAT_COMPACTOR_MODEL` | `claude-sonnet-5-5` on a Claude harness, else the harness's default | acpmux route: their model (the refusal fallback `claude-sonnet-5` exists on a Claude harness only) |
@@ -851,12 +851,12 @@ migrated home also keeps the export (1x) and the backup copy (1x).
 Chief reads `_acpmux/harnesses` and admits a Claude harness only when
 acpmux reports it as kind `claude-stdio`. `claude-sr` and `claude` are
 routes: the Chief asks for the `claude-stdio` profile whose command is
-`sr claude proxy` (or `subrouter claude proxy`), or `claude`, whatever
+`sr claude proxy` (or `model pool claude proxy`), or `claude`, whatever
 that profile is named. Any other Claude-family profile must also be kind
 `claude-stdio`. `claude-sr` also accepts acpmux's routed copy (a failing `sr claude
 proxy` replaced by a `claude-stdio` profile that runs `claude` with no
-arguments) only when its `ANTHROPIC_BASE_URL` is the team subrouter on
-cmux-lawrence (`harness_gate::TEAM_SUBROUTER_URLS`); a real `sr claude
+arguments) only when its `ANTHROPIC_BASE_URL` is the team model pool on
+cmux-lawrence (`harness_gate::TEAM_pool_wire::PROXY_URL_ENVS`); a real `sr claude
 proxy` profile wins over it. A refused turn starts no session and posts a short plain reply
 (`harness_gate::refused_reply`): it quotes the message it answers, says what is missing and what
 to do, and a repeat says how many turns in a row were refused, so no two in a row read the same. A session that acpmux resolved or moved onto another
@@ -874,7 +874,7 @@ sessions, and the harness is one setting, `OPTCHAT_CHIEF_HARNESS` (the
 Chief record in the app can carry the same value later). The default,
 claude-sr, is acpmux's own Claude Code adapter (`cmux-tui/crates/acpmux/src/claude_stdio`,
 first-party since 2026-09-17; it drives `claude -p` over stream-json and
-`sr claude proxy` gives it the subrouter's account pool). The compactor
+`sr claude proxy` gives it the model pool's account pool). The compactor
 follows the Chief's harness unless `OPTCHAT_COMPACTOR_HARNESS` says
 otherwise. Changing the value needs no code change; each family gets the
 layout its cache needs. The family is what acpmux says the harness is
@@ -1017,15 +1017,15 @@ never read back. The cmux codex fork (manaflow-ai/codex
 `optchat-<home id>-compact` through env only (the preset args allowlist
 is unchanged). Upstream codex ignores the env, so the layout still works
 there, without the reads. Measured on cmux-lawrence-2 (fork build
-d73c9c33c6, acpmux e2715f27657, subrouter, `OPTCHAT_LIVE_CODEX_PATH`;
+d73c9c33c6, acpmux e2715f27657, model pool, `OPTCHAT_LIVE_CODEX_PATH`;
 `OPTCHAT_LIVE_NO_CACHE_KEY=1` drops the keys): with keys the 2nd turn read
 56,064 tokens in 6 of 8 runs (the misses read 0 and 12,032), and the 2nd
 node read 44,800 in 3 of 5 (the misses read 9,984, codex's instructions
 only). Without keys, the 2nd turn read 56,064 in 1 of 6 runs (otherwise 0
 or 12,032), and the 2nd node never read more than 10,752 in 5 runs. The
-remaining misses are most likely the subrouter placing the request on
+remaining misses are most likely the model pool placing the request on
 another account (the cache is per account); that was not proven. The
-subrouter keeps a codex installation id on one account: two
+model pool keeps a codex installation id on one account: two
 `CODEX_HOME`s with their own ids read 0 of a 31.5k-token prefix the other
 wrote, and with one shared id they read 30,464. So every compactor slot
 sends one stable Chief installation id.
@@ -1055,13 +1055,13 @@ after `session/new` (a session that cannot be tagged is killed), so quit
 counts and endAgents can exclude the Chief's own sessions. Children keep
 `mux.parent` only.
 
-**One subrouter account per Chief role.** Each turn is a fresh `claude -p`
-with a new `X-Claude-Code-Session-Id`, so the subrouter placed turns on any
+**One model pool account per Chief role.** Each turn is a fresh `claude -p`
+with a new `X-Claude-Code-Session-Id`, so the model pool placed turns on any
 account and a turn often read nothing of the cache the previous turn wrote
 (first-request hit 40% over 8 turns on cmux-lawrence-2, 2026-10-06; 0% in 4
 of them). The turn, compactor and subagent presets set
-`SUBROUTER_SESSION_KEY=optchat-<home id>-turn|compact|sub`, which `sr claude
-proxy` (subrouter v0.1.137, PR 511) sends as `X-Subrouter-Session`; the
+`pool_wire::SESSION_KEY_ENV=optchat-<home id>-turn|compact|sub`, which `sr claude
+proxy` (model pool v0.1.137, PR 511) sends as `pool_wire::SESSION_HEADER`; the
 server keeps each key on one sticky account (failover still moves it). After
 the change, 6 consecutive turns: the first wrote 17,950, each later one read
 9,965 (55%) and wrote about 8,000, the part after Claude Code's system
@@ -1074,14 +1074,14 @@ line end at or before every 4,096 characters from the view's start, so an
 unchanged prefix keeps its cuts), and our one marker sits on the piece that
 ends at the last cut; the next turn has a block boundary at the same offset,
 which the API's lookback from its marker reads. Measured on cmux-lawrence-2
-(2026-10-06, six short turns, 8 KB view, subrouter v0.1.137): turns 2-6 read
+(2026-10-06, six short turns, 8 KB view, model pool v0.1.137): turns 2-6 read
 15,630 and wrote 2,730-2,890 (84-85%), from 9,965 read and about 8,000
 written (55%) with the session key alone. The compactor keeps its
 50k/80k/100k layout (`cached_layout_at_marks`).
 
 ## Compactor routes
 
-The team subrouter serves Claude Code clients: a raw Messages API call for a
+The team model pool serves Claude Code clients: a raw Messages API call for a
 Claude model gets `429 rate_limit_error` every time (checked live on
 2026-10-04), so a compactor that calls the API there builds no node that
 needs a model, and every turn then reads those lines unsummarized (a turn
@@ -1145,7 +1145,7 @@ acpmux unless `OPTCHAT_COMPACTOR=api`:
   Nothing pretends to be Claude Code and no API key is involved:
   the harness signs in as it always does.
 - `api`: the Messages API at `OPTCHAT_ANTHROPIC_BASE_URL` with
-  `OPTCHAT_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY` off the subrouter),
+  `OPTCHAT_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY` off the model pool),
   for an endpoint that takes API calls.
 
 At start the host builds one probe node through the chosen route, with the
@@ -1203,7 +1203,7 @@ write, and checks its sha256 at the start). A node in the cached layout:
    Size-loop retries stay in the session, unchanged.
 
 Measured live on 2026-10-04 on cmux-lawrence-2 (claude-sr through the team
-subrouter, Claude Code 2.1.287, `claude-sonnet-5-5`, a private acpmux daemon
+model pool, Claude Code 2.1.287, `claude-sonnet-5-5`, a private acpmux daemon
 built from #17283, the blocks built by `cached_prompt`): two consecutive
 nodes of a full-size view (127 KB, marks at 49,857, 79,817 and 99,977),
 identical up to the 100k mark, the second in another slot directory:
@@ -1256,7 +1256,7 @@ claude-sr. The isolated configurations work as described for a harness
 that keeps `CLAUDE_CONFIG_DIR`.
 
 The native engine still needs an endpoint that takes API calls; through the
-subrouter it gets the same 429 (`--test live two_native_turns` repeats it).
+model pool it gets the same 429 (`--test live two_native_turns` repeats it).
 
 ## Remote-origin messages
 
@@ -1546,7 +1546,7 @@ compactions 98.1% of their prefix (spec: 98.6% and 96.2%). What differs:
   root. No MCP servers: the `cmux` CLI and `chief agents` run from bash.
 - **Native engine: refusals.** A refused turn says so. Server-side
   `fallbacks: "default"` is off by default (`OPTCHAT_CHIEF_SERVER_FALLBACK`):
-  the team subrouter may not forward its beta header.
+  the team model pool may not forward its beta header.
 - **Compactor through acpmux (section 4.2, 8).** In the cached layout the
   compactor's system text and the context's first piece are the session's
   system prompt (Claude Code's default prompt is replaced), and the context
@@ -1773,7 +1773,7 @@ runs the production trio on a scratch brain (`measure/chief_driver.py`,
 smoke turn `s01`) with Claude Code against a local stand-in
 (`measure/first_turn_cost.py proxy`) that answers with one canned reply,
 so no model runs and no credential reaches the worker. It then counts each
-recorded `/v1/messages` request with `count_tokens` on the team subrouter
+recorded `/v1/messages` request with `count_tokens` on the team model pool
 (the request's own `anthropic-beta`, so deferred tools count as the API
 counts them) and fails over the limit, or when no request names a cmux MCP
 tool (the server never reached the turn). `force_full_tools=1` proves it

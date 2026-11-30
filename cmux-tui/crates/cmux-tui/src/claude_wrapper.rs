@@ -90,7 +90,7 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
             command.env_remove(key);
         }
     });
-    // The autocompact the person's agent chats start with, over a launcher's draw (`sr2 claude`);
+    // The autocompact the person's agent chats start with, over a launcher's draw (`the pool launcher`);
     // the person's own choice wins (`acpmux::terminal_autocompact`).
     let args = &with_chat_autocompact(args);
     // The knobs an agent chat's Claude starts with, and the in-place 529 wait a terminal needs

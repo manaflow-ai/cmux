@@ -11,6 +11,8 @@
 
 use std::time::Duration;
 
+pub mod pool_wire;
+
 /// Whether `code` (three digits) is in `message` as a number of its own: "HTTP 503", not
 /// "2503s".
 pub fn has_status(message: &str, code: &str) -> bool {
@@ -24,7 +26,7 @@ pub fn has_status(message: &str, code: &str) -> bool {
 }
 
 /// Whether the provider or the gateway had no capacity for the request a moment ago, whichever
-/// account asked: HTTP 503 or 529, `overloaded_error`, "at capacity" (Codex), the SR2 gateway's
+/// account asked: HTTP 503 or 529, `overloaded_error`, "at capacity" (Codex), the pool gateway's
 /// "no non-exhausted ... accounts", the worker gateway's "at its call limit". An account's own
 /// usage or rate limit (429) is not: it is [`is_account_limit`], waited on the account's reset,
 /// not the provider's.
@@ -51,7 +53,7 @@ pub fn is_account_limit(message: &str) -> bool {
 }
 
 /// The wait an error's text names, in any of the forms our upstreams print: "retry after 3596s"
-/// (the subrouter), "retry-after: 30" (a header copied into the message), "retry-after 30",
+/// (the model pool), "retry-after: 30" (a header copied into the message), "retry-after 30",
 /// `"retry_after":30` or `"retry-after":"30"` (a JSON body).
 pub fn retry_after(message: &str) -> Option<Duration> {
     let lower = message.to_ascii_lowercase();

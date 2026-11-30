@@ -435,7 +435,7 @@ fn an_unanswered_probe_holds_a_live_page_and_a_click_skips_the_probe_and_the_hol
     );
 }
 
-/// The host under load, 2026-11-30 02:21:42Z: a visible chat (claude-sr2-coord-old) missed its beats and
+/// The host under load, 2026-11-30 02:21:42Z: a visible chat (claude-pool-coord-old) missed its beats and
 /// its probe ("Not answering for 10 s") and was reloaded, alive. A busy page is not a dead page: with its
 /// process alive, an unanswered probe holds the page as busy, and a beat 15 s on ends the episode with no
 /// reload. Then the same page with its process gone reloads at once.

@@ -1,5 +1,5 @@
 {
- "title": "A turn the sr2 gateway's own first-byte deadline cut (https://github.com/manaflow-ai/cmux/issues/57823): the card says the gateway did not answer and never reached the model, not \"rate limited or out of capacity\", with Retry and Switch model. The fake agent fails every prompt with the gateway's exact error (FAKE_PROMPT_ERROR). Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/turn-failure-gateway-stalled.json",
+ "title": "A turn the pool gateway's own first-byte deadline cut (https://github.com/manaflow-ai/cmux/issues/57823): the card says the gateway did not answer and never reached the model, not \"rate limited or out of capacity\", with Retry and Switch model. The fake agent fails every prompt with the gateway's exact error (FAKE_PROMPT_ERROR). Record with: cmux-ci capture SHA --state scripts/cmux-next/media/states/turn-failure-gateway-stalled.json",
  "launch_args": [
   "--skip-onboarding"
  ],

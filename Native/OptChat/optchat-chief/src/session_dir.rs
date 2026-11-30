@@ -573,7 +573,7 @@ fn pending_denials(dir: &Path) -> Option<Vec<String>> {
 /// tokens without the app's actions (count_tokens, 2026-10-14); loaded with
 /// the turn they made a one-word reply write a 274k-token cache ($2.75,
 /// cx-l0vf8). `true`, not `auto`: Claude Code turns `auto` off for a base URL
-/// that is not Anthropic's (the subrouter), and the subrouter forwards the
+/// that is not Anthropic's (the model pool), and the model pool forwards the
 /// tool_reference blocks. `optchat` stays loaded, so a `spawn` turn still
 /// calls spawn first (cx-7ssql: ToolSearch before spawn cost 2.5 s).
 pub const TURN_SETTINGS_ENV: [(&str, &str); 1] = [("ENABLE_TOOL_SEARCH", "true")];
@@ -628,7 +628,7 @@ pub const QUIET_ENV: [(&str, &str); 1] = [("DISABLE_AUTOUPDATER", "1")];
 /// `--debug`), it denies the call ("auto mode has no safety result for
 /// this call"), because it keeps no local classifier as a fallback. On
 /// 2026-11-06 that denied every classified Bash call of a Chief on both
-/// `claude` and `claude-sr2` (https://github.com/manaflow-ai/cmux/issues/37356).
+/// `claude` and `claude-pool` (https://github.com/manaflow-ai/cmux/issues/37356).
 /// With the switch at `0`, Claude Code's own classifier judges the same
 /// calls with its own retries, and still denies the unsafe ones.
 pub const AUTO_MODE_SERVER_ENV: &str = "CLAUDE_CODE_AUTO_MODE_SERVER";
@@ -773,7 +773,7 @@ pub fn write(paths: &Paths, setup: &SessionSetup) -> io::Result<()> {
 }
 
 /// Variables a Claude harness plants in its own process env that must not
-/// reach a `claude` started from its shell: a subrouter account's Claude
+/// reach a `claude` started from its shell: a model pool account's Claude
 /// home (`CLAUDE_CONFIG_DIR`, whose settings name a dead local base URL,
 /// `http://127.0.0.1:1`), the harness's route and credentials, and the
 /// nested-session markers.
@@ -793,7 +793,7 @@ pub const CLAUDE_SHIM_DROPPED_ENV: [&str; 8] = [
 /// terminal) runs the user's own Claude CLI (the next `claude` on PATH)
 /// with the user's own config: `~/.claude/settings.json`, which Claude
 /// Code re-reads while it runs, and the user's login. Without it such an
-/// agent inherited the session's `CLAUDE_CONFIG_DIR` (a subrouter account's
+/// agent inherited the session's `CLAUDE_CONFIG_DIR` (a model pool account's
 /// home) and retried a dead base URL until it timed out (a103,
 /// 2026-10-19). `CHIEF_KEEP_CLAUDE_ENV=1` keeps the inherited variables.
 pub const CLAUDE_SHIM: &str = r#"#!/bin/sh

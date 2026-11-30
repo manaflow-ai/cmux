@@ -10,11 +10,11 @@ prompt in it (`warm`). The prompt makes one Bash call and then streams a paragra
 Arms (`--arms`, default stdio,acpmux):
   stdio   Claude Code itself on the wire acpmux drives (`-p --input-format stream-json`, the launcher the harness
           profile runs), no acpmux: the floor for everything but the TUI's own drawing.
-  acpmux  `acpmux new` + `acpmux send` on the harness profile (`--harness`, default claude-sr2), headless. Times are
+  acpmux  `acpmux new` + `acpmux send` on the harness profile (`--harness`, default claude-pool), headless. Times are
           the daemon's own event stamps (`~/.acpmux/sessions/<id>/events`), the earliest a client can draw.
   tui     The interactive TUI in a pseudo-terminal (`--tui-cmd`, default the launcher with
           --dangerously-skip-permissions), timed from its transcript's entry stamps (no per-token stamps there).
-          `sr2 claude` runs its TUI only in a cmux terminal: run this arm from one.
+          `the pool launcher` runs its TUI only in a cmux terminal: run this arm from one.
   gui     A cmux NEXT chat in a running app (`--app-socket`, a dev build's control socket): debug.agent_pane
           new_chat + send_prompt, the page polled (`query`) for the first tool card and the first answer text.
   acpmux_b  The acpmux arm against a second daemon (`--b-acpmux-bin`, `--b-acpmux-home`): a build to compare, same
@@ -637,8 +637,8 @@ def main() -> int:
     p.add_argument("--mcp-runs", type=int, default=8)
     p.add_argument("--model", default="claude-opus-5-5")
     p.add_argument("--effort", default="medium")
-    p.add_argument("--harness", default="claude-sr2", help="acpmux harness profile (acpmux and gui arms)")
-    p.add_argument("--claude", default=str(Path.home() / ".local/bin/claude-sr2"),
+    p.add_argument("--harness", default="claude-pool", help="acpmux harness profile (acpmux and gui arms)")
+    p.add_argument("--claude", default=str(Path.home() / ".local/bin/claude-pool"),
                    help="the Claude Code launcher the harness profile runs (stdio and tui arms)")
     p.add_argument("--tui-cmd", nargs="+", help="the TUI command (default: --claude with the same model and effort)")
     p.add_argument("--cwd", default=None, help="the folder every arm runs in (default: a new empty one)")

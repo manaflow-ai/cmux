@@ -2,11 +2,11 @@
 //! session's name, id, handle or former name, names no one session, even when one session's
 //! name starts with it (`claude-3`, a default `HARNESS-N` name) or one session runs that
 //! harness: `acpmux send HOST/claude` reached `ux-error-recovery` (alias
-//! `claude-sr2`) by a name prefix, and four of a coordinator's replies went to the wrong session
+//! `claude-pool`) by a name prefix, and four of a coordinator's replies went to the wrong session
 //! in two hours (2026-11-21). [`Hub::harness_key_refusal`] refuses such a key before
 //! `key_route`'s prefix and short-name tiers (and the exact lookup's prefixes after it) can pick
 //! one, listing the sessions it might mean with each one's name and id. A harness's family
-//! (`claude` for a `claude-sr2` profile) counts as its name.
+//! (`claude` for a `claude-pool` profile) counts as its name.
 
 use super::key_route::{AMBIGUOUS, Candidate, choices};
 use super::*;
@@ -59,7 +59,7 @@ impl Hub {
         let mut harness_runs = false;
         let mut found: Vec<Candidate> = Vec::new();
         if matches!(scope, Scope::Everywhere | Scope::Here) {
-            // A profile's family (`claude` for `claude-sr2`) is read only for a harness whose name
+            // A profile's family (`claude` for `claude-pool`) is read only for a harness whose name
             // starts with the key; a config being reloaded right now leaves families unread.
             let cfg = self.config.try_read().ok();
             let family_is = |harness: &str| {

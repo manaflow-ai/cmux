@@ -1,7 +1,7 @@
 //! A person's chat takes the warm spare its folder has (gui-chat-harness-bench, 2026-11-25: the
 //! second chat in a folder started cold, 6.8 s against ~2 s, the daemon logging "pooled session
-//! discarded: its key changed"). The chat's spawn env carried the sr2 person mark
-//! (`sr2_priority::mark`) and the spare's did not, and the key hashed the whole env.
+//! discarded: its key changed"). The chat's spawn env carried the pool person mark
+//! (`pool_person::mark`) and the spare's did not, and the key hashed the whole env.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ fn env(person: bool) -> BTreeMap<String, String> {
         ("CLAUDE_CODE_PROMPT_CACHE_TTL".to_owned(), "1h".to_owned()),
         ("ENABLE_TOOL_SEARCH".to_owned(), "true".to_owned()),
     ]);
-    crate::sr2_priority::mark(&mut e, person);
+    crate::pool_person::mark(&mut e, person);
     e
 }
 
@@ -43,7 +43,7 @@ pub(super) fn key(auth: &str) -> PoolKey {
 
 #[test]
 fn the_person_mark_never_splits_a_key() {
-    assert!(env(true).contains_key(crate::sr2_priority::PERSON_ENV));
+    assert!(env(true).contains_key(crate::pool_person::PERSON_ENV));
     assert_eq!(hashed(&env(true)), hashed(&env(false)));
 }
 

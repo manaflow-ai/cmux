@@ -1,7 +1,7 @@
 use super::super::NewRequest;
 use super::*;
+use crate::pool_priority::{BACKGROUND, INTERACTIVE, TAG};
 use crate::store::{CreatedBy, CreatorKind};
-use crate::subrouter_priority::{BACKGROUND, INTERACTIVE, TAG};
 
 fn test_hub() -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -16,7 +16,7 @@ fn test_hub() -> Arc<Hub> {
 }
 
 /// A chat as the cmux daemon on a Cloud VM creates it over the unix socket: no person proven, so
-/// a script's, with the class the daemon asked for (`subrouter_priority::asked_tag`).
+/// a script's, with the class the daemon asked for (`pool_wire::PRIORITY_ENV::asked_tag`).
 async fn cloud_chat(hub: &Arc<Hub>, priority: Option<&str>) -> Arc<Session> {
     hub.new_session(NewRequest {
         cwd: Some(std::env::temp_dir()),
@@ -33,7 +33,7 @@ async fn cloud_chat(hub: &Arc<Hub>, priority: Option<&str>) -> Arc<Session> {
 fn cold_start_class(hub: &Hub, s: &Session) -> &'static str {
     let meta = s.meta();
     let for_person = made_for_a_person(meta.created_by.as_ref(), false);
-    hub.subrouter_priority(s, &meta, for_person)
+    hub.pool_priority(s, &meta, for_person)
 }
 
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat the person started on a Cloud VM

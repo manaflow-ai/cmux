@@ -152,7 +152,7 @@ export function cloudStartAgent(
   // No harness yet (none installed, or still listing): the send names none.
   if (!id || id === UNII || (harness ?? "").toLowerCase() === UNII)
     return { family: CLOUD_DEFAULT_AGENT, harness: CLOUD_DEFAULT_AGENT, named: false };
-  // A Mac-only profile routing Claude Code or Codex (claude-sr2, claude-cr, codex-acp: harness file in ~/.config/cmux/harnesses or discovered launcher) isn't on a Cloud machine, which carries the agents themselves (web/services/vms/images/agents.ts): run the base agent, since naming the profile was refused as `agent_session.harness_missing` (cmux#51731).
+  // A Mac-only profile routing Claude Code or Codex (claude-pool, claude-cr, codex-acp: harness file in ~/.config/cmux/harnesses or discovered launcher) isn't on a Cloud machine, which carries the agents themselves (web/services/vms/images/agents.ts): run the base agent, since naming the profile was refused as `agent_session.harness_missing` (cmux#51731).
   const base = cloudMachineAgent(harness) ?? cloudMachineAgent(family);
   if (base) return { family: base, harness: base, named: true };
   // An agent the machine lacks (Mac-only harness, amp) is never listed by the Cloud picker (cloudPickerEntries.ts); a send on it starts the default, not a refusal.
@@ -162,7 +162,7 @@ export function cloudStartAgent(
 /** Agents every Cloud machine carries (web/services/vms/images/agents.ts GUEST_AGENTS). */
 export const CLOUD_MACHINE_AGENTS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "pi"]);
 
-/** Cloud machine's agent for a harness id: itself if supported, the base agent for a Claude/Codex profile (`claude-sr2` → `claude`), else none. */
+/** Cloud machine's agent for a harness id: itself if supported, the base agent for a Claude/Codex profile (`claude-pool` → `claude`), else none. */
 function cloudMachineAgent(value: string | undefined): string | undefined {
   const id = (value ?? "").toLowerCase();
   if (CLOUD_MACHINE_AGENTS.has(id) || id === "gemini" || id === "grok") return id;

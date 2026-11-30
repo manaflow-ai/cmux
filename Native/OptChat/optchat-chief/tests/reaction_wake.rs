@@ -282,10 +282,10 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     assert!(defaults.prompt.contains("WAKE") && defaults.prompt.contains("SKIP"));
     // The user's cmux.json, then this Chief's own engine.json over it.
     let user = json!({"chief": {"reactionsCanWake": false, "reactionClassifier": {
-        "harness": "claude-sr2", "model": "claude-sonnet-5-5", "prompt": "Wake only on 👎."}}});
+        "harness": "claude-pool", "model": "claude-sonnet-5-5", "prompt": "Wake only on 👎."}}});
     let mine = ReactionWakeConfig::resolve(&EngineChoice::default(), Some(&user));
     assert!(!mine.can_wake);
-    assert_eq!(mine.harness.as_deref(), Some("claude-sr2"));
+    assert_eq!(mine.harness.as_deref(), Some("claude-pool"));
     assert_eq!(mine.model, "claude-sonnet-5-5");
     assert_eq!(mine.prompt, "Wake only on 👎.");
     let chief = EngineChoice {
@@ -314,7 +314,7 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     let asks = judge.asks.lock().unwrap().clone();
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].0.model, "claude-sonnet-5-5");
-    assert_eq!(asks[0].0.harness.as_deref(), Some("claude-sr2"));
+    assert_eq!(asks[0].0.harness.as_deref(), Some("claude-pool"));
     assert!(
         asks[0].0.prompt.starts_with("Wake only on 👎."),
         "{}",

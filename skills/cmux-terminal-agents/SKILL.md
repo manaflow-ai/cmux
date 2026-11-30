@@ -31,7 +31,7 @@ $A close --all
   workspace named NAME, runs the harness with PROMPT as its first message, and adds the workspace
   to the sidebar group `Chief agents` (created when absent; `CMUX_TERMINAL_AGENTS_GROUP` renames
   it, `--no-group` skips it). Pass harness flags with `--extra`, for example
-  `--extra=--model --extra=sonnet`. `--harness claude` runs `sr2 claude` (Claude Code through
+  `--extra=--model --extra=sonnet`. `--harness claude` runs `the pool launcher` (Claude Code through
   the account gateway); set `CMUX_TERMINAL_AGENTS_CLAUDE=claude` to run the plain `claude` instead.
 - `send` never assumes a key landed. It waits for the composer (and fails with
   `stage: blocked_on_prompt` when a prompt or menu is on screen), pastes the text as one

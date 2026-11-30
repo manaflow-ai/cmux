@@ -20,7 +20,7 @@ test("a queued agent's message reads as its provenance gives it", () => {
   });
   expect(
     queuedMessage(
-      message({ kind: "session_message", from: "acp:s-lane", fromName: "claude-sr2/lane", fromShortName: "lane" }),
+      message({ kind: "session_message", from: "acp:s-lane", fromName: "claude-pool/lane", fromShortName: "lane" }),
     ),
   ).toEqual({ name: "lane", sessionId: "s-lane", text: "Rebase first", raw: "Rebase first" });
   // `acpmux send` from a shell names its sender in brackets.
@@ -32,19 +32,19 @@ test("a queued agent's message reads as its provenance gives it", () => {
 });
 
 test("acpmux's fromAgent names the sender, and a lead that only repeats it goes", () => {
-  expect(queuedMessage({ text: "Rebase first", client: "acpmux", fromAgent: " claude-sr2 " })).toEqual({
-    name: "claude-sr2",
+  expect(queuedMessage({ text: "Rebase first", client: "acpmux", fromAgent: " claude-pool " })).toEqual({
+    name: "claude-pool",
     text: "Rebase first",
     raw: "Rebase first",
   });
   expect(
-    queuedMessage({ text: "From claude-sr2: Rebase first", client: "acpmux", fromAgent: "claude-sr2" })?.text,
+    queuedMessage({ text: "From claude-pool: Rebase first", client: "acpmux", fromAgent: "claude-pool" })?.text,
   ).toBe("Rebase first");
-  expect(queuedMessage({ text: "[claude-sr2] Rebase first", client: "acpmux", fromAgent: "claude-sr2" })?.text).toBe(
+  expect(queuedMessage({ text: "[claude-pool] Rebase first", client: "acpmux", fromAgent: "claude-pool" })?.text).toBe(
     "Rebase first",
   );
   // Another name in brackets is the message's own text.
-  expect(queuedMessage({ text: "[WIP] Rebase first", client: "acpmux", fromAgent: "claude-sr2" })?.text).toBe(
+  expect(queuedMessage({ text: "[WIP] Rebase first", client: "acpmux", fromAgent: "claude-pool" })?.text).toBe(
     "[WIP] Rebase first",
   );
 });
@@ -168,9 +168,9 @@ test("a teammate's queued prompt keeps its author through acpmux's list", () => 
 // this styled like this?". `acpmux send --no-wait` delivers through the daemon's outbox, whose
 // client is `acpmux-outbox#…`: its "From <name>:" names the sender as a shell's does.
 test("a sub-session's note through the outbox names its sender, not the person", () => {
-  const text = "From claude-sr2/ui-think-tank: merged https://github.com/teamleaderleo/leo-workspace/pull/1234";
+  const text = "From claude-pool/ui-think-tank: merged https://github.com/teamleaderleo/leo-workspace/pull/1234";
   expect(queuedMessage({ text, client: "acpmux-outbox#7@cosmic", promptId: "p9" })).toEqual({
-    name: "claude-sr2/ui-think-tank",
+    name: "claude-pool/ui-think-tank",
     text: "merged https://github.com/teamleaderleo/leo-workspace/pull/1234",
     raw: text,
   });

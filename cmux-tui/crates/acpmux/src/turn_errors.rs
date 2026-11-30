@@ -3,7 +3,7 @@
 //! gateway's capacity, the connection, or the agent's death (`resume_cause`, solved by an
 //! automatic continuation in the same session, `auto_resume.rs`).
 //!
-//! A router capacity error (`is_capacity_error`) is not a single-account limit: the SR2 gateway's 503 "no
+//! A router capacity error (`is_capacity_error`) is not a single-account limit: the pool gateway's 503 "no
 //! non-exhausted ... accounts" comes from the pool the fallback profile would move the session
 //! onto, and a 529 overloaded is the provider's, whichever account asks. The session waits and
 //! goes on where it is (subsession-card, 2026-10-26).
@@ -58,7 +58,7 @@ pub(crate) fn is_usage_limit_error(message: &str) -> bool {
 }
 
 /// Does an agent error mean the provider or the gateway had no capacity for the request a
-/// moment ago: HTTP 503 or 529, `overloaded_error`, the SR2 gateway's "no non-exhausted ...
+/// moment ago: HTTP 503 or 529, `overloaded_error`, the pool gateway's "no non-exhausted ...
 /// accounts", Codex's "Selected model is at capacity"? Usage limits and sign-in failures are
 /// not (`transient_cause` checks those first).
 pub fn is_capacity_error(message: &str) -> bool {

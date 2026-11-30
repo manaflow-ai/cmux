@@ -593,7 +593,7 @@ struct AgentPaneCloudStartTests {
     }
 
     /// Leo, 2026-10-31: he "picked zesty-indigo-lemur in the machine picker, but the chat stayed on
-    /// sr2-tunnel-probe". `cloud.repickChat` names the picked machine; only a chat on another machine,
+    /// pool-tunnel-probe". `cloud.repickChat` names the picked machine; only a chat on another machine,
     /// with the pick's gesture, reaches the App.
     @Test func aRepickNamesTheMachineAndReachesTheAppOnlyForAChatElsewhereWithAGesture() async {
         #expect(AgentPaneRequest(body: ["method": "cloud.repickChat", "params": ["machine": "m_zesty"]])
@@ -628,14 +628,14 @@ struct AgentPaneCloudStartTests {
     /// slug, any case), and never guesses between two of the same name.
     @Test func aRepickFindsThePickedMachineByIdOrByName() {
         let machines: [(id: String, title: String, slug: String?)] = [
-            (id: "m_sr2", title: "sr2-tunnel-probe", slug: nil),
+            (id: "m_pool", title: "pool-tunnel-probe", slug: nil),
             (id: "m_zesty", title: "Zesty Indigo Lemur", slug: "zesty-indigo-lemur"),
             (id: "m_a", title: "twin", slug: nil), (id: "m_b", title: "twin", slug: nil),
         ]
         #expect(AgentPaneCloudRepick(machine: "m_zesty", name: nil).machineID(in: machines) == "m_zesty")
         #expect(AgentPaneCloudRepick(machine: "m_gone", name: nil).machineID(in: machines) == nil)
         #expect(AgentPaneCloudRepick(machine: nil, name: "zesty-indigo-lemur").machineID(in: machines) == "m_zesty")
-        #expect(AgentPaneCloudRepick(machine: nil, name: "SR2-tunnel-probe").machineID(in: machines) == "m_sr2")
+        #expect(AgentPaneCloudRepick(machine: nil, name: "pool-tunnel-probe").machineID(in: machines) == "m_pool")
         #expect(AgentPaneCloudRepick(machine: nil, name: "twin").machineID(in: machines) == nil)
         #expect(AgentPaneCloudRepick(machine: nil, name: "nobody").machineID(in: machines) == nil)
     }

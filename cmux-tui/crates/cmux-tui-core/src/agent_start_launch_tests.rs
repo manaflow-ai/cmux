@@ -12,7 +12,7 @@ fn w5q_only_the_agent_start_launch_is_an_agent_start() {
     assert!(is_agent_start_argv(&words(&[
         "/bin/zsh",
         "-lc",
-        "sr2 claude \"$@\"",
+        "the pool launcher \"$@\"",
         ARG0,
         "--resume",
         "x"

@@ -1,5 +1,5 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
-// A steer that lands as the turn ends (claude-sr2, 2026-10-20). acpmux records the steer when it
+// A steer that lands as the turn ends (claude-pool, 2026-10-20). acpmux records the steer when it
 // is sent; the agent then says it has no turn to steer, and acpmux runs the same prompt (same
 // promptId) as the next turn, recording it again. The agent got it once, so the chat shows it once:
 // as the prompt of the turn it started, not also as a steer of the turn before.

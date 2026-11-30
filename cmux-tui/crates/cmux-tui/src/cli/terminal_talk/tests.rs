@@ -18,7 +18,7 @@ fn strings(lines: &[&str]) -> Vec<String> {
 
 fn snapshot() -> Value {
     json!({
-        "workspaces": [{"id": "ws_a", "name": "sr2 costs"}, {"id": "ws_b", "name": null}],
+        "workspaces": [{"id": "ws_a", "name": "pool costs"}, {"id": "ws_b", "name": null}],
         "screens": [{"id": "screen_a", "workspace_id": "ws_a"},
                     {"id": "screen_b", "workspace_id": "ws_b"}],
         "panes": [{"id": "pane_a", "screen_id": "screen_a"}, {"id": "pane_b", "screen_id": "screen_b"}],
@@ -61,7 +61,7 @@ fn agent_rows_name_harness_state_title_and_workspace_and_skip_plain_shells() {
         [
             ("term_c0dec000000000000000000000000004", "codex", "blocked", None),
             ("term_0005e000000000000000000000000002", "muse", "working", None),
-            ("term_c1a0de00000000000000000000000001", "claude", "idle", Some("sr2 costs")),
+            ("term_c1a0de00000000000000000000000001", "claude", "idle", Some("pool costs")),
         ]
     );
     assert_eq!(rows[2].title.as_deref(), Some("Fix lag in screen recording"));

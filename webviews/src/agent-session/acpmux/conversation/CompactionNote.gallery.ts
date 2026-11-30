@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample prompts and harness names), not shipped UI.
 // Compaction and failover notes in the transcript (CompactionNote.tsx): a compaction running, one
-// that failed and why, one whose end was never heard, one acpmux's cache timer ran, one subrouter ran to move the chat to another account, acpmux moving the chat to its fallback
+// that failed and why, one whose end was never heard, one acpmux's cache timer ran, one model pool ran to move the chat to another account, acpmux moving the chat to its fallback
 // harness after a usage limit, and a permission policy the chat's harness cannot keep (OpenCode, Pi).
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
@@ -31,7 +31,7 @@ export default agentPaneEntry({
       ]),
     ),
     "account-switch": {
-      note: "subrouter compacted the chat before moving it to another account, then the turn went on.",
+      note: "model pool compacted the chat before moving it to another account, then the turn went on.",
       snapshot: chat([
         user("Finish the migration and run the tests", 6),
         row("compaction", 5, {
@@ -82,7 +82,7 @@ export default agentPaneEntry({
       note: "The Claude pool hit its usage limit; acpmux moved the chat to its fallback harness.",
       snapshot: chat([
         user("Keep going on the refactor", 4),
-        row("failover", 4, { failover: { from: "claude-sr2", to: "codex" } }),
+        row("failover", 4, { failover: { from: "claude-pool", to: "codex" } }),
         assistant("Continuing the refactor from the restored context.", 3),
         summary(3, { status: "completed", durationMs: 12_000, toolCount: 0 }),
       ]),

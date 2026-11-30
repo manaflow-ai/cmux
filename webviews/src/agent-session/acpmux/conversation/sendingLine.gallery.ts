@@ -16,7 +16,7 @@ const shellSend = (command: string, description: string) =>
 const CHILD = session({
   sessionId: "sub-tests",
   title: "Own the tests lane",
-  name: "claude-sr2/tests",
+  name: "claude-pool/tests",
   shortName: "tests",
   startedBy: SESSION_ID,
   lane: "working",

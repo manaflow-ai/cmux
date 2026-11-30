@@ -26,7 +26,7 @@ test("a back button never names a raw id", () => {
 
 test("a back button names a readable parent", () => {
   expect(subagentBackLabel(t, "Fix the timeouts")).toBe("Back to Fix the timeouts");
-  expect(subagentBackLabel(t, "claude-sr2-coord")).toBe("Back to claude-sr2-coord");
+  expect(subagentBackLabel(t, "claude-pool-coord")).toBe("Back to claude-pool-coord");
 });
 
 test("raw ids are told apart from names", () => {
@@ -39,5 +39,5 @@ test("a chat named only by its raw session id reads by its title", () => {
   const id = "01a18a35-b1e8-7951-ba2f-703bf916b2c4";
   expect(sessionTitle({ sessionId: id, name: id, title: "Review merged PRs" }, t)).toBe("Review merged PRs");
   expect(sessionTitle({ sessionId: id, name: id }, t)).toBe(t("sidebar.newChat"));
-  expect(sessionTitle({ sessionId: id, name: "claude-sr2-coord", harness: "codex" }, t)).toBe("claude-sr2-coord");
+  expect(sessionTitle({ sessionId: id, name: "claude-pool-coord", harness: "codex" }, t)).toBe("claude-pool-coord");
 });

@@ -19,7 +19,7 @@ import { translate } from "../i18n";
 function summary(sessionId: string, fields: Record<string, unknown> = {}) {
   return sessionEntry({
     sessionId,
-    name: `claude-sr2/${sessionId}`,
+    name: `claude-pool/${sessionId}`,
     status: "idle",
     pendingPermissions: 0,
     queued: 0,

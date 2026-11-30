@@ -367,7 +367,7 @@ async fn a_chat_page_with_a_record_over_64_kib_opens_through_the_hub() {
     assert_eq!(replies, [format!("echo: {big}")]);
 }
 
-/// cmuxterm-hq#15806: claude-sr2-coord's 373 KB detail went through the hub in ten round trips,
+/// cmuxterm-hq#15806: claude-pool-coord's 373 KB detail went through the hub in ten round trips,
 /// 52 to 106 s on a busy host, past the 50 s a read waits, and `acpmux last` reads it first.
 /// A detail of any size is one round trip now, its largest fields marked omitted.
 #[tokio::test]
@@ -739,7 +739,7 @@ async fn rename_reaches_a_session_only_the_hub_reaches_and_no_verb_answers_no_se
 
     // A retry goes through too (`acpmux retry machine-b/renamed-e2e`): B runs it on its own
     // session and answers, here that its last turn did not fail, never that the hub does not
-    // carry it (2026-11-24: lanes the SR2 pool's 503 cut could not be retried from here).
+    // carry it (2026-11-24: lanes the pool pool's 503 cut could not be retried from here).
     let retry =
         call_error(&a, method::MUX_RETRY, json!({"sessionId": "machine-b/renamed-e2e"})).await;
     let said = retry["message"].as_str().unwrap_or_default();

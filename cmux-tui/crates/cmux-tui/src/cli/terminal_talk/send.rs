@@ -65,7 +65,7 @@ pub(in crate::cli) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 pub(in crate::cli) const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
 const DEFAULT_ENTER_DELAY: Duration = Duration::from_millis(300);
 /// How long a hook agent may take to report a submitted prompt. Measured on
-/// `sr2 claude` under load 150 (W5-R real build): 116-897 ms from Enter to
+/// `the pool launcher` under load 150 (W5-R real build): 116-897 ms from Enter to
 /// the `working` hook record. A false stall makes a caller send the prompt
 /// twice, so the limit is ten times the slowest seen, not herdr's 5 s.
 pub(in crate::cli) const DEFAULT_STALL: Duration = Duration::from_secs(10);

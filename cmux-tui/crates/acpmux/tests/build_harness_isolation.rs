@@ -11,7 +11,7 @@
 //! own home, and NIGHTLY, cmux NEXT and release keep the user folder.
 //!
 //! A DEV build still reads the user folder below its own, never writing it
-//! (issue 46025: dev builds lost the person's "Claude Code (sr2 internal)"
+//! (issue 46025: dev builds lost the person's "Claude Code (pool internal)"
 //! harness from the model picker while NIGHTLY showed it).
 #![cfg(unix)]
 

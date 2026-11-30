@@ -15,7 +15,7 @@
 //!   would make a new worktree instead of resuming in the session's) and no
 //!   `--image` (it would attach the image again).
 //! - `wrapper`: the words before the program word when the CLI was started
-//!   through a launcher that runs it by name (`sr2 claude ...`, a routing
+//!   through a launcher that runs it by name (`the pool launcher ...`, a routing
 //!   wrapper), so the resume goes through the same launcher. Never an
 //!   interpreter that runs the CLI's script (`node .../claude`, `bash
 //!   .../claude`): that is the CLI itself. Dropped whole when a word looks
@@ -41,7 +41,7 @@ pub(crate) const AGENT_JOB_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOM
 pub(crate) struct AgentLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
-    /// The launcher words before the harness's name (`["sr2"]`), else none.
+    /// The launcher words before the harness's name (`["pool"]`), else none.
     pub wrapper: Vec<String>,
 }
 
@@ -98,10 +98,10 @@ const INTERPRETERS: &[&str] = &[
 ];
 
 /// The launcher words `before` the harness's program word `program` as kept:
-/// only when the launcher runs the CLI by its bare name (`sr2 claude`, not
+/// only when the launcher runs the CLI by its bare name (`the pool launcher`, not
 /// `node .../cli.js`), no word is an interpreter, and none looks like a
 /// credential. A launcher that is a script shows as its interpreter and its
-/// path (`/bin/bash /Users/a/bin/sr2 claude`): the interpreter is dropped when
+/// path (`/bin/bash /Users/a/bin/the pool launcher`): the interpreter is dropped when
 /// the next word is an absolute path to an executable file, which runs by
 /// itself. `program` is `None` when read back from a stored record.
 pub(crate) fn kept_wrapper(

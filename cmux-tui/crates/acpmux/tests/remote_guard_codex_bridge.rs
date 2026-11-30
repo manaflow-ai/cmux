@@ -715,7 +715,7 @@ async fn a_remote_device_starts_the_codex_bridge_in_its_asking_mode() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// claude-sr2, 2026-10-25 (item L): a session an enrolled peer started on the bridge with policy
+/// claude-pool, 2026-10-25 (item L): a session an enrolled peer started on the bridge with policy
 /// deny-all (a reviewer that only reads) was settled in `ask`, where deny-all refuses every
 /// command Codex asks about, so it could not even read. Deny-all's own mode is the bridge's
 /// `read-only` (`hub/policy_mode.rs`): its sandbox refuses every write and the network, and

@@ -51,7 +51,7 @@ struct AgentSenderIcon: View {
         .accessibilityHidden(true)
     }
 
-    /// The harness's own id when it has a mark, else its family's (`claude-sr2` → `claude`).
+    /// The harness's own id when it has a mark, else its family's (`claude-pool` → `claude`).
     nonisolated static func family(_ harness: String?) -> String? {
         guard let harness, !harness.isEmpty else { return nil }
         if AgentBrandCatalog.spec(forAgent: harness) != nil { return harness }

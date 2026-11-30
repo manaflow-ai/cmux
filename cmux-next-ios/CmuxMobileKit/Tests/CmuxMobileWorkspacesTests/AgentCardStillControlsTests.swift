@@ -15,7 +15,7 @@ import UIKit
 /// prohibited sign. These fail on any placeholder in a card's picture.
 @MainActor @Suite(.serialized) struct AgentCardStillControlsTests {
     final class Silent: AgentSessionSource {
-        let summary = AgentSessionSummary(id: "s", name: "Reviving claude-sr2-coord after rate-limit loop", harness: "claude-sr",
+        let summary = AgentSessionSummary(id: "s", name: "Reviving claude-pool-coord after rate-limit loop", harness: "claude-sr",
                                           agentName: "Claude", cwd: "~", workspaceTitle: "w", macName: "m")
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
         func send(_ intent: AgentClientIntent) {}

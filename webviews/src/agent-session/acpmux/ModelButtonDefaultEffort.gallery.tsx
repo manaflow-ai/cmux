@@ -7,7 +7,7 @@ import { UpdateOfferContext, type UpdateOffer } from "./harnessHealthNoticeModel
 import type { AcpmuxSnapshot } from "./model";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
 
-// Leo 2026-10-22 on a claude-sr2 chat: "this should just show the effort too right? and then the
+// Leo 2026-10-22 on a claude-pool chat: "this should just show the effort too right? and then the
 // effort tells you what you're already currrently on?" The chat ran the agent's default effort on
 // a Claude Code profile the model catalog does not map; its model button names the model's own
 // level (Medium) and the inline effort control checks it.
@@ -20,7 +20,7 @@ type Props = { effort: string; update?: boolean; alias?: boolean };
 // An agent CLI update on offer: the button once drew a dot between the model and its effort
 // ("Opus 5.5 • Medium"; Leo 2026-10-22: "BRO WTF NO WE FUCKING HATE THE DOT").
 const UPDATE: UpdateOffer = {
-  harness: "claude-sr2",
+  harness: "claude-pool",
   agent: "Claude Code",
   version: "2.1.300",
   latest: "2.1.301",
@@ -43,7 +43,7 @@ const catalog = [
     family: harness.families[0],
     models: harness.models.map((model) => ({ id: model.id, name: model.name })),
   })),
-  { id: "claude-sr2", name: "claude-sr2", family: "claude-sr2", models: PROFILE_MODELS },
+  { id: "claude-pool", name: "claude-pool", family: "claude-pool", models: PROFILE_MODELS },
 ] as AcpmuxSnapshot["catalog"];
 
 function snapshotFor(effort: string, alias = false): AcpmuxSnapshot {
@@ -59,8 +59,8 @@ function snapshotFor(effort: string, alias = false): AcpmuxSnapshot {
     catalog,
     summary: {
       sessionId: "gallery-default-effort",
-      harness: "claude-sr2",
-      family: "claude-sr2",
+      harness: "claude-pool",
+      family: "claude-pool",
       model: alias ? "opus" : "claude-opus-5-5",
       turnCount: 1,
       configOptions: [
@@ -160,7 +160,7 @@ export default componentEntry<Props>({
     ]),
   variants: {
     "profile-default": {
-      note: "A claude-sr2 chat on the agent's default effort: the button reads Opus 5.5 and the model's own level, Medium.",
+      note: "A claude-pool chat on the agent's default effort: the button reads Opus 5.5 and the model's own level, Medium.",
       props: { effort: "default" },
     },
     "profile-default-effort-menu": {

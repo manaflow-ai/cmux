@@ -7,10 +7,10 @@ fn daemon(code: i64, message: &str) -> anyhow::Error {
 
 #[test]
 fn the_manifest_names_the_harness_and_the_epoch_the_move_would_carry() {
-    let m = manifest("s1", &json!({"harness": "claude-sr2", "ownershipEpoch": 3}));
+    let m = manifest("s1", &json!({"harness": "claude-pool", "ownershipEpoch": 3}));
     assert_eq!(m["schema"], TRANSFER_SCHEMA);
     assert_eq!(m["sessionId"], "s1");
-    assert_eq!(m["session"]["harness"], "claude-sr2");
+    assert_eq!(m["session"]["harness"], "claude-pool");
     assert_eq!(m["epoch"], 4);
     let durable = manifest("s2", &json!({"harness": "cmux-harness"}));
     assert_eq!(durable["schema"], DURABLE_TRANSFER_SCHEMA);

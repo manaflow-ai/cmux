@@ -1397,7 +1397,7 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
     let stamped = crate::prompt_provenance::stamp_sender(
         crate::prompt_provenance::session_message(
             "coord-old-id",
-            "studio-mac/claude-sr2-coord-old",
+            "studio-mac/claude-pool-coord-old",
             "target",
         ),
         Some(&crate::prompt_provenance::BoundSender {
@@ -1408,12 +1408,12 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
         }),
     );
     let sender = crate::prompt_provenance::sender_record(Some(&stamped), None, None);
-    let from = "studio-mac/claude-sr2-coord-old";
-    assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-sr2-coord-old");
+    let from = "studio-mac/claude-pool-coord-old";
+    assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-pool-coord-old");
     let mut mango = item("p1", "from:coord-old-id", from, PromptClass::Fyi, 1, "PR is green");
     mango.sender = sender.into();
     let (text, _) = render(&[&mango]);
-    assert!(text.contains("from Mango · studio-mac/claude-sr2-coord-old"), "{text}");
+    assert!(text.contains("from Mango · studio-mac/claude-pool-coord-old"), "{text}");
     // No given name: the old line.
     let plain = item("p2", "from:lane-a", "lane-a", PromptClass::Fyi, 2, "PR is green");
     let (text, _) = render(&[&plain]);
@@ -1748,16 +1748,16 @@ fn the_coordinator_list_is_the_page_rule_config_by_name_or_host_slash_name() {
     assert!(page_rule::session_names(None).is_empty());
     let rule = crate::config::PageRuleConfig {
         sessions: vec![
-            " cosmic-gray/claude-sr2-coord ".into(),
+            " cosmic-gray/claude-pool-coord ".into(),
             "interim-coord-2".into(),
             " ".into(),
         ],
     };
     let names = page_rule::session_names(Some(&rule));
-    assert!(names.contains("cosmic-gray/claude-sr2-coord"));
-    assert!(names.contains("claude-sr2-coord"));
+    assert!(names.contains("cosmic-gray/claude-pool-coord"));
+    assert!(names.contains("claude-pool-coord"));
     assert!(names.contains("interim-coord-2"));
-    assert!(!names.contains("claude-sr2-coord-old"));
+    assert!(!names.contains("claude-pool-coord-old"));
     assert!(!names.contains(""));
 }
 

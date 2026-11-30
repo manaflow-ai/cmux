@@ -183,7 +183,7 @@ impl Hub {
     }
 
     /// The agent whose folder trust answers for a session of the profile `profile` and family
-    /// `family`: `claude` when the profile is kind `claude-stdio` (a launcher such as `claude-sr2`
+    /// `family`: `claude` when the profile is kind `claude-stdio` (a launcher such as `claude-pool`
     /// runs Claude Code, and Claude Code's trust answers for it), else `family`. Keyed by the
     /// launcher's own family, the gate and the pane read the stricter of Claude's and Codex's
     /// levels, so a folder trusted once for Claude asked again for every alias (cmux#66062).

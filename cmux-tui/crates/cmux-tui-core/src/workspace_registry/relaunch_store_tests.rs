@@ -108,15 +108,15 @@ fn a_stored_agent_launcher_reads_back_filtered() {
         "harness": "claude",
         "session_id": "abc-123",
         "args": ["--dangerously-skip-permissions"],
-        "wrapper": ["sr2"],
+        "wrapper": ["pool"],
     });
     let launch = stored_agent_launch(&record).unwrap();
-    assert_eq!(launch.wrapper, vec!["sr2".to_string()]);
+    assert_eq!(launch.wrapper, vec!["pool".to_string()]);
     assert_eq!(launch.args, vec!["--dangerously-skip-permissions".to_string()]);
     for wrapper in [
         serde_json::json!(["node"]),
-        serde_json::json!(["sr2", "--api-key=sk-ant-abcdefghijklmnopqrst"]),
-        serde_json::json!(["sr2\nrm -rf ~"]),
+        serde_json::json!(["pool", "--api-key=sk-ant-abcdefghijklmnopqrst"]),
+        serde_json::json!(["pool\nrm -rf ~"]),
         serde_json::json!([1]),
     ] {
         let mut record = record.clone();

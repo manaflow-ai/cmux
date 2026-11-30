@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample prompts, commands, messages and replies), not shipped UI.
-// ST-02. Leo, 2026-11-22 08:29Z (screenshot 1159: an opened "Worked for 7s", then "claude-sr2-coord ..." and
+// ST-02. Leo, 2026-11-22 08:29Z (screenshot 1159: an opened "Worked for 7s", then "claude-pool-coord ..." and
 // "Sent to Map all chat stream edge cases" under it with a band over them): "this one seems to have an unnecessary
 // gap due to being a recieved message. these aren't categorized properly under our tool call formatting." Earlier,
 // 05:14Z: "sometimes you get these way-too-big gaps. i think it's the message recieving not properly getting treated
@@ -61,8 +61,8 @@ const before = (): AcpmuxRow[] => [
 /// Leo's 1159: another agent's message opens a turn that sends one and replies.
 const leos1159 = (): AcpmuxRow[] => [
   ...before(),
-  message("claude-sr2-coord", "chat-scenarios: no lane of mine holds it; it's yours.", 10, true),
-  activity([send("map-edge-cases", "claude-sr2-coord says chat-scenarios is ours; carry on.")], 9.9),
+  message("claude-pool-coord", "chat-scenarios: no lane of mine holds it; it's yours.", 10, true),
+  activity([send("map-edge-cases", "claude-pool-coord says chat-scenarios is ours; carry on.")], 9.9),
   assistant(
     "Got it, thanks. My helper owns chat-scenarios, covering the stream edge cases as well as the oddities.",
     9.8,

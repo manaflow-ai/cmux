@@ -254,7 +254,7 @@ pub(super) fn names_a_session(m: &str) -> bool {
 /// `_meta.acpmux.fromAgent` for a forwarded `session/prompt` with no sender of its own, from the
 /// session this connection proved it runs in: the peer sees neither that session nor the caller
 /// proof (`mark_forwarded` drops the provenance), so without it the peer records the agent's
-/// report as the person's (claude-sr2, 2026-10-24: every remote lane's report a plain bubble), and
+/// report as the person's (claude-pool, 2026-10-24: every remote lane's report a plain bubble), and
 /// a keyed prompt could replace another sender's (`hub/supersede.rs`). The person names no one.
 /// That session's id and harness go too (`fromSessionId`, `fromHarness`), this daemon's word on
 /// its proven caller; whatever a client wrote there is dropped first, and only a prompt that came

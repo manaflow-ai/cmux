@@ -4,16 +4,16 @@
 //!
 //! A fake Anthropic upstream (a local HTTP server, [`Upstream`]) answers `/v1/messages`. For
 //! [`STORM_MS`] it answers a share of the calls to the big model `529 overloaded_error`, with
-//! `Retry-After` and `X-Subrouter-Alternate` (`account` when the gateway's reserved interactive
+//! `Retry-After` and `X-Model pool-Alternate` (`account` when the gateway's reserved interactive
 //! share could take the call elsewhere, `none` when nothing could), then recovers. The share
-//! follows the call's `X-Subrouter-Priority`, as the SR2 gateway's reserve does: [`PCT_BACKGROUND`]
+//! follows the call's `pool_wire::PRIORITY_HEADER`, as the pool gateway's reserve does: [`PCT_BACKGROUND`]
 //! of the background calls, [`PCT_INTERACTIVE`] of the interactive ones. A call to the fallback
 //! model (Sonnet) is not refused: the provider's overload is per model.
 //!
 //! [`SESSIONS`] acpmux chats run on Opus through the Python agent double (`fake_agent.py`
 //! `upstream_turn`: one model call per turn, retried in the turn as Claude Code retries an
 //! overload, then "API Error: 529 ..."). Their names give them their priority
-//! (`subrouter_priority.rs`): coordinators, a dictator and ask lanes are interactive, the lanes
+//! (`pool_wire::PRIORITY_ENV.rs`): coordinators, a dictator and ask lanes are interactive, the lanes
 //! background. All prompts go in at the storm's start. Time runs [`SCALE`] times faster than a
 //! real chat's: acpmux's configured waits are its defaults scaled ([`DELAYS_MS`]).
 //!
@@ -41,7 +41,7 @@ const DELAYS_MS: [u64; 3] = [10_000 / SCALE, 60_000 / SCALE, 300_000 / SCALE];
 /// Chats in the storm; the first [`INTERACTIVE`] names are interactive.
 const SESSIONS: usize = 24;
 const INTERACTIVE: [&str; 6] =
-    ["claude-sr2-coord", "web-coord", "interim-coord", "ci-217x-dictator", "ask-gui", "ask-ios"];
+    ["claude-pool-coord", "web-coord", "interim-coord", "ci-217x-dictator", "ask-gui", "ask-ios"];
 /// The share of calls to the big model the storm refuses, per priority (percent).
 const PCT_BACKGROUND: u64 = 90;
 const PCT_INTERACTIVE: u64 = 50;
@@ -151,8 +151,8 @@ async fn serve(
     }
     let body: Value = serde_json::from_slice(&buf[head_end..]).unwrap_or(Value::Null);
     let model = body["model"].as_str().unwrap_or_default().to_owned();
-    let priority = header("x-subrouter-priority").unwrap_or_default();
-    let interactive = priority == subrouter_priority_interactive();
+    let priority = header("x-cmux-pool-priority").unwrap_or_default();
+    let interactive = priority == pool_priority_interactive();
     let big = !model.contains("sonnet") && !model.contains("haiku");
     let storming = storm.lock().unwrap().is_some_and(|end| tokio::time::Instant::now() < end);
     let refuse = storming
@@ -203,8 +203,8 @@ async fn serve(
     stream.shutdown().await
 }
 
-fn subrouter_priority_interactive() -> &'static str {
-    acpmux::subrouter_priority::INTERACTIVE
+fn pool_priority_interactive() -> &'static str {
+    acpmux::pool_priority::INTERACTIVE
 }
 
 /// What one chat went through.
@@ -275,7 +275,7 @@ async fn a_529_storm_leaves_no_session_dead_or_silent_and_bounds_the_time_lost()
     let upstream = Upstream::start().await;
     let env = BTreeMap::from([
         ("FAKE_UPSTREAM_URL".to_owned(), upstream.url.clone()),
-        // A gateway's route: only one gets the priority header (`subrouter_priority.rs`).
+        // A gateway's route: only one gets the priority header (`pool_wire::PRIORITY_ENV.rs`).
         ("ANTHROPIC_BASE_URL".to_owned(), upstream.url.clone()),
         ("FAKE_UPSTREAM_RETRIES".to_owned(), IN_TURN_RETRIES.to_string()),
         ("FAKE_UPSTREAM_BACKOFF_MS".to_owned(), (2_000 / SCALE).to_string()),
@@ -293,7 +293,7 @@ async fn a_529_storm_leaves_no_session_dead_or_silent_and_bounds_the_time_lost()
     // The chats, each on Opus.
     // The interactive chats are the person's; the lanes are the coordinator's, made from inside
     // its chat as a coordinator starts them, so acpmux records an agent as their creator and their
-    // requests say background (`subrouter_priority.rs`).
+    // requests say background (`pool_wire::PRIORITY_ENV.rs`).
     let mut ids: Vec<(String, String)> = Vec::new();
     let mut from_coord: Option<TestClient> = None;
     for n in 0..SESSIONS {
@@ -418,7 +418,7 @@ async fn a_dead_pool_gets_one_probe_at_a_time_and_every_lane_comes_back_after_it
     upstream.whole_pool();
     let env = BTreeMap::from([
         ("FAKE_UPSTREAM_URL".to_owned(), upstream.url.clone()),
-        // A gateway's route: only one gets the priority header (`subrouter_priority.rs`).
+        // A gateway's route: only one gets the priority header (`pool_wire::PRIORITY_ENV.rs`).
         ("ANTHROPIC_BASE_URL".to_owned(), upstream.url.clone()),
         ("FAKE_UPSTREAM_RETRIES".to_owned(), IN_TURN_RETRIES.to_string()),
         ("FAKE_UPSTREAM_BACKOFF_MS".to_owned(), (2_000 / SCALE).to_string()),

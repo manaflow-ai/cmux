@@ -31,7 +31,7 @@
 //!   (`Hub::recap_turn_started`, `inbox::persons_prompt`): a chat that only
 //!   other agents, notices and triggers drive is the Chief's to report, and its
 //!   recaps were 87% of all recaps on the team gateway (6,202 a day, about
-//!   $0.13 each at list price, mostly cache misses: sr2 audit 2026-11-20).
+//!   $0.13 each at list price, mostly cache misses: pool audit 2026-11-20).
 //! - `AWAY` after the person left, while the chat is still not shown (or as
 //!   soon as the answer comes, when that is later), the recap is logged as a
 //!   `mux` `recap` record (`{text, awayMs, since}`), which clients draw with
