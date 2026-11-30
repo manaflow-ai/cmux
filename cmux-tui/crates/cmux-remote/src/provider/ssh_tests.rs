@@ -67,15 +67,7 @@ async fn group_capturing(
         ..SshProviderConfig::default()
     })
     .unwrap();
-    provider
-        .connect(ConnectRequest {
-            endpoint: url::Url::parse("ssh://host.example").unwrap(),
-            session: cmux_remote_protocol::SessionId::ZERO,
-            lane_policy: cmux_remote_protocol::LanePolicy::Single,
-            routing: std::collections::BTreeMap::new(),
-        })
-        .await
-        .unwrap()
+    provider.connect(ConnectRequest::for_test("ssh://host.example")).await.unwrap()
 }
 
 /// Opens one link of `generation` and waits for its ssh run to end.
@@ -152,15 +144,7 @@ async fn a_redial_that_opens_the_shared_master_gives_it_the_redial_timeout() {
         ..SshProviderConfig::default()
     })
     .unwrap();
-    let group = provider
-        .connect(ConnectRequest {
-            endpoint: url::Url::parse("ssh://host.example").unwrap(),
-            session: cmux_remote_protocol::SessionId::ZERO,
-            lane_policy: cmux_remote_protocol::LanePolicy::Single,
-            routing: std::collections::BTreeMap::new(),
-        })
-        .await
-        .unwrap();
+    let group = provider.connect(ConnectRequest::for_test("ssh://host.example")).await.unwrap();
     let open = |generation| {
         group.open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation })
     };
