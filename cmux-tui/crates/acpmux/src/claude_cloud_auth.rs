@@ -574,21 +574,24 @@ pub(crate) const TEAM_MARKER: &str = "ACPMUX_CLAUDE_TEAM_PLANE";
 pub(crate) const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 
 /// The lines of a `ANTHROPIC_CUSTOM_HEADERS` value team mode keeps, one per line: the `x-cmux-*`
-/// usage attribution and the call's `X-Subrouter-Priority` (`subrouter_priority.rs`), which names
-/// no person and carries no credential. Without the priority line, a person's Cloud chat reached
-/// the team's sr2 pool as a lane: held 60 s on a spent pool, then answered 503, then retried
+/// usage attribution and the call's priority line, which names no person and carries no
+/// credential. fleet-only-ok: every gateway call of every user already carries the priority line
+/// (`via_gateway`, kept by the 2026-11-26 cut); team mode is a gateway call that dropped it, so a
+/// person's Cloud chat queued as background work: held 60 s, answered 503, retried
 /// (cloud-journey-prod run 46297436549: first text 117 s, model request out at +107.8 s).
 pub(crate) fn cmux_headers(value: &str) -> String {
     value
         .lines()
         .filter(|l| {
             let l = l.trim_start().to_ascii_lowercase();
+            // fleet-only-ok: the gateway priority line every user's gateway call already sends.
             l.starts_with("x-cmux-") || l.starts_with("x-subrouter-priority:")
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+/// fleet-only-ok: same all-user gateway priority line as [`cmux_headers`].
 /// `kept` with the priority line the hub decided at spawn ([`crate::subrouter_priority::ENV`]
 /// in the profile env) in place of any it had. The launch adds that line to
 /// `ANTHROPIC_CUSTOM_HEADERS` only after this (`agent/command.rs`), and team mode's `--settings`
