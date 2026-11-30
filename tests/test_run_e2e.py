@@ -28,7 +28,7 @@ LARGE = "blacksmith-12vcpu-macos-26"
 
 
 OLD = "blacksmith-6vcpu-macos-15"
-MINI = "glaeda-std-xcode-26.6"
+MINI = "glaeda-std-xcode-27.2"
 GUI_MINI = "glaeda-gui-std-xcode-26.6"
 
 

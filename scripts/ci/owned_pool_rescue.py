@@ -3662,7 +3662,7 @@ def picked_retry_destinations(target: Target) -> set[str] | None:
 
 # The side label rerun_side_label() judges when SIDE_LANE_RUNNER is unset (a test, a local run): cmux-next.yml's
 # default side label. The re-run then takes RUNNER_POOLS, so judging this label only holds a job more often.
-CMUX_NEXT_SIDE_FALLBACK = "glaeda-side-std-xcode-26.6"
+CMUX_NEXT_SIDE_FALLBACK = "glaeda-side-std-xcode-27.2"
 
 
 def rerun_side_label(env: Mapping[str, str]) -> str:
@@ -5851,7 +5851,7 @@ RERUN_PATHS = frozenset({CMUX_NEXT_WORKFLOW_PATH, CI_WORKFLOW_PATH})
 # of failed jobs that carries the side label is judged against it too, so it never takes the side queue while this
 # one is shallower. Run 43716323834's 'cmux-next generated files' (#43733) took glaeda-side-std-xcode-26.6 again at
 # attempt 5 on 2026-11-15 while this label had 0 queued: it left side-std, so the old rule saw nothing deeper.
-CMUX_NEXT_GUI_LABEL = "glaeda-gui-std-xcode-26.6"
+CMUX_NEXT_GUI_LABEL = "glaeda-gui-std-xcode-27.2"
 # A cmux-next.yml job's runs-on that reads this placement output can take CMUX_NEXT_GUI_LABEL.
 CMUX_NEXT_GUI_OUTPUT = "macos-placement.outputs.gui_runner"
 
