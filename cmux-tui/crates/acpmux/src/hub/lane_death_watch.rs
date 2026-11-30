@@ -7,7 +7,9 @@
 //! [`TICK`] after a pass that left a notice unsent. With no peers it never wakes: a pass every
 //! [`TICK`] woke the idle daemon (daemon_idle, 2026-11-29). One pass reads this daemon's peer rows
 //! (`remote_sessions`, kept live by every peer's list stream, and marked `unreachable` when a
-//! peer's link drops) and this daemon's live sessions. A dead row whose starter tag names a
+//! peer's link drops) and this daemon's live sessions. A machine whose rows read `unreachable`
+//! is down only when no other route hears it either (`Hub::answers_elsewhere`: the mesh hub's
+//! heartbeat; `Watch::pass`: another row of it that reads alive). A dead row whose starter tag names a
 //! session here (its id, its name, or `HOST/NAME` with this machine's name) puts one hub-set
 //! prompt in that session's chat, steered into a running turn: `{kind: "lane_death", from,
 //! fromName, to, host, why, since, route}`, with the step the product's recovery decision
@@ -125,7 +127,7 @@ impl Hub {
             now_ms,
             GRACE_MS,
             |p| local.contains_key(p),
-            |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
+            |host| self.answers_elsewhere(host, now_ms),
         );
         if let Some((down, held)) = watch.outage_began() {
             tracing::warn!(
@@ -162,6 +164,17 @@ impl Hub {
         }
         let retry = left.then(|| now_ms + TICK.as_millis() as u64);
         due.into_iter().chain(retry).min()
+    }
+
+    /// Whether machine `host`, whose rows here read `unreachable`, answers on a route other than
+    /// this daemon's direct link: the link was closed for disuse (`idle_parked`), or the mesh hub
+    /// heard its heartbeat within `peer_link::BEAT_FRESH_MS` (`mesh_book_beat`, ssh peers too).
+    /// The same second signal `peer_link::offline_verdict` asks for before calling a peer offline.
+    fn answers_elsewhere(&self, host: &str, now_ms: u64) -> bool {
+        self.peer_by_name(host).is_some_and(|peer| peer.idle_parked())
+            || self
+                .mesh_book_beat(host)
+                .is_some_and(|at| now_ms.saturating_sub(at) <= crate::peer_link::BEAT_FRESH_MS)
     }
 
     /// Puts notice `n` in its starter `p`'s chat as a hub-set prompt; done once it is accepted.
