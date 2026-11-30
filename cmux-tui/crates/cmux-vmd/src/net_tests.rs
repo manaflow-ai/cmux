@@ -149,10 +149,7 @@ fn a_slot_chain_drops_every_source_but_its_namespace() {
 #[test]
 fn default_egress_is_none() {
     assert_eq!(Egress::default(), Egress::None);
-    assert_eq!(
-        egress_rules(&Slot { n: 1 }, &Egress::None, &Limits::default()).unwrap(),
-        "drop"
-    );
+    assert_eq!(egress_rules(&Slot { n: 1 }, &Egress::None, &Limits::default()).unwrap(), "drop");
     assert!(!Limits::default().any());
 }
 
