@@ -104,56 +104,47 @@ nonisolated public struct ChannelTrack: Equatable, Sendable {
     public static func tracks(index: [ReleaseNotesIndexEntry], verdicts: [String: String], pulled: [PulledBuild],
                               installedBuild: String, keptBuilds: Set<String>, followed: UpdateRing,
                               limit: Int = 10, feedItems: [AppcastItem] = [], tipFeed: Bool = false) -> [ChannelTrack] {
-        let pulledByBuild = Dictionary(pulled.map { ($0.build, $0) }, uniquingKeysWith: { first, _ in first })
-        let fromIndex = index.prefix(max(0, limit)).map { entry in
-            ChannelBuild(build: entry.build, shortVersion: entry.shortVersion, date: entry.date, commit: entry.head,
-                         health: pulledByBuild[entry.build] != nil ? .pulled : health(verdict: verdicts[entry.build]),
-                         pulledReason: pulledByBuild[entry.build]?.reason,
-                         isInstalled: entry.build == installedBuild, isKept: keptBuilds.contains(entry.build))
-        }
-        let ahead = tipFeed ? [] : nightlyFeedOnly(feedItems, index: index, followed: followed).map { item in
-            ChannelBuild(build: item.version, shortVersion: item.displayVersion, date: item.date.map(day) ?? "",
-                         health: pulledByBuild[item.version] != nil ? .pulled : health(verdict: verdicts[item.version]),
-                         pulledReason: pulledByBuild[item.version]?.reason,
-                         isInstalled: item.version == installedBuild, isKept: keptBuilds.contains(item.version))
-        }
-        let nightly = (fromIndex + ahead).sorted { KeptVersionStore.isNewer($0.build, than: $1.build) }.prefix(max(0, limit))
-        let indexed = Set(index.map(\.build))
-        let fromFeed = feedItems.filter { !indexed.contains($0.version) && pulledByBuild[$0.version] == nil }.map { item in
-            ChannelBuild(build: item.version, shortVersion: item.displayVersion, date: item.date.map(day) ?? "",
-                         isInstalled: item.version == installedBuild, isKept: keptBuilds.contains(item.version))
-        }
-        let dev = (nightly + fromFeed).sorted { KeptVersionStore.isNewer($0.build, than: $1.build) }.prefix(max(0, limit))
-        return UpdateRing.allCases.map { ring in
-            ChannelTrack(ring: ring, builds: ring == .nightly ? Array(nightly) : ring == .dev ? Array(dev) : [],
-                         isFollowed: ring == followed,
-                         releaseURL: ring == .nightly ? URL(string: "\(ChannelBuild.repository)/releases/tag/nightly-next") : nil)
+        let request: [String: Any] = [
+            "index": index.map(Self.indexFields), "verdicts": verdicts,
+            "pulled": pulled.map { ["build": $0.build, "reason": $0.reason] },
+            "installedBuild": installedBuild, "keptBuilds": Array(keptBuilds), "followed": followed.rawValue,
+            "limit": limit, "feedItems": feedItems.map(Self.feedFields), "tipFeed": tipFeed,
+        ]
+        let reply = UpdaterRust.call("channels.tracks", request) as? [[String: Any]] ?? []
+        return reply.compactMap { track in
+            guard let ring = (track["ring"] as? String).flatMap(UpdateRing.init(rawValue:)) else { return nil }
+            let builds = (track["builds"] as? [[String: Any]] ?? []).map { build in
+                ChannelBuild(build: build["build"] as? String ?? "", shortVersion: build["shortVersion"] as? String ?? "",
+                             date: build["date"] as? String ?? "", commit: build["commit"] as? String,
+                             health: (build["health"] as? String).flatMap(ChannelBuild.Health.init(rawValue:)) ?? .pending,
+                             pulledReason: build["pulledReason"] as? String,
+                             isInstalled: build["isInstalled"] as? Bool ?? false, isKept: build["isKept"] as? Bool ?? false)
+            }
+            return ChannelTrack(ring: ring, builds: builds, isFollowed: track["isFollowed"] as? Bool ?? false,
+                                releaseURL: (track["releaseURL"] as? String).flatMap(URL.init(string:)))
         }
     }
 
     /// The appcast's items the Nightly track lists that the notes index lacks: each one the
     /// updater offers on the Nightly ring or the followed one, whichever is faster (the rings are a
-    /// ladder), so the running build is never missing from its own list.
+    /// ladder), so the running build is never missing from its own list. In Rust (`channels.nightly_feed_only`).
     static func nightlyFeedOnly(_ feedItems: [AppcastItem], index: [ReleaseNotesIndexEntry], followed: UpdateRing) -> [AppcastItem] {
-        let indexed = Set(index.map(\.build))
-        let accepted = UpdateRing.nightly.acceptedSparkleChannels.union(followed.acceptedSparkleChannels)
-        var seen = Set<String>()
-        return feedItems.filter { item in
-            !item.version.isEmpty && !indexed.contains(item.version) && item.isOffered(allowing: accepted)
-                && seen.insert(item.version).inserted
-        }
+        let request: [String: Any] = ["feedItems": feedItems.map(Self.feedFields), "indexed": index.map(\.build),
+                                      "followed": followed.rawValue]
+        let picks = UpdaterRust.call("channels.nightly_feed_only", request) as? [Int] ?? []
+        return picks.filter(feedItems.indices.contains).map { feedItems[$0] }
     }
 
-    /// `YYYY-MM-DD` in UTC, as `notes/index.json` writes a build's day.
-    static func day(_ date: Date) -> String {
-        date.formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
+    private static func indexFields(_ entry: ReleaseNotesIndexEntry) -> [String: Any] {
+        var fields: [String: Any] = ["build": entry.build, "shortVersion": entry.shortVersion, "date": entry.date]
+        fields["head"] = entry.head
+        return fields
     }
 
-    static func health(verdict: String?) -> ChannelBuild.Health {
-        switch verdict {
-        case "pass": .promoted
-        case "fail": .held
-        default: .pending
-        }
+    private static func feedFields(_ item: AppcastItem) -> [String: Any] {
+        var fields: [String: Any] = ["version": item.version, "displayVersion": item.displayVersion]
+        fields["date"] = item.date?.timeIntervalSince1970
+        fields["channel"] = item.sparkleChannel
+        return fields
     }
 }
