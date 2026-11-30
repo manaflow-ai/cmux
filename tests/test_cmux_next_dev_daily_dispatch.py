@@ -38,7 +38,9 @@ check("gh workflow run cmux-next-dev-daily.yml" in source_workflow,
       "the source handoff must dispatch the publisher workflow")
 check("name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}" in source_workflow,
       "the source handoff must retain an exact-SHA receipt artifact")
-check('"queue_ms"' in source_workflow and '"runner_labels"' in source_workflow,
+receipt_script = (ROOT / "scripts/ci/cmux-next-dev-handoff-receipt.py").read_text()
+check("scripts/ci/cmux-next-dev-handoff-receipt.py" in source_workflow
+      and '"queue_ms"' in receipt_script and '"runner_labels"' in receipt_script,
       "the handoff receipt must include queue and runner evidence")
 handoff_job = re.search(r"^  request-cmux-next-dev-publish:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)",
                         source_workflow, re.MULTILINE | re.DOTALL)
@@ -64,14 +66,17 @@ check("handoff-token" not in fallback_text,
 receipt_step = re.search(r"- name: Record source queue and handoff receipt\n(.*?)\n        run:", handoff_body, re.DOTALL)
 check(bool(receipt_step) and "continue-on-error: true" in receipt_step.group(1),
       "a refused receipt read must not stop the dispatch")
-handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: cmux-scheme-compile\n    if: (.*)$",
+# #67751 runs the DEV Release compile as one fleet step, so the handoff also
+# needs dev-release-fleet and accepts its pass verdict in place of the Mac job.
+handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: (?:cmux-scheme-compile|\[cmux-scheme-compile, dev-release-fleet\])\n    if: (.*)$",
                     source_workflow, re.MULTILINE)
 handoff_if = handoff.group(1) if handoff else ""
 check(handoff_if.startswith("${{ !cancelled() && "),
       "the handoff must not inherit success() over the skipped jobs upstream of the DEV compile "
       "(it was skipped on every run until 2026-10-24)")
-check("needs.cmux-scheme-compile.result == 'success'" in handoff_if,
-      "the handoff must still require the DEV Release compile to succeed")
+check("(needs.cmux-scheme-compile.result == 'success' || needs.dev-release-fleet.outputs.verdict == 'pass')" in handoff_if
+      or ("needs.cmux-scheme-compile.result == 'success'" in handoff_if and "dev-release-fleet" not in handoff_if),
+      "the handoff must still require the DEV Release compile (Mac job or fleet step) to succeed")
 check("(inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha)" in handoff_if,
       "a same-tree DEV run whose head moved must not be handed over (the publisher rejects it)")
 text = WORKFLOW.read_text()

@@ -732,7 +732,7 @@ async fn a_local_claude_chat_can_switch_to_a_setup_token() {
     hub.set_chat_route(&session, Some(id.clone()), false).await.unwrap();
     assert_eq!(routes::bindings(root.path()).chats.get(&session.id), Some(&id));
 
-    let start = hub.new_session(NewRequest { route: Some(id.into()), ..req() }).await;
+    let start = hub.new_session(NewRequest { route: Some(id), ..req() }).await;
     assert!(start.is_ok(), "a new chat starts on the setup token");
     hub.shutdown_all().await;
 }
