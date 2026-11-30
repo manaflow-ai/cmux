@@ -22,7 +22,8 @@
  *   4. B's machine hears the ask on its listen. B (person) accepts it: the store lets only the addressed person
  *      consent to a `run` (asks.rs, forum.ask_person_only), never their agent.
  *   5. B's machine reads the ask, runs the command, answers `done` with `result: {exit, tail}`, closes its listen.
- *   6. A's machine hears the receipt on its listen, reads the result, replies, closes the thread and its listen.
+ *   6. A's machine hears the receipt on its listen, reads the result, replies and closes its listen; A, the
+ *      thread's author, closes the thread (an agent may not close a person's thread without forum:moderate).
  *
  * The record in --out: thread.json, comments.json, asks.json, listens.json (both listens: opened, heard, closed),
  * on_behalf_of.json (every post's author and whom it acts for, as the server stamped it), audit.json (this run's
@@ -398,20 +399,23 @@ async function main(): Promise<number> {
       listens.B.closed = r.results[1].body;
       return { value: null, detail: `exit ${r.results[0].ran?.exit}; receipt ${r.results[0].body?.state}` };
     });
-    await step("A's machine hears the receipt, replies and closes the thread", async () => {
+    await step("A's machine hears the receipt and replies", async () => {
       const r = await plan(a, { thread: asked.thread, ask: asked.ask, listen: asked.listen, head: asked.head }, [
         { name: "heard", method: "GET", path: "/feed?listens=1&after={head}&limit=100" },
         { name: "read ask", method: "GET", path: "/threads/{thread}/asks/{ask}" },
-        { name: "reply", method: "POST", path: "/threads/{thread}/comments", body: { body: "Receipt read: the run is done. Closing." } },
-        { name: "close thread", method: "POST", path: "/threads/{thread}/close", body: {} },
+        { name: "reply", method: "POST", path: "/threads/{thread}/comments", body: { body: "Receipt read: the run is done." } },
         { name: "close listen", method: "DELETE", path: "/listens/{listen}" },
       ]);
       const events: any[] = r.results[0].body?.events ?? [];
-      listens.A.heard = events; listens.A.closed = r.results[4].body;
+      listens.A.heard = events; listens.A.closed = r.results[3].body;
       if (!events.some((e) => e?.kind === "ask.done")) throw new Error(`A's listen heard ${events.length} event(s), no ask.done`);
       const result = r.results[1].body?.result;
       if (result?.exit !== 0 || !String(result?.tail ?? "").includes(nonce)) throw new Error(`the ask's result is ${JSON.stringify(result ?? null).slice(0, 200)}`);
       return { value: null, detail: `heard ask.done; result exit ${result.exit}` };
+    });
+    await step("A closes the thread (the store's rule: its author, a person, not their agent)", async () => {
+      want(await person(a, a.team!, host, "POST", `/threads/${asked.thread}/close`, {}), "A's close", 200, 201);
+      return { value: null, detail: `thread #${asked.thread}` };
     });
     await step("the record (read by A, a person, in the host team)", async () => {
       const thread = want(await person(a, host, null, "GET", `/threads/${asked.thread}`), "the thread", 200);

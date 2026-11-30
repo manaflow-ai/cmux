@@ -3,9 +3,10 @@ name: Forum two-owner run (staging)
 # RFD 0087 §9.3, recorded without a human's VM (scripts/cmux-next/forum-two-owner-run.ts): two people, the agent
 # test account and a brand-new account, each create one Cloud machine on staging. A opens a thread, A's machine posts a
 # `run` ask in a forum space both teams reach; B's machine opens a listen, hears the ask, runs the command and
-# answers `done` with {exit, tail}; A's machine hears the receipt and closes the thread. Every post is made on a
-# machine with that machine's own install credential, minted and dropped there. Two steps are a person's, by the
-# store's rule: accepting the space invite, and consenting to the `run`.
+# answers `done` with {exit, tail}; A's machine hears the receipt and replies, and A closes the thread. The ask,
+# the receipt and the reply are made on a machine with that machine's own install credential, minted and dropped
+# there. Four steps are a person's, by the store's rule: accepting the space invite, opening the thread,
+# consenting to the `run`, and closing the thread.
 #
 # The artifact is the record: the thread, its comments and asks, both listens, on_behalf_of of every post as the
 # server stamped it (two different people), the audit rows and the step table. Both machines are deleted at the end.
