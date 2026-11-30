@@ -66,7 +66,9 @@ jobs:
     needs: due
     if: ${{ needs.due.outputs.due == 'true' }}
     runs-on: cmux-linux
-    timeout-minutes: 40
+    # 55: whole-workspace clippy (26 min) plus the selections (12 min) filled the old 40, and the cut fell on the
+    # workspace delta save every run (06:20Z run 46360943894), so the next seed restored a stale delta and was slow again.
+    timeout-minutes: 55
     permissions:
       contents: read
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
@@ -79,6 +81,9 @@ jobs:
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CARGO_TARGET_DIR: ${{ github.workspace }}/.build/cmux-tui-clippy-target
     steps:
+      - name: Record the job's deadline
+        run: echo "JOB_END_EPOCH=$(( $(date +%s) + 55 * 60 ))" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -222,9 +227,19 @@ jobs:
       - name: cargo clippy on the common pull-request selections
         continue-on-error: true
         timeout-minutes: 12
+        env:
+          # The saves after this step need their time: pack, delta save (6), strip, dependency save (6).
+          SAVES_LEAVE_S: "900"
         run: |
           for members in acpmux cmux-tui-core cmux-tui-lib; do
-            python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --seed-members "$members"
+            left=$(( JOB_END_EPOCH - $(date +%s) - SAVES_LEAVE_S ))
+            if (( left < 60 )); then
+              echo "::notice::clippy seed: stopped the selections before $members to leave ${SAVES_LEAVE_S}s for the saves"
+              break
+            fi
+            timeout --kill-after=20 "$left" \
+              python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --seed-members "$members" \
+              || echo "::notice::clippy seed: the $members selection ended with $? (a 124 is the deadline)"
           done
 
       - name: Rust panic ratchet targets on the whole cmux-tui workspace
