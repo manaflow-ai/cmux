@@ -116,10 +116,9 @@ test("a failed call shows its readable label, failure tag and chevron in order",
     <CommandRow item={shell("Check both workers", { background: { state: "failed", endedAt: 3 } })} />,
   );
   expect(background).toMatch(/class="cv-command__failed"[^>]*>Failed</);
-  // The tag reads "Failed" on screen.
-  expect(css).toMatch(
-    /\.cv-command > \.cv-command__failed::first-letter,\s*\.cv-tool > \.cv-tool__failed:not\(\.cv-tool__icon\)::first-letter \{\s*text-transform: uppercase;/,
-  );
+  // The tag reads "Failed" from its string (tagWord, #68663), never CSS ::first-letter, which split the
+  // selection highlight (Leo, 2026-11-29: "bad highlight here").
+  expect(css).not.toMatch(/\.cv-command__failed::first-letter/);
   const successful = renderToStaticMarkup(<CommandRow item={shell(undefined)} />);
   expect(words(successful)).toContain("Ran tests with make");
   expect(successful).not.toContain("cv-command__failed");
