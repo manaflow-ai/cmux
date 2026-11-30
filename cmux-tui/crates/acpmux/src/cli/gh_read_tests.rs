@@ -75,17 +75,17 @@ fn a_log_line_names_the_caller_and_says_nothing_was_charged() {
     };
     let poller = json!({"source": "cache", "ageSecs": 7});
     let line = log_line("repos/O/R/pulls/1", &poller, &ctx, 1000.12345, Duration::from_millis(42));
-    assert_eq!(line["caller"], "session:lane-1");
-    assert_eq!(line["call"], "api repos/O/R/pulls/1");
-    assert_eq!(line["method"], "GET");
-    assert_eq!(line["charged"], false);
-    assert_eq!(line["via"], "acpmux");
-    assert_eq!(line["repo"], "o/r");
-    assert_eq!(line["id"], "12.3");
-    assert_eq!(line["source"], "cache");
-    assert_eq!(line["age"], 7);
-    assert_eq!(line["ms"], 42);
-    assert_eq!(line["at"], 1000.123);
+    assert_eq!(line.get("caller"), Some(&json!("session:lane-1")));
+    assert_eq!(line.get("call"), Some(&json!("api repos/O/R/pulls/1")));
+    assert_eq!(line.get("method"), Some(&json!("GET")));
+    assert_eq!(line.get("charged"), Some(&json!(false)));
+    assert_eq!(line.get("via"), Some(&json!("acpmux")));
+    assert_eq!(line.get("repo"), Some(&json!("o/r")));
+    assert_eq!(line.get("id"), Some(&json!("12.3")));
+    assert_eq!(line.get("source"), Some(&json!("cache")));
+    assert_eq!(line.get("age"), Some(&json!(7)));
+    assert_eq!(line.get("ms"), Some(&json!(42)));
+    assert_eq!(line.get("at"), Some(&json!(1000.123)));
 }
 
 #[test]
