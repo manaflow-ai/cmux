@@ -42,8 +42,9 @@ async fn handler_busy_bench() {
         }));
     }
     let metrics = tokio::runtime::Handle::current().metrics();
-    let worker_busy =
-        || -> Duration { (0..metrics.num_workers()).map(|w| metrics.worker_total_busy_duration(w)).sum() };
+    let worker_busy = || -> Duration {
+        (0..metrics.num_workers()).map(|w| metrics.worker_total_busy_duration(w)).sum()
+    };
     let busy_before = worker_busy();
     let started = Instant::now();
     // Chats changing all the while: every change a notice to each watcher.
@@ -99,8 +100,8 @@ async fn handler_busy_bench() {
     let changes = churn.await.unwrap();
     let wall = started.elapsed();
     let busy = worker_busy().saturating_sub(busy_before);
-    let report = crate::caller_stats::global()
-        .report(&json!({"sinceSecs": 600, "top": 100, "by": "busy"}));
+    let report =
+        crate::caller_stats::global().report(&json!({"sinceSecs": 600, "top": 100, "by": "busy"}));
     for (_, (m, mut samples)) in by {
         eprintln!(
             "PERF handler-busy client {m}: calls={} p50_ms={:.2} p95_ms={:.2}",
@@ -111,8 +112,14 @@ async fn handler_busy_bench() {
     }
     for row in report["methods"].as_array().into_iter().flatten() {
         let m = row["method"].as_str().unwrap_or_default();
-        if ![method::MUX_WATCH, method::MUX_SESSIONS, "_acpmux/peers", method::MUX_STATUS, method::MUX_ATTACH]
-            .contains(&m)
+        if ![
+            method::MUX_WATCH,
+            method::MUX_SESSIONS,
+            "_acpmux/peers",
+            method::MUX_STATUS,
+            method::MUX_ATTACH,
+        ]
+        .contains(&m)
         {
             continue;
         }

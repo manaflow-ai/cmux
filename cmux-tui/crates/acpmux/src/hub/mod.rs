@@ -2856,20 +2856,6 @@ impl Hub {
 
     /// The sessions the daemon may need to summarize on a hot path. Closed records are looked up
     /// from `sessions` only by an explicit id/name request.
-    /// `work` on this hub, built on the blocking pool while the request's task yields its worker
-    /// (`qos::off_runtime`): a read that walks every chat, peer or file (the list, `peers`,
-    /// `status`) holds no runtime worker for its build. A hub outside a runtime, which holds no
-    /// self-reference, runs it in place.
-    pub(crate) async fn off_runtime<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Hub) -> T + Send + 'static,
-    ) -> T {
-        match self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
-            Some(hub) => crate::qos::off_runtime(move || work(&hub)).await,
-            None => crate::qos::off_worker(|| work(self)),
-        }
-    }
-
     pub(super) fn indexed_live_sessions(&self) -> Vec<Arc<Session>> {
         newest_first(self.live_session_handles())
     }
