@@ -6,19 +6,19 @@ import {
   legacyGatewayRetirementConfig,
 } from "../services/gateway/legacyRetirementClient";
 
-describe("legacy Account gateway retirement client", () => {
+describe("legacy account gateway retirement client", () => {
   test("requires the legacy admin credential before retirement", () => {
     expect(() => legacyGatewayRetirementConfig({
       VERCEL_ENV: "production",
       SUBROUTER_ADMIN_TOKEN: "",
-    })).toThrow("legacy Account gateway retirement is not configured");
+    })).toThrow("legacy account gateway retirement is not configured");
   });
 
   test("has no default legacy source outside production", () => {
     expect(() => legacyGatewayRetirementConfig({
       VERCEL_ENV: "preview",
       SUBROUTER_ADMIN_TOKEN: "admin",
-    })).toThrow("legacy Account gateway retirement is not configured");
+    })).toThrow("legacy account gateway retirement is not configured");
     expect(legacyGatewayRetirementConfig({
       VERCEL_ENV: "preview",
       SUBROUTER_ADMIN_TOKEN: "admin",

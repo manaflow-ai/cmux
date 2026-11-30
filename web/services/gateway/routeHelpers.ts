@@ -23,7 +23,7 @@ export type AuthorizedGatewayTeam = {
   readonly personal: boolean;
 };
 
-// Access to Account gateway and coderouter is team membership only. Every member of
+// Access to account gateway and coderouter is team membership only. Every member of
 // a team (and every user in their personal team) may use it and manage its
 // accounts; there is no Stack permission, team allow-list, or plan gate. The
 // capability fields stay on the wire so hosted tenant exchange and clients

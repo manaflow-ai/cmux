@@ -39,12 +39,12 @@ export function legacyGatewayRetirementConfigForTarget(
   runtimeEnv: Record<string, string | undefined>,
 ) {
   if (target !== "production") {
-    throw new Error("the staging legacy Account gateway is retired; only production can migrate");
+    throw new Error("the staging legacy account gateway is retired; only production can migrate");
   }
   const targetBaseUrl = "https://subrouter.cmux.dev";
   const configuredBaseUrl = runtimeEnv.SUBROUTER_BASE_URL?.trim().replace(/\/+$/, "");
   if (configuredBaseUrl && configuredBaseUrl !== targetBaseUrl) {
-    throw new Error(`legacy Account gateway source does not match ${target} target`);
+    throw new Error(`legacy account gateway source does not match ${target} target`);
   }
   return legacyGatewayRetirementConfig({
     ...runtimeEnv,

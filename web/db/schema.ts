@@ -1532,7 +1532,7 @@ export const notificationSendEvents = pgTable(
   ],
 );
 
-// Hosted Account gateway owns live tenant state. This legacy mapping remains only so
+// Hosted account gateway owns live tenant state. This legacy mapping remains only so
 // account deletion can purge credential-bearing rows retained for recovery.
 export const gatewayTenants = pgTable(
   "subrouter_tenants",

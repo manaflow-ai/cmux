@@ -1,3 +1,4 @@
+import { GATEWAY_LEGACY_ORIGIN } from "@/services/gateway/wireNames";
 export type LegacyGatewayRuntimeEnv = Record<string, string | undefined>;
 
 export type LegacyGatewayRetirementConfig = {
@@ -30,7 +31,7 @@ export class LegacyGatewayRetirementError extends Error {
     readonly operation: "revoke" | "migrate",
     readonly status: number | null,
   ) {
-    super(`legacy Account gateway ${operation} failed`);
+    super(`legacy account gateway ${operation} failed`);
     this.name = "LegacyGatewayRetirementError";
   }
 }
@@ -40,14 +41,14 @@ export function legacyGatewayRetirementConfig(
 ): LegacyGatewayRetirementConfig {
   const adminToken = runtimeEnv.SUBROUTER_ADMIN_TOKEN?.trim();
   if (!adminToken) {
-    throw new Error("legacy Account gateway retirement is not configured");
+    throw new Error("legacy account gateway retirement is not configured");
   }
   // The staging legacy service (subrouter-staging.cmux.dev) is retired, so only
   // production has a default source; other environments must name one.
   const configured = runtimeEnv.SUBROUTER_BASE_URL?.trim() ||
-    (runtimeEnv.VERCEL_ENV === "production" ? "https://subrouter.cmux.dev" : "");
+    (runtimeEnv.VERCEL_ENV === "production" ? GATEWAY_LEGACY_ORIGIN : "");
   if (!configured) {
-    throw new Error("legacy Account gateway retirement is not configured");
+    throw new Error("legacy account gateway retirement is not configured");
   }
   const baseUrl = configured.replace(/\/+$/, "");
   assertSafeBaseUrl(baseUrl);
@@ -63,7 +64,7 @@ export function createLegacyGatewayRetirementClient(
   assertSafeBaseUrl(baseUrl);
   const adminToken = options.adminToken.trim();
   if (!adminToken) {
-    throw new Error("legacy Account gateway retirement is not configured");
+    throw new Error("legacy account gateway retirement is not configured");
   }
   const fetchImpl = options.fetch ?? fetch;
 
@@ -148,7 +149,7 @@ function assertSafeBaseUrl(raw: string): void {
   try {
     parsed = new URL(raw);
   } catch {
-    throw new Error("legacy Account gateway retirement URL is invalid");
+    throw new Error("legacy account gateway retirement URL is invalid");
   }
   const loopback = parsed.hostname === "localhost" ||
     parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
@@ -159,7 +160,7 @@ function assertSafeBaseUrl(raw: string): void {
     parsed.hash ||
     (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback))
   ) {
-    throw new Error("legacy Account gateway retirement URL is invalid");
+    throw new Error("legacy account gateway retirement URL is invalid");
   }
 }
 

@@ -1,6 +1,7 @@
 import { resolveGatewayRequestContext } from "../../../../services/gateway/requestContext";
 import { gatewayErrorResponse } from "../../../../services/gateway/routeHelpers";
 import { env } from "../../../env";
+import { GATEWAY_HEADER, GATEWAY_UPSTREAM_PREFIX } from "@/services/gateway/wireNames";
 
 
 export async function POST(request: Request): Promise<Response> {
@@ -25,12 +26,12 @@ export async function POST(request: Request): Promise<Response> {
       ...(resolved.value.team.manageAccounts ? ["manage_accounts"] : []),
       ...(resolved.value.team.use ? ["use"] : []),
     ];
-    const upstream = await fetch(`${hostedUrl}/_subrouter/auth/stack`, {
+    const upstream = await fetch(`${hostedUrl}${GATEWAY_UPSTREAM_PREFIX}/auth/stack`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${resolved.value.accessToken}`,
         "content-type": "application/json",
-        "x-subrouter-stack-control-token": controlToken,
+        [GATEWAY_HEADER.stackControlToken]: controlToken,
       },
       body: JSON.stringify({
         capabilities,

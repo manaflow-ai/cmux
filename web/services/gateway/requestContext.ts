@@ -24,6 +24,7 @@ import {
   resolveTeam,
   serviceUnavailableResponse,
 } from "./routeHelpers";
+import { GATEWAY_CODE } from "@/services/gateway/wireNames";
 
 export type GatewayRequestContext = {
   readonly user: AuthedUser;
@@ -89,7 +90,7 @@ export async function resolveGatewayRequestContext(
         return {
           ok: false,
           response: jsonResponse(
-            { error: "subrouter_migration_pending" },
+            { error: GATEWAY_CODE.migrationPending },
             503,
           ),
         };
@@ -116,7 +117,7 @@ export async function resolveGatewayRequestContext(
         const authoritativeTokens = await withStackAuthSpan(
           "get_auth_json",
           () => getStackServerApp().getAuthJson({ tokenStore }),
-          { "cmux.auth.flow": "subrouter_request" },
+          { "cmux.auth.flow": GATEWAY_CODE.authFlow },
         );
         accessToken = authoritativeTokens?.accessToken;
       } catch (error) {

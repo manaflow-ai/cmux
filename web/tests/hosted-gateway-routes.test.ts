@@ -171,7 +171,7 @@ describe("CodeRouter organization catalog latency", () => {
   });
 });
 
-describe("hosted Account gateway account routes", () => {
+describe("hosted account gateway account routes", () => {
   test("brokers native tenant exchange only after the shared cutover gate", async () => {
     hostedCutoverReady = false;
     const pending = await exchangeRoute.POST(
@@ -237,7 +237,7 @@ describe("hosted Account gateway account routes", () => {
     }
   });
 
-  test("returns 401 without a Stack user and never contacts hosted Account gateway", async () => {
+  test("returns 401 without a Stack user and never contacts hosted account gateway", async () => {
     currentUser = null;
 
     const response = await accountsRoute.GET(request("/api/subrouter/accounts"));

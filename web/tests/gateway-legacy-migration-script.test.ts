@@ -10,7 +10,7 @@ const mappings = [
   { teamId: "team-a", tenantId: "legacy-a", tenantName: "Team A" },
 ];
 
-describe("legacy Account gateway migration operator", () => {
+describe("legacy account gateway migration operator", () => {
   test("derives the legacy source from the explicit migration target", () => {
     expect(legacyGatewayRetirementConfigForTarget("production", {
       SUBROUTER_ADMIN_TOKEN: "production-admin",
@@ -21,7 +21,7 @@ describe("legacy Account gateway migration operator", () => {
     expect(() => legacyGatewayRetirementConfigForTarget("staging", {
       VERCEL_ENV: "production",
       SUBROUTER_ADMIN_TOKEN: "staging-admin",
-    })).toThrow("the staging legacy Account gateway is retired");
+    })).toThrow("the staging legacy account gateway is retired");
   });
 
   test("requires apply before source finalization", async () => {

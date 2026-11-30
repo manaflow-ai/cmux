@@ -1,6 +1,7 @@
 import {
   hostedGatewayBaseURL,
 } from "@/services/gateway/constants";
+import { GATEWAY_API_PREFIX, GATEWAY_ENV } from "@/services/gateway/wireNames";
 
 
 const DEFAULT_STACK_API_URL = "https://api.stack-auth.com/api/v1";
@@ -26,7 +27,7 @@ export function GET(request: Request): Response {
   if (!projectId) {
     return unavailableResponse();
   }
-  const configuredHostedURL = process.env.SUBROUTER_HOSTED_URL?.trim();
+  const configuredHostedURL = process.env[GATEWAY_ENV.hostedUrl]?.trim();
   let hostedGateway:
     | { readonly url: string; readonly exchangeUrl: string }
     | undefined;
@@ -40,7 +41,7 @@ export function GET(request: Request): Response {
     hostedGateway = {
       url: gatewayUrl,
       exchangeUrl: new URL(
-        "/api/subrouter/tenant-exchange",
+        `${GATEWAY_API_PREFIX}/tenant-exchange`,
         request.url,
       ).toString(),
     };
@@ -75,7 +76,7 @@ export function GET(request: Request): Response {
         ).toString(),
         openaiBaseUrl: new URL("/v1", request.url).toString(),
       },
-      // Hosted Account gateway is opt-in. Do not advertise the retired default
+      // Hosted account gateway is opt-in. Do not advertise the retired default
       // origin to released sr clients when the deployment has no hosted URL.
       ...(hostedGateway ? { subrouter: hostedGateway } : {}),
     },

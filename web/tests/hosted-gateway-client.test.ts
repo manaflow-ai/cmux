@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHostedGatewayClient } from "../services/gateway/hostedClient";
 
-describe("hosted Account gateway client", () => {
+describe("hosted account gateway client", () => {
   test("exchanges a Stack team and uses the tenant-scoped account API", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
@@ -142,7 +142,7 @@ describe("hosted Account gateway client", () => {
     ).rejects.toMatchObject({ status: 502 });
   });
 
-  test("rejects insecure or credential-bearing hosted Account gateway URLs", () => {
+  test("rejects insecure or credential-bearing hosted account gateway URLs", () => {
     for (const baseUrl of [
       "http://sr.example",
       "https://user:secret@sr.example",
@@ -152,7 +152,7 @@ describe("hosted Account gateway client", () => {
           baseUrl,
           tenantDeleteToken: "0123456789abcdef0123456789abcdef-test",
         })
-      ).toThrow("invalid hosted Account gateway URL");
+      ).toThrow("invalid hosted account gateway URL");
     }
   });
 
@@ -201,7 +201,7 @@ describe("hosted Account gateway client", () => {
     }
   });
 
-  test("makes no request when no hosted Account gateway URL is configured", async () => {
+  test("makes no request when no hosted account gateway URL is configured", async () => {
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
     delete process.env.SUBROUTER_HOSTED_URL;
     try {
@@ -216,7 +216,7 @@ describe("hosted Account gateway client", () => {
 
       expect(client.tenantControlConfigured).toBe(false);
       expect(() => client.assertTenantDeletionConfigured()).toThrow(
-        "hosted Account gateway is not configured",
+        "hosted account gateway is not configured",
       );
       await expect(
         client.exchangeTeam("stack-access", {
@@ -242,7 +242,7 @@ describe("hosted Account gateway client", () => {
     }
   });
 
-  test("reads the hosted Account gateway URL from the environment at construction", () => {
+  test("reads the hosted account gateway URL from the environment at construction", () => {
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
     process.env.SUBROUTER_HOSTED_URL = "https://sr.example";
     try {

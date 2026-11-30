@@ -13,6 +13,7 @@ import { dashboardOS, requireDashboardOrigin } from "./base";
 import { callRoute } from "./route-call";
 import { overview } from "./coderouter-overview";
 import { apiKeyListSchema, issuedApiKeySchema } from "./schemas/coderouter";
+import { GATEWAY_API_PREFIX } from "@/services/gateway/wireNames";
 
 /**
  * Coderouter authorization (team grants, the Stack access token, the hosted
@@ -184,7 +185,7 @@ const removeSharedAccount = coderouterOS
   .handler(async ({ context, input }) => {
     await callRoute(context, gatewayAccountRoute.DELETE, {
       method: "DELETE",
-      path: `/api/subrouter/accounts/${encodeURIComponent(input.accountId)}`,
+      path: `${GATEWAY_API_PREFIX}/accounts/${encodeURIComponent(input.accountId)}`,
       params: { accountId: input.accountId },
       search: { teamId: input.teamId },
     });

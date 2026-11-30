@@ -6,6 +6,7 @@ import type {
   GatewayCredentialLeaseInput,
   GatewayCredentialLeaseOutcome,
 } from "./types";
+import { GATEWAY_ENV, GATEWAY_HEADER, GATEWAY_UPSTREAM_PREFIX } from "@/services/gateway/wireNames";
 
 export type HostedTenant = {
   readonly tenantId: string;
@@ -76,7 +77,7 @@ export function createHostedGatewayClient(options: {
   // deployment without SUBROUTER_HOSTED_URL reports the hosted service as not
   // configured and makes no outbound request.
   const configuredBaseUrl = (
-    options.baseUrl ?? process.env.SUBROUTER_HOSTED_URL ?? ""
+    options.baseUrl ?? process.env[GATEWAY_ENV.hostedUrl] ?? ""
   ).trim();
   const baseUrl = configuredBaseUrl
     ? hostedGatewayBaseURL(configuredBaseUrl)
@@ -84,13 +85,13 @@ export function createHostedGatewayClient(options: {
   const fetchImpl = options.fetch ?? fetch;
   const tenantDeleteToken = (
     options.tenantDeleteToken ??
-    process.env.SUBROUTER_STACK_TENANT_DELETE_TOKEN ??
+    process.env[GATEWAY_ENV.stackTenantDeleteToken] ??
     ""
   ).trim();
   const requireBaseUrl = (): string => {
     if (baseUrl === null) {
       throw new HostedGatewayError(
-        "hosted Account gateway is not configured",
+        "hosted account gateway is not configured",
         503,
       );
     }
@@ -100,7 +101,7 @@ export function createHostedGatewayClient(options: {
     requireBaseUrl();
     if (!tenantDeleteToken) {
       throw new HostedGatewayError(
-        "hosted Account gateway tenant control is not configured",
+        "hosted account gateway tenant control is not configured",
         503,
       );
     }
@@ -138,7 +139,7 @@ export function createHostedGatewayClient(options: {
   ): Promise<GatewayAccount> => {
     const response = await tenantRequest(
       tenantKey,
-      "/_subrouter/accounts",
+      `${GATEWAY_UPSTREAM_PREFIX}/accounts`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -162,20 +163,20 @@ export function createHostedGatewayClient(options: {
       const capabilities = hostedTenantCapabilities(team);
       if (capabilities.length === 0) {
         throw new HostedGatewayError(
-          "hosted Account gateway team has no capabilities",
+          "hosted account gateway team has no capabilities",
           403,
           "caller",
         );
       }
       const response = await requestJson(
         fetchImpl,
-        `${requireBaseUrl()}/_subrouter/auth/stack`,
+        `${requireBaseUrl()}${GATEWAY_UPSTREAM_PREFIX}/auth/stack`,
         {
           method: "POST",
           headers: {
             authorization: `Bearer ${accessToken}`,
             "content-type": "application/json",
-            "x-subrouter-stack-control-token": tenantDeleteToken,
+            [GATEWAY_HEADER.stackControlToken]: tenantDeleteToken,
           },
           body: JSON.stringify({
             capabilities,
@@ -188,13 +189,13 @@ export function createHostedGatewayClient(options: {
       const tenant = parseHostedTenant(response);
       if (tenant.tenantId !== team.teamId) {
         throw new HostedGatewayError(
-          "hosted Account gateway returned a tenant for a different team",
+          "hosted account gateway returned a tenant for a different team",
           502,
         );
       }
       if (!sameCapabilities(tenant.capabilities, capabilities)) {
         throw new HostedGatewayError(
-          "hosted Account gateway returned mismatched capabilities",
+          "hosted account gateway returned mismatched capabilities",
           502,
         );
       }
@@ -204,13 +205,13 @@ export function createHostedGatewayClient(options: {
       assertTenantControlConfigured();
       const upstreamResponse = await requestResponse(
         fetchImpl,
-        `${requireBaseUrl()}/_subrouter/auth/stack/tenant`,
+        `${requireBaseUrl()}${GATEWAY_UPSTREAM_PREFIX}/auth/stack/tenant`,
         {
           method: "DELETE",
           headers: {
             authorization: `Bearer ${accessToken}`,
             "content-type": "application/json",
-            "x-subrouter-tenant-delete-token": tenantDeleteToken,
+            [GATEWAY_HEADER.tenantDeleteToken]: tenantDeleteToken,
           },
           body: JSON.stringify({ teamId }),
           signal: options?.signal,
@@ -222,7 +223,7 @@ export function createHostedGatewayClient(options: {
       }
       if (response.deletionPending === true) {
         throw new HostedGatewayError(
-          "hosted Account gateway tenant deletion is pending",
+          "hosted account gateway tenant deletion is pending",
           503,
         );
       }
@@ -238,7 +239,7 @@ export function createHostedGatewayClient(options: {
     listAccounts: async (tenantKey) => {
       const response = await tenantRequest(
         tenantKey,
-        "/_subrouter/accounts",
+        `${GATEWAY_UPSTREAM_PREFIX}/accounts`,
         { method: "GET" },
       );
       if (!Array.isArray(response)) throw new HostedGatewayError("invalid account list", 502);
@@ -251,14 +252,14 @@ export function createHostedGatewayClient(options: {
     deleteAccount: async (tenantKey, accountId) => {
       await tenantRequestWithoutResponse(
         tenantKey,
-        `/_subrouter/accounts/${encodeURIComponent(accountId)}`,
+        `${GATEWAY_UPSTREAM_PREFIX}/accounts/${encodeURIComponent(accountId)}`,
         { method: "DELETE" },
       );
     },
     createCredentialLease: async (tenantKey, input) => {
       const response = await tenantRequest(
         tenantKey,
-        "/_subrouter/leases",
+        `${GATEWAY_UPSTREAM_PREFIX}/leases`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -273,7 +274,7 @@ export function createHostedGatewayClient(options: {
     reportCredentialLease: async (tenantKey, leaseId, input) => {
       const response = await tenantRequestResponse(
         tenantKey,
-        `/_subrouter/leases/${encodeURIComponent(leaseId)}/events`,
+        `${GATEWAY_UPSTREAM_PREFIX}/leases/${encodeURIComponent(leaseId)}/events`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -313,7 +314,7 @@ export class HostedGatewayError extends Error {
 /** The hosted service could not be reached at all (DNS, connection, timeout). */
 export class HostedGatewayUnreachableError extends HostedGatewayError {
   constructor() {
-    super("hosted Account gateway unavailable", 503);
+    super("hosted account gateway unavailable", 503);
     this.name = "HostedGatewayUnreachableError";
   }
 }
@@ -337,7 +338,7 @@ async function responseJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch {
-    throw new HostedGatewayError("hosted Account gateway returned invalid JSON", 502);
+    throw new HostedGatewayError("hosted account gateway returned invalid JSON", 502);
   }
 }
 
@@ -358,7 +359,7 @@ async function requestResponse(
   }
   if (!response.ok) {
     throw new HostedGatewayError(
-      "hosted Account gateway request failed",
+      "hosted account gateway request failed",
       response.status,
       authentication,
     );

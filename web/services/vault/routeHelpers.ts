@@ -54,7 +54,7 @@ export async function withVaultApiRoute(
   );
 }
 
-// CLI authentication is shared infrastructure for Account gateway and transcript
+// CLI authentication is shared infrastructure for account gateway and transcript
 // vaults. It needs Stack Auth and Postgres, but not transcript object storage.
 export async function withCliAuthApiRoute(
   request: Request,
