@@ -378,7 +378,13 @@ while True:
         break
     time.sleep(5)
 t_view = time.monotonic()
-code2, waited = wait_for_more(120)
+code2, waited = wait_for_more(60)
+if code2 != 0 and RESULTS.get("hub_device"):
+    # Run 46490250259: the CLI open's tab ended at hubRefused(notFound, requested: view). Ask the hub for Full
+    # Control in a fresh tab, as a person's Connect › Full Control click does (debug.device_hub connect).
+    call("debug.device_hub", {"action": "connect", "device": RESULTS["hub_device"], "scope": "full"}, timeout=60)
+    RESULTS["viewing_retry"] = "debug.device_hub connect full"
+    code2, waited = wait_for_more(90)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 viewing_extra = {"open_exit": code, "toolbar": as_json(waited)}
 if code2 != 0:
@@ -387,6 +393,12 @@ if code2 != 0:
     # streamed, or streamed with its toolbar out of the tree.
     _, mac_state, _ = cmux("app", "call", "debug.mac_screen", json.dumps({"action": "state"}), timeout=30)
     viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
+    # Run 46490250259: the tab ended at hubRefused(notFound) for a device the hub had shared on this team; the
+    # app's own hub list (ids, names, online, shared; no secret) says whether this app's hub knows it at all.
+    hub = call("debug.device_hub", {"action": "state"}) or {}
+    viewing_extra["hub_devices"] = [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared")}
+                                    for d in (hub.get("devices") or []) if isinstance(d, dict)]
+    viewing_extra["hub_status"] = {k: hub.get(k) for k in ("status", "connection", "last_error") if k in hub}
     _, card, _ = ssax("wait", "macScreen.card", "1", timeout=20)
     viewing_extra["card"] = as_json(card)
     run(["/usr/sbin/screencapture", "-x", str(OUT / "viewing-failed.png")], timeout=30)
