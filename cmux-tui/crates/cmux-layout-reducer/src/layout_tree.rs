@@ -139,10 +139,37 @@ struct Node {
     dirty: bool,
 }
 
+/// The tree's nodes, addressed by the index [`LayoutTree::alloc`] handed out. An index lives in a
+/// parent link, a child link, `splits` or `panes` only while its node is live, so indexing is the
+/// arena's invariant, not input: the one place that indexes is here.
+#[derive(Clone, Debug)]
+struct Arena(Vec<Node>);
+
+impl std::ops::Index<usize> for Arena {
+    type Output = Node;
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "an arena index comes only from alloc and stays live while any link names it; a stale one is a bug in this module, not input"
+    )]
+    fn index(&self, index: usize) -> &Node {
+        &self.0[index]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Arena {
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "an arena index comes only from alloc and stays live while any link names it; a stale one is a bug in this module, not input"
+    )]
+    fn index_mut(&mut self, index: usize) -> &mut Node {
+        &mut self.0[index]
+    }
+}
+
 /// The incremental split tree of one screen.
 #[derive(Clone, Debug)]
 pub struct LayoutTree {
-    nodes: Vec<Node>,
+    nodes: Arena,
     free: Vec<usize>,
     root: Option<usize>,
     /// A split id can repeat in one tree (`split@<firstPane>` from a daemon without split ids); a ratio
@@ -164,7 +191,7 @@ impl LayoutTree {
         style: TreeStyle,
     ) -> Result<(Self, Changes), TreeError> {
         let mut tree = Self {
-            nodes: Vec::new(),
+            nodes: Arena(Vec::new()),
             free: Vec::new(),
             root: None,
             splits: HashMap::new(),
@@ -401,8 +428,8 @@ impl LayoutTree {
             self.nodes[index] = node;
             index
         } else {
-            self.nodes.push(node);
-            self.nodes.len() - 1
+            self.nodes.0.push(node);
+            self.nodes.0.len() - 1
         }
     }
 
