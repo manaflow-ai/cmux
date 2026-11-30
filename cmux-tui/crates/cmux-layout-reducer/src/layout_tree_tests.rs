@@ -135,16 +135,15 @@ mod baseline {
                     style.scale,
                 )
                 .hit;
-                laid.dividers.push(Divider {
-                    // struct-literal-ok: baseline builds the same Divider the tree does; tests compare field for field
-                    id: split.clone(),
-                    axis: *axis,
-                    frame: line,
-                    hit_frame: hit,
-                    container: rect,
+                laid.dividers.push(Divider::new(
+                    split.clone(),
+                    *axis,
+                    line,
+                    hit,
+                    rect,
                     minimum_a,
                     minimum_b,
-                });
+                ));
                 pass(a, ar, style, mins, laid, count);
                 pass(b, br, style, mins, laid, count);
             }
