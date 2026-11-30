@@ -20,6 +20,7 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { until } from "./support/until";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
@@ -212,6 +213,7 @@ class Host {
       dom.window as unknown as { cmuxAcpmuxActions: Record<string, (params: any) => Promise<unknown>> }
     ).cmuxAcpmuxActions = {
       "chat.tail.get": async (params: any) => {
+        // fixed-wait: the simulated host's network latency is the behavior under test, not a wait for state.
         if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
         return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
       },
@@ -388,10 +390,11 @@ test("a host copy that answers late still draws the chat while its socket connec
   chat.host.answerAfter = 400;
 
   const tab = chat.tab(chat.a, { holdConnect: true });
+  // fixed-wait: a time inside the host's 400 ms answer, where the copy must not show yet.
   await new Promise((resolve) => setTimeout(resolve, 300));
   await flush();
   expect(text(tab.last())).not.toContain("Retry added.");
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await until(() => text(tab.last()).includes("Retry added."));
   await flush();
   expect(tab.daemon.asked_).toEqual([]);
   expect(text(tab.last())).toContain("Retry added.");

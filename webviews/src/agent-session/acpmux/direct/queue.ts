@@ -79,9 +79,11 @@ export function systemKindOf(msg: { _meta?: { provenance?: unknown } } | undefin
   return typeof kind === "string" && ACPMUX_KINDS.has(kind) ? kind : undefined;
 }
 
-/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one.
+/// `entry` as acpmux's own prompt of `kind` (model.ts `system`), or as it is without one. acpmux's
+/// own words drawn as its tooling line (incomingMessage.ts `ACPMUX_MESSAGE_KINDS`, #66461: a surge
+/// digest) are still its prompt, out of the person's steer rows; another agent's message is not.
 export function withSystem(entry: QueuedPrompt, kind: string | undefined): QueuedPrompt {
-  if (!kind || entry.message || entry.inbox || entry.author) return entry;
+  if (!kind || (entry.message && entry.message.tooling !== true) || entry.inbox || entry.author) return entry;
   return { ...entry, system: kind };
 }
 
