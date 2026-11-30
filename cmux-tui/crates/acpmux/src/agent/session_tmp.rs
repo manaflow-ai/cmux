@@ -169,7 +169,7 @@ pub(crate) fn make(base: &Path, acpmux_home: &Path, session_id: &str) -> Option<
 /// `parent/name`, made 0700 when missing; only a real directory (lstat, never
 /// a symlink) owned by `uid`, narrowed to 0700 if it is wider.
 #[cfg(unix)]
-fn private_child(parent: &Path, name: &str, uid: u32) -> Option<PathBuf> {
+pub(super) fn private_child(parent: &Path, name: &str, uid: u32) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let dir = parent.join(name);
     match crate::home_fs::create_dir(&dir, 0o700) {
@@ -259,6 +259,26 @@ pub(crate) fn env_for(
     out
 }
 
+/// `CLAUDE_CODE_TMPDIR=dir` for a Claude Code agent whose pins from
+/// [`env_for`] don't already name it, unless the profile (`profile`) sets
+/// or blanks it; a value the daemon inherited does not count. Claude Code roots its own scratch and its sandboxed
+/// commands' `TMPDIR` there before `TMPDIR`, so a profile's `TMPDIR`
+/// (applied after these pins) or a Mac agent without one still leaves that
+/// scratch in the session's folder, where the closed-session cleanup takes
+/// it, not in the shared `/tmp/claude-<uid>` nothing reaps
+/// (a lane VM, 2026-11-29: a session's Claude wrote there).
+pub(crate) fn claude_tmp_pin(
+    dir: &Path,
+    pins: &[(&'static str, OsString)],
+    profile: impl Fn(&str) -> Option<String>,
+    profile_blank: impl Fn(&str) -> bool,
+) -> Option<(&'static str, OsString)> {
+    let named = pins.iter().any(|(k, _)| *k == "CLAUDE_CODE_TMPDIR");
+    let set = profile("CLAUDE_CODE_TMPDIR").is_some_and(|v| !v.is_empty());
+    (!named && !set && !profile_blank("CLAUDE_CODE_TMPDIR"))
+        .then(|| ("CLAUDE_CODE_TMPDIR", dir.as_os_str().to_owned()))
+}
+
 /// The user's systemd runtime dir, `<root>/<uid>` (`/run/user`), when it is
 /// a real directory (lstat) of `uid`'s that no one else can write or list:
 /// what logind makes for a user with a session or lingering.
@@ -277,7 +297,7 @@ pub(crate) fn user_runtime_dir(uid: u32) -> Option<PathBuf> {
 /// Remove `dir` when it is a real directory (lstat: a symlink there is left,
 /// and nothing it points at is touched; `remove_dir_all` does not follow
 /// symlinks inside it either).
-fn remove_dir(dir: &Path) {
+pub(super) fn remove_dir(dir: &Path) {
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
         && let Err(e) = crate::home_fs::remove_dir_all(dir)
     {
@@ -310,6 +330,17 @@ fn own_root(base: &Path, acpmux_home: &Path) -> Option<PathBuf> {
     (private && recorded_home(&root).as_deref() == Some(acpmux_home)).then_some(root)
 }
 
+pub(super) fn existing_session(base: &Path, home: &Path, id: &str) -> Option<PathBuf> {
+    let dir = session_dir(&own_root(base, home)?, id)?;
+    private_to_me(&dir).then_some(dir)
+}
+
+pub(super) fn existing_sessions(base: &Path, home: &Path) -> Vec<PathBuf> {
+    own_root(base, home).map_or_else(Vec::new, |root| {
+        real_dirs_in(&root, &one_component).into_iter().filter(|dir| private_to_me(dir)).collect()
+    })
+}
+
 /// `root/<session_id>`, for an id that is one path component.
 fn session_dir(root: &Path, session_id: &str) -> Option<PathBuf> {
     one_component(session_id).then(|| root.join(session_id))
@@ -317,7 +348,7 @@ fn session_dir(root: &Path, session_id: &str) -> Option<PathBuf> {
 
 /// The real directories in `root` (itself a real directory) whose names
 /// pass `take`. Files, symlinks and other names are never listed.
-fn real_dirs_in(root: &Path, take: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+pub(super) fn real_dirs_in(root: &Path, take: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     if !std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_dir()) {
         return Vec::new();
     }
@@ -541,7 +572,7 @@ pub(crate) fn stale_for_daemon(
     stale(&per_user_base(), &crate::config::home(), user_home.as_deref(), known, closed)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     #[test]
     fn holds_only_the_session_temp_folders_in_either_spelling() {

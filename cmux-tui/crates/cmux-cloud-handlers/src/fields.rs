@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use cmux_cloud_disk::{self as disk, DiskReport, DiskState, DiskView, SegmentKind};
 
 use crate::Fields;
-use crate::args::{BootstrapKind, NewMachine, create_size};
+use crate::args::{BootstrapKind, NewMachine, create_size, size_note};
 use crate::time;
 
 fn object(value: Value) -> Fields {
@@ -64,7 +64,14 @@ pub struct Machine {
     pub idle_pause_minutes: Option<i64>,
     pub ipv4: Option<String>,
     pub ipv6: Option<String>,
+    /// When the server made it, unix seconds (its record's `created_at`).
+    pub created_at: Option<f64>,
 }
+
+/// How long before the request a returned machine may have been made and still be the
+/// request's own: the server's and this Mac's clocks and the create's own trip differ by
+/// seconds. A machine made minutes before was not booted for this request.
+pub const REUSE_SLACK_SECONDS: f64 = 60.0;
 
 /// A created machine's answer: its id, title, status, target and, once open, its workspace.
 pub fn created_machine(machine: &Machine, workspace_id: Option<&str>) -> Fields {
@@ -76,6 +83,18 @@ pub fn created_machine(machine: &Machine, workspace_id: Option<&str>) -> Fields 
         fields.insert("workspace_id".into(), json!(workspace));
     }
     fields
+}
+
+/// The machine's `created_at` and, when the request's time is known, `reused`: whether the
+/// server answered a machine it made before this request (a warm spare it handed out, a same-key
+/// replay) instead of one it booted for it. A `cmux vm new` that got an older machine says so
+/// (2026-11-25: a `vm new --json` answered a VM made 7 minutes earlier as if it were new).
+pub fn note_reuse(fields: &mut Fields, machine: &Machine, asked_at: Option<f64>) {
+    let Some(created) = machine.created_at.filter(|seconds| seconds.is_finite()) else { return };
+    fields.insert("created_at".into(), json!(time::iso8601(created)));
+    if let Some(asked) = asked_at.filter(|seconds| seconds.is_finite()) {
+        fields.insert("reused".into(), json!(created < asked - REUSE_SLACK_SECONDS));
+    }
 }
 
 /// The request's facts next to the machine's. `persistent` is what the server stored, not what
@@ -102,6 +121,11 @@ pub fn new_machine(request: &NewMachine, machine: Option<&Machine>) -> Fields {
     }
     if let Some(memory) = machine.and_then(|m| m.memory_mb).or(asked.map(|(.., memory)| memory)) {
         fields.insert("memory_mb".into(), json!(memory));
+    }
+    // From the size itself, so a request the app read back (no `size_note`) still says it.
+    let note = request.size_note.clone().or_else(|| request.size.as_deref().and_then(size_note));
+    if let Some(note) = note {
+        fields.insert("size_note".into(), json!(note));
     }
     if let Some(machine) = machine {
         fields.insert("persistent".into(), json!(machine.idle_pause_minutes == Some(0)));
@@ -180,6 +204,8 @@ pub struct Created {
     pub bootstrap: Option<Outcome>,
     /// The machine config's start (answered only when the request asked for one).
     pub machine_config: Option<Outcome>,
+    /// When the request was made, unix seconds: whether the machine is `reused` ([`note_reuse`]).
+    pub asked_at: Option<f64>,
 }
 
 /// The answer of a `cloud new-machine` with options: the machine's facts, the request's,
@@ -187,6 +213,7 @@ pub struct Created {
 /// `enrollment`.
 pub fn created(request: &NewMachine, made: &Created) -> Fields {
     let mut fields = created_machine(&made.machine, made.workspace_id.as_deref());
+    note_reuse(&mut fields, &made.machine, made.asked_at);
     fields.extend(new_machine(request, Some(&made.machine)));
     let mut bootstrap = object(json!({"status": "none"}));
     if let (Some(kind), Some(outcome)) = (&made.script_kind, &made.bootstrap) {
@@ -511,6 +538,9 @@ pub struct Listed {
     pub machine_id: String,
     pub title: String,
     pub status: String,
+    /// Whether the app's link to the machine's daemon holds now (CloudMachineSession `linkHeld`): a running machine
+    /// that is linked is coming up, one that is not may be the 11-17 hang (running, never on the relay).
+    pub linked: Option<bool>,
     pub created_by: Option<String>,
     /// Unix seconds.
     pub created_at: Option<f64>,
@@ -519,6 +549,9 @@ pub struct Listed {
     /// When it last started running, unix seconds; none while paused.
     pub running_since: Option<f64>,
     pub failure: Option<Failure>,
+    /// A create the server is still retrying: its last provider error (`message` is the shown
+    /// text, naming the failed tries); none once it binds or fails.
+    pub pending_error: Option<Failure>,
     /// The machine's disk size (its record's `size.disk_mb`) and the guest's
     /// last report of it, MiB: the row's `disk` bar. All optional: a row
     /// without them has no `disk`, one with the size alone the size alone.
@@ -589,8 +622,16 @@ pub fn machine_list(list: &MachineList) -> Fields {
                     "last_active_at": m.last_active_at().map(time::iso8601),
                     "error": m.failure.as_ref().map(|f| json!({"code": f.code, "message": f.message})),
                 });
-                if let Some(disk) = m.disk().and_then(|view| serde_json::to_value(view).ok()) {
-                    row["disk"] = disk;
+                if let Some(obj) = row.as_object_mut() {
+                    if let Some(linked) = m.linked {
+                        obj.insert("linked".into(), json!(linked));
+                    }
+                    if let Some(f) = &m.pending_error {
+                        obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));
+                    }
+                    if let Some(disk) = m.disk().and_then(|view| serde_json::to_value(view).ok()) {
+                        obj.insert("disk".into(), disk);
+                    }
                 }
                 row
             })

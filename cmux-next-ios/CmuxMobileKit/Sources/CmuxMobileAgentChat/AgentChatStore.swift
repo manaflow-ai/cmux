@@ -33,6 +33,14 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
 
+    /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
+    /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
+    /// bubble is never taken out and put in again.
+    public var localKey: String?
+
+    /// What the transcript keys the turn's own rows by (its prompt bubble, working line, footer).
+    public var rowKey: String { localKey ?? id }
+
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
         self.prompt = prompt
@@ -126,7 +134,6 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
     case message(id: String, markdown: String)
     case thought(id: String, text: String)
     case tool(ACPToolCall)
-    case plan(id: String, entries: [ACPPlanEntry])
     case permission(PermissionRecord)
     case question(AgentQuestion)
     /// Subagents started together (ids into `AgentChatStore.subagents`).
@@ -141,7 +148,6 @@ public enum TurnItem: Hashable, Sendable, Codable, Identifiable {
         case .message(let id, _): "m-\(id)"
         case .thought(let id, _): "t-\(id)"
         case .tool(let call): "c-\(call.id)"
-        case .plan(let id, _): "p-\(id)"
         case .permission(let record): "r-\(record.request.id)"
         case .question(let question): "q-\(question.id)"
         }
@@ -209,6 +215,9 @@ public final class AgentChatStore {
     private var fullAccess = false
     public private(set) var currentModeID: String?
     public private(set) var usage: (used: Int, size: Int)?
+    /// The session's quiet metadata as acpmux decides it (`composerStatus.facts`, RFD 0130): the
+    /// composer's counters and Session card (``ComposerFooterFactsMode``).
+    public private(set) var footerFacts = AgentFooterFacts()
     /// The chat opened on its newest history only: older records stay on the Mac, so the
     /// first turn shown is not where the session started (``AgentSessionEvent/earlierHistory(_:)``).
     public private(set) var hasEarlierHistory = false
@@ -266,6 +275,18 @@ public final class AgentChatStore {
     }
 
     public nonisolated static let untitledName = "New session"
+
+    /// The composer's placeholder for a started chat: "Reply to <the chat's title>", else
+    /// "Reply…". Only a title the agent or acpmux gave the chat (`sessionTitle`, from the
+    /// harness's `session_info_update` or acpmux's `AcpmuxSession.chatName`), never the tab's
+    /// title or the session's name, which are the first prompt until the chat is named: the
+    /// field read "Reply to Take over https://github.com/manaflow-…" (issue 51331).
+    public var replyPlaceholder: String { Self.replyPlaceholder(sessionTitle: sessionTitle) }
+
+    public nonisolated static func replyPlaceholder(sessionTitle: String?) -> String {
+        guard let title = sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return "Reply…" }
+        return "Reply to \(title)"
+    }
 
     public nonisolated static func chatTitle(sessionTitle: String?, name: String, firstPrompt: String?) -> String {
         if let sessionTitle, !sessionTitle.isEmpty { return sessionTitle }
@@ -333,6 +354,32 @@ public final class AgentChatStore {
     @ObservationIgnored private var mentionCache: (key: MentionKey, at: ContinuousClock.Instant, generation: Int, artifacts: [TerminalArtifact])?
     /// The newest refused intent, shown over the composer until the next send.
     public var clientError: String?
+    /// The terminal this chat's prompts and Stop go to instead of its acpmux session, when set: a
+    /// terminal's Chat face (Toggle Terminal and Chat) is a View Only chat (acpmux
+    /// `watch.read_only`) of the session that terminal runs.
+    @ObservationIgnored public var terminalRoute: TerminalRoute?
+    public struct TerminalRoute {
+        /// Types a prompt into the terminal with Return; true when it took it.
+        public var prompt: @MainActor (String) -> Bool
+        /// Interrupts the terminal's turn (Esc, as in Claude Code and Codex); true when it took it.
+        public var interrupt: @MainActor () -> Bool
+
+        public init(prompt: @escaping @MainActor (String) -> Bool, interrupt: @escaping @MainActor () -> Bool) {
+            self.prompt = prompt
+            self.interrupt = interrupt
+        }
+    }
+    /// A prompt or Stop `terminalRoute` could not hand to its terminal (not attached now).
+    public static let terminalNotTakingPromptNotice = "Not sent: the terminal isn't connected. Try again in a moment."
+    /// Attachments on a terminal's Chat face: the terminal's own composer uploads them.
+    public static let terminalAttachmentsNotice = "Not sent: attach files from the Terminal face."
+    /// `/fork` or `/continue` on a terminal's Chat face: the terminal runs the session.
+    public static let terminalCommandNotice = "This chat runs in its terminal: fork or continue it from the Terminal face."
+    /// A permission, sudo or other question waiting on a terminal's Chat face: the terminal shows
+    /// it as a menu, where typed text and Return would pick an option, so it is answered there.
+    public static let terminalQuestionNotice = "Answer this in the Terminal face: the terminal is asking it."
+    /// The model, mode or settings on a terminal's Chat face: the terminal's agent owns them.
+    public static let terminalSettingsNotice = "This chat runs in its terminal: change it from the Terminal face."
     /// What the chat says when the Mac refused a send for this phone's Full-access setting
     /// (acpmux `remote.full_access_required`): the mobile host asks for it only for what makes a
     /// chat act without asking first (a message to a chat in such a mode, or a switch to one).
@@ -409,6 +456,10 @@ public final class AgentChatStore {
     /// The steer the latest `userMessage` put into a running turn: the one a `promptFrom` may mark.
     @ObservationIgnored private var steeredPrompt: (turnID: String, promptID: String)?
     private var task: Task<Void, Never>?
+    #if DEBUG
+    /// The offline duress player's records for this chat (`AgentChatDuress`; nil unless `CmuxMobileDuress` is set).
+    @ObservationIgnored private var duressPlayback: AnyObject?
+    #endif
     /// The chat's edit diffs, computed once each off the main thread (the transcript, its
     /// grid card and the subagent screens share them).
     @ObservationIgnored public let diffs = ChatDiffCache()
@@ -423,16 +474,15 @@ public final class AgentChatStore {
     /// waits for. A catch-up says nothing: the kept rows show and the new ones arrive. A chat
     /// with nothing kept shows its loading state instead (``AgentChatLoadingState``).
     public var connectionLine: String? {
-        guard quietStatus.isShown, hasTurns, summary.status == .disconnected else { return nil }
-        return "Connecting to \(summary.macName)…"
+        guard quietStatus.isShown, hasTurns else { return nil }
+        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
+        return isLoadingHistory ? "Updating…" : nil
     }
 
-    /// Feeds ``quietStatus`` from the link state: the session's own status, or a source that can't
-    /// reach its Mac (``loadingText`` says "Connecting" for either once the bound passes). A
-    /// history still loading on a live link does not feed it: its spinner says nothing, since a
-    /// waiting word there is the limbo Leo asked to drop (2026-11-24, #54994).
+    /// Feeds ``quietStatus`` from the link and history state: the session's own status, a source
+    /// that can't reach its Mac, or a history still loading.
     private func updateQuietStatus() {
-        quietStatus.update(down: summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: summary.status == .disconnected || source.isOffline || isLoadingHistory)
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -441,7 +491,7 @@ public final class AgentChatStore {
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
-        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline || source.loadsHistory)
         // What the source already holds (a kept transcript) goes in now, so the chat's first
         // frame draws it; the rest streams in.
         let (head, stream) = source.eventsWithHead()
@@ -452,6 +502,9 @@ public final class AgentChatStore {
                 self.receive(event)
             }
         }
+        #if DEBUG
+        duressPlayback = AgentChatDuress.attach? { [weak self] event in self?.receive(event) }
+        #endif
     }
 
     isolated deinit {
@@ -482,8 +535,6 @@ public final class AgentChatStore {
     public private(set) var pendingElevation: AgentElevationAsk?
     /// The sudo card's Approve is being signed and sent.
     public private(set) var sendingElevation = false
-    /// The running turn's latest plan.
-    public private(set) var runningPlanEntries: [ACPPlanEntry]?
     /// Turns before the newest that hold an edit (counted once per new turn).
     @ObservationIgnored private var editsBeforeLast: (count: Int, any: Bool) = (0, false)
 
@@ -495,7 +546,6 @@ public final class AgentChatStore {
         assign(\.firstPrompt, spilledFirstPrompt ?? turns.first?.prompt)
         assign(\.pendingPermission, last.flatMap(Self.openPermission))
         assign(\.pendingQuestion, last.flatMap(Self.openQuestion))
-        assign(\.runningPlanEntries, last?.status == .running ? last.flatMap(Self.latestPlan) : nil)
         let earlier = max(turns.count - 1, 0)
         if editsBeforeLast.count != earlier || (!lastTurnOnly && !editsBeforeLast.any) {
             editsBeforeLast = (earlier, turns.dropLast().contains(where: \.hasEdits))
@@ -524,13 +574,6 @@ public final class AgentChatStore {
     nonisolated static func openQuestion(_ turn: AgentTurn) -> AgentQuestion? {
         for case .question(let question) in turn.items.reversed() where question.isPending {
             return question
-        }
-        return nil
-    }
-
-    nonisolated static func latestPlan(_ turn: AgentTurn) -> [ACPPlanEntry]? {
-        for item in turn.items.reversed() {
-            if case .plan(_, let entries) = item { return entries }
         }
         return nil
     }
@@ -578,6 +621,8 @@ public final class AgentChatStore {
     nonisolated static func isTextChunk(_ event: AgentSessionEvent) -> Bool {
         switch event {
         case .update(.agentMessageChunk), .update(.agentThoughtChunk): true
+        // A subagent's tokens too: its open transcript redraws once per frame, not per token.
+        case .subagentUpdate(_, .agentMessageChunk), .subagentUpdate(_, .agentThoughtChunk): true
         default: false
         }
     }
@@ -591,6 +636,12 @@ public final class AgentChatStore {
                 out[out.count - 1] = .update(.agentMessageChunk(text: text + more, messageId: id))
             case (.update(.agentThoughtChunk(let text))?, .update(.agentThoughtChunk(let more))):
                 out[out.count - 1] = .update(.agentThoughtChunk(text: text + more))
+            case (.subagentUpdate(let agent, .agentMessageChunk(let text, let id))?,
+                  .subagentUpdate(let nextAgent, .agentMessageChunk(let more, let nextID))) where agent == nextAgent && id == nextID:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentMessageChunk(text: text + more, messageId: id))
+            case (.subagentUpdate(let agent, .agentThoughtChunk(let text))?, .subagentUpdate(let nextAgent, .agentThoughtChunk(let more)))
+                where agent == nextAgent:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentThoughtChunk(text: text + more))
             default:
                 out.append(chunk)
             }
@@ -618,6 +669,20 @@ public final class AgentChatStore {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
         clientError = nil
+        if let terminalRoute {
+            // A terminal's Chat face: the terminal runs the session, so the prompt is typed there.
+            // Not while it asks a question: its menu would take the text and Return as a choice.
+            if pendingPermission != nil || pendingElevation != nil {
+                returnedDraft = ReturnedDraft(text: text, attachments: attachments, promptID: nil)
+                clientError = Self.terminalQuestionNotice
+                return
+            }
+            if !attachments.isEmpty || !terminalRoute.prompt(text) {
+                returnedDraft = ReturnedDraft(text: text, attachments: attachments, promptID: nil)
+                clientError = attachments.isEmpty ? Self.terminalNotTakingPromptNotice : Self.terminalAttachmentsNotice
+            }
+            return
+        }
         if denyingPermission, let permission = pendingPermission {
             let options = permission.request.phoneOptions
             let deny = options.first { $0.kind == .rejectOnce } ?? options.first { !$0.isAllow }
@@ -640,6 +705,17 @@ public final class AgentChatStore {
         #endif
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+    }
+
+    /// The row key of the turn the last send drew and when: its rows settle in on the send's
+    /// motion instead of fading in, in every transcript that shows them first within a moment.
+    @ObservationIgnored private var justSent: (key: String, at: TimeInterval)?
+
+    /// The row key of the turn drawn as sent within the last second (nil when there is none).
+    /// Every transcript showing this store reads it; each shows a row as new only once.
+    func justSentRowKey(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
+        guard let justSent, now - justSent.at < 1 else { return nil }
+        return justSent.key
     }
 
     #if DEBUG && os(iOS)
@@ -687,9 +763,17 @@ public final class AgentChatStore {
 
     private var retryRequested = false
 
-    public func cancel() { source.send(.cancel) }
+    public func cancel() {
+        if let terminalRoute {
+            if !terminalRoute.interrupt() { clientError = Self.terminalNotTakingPromptNotice }
+            return
+        }
+        source.send(.cancel)
+    }
 
     public func respond(to request: ACPPermissionRequest, option: ACPPermissionOption?) {
+        // A View Only chat cannot answer for the terminal that runs the session.
+        if terminalRoute != nil { clientError = Self.terminalQuestionNotice; return }
         // A refusal is about the previous answer ("Approve this on your Mac"):
         // a new answer, such as the decline that follows, replaces it.
         clientError = nil
@@ -705,6 +789,7 @@ public final class AgentChatStore {
     /// Answers the sudo card: Approve with the password (signed with the approval key), or Deny.
     /// The card stays until acpmux records its decision; a failed send says why (``clientError``).
     public func answerElevation(_ ask: AgentElevationAsk, password: String?) {
+        if terminalRoute != nil { clientError = Self.terminalQuestionNotice; return }
         clientError = nil
         sendingElevation = password != nil
         source.send(.answerElevation(ask, password: password.map(AgentSecretText.init)))
@@ -853,7 +938,10 @@ public final class AgentChatStore {
         source.send(.answerQuestion(questionId: question.id, answer: answer))
     }
 
-    public func setModel(_ id: String) { source.send(.setModel(id)) }
+    public func setModel(_ id: String) {
+        if terminalRoute != nil { clientError = Self.terminalSettingsNotice; return }
+        source.send(.setModel(id))
+    }
 
     /// Retry on a finished turn: its prompt goes again with what it attached. An image only
     /// the Mac's record holds is read back first; one that can't be read goes without its
@@ -895,7 +983,10 @@ public final class AgentChatStore {
 
     /// The models Retry with another model offers (the Mac shows it only with two or more).
     public var retryModels: [ACPModelInfo] { models.count > 1 ? models : [] }
-    public func setMode(_ id: String) { source.send(.setMode(id)) }
+    public func setMode(_ id: String) {
+        if terminalRoute != nil { clientError = Self.terminalSettingsNotice; return }
+        source.send(.setMode(id))
+    }
     public func setConfig(_ id: String, value: String) { source.send(.setConfigOption(id: id, value: value)) }
     public func removeQueued(_ id: String) { source.send(.removeQueued(promptId: id)) }
 
@@ -935,31 +1026,10 @@ public final class AgentChatStore {
     }
 
     /// Resume (the Mac's Resume over a paused queue): acpmux runs the held prompts again.
-    /// Stops a message on its way, at any stage (uploading, waiting for the link or a retry,
-    /// being written): it comes back to the composer (`promptNotSent`) to edit and send again,
-    /// as a new message.
+    /// Stops a message's upload: it comes back to the composer (`promptNotSent`).
     public func cancelSend(promptID: String) {
-        stoppedSends.insert(promptID)
         source.send(.cancelSend(promptID: promptID))
     }
-
-    /// Deletes a message on its way: its row goes now and nothing comes back to the composer.
-    public func deleteSend(promptID: String) {
-        deletedSends.insert(promptID)
-        outgoing.removeAll { $0.id == promptID }
-        source.send(.deleteSend(promptID: promptID))
-    }
-
-    /// Send now: a message waiting on a retry goes at once.
-    public func retrySend(promptID: String) {
-        source.send(.retrySend(promptID: promptID))
-    }
-
-    /// Messages the person stopped: one that comes back is sent again as a new message (a
-    /// stopped one may have been taken off the Mac's queue under its id).
-    @ObservationIgnored private var stoppedSends: Set<String> = []
-    /// Messages the person deleted: one that comes back anyway is dropped.
-    @ObservationIgnored private var deletedSends: Set<String> = []
 
     public func resumeQueue() {
         guard queuePaused else { return }
@@ -1037,8 +1107,15 @@ public final class AgentChatStore {
             lastReplayBatch = events
         }
         revision &+= 1
-        lastChangeWasReplay = false
-        placeBottomStackInstantly = false
+        // News about the link, not the chat (the catch-up's end right after its history batch,
+        // a status): the opening batch stays the last change. Cleared here, the composer read a
+        // chat opening on its history as a person's change and animated its collapse, the stack
+        // moving 35 pt over a dozen frames (#59189, slow-history-chat; the live source sends
+        // `.historyLoading(false)` right after the batch too).
+        if !event.isLinkState {
+            lastChangeWasReplay = false
+            placeBottomStackInstantly = false
+        }
         if gapFiller != nil { noteNewer(event) }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
@@ -1270,6 +1347,8 @@ public final class AgentChatStore {
             // The refusal said Full access was off; a connection that says it is on ends it.
             if on, clientError == Self.fullAccessOffNotice || clientError == Self.fullAccessOffPromptNotice { clientError = nil }
             assign(\.modes, ACPMode.phoneChoices(offeredModes, current: currentModeID, fullAccess: on))
+        case .footerFacts(let next):
+            assign(\.footerFacts, footerFacts.updated(with: next))
         case .status(let status):
             setStatus(status)
             if status != .disconnected, wantsBookmarks { loadBookmarks() }
@@ -1293,25 +1372,8 @@ public final class AgentChatStore {
             if let shown = outgoing[index].progress, shown.name == progress.name, shown.attempt == progress.attempt,
                shown.sent > progress.sent, progress.phase == .sending { break }
             outgoing[index].progress = progress
-        case .pendingSends(let rows):
-            let shown = Dictionary(rows.map { ($0.promptID, $0) }, uniquingKeysWith: { first, _ in first })
-            // A text message's row is the outbox's alone; one with files stays until its echo.
-            outgoing.removeAll { $0.attachments.isEmpty && shown[$0.id] == nil }
-            for index in outgoing.indices {
-                let row = shown[outgoing[index].id]
-                outgoing[index].waiting = row?.waiting ?? false
-                outgoing[index].canSendNow = row?.canSendNow ?? false
-                outgoing[index].stopping = row?.stopping ?? false
-            }
-            for row in rows where !deletedSends.contains(row.promptID) && !outgoing.contains(where: { $0.id == row.promptID }) {
-                outgoing.append(OutgoingMessage(id: row.promptID, text: row.text, attachments: [],
-                                                waiting: row.waiting, canSendNow: row.canSendNow, stopping: row.stopping))
-            }
         case .promptNotSent(let text, let attachments, let promptID, let reason):
             outgoing.removeAll { $0.id == promptID }
-            if deletedSends.remove(promptID) != nil { break }
-            let stopped = stoppedSends.remove(promptID) != nil
-            defer { if stopped, resendable?.promptID == promptID { resendable = nil } }
             // The transcript already showed it run: only its reply was lost.
             guard !seenPromptIDs.contains(promptID) else { break }
             clientError = reason
@@ -1902,18 +1964,6 @@ public final class AgentChatStore {
                 if !call.isRunning, call.endedAt == nil { call.endedAt = Date() }
                 return call
             }
-        case .plan(let entries):
-            guard var turn = turns.last else { return }
-            if let index = turn.items.firstIndex(where: { if case .plan = $0 { return true }; return false }) {
-                if entries.isEmpty {
-                    turn.items.remove(at: index)
-                } else if case .plan(let id, _) = turn.items[index] {
-                    turn.items[index] = .plan(id: id, entries: entries)
-                }
-            } else if !entries.isEmpty {
-                turn.items.append(.plan(id: UUID().uuidString, entries: entries))
-            }
-            turns[turns.count - 1] = turn
         case .availableCommands(let commands):
             assign(\.availableCommands, commands)
         case .currentMode(let mode):
@@ -1924,7 +1974,7 @@ public final class AgentChatStore {
         case .usage(let used, let size):
             if usage?.used != used || usage?.size != size { usage = (used, size) }
         case .sessionInfo(let title):
-            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { sessionTitle = title }
+            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != sessionTitle { sessionTitle = title }
         }
     }
 
@@ -2001,14 +2051,21 @@ extension AgentChatStore {
         if quietStatus.isShown, summary.status == .disconnected || isOffline && !awaitsFirstPrompt {
             return "Connecting to \(summary.macName)…"
         }
-        return isStarting || awaitsFirstPrompt ? Self.startingText(summary) : "Loading chat…"
+        return showsStarting ? Self.startingText(summary) : "Loading chat…"
+    }
+
+    /// A start in progress: its first send still going, or a start whose Mac is reachable. A start
+    /// whose send is over while its Mac is unreachable loads like any chat, never "Starting <agent>…"
+    /// for good (live run 12: a task that never left the phone).
+    var showsStarting: Bool {
+        awaitsFirstPrompt || isStarting && !isOffline && summary.status != .disconnected
     }
 
     /// The loading state's words show. A start says so at once (the person just asked for
     /// it); a chat catching up or reconnecting shows only its spinner, and its words only after
     /// ``QuietStatusGate/threshold`` (Leo's quiet-connection rule: no "Loading" sentence for a
     /// wait that ends in a moment; iOS release bar read-back, 2026-11-22, shot 14).
-    public var loadingTextShows: Bool { isStarting || awaitsFirstPrompt || quietStatus.isShown }
+    public var loadingTextShows: Bool { showsStarting || quietStatus.isShown }
 
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
@@ -2016,29 +2073,18 @@ extension AgentChatStore {
     }
 }
 
-/// A message the phone is sending (``AgentChatStore/outgoing``): one with files from the tap, a
-/// text one while it waits.
+/// A message with files the phone is sending (``AgentChatStore/outgoing``).
 public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     public let id: String
     public let text: String
     public let attachments: [AgentAttachment]
     /// The current file's upload; nil until its first step.
     public var progress: AgentUploadProgress?
-    /// Not gone yet past the quiet threshold (the link, a backoff, a "not now").
-    public var waiting: Bool
-    /// Send now is offered.
-    public var canSendNow: Bool
-    /// Stopped after it may have reached the Mac: its removal is awaited.
-    public var stopping: Bool
 
-    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil,
-                waiting: Bool = false, canSendNow: Bool = false, stopping: Bool = false) {
+    public init(id: String, text: String, attachments: [AgentAttachment], progress: AgentUploadProgress? = nil) {
         self.id = id
         self.text = text
         self.attachments = attachments
         self.progress = progress
-        self.waiting = waiting
-        self.canSendNow = canSendNow
-        self.stopping = stopping
     }
 }

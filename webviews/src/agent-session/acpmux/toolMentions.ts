@@ -11,7 +11,7 @@
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
 import computerUseTile from "./icons/computerUseTile.png";
-import { codeSpans, type SlashCommand } from "./slashCommands";
+import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
 
 /// Computer Use's tile (the midnight cursor): the composer's @computer-use and the setup window's head.
 /// Imported, not `new URL(..., import.meta.url)`: the shipped pages inline each PNG as a data URL, and a
@@ -98,6 +98,26 @@ export function toolSlashCommands(t: Translate): SlashCommand[] {
     label: t(tool.label),
   }));
 }
+
+/// True: `command` is one of `toolSlashCommands`' rows (not an extension's command of the same name,
+/// which names its extension), or the cmux plugin's skill behind one of the two tools. The New Tab lists the tools only after `@`, never in its
+/// `/` menu or `/help` (Lucas 2026-11-24: "those should only show when the user types @").
+export function isToolCommand(command: SlashCommand): boolean {
+  if (command.extension !== undefined) return false;
+  // The skills behind the tools, which acpmux's session plugin gives Claude Code (agent_tools.rs):
+  // `@computer-use` and `@browser-use` already name them.
+  if (command.source !== "extension") return CMUX_TOOL_SKILLS.has(command.name);
+  return TOOL_MENTIONS.some((tool) => command.name === tool.id && command.insert === `@${tool.id} `);
+}
+
+/// The `/` and `$` menus' list, the same in a chat and on the New Tab: no tool rows (they come after
+/// `@`), the skills first, A to Z (skillsFirst).
+export function slashMenuCommands(commands: readonly SlashCommand[]): SlashCommand[] {
+  return skillsFirst(commands.filter((command) => !isToolCommand(command)));
+}
+
+/// The cmux plugin's skills for the two tools, as Claude Code lists them.
+const CMUX_TOOL_SKILLS: ReadonlySet<string> = new Set(["cmux:cmux-browser", "cmux:cmux-computer-use"]);
 
 /// The tools `text` names as `@computer-use` / `@browser-use` (or `$computer-use`) outside code (a
 /// fenced block or an inline span is literal text, never a mention), in menu order.
