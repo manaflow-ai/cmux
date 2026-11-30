@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -311,10 +312,15 @@ class SwiftTestCompileGateTest(unittest.TestCase):
         self.assertEqual(len(got.reads), 1, got.reads)
 
     def test_the_base_read_gets_only_the_time_the_step_has_left(self) -> None:
+        # Bash's SECONDS keeps counting from 1000 in real time, so a loaded host reads 739 (base red, 11-30): the wait
+        # is 740 less the whole seconds the run itself took, never more and never less.
+        start = time.monotonic()
         got = self.run_step({"head": "fail", "base": "pass"}, seconds=1000)
+        took = math.ceil(time.monotonic() - start)
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
         base_read = got.reads[-1].split()
-        self.assertEqual(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1], "740")
+        wait = int(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1])
+        self.assertIn(wait, range(740 - took, 741))
         late = self.run_step({"head": "fail", "base": "pass"}, seconds=1700)
         self.assertEqual(late.returncode, 0, late.stdout + late.stderr)
         self.assertIn("too little to read the base", late.stdout)
@@ -2593,7 +2599,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(
             wf["jobs"]["linux"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
             "'cmux-linux' }}")
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
@@ -2635,12 +2641,12 @@ class MacJobTest(unittest.TestCase):
         "scripts/cmux-next/fast-tier.py",
     )
 
-    def test_it_runs_on_an_owned_mac_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_on_an_owned_mac_and_a_fork_on_a_github_hosted_runner(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         self.assertEqual(
             wf["jobs"]["mac"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "'cmux-mac' }}")
 
     def test_its_mac_setup_steps_keep_their_names(self) -> None:
@@ -3193,14 +3199,14 @@ class IosJobTest(unittest.TestCase):
     def wf(self) -> dict:
         return yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
 
-    def test_it_runs_where_the_picker_places_it_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_where_the_picker_places_it_and_a_fork_on_a_github_hosted_runner(self) -> None:
         jobs = self.wf()["jobs"]
         self.assertEqual(jobs["ios-macos"]["runs-on"], jobs["mac"]["runs-on"])
         self.assertEqual(jobs["ios"]["needs"], ["ios-runner"])
         self.assertEqual(
             jobs["ios"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "fromJSON(github.run_attempt > 1 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
             "github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || "
             "needs.ios-runner.outputs.runs_on) }}")
