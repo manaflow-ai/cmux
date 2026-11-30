@@ -603,6 +603,7 @@ fn with_spawn_priority(kept: String, env: &BTreeMap<String, String>) -> String {
         "ANTHROPIC_BASE_URL" => Some("https://team-gateway.invalid".to_owned()),
         _ => env.get(k).cloned(),
     };
+    // fleet-only-ok: the all-user gateway priority line (see cmux_headers).
     crate::subrouter_priority::custom_headers(get, true).unwrap_or(kept)
 }
 
