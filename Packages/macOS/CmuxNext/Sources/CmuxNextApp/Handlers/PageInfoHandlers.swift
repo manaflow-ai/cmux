@@ -37,7 +37,7 @@ enum PageInfoHandlers {
     static func installRouter(on entry: BrowserEntry, registry: ActionRegistry, services: AppServices) {
         let tabID = entry.key
         entry.state.pageInfoAgents = BrowserGrantRows(connection: { [weak services] in services?.daemon.connection },  // RFD 0125 D9
-                                                      enabled: { [weak services] in services?.settings.map { SiteInfoAgentRowsSetting().value(in: $0.snapshot.root) } ?? false })
+                                                      enabled: { [weak services] in services?.settings?.snapshot.browserSiteInfoAgentRows ?? false })
         entry.state.pageInfoCommandRouter = { [weak registry] command in
             guard let registry, let action = command.action else { return false }
             let invocation = ActionInvocation(
