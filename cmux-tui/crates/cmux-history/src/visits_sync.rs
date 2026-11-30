@@ -118,11 +118,9 @@ fn clip(text: &str, max: i64) -> &str {
     if text.len() <= max {
         return text;
     }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    // The last char boundary at or below `max`; 0 is always one, so the `get` cannot miss.
+    let end = (0..=max).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0);
+    text.get(..end).unwrap_or_default()
 }
 
 impl VisitStore {
@@ -252,5 +250,21 @@ impl VisitStore {
         }
         transaction.commit()?;
         Ok(applied)
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::clip;
+
+    #[test]
+    fn clip_keeps_short_text_and_cuts_on_a_char_boundary() {
+        assert_eq!(clip("abc", 8), "abc");
+        assert_eq!(clip("abcdef", 3), "abc");
+        // "é" is two bytes: a cut inside it backs off to the boundary before it.
+        assert_eq!(clip("aé", 2), "a");
+        assert_eq!(clip("aé", 3), "aé");
+        assert_eq!(clip("é", 1), "");
+        assert_eq!(clip("abc", 0), "");
     }
 }
