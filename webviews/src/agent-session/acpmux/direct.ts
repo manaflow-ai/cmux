@@ -617,8 +617,9 @@ type PromptIndexRead = {
 /// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
 const HANDOFF_AHEAD_KEEP_MS = 10_000;
 const PROMPT_INDEX_DEADLINE_MS = 35_000;
-/// Failed read back-off × reads.
+/// Failed read back-off × reads, capped: a card open on a pending tick keeps asking (threadMinimap/indexRetry.ts).
 const PROMPT_INDEX_RETRY_MS = 2_000;
+const PROMPT_INDEX_RETRY_CAP_MS = 8_000;
 /// Auto read cap; a hover reads past it.
 const PROMPT_INDEX_TRIES = 3;
 /// Shared empty list keeps the rail's memo.
@@ -12073,6 +12074,19 @@ export class AcpmuxDirectClient {
     return readsHandoff || asksTurn;
   }
 
+  /// Draw the bubble before the Send's uploads? The shown idle chat, a prompt not drawn yet.
+  private drawsBeforeUploads(
+    promptId: string,
+    sessionId: string,
+    steer: boolean,
+    emptyContinuation?: () => boolean,
+  ): boolean {
+    if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
+    if (this.shownSessionId !== sessionId || this.selectedSessionId !== sessionId) return false;
+    if (this.rows.has(`local-${promptId}`)) return false;
+    return steer || !(this.workingNow() || this.queue.length > 0);
+  }
+
   /// Fails an ahead row with `error`; host keeps it unsent (unsentPrompts.ts).
   private failAheadRow(sessionId: string, record: UnsentPromptRecord, error: string): void {
     const failedAt = Date.now();
@@ -12235,6 +12249,11 @@ export class AcpmuxDirectClient {
         else this.handoffTurnsSent.set(sessionId, claim.before);
       }
     };
+    // A send that uploads its files first (a remote chat's big image or recording): its bubble draws
+    // now, not after the upload (Leo, 2026-11-18: drag-and-drop attachments never block). The send
+    // draws over it under the same row id; a failed upload takes it back (`dropAheadDrawing`).
+    if (uploads.length && this.drawsBeforeUploads(ownPromptId, sessionId, steer, emptyContinuation))
+      this.drawSentAhead(sessionId, ownPromptId, input, attachments, steer);
     const boundTicket = uploads.length ? await ticket : undefined;
     // Selection moved: prompt goes back to its sender.
     if (boundTicket && (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId)) {
@@ -16368,7 +16387,7 @@ export class AcpmuxDirectClient {
             entry.read = undefined;
             entry.heads = PromptHeads.EMPTY;
             entry.failed = true;
-            entry.retryAt = Date.now() + PROMPT_INDEX_RETRY_MS * entry.tries;
+            entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
             settle(false);
           });
       };
