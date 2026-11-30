@@ -82,6 +82,7 @@ public final class CmuxDialogCenter {
             }
         }
         entries[id] = entry
+        Self.note(entry.spec, "\(id) opened in \(Self.kindName(entry.scope.kind)) window=\(scope.window?.windowNumber ?? -1) frame=\(scope.window?.frame ?? .zero)")
         if queue.enqueue(id, in: key) { show(id) }
         if let record = record(id) { emit(.opened(record)) }
         return id
@@ -155,8 +156,9 @@ public final class CmuxDialogCenter {
     /// Ends dialog `id` as its cancel answer (tab closed, app quitting,
     /// the asking page navigated away).
     @discardableResult
-    public func dismiss(_ id: Int) -> Bool {
+    public func dismiss(_ id: Int, file: StaticString = #fileID, line: UInt = #line) -> Bool {
         guard let entry = entries[id] else { return false }
+        Self.note(entry.spec, "\(id) dismissed at \(file):\(line)")
         finish(id, .dismissed(entry.spec, values: values(of: entry)))
         return true
     }
@@ -263,6 +265,12 @@ public final class CmuxDialogCenter {
         }
     }
 
+    /// One app.log line per confirmation opened, dismissed (with the dismissing call site) or answered: the quit gamut's
+    /// cmdq rows (startup matrix 2026-11-30) could not tell a "Quit cmux?" shown with no AX buttons from one cancelled.
+    private static func note(_ spec: CmuxDialogSpec, _ line: String) {
+        if spec.identifier == "cmux.dialog.confirmation" { FileHandle.standardError.write(Data("dialog confirmation \(line)\n".utf8)) }
+    }
+
     private func finish(_ id: Int, _ answer: CmuxDialogAnswer) {
         guard let entry = entries.removeValue(forKey: id) else { return }
         if let observer = entry.closeObserver { NotificationCenter.default.removeObserver(observer) }
@@ -276,6 +284,7 @@ public final class CmuxDialogCenter {
             }
         }
         let next = queue.remove(id)
+        Self.note(entry.spec, "\(id) answered \(answer.button)\(answer.isDismissal ? " (dismissed)" : "")")
         entry.completion(answer)
         emit(.answered(id: id, answer: answer))
         if let next { show(next) }
