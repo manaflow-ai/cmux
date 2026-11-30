@@ -52,6 +52,7 @@ on:
       - scripts/cmux-next/lib/cxx.sh
       - tests/test_cmux_next_shim_cpp_linux.py
       - .github/workflows/cmux-next-shim-cpp.yml
+      - ci/steps.toml
   workflow_dispatch:
 
 permissions:
@@ -75,6 +76,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # test-cmux-page-path-cpp.sh links zlib. The cmux-linux runner ships no zlib.h, so this builds ci/steps.toml's
+      # `zlib` tool (a no-op when the compiler already finds it) into "$CI_TOOLS", as pr-pipeline.yml's shim-cpp step
+      # does. Without it every push here failed at cmux_page_packed.h: 'zlib.h' file not found (runs 46278466830,
+      # 46099127054, from 2026-11-27).
+      - name: zlib for the packed cmux-page test
+        run: |
+          CI_TOOLS="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$CI_TOOLS"
+          echo "CI_TOOLS=$CI_TOOLS" >> "$GITHUB_ENV"
+          export CI_TOOLS
+          python3 -c 'import sys, tomllib; sys.stdout.write(tomllib.load(open("ci/steps.toml", "rb"))["tools"]["zlib"])' > "$CI_TOOLS/zlib.sh"
+          bash -euo pipefail "$CI_TOOLS/zlib.sh"
       - name: Download tokens, URL schemes and pending popups
         run: ./scripts/cmux-next/test-shim-downloads-cpp.sh
       - name: Password reveal relay zeroes its copy
@@ -113,6 +126,18 @@ jobs:
       - name: A DevTools call naming a docked frontend reaches it
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-shim-devtools-call-target-cpp.sh
+      # The packed-page test includes zlib.h, which this runner's image does not ship (run 46278466830:
+      # "'zlib.h' file not found"). The pipeline's shim-cpp step gets it from ci/steps.toml's `zlib` tool
+      # (needs = ["zlib"]); this job runs the same tool, so both build against the same pinned zlib.
+      - name: zlib for the packed-page test (ci/steps.toml's zlib tool)
+        if: ${{ !cancelled() }}
+        run: |
+          CI_TOOLS="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$CI_TOOLS"
+          export CI_TOOLS
+          python3 -c "import tomllib; print(tomllib.load(open('ci/steps.toml', 'rb'))['tools']['zlib'])" > "$RUNNER_TEMP/zlib-tool.sh"
+          bash -euo pipefail "$RUNNER_TEMP/zlib-tool.sh"
+          echo "CI_TOOLS=$CI_TOOLS" >> "$GITHUB_ENV"
       - name: cmux-page:// paths, MIME types and ids
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-cmux-page-path-cpp.sh

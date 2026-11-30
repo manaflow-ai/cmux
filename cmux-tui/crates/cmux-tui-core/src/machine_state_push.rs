@@ -312,7 +312,7 @@ impl Host for MuxHost {
 
     fn forward(&self, data: &Value) -> bool {
         let Some(mux) = self.0.upgrade() else { return false };
-        let supervisor = mux.control_clients.apps.get_or_init(&mux);
+        let supervisor = mux.apps.get_or_init(&mux);
         push::handed_off(supervisor.team_event("cloud.machine.state", data).ok().as_ref())
     }
 
@@ -413,10 +413,16 @@ impl Shared {
             Frame::Ignore => true,
             Frame::State { forward, record } => {
                 let ok = host.forward(&forward);
+                // A frame whose record equals the one the app already holds tells it nothing: the app decodes,
+                // overlays and applies each record on its main thread, so an unchanged one is not sent again
+                // (Leo's NIGHTLY, 176 machines, 2026-11-29: 24 ms of each second of main-thread time).
+                let same = entry.last.as_ref() == Some(&record) && entry.live;
                 entry.last = Some(record.clone());
                 let changed = entry.live != ok;
                 entry.live = ok;
-                c.emit(machine, "record", Some(&record));
+                if !same || changed {
+                    c.emit(machine, "record", Some(&record));
+                }
                 if changed {
                     c.emit(machine, if ok { "live" } else { "lost" }, None);
                 }
