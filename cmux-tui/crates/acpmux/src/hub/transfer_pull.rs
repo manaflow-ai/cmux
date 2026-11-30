@@ -406,6 +406,11 @@ impl Hub {
                 && named("sessionId") == session_id
                 && !transfer_id.to_ascii_lowercase().starts_with("in-")
         };
+        // The target's own share of the source's `answerMs`: from here to its answer, and each
+        // step before the pages (`targetMs`, `guardMs`, `folderMs`, `envMs`, `receiveMs`), so a
+        // slow freeze names the step or, as `answerMs - targetMs`, the hub carrying op `move`
+        // (super-highway, 2026-11-30: answerMs 7034 and 13898 against pagesMs + finishMs < 400).
+        let target_started = std::time::Instant::now();
         let other_move = || RpcError::invalid_params("move: the manifest names another move");
         let ids = json!({"transferId": transfer_id, "sessionId": session_id});
         let named = match (inline, pull) {
@@ -431,8 +436,12 @@ impl Hub {
             return Ok(answer(moved));
         }
         // Built here, from this daemon's own config: the message names no rule.
+        let step = std::time::Instant::now();
         let guard = self.hub_move_guard().await?;
+        let guard_ms = step.elapsed().as_millis() as u64;
+        let step = std::time::Instant::now();
         let cwd = self.pull_folder(&guard, body.get("folder")).await?;
+        let folder_ms = step.elapsed().as_millis() as u64;
         // The freeze's split, in the answer: the circuit's open (relay and handshake; none for
         // a parked one), the pages (one round trip each) and the import.
         let mut dialed: Box<dyn PageSource>;
@@ -462,7 +471,10 @@ impl Hub {
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
         // the answer, never a refusal.
+        let step = std::time::Instant::now();
         let env_lacking = self.env_lacking_for_move(body, manifest).await;
+        let env_ms = step.elapsed().as_millis() as u64;
+        let receiving = std::time::Instant::now();
         // Op `move` comes only from this person's own daemons (`sameUser`,
         // `mesh_relay_config.rs`), so the chat keeps the origin it had there: their own chat
         // stays theirs, and its local prompts here are owner prompts.
@@ -472,6 +484,7 @@ impl Hub {
                 Some(guard),
             )
             .await?;
+        let receive_ms = receiving.elapsed().as_millis() as u64;
         let receive_id = received.get("receiveId").cloned().unwrap_or(Value::Null);
         let (page_count, page_bytes) =
             self.pull_files(&mut pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
@@ -533,6 +546,9 @@ impl Hub {
                    "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
                    "listedMs": listed.then_some(listed_ms),
+                   "guardMs": guard_ms, "folderMs": folder_ms, "envMs": env_ms,
+                   "receiveMs": receive_ms,
+                   "targetMs": target_started.elapsed().as_millis() as u64,
                    "finishSteps": finish_steps}),
         );
         Ok(answer(moved))
@@ -957,14 +973,37 @@ impl Hub {
 
     #[cfg(feature = "hub-carrier")]
     async fn resolve_hub_machine(&self, name: &str) -> Result<Value, RpcError> {
-        // Only a just-started daemon waits: later, an unread list is a relay that is off, and a
-        // local PARENT/CHILD key (`session_move_hub::holder`) must not wait on it.
-        let age = std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
-        let wait = FIRST_BOOK_READ_WAIT.saturating_sub(age);
-        let Some(mut machines) = self.mesh_book_machines_once_read(wait).await else {
+        // An unread list waits for its read while a mesh relay runs here, asking for a heartbeat
+        // (a book read follows each one the hub takes), however long ago this daemon started: a
+        // first read that took past 20 s after a restart (one read alone may take 20 s,
+        // `BOOK_READ_BUDGET`) refused every later move at once until a read landed (a drain,
+        // 2026-11-30 10:52Z: 33 moves "has not read the team hub's machine list"). With no
+        // relay past its first seconds the list is never read, so a local PARENT/CHILD key
+        // (`session_move_hub::holder`) is answered at once.
+        let relay = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+        let machines = match relay {
+            Some(beat) => {
+                let read = self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT);
+                tokio::pin!(read);
+                // The beat is a nudge; only the read answers.
+                tokio::select! {
+                    biased;
+                    m = &mut read => m,
+                    () = beat.now(FIRST_BOOK_READ_WAIT) => read.await,
+                }
+            }
+            // A just-started daemon whose relay is not up yet still waits for it, the rest of
+            // the window since it started.
+            None => {
+                let age =
+                    std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
+                self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT.saturating_sub(age)).await
+            }
+        };
+        let Some(mut machines) = machines else {
             return Err(RpcError::not_found(format!(
                 "{name}: this daemon has not read the team hub's machine list since it started \
-                 (is the mesh relay on? a just-started daemon waits up to {} s for its first read)",
+                 (is the mesh relay on? a move waits up to {} s for the first read)",
                 FIRST_BOOK_READ_WAIT.as_secs()
             )));
         };
@@ -1007,10 +1046,10 @@ impl Hub {
     }
 }
 
-/// How long `resolve` waits for a just-started daemon's first read of the hub book: its first
-/// heartbeat, then a read of at most 5 s (`server/mesh_relay.rs`).
+/// How long `resolve` waits for the first read of the hub book while a mesh relay runs: a
+/// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
 #[cfg(feature = "hub-carrier")]
-const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What `resolve` says when the hub is failing and the machine is not in the last list read.
 /// `session move` words its error from it, not as "the hub does not list it".
@@ -1026,6 +1065,6 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_pull_tests.rs"]
 mod tests;

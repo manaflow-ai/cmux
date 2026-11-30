@@ -20,20 +20,8 @@ export function registerHarnessesPage(open: () => void): () => void {
   };
 }
 
-/// Menus open over the page (the model picker): each closes as the page opens, so an Install…
-/// that sent the person there never leaves the menu floating over it (Leo 2026-11-30: "the context
-/// menu didn't disappear when i went to the harnesses area thing").
-const openings = new Set<() => void>();
-
-/// Runs `close` each time the Harnesses page opens; returns the unregister function.
-export function onHarnessesPageOpen(close: () => void): () => void {
-  openings.add(close);
-  return () => openings.delete(close);
-}
-
 /// Shows the Harnesses page; false when no pane is mounted.
 export function openHarnessesPage(): boolean {
-  for (const close of [...openings]) close();
   opener?.();
   return opener !== undefined;
 }

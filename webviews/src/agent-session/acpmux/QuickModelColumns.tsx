@@ -10,7 +10,6 @@
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
 import { HarnessUpdatesSection } from "./HarnessUpdates";
-import { onHarnessesPageOpen } from "./harnesses/harnessesPage";
 import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
@@ -286,8 +285,6 @@ function Columns({
     onOpenChange(next);
   };
   const press = usePopoverTrigger(open, finish);
-  // The Harnesses page opening (an Install… that has no in-place setup) closes the menu over it.
-  useEffect(() => (open ? onHarnessesPageOpen(() => onOpenChange(false)) : undefined), [open, onOpenChange]);
   // The menu's button is read each time the popup is placed: a composer can remount its controls row as
   // the menu opens, and an element read once has no box (the menu went to New Tab's top left).
   const button = useRef<HTMLButtonElement | null>(null);

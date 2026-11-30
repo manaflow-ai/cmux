@@ -1125,29 +1125,48 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   expect(familyTabs(familyRail)[0]?.mark).toBeUndefined();
 });
 
-// Leo 2026-11-30: "it says gemini cli instead of antigravity cli": with neither route installed,
-// the Antigravity tab's Install… is Antigravity's, not Gemini CLI's (its first route).
-test("leadRoute: an Antigravity tab with nothing installed leads with Antigravity, not Gemini CLI", async () => {
+// Leo 2026-11-30 (ask-a0ed00f7cf): "it says gemini cli instead of antigravity cli". Neither installed:
+// the tab reads "Antigravity not installed", so its Install… is Antigravity's, not Gemini CLI's.
+test("leadRoute: a tab with nothing installed opens on the route it is named for", async () => {
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
-  const missing = { note: "Not installed", notInstalled: true, models: [], more: [] };
+  const missing = (id: string, name: string, mark: string): QuickFamily => ({
+    id,
+    name,
+    mark,
+    models: [],
+    more: [],
+    note: "Not installed",
+    notInstalled: true,
+    setUp: () => undefined,
+  });
   const tabs = familyTabs([
-    { id: "gemini", name: "Gemini CLI", mark: "gemini", ...missing },
-    { id: "antigravity", name: "Antigravity", mark: "antigravity", ...missing },
+    missing("gemini", "Gemini CLI", "gemini"),
+    missing("antigravity", "Antigravity", "antigravity"),
   ]);
-  expect(tabs.map((tab) => tab.name)).toEqual(["Antigravity"]);
+  expect(tabs.map((tab) => [tab.name, tab.routes.map((route) => route.id)])).toEqual([
+    ["Antigravity", ["gemini", "antigravity"]],
+  ]);
   expect(leadRoute(tabs[0]!, undefined).id).toBe("antigravity");
-  expect(leadRoute(tabs[0]!, "claude").id).toBe("antigravity");
-});
-
-test("opening the Harnesses page runs each open menu's close", async () => {
-  const { onHarnessesPageOpen, openHarnessesPage } = await import("./harnesses/harnessesPage");
-  let closed = 0;
-  const off = onHarnessesPageOpen(() => closed++);
-  openHarnessesPage();
-  expect(closed).toBe(1);
-  off();
-  openHarnessesPage();
-  expect(closed).toBe(1);
+  // Also when the new chat's harness is the missing Gemini CLI.
+  expect(leadRoute(tabs[0]!, "gemini").id).toBe("antigravity");
+  // An installed but signed-out Gemini CLI that runs the chat keeps its tab (its Log In).
+  const signedOut = familyTabs([
+    { ...missing("gemini", "Gemini CLI", "gemini"), notInstalled: undefined, setUp: undefined, note: "Signed out" },
+    missing("antigravity", "Antigravity", "antigravity"),
+  ]);
+  expect(leadRoute(signedOut[0]!, "gemini").id).toBe("gemini");
+  // Installed Antigravity with models still leads as before.
+  const installed = familyTabs([
+    missing("gemini", "Gemini CLI", "gemini"),
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      mark: "antigravity",
+      models: [{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", family: "antigravity" }],
+      more: [],
+    },
+  ]);
+  expect(leadRoute(installed[0]!, "gemini").id).toBe("antigravity");
 });
 
 // cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
