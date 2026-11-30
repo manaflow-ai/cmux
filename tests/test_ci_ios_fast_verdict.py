@@ -720,9 +720,10 @@ class WorkflowTest(unittest.TestCase):
     def test_the_verdict_reaches_the_router(self) -> None:
         call = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         outputs = call.get("on", call.get(True))["workflow_call"]["outputs"]
-        # A reused pass reads success; else the Mac job's own verdict.
+        # A reused pass reads success; else the retry Mac's verdict when the first Mac had no simulator
+        # (tests/test_ci_ios_fast_sim_preflight.py), else the Mac job's own.
         self.assertEqual(outputs["ios_fast_verdict"]["value"],
-                         "${{ jobs.ios-fast.outputs.verdict || (jobs.ios-fast-runner.outputs.reused == 'true' && 'success' || '') }}")
+                         "${{ jobs.ios-fast-elsewhere.outputs.verdict || jobs.ios-fast.outputs.verdict || (jobs.ios-fast-runner.outputs.reused == 'true' && 'success' || '') }}")
         self.assertEqual(outputs["ios_fast_run"]["value"], "${{ jobs.ios-fast-runner.outputs.run }}")
         record = next(s for s in self.jobs["ios-fast"]["steps"] if s.get("id") == "verdict")
         self.assertIn("success() || failure()", record["if"])
