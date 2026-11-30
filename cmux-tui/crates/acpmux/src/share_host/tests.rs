@@ -1646,9 +1646,16 @@ fn a_stopped_link_offers_no_account_so_the_app_keeps_its_own_device() {
 /// join's files or a [`super::recheck`], with no timer.
 #[tokio::test(start_paused = true)]
 async fn idle_wake_a_watched_join_check_has_no_timer() {
+    // Its own wake: the daemon's RECHECK holds a wake any test's `share-host status` stored
+    // (feat-cmux-next run 46408231570 woke here at once).
+    let recheck = tokio::sync::Notify::new();
     let waited =
-        tokio::time::timeout(Duration::from_secs(24 * 3600), super::next_join_check(true)).await;
+        tokio::time::timeout(Duration::from_secs(24 * 3600), super::join_check_on(&recheck, true))
+            .await;
     assert!(waited.is_err(), "the watched join check woke on a timer");
+    recheck.notify_one();
+    let woke = tokio::time::timeout(Duration::from_secs(1), super::join_check_on(&recheck, true));
+    assert!(woke.await.is_ok(), "a recheck did not wake the watched join check");
 }
 
 /// A join written while the daemon runs (`acpmux machine join` writes the credential by rename)
