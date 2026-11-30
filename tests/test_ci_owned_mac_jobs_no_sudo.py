@@ -57,13 +57,22 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         12, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback (#64195's provider-key probe "
         "added four; 41f770da folded them into the clean-room key probe, so the count went back to 11; #67170's "
         "first-turn split reads the host log with plain tail first and `sudo -n tail` only after it fails)"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
+        "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
     "scripts/cmux-next/auto-journey.ts": (1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
+        "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
+        "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
 }
 
 
