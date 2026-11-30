@@ -84,7 +84,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
 
     /// A daemon frame that lists a session's config options (a `config_option_update` notification,
     /// or a reply carrying `configOptions` with its session): records its `session-recap` value.
-    func observeRecap(_ object: [String: Any]) {
+    private func observeRecap(_ object: [String: Any]) {
         var session: String?
         var options: [Any]?
         if let params = object["params"] as? [String: Any], let update = params["update"] as? [String: Any],
@@ -97,9 +97,12 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
             options = (holder["configOptions"] as? [Any]) ?? (result["configOptions"] as? [Any])
         }
         guard let session, let options else { return }
-        let value = options.lazy.compactMap { $0 as? [String: Any] }
-            .first { $0["id"] as? String == Self.recapOption }
-            .flatMap { $0["currentValue"] as? String }
+        setRecap(options.lazy.compactMap { $0 as? [String: Any] }.first { $0["id"] as? String == Self.recapOption }
+            .flatMap { $0["currentValue"] as? String }, of: session)
+    }
+
+    /// Records `value` as `session`'s `session-recap` option (a frame's, or a pick shown before acpmux confirms it).
+    public func setRecap(_ value: String?, of session: String) {
         state.withLock { state in
             if state.recaps.count >= 1024, state.recaps[session] == nil { state.recaps.removeAll() }
             state.recaps[session] = value
@@ -195,6 +198,7 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
 
     /// The same for a parsed daemon frame (its id already the page's).
     public func observe(_ object: [String: Any]) {
+        observeRecap(object)
         guard object["method"] == nil, let id = object["id"].flatMap(AcpmuxPaneMethods.rawID),
               state.withLock({ !$0.awaiting.isEmpty || !$0.awaitingHandoff.isEmpty }) else { return }
         guard let result = object["result"] as? [String: Any] else {
