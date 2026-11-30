@@ -393,7 +393,7 @@ extension AgentTabStore {
         }
         tabs.startPermissionMode = { [weak services] in services?.settings?.chatSettings.permissionMode }
         tabs.remoteMachineName = { [weak services] daemon in
-            services?.machines.machineName(daemon.machineID).flatMap(AgentTabStore.displayName)
+            services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean)
         }
         // A new chat on another machine with no folder in its seed starts in a folder of its
         // workspace there (a terminal's), never a folder of this Mac.
@@ -649,7 +649,7 @@ extension AgentTabStore {
         AgentPaneModel.localMachineName = Task { [weak tabs] in
             let name = await AgentTabStore.localMachineName(showcase: showcase) { await MacName().displayName() }
             tabs?.localHostName = name
-            return AgentPaneModel.rememberLocalMachineName(AgentTabStore.displayName(name) ?? name)
+            return AgentPaneModel.rememberLocalMachineName(AgentMachineDisplayName.clean(name) ?? name)
         }
         tabs.onPageBuilt = { [weak services, weak tabs] key in
             services?.cache.hibernation?.agentPages?.pages.pageBuilt(key)
