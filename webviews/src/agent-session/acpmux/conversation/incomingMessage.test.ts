@@ -1252,3 +1252,26 @@ test("a prompt tooling labeled with a kind of its own draws as a tooling line, n
   expect(incomingPrompt(text, { _meta: { provenance: { kind: "user" } } })).toBeUndefined();
   expect(incomingPrompt(text, { _meta: { provenance: { kind: "subagent_resume" } } })?.kind).not.toBe("message");
 });
+
+// Leo, 2026-11-30, on a "Received 4 messages" fold whose rows each read "cmux-cp-1" (the relay broker)
+// before the text: "oh yeah these ones i think are a bit weird and we might want to just show the model
+// logo icon instead". The broker host is kept as `relayBy`, so the line draws the sender's logo, not it.
+test("a message named only by its relay broker keeps the broker as relayBy and the sender's harness", async () => {
+  const { relayNamedOnly } = await import("./IncomingMessageCard");
+  const relayed = {
+    kind: "agent_message",
+    from: "fromAgent",
+    fromName: "cmux-cp-1",
+    to: "s-1",
+    fromRelay: { by: "cmux-cp-1", machine: "vm-1", session: "hang-fix" },
+    fromHarness: "claude",
+  };
+  const prompt = incomingPrompt("State: hang-fix p5", { _meta: { provenance: relayed } });
+  if (prompt?.kind !== "message") throw new Error("expected a message");
+  expect(prompt.message.relayBy).toBe("cmux-cp-1");
+  expect(prompt.message.harness).toBe("claude");
+  expect(relayNamedOnly(prompt.message, prompt.message.name)).toBe(prompt.message.name === "cmux-cp-1");
+  // A sender with its own name keeps its chip.
+  expect(relayNamedOnly({ ...prompt.message, name: "hang-fix" }, "hang-fix")).toBe(false);
+  expect(relayNamedOnly({ ...prompt.message, name: "cmux-cp-1" }, "cmux-cp-1")).toBe(true);
+});

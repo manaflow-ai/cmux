@@ -59,6 +59,11 @@ export type IncomingMessage = {
   threadId?: string;
   /// Relayed from an acpmux on another machine: paths it names are that machine's.
   remote?: true;
+  /// The broker host that relayed it (acpmux sender record `relay.by`, e.g. `cmux-cp-1`). When the
+  /// sender's name is only this host, the line names no one: its mark (the sender's harness logo) stands
+  /// in for the chip (Leo, 2026-11-30: "oh yeah these ones i think are a bit weird and we might want to
+  /// just show the model logo icon instead").
+  relayBy?: string;
   /// App/bot and persona the sender named itself as (`[from APP › PERSONA] …`, cmux chat send --from; u20190): drawn "APP › PERSONA" with the app's mark, else monogram.
   app?: string;
   persona?: string;
@@ -401,13 +406,15 @@ function withSender(
   const proven = provenanceAuthenticated(provenance) ? senderRecord({ relay: provenance?.fromRelay }) : undefined;
   const address = relayAddress(record?.relay) ?? relayAddress(proven?.relay);
   const lookup = !prompt.message.lookup && address && address !== sender.name ? address : undefined;
-  if (!unverified && !sender.declared && harness === prompt.message.harness && !lookup) return prompt;
+  const relayBy = record?.relay?.by ?? proven?.relay?.by;
+  if (!unverified && !sender.declared && harness === prompt.message.harness && !lookup && !relayBy) return prompt;
   return {
     kind: "message",
     message: {
       ...prompt.message,
       name: sender.name,
       ...(lookup && { lookup }),
+      ...(relayBy && { relayBy }),
       ...(harness && { harness }),
       ...(unverified && { unverified: true as const }),
     },

@@ -121,10 +121,26 @@ export function ReceivedMark({ message }: { message: IncomingMessage }) {
   const about = message.chief
     ? undefined
     : senderAbout(senderHarness(sender.harness, message.harness), sender.run, message);
+  const title = relayNamedOnly(message, message.name) ? [message.name, about].filter(Boolean).join(" · ") : about;
   return (
-    <span className="cv-received__mark" aria-hidden="true" title={about}>
+    <span className="cv-received__mark" aria-hidden="true" title={title}>
       <SenderMark message={message} />
     </span>
+  );
+}
+
+/// Whether a received line's sender name is only the broker host that relayed it (`relayBy`), with
+/// no chat, Chief, app or person behind it: the line draws its mark, not a host chip.
+export function relayNamedOnly(message: IncomingMessage, name: string): boolean {
+  return (
+    !!message.relayBy &&
+    !message.chief &&
+    !message.app &&
+    !message.fromPerson &&
+    !message.notice &&
+    !message.sessionId &&
+    !message.displayName &&
+    name.trim() === message.relayBy
   );
 }
 
@@ -256,6 +272,9 @@ export function SenderChip({
     : inboxNames || (message.relation ? t(RELATION_LABEL[message.relation], { name }) : name);
   const icon =
     toolNotice && look !== "tag" ? <NoticeMark severity={toolNotice.severity} /> : <SenderMark message={message} />;
+  // Named only by the broker that relayed it ("cmux-cp-1"): a host, not a sender. The mark (its harness
+  // logo) says who sent it; the name stays in the mark's tooltip (incomingMessage.ts `relayBy`).
+  const relayOnly = relayNamedOnly(message, from);
   const knownHost = toolNotice?.host ?? sender.host;
   // Line parts are fixed when drawn (transcript motion model): a machine the list names later never shifts the message. It stays in the name's tooltip (`openTitle`) and shows on the next draw.
   const [hostSlot] = useState(() => knownHost !== undefined);
@@ -279,7 +298,7 @@ export function SenderChip({
           {icon}
         </span>
       )}
-      {sessionId ? (
+      {relayOnly ? null : sessionId ? (
         <AgentTag
           name={from}
           className="cv-received__from cv-received__from--open"
@@ -298,7 +317,7 @@ export function SenderChip({
           ariaLabel={open}
           onClick={openAsked}
         />
-      ) : from ? (
+      ) : from && !relayOnly ? (
         <AgentTag name={from} className="cv-received__from" title={about} />
       ) : null}
       {/* A sender acpmux could not verify (Leo, 2026-11-05: "why is it sending it as if it were
