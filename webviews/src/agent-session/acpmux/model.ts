@@ -2050,6 +2050,15 @@ const wokenUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean 
   prev !== undefined &&
   prev.inBackground !== row.inBackground &&
   rowMark(prev) === MARK_FOOTER_ROW;
+/// Every look the page can set that a row's mark, gap or height reads (`<html data-woken-gap>`,
+/// `data-live-gap`, `data-row-gap`, `data-rest-gap`: wokenGapLook, transcriptGrid.ts liveGapLook and
+/// rowGapLook, restRoom), as one string: a layout made under another is not one to take rows from
+/// (conversation/layoutCarry.ts). Once per layout.
+function pageLooks(): string {
+  if (typeof document === "undefined") return "";
+  const set = document.documentElement.dataset;
+  return `${set.wokenGap ?? ""}|${set.liveGap ?? ""}|${set.rowGap ?? ""}|${set.restGap ?? ""}`;
+}
 /// How that row stands under the footer (gallery `agent-pane.woken-turn-gap`, `<html data-woken-gap>`):
 /// `block`, shipped, the block gap any row under a footer stands; `turn`, the turn gap it stood
 /// before; `tail`, flush, as a status line under a footer stands, in the hidden line's place. Read only
@@ -4456,7 +4465,7 @@ export function layoutConversation(
   // placed at its one remembered height. The visit below could only answer that height again.
   const carry = buffers?.carry;
   const carryLimit = carry
-    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${wokenGapLook()}`, disclosureRevision(), drawsNothing)
+    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${pageLooks()}`, disclosureRevision(), drawsNothing)
     : 0;
   const carried = carry?.at;
   const carryWindow = resizing ?? (near?.all ? near : undefined);
@@ -4473,7 +4482,8 @@ export function layoutConversation(
   if (carried && start > 0) {
     // Kept rows keep their record only from the layout it was made for. The last kept row that draws
     // has its edge checked above; a kept row after it that draws nothing has not.
-    if (!(previous?.layout === carry.layout && previous.rows === carry.rows)) carried.fill(0, 0, start);
+    if (!(previous !== undefined && previous.layout === carry.layout && previous.rows === carry.rows))
+      carried.fill(0, 0, start);
     else if (carryLimit < start) carried.fill(0, drawsNothing(rows[carryLimit]!) ? carryLimit : carryLimit + 1, start);
   }
   // The latest message is known for the layout rows are carried from, by the same rows.
