@@ -110,6 +110,9 @@ public struct DaemonLanePolicy: Sendable {
     static let allowedResourceOperations: [String: Set<String>] = [
         "notification.clear": ["machine", "session"],
         "sidebar_layout.get": ["machine", "session"],
+        "sidebar.get": ["machine", "session"],
+        "sidebar.pin": ["machine", "session", "items"],
+        "sidebar.unpin": ["machine", "session", "items"],
         "sidebar_layout.update": ["machine", "session", "op"],
         "workspace_group.create": ["machine", "session", "name", "color", "room"],
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
@@ -335,10 +338,11 @@ public struct DaemonLanePolicy: Sendable {
 
     /// Lines cmux-mobile-host sends only after the Mac's own state confirms the phone's
     /// object (`services::owned_check`: a live workspace of this session, a pinned
-    /// workspace tile). This lane has no such check, so it refuses them.
+    /// workspace tile, a sidebar document workspace item of this session for
+    /// `sidebar.pin` / `sidebar.unpin`). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        return ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
             .contains(object["operation"] as? String ?? "")
     }
 
@@ -371,7 +375,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get" {
+        if operation != "sidebar_layout.get" && operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
