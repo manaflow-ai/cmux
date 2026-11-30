@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! RFD 0127 cut 3: a service the peer's registration does not list is refused here, before any
 //! ticket or circuit, as `machine.unknown` is.
 
