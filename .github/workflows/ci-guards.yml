@@ -1393,6 +1393,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
+      - name: Validate dead-label reaper eligibility
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dead_label_reaper.py
+
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -2124,6 +2128,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailnet_oidc_identity_scope.py
 
+      - name: Validate tailscale actions keep a fleet runner's own tailnet node
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
+
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_triage_radar.py
@@ -2694,6 +2702,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py
 
       - name: Validate the Team-signed tree signs only on nightly-next and holds no merge
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

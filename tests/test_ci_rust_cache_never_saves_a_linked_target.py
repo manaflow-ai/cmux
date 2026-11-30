@@ -8,22 +8,20 @@ in ~25 s with "Not a directory" (job 141504680447).
 The detector, over every workflow:
 - A job that runs a `*warm-target.sh restore` step on a pool runner and has a saving rust-cache step must gate the
   save on that step's pool disk being empty, or run only off the pool (a blacksmith-only `if`).
-- Every reader of the cmux-tui-pr-clippy key runs scripts/ci/drop-linked-cargo-target.sh right after the restore, so
+- Every reader of the cmux-tui-pr-clippy key runs the "Drop a cmux-tui/target link" step right after the restore, so
   an entry saved before the fix (or by a path this test misses) can't redden a build.
 """
 
 from __future__ import annotations
 
 import pathlib
-import subprocess
-import tempfile
 import unittest
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-GUARD = "scripts/ci/drop-linked-cargo-target.sh"
+GUARD_STEP = "Drop a cmux-tui/target link the cargo cache restored"
 
 
 def jobs():
@@ -73,27 +71,11 @@ class RustCacheLinkedTargetTest(unittest.TestCase):
                     continue
                 seen += 1
                 after = steps[index + 1] if index + 1 < len(steps) else {}
-                if GUARD not in str(after.get("run", "")):
+                run = str(after.get("run", ""))
+                if after.get("name") != GUARD_STEP or "-L cmux-tui/target" not in run or "rm -f cmux-tui/target" not in run:
                     missing.append(f"{wf}:{name}:{item.get('name')}")
         self.assertGreaterEqual(seen, 4)
         self.assertEqual(missing, [])
-
-    def test_guard_drops_a_dangling_link_and_keeps_a_live_one(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = pathlib.Path(tmp)
-            dangling = base / "dangling"
-            dangling.symlink_to(base / "gone")
-            live_dir = base / "tree"
-            live_dir.mkdir()
-            live = base / "live"
-            live.symlink_to(live_dir)
-            real = base / "real"
-            real.mkdir()
-            for target in (dangling, live, real):
-                subprocess.run(["bash", str(ROOT / GUARD), str(target)], check=True, capture_output=True)
-            self.assertFalse(dangling.is_symlink() or dangling.exists())
-            self.assertTrue(live.is_symlink())
-            self.assertTrue(real.is_dir())
 
 
 if __name__ == "__main__":

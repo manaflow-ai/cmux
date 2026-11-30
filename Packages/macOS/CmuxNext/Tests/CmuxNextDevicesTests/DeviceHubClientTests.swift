@@ -109,7 +109,7 @@ import Testing
     @Test func everyEndpointHasItsMethodPathAndBody() async throws {
         let identity = DeviceIdentity.software()
         let device = #"{"device":{"id":"d2","name":"Phone"}}"#
-        let session = #"{"session":{"id":"s1","state":"pending","scope":"view"}}"#
+        let session = #"{"session":{"id":"s1","state":"pending","scope":"view","hubApproval":"requested"}}"#
         let hub = StubHub.routes([
             "GET /v1/devices": (200, #"{"devices":[{"id":"d2","name":"Phone","platform":"ios","online":false}]}"#),
             "PATCH /v1/devices/d2": (200, device),
@@ -134,7 +134,7 @@ import Testing
         #expect(try await client.setMacScreenShared(true).macScreenShared)
         #expect(try await client.permissions(host: "h1") == [HubPermission(viewerId: "d2", scope: .view)])
         #expect(try await client.setPermission(host: "h1", viewer: "d2", scope: .full).scope == .full)
-        #expect(try await client.requestSession(host: "h1", scope: .view) == HubSession(id: "s1", state: .pending, scope: .view))
+        #expect(try await client.requestSession(host: "h1", scope: .view) == HubSession(id: "s1", state: .pending, scope: .view, hubApproval: "requested"))
         #expect(try await client.decide(session: "s1", decision: .always, scope: .full).state == .approved)
         try await client.endSession("s1", reason: "user")
         #expect(try await client.sessionICE("s1") == [DeviceHubICEServer(urls: ["turn:cf.example:3478"], username: "u", credential: "c")])
