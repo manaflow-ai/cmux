@@ -262,12 +262,14 @@ fn shared_stall(slot: usize, silent_ms: u64, siblings: Siblings, now: u64) -> Op
 }
 
 /// When a page stuck by `cause` counts as hung: [`policy::PAGE_HUNG_MS`] after its last progress (a
-/// beat, a `busy` line, or for unhandled input the input itself). None for any other part or cause.
+/// beat or a `busy` line; for unhandled input, the input or a `busy` line: a page that beats but never
+/// handles the person's typing is reloaded a minute on, not held for good). None for any other part
+/// or cause.
 fn hung_at(part: &Part, cause: Cause) -> Option<u64> {
     let s = &part.signals;
     let since = match cause {
         Cause::PageSilent { .. } => s.last_beat,
-        Cause::PageInput { .. } => s.input_since.max(s.last_beat),
+        Cause::PageInput { .. } => s.input_since,
         _ => return None,
     };
     (part.kind == Kind::Page).then_some(())?;
