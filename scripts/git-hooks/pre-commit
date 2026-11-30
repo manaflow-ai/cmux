@@ -349,7 +349,7 @@ def fill(staging, shims, links, stubbed):
 def shared_base():
     """The per-user directory that holds acpmux's per-session TMPDIRs
     (/tmp/acpmux-<uid>/t/<daemon>/<session>), when this hook runs in such a session and
-    TMPDIR is still that session's; else nothing. Private to this user (owned_dir), it
+    TMPDIR is still the one of that session; else nothing. Private to this user (owned_dir), it
     outlives each session, so the kept PATH directory is reused across sessions."""
     session = os.environ.get("ACPMUX_SESSION_TMPDIR", "")
     if not session.startswith("/"):
