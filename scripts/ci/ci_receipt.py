@@ -60,6 +60,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -763,6 +764,19 @@ def sweep_dead_holders(prefix: str, grace_seconds: float = 600.0) -> int:
     return removed
 
 
+def exit_on_terminate() -> None:
+    """Turn SIGTERM and SIGHUP into SystemExit, so the `finally` and TemporaryDirectory that remove this run's holder
+    run when a timeout, a closed session or a cancelled job stops it. Python's default for both is to die at once with
+    no cleanup, and the holder (a checkout of the tree: 10^4 to 10^5 files) stayed in the session's TMPDIR until the
+    next run of this script in that session, which may never come (cherry-chi-2, 2026-11-30: /tmp, a tmpfs, ran out
+    of its 1,048,576 inodes; Leo: "Fix broken services; script repeat fixes"). SIGKILL still leaks: the sweep above."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(number, lambda received, _frame: sys.exit(128 + received))
+        except (ValueError, OSError):  # not the main thread
+            return
+
+
 def produce(args: argparse.Namespace) -> int:
     repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").stdout.strip())
     # The receipt names a commit's tree, and the merge is made from that commit in a worktree of its own
@@ -776,6 +790,7 @@ def produce(args: argparse.Namespace) -> int:
     head = tested_head(repo)
     started = time.monotonic()
     sweep_dead_holders("ci-receipt-")
+    exit_on_terminate()
     with tempfile.TemporaryDirectory(prefix="ci-receipt-") as scratch:
         (Path(scratch) / ".owner-pid").write_text(str(os.getpid()))
         work = Path(scratch) / "merge"

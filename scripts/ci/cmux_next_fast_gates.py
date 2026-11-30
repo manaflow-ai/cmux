@@ -760,6 +760,19 @@ def preinstall_webviews(repo: Path) -> bool:
     return code == 0
 
 
+def exit_on_terminate() -> None:
+    """Turn SIGTERM and SIGHUP into SystemExit, so the `finally` and TemporaryDirectory that remove this run's holder
+    run when a timeout, a closed session or a cancelled job stops it. Python's default for both is to die at once with
+    no cleanup, and the holder (a checkout of the tree: 10^4 to 10^5 files) stayed in the session's TMPDIR until the
+    next run of this script in that session, which may never come (cherry-chi-2, 2026-11-30: /tmp, a tmpfs, ran out
+    of its 1,048,576 inodes; Leo: "Fix broken services; script repeat fixes"). SIGKILL still leaks: the sweep above."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(number, lambda received, _frame: sys.exit(128 + received))
+        except (ValueError, OSError):  # not the main thread
+            return
+
+
 def run(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     if not SHA.match(args.base) or not rev(repo, args.base):
@@ -770,6 +783,7 @@ def run(args: argparse.Namespace) -> int:
         log(f"fast-gates: --merge {args.merge!r} is not a commit in this checkout")
         return 2
     sweep_dead_holders("fast-gates-base-")
+    exit_on_terminate()
     holder = Path(tempfile.mkdtemp(prefix="fast-gates-base-"))
     (holder / ".owner-pid").write_text(str(os.getpid()))
     bun_tmp = ensure_bun_tmpdir(os.environ)
