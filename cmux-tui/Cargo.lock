@@ -4532,6 +4532,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-workspace-hack"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-worktree-care"
 version = "0.1.0"
 dependencies = [
