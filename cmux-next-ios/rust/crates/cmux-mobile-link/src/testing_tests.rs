@@ -5,8 +5,7 @@ use super::*;
 #[tokio::test]
 async fn a_released_relay_address_is_direct_again_when_reused() {
     let allocated = Arc::new(Mutex::new(Vec::new()));
-    let relays = RecordedRelays {
-        // struct-literal-ok: inner wraps a webrtc generator with no Default; moved out of testing.rs unchanged
+    let relays = /* struct-literal-ok: inner is a webrtc generator with no Default */ RecordedRelays {
         inner: webrtc::turn::relay::relay_range::RelayAddressGeneratorRanges {
             relay_address: "127.0.0.1".parse().expect("ip"),
             min_port: TEST_RELAY_PORTS_START + 4_500,
