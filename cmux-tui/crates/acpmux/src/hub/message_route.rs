@@ -3,7 +3,7 @@
 //!
 //! - **Unreachable host.** A target `HOST/KEY` whose machine this daemon has not heard from for
 //!   [`UNREACHABLE_MS`] (its peer link down and no mesh heartbeat newer than that) is
-//!   unreachable. A delivery to it that has reached no one (`never_sent`, no relay post) does
+//!   unreachable. A delivery to it that has reached no one (`Delivery::reached_no_one`) does
 //!   not wait out the day-long retry ladder: when the target session names a starter or lead
 //!   (`mux.parent`, `spawnedBy`, `lane.reportsTo`, `parentId`) on a machine that answers, the
 //!   message goes there under a `forwarded: HOST unreachable` line (`server/outbox.rs`
@@ -224,20 +224,22 @@ impl Hub {
     }
 
     /// RFD 0220 B8's gauge: open messages older than [`STALE_MS`] to a machine that is
-    /// unreachable now (target 0).
-    pub(crate) fn stale_to_unreachable(&self, now: u64) -> usize {
+    /// unreachable now (target 0), as (all of them, those the hub may hold). One the hub may hold
+    /// is never sent again another way (it would run twice); it lands when its machine is back.
+    pub(crate) fn stale_to_unreachable(&self, now: u64) -> (usize, usize) {
         self.outbox
             .open_targets()
             .iter()
-            .filter(|(_, made)| now.saturating_sub(*made) >= STALE_MS)
-            .filter(|(target, made)| self.unreachable_host(target, *made, now).is_some())
-            .count()
+            .filter(|(_, made, _)| now.saturating_sub(*made) >= STALE_MS)
+            .filter(|(target, made, _)| self.unreachable_host(target, *made, now).is_some())
+            .fold((0, 0), |(n, held), (_, _, at_hub)| (n + 1, held + usize::from(*at_hub)))
     }
 
     /// `send --status --stats`'s `routes`: the gauge above and the path book.
     pub(crate) fn message_routes_view(&self, now: u64) -> Value {
         let paths = self.message_paths.lock().unwrap_or_else(|e| e.into_inner()).view(now);
-        json!({"staleToUnreachable": self.stale_to_unreachable(now), "paths": paths})
+        let (stale, held) = self.stale_to_unreachable(now);
+        json!({"staleToUnreachable": stale, "staleHeldByHub": held, "paths": paths})
     }
 }
 

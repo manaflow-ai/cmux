@@ -1024,8 +1024,8 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 let mut error = error;
                 if matches!(next, Next::Retry | Next::Unsent)
                     && !delivery.projection_only()
-                    && link_unsent
-                    && hub.outbox.get(id).is_some_and(|d| d.never_sent && d.relay_post.is_none())
+                    && (link_unsent || relayed)
+                    && hub.outbox.get(id).is_some_and(|d| d.reached_no_one())
                     && let Some(host) = hub.unreachable_host(
                         &delivery.target,
                         delivery.created_at,
@@ -1894,7 +1894,7 @@ fn forward_to_successor(hub: &Hub, id: &str, host: &str, to: &str, followed: u32
         return false;
     }
     hub.outbox.update_saved(id, |d| {
-        if d.settled() {
+        if d.settled() || !d.reached_no_one() {
             return;
         }
         let from = d.target.clone();
@@ -1913,6 +1913,9 @@ fn forward_to_successor(hub: &Hub, id: &str, host: &str, to: &str, followed: u32
         d.request.set("sessionId", json!(to));
         d.pin = None;
         d.never_sent = true;
+        // No post of it can be at the hub (`reached_no_one`): the new target's relay posts anew.
+        d.relay_post = None;
+        d.relay_unreached = false;
         d.state = State::Queued;
         d.error = Some(format!("forwarded: {host} unreachable; to {to}"));
     })
