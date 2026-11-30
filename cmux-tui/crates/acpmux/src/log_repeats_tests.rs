@@ -182,3 +182,10 @@ impl tracing::Callsite for Site {
         unimplemented!()
     }
 }
+
+#[test]
+fn status_names_the_log_and_whether_the_limiter_is_on() {
+    let status = status();
+    assert!(status.get("linesWritten").is_some(), "{status}");
+    assert!(status["repeats"].get("on").is_some(), "{status}");
+}
