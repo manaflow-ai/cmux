@@ -33,11 +33,12 @@ import { useAnchoredCollapse } from "./useAnchoredCollapse";
 import { scrollListTo } from "./motionOwner";
 import { WriteLabel } from "./WriteLabel";
 import { writeCall } from "./writeLabelModel";
+import { ToolLabel } from "./ToolVerb";
 import { Tick } from "../subagents/trayMotion";
 import { toolFailure } from "./toolFailure";
 import { InlineFailureCause, ToolFailureCause } from "./ToolFailureCause";
 import { failureWord, InStep } from "./toolFailureCauseModel";
-import { sameList, stepProbe } from "./toolGroupRowModel";
+import { stepProbe, sameList } from "./toolGroupRowModel";
 import { DisclosureChevron } from "./DisclosureChevron";
 import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 
@@ -376,20 +377,21 @@ export const ToolGroupRow = memo(function ToolGroupRow({
                   verb column its calls' rows share (Leo, 2026-10-29: "Why is there space between ran
                   and two?"). */}
               {/* A count that grows rolls on its own and new words roll in, on the one text roll
-                  every live label shares (ui/motion/TextRoll.tsx; a `whole` ToolLabel draws bare
-                  text, so #55374's swap to it dropped the roll). */}
-              <Tick
-                steadyCounts
-                text={
-                  description ??
-                  toolGroupLabel(
-                    t,
-                    kind,
-                    items,
-                    files.map((file) => file.path),
-                  )
-                }
-              />
+                  every live label shares (ui/motion/TextRoll.tsx, #56303). */}
+              <ToolLabel whole>
+                <Tick
+                  steadyCounts
+                  text={
+                    description ??
+                    toolGroupLabel(
+                      t,
+                      kind,
+                      items,
+                      files.map((file) => file.path),
+                    )
+                  }
+                />
+              </ToolLabel>
             </span>
             {totals && <EditCounts totals={totals} zero={kind === "edits"} />}
             {/* One call says why it failed in a word; several say how many, "(2 failed)", as Claude

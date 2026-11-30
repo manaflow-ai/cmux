@@ -3602,6 +3602,14 @@ button.menu-disclosure {
   margin-block-start: var(--ds-space-2);
 }
 
+.models-alternative {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-block-start: var(--ds-space-1);
+  border-block-start: var(--cmux-hairline) solid var(--ds-border-subtle);
+}
+
 .models-access-line {
   display: flex;
   align-items: center;
@@ -3937,6 +3945,16 @@ button.menu-disclosure {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+/* Look Descriptions `tagged`: the look's traits as one quiet line under its tagline. */
+.looks-traits {
+  overflow: hidden;
+  font-size: var(--text-caption);
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
 }
 
 .looks-controls {

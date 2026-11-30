@@ -38,8 +38,8 @@ const BREAKDOWN = {
   maxTokens: 400_000,
 };
 
-// Claude's order (#53132): what is used, the buffer and the free space (which add up to the window),
-// then the deferred categories, which take no room yet.
+// Claude Code desktop's order (#53132; Lucas, 2026-11-23: "make it more identical to claude"): the
+// free space closes the window's share, the deferred ones follow it.
 test("used categories come largest first, then the buffer, the free space and the deferred ones", () => {
   const rows = contextBreakdown(BREAKDOWN)!.rows;
   expect(rows.map((row) => row.name)).toEqual([
@@ -249,8 +249,8 @@ test("Session Info's Compact stays live while a turn runs, and its click sends /
   );
   const context = container.querySelector('[data-section="context"]')!;
   expect(context.querySelector(".acpmux-session-info-context__compact")).toBeNull();
-  // Its line is a fold (Lucas, 2026-11-06): unfolded, the share used and tokens on a line above the
-  // bar, then the breakdown's rows; the head is the title alone (#53132).
+  // Its line is a fold (Lucas, 2026-11-06): unfolded, the share and tokens on a line above the bar,
+  // then the breakdown's rows (#53132; Lucas, 2026-11-23: "move the tokens and percentage to the context bar").
   const trigger = context.querySelector<HTMLButtonElement>("button.ui-disclosure-trigger")!;
   if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
   expect(context.querySelector(".acpmux-session-info-context__total")).not.toBeNull();
