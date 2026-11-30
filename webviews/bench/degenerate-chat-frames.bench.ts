@@ -9,7 +9,10 @@
 //               start to the first painted frame showing a transcript row, then the frames of the 2 s after it
 //   scroll      wheel input over the transcript, upward through history from the newest row, one wheel step of
 //               --wheel px per painted frame for --steps steps (older pages load as the daemon pages them)
-//   fling       the pane's own debug fling (cmuxAcpmuxDebug.startFling: bottom to top of what is loaded, --fling s)
+//   fling       the pane's own debug fling (cmuxAcpmuxDebug.startFling) up --fling-px px from the newest row in --fling
+//               s, the same distance in every fixture: flung bottom to top of what is loaded, the god chat moved 22
+//               viewports a frame to the small one's 1 (1,010,028 px against 68,083 px in 3 s), so its p95 measured
+//               the speed of the gesture, not the chat
 //   stream_<tps>tps[_<n>chats]   in a second fresh page: a new turn whose reply streams as `_acpmux/event`
 //               agent_message_chunk notifications of about 4 characters each, paced by wall clock at that rate, for
 //               --stream-s seconds; with --chats N the list watch holds N-1 other chats that stream too, each token
@@ -30,7 +33,7 @@
 // webviews/src through the build's source map. Tracing costs the traced run some time; compare god with small
 // without it.
 //   bun bench/degenerate-chat-frames.bench.ts [--scale god|small] [--log FILE]... [--tps 50,500] [--chats 1]
-//     [--steps 300] [--wheel 120] [--fling 3] [--stream-s 5] [--out FILE] [--trace DIR]
+//     [--steps 300] [--wheel 120] [--fling 3] [--fling-px 60000] [--stream-s 5] [--out FILE] [--trace DIR]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -66,6 +69,7 @@ const CHATS = Math.floor(num("--chats", 1));
 const STEPS = Math.floor(num("--steps", 300));
 const WHEEL_PX = num("--wheel", 120);
 const FLING_S = num("--fling", 3);
+const FLING_PX = num("--fling-px", Number(process.env.DEGENERATE_FLING_PX ?? 60_000));
 const STREAM_S = num("--stream-s", 5);
 const OPEN_WINDOW_MS = 2000;
 const OUT = flag("--out");
@@ -178,7 +182,10 @@ type Win = Window & {
   __long: { at: number; ms: number }[];
   __replayAt: (at: number) => void;
   cmuxAcpmuxDebug?: {
-    startFling(seconds?: number, options?: { nominal_ms?: number; wait?: boolean }): Promise<Record<string, unknown>>;
+    startFling(
+      seconds?: number,
+      options?: { nominal_ms?: number; wait?: boolean; distance_px?: number },
+    ): Promise<Record<string, unknown>>;
   };
 };
 /// Init script: every painted frame's time from the document's start, and the first that shows a transcript row.
@@ -331,10 +338,13 @@ async function openScrollFling(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
     const stopFling = await ctx.trace?.(`${fixture.name}-fling`);
     const flingFrom = await pageNow(page);
     const fling = await page.evaluate(
-      (seconds) =>
-        (window as unknown as Win).cmuxAcpmuxDebug?.startFling(seconds, { wait: true, nominal_ms: 1000 / 60 }) ??
-        Promise.resolve({ error: "no cmuxAcpmuxDebug" }),
-      FLING_S,
+      ([seconds, distance]) =>
+        (window as unknown as Win).cmuxAcpmuxDebug?.startFling(seconds, {
+          wait: true,
+          nominal_ms: 1000 / 60,
+          distance_px: distance,
+        }) ?? Promise.resolve({ error: "no cmuxAcpmuxDebug" }),
+      [FLING_S, FLING_PX] as const,
     );
     const flingTo = await pageNow(page);
     await stopFling?.();
@@ -673,7 +683,15 @@ if (import.meta.main) {
         JSON.stringify(
           {
             bench: "degenerate-chat-frames",
-            options: { tps: TPS, chats: CHATS, steps: STEPS, wheel_px: WHEEL_PX, fling_s: FLING_S, stream_s: STREAM_S },
+            options: {
+              tps: TPS,
+              chats: CHATS,
+              steps: STEPS,
+              wheel_px: WHEEL_PX,
+              fling_s: FLING_S,
+              fling_px: FLING_PX,
+              stream_s: STREAM_S,
+            },
             phases,
             perf_rows: rows,
             rows: pairs,
