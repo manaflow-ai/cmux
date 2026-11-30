@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { intl } from "../../../ui/intl";
+import { VirtualList } from "../../../ui/VirtualList";
 import "./askLedger.css";
 
 type AskLedgerEntry = {
@@ -12,6 +13,9 @@ type AskLedgerEntry = {
   host: string;
   truncated: boolean;
 };
+
+/** First guess at a row's height; rows are measured once drawn. */
+const ROW_ESTIMATE = 72;
 
 function formatTime(createdAt: number): string {
   return intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(createdAt);
@@ -52,22 +56,41 @@ export function AskLedgerScreen({ load }: { load(): Promise<unknown> }) {
       ) : entries.length === 0 ? (
         <p className="acpmux-ask-ledger-empty">{t("askLedger.empty")}</p>
       ) : (
-        <ol className="acpmux-ask-ledger-list">
-          {entries.map((entry) => (
-            <li key={entry.id} className="acpmux-ask-ledger-row">
-              <p className="acpmux-ask-ledger-text">
-                {entry.text}
-                {entry.truncated && "…"}
-              </p>
-              <p className="acpmux-ask-ledger-meta">
-                <time dateTime={new Date(entry.createdAt).toISOString()}>{formatTime(entry.createdAt)}</time>
-                {entry.harness && <span>{entry.harness}</span>}
-                {entry.sessionId && <span>{entry.sessionId}</span>}
-                <span>{entry.host}</span>
-              </p>
-            </li>
-          ))}
-        </ol>
+        <VirtualList
+          className="acpmux-ask-ledger-list"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList's role prop, its scroller is a div
+          role="list"
+          label={t("askLedger.title")}
+          measureRows
+          count={entries.length}
+          estimateSize={() => ROW_ESTIMATE}
+          itemKey={(index) => entries[index]!.id}
+          renderRow={(index, style, measure) => {
+            const entry = entries[index]!;
+            return (
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a row of VirtualList's div scroller
+              <div
+                key={entry.id}
+                ref={measure}
+                data-index={index}
+                style={style}
+                role="listitem"
+                className="acpmux-ask-ledger-row"
+              >
+                <p className="acpmux-ask-ledger-text">
+                  {entry.text}
+                  {entry.truncated && "…"}
+                </p>
+                <p className="acpmux-ask-ledger-meta">
+                  <time dateTime={new Date(entry.createdAt).toISOString()}>{formatTime(entry.createdAt)}</time>
+                  {entry.harness && <span>{entry.harness}</span>}
+                  {entry.sessionId && <span>{entry.sessionId}</span>}
+                  <span>{entry.host}</span>
+                </p>
+              </div>
+            );
+          }}
+        />
       )}
     </section>
   );
