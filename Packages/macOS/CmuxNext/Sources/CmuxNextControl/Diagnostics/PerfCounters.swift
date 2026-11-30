@@ -3,14 +3,19 @@ public import CmuxNextSettings
 public import CmuxNextSignposts
 import Darwin
 import Dispatch
+public import CmuxNextWakeups
 
 /// Always-on, near-zero-cost counters of where the app's frames, CPU and RAM go, kept for the last hour:
 /// `perf.counters` (Leo, 2026-11-30: "we should be able to keep having opt in logs and whatever and have good
 /// tools (hell even have cmux doctor or some shit) output useful logs and timing measurements and be able to
 /// see where our frames and cpu/ram go").
 ///
-/// Every ``interval`` (10 s) a utility-QoS timer, never the main thread, reads what the app already counts and
-/// appends one window's deltas to a ring of ``capacity`` windows (360: one hour):
+/// A window opens on a main run-loop wake (``noteAwake()``: two atomics, from ``MainThreadWatchdog``'s heartbeat)
+/// and ends at one ``DemandTimer`` deadline ``window`` later (10 s, or earlier on a wake that already happened);
+/// the next opens only if the app woke meanwhile, as ``BusyWatchdog``'s windows do, so an idle app takes no wake
+/// from it. At each edge a utility queue, never the main thread, reads what the app already counts and appends the
+/// deltas since the previous read to a ring of ``capacity`` windows (360: an hour of busy time); the first window
+/// after an idle stretch spans it. Per window:
 ///
 /// - the main thread: its CPU time against the wall time (its busy share), its longest work gap (the longest
 ///   stall), gaps over 8.3 ms and over 16.7 ms (frames a 120 Hz and a 60 Hz display missed), run-loop wakes,
@@ -21,13 +26,13 @@ import Dispatch
 ///   time, wakeups and resident footprint.
 ///
 /// The ring holds raw deltas only; shares, rates and rankings are the reader's (`cmux app perf doctor`, Rust).
-/// Off the main thread it costs one timer fire per 10 s (2 s leeway) and a few system calls per process;
-/// on the main thread nothing beyond the signpost tally's adds. Nothing leaves the Mac.
+/// Cost: on the main thread two relaxed atomics per wake and the signpost tally's adds; off it, a few system calls
+/// per process per 10 s of awake time. Nothing leaves the Mac.
 ///
 /// ```swift
-/// let counters = PerfCounters(sources: .init(watchdog: watchdog, processes: { AppProcesses.counted() }))
-/// counters.start()
-/// let reply = counters.json(since: 0) // {"interval_s": 10, "samples": [...], "current": {...}}
+/// watchdog.perf.setProcessSource { AppProcesses.counted() }
+/// router.register(watchdog.perf.methods())
+/// let reply = try watchdog.perf.json(["since": 0]) // {"window_s": 10, "capacity": 360, "samples": [...]}
 /// ```
 public final class PerfCounters: Sendable {
     /// One process's usage, as the sampler reads it (cumulative since the process started).
@@ -65,14 +70,12 @@ public final class PerfCounters: Sendable {
         public var stalls: @Sendable () -> (count: UInt64, totalNanos: UInt64)
         /// The pass tally (``SignpostTally/drainMax()``).
         public var passes: @Sendable () -> [SignpostName: SignpostTally.Entry]
-        public var processes: @Sendable () -> [Process]
 
         public init(now: @escaping @Sendable () -> UInt64, mainCPUNanos: @escaping @Sendable () -> UInt64?,
                     takeGapMaxNanos: @escaping @Sendable () -> UInt64,
                     gapCounts: @escaping @Sendable () -> (over60Hz: UInt64, over120Hz: UInt64),
                     mainWakes: @escaping @Sendable () -> UInt64, stalls: @escaping @Sendable () -> (count: UInt64, totalNanos: UInt64),
-                    passes: @escaping @Sendable () -> [SignpostName: SignpostTally.Entry],
-                    processes: @escaping @Sendable () -> [Process]) {
+                    passes: @escaping @Sendable () -> [SignpostName: SignpostTally.Entry]) {
             self.now = now
             self.mainCPUNanos = mainCPUNanos
             self.takeGapMaxNanos = takeGapMaxNanos
@@ -80,23 +83,22 @@ public final class PerfCounters: Sendable {
             self.mainWakes = mainWakes
             self.stalls = stalls
             self.passes = passes
-            self.processes = processes
         }
 
-        /// The app's sources: `watchdog`'s main-thread counters, the shared signpost tally, and `processes`.
-        public init(watchdog: MainThreadWatchdog, tally: SignpostTally = .shared, processes: @escaping @Sendable () -> [Process]) {
+        /// `watchdog`'s main-thread counters and `tally`'s passes. Holds the watchdog weakly (it owns the counters).
+        init(watchdog: MainThreadWatchdog, tally: SignpostTally) {
+            weak let watchdog = watchdog
             self.init(
                 now: { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) },
-                mainCPUNanos: { watchdog.busy.mainThreadCPUNanos() },
-                takeGapMaxNanos: { watchdog.takeWindowGapMaxNanos() },
-                gapCounts: { let counts = watchdog.lifetimeGapCounts; return (counts.over60HzFrame, counts.over120HzFrame) },
-                mainWakes: { watchdog.mainRunLoopWakes },
+                mainCPUNanos: { watchdog?.busy.mainThreadCPUNanos() },
+                takeGapMaxNanos: { watchdog?.takeWindowGapMaxNanos() ?? 0 },
+                gapCounts: { watchdog.map { ($0.lifetimeGapCounts.over60HzFrame, $0.lifetimeGapCounts.over120HzFrame) } ?? (0, 0) },
+                mainWakes: { watchdog?.mainRunLoopWakes ?? 0 },
                 stalls: {
-                    let summary = watchdog.log.summary
-                    return (UInt64(summary.count), UInt64(clamping: Int64(summary.totalDuration.fractionalMilliseconds * 1e6)))
+                    guard let summary = watchdog?.log.summary else { return (0, 0) }
+                    return (UInt64(clamping: summary.count), UInt64(clamping: Int64(summary.totalDuration.fractionalMilliseconds * 1e6)))
                 },
-                passes: { tally.drainMax() },
-                processes: processes)
+                passes: { tally.drainMax() })
         }
     }
 
@@ -148,73 +150,92 @@ public final class PerfCounters: Sendable {
 
     struct State: Sendable {
         var last: Reading?
+        /// Oldest first; at most ``capacity``.
         var samples: [Sample] = []
-        var head = 0
         var sequence: UInt64 = 0
     }
 
     public static let method = "perf.counters"
-    /// The window: 10 s.
-    public static let interval: Duration = .seconds(10)
-    /// One hour of windows.
+    /// The longest window: 10 s.
+    public static let defaultWindow: Duration = .seconds(10)
+    /// An hour of awake windows.
     public static let capacity = 360
 
-    private let sources: Sources
+    private let sources: Mutex<Sources?>
+    private let processes = Mutex<@Sendable () -> [Process]>({ [] })
+    private let window: Duration
     private let capacity: Int
     private let state = Mutex(State())
-    private let queue = DispatchQueue(label: "cmux.perf.counters", qos: .utility)
-    // crash-allow: the timer is made once in start() and read or cancelled only on `queue` and in stop(); DispatchSource is thread-safe.
-    nonisolated(unsafe) private var timer: DispatchSourceTimer?
-    private let timerLock = Mutex(())
+    /// Every read: off the main thread, at utility.
+    private let queue = DispatchQueue(label: "com.cmuxterm.next.perf-counters", qos: .utility)
+    private let timer: DemandTimer
+    /// A window is open (its deadline pending, or its read queued).
+    private let measuring = Atomic<Bool>(false)
+    /// The main run loop woke while a window was open: the next opens at its end.
+    private let awakeDuringWindow = Atomic<Bool>(false)
 
-    public init(sources: Sources, capacity: Int = PerfCounters.capacity) {
-        self.sources = sources
+    /// - Parameters:
+    ///   - sources: Where windows read; nil until ``attach(_:)`` (the watchdog attaches itself once made).
+    ///   - window: The longest window (tests pass a short one).
+    public init(sources: Sources? = nil, window: Duration = PerfCounters.defaultWindow, capacity: Int = PerfCounters.capacity,
+                ledger: WakeupLedger = .shared) {
+        self.sources = Mutex(sources)
+        self.window = window
         self.capacity = max(1, capacity)
+        // A window may end up to half its length early on a wake that already happened (WakeCoalescer).
+        timer = DemandTimer(owner: "PerfCounters.window", ledger: ledger, early: window / 2)
     }
 
-    /// Starts sampling every ``interval`` (no effect when started). The first read is the base: windows start then.
-    public func start() {
-        timerLock.withLock { _ in
-            guard timer == nil else { return }
-            let source = DispatchSource.makeTimerSource(queue: queue)
-            let nanos = Int(Self.interval.components.seconds) * 1_000_000_000
-            source.schedule(deadline: .now(), repeating: .nanoseconds(nanos), leeway: .seconds(2))
-            source.setEventHandler { [weak self] in self?.sample() }
-            timer = source
-            source.resume()
+    func attach(_ sources: Sources) { self.sources.withLock { $0 = sources } }
+
+    /// Supplies the processes each window reads (the App's: ``AppProcesses/counted()``). Any thread.
+    public func setProcessSource(_ source: @escaping @Sendable () -> [Process]) {
+        processes.withLock { $0 = source }
+    }
+
+    /// The main run loop woke: opens a window when none is open. Two atomics; never reads the kernel.
+    public func noteAwake() {
+        guard measuring.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged else {
+            awakeDuringWindow.store(true, ordering: .relaxed)
+            return
+        }
+        awakeDuringWindow.store(false, ordering: .relaxed)
+        queue.async { [self] in openWindow() }
+    }
+
+    /// On the queue: reads (closing the window before, if any) and sets the deadline.
+    private func openWindow() {
+        sample()
+        timer.schedule(after: window, reason: "window") { [weak self] in self?.queue.async { self?.closeWindow() } }
+    }
+
+    /// On the queue: the deadline fired. The next window opens only if the app woke during this one.
+    private func closeWindow() {
+        if awakeDuringWindow.exchange(false, ordering: .relaxed) {
+            openWindow()
+        } else {
+            sample()
+            measuring.store(false, ordering: .releasing)
         }
     }
-
-    public func stop() {
-        timerLock.withLock { _ in
-            timer?.cancel()
-            timer = nil
-        }
-    }
-
-    deinit { timer?.cancel() }
 
     /// Reads every source and appends the window since the previous read (the first read appends nothing).
     func sample() {
-        let reading = read()
+        guard let reading = read() else { return }
         state.withLock { state in
             defer { state.last = reading }
             guard let last = state.last else { return }
             state.sequence += 1
-            let sample = Self.delta(from: last, to: reading, sequence: state.sequence)
-            if state.samples.count < capacity {
-                state.samples.append(sample)
-            } else {
-                state.samples[state.head] = sample
-                state.head = (state.head + 1) % capacity
-            }
+            state.samples.append(Self.delta(from: last, to: reading, sequence: state.sequence))
+            if state.samples.count > capacity { state.samples.removeFirst(state.samples.count - capacity) }
         }
     }
 
-    private func read() -> Reading {
-        let processes = sources.processes()
-        return Reading(at: sources.now(), gapMax: sources.takeGapMaxNanos(), mainCPUNanos: sources.mainCPUNanos(), gaps: sources.gapCounts(), mainWakes: sources.mainWakes(),
-                       stalls: sources.stalls(), passes: sources.passes(),
+    private func read() -> Reading? {
+        guard let sources = sources.withLock({ $0 }) else { return nil }
+        let processes = processes.withLock { $0 }()
+        return Reading(at: sources.now(), gapMax: sources.takeGapMaxNanos(), mainCPUNanos: sources.mainCPUNanos(),
+                       gaps: sources.gapCounts(), mainWakes: sources.mainWakes(), stalls: sources.stalls(), passes: sources.passes(),
                        processes: Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first }))
     }
 
@@ -249,14 +270,11 @@ public final class PerfCounters: Sendable {
 
     /// The windows after `sequence`, oldest first.
     public func samples(after sequence: UInt64 = 0) -> [Sample] {
-        state.withLock { state in
-            let ordered = Array(state.samples[state.head...]) + Array(state.samples[..<state.head])
-            return ordered.filter { $0.sequence > sequence }
-        }
+        state.withLock { state in state.samples.filter { $0.sequence > sequence } }
     }
 
     /// `perf.counters`: `{"since": N}` gives the windows after sequence N (default: all kept). Answers
-    /// `{"interval_s", "capacity", "samples": [...]}`, oldest first. Any thread; no `perf.probes.enable` needed.
+    /// `{"window_s", "capacity", "samples": [...]}`, oldest first. Any thread; no `perf.probes.enable` needed.
     public func json(_ params: [String: JSONValue]) throws -> JSONValue {
         var since: UInt64 = 0
         if let value = params["since"] {
@@ -266,7 +284,7 @@ public final class PerfCounters: Sendable {
             since = whole
         }
         return [
-            "interval_s": .number(Double(Self.interval.components.seconds)),
+            "window_s": .number(window.fractionalMilliseconds / 1_000),
             "capacity": JSONValue(capacity),
             "samples": .array(samples(after: since).map(\.json)),
         ]
@@ -299,7 +317,7 @@ extension PerfCounters.Sample {
             "passes": .object(passes),
             "processes": .array(processes.map { process in
                 [
-                    "pid": JSONValue(Int(process.pid)), "kind": .string(process.kind), "name": .string(process.name),
+                    "pid": JSONValue(Int(truncatingIfNeeded: process.pid)), "kind": .string(process.kind), "name": .string(process.name),
                     "cpu_ms": Self.ms(process.cpuNanos), "wakeups": JSONValue(Int(clamping: process.wakeups)),
                     "footprint_mb": .number((Double(process.footprintBytes) / 1_048_576 * 10).rounded() / 10),
                 ]
