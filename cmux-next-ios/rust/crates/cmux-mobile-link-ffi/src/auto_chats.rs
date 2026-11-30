@@ -83,7 +83,7 @@ impl From<AutoCloudError> for AutoChatError {
             AutoCloudError::Http { status, raw_code, message, .. } => {
                 Self::Refused { status, code: raw_code, message }
             }
-            AutoCloudError::Transport { message } => Self::Unreachable { message },
+            AutoCloudError::Transport { message, .. } => Self::Unreachable { message },
             AutoCloudError::Decoding { message } => Self::Unreadable { message },
         }
     }
