@@ -287,15 +287,16 @@ class StatusMapping(unittest.TestCase):
 
     def test_the_whole_wait_fits_the_step_and_the_token_hour(self):
         step = main_step(job())
-        self.assertIn("timeout \"$left\" curl", step["run"])
-        self.assertIn("WAIT_SECONDS:-2400", step["run"])
-        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
-        # one try of at most 40 s) fits after it: 40 min + 640 s, inside the step's 56, the job's 58 and the token's 60.
         run = step["run"]
+        # Every bound goes through the portable wrapper (#68328), so read the numbers from the script, not a copy.
+        self.assertIn('timeout.sh "$left" curl', run)
+        wait = int(re.search(r"WAIT_SECONDS:-(\d+)", run).group(1))
+        post_budget = int(re.search(r"\$\{POST_BUDGET:-(\d+)\}", run).group(1))
+        per_try = int(re.search(r"timeout\.sh (\d+) curl -sS --connect-timeout", run).group(1))
+        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
+        # one try of at most per_try s) fits after it, inside the step's, the job's and the token's 60 minutes.
         self.assertLess(run.index("deadline=$((SECONDS"), run.index("post pending"))
-        self.assertIn("timeout 40 curl -sS", run)
-        self.assertIn("${POST_BUDGET:-600}", run)
-        self.assertLessEqual(2400 + 600 + 40, step["timeout-minutes"] * 60 - 300)
+        self.assertLessEqual(wait + post_budget + per_try, step["timeout-minutes"] * 60 - 300)
         self.assertLessEqual(step["timeout-minutes"], job()["timeout-minutes"])
         self.assertLess(job()["timeout-minutes"], 60)
 
@@ -453,7 +454,7 @@ class StatusMapping(unittest.TestCase):
         self.assertIn("${READ_GAP:-30}", step_script())
         self.assertIn("${BAD_BOUND:-300}", step_script())
         # The shared deadline: each read's --max-time and timeout are what is left, never a fixed wait plus 30 s.
-        self.assertIn('timeout "$left" curl', step_script())
+        self.assertIn('timeout.sh "$left" curl', step_script())
         self.assertIn('--max-time "$left"', step_script())
 
     def test_a_530_hands_off_to_the_fallback_or_says_no_verdict(self):
@@ -899,6 +900,22 @@ class UnboundedRetryDetector(unittest.TestCase):
                 with self.subTest(text=text):
                     path.write_text(text)
                     self.assertEqual(bool(unbounded_retries(path)), bad, unbounded_retries(path))
+
+
+class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
+    """A moved cmux-next step script runs two ways: as `bash -e scripts/ci/cmux-next-steps/X.sh` from the workspace
+    root, and inlined by cmux_next_step_text as `bash -c` text, where ${BASH_SOURCE[0]} is empty. #68328 called
+    timeout.sh as `$(dirname "${BASH_SOURCE[0]}")/../timeout.sh`, which the inlined copy resolved to ./../timeout.sh:
+    every curl and ls-remote exited 127 and 40 of this file's tests went red on base. Name the wrapper from the
+    workspace root (`bash scripts/ci/timeout.sh`), as compile-check-cmuxnext-fleet.sh does."""
+
+    def test_no_moved_step_script_locates_files_through_bash_source(self):
+        offenders = [f"{path.relative_to(ROOT)}:{number}: {line.strip()[:120]}"
+                     for path in sorted((ROOT / "scripts/ci/cmux-next-steps").glob("*.sh"))
+                     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                     if "BASH_SOURCE" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(offenders, [], "inlined as `bash -c`, ${BASH_SOURCE[0]} is empty: name the path from the "
+                         "workspace root (scripts/ci/...)")
 
 
 if __name__ == "__main__":

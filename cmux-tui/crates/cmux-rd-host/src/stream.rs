@@ -729,7 +729,7 @@ impl MediaSession {
                 match item {
                     Incoming::Control(control) => match *control {
                         Control::Stop => return "stopped by viewer".into(),
-                        Control::Clipboard { seq, text, offset, total } => {
+                        Control::Clipboard { seq, text, offset, total, kind } => {
                             // Applied only in a control session; without the cap, ignored.
                             let may_control = table.may_inject_input(session, viewer);
                             if let Some(clipboard) = self.clipboard.as_mut() {
@@ -738,6 +738,7 @@ impl MediaSession {
                                     text,
                                     offset,
                                     total,
+                                    kind,
                                 };
                                 clipboard.on_part(part, may_control);
                             }
@@ -1288,7 +1289,7 @@ mod tests {
     #[test]
     fn host_grace_matches_the_viewer_links_peer_lost_bound() {
         // Either side ending first loses the session, so the two bounds move together.
-        assert_eq!(super::REATTACH_GRACE_NS, cmux_rd_link::PEER_LOST_US * 1_000);
+        assert_eq!(REATTACH_GRACE_NS, cmux_rd_link::PEER_LOST_US * 1_000);
     }
 
     #[test]
