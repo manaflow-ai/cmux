@@ -332,6 +332,13 @@ print(json.dumps({"host": facts["host"], "model": facts["model"], "vdisplay": fa
                   "answers": {k: (v.get("ok"), str(v.get("error"))[:120]) for k, v in answers.items()},
                   "frames": {k: read.get(k) for k in ("frames", "refresh_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "missed")},
                   "opens": len(opens)}, indent=1))
+# A run that read no frame interval is not a reading (exit 5; the report is still written). 2026-11-30: this probe
+# exited 0 on zero frames and looked green.
+if not (frames or {}).get("intervals_n"):
+    why = "the NIGHTLY's debug socket did not answer perf.probes.enable" if frames is None else \
+        f"perf.frames read no intervals ({(frames or {}).get('read_error') or 'empty read'})"
+    print(f"chats-felt-nightly: no reading: {why}", file=sys.stderr)
+    sys.exit(5)
 PY
 status=$?
 for pid in $spin_pids; do kill "$pid" 2>/dev/null || true; done
