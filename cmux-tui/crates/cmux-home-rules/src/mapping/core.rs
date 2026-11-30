@@ -162,7 +162,11 @@ pub fn reaction(reaction: &wire::Reaction, identity: Option<&Identity>) -> Optio
         }
         wire::ReactionKind::Unknown => return None,
     };
-    Some(Reaction { author: author(identity, &reaction.author), part_index: reaction.part_index, kind })
+    Some(Reaction {
+        author: author(identity, &reaction.author),
+        part_index: reaction.part_index,
+        kind,
+    })
 }
 
 const TAPBACK_SET: &[&str] = home::TAPBACKS;

@@ -101,7 +101,10 @@ fn a_newer_hosts_exit_fields_are_ignored() {
         r#"{"outcome":{"kind":"exit","code":3,"cgroup":"oom"},"exited_at_ms":7,"wall_ms":9}"#,
     )
     .unwrap();
-    assert_eq!(exit, TerminalExit { outcome: TerminalExitOutcome::Exit { code: 3 }, exited_at_ms: 7 });
+    assert_eq!(
+        exit,
+        TerminalExit { outcome: TerminalExitOutcome::Exit { code: 3 }, exited_at_ms: 7 }
+    );
     let signal: TerminalExitOutcome =
         serde_json::from_str(r#"{"kind":"signal","signal":9,"core_dumped":false}"#).unwrap();
     assert_eq!(signal, TerminalExitOutcome::Signal { signal: 9, core_dumped: false });

@@ -281,9 +281,11 @@ mod tests {
     /// results still decode (compat rules: readers ignore what they do not know).
     #[test]
     fn a_newer_guests_result_decodes_to_unknown() {
-        let unknown: GuestResponse = serde_json::from_str(r#"{"result":"snapshot","id":"s1"}"#).unwrap();
+        let unknown: GuestResponse =
+            serde_json::from_str(r#"{"result":"snapshot","id":"s1"}"#).unwrap();
         assert_eq!(unknown, GuestResponse::Unknown);
-        let pong: GuestResponse = serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+        let pong: GuestResponse =
+            serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
         assert_eq!(pong, GuestResponse::Pong { uptime_ms: 5 });
     }
 

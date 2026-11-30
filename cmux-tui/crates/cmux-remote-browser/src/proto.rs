@@ -528,10 +528,22 @@ mod compat_tests {
         assert_eq!(serde_json::from_value::<MenuKind>(s("radial")).unwrap(), MenuKind::Unknown);
         assert_eq!(serde_json::from_value::<MenuKind>(s("select")).unwrap(), MenuKind::Select);
         assert_eq!(serde_json::from_value::<DialogKind>(s("print")).unwrap(), DialogKind::Unknown);
-        assert_eq!(serde_json::from_value::<PermissionKind>(s("bluetooth")).unwrap(), PermissionKind::Unknown);
-        assert_eq!(serde_json::from_value::<PermissionKind>(s("camera")).unwrap(), PermissionKind::Camera);
-        assert_eq!(serde_json::from_value::<SurfaceKind>(s("sheet")).unwrap(), SurfaceKind::Unknown);
-        assert_eq!(serde_json::from_value::<PointerKind>(s("hover")).unwrap(), PointerKind::Unknown);
+        assert_eq!(
+            serde_json::from_value::<PermissionKind>(s("bluetooth")).unwrap(),
+            PermissionKind::Unknown
+        );
+        assert_eq!(
+            serde_json::from_value::<PermissionKind>(s("camera")).unwrap(),
+            PermissionKind::Camera
+        );
+        assert_eq!(
+            serde_json::from_value::<SurfaceKind>(s("sheet")).unwrap(),
+            SurfaceKind::Unknown
+        );
+        assert_eq!(
+            serde_json::from_value::<PointerKind>(s("hover")).unwrap(),
+            PointerKind::Unknown
+        );
         assert_eq!(serde_json::from_value::<PointerKind>(s("down")).unwrap(), PointerKind::Down);
     }
 

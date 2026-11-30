@@ -249,7 +249,10 @@ impl<'de> Deserialize<'de> for ReactionKind {
             Ok(kind) => Ok(kind),
             Err(_)
                 if tag.is_some_and(|tag| {
-                    matches!(ReactionKind::deserialize(Value::String(tag)), Ok(ReactionKind::Unknown))
+                    matches!(
+                        ReactionKind::deserialize(Value::String(tag)),
+                        Ok(ReactionKind::Unknown)
+                    )
                 }) =>
             {
                 Ok(ReactionKind::Unknown)
@@ -443,6 +446,9 @@ mod compat_tests {
         let reaction: Reaction =
             serde_json::from_value(json!({"author": "a", "kind": {"sticker": "s"}})).unwrap();
         assert_eq!(reaction.kind, ReactionKind::Unknown);
-        assert_eq!(serde_json::to_value(ReactionKind::Emoji("x".into())).unwrap(), json!({"emoji": "x"}));
+        assert_eq!(
+            serde_json::to_value(ReactionKind::Emoji("x".into())).unwrap(),
+            json!({"emoji": "x"})
+        );
     }
 }

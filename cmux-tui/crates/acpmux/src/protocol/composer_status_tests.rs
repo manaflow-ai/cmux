@@ -364,9 +364,15 @@ fn from_summary_reads_the_wire_row() {
 /// they do not know).
 #[test]
 fn a_newer_daemons_kinds_decode_to_unknown_and_render_nowhere() {
-    assert_eq!(serde_json::from_value::<StatusKind>(json!("solarFlare")).unwrap(), StatusKind::Unknown);
+    assert_eq!(
+        serde_json::from_value::<StatusKind>(json!("solarFlare")).unwrap(),
+        StatusKind::Unknown
+    );
     assert_eq!(serde_json::from_value::<FactKind>(json!("solarFlare")).unwrap(), FactKind::Unknown);
-    assert_eq!(serde_json::from_value::<StatusKind>(json!("machineLink")).unwrap(), StatusKind::MachineLink);
+    assert_eq!(
+        serde_json::from_value::<StatusKind>(json!("machineLink")).unwrap(),
+        StatusKind::MachineLink
+    );
     assert_eq!(serde_json::from_value::<FactKind>(json!("machine")).unwrap(), FactKind::Machine);
     assert!(!StatusKind::ALL.contains(&StatusKind::Unknown));
     assert!(!FactKind::ALL.contains(&FactKind::Unknown));

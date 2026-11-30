@@ -1,9 +1,9 @@
 //! The one transition function, and the rules that hold in every state.
 
 use super::out::Out;
-use crate::wire::AssignmentKind;
 use super::{Chat, Effect, Event, State, Stop, laptop, machine};
 use crate::consts::LEASE_MS;
+use crate::wire::AssignmentKind;
 
 /// A clock that went back by more than this is not trusted: the chat stops and asks, as on a
 /// wake. Smaller steps back are a clock being set right.
