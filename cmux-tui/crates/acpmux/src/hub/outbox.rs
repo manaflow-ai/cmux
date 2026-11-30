@@ -333,6 +333,13 @@ impl Delivery {
                 && self.error.as_deref().is_some_and(|e| e.starts_with(FOLDER_MISSING))
             {
                 Some(FOLDER_MISSING)
+            } else if self.state != State::Delivered
+                && self.error.as_deref().is_some_and(|e| {
+                    e.starts_with(crate::hub::message_route::UNREACHABLE_PREFIX)
+                })
+            {
+                // Its machine is unreachable and nobody else takes it (RFD 0220 B8).
+                Some("host_unreachable")
             } else {
                 (self.state == State::Failed && self.error.as_deref() == Some(OPEN_LAPSED))
                     .then_some("open_lapsed")
@@ -756,6 +763,17 @@ impl OutboxState {
         let count = book.deliveries.values().filter(|d| !d.settled()).count();
         self.unsettled_seen.store(count, Relaxed);
         count
+    }
+
+    /// Each open message's target and when it was made (RFD 0220 B8's gauge,
+    /// `Hub::stale_to_unreachable`); never waits: empty while a writer holds the book.
+    pub fn open_targets(&self) -> Vec<(String, u64)> {
+        let Some(book) = self.deliveries.try_lock() else { return Vec::new() };
+        book.deliveries
+            .values()
+            .filter(|d| !d.settled() && !d.projection_only() && !d.is_team_receipt())
+            .map(|d| (d.target.clone(), d.created_at))
+            .collect()
     }
 
     /// The outbox's counters and gauges (`outbox_stats.rs`): `send_status {stats: true}` and

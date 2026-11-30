@@ -240,6 +240,7 @@ mod memory_inbox;
 mod mesh_book;
 mod mesh_rows;
 mod message_events;
+pub(crate) mod message_route;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -1332,6 +1333,8 @@ pub struct Hub {
     pending_peer_routes: StdMutex<peer_idle::PendingRoutes>,
     /// The same person's machines and sessions the mesh hub lists (`mesh_book.rs`).
     pub(super) mesh_book: StdMutex<mesh_book::MeshBook>,
+    /// Each machine's delivery success per message path over the last hour (`message_route.rs`).
+    pub(super) message_paths: StdMutex<message_route::PathBook>,
     /// RFD 0170's team directory for the navigator, picker and Session Info (`team_directory.rs`).
     pub(super) team_directory: team_directory::TeamDirectoryCell,
     /// RFD 0170 phase 4's customization and Slack bindings (`team_settings.rs`).
@@ -2000,6 +2003,7 @@ impl Hub {
             remote_sessions: Default::default(),
             pending_peer_routes: Default::default(),
             mesh_book: Default::default(),
+            message_paths: Default::default(),
             team_directory: Default::default(),
             team_settings: team_settings::TeamSettingsCell::new(team_settings_path),
             hub_health: Default::default(),
