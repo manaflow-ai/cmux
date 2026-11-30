@@ -257,6 +257,7 @@ whether it fails on a number.
 | `RotateBenchUITests` | `cmux-next-ios/UITests/RotateBenchUITests.swift` | UI test plan | no |
 | `SentryScrubCostBench` | `Packages/Shared/CmuxSentryTelemetry/Tests/CmuxSentryScrubbingTests/SentryScrubCostBench.swift` | `CMUX_SENTRY_SCRUB_BENCH` | no |
 | `SidebarBridgeBytesPerRowTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytesPerRowTests.swift` | none (`cmux-next-sidebar-bench.yml` by path) | yes: bytes sent per row ≤ 2 KB on a remap and a tick at 1,104 rows × 5 Chiefs, 160 KB |
+| `SidebarFleetScaleBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFleetScaleBenchTests.swift` | none | no (prints before and after at 583 machines, cmux#67633; expects equal sections and one machine-id index build) |
 | `SidebarHoverCardRetargetBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarHoverCardRetargetBenchTests.swift` | `CMUX_HOVER_RETARGET_BENCH` | p95 under 8 ms scaled |
 | `SidebarLagBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarLagBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
 | `SidebarScrollBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
