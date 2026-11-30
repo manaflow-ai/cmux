@@ -1221,33 +1221,7 @@ fn a_user_only_key_is_refused_without_confirm_and_waits_for_the_person_with_it()
 fn only_a_confirmed_settings_write_waits_without_a_deadline() {
     let timeout = |words: &[&str]| match parse(&args(words)).unwrap().unwrap() {
         AppCommand::Call { timeout, .. } => timeout,
-        AppCommand::Open { .. }
-        | AppCommand::Events { .. }
-        | AppCommand::DebugCall { .. }
-        | AppCommand::Screenshot { .. }
-        | AppCommand::Right { .. }
-        | AppCommand::Renderers { .. }
-        | AppCommand::RendererProfile { .. }
-        | AppCommand::ChatPerf { .. }
-        | AppCommand::MacScreenReplay(_)
-        | AppCommand::ChatMemory { .. }
-        | AppCommand::ChatPageSource { .. }
-        | AppCommand::Settings(_)
-        | AppCommand::Nightly(_)
-        | AppCommand::Health(_)
-        | AppCommand::MachinePorts(_)
-        | AppCommand::Live(_)
-        | AppCommand::Try(_)
-        | AppCommand::Share(_)
-        | AppCommand::Published(_)
-        | AppCommand::LaunchTimes(_)
-        | AppCommand::Record(_)
-        | AppCommand::WebPieces(_)
-        | AppCommand::Phone { .. }
-        | AppCommand::WebCas(_)
-        | AppCommand::Version => {
-            panic!("expected a call")
-        }
+        _ => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
     assert_eq!(timeout(&["settings", "reset", "a.b", "--confirm"]), None);
