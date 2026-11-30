@@ -42,6 +42,11 @@ impl StatusShare {
 }
 
 impl Hub {
+    /// The `_acpmux/status` request: shared unless its params say `{"fresh": true}`.
+    pub async fn status_ask(&self, params: &Value) -> Value {
+        self.status_shared(params.get(FRESH) == Some(&Value::Bool(true))).await
+    }
+
     /// `_acpmux/status`: the build of the last [`STATUS_REUSE`] unless `fresh`, else a new one.
     pub async fn status_shared(&self, fresh: bool) -> Value {
         let share = &self.status_share;
