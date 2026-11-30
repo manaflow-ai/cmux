@@ -2932,37 +2932,36 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "success", "cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "cancelled"), "failure")
 
-    def test_dispatch_reads_the_swift_test_compile_and_post_holds_no_verdict_pending(self):
+    def test_dispatch_reads_the_swift_test_compile_and_no_verdict_fails_it(self):
         self.assertEqual(self.jobs["resolve"]["outputs"]["swift"], "${{ steps.compile-route.outputs.swift }}")
         job = self.jobs["compile-swift-tests"]
         self.assertIn("resolve", job["needs"])
         self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
-        self.assertEqual(job["outputs"]["verdict"], "${{ steps.read.outputs.verdict }}")
+        self.assertNotIn("outputs", job)  # post reads only its result (the outputs guard above)
         read = next(s for s in job["steps"] if s.get("id") == "read")
-        self.assertIn('echo "verdict=$word"', read["run"])
         self.assertNotIn("--no-record 180", read["run"])
         plan = next(s for s in job["steps"] if s.get("id") == "plan")
         self.assertIn("workflow_dispatch", plan["if"])
         self.assertIn("compile_test_plan.py", plan["run"])
+        # the case arm a no-verdict word takes, run in bash: red on a dispatch, a warning on a push
+        body = read["run"]
+        arm = body[body.index("\n  *)\n") + 1:body.index("\nesac")] + "\n"
+        for event, code in (("workflow_dispatch", 1), ("pull_request", 0)):
+            got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                                 env={**os.environ, "word": "none", "why": "", "HEAD_SHA": "a" * 40, "PACKAGES": "CmuxNext",
+                                      "GITHUB_EVENT_NAME": event}, capture_output=True, text=True)
+            self.assertEqual(got.returncode, code, (event, got.stdout, got.stderr))
         post = self.jobs["post"]
         self.assertIn("compile-swift-tests", post["needs"])
         step = next(s for s in post["steps"] if s.get("id") == "status")
         self.assertEqual(step["env"]["SWIFT_TESTS"], "${{ needs.compile-swift-tests.result }}")
-        self.assertEqual(step["env"]["SWIFT_TESTS_WORD"], "${{ needs.compile-swift-tests.outputs.verdict }}")
         verdict = self._verdict(step["run"])
         ok = ("success", "skipped", "skipped", "skipped")
-        self.assertEqual(verdict(*ok, swift="failure", word="fail"), "failure")
-        self.assertEqual(verdict(*ok, swift="success", word="pass"), "success")
-        self.assertEqual(verdict(*ok, swift="success", word="unneeded"), "success")
-        self.assertEqual(verdict(*ok, swift="success", word="fork"), "success")
+        self.assertEqual(verdict(*ok, swift="failure"), "failure")
+        self.assertEqual(verdict(*ok, swift="success"), "success")
         self.assertEqual(verdict(*ok), "success")
-        # the breaker cmux#68175: no record in time ended the job green; that is no verdict, not a pass
-        self.assertEqual(verdict(*ok, swift="success", word="none"), "pending")
-        self.assertEqual(verdict(*ok, swift="success", word="down"), "pending")
-        self.assertEqual(verdict(*ok, swift="success", word="pending"), "pending")
         self.assertEqual(verdict(*ok, swift="cancelled"), "pending")
-        # another check's red stays red
-        self.assertEqual(verdict("success", "skipped", "failure", "skipped", swift="success", word="none"), "failure")
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", swift="cancelled"), "failure")
 
     @staticmethod
     def _verdict(run: str):
@@ -2971,12 +2970,11 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
-                    word: str = "") -> str:
+        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
-                                      "SWIFT_TESTS": swift, "SWIFT_TESTS_WORD": word,
+                                      "SWIFT_TESTS": swift,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
