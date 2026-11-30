@@ -144,9 +144,22 @@ pub(super) async fn person_prompt(
         hub.unsettle_on_person_prompt(s);
     }
     if !agent_message && local_person(conn) {
-        // After its log and its peers' load, which restore the pairs this resumes.
-        hub.pair_peer_logs(s).await;
-        hub.agent_pair_person_prompt(s);
+        // After its log and its peers' load, which restore the pairs this resumes. With every log
+        // read (the usual case) it runs here, before the prompt is kept. A log still to read (a
+        // restart's load pass, a cold chat) is read off the prompt's way: that read took past the
+        // prompt's 5 s answer bound on a loaded Mac, and the person's own answer came back "Not
+        // sent: agent_messages::person_prompt did not finish within 4.9s" (ask-c3692de0ef). The
+        // pairs start over once their logs are read; the prompt never waits on them.
+        if hub.pair_peer_logs_read(s) {
+            hub.agent_pair_person_prompt(s);
+        } else {
+            let (owner, hub, s) = (hub.clone(), hub.clone(), s.clone());
+            // Owned by the hub's scope: its close ends a read still running (check-spawn-owner).
+            owner.scope.spawn_named("person-prompt-pairs", async move {
+                hub.pair_peer_logs(&s).await;
+                hub.agent_pair_person_prompt(&s);
+            });
+        }
     }
 }
 
