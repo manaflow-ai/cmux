@@ -219,7 +219,9 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(STEP["id"], "dispatch")
 
 
-CATCH_UP = yaml.safe_load(WORKFLOW.read_text())["jobs"]["catch-up"]
+# The catch-up runs on the requeue schedule, not inside each dispatched verify run (where the next dispatch cut it).
+REQUEUE = WORKFLOW.with_name("cmux-next-ios-verify-requeue.yml")
+CATCH_UP = yaml.safe_load(REQUEUE.read_text())["jobs"]["catch-up"]
 CATCH_UP_STEP = next(step for step in CATCH_UP["steps"] if step.get("name") == "Rerun the requests a spent rate limit refused")
 
 # `api rate_limit` prints $FAKE_DIR/left; `api .../runs/ID/jobs` prints $FAKE_DIR/jobs, or fails when
@@ -307,6 +309,12 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         self.assertEqual(reran, [])
         self.assertIn("could not read the jobs of run 46298000001", proc.stdout)
         self.assertIn("reran 0 red verify run(s)", summary)
+
+    def test_the_catch_up_is_not_in_the_dispatched_run(self):
+        # In every dispatched run, the next dispatch cancelled it: 24 of 25 `cancelled` runs had a green verify.
+        auto = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        self.assertNotIn("catch-up", auto)
+        self.assertNotIn("concurrency", CATCH_UP)
 
     def test_the_catch_up_reruns_on_the_bot_app_token(self):
         # The rerun spends the cmux bot App's own hour, not the job token's spent pool.

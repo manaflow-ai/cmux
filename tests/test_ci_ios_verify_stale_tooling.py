@@ -108,7 +108,8 @@ class RefusalIsSeen(unittest.TestCase):
         self.assertIn("cmux-ios-verify-base-merge-first $SHA", body)
 
     def test_catch_up_reruns_red_verify_dispatches(self):
-        catch = self.wf.split("  catch-up:", 1)[1]
+        requeue = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-requeue.yml").read_text()
+        catch = requeue.split("  catch-up:", 1)[1]
         self.assertIn("-f event=workflow_dispatch", catch)
         rescue = catch.split("vruns=", 1)[1]
         # A run whose catch-up job was cancelled reads `cancelled` with its verify job red (run 46277597250).
