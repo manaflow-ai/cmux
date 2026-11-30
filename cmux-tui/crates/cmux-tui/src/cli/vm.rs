@@ -1088,21 +1088,27 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     Some(code)
 }
 
-/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler (crate cmux-vm-pool). It talks to
-/// Freestyle, GCE and GitHub with their own credentials (`cmux vm pool --help`), not the VM API's.
+/// `cmux vm pool …` and `cmux vm runner …`: the CI runner pool's tools. They are not part of this
+/// repo; this runs the `cmux-vm-pool` program from PATH (or `$CMUX_VM_POOL_BIN`) with the same words.
 fn run_pool(tail: &[String], output: OutputMode, env: &dyn Fn(&str) -> Option<String>) -> i32 {
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cmux: cannot start the pool client: {error}");
-            return 1;
-        }
-    };
     let mut words = tail.to_vec();
     if output == OutputMode::Json {
         words.push("--json".to_owned());
     }
-    runtime.block_on(cmux_vm_pool::cli::run(&words, env, &mut std::io::stdout().lock()))
+    let program = env("CMUX_VM_POOL_BIN").unwrap_or_else(|| "cmux-vm-pool".to_owned());
+    match std::process::Command::new(&program).args(&words).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "cmux: `cmux vm pool` needs the {program} program, which is not installed here"
+            );
+            127
+        }
+        Err(error) => {
+            eprintln!("cmux: cannot run {program}: {error}");
+            1
+        }
+    }
 }
 
 /// Headless `vm new` with a bootstrap, a machine config or `--wait`: the create's plan with

@@ -148,6 +148,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
 
+      - name: Validate moved crates stay private
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_algo_stays_private.py
+
       - name: Validate Zig-free fleet step lockfiles
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_zig_free_step_lockfiles.py
