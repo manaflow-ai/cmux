@@ -1967,7 +1967,7 @@ fn trim(inbox: &mut Inbox) {
 #[path = "inbox_team_page.rs"]
 mod team_page;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_tests.rs"]
 mod tests;
 

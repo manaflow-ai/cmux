@@ -1940,7 +1940,7 @@ pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;
 
@@ -1970,5 +1970,5 @@ pub(crate) fn v2_handle(config: &Config) -> Option<std::sync::Arc<acpmux_core::l
     Some(std::sync::Arc::new(v2))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod keeps_chats_tests;

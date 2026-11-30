@@ -2077,10 +2077,10 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_resume/tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_resume/turn_completion_tests.rs"]
 mod turn_completion_tests;
