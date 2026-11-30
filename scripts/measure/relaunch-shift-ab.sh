@@ -37,7 +37,7 @@ ab_plan() {
   done
   [[ -n "$merge" ]] || { echo "relaunch-shift-ab: --merge=BRANCH[,BRANCH...] is required (the after arm)" >&2; return 2; }
   IFS=, read -r -a branches <<<"$merge"
-  for b in "${branches[@]}"; do
+  for b in ${branches[@]+"${branches[@]}"}; do
     [[ "$b" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "relaunch-shift-ab: bad branch name '$b'" >&2; return 2; }
   done
   echo "before=$before"
@@ -159,11 +159,11 @@ main() {
     measure_fetch_commit "$root" "$before" || return 1
   fi
   before="$(git rev-parse "$before^{commit}")" || return 1
-  for b in "${merge[@]}"; do ab_fetch_branch "$root" "$b" || return 1; done
+  for b in ${branches[@]+"${branches[@]}"}; do ab_fetch_branch "$root" "$b" || return 1; done
   echo "RELAUNCH-SHIFT-AB-PLAN machine=$(hostname -s) before=$before merge=${merge[*]} bench=${bench[*]-}"
   for arm in before after; do
     if [[ "$arm" == before ]]; then tree="$(ab_make_tree "$root" "$scratch/before" "$before")" || return 1
-    else tree="$(ab_make_tree "$root" "$scratch/after" "$before" "${merge[@]}")" || return 1; fi
+    else tree="$(ab_make_tree "$root" "$scratch/after" "$before" ${branches[@]+"${branches[@]}"})" || return 1; fi
     sha="$(git -C "$tree" rev-parse HEAD)"
     echo "RELAUNCH-SHIFT-AB-ARM $arm $sha"
     # Each arm streams to the step log as it goes (the controller stops a measurement silent for 45 min) and builds
