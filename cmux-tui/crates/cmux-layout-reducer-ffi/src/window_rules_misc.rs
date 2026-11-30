@@ -1,12 +1,13 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
 //! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`): their tables and refusals.
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_sidebar_doc_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`): their tables and refusals.
 
 use cmux_window_rules::{
     appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
     launch, launch_recovery, notification_policy, notifications, onboarding_classic, remote,
-    restore, run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
+    restore, run_banner, screen_share, server, sidebar_doc_drag, sidebar_group_drag,
+    tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -196,8 +197,29 @@ struct RestoreOrder {
     adopted: Option<String>,
 }
 
+/// The facts of a `window_sidebar_doc_drag_*` op (each op reads the fields it needs).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocDragFacts {
+    #[serde(default)]
+    slots: Vec<sidebar_doc_drag::Slot>,
+    #[serde(default)]
+    acceptance: std::collections::HashMap<String, sidebar_doc_drag::Acceptance>,
+    x: Option<f64>,
+    y: Option<f64>,
+    key: Option<String>,
+    after: Option<bool>,
+    top: Option<f64>,
+    bottom: Option<f64>,
+    moving_up: Option<bool>,
+    gap_y: Option<f64>,
+    gap_height: Option<f64>,
+    current: Option<sidebar_doc_drag::Target>,
+    reversing: Option<bool>,
+}
+
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 17] = [
+const DOMAINS: &[&[u8]] = &[
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
@@ -212,6 +234,7 @@ const DOMAINS: [&[u8]; 17] = [
     b"window_server_",
     b"window_crash_",
     b"window_sidebar_group_drag_",
+    b"window_sidebar_doc_drag_",
     b"window_tab_strip_drag_",
     b"window_run_banner_",
     b"window_classic_import_",
@@ -671,6 +694,33 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
+        }
+        // The sidebar document drag's drop rules (the app's `SidebarDragGeometry`): the slot under a point.
+        b"window_sidebar_doc_drag_hit" => {
+            let facts: DocDragFacts = read(request)?;
+            let geometry = sidebar_doc_drag::Geometry::new(&facts.slots, facts.acceptance);
+            json!({ "hit": geometry.hit(facts.x.unwrap_or_default(), facts.y.unwrap_or_default()) })
+        }
+        // A drop right before or after one named slot, if accepted there.
+        b"window_sidebar_doc_drag_beside" => {
+            let facts: DocDragFacts = read(request)?;
+            let geometry = sidebar_doc_drag::Geometry::new(&facts.slots, facts.acceptance);
+            json!({ "hit": geometry.beside(facts.key.as_deref().unwrap_or_default(), facts.after.unwrap_or(false)) })
+        }
+        // The base y a dragged card is hit-tested at (null: the drop stays as it was).
+        b"window_sidebar_doc_drag_edge_y" => {
+            let facts: DocDragFacts = read(request)?;
+            let geometry = sidebar_doc_drag::Geometry::new(&facts.slots, facts.acceptance);
+            json!({ "y": geometry.edge_y(
+                facts.top.unwrap_or_default(),
+                facts.bottom.unwrap_or_default(),
+                facts.x.unwrap_or_default(),
+                facts.moving_up.unwrap_or(false),
+                facts.gap_y,
+                facts.gap_height.unwrap_or_default(),
+                facts.current.as_ref(),
+                facts.reversing.unwrap_or(false),
+            ) })
         }
         // A dragged sidebar group's drop rules (the app's `SidebarGroupDragPlan`): the list's top-level blocks.
         b"window_sidebar_group_drag_blocks" => {

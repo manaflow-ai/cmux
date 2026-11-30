@@ -22,8 +22,8 @@ enum CloudGitHubHandlers {
             let opensBrowser = invocation.allowsViewChange && ActionRunScope.viewChangeAllowed()
             // The cmux GitHub App by default; the machine's own sign-in only when the App, the team's
             // connection or the machine's Cloud agent is not there.
-            let setUp: @MainActor (CloudGitHubSetup.GitIdentity, CloudGitHubApp) async throws -> CloudGitHubSetup.Outcome = { identity, app in
-                try await CloudGitHubSetup.run(identity, app: app == .ready, machine: session.machineID, on: cloud.machineAPI)
+            let setUp: @MainActor (CloudGitHubSetup.GitIdentity, CloudGitHubApp) async throws -> CloudGitHubSetup.Reading = { identity, app in
+                try await CloudGitHubSetup.run(identity, app: app, machine: session.machineID, on: cloud.machineAPI)
             }
             guard CloudHandlers.origin(of: invocation) == .user else {
                 // The caller is the confirmation: it named the machine. It reads the code from the
@@ -31,9 +31,9 @@ enum CloudGitHubHandlers {
                 return CloudHandlers.result("set up GitHub on Cloud machine", context) {
                     let identity = try CloudGitHubSetup.validated(await CloudGitHubSetup.localIdentity())
                     let app = await cloud.gitHubApp()
-                    let outcome = try await setUp(identity, app)
-                    if opensBrowser, outcome.deviceCode != nil { openVerificationPage() }
-                    return CloudGitHubSetup.fields(outcome, identity: identity, fallback: CloudGitHubSetup.fallback(app, outcome))
+                    let reading = try await setUp(identity, app)
+                    if opensBrowser, reading.outcome.deviceCode != nil { openVerificationPage() }
+                    return reading.fields
                 }
             }
             CloudHandlers.runTracked("set up GitHub on Cloud machine", context) {
@@ -53,13 +53,13 @@ enum CloudGitHubHandlers {
                     case let refused: return CloudPresenter.show(CloudStrings.gitHubSetupTitle, refused.message, failed: true, in: CloudHandlers.window(context))
                     }
                 }
-                let outcome = try await setUp(identity, app)
+                let reading = try await setUp(identity, app)
                 // The person clicked Set Up: one browser page, with the code on the clipboard to paste.
-                if let code = outcome.deviceCode {
+                if let code = reading.outcome.deviceCode {
                     CloudPresenter.copy(code)
                     openVerificationPage()
                 }
-                CloudPresenter.show(CloudStrings.gitHubSetupTitle, CloudGitHubSetup.summary(outcome, fallback: CloudGitHubSetup.fallback(app, outcome)),
+                CloudPresenter.show(CloudStrings.gitHubSetupTitle, CloudGitHubSetup.summary(reading.outcome, fallback: reading.fallback),
                                     in: CloudHandlers.window(context))
             }
         }
