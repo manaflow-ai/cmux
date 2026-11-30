@@ -402,7 +402,6 @@ fn cost_per_update_does_not_grow_with_unrelated_rooms() {
     assert_eq!(visited, vec![2, 2], "subscribers visited for two changes");
 }
 
-
 /// Every note a room watcher hears carries its avatar strip (RFD 0141 phase 2): the room's
 /// faces with the watcher's own left out, and who types. Two watchers of one room, drawing
 /// for two people, each miss only themselves.
