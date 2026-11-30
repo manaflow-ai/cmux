@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 8293509448c198fdd85f66b22a173d41c2418cdcbb2eabe3a0529b9f4af19212
+// app-ffi-pin-checksum: 0e45bb893c0a5b5ff6b361d3703bad556a5125eb187a10bba9c6fdf3b45fd1a1
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -259,6 +259,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiCloudModules", targets: ["CmuxNextCloudUI"]),
     // The action catalog's menus host (cmux-ui-actions --shoot): the menu bar, context and main menus it builds.
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
+    // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
+    .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
