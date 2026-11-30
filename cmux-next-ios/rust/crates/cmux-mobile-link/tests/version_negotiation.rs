@@ -117,12 +117,8 @@ async fn pair(
             wire["payload"]["lanes"].as_array_mut().unwrap().push(json!("future-lane-v99"));
             first = serde_json::from_value(wire).expect("additive fields are compatible");
         }
-        let events = SessionEvents {
-            // struct-literal-ok: live receivers have no Default
-            backend: mac.events(),
-            session_id: first.session_id.clone(),
-            session: session.events,
-        };
+        let (backend, session_id) = (mac.events(), first.session_id.clone());
+        let events = SessionEvents { backend, session_id, session: session.events }; // struct-literal-ok: live receivers
         let mac_options = DialOptions {
             resume_registry: Some(Arc::new(ResumeRegistry::default())),
             ..options(mac_reliable, input_lanes.1)
