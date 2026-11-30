@@ -135,7 +135,9 @@ def tooling_checkout(body: str) -> "tuple[int, int] | None":
     """The publication-tooling checkout of a job: `ref: github.sha` into .publish-tooling whose
     whole sparse-checkout value names only paths under scripts/, nothing else (a `/*` line would
     be the whole tree at the workflow's commit). Its span, the one stretch to drop before the build-ref check."""
-    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse-checkout: (.*)\n", body, re.MULTILINE)
+    # `sparse:` is the mirror-checkout action's input (.github/actions/mirror-checkout): the same
+    # scripts-only tree from the host's git mirror, tried before its actions/checkout fallback.
+    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse(?:-checkout)?: (.*)\n", body, re.MULTILINE)
     if not match:
         return None
     indent, value = match.group(1), match.group(2).strip()
@@ -183,6 +185,9 @@ twice = safe + "      - uses: actions/checkout@v4\n        with:\n" + safe + "  
 start, end = tooling_checkout(twice)
 check("${{ github.sha }}" in twice[:start] + twice[end:],
       "dropping the tooling checkout must leave a second checkout that shares its text but adds `/*`")
+check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse: |\n"
+                       "            scripts/ci/x.py\n            /*\n") is None,
+      "a mirror-checkout `sparse:` list with `/*` must not be exempt")
 check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse-checkout: scripts\n") is not None,
       "publish-nightly's `sparse-checkout: scripts` is the tooling checkout")
 
@@ -226,8 +231,10 @@ for name in shipping:
     # sparse checkout of scripts into .publish-tooling, never the build tree.
     if name == "publish-nightly":
         check(tooling is not None, "publish-nightly must check out its publication tooling at github.sha into .publish-tooling")
-    if tooling:
+    # A mirror-first job has two (the mirror step, then its gated fallback): drop each one.
+    while tooling:
         body = body[:tooling[0]] + body[tooling[1]:]
+        tooling = tooling_checkout(body)
     if name in {"build-nightly-app", "build-sign-notarize-nightly"}:
         # Unsigned recovery restores bytes instead of compiling them, using
         # this workflow's controls. Its separate source checkout stays pinned.

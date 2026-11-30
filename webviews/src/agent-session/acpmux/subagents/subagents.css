@@ -145,7 +145,7 @@ button.cv-subagent > :last-child {
   visibility: hidden;
 }
 .cv-subagent-stoppable:has(> .cv-subagent-resume-control) > .cv-subagent > .cv-subagent__time {
-  margin-right: calc(24px + var(--cv-subagent-gap));
+  margin-right: calc(var(--ds-space-fixed-5) + var(--cv-subagent-gap));
 }
 .cv-subagent-stoppable > button.cv-subagent + .cv-subagent__stop {
   right: calc(var(--cv-subagent-inset) + 12px + var(--cv-subagent-gap));
@@ -825,7 +825,7 @@ button.cv-subagent > :last-child {
   height: auto;
   min-height: 28px;
   align-items: flex-start;
-  padding-block: 4px;
+  padding-block: var(--ds-space-fixed-1);
 }
 /* One leading title track, then the time and status tracks, then fixed Stop and chevron tracks. The
    time and status tracks take only what their words need, up to their old fixed widths
@@ -1931,7 +1931,7 @@ button.cv-subagent > :last-child {
   display: inline-flex;
   align-items: center;
   height: var(--acpmux-tray-pull-control-height);
-  padding-inline: calc((var(--acpmux-tray-pull-control-width) - 12px) / 2);
+  padding-inline: calc((var(--acpmux-tray-pull-control-width) - var(--ds-space-fixed-3)) / 2);
   border-radius: var(--ds-radius-control, 6px);
   background: var(--glass-tint, color-mix(in srgb, var(--glass-surface, Canvas) 18%, transparent));
   box-shadow: var(--glass-rim-shadow, inset 0 0 0 var(--cmux-hairline) var(--glass-edge));
@@ -2782,13 +2782,16 @@ button.cv-subagent > :last-child {
   height: var(--acpmux-tray-control);
 }
 /* The lines under the header keep its columns: each mark centred in +'s box, its
-   words at the prompt's start. */
-.acpmux-running-tray .acpmux-agent-line__button > .acpmux-lineage__icon {
+   words at the prompt's start. `:not([data-crown])` as the line grid's own rules above take it: without
+   it they outranked these, so a line's mark kept a 14 px box flush left, its centre 7 px left of +'s and
+   the header's, and its words 10 px short of the prompt's (cmux#68791; the person: "why are these not
+   aligned"). test/hat-line-icon-column.test.ts. */
+.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-lineage__icon {
   box-sizing: border-box;
   width: var(--acpmux-tray-lead-box);
   justify-content: center;
 }
-.acpmux-running-tray .acpmux-agent-line__button > .acpmux-summary-text {
+.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-summary-text {
   margin-left: calc(var(--acpmux-tray-lead-box) + var(--acpmux-tray-lead-gap) + var(--acpmux-tray-indent, 0px));
 }
 

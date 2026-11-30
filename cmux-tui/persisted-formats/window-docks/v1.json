@@ -1,0 +1,20 @@
+{
+  "docks": [
+    {
+      "edge": "bottom",
+      "workspace_key": "workspace-a",
+      "mode": "docked",
+      "extent_permille": 300,
+      "hidden": false
+    },
+    {
+      "edge": "left",
+      "workspace_key": "workspace-b",
+      "mode": "floating",
+      "extent_permille": 250,
+      "hidden": true
+    }
+  ],
+  "dock_orientation": "row_major",
+  "stage_key": "workspace-c"
+}
