@@ -172,7 +172,9 @@ fn base64(bytes: &[u8]) -> String {
         let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
         for i in 0..4 {
             if i <= chunk.len() {
-                out.push(char::from(T.get(((n >> (18 - 6 * i)) & 63) as usize).copied().unwrap_or(b'=')));
+                out.push(char::from(
+                    T.get(((n >> (18 - 6 * i)) & 63) as usize).copied().unwrap_or(b'='),
+                ));
             } else {
                 out.push('=');
             }
