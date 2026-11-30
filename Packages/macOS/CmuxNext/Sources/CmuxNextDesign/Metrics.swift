@@ -270,8 +270,8 @@ public struct Metrics {
     /// Metrics.evenIconLeadingInset(rowHeight: 24, iconSize: 14) // 6: ink 8.2 in, 8.1 from the top
     /// ```
     public static func evenIconLeadingInset(rowHeight: CGFloat, iconSize: CGFloat, scale: CGFloat = 2) -> CGFloat {
-        let pixels = max(scale, 1)
-        return max(0, (((rowHeight - iconSize) / 2 + iconSize / 16) * pixels).rounded() / pixels)
+        memo.core.value("tokens.chrome_pane_even_icon_leading_inset", ["rowHeight": rowHeight, "iconSize": iconSize, "scale": scale],
+                        else: (rowHeight - iconSize) / 2)
     }
     /// The one gap at both ends of a tab strip: from the strip's leading edge (the sidebar or the pane's edge) to the
     /// first tab, and from the last tab to the + button (Lucas 2026-11-15: "the padding is the same for left tab and
