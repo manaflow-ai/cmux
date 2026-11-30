@@ -38,7 +38,6 @@ import Testing
         #expect(channel.knownSent.first?.isEmpty == true)
 
         let before = channel.listBytes
-        let unchangedBefore = channel.unchangedReplies
         let clock = ContinuousClock()
         let started = clock.now
         for _ in 0..<5 { _ = try await sync.listNow() }
