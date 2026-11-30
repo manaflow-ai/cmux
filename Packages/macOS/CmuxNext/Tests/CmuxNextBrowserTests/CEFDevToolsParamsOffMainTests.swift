@@ -190,11 +190,9 @@ import Testing
     /// A round that held the main thread past ``CEFHiddenPageTrim/slowRound`` doubles the gap to the next one, up to
     /// ``CEFHiddenPageTrim/longestGap``; a fast one keeps it.
     @Test func aSlowRoundWidensTheGapToTheNext() async {
-        var clock = ContinuousClock.now
-        let trim = CEFHiddenPageTrim(now: { clock }, hostPressure: { .normal }, hiddenPages: { [] }) { _ in true }
+        let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [] }) { _ in true }
         #expect(trim.gap == CEFHiddenPageTrim.minimumGap)
-        let start = clock
-        clock = start + .seconds(3)
+        let start = ContinuousClock.now
         #expect(CEFHiddenPageTrim.gap(after: .seconds(3), previous: .seconds(60)) == .seconds(120))
         #expect(CEFHiddenPageTrim.gap(after: .milliseconds(20), previous: .seconds(120)) == .seconds(120))
         #expect(CEFHiddenPageTrim.gap(after: .seconds(8), previous: .seconds(1500)) == CEFHiddenPageTrim.longestGap)
