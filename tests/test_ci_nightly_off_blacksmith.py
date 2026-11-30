@@ -50,7 +50,7 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'glaeda-nightly-only-m4pro' }}"
 
 # A runs-on term that can put a nightly job on our own fleet: the owned nightly slot or side lane, the cmux-linux
 # pool, or a picker's owned output (pick-nightly-build-runner, pick-nightly-sign-runner).
@@ -414,8 +414,8 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                         off = {label for label in resolve_labels(runs_on, variables=SWITCH_OFF) if isinstance(label, str)}
                         self.assertFalse({label for label in on - off if "macos" in label.lower()},
                                          f"{path.name}#{name}: the overflow switch adds a macOS label")
-        # The pickers that read the switch are frozen to labels (one_linux_label.py); a few still read it.
-        self.assertGreater(checked, 1)
+        # Every picker that read the switch is frozen to a label (goal linux-pickers-gone), so no runs-on reads it now;
+        # a job that starts reading it again is checked above.
         self.assertEqual(unread, set(OVERFLOW_UNREAD), "an OVERFLOW_UNREAD entry no longer names a job")
 
     def test_the_overflow_rules_fail_on_a_mac_overflow(self) -> None:

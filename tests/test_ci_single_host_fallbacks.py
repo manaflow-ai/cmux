@@ -109,7 +109,7 @@ class SingleHostFallbacks(unittest.TestCase):
         found, lines, bad = references([WORKFLOWS])
         self.assertEqual(bad, [])
         self.assertGreater(len(lines), 100, "the scan read almost no runs-on lines")
-        self.assertTrue({"RUNNER_POOLS", "LINUX_RUNNER", "CI_NIGHTLY_MINI"} <= set(found), sorted(found))
+        self.assertTrue({"RUNNER_POOLS", "CI_NIGHTLY_MINI", "MACOS_RUNNER_26"} <= set(found), sorted(found))
 
     def test_a_new_runs_on_variable_fails_naming_it(self) -> None:
         findings = self.scan({"x.yml": "jobs:\n  a:\n    runs-on: ${{ vars.NEW_X }}\n"})

@@ -249,7 +249,9 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         plan, mac = jobs["fallback-plan"], jobs["mac-fallback"]
         self.assertEqual(plan["needs"], JOB)
         self.assertIn("needs.fallback-plan.outputs.needed == '1'", mac["if"])
-        self.assertIn("macos_15", mac["runs-on"])
+        # A literal since goal linux-pickers-gone: the Linux job hands each row to a fleet Mac step.
+        self.assertIn("'cmux-linux'", mac["runs-on"])
+        self.assertNotIn("vars.", mac["runs-on"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])

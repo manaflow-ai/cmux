@@ -415,9 +415,11 @@ class WorkflowTests(unittest.TestCase):
 
     def test_probe_restates_probe_label(self) -> None:
         runs_on = re.search(r"name: Blacksmith probe\n(?:.*\n)*?\s+runs-on: (.*)", self.text).group(1)
-        self.assertIn("vars.CI_CLOUD_OVERFLOW_SAVED", runs_on)
-        self.assertIn("fromJSON(vars.CI_CLOUD_OVERFLOW_SAVED).probe", runs_on)
-        self.assertIn("fromJSON(vars.RUNNER_POOLS).linux_4", runs_on)
+        # Frozen to its label (goal linux-pickers-gone): the probe names the Blacksmith label it probes, and a
+        # dispatch can still probe another.
+        self.assertIn("inputs.probe_label", runs_on)
+        self.assertIn("'blacksmith-4vcpu-ubuntu-2404'", runs_on)
+        self.assertNotIn("vars.", runs_on)
         self.assertIn(f"name: {switch.PROBE_JOB}\n", self.text)
 
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
