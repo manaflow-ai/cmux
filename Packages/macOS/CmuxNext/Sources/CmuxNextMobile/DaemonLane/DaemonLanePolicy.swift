@@ -101,7 +101,9 @@ public struct DaemonLanePolicy: Sendable {
 
     /// `cmux.protocol/2` operations a phone may send, each with the params it
     /// may carry (cmux-next-ios/SECURITY.md "Workspace pins, order and Clear All
-    /// Notifications" and "Workspace groups"). Every other resource operation
+    /// Notifications" and "Workspace groups"). `sidebar.pin`/`.unpin` name a sidebar
+    /// document item that cmux-mobile-host confirms against the Mac's tree, so this
+    /// lane refuses them too. Every other resource operation
     /// is refused. Group edits name a personal group (`workspace_group.update`,
     /// `.delete`) or place a workspace (`workspace.place`): cmux-mobile-host confirms
     /// those against the Mac's state, so this lane refuses them
