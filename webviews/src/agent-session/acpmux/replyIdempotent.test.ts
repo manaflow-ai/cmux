@@ -20,6 +20,9 @@ import { currentLanguage } from "./i18n";
 import { buildReplyChat, REPLY_PARAGRAPHS, REPLY_SESSION, type ReplyCut } from "./replyReplay.fixture";
 
 let clock: VirtualClock | undefined;
+// The open client, closed in afterEach too: a failed expect skips the test's own close, and the client's
+// window listeners (attention.ts, direct.ts pagehide/online) then leak into the next file.
+let live: { client: { close(): void } } | undefined;
 // connectClient sets `window` to globalThis when there is none (the client's reconnect timers), and the pane's
 // i18n store follows its languagechange. Put back what was there and let the store move its listener off.
 const hadWindow = "window" in globalThis;
@@ -28,6 +31,8 @@ afterAll(() => {
   currentLanguage();
 });
 afterEach(() => {
+  live?.client.close();
+  live = undefined;
   clock?.uninstall();
   clock = undefined;
 });
@@ -57,11 +62,13 @@ async function open(history: EventRecord[]) {
   const daemon = new FakeDaemon();
   daemon.add({ sessionId: REPLY_SESSION, status: "running", updatedAt: 1 }, history);
   const run = await connectClient(daemon, REPLY_SESSION, clock);
+  live = run;
   return { daemon, ...run };
 }
 
 async function close(run: { client: { close(): void } }) {
   run.client.close();
+  live = undefined;
   await clock!.advance(10);
   clock!.uninstall();
   clock = undefined;
