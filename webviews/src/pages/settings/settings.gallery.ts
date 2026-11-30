@@ -10,6 +10,7 @@ import type {
   HostLists,
   ProviderAccount,
   IntegrationRow,
+  McpServersState,
 } from "./ops";
 import { pageDensities, pageDensityPlay } from "../../gallery/pageDensityFixtures";
 import { minutesAgo, GALLERY_NOW } from "../../gallery/clock";
@@ -301,6 +302,33 @@ function linkRow(app: string, path: string, state: IntegrationRow["state"]): Int
   return { id: `link-${app}`, path, state, reason: null, detail: null, error: null };
 }
 
+/** Settings > MCP Servers with one remote server whose sign-in waits for the person. */
+function mcpSigningIn(row: {
+  name: string;
+  address: string;
+  publisher: string;
+  page: string;
+  code: string | null;
+}): McpServersState {
+  return {
+    loading: false,
+    problem: null,
+    servers: [
+      {
+        ...row,
+        kind: "remote",
+        verified: true,
+        state: "signInNeeded",
+        problem: null,
+        scope: "agents",
+        tools: 0,
+        signingIn: true,
+        error: null,
+      },
+    ],
+  };
+}
+
 const variant = (section: string, extra: Omit<SettingsPageVariant, "section"> = {}): SettingsPageVariant => {
   // A section that is neither a category id nor one of its aliases opens General (categoryOf), so
   // a state's steps wait for a card that is never drawn: say which section is wrong instead.
@@ -389,6 +417,28 @@ const variants: Record<string, SettingsPageVariant> = {
   "agent-tools": variant("agents", {
     focus: "agents.cmuxMcp",
     note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
+  }),
+  // Settings > MCP Servers while a sign-in waits for the person. A browser (OAuth) sign-in says it
+  // is waiting; a device-code one (GitHub's kind) shows the code to enter on the page (#69595).
+  "mcp-servers-signing-in-browser": variant("mcpServers", {
+    note: "Linear's browser sign-in is open in a cmux tab; the row says it is waiting for the person.",
+    mcpServers: mcpSigningIn({
+      name: "linear",
+      address: "https://mcp.linear.app/mcp",
+      publisher: "linear.app",
+      page: "https://mcp.linear.app/authorize",
+      code: null,
+    }),
+  }),
+  "mcp-servers-signing-in-device-code": variant("mcpServers", {
+    note: "GitHub's device sign-in is open in a cmux tab; the row shows the code to enter there, selectable.",
+    mcpServers: mcpSigningIn({
+      name: "github",
+      address: "https://api.githubcopilot.com/mcp/",
+      publisher: "github.com",
+      page: "https://github.com/login/device",
+      code: "WDJB-MJHT",
+    }),
   }),
 };
 // A category whose only part is a card behind a Labs setting draws nothing while the lab is off
