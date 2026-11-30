@@ -415,6 +415,7 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
+          IOS_VERIFY_GH_FALLBACK_TOKEN: ${{ github.token }}  # a pool token expires in 1 h; ios_verify retries a 401 on this
           CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with
