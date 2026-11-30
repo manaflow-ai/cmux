@@ -71,11 +71,14 @@ mod linux {
                     return std::process::ExitCode::from(127);
                 }
             };
+        let Some(file) = cstrs.first() else {
+            return std::process::ExitCode::from(127);
+        };
         let mut ptrs: Vec<*const libc::c_char> = cstrs.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: execvp(3) with a NUL-terminated file name and a null-terminated argv of
         // NUL-terminated strings that outlive the call; it returns only on failure.
-        unsafe { libc::execvp(ptrs[0], ptrs.as_ptr()) };
+        unsafe { libc::execvp(file.as_ptr(), ptrs.as_ptr()) };
         let e = io::Error::last_os_error();
         eprintln!("cmux-vmd-guest: spawn {}: {e}", program.to_string_lossy());
         std::process::ExitCode::from(127)
