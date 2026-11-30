@@ -304,17 +304,28 @@ function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else
 /// the first that lists models and can start (Antigravity in the Gemini tab while Gemini CLI fails
-/// its probe, not signed in), else the chat's own, else the first.
+/// its probe, not signed in), else the route the tab is named for while the chat's own is missing here
+/// (Antigravity in the Antigravity tab when neither it nor Gemini CLI is installed), else the chat's own,
+/// else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
   const listsModels = (route: QuickFamily) =>
     !route.launch &&
     !route.note &&
     !route.unavailable &&
     [...route.models, ...route.more].some((model) => !model.disabled);
+  // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
+  // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
+  // 2026-11-30: "it says gemini cli instead of antigravity cli").
+  const runningRoute = tab.routes.find((route) => route.id === running);
+  const named =
+    !runningRoute || runningRoute.notInstalled
+      ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+      : undefined;
   return (
-    tab.routes.find((route) => route.id === running && !route.unavailable) ??
+    tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
     tab.routes.find(listsModels) ??
-    tab.routes.find((route) => route.id === running) ??
+    named ??
+    runningRoute ??
     tab.routes.find((route) => !route.launch && !route.note) ??
     tab.routes[0]!
   );
