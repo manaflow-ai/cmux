@@ -79,3 +79,10 @@ fn flags_parse_as_gh_reads_them() {
     let dangling: Vec<String> = ["api", "-X"].into_iter().map(str::to_owned).collect();
     assert_eq!(parse(&dangling, None).method, "GET");
 }
+
+#[test]
+fn every_pattern_compiles() {
+    for pattern in super::patterns() {
+        assert!(pattern.compiled());
+    }
+}
