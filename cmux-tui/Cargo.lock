@@ -1972,6 +1972,7 @@ dependencies = [
  "base64",
  "block2",
  "cmux-process",
+ "jpeg-encoder",
  "libc",
  "objc2",
  "png",
