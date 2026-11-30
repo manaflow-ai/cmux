@@ -13,14 +13,14 @@ final class RemoteTmuxFindWindowJumper {
     ///
     /// - Parameters:
     ///   - loadsFullHistoryFirst: load the pane's full history before opening search.
-    ///   - reseed: loads the full history.
+    ///   - reseed: loads the full history; nil when a load was already running.
     ///   - isStillTarget: whether the jumped-to pane still has focus.
     ///   - openSearch: opens the pane's find bar on the match.
     /// - Returns: the load, for tests to await; nil when search opened at once.
     @discardableResult
     func jump(
         loadsFullHistoryFirst: Bool,
-        reseed: @escaping @MainActor () async -> RemoteTmuxFullHistorySeedOutcome,
+        reseed: @escaping @MainActor () async -> RemoteTmuxFullHistorySeedOutcome?,
         isStillTarget: @escaping @MainActor () -> Bool,
         openSearch: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
@@ -46,9 +46,10 @@ extension RemoteTmuxFullHistorySearch {
     /// Loads the full history for a find-window jump through this pane's own load, so the
     /// find bar shows the load and a load already running is not started a second time.
     ///
-    /// - Returns: how the load ended. A load that was already running reports `.failed`,
-    ///   so the jump opens the find bar at once and the bar shows that load until it ends.
-    func loadForFindWindowJump() async -> RemoteTmuxFullHistorySeedOutcome {
+    /// - Returns: how the load ended, or nil when a load was already running. The jump then
+    ///   opens the find bar at once, and the bar shows that load until it ends.
+    func loadForFindWindowJump() async -> RemoteTmuxFullHistorySeedOutcome? {
+        guard state != .loading else { return nil }
         _ = await load()
         switch state {
         case let .loaded(historyRows, truncated):

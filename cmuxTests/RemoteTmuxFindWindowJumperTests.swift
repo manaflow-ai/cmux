@@ -124,7 +124,7 @@ import Testing
         let outcome = await search.loadForFindWindowJump()
 
         // That load has not ended, let alone failed.
-        #expect(outcome != .failed)
+        #expect(outcome == nil)
         #expect(search.state == .loading)
         load.release(.loaded(historyRows: 10, truncated: false))
         #expect(await findBarLoad.value)

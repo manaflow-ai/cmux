@@ -89,8 +89,10 @@ extension AppDelegate {
         jumper.jump(
             loadsFullHistoryFirst: hit.isBeyondAttachSeed,
             reseed: { [weak self] in
-                await self?.remoteTmuxController.fullHistorySearch(forSurfaceId: surfaceId)?
-                    .loadForFindWindowJump() ?? .failed
+                guard let search = self?.remoteTmuxController.fullHistorySearch(forSurfaceId: surfaceId) else {
+                    return .failed
+                }
+                return await search.loadForFindWindowJump()
             },
             isStillTarget: { [weak tabManager, weak workspace] in
                 guard let tabManager, let workspace else { return false }
