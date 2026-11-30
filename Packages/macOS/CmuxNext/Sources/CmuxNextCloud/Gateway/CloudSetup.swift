@@ -569,11 +569,9 @@ public final class CloudSetup {
         let nativeClaude = machine != nil && snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
         var nativeGoogleLogins: Set<String> = []
-        if let machine {
-            for agent in ["gemini", "antigravity"] where snapshot.serves(agent) != true {
-                if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
-                    nativeGoogleLogins.insert(agent)
-                }
+        for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
+            if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
+                nativeGoogleLogins.insert(agent)
             }
         }
         let profiles = snapshot.personal?.filter(\.endpointProfile) ?? []
