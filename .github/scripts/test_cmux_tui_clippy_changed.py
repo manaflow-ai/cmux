@@ -391,6 +391,53 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("1 lint(s), not blocking", text)
         self.assertIn("`cmux-tui/crates/a/src/lib.rs:3` clippy::needless_return", text)
 
+    def test_lints_on_changed_lines_fails_on_a_lint_on_a_line_the_change_adds(self) -> None:
+        # Leo, 2026-11-29: "lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        # The fake lint is at crates/a/src/lib.rs:3; the change writes line 3.
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
+        result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=3,col=5,"
+                      "title=clippy clippy%3A%3Aneedless_return (a line this change adds)::", result.stdout)
+        self.assertIn("1 lint(s) on lines this change adds or edits", result.stdout)
+        self.assertEqual([call[1:3] for call in self.calls()][:1], [["--locked", "--keep-going"]],
+                         "the clippy command is the one the check always runs (the warm target's fingerprints)")
+
+    def test_lints_on_changed_lines_passes_a_lint_on_a_line_the_change_does_not_touch(self) -> None:
+        # The base's own lints never block: the change edits line 1, the lint is on line 3.
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base lint")
+        base = self.head()
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n\npub fn b() -> u8 { return 1; }\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+        self.assertIn("::warning file=cmux-tui/crates/a/src/lib.rs,line=3", result.stdout)
+        self.assertIn("no lint on a line this change adds or edits", result.stdout)
+
+    def test_lints_on_changed_lines_judges_a_lint_cargo_stopped_on(self) -> None:
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
+        result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "deny"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("(a line this change adds)", result.stdout)
+
+    def test_without_the_flag_a_lint_on_a_changed_line_still_passes(self) -> None:
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
+        result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_changed_lines_follows_a_rename_and_counts_only_its_edits(self) -> None:
+        self.write("cmux-tui/crates/a/src/old.rs", "".join(f"fn f{i}() {{}}\n" for i in range(20)))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "old")
+        base = self.head()
+        (self.repo / "cmux-tui/crates/a/src/old.rs").unlink()
+        self.change("cmux-tui/crates/a/src/new.rs",
+                    "".join(f"fn f{i}() {{}}\n" if i != 4 else "fn edited() {}\n" for i in range(20)))
+        self.assertEqual(dict(MODULE.changed_lines(self.repo, base)), {"crates/a/src/new.rs": {5}})
+
     def test_the_ratchets_lints_are_neither_printed_nor_annotated_by_the_clippy_run(self) -> None:
         # The clippy run turns them on only so the ratchet's run finds its units fresh; the ratchet judges them.
         self.change("cmux-tui/crates/a/src/lib.rs")
