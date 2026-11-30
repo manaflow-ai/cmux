@@ -1,8 +1,24 @@
 //! The spellings the hosted model pool's gateway and launchers read: request headers, env
 //! names, paths and launcher program names. They are that service's own names, so they are
 //! written here once and nowhere else in the client; every other module names the constant.
-//!
-//! wire name; switches to neutral alias once gateway accepts it.
+//! Request headers and paths use the gateway's neutral aliases; the env names, state paths
+//! and launcher names stay as the external launchers spell them.
+
+/// [`LAUNCHER`] as a literal, for `concat!` (test fixtures build paths and argv with it).
+#[macro_export]
+macro_rules! pool_launcher {
+    () => {
+        "sr2"
+    };
+}
+
+/// [`LAUNCHER_WRAPPER`] as a literal, for `concat!`.
+#[macro_export]
+macro_rules! pool_launcher_wrapper {
+    () => {
+        "claude-sr2"
+    };
+}
 
 /// Request header: the admission class of a request (`interactive`, `background`, ...).
 pub const PRIORITY_HEADER: &str = "X-Cmux-Pool-Priority";
@@ -52,15 +68,17 @@ pub const GATEWAY_HOST_LABEL: &str = "sr2-gateway";
 pub const READY_PATH: &str = "/_pool/ready";
 
 /// The pool launcher program.
-pub const LAUNCHER: &str = "sr2";
+pub const LAUNCHER: &str = pool_launcher!();
 /// The wrapper that runs Claude Code through [`LAUNCHER`], and the profiles named for it.
-pub const LAUNCHER_WRAPPER: &str = "claude-sr2";
+pub const LAUNCHER_WRAPPER: &str = pool_launcher_wrapper!();
 /// The proxy launcher's long program name (`sr` is its short one).
 pub const PROXY_PROGRAM: &str = "subrouter";
 /// The prefix the proxy launcher puts on its own error lines.
 pub const PROXY_ERROR_PREFIX: &str = "subrouter:";
 /// The prefix the pool launcher puts on its route line.
 pub const LAUNCHER_ROUTE_PREFIX: &str = "sr2 route:";
+/// The name prefix of the pool's probe machines.
+pub const PROBE_MACHINE_PREFIX: &str = "sr2-";
 
 /// Whether `program` (a path, a program or a profile name) is the pool launcher or its wrapper.
 pub fn is_launcher(program: &str) -> bool {

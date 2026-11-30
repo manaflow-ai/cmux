@@ -9,7 +9,7 @@
 //!
 //! The verdict is leo-workspace `tools/pool_pool.py` `pressure()`, which that tool writes into its
 //! cache of the gateway's `/_pool/health` (`pool_wire::POOL_CACHE_ENV`, else
-//! `~/.cache/pool-pool/health.json`) each time lane placement or the elastic fleet reads it:
+//! `the pool health cache`) each time lane placement or the elastic fleet reads it:
 //! `{"level": "ok"|"tight"|"shed", "why", "codex_room"}`. acpmux reads that file, never the
 //! gateway, and needs no credential. A file older than [`STALE`] or without a verdict means
 //! no pressure: everything behaves as before.
@@ -85,7 +85,7 @@ fn cache_path() -> Option<PathBuf> {
     }
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
-        .map(|h| PathBuf::from(h).join(".cache/pool-cache/health.json"))
+        .map(|h| PathBuf::from(h).join(cmux_upstream_error::pool_wire::POOL_HEALTH_CACHE))
 }
 
 /// The verdict in the file at `path` now.

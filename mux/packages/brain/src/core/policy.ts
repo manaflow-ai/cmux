@@ -45,6 +45,8 @@ export interface Admission {
 }
 
 type Profile = Record<string, unknown>;
+// Wire name: the proxy launcher's long program name.
+const POOL_PROXY_PROGRAM = "subrouter";
 type Route = "pool" | "direct";
 
 const routeOf = (name: string): Route | undefined => (name === "claude-sr" ? "pool" : name === "claude" ? "direct" : undefined);
@@ -61,7 +63,7 @@ function routeMatches(route: Route, argv: string[]): boolean {
   if (argv.length === 0) return false;
   const exe = basename(argv[0]);
   if (route === "direct") return exe === "claude";
-  return (exe === "sr" || exe === "pool") && argv.length === 3 && argv[1] === "claude" && argv[2] === "proxy";
+  return (exe === "sr" || exe === POOL_PROXY_PROGRAM) && argv.length === 3 && argv[1] === "claude" && argv[2] === "proxy";
 }
 
 function routedToTeamPool(p: Profile): boolean {

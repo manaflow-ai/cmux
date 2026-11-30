@@ -53,13 +53,19 @@ pub fn has_plan_limits(auth: &str, route: &str) -> bool {
 fn launcher(argv: &[String]) -> Option<(&'static str, &'static str)> {
     let program = argv.first().map(|a| a.rsplit('/').next().unwrap_or(a));
     match program {
-        Some("pool") if argv.get(1).is_some_and(|a| a.starts_with("claude")) => {
+        Some(name)
+            if name == cmux_upstream_error::pool_wire::LAUNCHER
+                && argv.get(1).is_some_and(|a| a.starts_with("claude")) =>
+        {
             Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
         }
         // The `claude-pool` wrappers (`~/.local/bin/claude-pool`, `claude-pool-pipe`: a harness
         // profile's command) exec `the pool launcher`: read as Claude's own keychain login, the composer's
         // account card named a chat on pool "Claude subscription" (cmux#63167).
-        Some(name) if name != "pool" && crate::pool_person::is_pool_launcher(name) => {
+        Some(name)
+            if name != cmux_upstream_error::pool_wire::LAUNCHER
+                && crate::pool_person::is_pool_launcher(name) =>
+        {
             Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
         }
         _ if crate::config::is_pool_proxy(argv) => {
@@ -147,7 +153,7 @@ pub fn route_label(found: &Found, route_name: Option<&str>, base_url: Option<&st
     let name = host.split(':').next().unwrap_or(host);
     if base_url.is_some_and(crate::pool_cost_labels::is_pool_gateway) {
         format!("pool gateway ({host})")
-    } else if name.contains("pool") {
+    } else if name.contains(cmux_upstream_error::pool_wire::PROXY_PROGRAM) {
         format!("Model pool ({host})")
     } else if name == "anthropic.com" || name.ends_with(".anthropic.com") {
         format!("Direct ({host})")

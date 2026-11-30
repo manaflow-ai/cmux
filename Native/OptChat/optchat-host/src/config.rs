@@ -18,7 +18,7 @@ pub const BASE_URL_ENV: &str = "OPTCHAT_ANTHROPIC_BASE_URL";
 pub const API_KEY_ENV: &str = "OPTCHAT_ANTHROPIC_API_KEY";
 /// What a base URL gets when no key may go to it: a keyless gateway ignores it, and a real key
 /// must not travel to a host the person did not name for it.
-pub const POOL_PROXY_KEY: &str = "pool";
+pub const POOL_PROXY_KEY: &str = cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN;
 /// The compactor model: Claude Haiku 5.5 (the reference client's), at
 /// `DEFAULT_EFFORT` (section 4.2 uses Sonnet at medium). About half the time
 /// per node and a fraction of the cost; it writes over-long lines more

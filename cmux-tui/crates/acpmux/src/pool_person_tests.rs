@@ -26,16 +26,23 @@ fn a_persons_chat_on_the_gateway_asks_for_the_reserve() {
 #[test]
 fn the_pool_launcher_gets_it_with_no_base_url() {
     assert_eq!(run(&[(PERSON_ENV, "1")], true).as_deref(), Some("X-Cmux-Pool-Priority: person"));
-    assert!(is_pool_launcher("pool"));
-    assert!(is_pool_launcher("/Users/leoli/bin/pool"));
+    assert!(is_pool_launcher(cmux_upstream_error::pool_launcher!()));
+    assert!(is_pool_launcher(concat!("/Users/leoli/bin/", cmux_upstream_error::pool_launcher!())));
     assert!(!is_pool_launcher("claude"));
-    assert!(!is_pool_launcher("/usr/local/bin/pool-helper"));
+    assert!(!is_pool_launcher(concat!(
+        "/usr/local/bin/",
+        cmux_upstream_error::pool_launcher!(),
+        "-helper"
+    )));
     // The app's default chat profile: argv ~/.local/bin/claude-pool, profile
     // claude-pool or claude-pool-pipe, family derived as plain `claude`.
-    assert!(is_pool_launcher("/Users/leoli/.local/bin/claude-pool"));
-    assert!(is_pool_launcher("claude-pool-pipe"));
+    assert!(is_pool_launcher(concat!(
+        "/Users/leoli/.local/bin/",
+        cmux_upstream_error::pool_launcher_wrapper!()
+    )));
+    assert!(is_pool_launcher(concat!(cmux_upstream_error::pool_launcher_wrapper!(), "-pipe")));
     assert!(!is_pool_launcher("claude"));
-    assert!(!is_pool_launcher("claude-poolx"));
+    assert!(!is_pool_launcher(concat!(cmux_upstream_error::pool_launcher_wrapper!(), "x")));
 }
 
 #[test]

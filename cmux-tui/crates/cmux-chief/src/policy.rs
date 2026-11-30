@@ -98,7 +98,7 @@ pub mod harness {
             let exe = basename(first);
             match self {
                 Route::ModelPool => {
-                    matches!(exe.as_str(), "sr" | "pool")
+                    matches!(exe.as_str(), "sr" | cmux_upstream_error::pool_wire::PROXY_PROGRAM)
                         && argv.get(1..).is_some_and(|rest| rest == ["claude", "proxy"])
                 }
                 Route::Direct => exe == "claude",

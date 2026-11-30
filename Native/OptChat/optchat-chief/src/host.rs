@@ -218,7 +218,7 @@ fn trace_codex(paths: &Paths, trace: &crate::trace::Trace, log: &dyn Fn(String))
 
 /// acpmux's profile for Claude Code through the pool launcher gateway
 /// (`~/.config/cmux/harnesses/claude-pool.toml`, command `the pool launcher`).
-pub const POOL_HARNESS: &str = "claude-pool";
+pub const POOL_HARNESS: &str = cmux_upstream_error::pool_wire::LAUNCHER_WRAPPER;
 
 /// The turn sessions' acpmux preset, or None when a turn needs none: on
 /// a Claude harness it carries each turn's system prompt (the cached

@@ -13,8 +13,14 @@ fn a_wrapper_exit_line_does_not_hide_the_real_error() {
 fn the_pool_route_banner_does_not_explain_the_exit() {
     let tail = [
         "claude2: read rotation: context deadline exceeded",
-        "pool route: profile settings name http://127.0.0.1:1; managed settings override it with the pool gateway",
-        "pool route: gateway http://pool-gateway.example:4016",
+        concat!(
+            cmux_upstream_error::pool_launcher!(),
+            " route: profile settings name http://127.0.0.1:1; managed settings override it with the pool gateway"
+        ),
+        concat!(
+            cmux_upstream_error::pool_launcher!(),
+            " route: gateway http://pool-gateway.example:4016"
+        ),
     ];
     let last = tail.iter().rev().map(|l| l.trim()).find(|l| explains_exit(l));
     assert_eq!(last, Some("claude2: read rotation: context deadline exceeded"));

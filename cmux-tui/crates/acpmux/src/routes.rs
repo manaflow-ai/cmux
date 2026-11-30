@@ -2,7 +2,10 @@
 //! including base url etc. profiles … switch from proxy A to proxy B without
 //! quit/restarting"). A route is how a harness reaches its model provider:
 //! data in `<cmux config>/routes/<id>.toml`, never code, secrets only as
-//! references (`keychain:ITEM`, `env:VAR`, `file:/PATH`). acpmux owns the store; the daemon
+//! references (`if text == cmux_upstream_error::pool_wire::PROXY_PROGRAM {
+            return Some(Self::ModelPool);
+        }
+        Self::ALL.iter().copied().find(|k| k.as_str() == text)eychain:ITEM`, `env:VAR`, `file:/PATH`). acpmux owns the store; the daemon
 //! RPC (`_acpmux/route/*`, server/routes.rs) reads and writes it. There is no
 //! `cmux route` command (Leo, 2026-10-21: "literally nobody but us is using
 //! cmux "route" so just removing it is fine").
@@ -112,7 +115,8 @@ pub enum RouteKind {
     DirectSubscription,
     /// The provider's API with a key.
     DirectApiKey,
-    /// A team model pool.
+    /// A team model pool. Configs written before the rename name it [`cmux_upstream_error::pool_wire::PROXY_PROGRAM`].
+    #[serde(rename = "pool", alias = "subrouter")]
     ModelPool,
     /// CLIProxyAPI (an Anthropic/OpenAI-compatible proxy over subscription logins).
     Cliproxyapi,

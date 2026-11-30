@@ -138,7 +138,10 @@ fn verify_launchers_checked(
                 let mut env = claude.env.clone();
                 env.insert("ANTHROPIC_BASE_URL".into(), url.clone());
                 // The server picks the pooled account and ignores the client token.
-                env.insert("ANTHROPIC_AUTH_TOKEN".into(), "pool".into());
+                env.insert(
+                    "ANTHROPIC_AUTH_TOKEN".into(),
+                    cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN.into(),
+                );
                 env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Cmux-Pool-Agent: claude".into());
                 let previous = cfg.harnesses.get(&name).cloned();
                 cfg.harnesses.insert(
@@ -210,7 +213,7 @@ pub(crate) fn launcher_ok(argv: &[String]) -> std::result::Result<(), String> {
     // Warnings (a peer that could not be reached) are not failures.
     let first = cleaned.find(|l| !l.is_empty() && !l.starts_with("warning:")).unwrap_or_default();
     if !out.status.success()
-        || first.starts_with("pool:")
+        || first.starts_with(cmux_upstream_error::pool_wire::PROXY_ERROR_PREFIX)
         || text.to_lowercase().contains("unknown command")
     {
         return Err(format!(

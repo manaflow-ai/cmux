@@ -11,7 +11,7 @@ pub(super) fn explains_exit(line: &str) -> bool {
     }
     // pool names its route at every start, before Claude runs: it says where
     // the harness went, never why it died.
-    if line.starts_with("pool route:") {
+    if line.starts_with(cmux_upstream_error::pool_wire::LAUNCHER_ROUTE_PREFIX) {
         return false;
     }
     !is_wrapper_exit_line(line)

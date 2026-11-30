@@ -256,6 +256,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-disk",
  "cmux-lifeline",
+ "cmux-upstream-error",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -370,6 +371,10 @@ version = "0.1.0"
 dependencies = [
  "cmux-embed",
 ]
+
+[[package]]
+name = "cmux-upstream-error"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-wallpaper"

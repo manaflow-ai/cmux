@@ -1,4 +1,4 @@
-//! pool person priority: a chat a person started asks the pool gateway for the
+    cmux_upstream_error::pool_wire::is_launcher(program)//! pool person priority: a chat a person started asks the pool gateway for the
 //! last usable Claude accounts, so agent lanes that drain the pool never lock
 //! the person out of their own chats (Leo, 2026-11-23: "man i cant even
 //! fucking talk to the gui chats rn cuz of alleged "overload@"). The pool's

@@ -422,6 +422,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-disk",
  "cmux-lifeline",
+ "cmux-upstream-error",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -933,6 +934,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "cmux-upstream-error"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-url-input"

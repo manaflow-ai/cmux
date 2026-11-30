@@ -76,8 +76,12 @@ fn the_route_is_its_name_its_gateway_or_direct() {
         route_label(&pool, None, Some("http://pool-gateway.tail:4016")),
         "pool gateway (pool-gateway.tail:4016)"
     );
-    let sub = found(&[], &[], Some("pool.example"));
-    assert_eq!(route_label(&sub, None, Some("https://pool.example")), "Model pool (pool.example)");
+    let host = format!("{}.example", cmux_upstream_error::pool_wire::PROXY_PROGRAM);
+    let sub = found(&[], &[], Some(&host));
+    assert_eq!(
+        route_label(&sub, None, Some(&format!("https://{host}"))),
+        format!("Model pool ({host})")
+    );
     let api = found(&[], &[], Some("api.anthropic.com"));
     assert_eq!(
         route_label(&api, None, Some("https://api.anthropic.com")),
@@ -96,7 +100,10 @@ fn the_route_is_its_name_its_gateway_or_direct() {
 fn a_launcher_brings_its_own_sign_in_and_route() {
     let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        launcher(&argv(&["/usr/local/bin/pool", "claude"])),
+        launcher(&argv(&[
+            concat!("/usr/local/bin/", cmux_upstream_error::pool_launcher!()),
+            "claude"
+        ])),
         Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
     assert_eq!(
@@ -105,15 +112,18 @@ fn a_launcher_brings_its_own_sign_in_and_route() {
     );
     // The wrapper a harness profile runs (cmux#63167): `claude-pool` execs `the pool launcher`.
     assert_eq!(
-        launcher(&argv(&["/Users/me/.local/bin/claude-pool"])),
+        launcher(&argv(&[concat!(
+            "/Users/me/.local/bin/",
+            cmux_upstream_error::pool_launcher_wrapper!()
+        )])),
         Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
     assert_eq!(
-        launcher(&argv(&["claude-pool-pipe"])),
+        launcher(&argv(&[concat!(cmux_upstream_error::pool_launcher_wrapper!(), "-pipe")])),
         Some(("Model pool (the pool launcher)", "pool (the pool launcher)"))
     );
     // `pool` alone launches Claude only with `claude` after it.
-    assert_eq!(launcher(&argv(&["pool", "health"])), None);
+    assert_eq!(launcher(&argv(&[cmux_upstream_error::pool_launcher!(), "health"])), None);
     assert_eq!(launcher(&argv(&["claude"])), None);
     assert_eq!(launcher(&argv(&["/opt/homebrew/bin/claude"])), None);
 }

@@ -197,7 +197,10 @@ pub(super) fn pool_proxy_plan(
     profile.argv = vec![claude.clone()];
     profile.env.insert("ANTHROPIC_BASE_URL".into(), route);
     // The server picks the pooled account and ignores the client token.
-    profile.env.insert("ANTHROPIC_AUTH_TOKEN".into(), "pool".into());
+    profile.env.insert(
+        "ANTHROPIC_AUTH_TOKEN".into(),
+        cmux_upstream_error::pool_wire::PROXY_AUTH_TOKEN.into(),
+    );
     profile.env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Cmux-Pool-Agent: claude".into());
     Ok((claude, args, profile))
 }

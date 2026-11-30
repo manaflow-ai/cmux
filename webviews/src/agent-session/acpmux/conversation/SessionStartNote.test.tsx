@@ -10,7 +10,7 @@ import { JSDOM } from "jsdom";
 import { translate } from "../i18n";
 import type { AcpmuxSessionStart } from "../model";
 import { SessionStartNote } from "./SessionStartNote";
-import { routeOf } from "./sessionStart";
+import { POOL_HARNESS, routeOf } from "./sessionStart";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -76,7 +76,7 @@ const start = (harness: string): AcpmuxSessionStart => ({
 });
 
 test("the route follows the chat's harness", () => {
-  expect([routeOf("claude-pool"), routeOf("claude-cr"), routeOf("claude"), routeOf(undefined)]).toEqual([
+  expect([routeOf(POOL_HARNESS), routeOf("claude-cr"), routeOf("claude"), routeOf(undefined)]).toEqual([
     "pool",
     "own",
     "own",
@@ -89,7 +89,7 @@ const facts = (container: HTMLElement) => container.querySelector(".cv-session-s
 test("an pool chat says what it runs on in one short line, the whole of it on hover and on a click", async () => {
   const container = installDom();
   resetTranscriptDisclosure();
-  await render(container, start("claude-pool"));
+  await render(container, start(POOL_HARNESS));
   expect(facts(container)).toBe(
     [translate("sessionStart.agent"), "Opus 5.5", translate("sessionStart.routeShort.pool")].join(" · "),
   );
@@ -113,7 +113,7 @@ test("an pool chat says what it runs on in one short line, the whole of it on ho
 test("an pool chat's start is the one facts line: no compaction explainer, no Learn more, no dismiss", async () => {
   const container = installDom();
   resetTranscriptDisclosure();
-  await render(container, start("claude-pool"));
+  await render(container, start(POOL_HARNESS));
   const wrapper = container.firstElementChild!;
   expect(wrapper.children).toHaveLength(1);
   expect(wrapper.firstElementChild!.classList.contains("cv-session-start")).toBe(true);

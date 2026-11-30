@@ -17,6 +17,7 @@
 // helpers the other shards use are unused there.
 #![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+pub use cmux_upstream_error::pool_wire;
 pub mod abi_compat;
 pub mod abi_hello;
 pub mod accept_errors;

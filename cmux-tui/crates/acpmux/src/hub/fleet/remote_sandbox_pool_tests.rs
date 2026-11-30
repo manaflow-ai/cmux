@@ -20,26 +20,35 @@ fn strings(v: &[&str]) -> Vec<String> {
 /// gateway, even when acpmux's own `claude` profile is that same launcher.
 #[test]
 fn pool_runs_claude_on_the_gateway_never_the_launcher() {
-    let pool = profile(&["/Users/l/bin/pool", "claude2"], &[]);
+    let pool =
+        profile(&[concat!("/Users/l/bin/", cmux_upstream_error::pool_launcher!()), "claude2"], &[]);
     assert!(is_pool(&pool.argv));
     let args = strings(&["claude2", "--autocompact", "149745", "-p"]);
-    for claude in [None, Some("/Users/l/bin/pool".to_string()), Some("claude-pool".to_string())] {
+    for claude in [
+        None,
+        Some(concat!("/Users/l/bin/", cmux_upstream_error::pool_launcher!()).to_string()),
+        Some(cmux_upstream_error::pool_launcher_wrapper!().to_string()),
+    ] {
         let (program, out, routed) =
             pool_plan(&pool, args.clone(), claude, Some(GATEWAY.into())).unwrap();
         assert_eq!(program, "claude");
         assert_eq!(out, strings(&["--autocompact", "149745", "-p"]));
         assert_eq!(routed.argv, vec!["claude".to_string()]);
         assert_eq!(routed.env["ANTHROPIC_BASE_URL"], GATEWAY);
-        assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "subrouter2");
+        assert_eq!(
+            routed.env["ANTHROPIC_AUTH_TOKEN"],
+            cmux_upstream_error::pool_wire::LAUNCHER_AUTH_TOKEN
+        );
     }
     let (program, _, _) =
         pool_plan(&pool, args.clone(), Some("/u/.local/bin/claude".into()), Some(GATEWAY.into()))
             .unwrap();
     assert_eq!(program, "/u/.local/bin/claude");
     // The plain `claude` agent word and the `claude-pool` wrapper run the same way.
-    let plain = profile(&["pool", "claude"], &[]);
+    let plain = profile(&[cmux_upstream_error::pool_launcher!(), "claude"], &[]);
     assert!(pool_plan(&plain, strings(&["claude", "-p"]), None, Some(GATEWAY.into())).is_ok());
-    let wrapper = profile(&["/u/.local/bin/claude-pool"], &[]);
+    let wrapper =
+        profile(&[concat!("/u/.local/bin/", cmux_upstream_error::pool_launcher_wrapper!())], &[]);
     let (_, out, _) = pool_plan(&wrapper, strings(&["-p"]), None, Some(GATEWAY.into())).unwrap();
     assert_eq!(out, strings(&["-p"]));
 }
@@ -48,13 +57,15 @@ fn pool_runs_claude_on_the_gateway_never_the_launcher() {
 /// reason, never a launch that hangs.
 #[test]
 fn pool_without_gateway_or_with_other_words_is_refused() {
-    let pool = profile(&["pool", "claude2"], &[]);
+    let pool = profile(&[cmux_upstream_error::pool_launcher!(), "claude2"], &[]);
     let args = strings(&["claude2", "-p"]);
     let why = pool_plan(&pool, args.clone(), None, None).unwrap_err();
     assert!(why.contains(ROUTE_ENV), "{why}");
-    for argv in
-        [&["pool", "codex"][..], &["pool", "claude2", "--account", "a"], &["pool", "claudex"]]
-    {
+    for argv in [
+        &[cmux_upstream_error::pool_launcher!(), "codex"][..],
+        &[cmux_upstream_error::pool_launcher!(), "claude2", "--account", "a"],
+        &[cmux_upstream_error::pool_launcher!(), "claudex"],
+    ] {
         let p = profile(argv, &[]);
         let args: Vec<String> = argv[1..].iter().map(|s| s.to_string()).collect();
         assert!(pool_plan(&p, args, None, Some(GATEWAY.into())).is_err(), "{argv:?}");
@@ -67,11 +78,15 @@ fn pool_without_gateway_or_with_other_words_is_refused() {
 /// The route: the profile's own `pool_wire::LAUNCHER_BASE_URL_ENV` first; only an http(s) URL.
 #[test]
 fn pool_route_reads_the_profile_first() {
-    let p = profile(&["pool", "claude2"], &[(ROUTE_ENV, " http://g:4016 ")]);
+    let p = profile(
+        &[cmux_upstream_error::pool_launcher!(), "claude2"],
+        &[(ROUTE_ENV, " http://g:4016 ")],
+    );
     assert_eq!(route(&p).as_deref(), Some("http://g:4016"));
     let (_, _, routed) = pool_plan(&p, strings(&["claude2"]), None, route(&p)).unwrap();
     assert!(!routed.env.contains_key(ROUTE_ENV));
-    let bad = profile(&["pool", "claude2"], &[(ROUTE_ENV, "g:4016")]);
+    let bad =
+        profile(&[cmux_upstream_error::pool_launcher!(), "claude2"], &[(ROUTE_ENV, "g:4016")]);
     if std::env::var(ROUTE_ENV).is_err() {
         assert_eq!(route(&bad), None);
     }
@@ -88,7 +103,7 @@ fn pool_behind_a_wrapper_runs_claude_through_the_wrapper() {
         "/Users/l/.local/bin/claude-coord-cap",
         "236663",
         "Workflow,ReportFindings,AskUserQuestion",
-        "/Users/l/bin/pool",
+        concat!("/Users/l/bin/", cmux_upstream_error::pool_launcher!()),
         "claude2",
         "--autocompact",
         "150000",
@@ -124,10 +139,28 @@ fn pool_behind_a_wrapper_runs_claude_through_the_wrapper() {
         pool_plan(&p, args, Some("/Users/l/.local/bin/claude".into()), route(&p)).unwrap();
     assert_eq!(out[2], "/Users/l/.local/bin/claude");
     // A flag's value is not a launcher; a wrapper over another pool agent is still refused.
-    assert!(!is_pool(&strings(&["claude", "--settings", "/x/pool"])));
-    let codex = profile(&["/w/claude-coord-cap", "1", "D", "/b/pool", "codex"], &[]);
+    assert!(!is_pool(&strings(&[
+        "claude",
+        "--settings",
+        concat!("/x/", cmux_upstream_error::pool_launcher!())
+    ])));
+    let codex = profile(
+        &[
+            "/w/claude-coord-cap",
+            "1",
+            "D",
+            concat!("/b/", cmux_upstream_error::pool_launcher!()),
+            "codex",
+        ],
+        &[],
+    );
     assert!(
-        pool_plan(&codex, strings(&["1", "D", "/b/pool", "codex"]), None, Some(GATEWAY.into()))
-            .is_err()
+        pool_plan(
+            &codex,
+            strings(&["1", "D", concat!("/b/", cmux_upstream_error::pool_launcher!()), "codex"]),
+            None,
+            Some(GATEWAY.into())
+        )
+        .is_err()
     );
 }

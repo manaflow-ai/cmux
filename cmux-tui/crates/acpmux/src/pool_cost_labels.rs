@@ -31,7 +31,7 @@ pub fn is_pool_gateway(url: &str) -> bool {
     let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (name, port) = host.rsplit_once(':').unwrap_or((host, ""));
     let loopback = matches!(name, "127.0.0.1" | "localhost" | "[::1]");
-    name.split('.').next() == Some("pool-gateway")
+    name.split('.').next() == Some(cmux_upstream_error::pool_wire::GATEWAY_HOST_LABEL)
         || port == "4016"
         || (loopback && port == MODEL_FRONT_PORT)
 }
