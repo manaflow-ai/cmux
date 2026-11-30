@@ -42,3 +42,23 @@ fn an_unknown_kind_is_refused() {
     assert_eq!(code, ERR_INVALID);
     assert_eq!(body, None);
 }
+
+#[test]
+fn new_placement_route_answers_through_the_c_abi() {
+    let mut output = vec![0u8; 256];
+    let mut len = 0usize;
+    let request = br#"{"kind":"browser","op":"column","left":true,"madeInPlace":true,"origin":"cli"}"#;
+    let code = unsafe {
+        cmux_layout_reducer_json(
+            request.as_ptr(),
+            request.len(),
+            c"new_placement_route".as_ptr(),
+            output.as_mut_ptr(),
+            output.len(),
+            &mut len,
+        )
+    };
+    assert_eq!(code, OK);
+    let body: Value = serde_json::from_slice(&output[..len]).unwrap();
+    assert_eq!(body, json!({"ownCreate": false, "agentDriven": true}));
+}

@@ -165,6 +165,52 @@ pub fn plan(request: &Request) -> Plan {
     Plan { op, make }
 }
 
+/// What started the run: the app's `ActionOrigin` raw values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    User,
+    Cli,
+    Mcp,
+    Script,
+    Remote,
+    Page,
+    #[serde(other)]
+    Other,
+}
+
+/// One route question (`new_placement_route`): `kind` (any string; only `browser` is
+/// agent-driven) reaching a plan's `op` for a run from `origin`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteRequest {
+    pub kind: String,
+    #[serde(flatten)]
+    pub op: Op,
+    pub made_in_place: bool,
+    pub origin: Origin,
+}
+
+/// How the kind reaches the place: by its own create (`own_create`), else made here and moved;
+/// and whether the tab made here is marked agent-driven before its first load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Route {
+    pub own_create: bool,
+    pub agent_driven: bool,
+}
+
+/// A browser from the CLI, MCP or a script is agent-driven; its own create at a new tab
+/// (openBrowser) marks it, so only there does it keep the own create. Split Browser does not mark.
+pub fn route(request: &RouteRequest) -> Route {
+    let agent_driven = request.kind == "browser"
+        && matches!(request.origin, Origin::Cli | Origin::Mcp | Origin::Script);
+    Route {
+        own_create: request.made_in_place && !(agent_driven && request.op != Op::Tab),
+        agent_driven,
+    }
+}
+
 #[cfg(test)]
 #[path = "new_placement_tests.rs"]
 mod tests;
