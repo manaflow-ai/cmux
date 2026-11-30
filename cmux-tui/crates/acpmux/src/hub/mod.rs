@@ -609,7 +609,7 @@ pub use peer_row::PeerRow;
 pub use person_hold::PromptTriager;
 pub(crate) use policy_mode::SetRequest;
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
-/// Whether a prompt block is acpmux's lead mark of who wrote it (`prompt_attribution.rs`).
+/// Whether a prompt block is acpmux's lead mark of its writer (`prompt_attribution.rs`).
 pub(crate) use prompt_attribution::is_lead as prompt_attribution_lead;
 pub use prompt_coach::CoachRewriter;
 pub use retention::RetentionRequest;
