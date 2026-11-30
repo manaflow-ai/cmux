@@ -3193,10 +3193,6 @@ struct ContentView: View {
             syncCommandPaletteDebugStateForObservedWindow()
         })
 
-        view = AnyView(view.onChange(of: remoteTmuxFindWindowModel.map { [$0.query] + $0.results.map(\.id) }) { _, _ in
-            syncCommandPaletteDebugStateForObservedWindow()
-        })
-
         view = AnyView(view.onReceive(NotificationCenter.default.publisher(for: .findTmuxWindowRequested)) { notification in
             guard Self.shouldHandleCommandPaletteRequest(
                 observedWindow: observedWindow,
@@ -4061,7 +4057,8 @@ struct ContentView: View {
                     } else if let remoteTmuxFindWindowModel {
                         RemoteTmuxFindWindowView(
                             model: remoteTmuxFindWindowModel,
-                            onDismiss: { dismissRemoteTmuxFindWindow(restoreFocus: true) }
+                            onDismiss: { dismissRemoteTmuxFindWindow(restoreFocus: true) },
+                            onQueryOrResultsChange: { syncCommandPaletteDebugStateForObservedWindow() }
                         )
                     } else {
                         switch commandPaletteMode {

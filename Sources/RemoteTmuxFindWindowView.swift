@@ -8,6 +8,10 @@ import SwiftUI
 struct RemoteTmuxFindWindowView: View {
     @Bindable var model: RemoteTmuxFindWindowModel
     let onDismiss: () -> Void
+    /// Runs when the query or the results change, for the palette's debug snapshot. It is
+    /// observed here, in the panel, so typing and incoming results do not invalidate the
+    /// window's root view.
+    var onQueryOrResultsChange: () -> Void = {}
     @State private var isQueryFocused = true
 
     var body: some View {
@@ -32,6 +36,8 @@ struct RemoteTmuxFindWindowView: View {
             footer
         }
         .onExitCommand(perform: onDismiss)
+        .onChange(of: model.query) { _, _ in onQueryOrResultsChange() }
+        .onChange(of: model.results) { _, _ in onQueryOrResultsChange() }
     }
 
     private var header: some View {
