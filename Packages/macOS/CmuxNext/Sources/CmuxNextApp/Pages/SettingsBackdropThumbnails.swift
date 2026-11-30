@@ -67,8 +67,8 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         let data: Data?
         if let url = selection.thumbnailURL {
             // A side-framed work's tile shows what the window shows: its painting, filled.
-            let work = selection.unplacedWork
-            data = await Task.detached { BackdropImageStore.thumbnailPNG(at: url, work: work) }.value
+            let work = if case .art(let art) = selection { art.workRect } else { BackdropWorkFill.whole }
+            data = await Task.detached { Self.thumbnail(at: url, work: work) }.value
         } else {
             data = await selection.image().flatMap(Self.thumbnail)?.pngDataOffMain()
         }
@@ -82,6 +82,20 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
         guard let currentChoices else { return false }
         allowed = Set(currentChoices().map(\.id))
         return allowed.contains(id)
+    }
+
+    /// A PNG at most 240 pixels wide of the image file at `url`, decoded by ImageIO at that size;
+    /// a video's first frame. Of a side-framed `work`, the part a view of the image's own shape
+    /// shows when the work is aspect-filled over it, as the window shows it (``BackdropWorkFill``).
+    nonisolated static func thumbnail(at url: URL, work: CGRect) -> Data? {
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 240] as CFDictionary
+        guard let image = AppleWallpapers.isVideo(url.path) ? BackdropImageStore.poster(url, maxPixelSize: 240)
+            : CGImageSourceCreateWithURL(BackdropShaderRenderer.prepared(url) as CFURL, nil).flatMap({ CGImageSourceCreateThumbnailAtIndex($0, 0, options) }) else { return nil }
+        let size = CGSize(width: image.width, height: image.height)
+        let part = BackdropWorkFill.shown(work: work, image: size, view: size)
+        let pixels = CGRect(x: part.minX * size.width, y: part.minY * size.height, width: part.width * size.width, height: part.height * size.height)
+        return (work == BackdropWorkFill.whole ? image : image.cropping(to: pixels.integral) ?? image).pngData()
     }
 
     /// A 240-point-wide image, encoded as PNG off the main actor by the caller (the grid shows tiles about 112 points wide on a 2x display).

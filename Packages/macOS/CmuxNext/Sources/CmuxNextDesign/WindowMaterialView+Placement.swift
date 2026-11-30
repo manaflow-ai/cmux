@@ -54,23 +54,18 @@ extension WindowMaterialView {
         let image = artImage?.size ?? .zero
         guard let placement, !placement.isCenteredFill, let shown = placement.layerFrame(image: image, in: bounds) else {
             videoView.place(nil, posterSize: nil)
-            var changed = false
+            // A side-framed work fills the view with its painting alone (``BackdropWorkFill``).
+            let contents = BackdropWorkFill.layerContentsRect(work: shownWork)
+            guard unplacedArtLook != nil || layer.contentsRect != contents else { return }
             if let look = unplacedArtLook {
                 unplacedArtLook = nil
                 artView.autoresizingMask = [.width, .height]
                 artView.frame = bounds
                 artView.layerContentsPlacement = look.placement
                 layer.contentsGravity = look.gravity
-                changed = true
             }
-            // A side-framed work fills the view with its painting alone, aspect-filled by the
-            // layer's own gravity (Leo's read-back: the picture filled only the right half).
-            let contents = BackdropWorkFill.layerContentsRect(work: shownWork)
-            if layer.contentsRect != contents {
-                layer.contentsRect = contents
-                changed = true
-            }
-            if changed { noteGlassSourceChange() }
+            layer.contentsRect = contents
+            noteGlassSourceChange()
             return
         }
         if unplacedArtLook == nil {
@@ -91,11 +86,8 @@ extension WindowMaterialView {
     /// whole art is aspect-filled into ``glassArtFrame``.
     var glassImageFrame: CGRect? {
         guard let image = artImage?.size else { return nil }
-        if unplacedArtLook != nil, let placement, let drawn = placement.drawnFrame(image: image, in: bounds) {
-            return convert(drawn, to: nil)
-        }
-        guard unplacedArtLook == nil, shownWork != BackdropWorkFill.whole,
-              let drawn = BackdropWorkFill.drawnFrame(work: shownWork, image: image, in: artView.frame) else { return nil }
-        return convert(drawn, to: nil)
+        let drawn = unplacedArtLook != nil ? placement?.drawnFrame(image: image, in: bounds)
+            : shownWork == BackdropWorkFill.whole ? nil : BackdropWorkFill.drawnFrame(work: shownWork, image: image, in: artView.frame)
+        return drawn.map { convert($0, to: nil) }
     }
 }

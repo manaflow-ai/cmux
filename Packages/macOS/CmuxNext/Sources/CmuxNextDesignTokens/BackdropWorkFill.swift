@@ -1,45 +1,40 @@
 public import CoreGraphics
 
-/// A part of a picture aspect-filled over a view: how a side-framed work (the painting at full
-/// height on the right of its image, over a blurred, darkened copy of itself) fills the window
-/// with the painting alone when no `appearance.backgroundPlacement` places it. The part comes from
-/// the catalog (`art/manifest.json` `work`, computed by cmux-design-core `art::side_work_rect`); this
-/// is the layout on each resize, beside ``BackdropPlacement``'s.
+/// How a side-framed work (the painting at full height on the right of its image, over a blurred,
+/// darkened copy of itself) fills the window with the painting alone when no
+/// `appearance.backgroundPlacement` places it: the work, as a picture of its own, in
+/// ``BackdropPlacement/centeredFill``. The part comes from the catalog (`art/manifest.json` `work`).
 ///
-/// Rects use a top-left origin, y growing down, unit rects as fractions of the picture, like
-/// ``BackdropPlacement``; the layer and window rects flip them for a bottom-left layer.
+/// The math is Rust's (`cmux-config` `backdrop_work_fill`, the spec and its tests); this is its
+/// mirror for drawing, built on the ``BackdropPlacement`` mirror, because the art layer lays out on
+/// every resize and a call through the app FFI per frame buys nothing. `BackdropWorkFillTests`
+/// checks it against the table the Rust tests write
+/// (`cmux-tui/crates/cmux-config/tests/fixtures/backdrop-work-fill-cases.json`).
+///
+/// Unit rects are fractions of the picture, top-left origin, like ``BackdropPlacement``.
 public nonisolated struct BackdropWorkFill {
     public nonisolated init() {}
-    /// The whole picture: a work that fills its image.
     public static let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-    /// The art layer's `contentsRect` showing `work` (top-left) in a bottom-left layer: its
-    /// gravity, aspect fill, then covers the layer with that part.
+    /// The art layer's `contentsRect` showing `work` in a bottom-left layer (Rust `layer_contents_rect`).
     public static func layerContentsRect(work: CGRect) -> CGRect {
         CGRect(x: work.minX, y: 1 - work.maxY, width: work.width, height: work.height)
     }
 
-    /// The part of the picture a `view`-sized view shows when `work` is aspect-filled over it,
-    /// centered (unit, top-left); the whole picture's part when either has no area.
+    /// The part of the picture a `view`-sized view shows; `work` when either has no area (Rust `shown`).
     public static func shown(work: CGRect, image: CGSize, view: CGSize) -> CGRect {
-        let part = CGSize(width: work.width * image.width, height: work.height * image.height)
-        guard part.width > 0, part.height > 0, view.width > 0, view.height > 0 else { return work }
-        let scale = max(view.width / part.width, view.height / part.height)
-        let seen = CGSize(width: view.width / scale / image.width, height: view.height / scale / image.height)
-        return CGRect(x: work.midX - seen.width / 2, y: work.midY - seen.height / 2, width: seen.width, height: seen.height)
+        guard let seen = BackdropPlacement.centeredFill.visible(image: part(work, image), view: view)?.contents else { return work }
+        return CGRect(x: work.minX + seen.minX * work.width, y: work.minY + seen.minY * work.height,
+                      width: seen.width * work.width, height: seen.height * work.height)
     }
 
-    /// Where the whole picture is drawn in a bottom-left `bounds` when `work` is aspect-filled over
-    /// it (the glass lens's image rect): it runs past the view on the sides the work leaves out.
-    /// Nil when either has no area.
+    /// Where the whole picture is drawn in a bottom-left `bounds` (the glass lens's image rect; Rust `drawn_rect`).
     public static func drawnFrame(work: CGRect, image: CGSize, in bounds: CGRect) -> CGRect? {
-        let part = CGSize(width: work.width * image.width, height: work.height * image.height)
-        guard part.width > 0, part.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
-        let scale = max(bounds.width / part.width, bounds.height / part.height)
-        let size = CGSize(width: image.width * scale, height: image.height * scale)
-        // The work's center sits on the view's center.
-        let minX = bounds.midX - work.midX * size.width
-        let maxY = bounds.midY + work.midY * size.height
-        return CGRect(x: minX, y: maxY - size.height, width: size.width, height: size.height)
+        guard let drawn = BackdropPlacement.centeredFill.drawnFrame(image: part(work, image), in: bounds) else { return nil }
+        let size = CGSize(width: drawn.width / work.width, height: drawn.height / work.height)
+        return CGRect(x: drawn.minX - work.minX * size.width, y: drawn.maxY + work.minY * size.height - size.height,
+                      width: size.width, height: size.height)
     }
+
+    static func part(_ work: CGRect, _ image: CGSize) -> CGSize { CGSize(width: work.width * image.width, height: work.height * image.height) }
 }

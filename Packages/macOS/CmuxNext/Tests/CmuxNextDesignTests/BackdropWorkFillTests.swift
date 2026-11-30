@@ -10,40 +10,45 @@ import Testing
 /// grey blur (Leo's NIGHTLY read-back, van Gogh's Sunflowers). Unplaced, the art layer now shows
 /// the painting alone (the catalog's `work`), aspect-filled over the whole window.
 struct BackdropWorkFillMathTests {
-    /// A work half the image wide, on the right of a 1600x1000 image.
-    static let work = CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
-    static let image = CGSize(width: 1600, height: 1000)
-
-    @Test func theLayerShowsTheWorkFlippedForABottomLeftLayer() {
-        #expect(BackdropWorkFill.layerContentsRect(work: Self.work) == Self.work)
-        let top = CGRect(x: 0.2, y: 0.1, width: 0.6, height: 0.5)
-        #expect(BackdropWorkFill.layerContentsRect(work: top) == CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.5))
-        #expect(BackdropWorkFill.layerContentsRect(work: BackdropWorkFill.whole) == BackdropWorkFill.whole)
+    struct Case: Decodable {
+        let work: [Double]
+        let image: [Double]
+        let view: [Double]
+        let contentsRect: [Double]
+        let shown: [Double]
+        let drawn: [Double]?
     }
 
-    /// A wide view shows a band across the work; a tall one, the work's middle; neither shows
-    /// anything outside it.
-    @Test func everyViewShapeSeesOnlyTheWork() {
-        for view in [CGSize(width: 1600, height: 1000), CGSize(width: 2400, height: 800), CGSize(width: 600, height: 1200)] {
-            let shown = BackdropWorkFill.shown(work: Self.work, image: Self.image, view: view)
-            #expect(shown.minX >= Self.work.minX - 1e-9 && shown.maxX <= Self.work.maxX + 1e-9, "\(view): \(shown)")
-            #expect(shown.minY >= -1e-9 && shown.maxY <= 1 + 1e-9, "\(view): \(shown)")
-            // It touches two opposite edges of the work: aspect fill.
-            #expect(abs(shown.width - Self.work.width) < 1e-9 || abs(shown.height - Self.work.height) < 1e-9)
-            #expect(abs(shown.midX - Self.work.midX) < 1e-9 && abs(shown.midY - Self.work.midY) < 1e-9)
+    struct Fixture: Decodable { let cases: [Case] }
+
+    /// The table the Rust spec (`cmux-config` `backdrop_work_fill`) writes.
+    static func fixture() throws -> Fixture {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let file = root.appendingPathComponent("cmux-tui/crates/cmux-config/tests/fixtures/backdrop-work-fill-cases.json")
+        return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+    }
+
+    static func rect(_ v: [Double]) -> CGRect { CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) }
+
+    /// The mirror matches every Rust case: the layer's contentsRect, the part a view shows, and
+    /// where the whole picture is drawn (Rust's top-left rect, flipped into a bottom-left bounds).
+    @Test func theMirrorMatchesEveryRustCase() throws {
+        let cases = try Self.fixture().cases
+        #expect(cases.count > 10)
+        for item in cases {
+            let work = Self.rect(item.work)
+            let image = CGSize(width: item.image[0], height: item.image[1])
+            let view = CGSize(width: item.view[0], height: item.view[1])
+            BackdropPlacementMathTests.near(BackdropWorkFill.layerContentsRect(work: work), item.contentsRect, "contentsRect \(item.work)")
+            BackdropPlacementMathTests.near(BackdropWorkFill.shown(work: work, image: image, view: view), item.shown, "shown \(item.work) \(item.view)")
+            let drawn = BackdropWorkFill.drawnFrame(work: work, image: image, in: CGRect(origin: .zero, size: view))
+            #expect((drawn == nil) == (item.drawn == nil), "drawn \(item.work) \(item.image) \(item.view)")
+            if let drawn, let want = item.drawn {
+                let flipped = CGRect(x: drawn.minX, y: view.height - drawn.maxY, width: drawn.width, height: drawn.height)
+                BackdropPlacementMathTests.near(flipped, want, "drawn \(item.work) \(item.view)")
+            }
         }
-    }
-
-    /// The glass lens's image rect: the work covers the view, the rest of the image runs past it.
-    @Test func theDrawnImagePutsTheWorkOverTheView() throws {
-        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
-        let drawn = try #require(BackdropWorkFill.drawnFrame(work: Self.work, image: Self.image, in: bounds))
-        let workFrame = CGRect(x: drawn.minX + Self.work.minX * drawn.width, y: drawn.minY,
-                               width: Self.work.width * drawn.width, height: drawn.height)
-        #expect(workFrame.insetBy(dx: -1e-6, dy: -1e-6).contains(bounds))
-        #expect(abs(workFrame.width - bounds.width) < 1e-6)
-        #expect(drawn.minX < bounds.minX)
-        #expect(BackdropWorkFill.drawnFrame(work: Self.work, image: Self.image, in: .zero) == nil)
     }
 
     /// The catalog records the painting of a side-framed work and nothing for one that fills it.

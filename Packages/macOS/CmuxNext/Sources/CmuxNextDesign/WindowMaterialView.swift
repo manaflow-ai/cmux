@@ -69,7 +69,8 @@ public final class WindowMaterialView: NSView {
     /// The art's own gravity and placement while a placement draws it (nil: none does), put back
     /// when it ends.
     var unplacedArtLook: (gravity: CALayerContentsGravity, placement: NSView.LayerContentsPlacement)?
-    /// The shown picture's ``BackdropSelection/unplacedWork``, set with the picture (``showArt(_:)``).
+    /// The part of the shown picture the window shows unplaced (``BackdropArt/workRect``, else
+    /// the whole picture), set with the picture (``showArt(_:)``).
     var shownWork = BackdropWorkFill.whole
     /// Follows `appearance.backgroundPlacement` (``DesignSettings/backgroundPlacements``).
     var placementWatch: Task<Void, Never>?

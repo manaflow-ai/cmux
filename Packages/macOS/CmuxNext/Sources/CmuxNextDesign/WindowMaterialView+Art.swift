@@ -19,7 +19,7 @@ extension WindowMaterialView {
     /// crop the old one.
     func showArt(_ image: NSImage?) {
         artImage = image
-        shownWork = image == nil ? BackdropWorkFill.whole : (loadedSelection?.resolved(dark: loadedDark).unplacedWork ?? BackdropWorkFill.whole)
+        shownWork = if image != nil, case .art(let art) = loadedSelection?.resolved(dark: loadedDark) { art.workRect } else { BackdropWorkFill.whole }
         artView.layer?.contents = artContents(for: image)
         artView.isHidden = hidesArt || artImage == nil
         applyPlacement()
