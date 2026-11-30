@@ -135,11 +135,11 @@ impl SshBootstrapConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 /// `remote-probe` capability: this daemon negotiates each link's CMXR version from the client's
-/// prelude range and frames at it (hq RFD 0224), so any overlap of ranges links.
+/// prelude range and frames at it, so any overlap of ranges links.
 pub const REMOTE_NEGOTIATED_FRAMES_CAPABILITY: &str = "remote-negotiated-frames";
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteProbe {
     pub app: String,
     pub version: String,
