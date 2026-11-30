@@ -1,6 +1,6 @@
 import { authenticate, bearerOf, primaryProject, stackProjects, type Caller } from "./auth.ts"
 import type { Env } from "./env.ts"
-import { cachedIceServers } from "./ice.ts"
+import { cachedIceServers, hopServers } from "./ice.ts"
 import { createTeam, sendTeamInvite, userEmail, userTeams } from "./stack.ts"
 import { audienceOf, judgedAt, parseReport, ReportError } from "./connectivity-alerts.ts"
 import {
@@ -8,8 +8,6 @@ import {
   apnsTopics,
   clean,
   isSealedText,
-  MAILBOX_MAX_HOLD_MS,
-  MAILBOX_TTL_MS,
   MAX_MAILBOX_SEALED,
   notifyFailures,
   notifyLimitKey,
@@ -20,11 +18,24 @@ import {
   turnPushKey,
   wantedKinds,
   notifyTargets,
+  MAILBOX_MAX_HOLD_MS,
+  MAILBOX_TTL_MS,
 } from "./push.ts";
-import { hasIcon, mergePrefs, openStore, PUSH_KINDS, type Device, type Prefs, type PushKind, type Store } from "./store.ts"
+import {
+  hasIcon,
+  mergePrefs,
+  openStore,
+  PUSH_KINDS,
+  type Device,
+  type Prefs,
+  type PushKind,
+  type Store,
+  modelKind as parseModelKind,
+} from "./store.ts";
 import { StoreSchemaError } from "./store-mysql.ts"
 import { userHubName, type Attachment, type HubOwner, type Ingress } from "./team-hub.ts"
 import { RELAY_SUBPROTOCOL, RELAY_TICKET_HEADER } from "./link-relay.ts";
+import { CHUNK_BATCH_MAX_BODY_BYTES, CHUNK_ID, CHUNK_MAX_BYTES, chunkPairName } from "./chunk-cache.ts"
 import { CACHE_VIEWER_HEADER, relayCacheRoomName } from "./relay-cache.ts"
 import { HUB_SUBPROTOCOL, hubRoomName } from "./hub-relay.ts"
 import {
@@ -40,6 +51,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 
 export { TeamHub } from "./team-hub.ts"
 export { LinkRelay } from "./link-relay.ts"
+export { ChunkCache } from "./chunk-cache.ts"
 export { HubRelay } from "./hub-relay.ts"
 export { locationHintFor } from "./placement.ts"
 export { ConnectivityAlertDesk } from "./connectivity-alerts.ts"
@@ -176,6 +188,32 @@ const readJson = async (req: Request): Promise<Record<string, unknown>> => {
     if (typeof v === "object" && v !== null && !Array.isArray(v)) return v as Record<string, unknown>
   } catch {}
   throw new HttpError(400, "bad_request", "body must be a JSON object")
+}
+
+const readBodyAtMost = async (req: Request, maxBytes: number): Promise<ArrayBuffer | null> => {
+  const declared = Number(req.headers.get("content-length"))
+  if (Number.isFinite(declared) && declared > maxBytes) return null
+  if (!req.body) return new ArrayBuffer(0)
+  const reader = req.body.getReader()
+  const parts: Uint8Array[] = []
+  let total = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel()
+      return null
+    }
+    parts.push(value)
+  }
+  const body = new Uint8Array(total)
+  let offset = 0
+  for (const part of parts) {
+    body.set(part, offset)
+    offset += part.byteLength
+  }
+  return body.buffer
 }
 
 /**
@@ -335,7 +373,7 @@ const colo = (req: Request): string | null => {
 
 /** Where a request entered Cloudflare: colo, country and continent codes (`req.cf`), each null when unknown. */
 const ingressOf = (req: Request): Ingress => {
-  const cf = (req as Request & { cf?: { colo?: unknown; country?: unknown; continent?: unknown; latitude?: unknown; longitude?: unknown } }).cf
+  const cf = (req as Request & { cf?: { colo?: unknown; country?: unknown; continent?: unknown; latitude?: unknown; longitude?: unknown; asn?: unknown } }).cf
   const code = (v: unknown) => (typeof v === "string" && /^[A-Z0-9]{2,4}$/.test(v) ? v : null)
   // Rounded to 0.1 degree (about 11 km): enough to place a relay, never a street.
   const deg = (v: unknown, max: number) => {
@@ -343,6 +381,8 @@ const ingressOf = (req: Request): Ingress => {
     return Number.isFinite(n) && Math.abs(n) <= max ? Math.round(n * 10) / 10 : null
   }
   const out: Ingress = { colo: code(cf?.colo), country: code(cf?.country), continent: code(cf?.continent), lat: deg(cf?.latitude, 90), lon: deg(cf?.longitude, 180) }
+  // Its network's AS number: the hub's central region pick keys a user's network pair on it (region-pick.ts).
+  if (typeof cf?.asn === "number" && Number.isInteger(cf.asn) && cf.asn > 0 && cf.asn < 2 ** 32) out.asn = cf.asn
   // The client's netcheck (`?netcheck=wnam:31,enam:72`, PROTOCOL.md "Relay placement"), when it sent one.
   const rtt = parseNetcheck(new URL(req.url).searchParams.get("netcheck"))
   if (rtt) out.rtt = rtt
@@ -379,7 +419,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1"], stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   const bearer = bearerOf(req)
   if (!bearer) return fail(401, "unauthorized", "missing or invalid Stack access token")
@@ -395,7 +435,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (path === "/v1/ice" && method === "GET") {
     await limit(env.ICE_LIMIT, me, "ICE requests")
     const { iceServers: list, ttl, turn } = await t.span("turn", cachedIceServers(env, ctx))
-    return json({ iceServers: list, ttl, turn })
+    return json({ iceServers: list, hopServers: await hopServers(env, ttl), ttl, turn })
   }
 
   const probe = path.match(/^\/v1\/netcheck\/([a-z]+)$/)
@@ -434,6 +474,31 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     // Echo only cmux-relay.v1; the bearer subprotocol is never selected (it would echo the token back).
     if ((req.headers.get("sec-websocket-protocol") ?? "").split(",").some((p) => p.trim() === RELAY_SUBPROTOCOL)) headers.set("x-cmux-relay-subprotocol", "1")
     return t.span("relay", room.fetch("https://link-relay/join", { headers }))
+  }
+
+  const chunk = path.match(/^\/v1\/chunks\/(have|get|[0-9a-fA-F]{64})$/)
+  if (chunk && (method === "PUT" || method === "GET" || method === "POST")) {
+    if ((method === "PUT" || method === "GET") && (chunk[1] === "have" || chunk[1] === "get")) throw new HttpError(405, "method_not_allowed", "method not allowed")
+    if (method === "POST" && chunk[1] !== "have" && chunk[1] !== "get") throw new HttpError(405, "method_not_allowed", "method not allowed")
+    if (env.LINK_RELAY_MODE === "off") return fail(503, "relay_off", "the sealed chunk cache is turned off")
+    const sessionId = (url.searchParams.get("sessionId") ?? req.headers.get("x-cmux-chunk-session") ?? "").toLowerCase()
+    const deviceId = (url.searchParams.get("deviceId") ?? req.headers.get("x-cmux-chunk-device") ?? "").toLowerCase()
+    if (!UUID.test(sessionId) || !UUID.test(deviceId)) throw new HttpError(400, "bad_request", "sessionId and deviceId must be UUIDs")
+    // The device's own relay ticket, as for the relay: another device of the same user cannot pass this one's id.
+    const ticket = req.headers.get(RELAY_TICKET_HEADER)
+    const bound = await t.span("hub", userHub(env, caller).relayPeer(who, sessionId, deviceId, ticket))
+    if (!bound) throw new HttpError(403, "not_in_session", "this device is not a party of that link session")
+    const peer = bound.peer
+    if (chunk[1] !== "have" && chunk[1] !== "get" && (!CHUNK_ID.test(chunk[1]!) || chunk[1] !== chunk[1]!.toLowerCase())) throw new HttpError(400, "bad_request", "chunk id must be 64 lowercase hexadecimal characters")
+    const cache = env.CHUNK_CACHE.get(env.CHUNK_CACHE.idFromName(chunkPairName(me, space, deviceId, peer)), caller.hint ? { locationHint: caller.hint } : undefined)
+    const target = chunk[1] === "have" ? "/have" : chunk[1] === "get" ? "/get" : `/${chunk[1]!.toLowerCase()}`
+    const headers = new Headers(req.headers)
+    headers.set("x-cmux-chunk-device", deviceId)
+    headers.delete("authorization")
+    headers.delete("cookie")
+    const body = method === "PUT" || method === "POST" ? await readBodyAtMost(req, method === "PUT" ? CHUNK_MAX_BYTES : CHUNK_BATCH_MAX_BODY_BYTES) : undefined
+    if (body === null) return fail(413, "payload_too_large", "chunk request body is too large")
+    return t.span("chunks", cache.fetch(`https://chunk-cache${target}`, { method, headers, body }))
   }
 
   const cachePath = path.match(/^\/v1\/relay-cache\/([^/]+)\/(snapshot|delta|catch-up|ack)$/)
@@ -586,6 +651,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       devices: rows.map((d) => ({
         deviceId: d.deviceId,
         kind: d.kind,
+        modelKind: d.modelKind,
         name: d.name,
         teamId: d.teamId,
         createdAt: d.createdAt,
@@ -739,9 +805,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   if (path === "/v1/devices" && method === "POST") {
     const b = await readJson(req)
-    const { deviceId, kind, name, teamId, wgPublicKey, machineId, siblingDeviceIds } = b
+    const { deviceId, kind, name, teamId, wgPublicKey, machineId, modelKind, siblingDeviceIds } = b
     if (typeof deviceId !== "string" || !UUID.test(deviceId.toLowerCase())) throw new HttpError(400, "bad_request", "deviceId must be a UUID")
     if (kind !== "mac" && kind !== "phone") throw new HttpError(400, "bad_request", "kind must be mac or phone")
+    if (modelKind != null && typeof modelKind !== "string") throw new HttpError(400, "bad_request", "modelKind must be a string")
     if (typeof name !== "string" || !name.trim() || name.length > 100) throw new HttpError(400, "bad_request", "name must be 1-100 characters")
     if (typeof teamId !== "string") throw new HttpError(400, "bad_request", "teamId is required")
     if (wgPublicKey !== undefined && wgPublicKey !== null && (typeof wgPublicKey !== "string" || !WG_KEY.test(wgPublicKey)))
@@ -769,6 +836,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         ownerUserId: owner,
         teamId,
         kind,
+        modelKind: parseModelKind(modelKind),
         name: name.trim(),
         wgPublicKey: (wgPublicKey as string | null | undefined) ?? null,
         ...(machineId === undefined ? {} : { machineId: machineId as string })
@@ -802,6 +870,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
         userId: caller.userId,
         projectId: caller.projectId,
         machineId: r.device.machineId,
+        modelKind: r.device.modelKind,
         claimed: r.claimed
       })
     )
@@ -830,7 +899,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (!reachable.has(d.teamId)) return []
         const p = presence.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, teamId: d.teamId, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) } ]
       })
     })
   }
@@ -882,8 +951,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const [device, macs] = await withStore(env, ctx, (s) => Promise.all([s.getDevice(space, deviceId), s.listOwnerMacs(space, me)]))
     if (!device || device.ownerUserId !== me) throw new HttpError(403, "not_owner", "register this device first")
     if (device.teamId !== teamId) throw new HttpError(403, "wrong_team", "device is registered in another team")
-    await t.span("hub", hub.seed(who, { userId: caller.userId, projectId: caller.projectId }, macs.map((m) => ({ deviceId: m.deviceId, name: m.name, teamId: m.teamId, lastSeenAt: m.lastSeenAt, machineId: m.machineId }))))
-    const att: Attachment = { userId: caller.userId, projectId: caller.projectId, deviceId, kind: device.kind, name: device.name, teamId }
+    await t.span("hub", hub.seed(who, { userId: caller.userId, projectId: caller.projectId }, macs.map((m) => ({ deviceId: m.deviceId, name: m.name, teamId: m.teamId, lastSeenAt: m.lastSeenAt, machineId: m.machineId, modelKind: m.modelKind }))))
+    const att: Attachment = { userId: caller.userId, projectId: caller.projectId, deviceId, kind: device.kind, modelKind: device.modelKind, name: device.name, teamId }
     const headers = new Headers({ upgrade: "websocket", "x-cmux-mobile-attachment": JSON.stringify(att), "x-cmux-mobile-owner-key": me, "x-cmux-mobile-space": space, "x-cmux-mobile-ingress": ingress })
     if (subprotocol) headers.set("x-cmux-mobile-subprotocol", "cmux-mobile.v1")
     return t.span("hub", hub.fetch("https://team-hub/signal", { headers }))
@@ -906,7 +975,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       macs: rows.flatMap((d) => {
         if (d.teamId !== teamId || d.ownerUserId !== me) return []
         const p = byId.get(d.deviceId)
-        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...quietOf(p) }]
+        return [{ deviceId: d.deviceId, name: d.name, online: p?.online ?? false, lastSeenAt: later(d.lastSeenAt, p?.lastSeenAt ?? null), ownerUserId: caller.userId, ...machineOf(d), ...(d.modelKind ? { kind: d.modelKind } : {}), ...quietOf(p) }]
       })
     })
   }

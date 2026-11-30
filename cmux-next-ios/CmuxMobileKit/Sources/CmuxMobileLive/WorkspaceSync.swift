@@ -42,7 +42,7 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onTerminalOutput: (@MainActor (String?) -> Void)?
     /// The tabs of each surface in `tree`, built on the first output after it changes.
     @ObservationIgnored private var tabsBySurface: [Int: [String]]?
-    @ObservationIgnored private var client: DaemonClient?
+    private var client: DaemonClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -84,7 +84,7 @@ public final class WorkspaceSync {
     @ObservationIgnored private var titles: [Int: String] = [:]
     /// Title events dropped as repeats (tests).
     @ObservationIgnored private(set) var titleEventsIgnored = 0
-    @ObservationIgnored public private(set) var macID = ""
+    public private(set) var macID = ""
     /// Counts bound `daemon` channels: names the current connection (a new
     /// channel, even to the same Mac, is a new one).
     @ObservationIgnored public private(set) var connectionSerial = 0
@@ -206,7 +206,7 @@ public final class WorkspaceSync {
                 ("list-agents", [:]),
                 ("list-workspaces", listParams),
                 ("list-personal", [:]),
-            ], resources: [("sidebar_layout.get", [:])], deadline: authorizationTimeout + replyTimeout)
+            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
@@ -295,11 +295,12 @@ public final class WorkspaceSync {
                 notePrompt(surface, from: agents.bySurface[surface], to: state)
             }
             agents.bySurface = setup.agents.bySurface
-            if replies.count == Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
+            if replies.count >= Self.setupCount + 2, case .success(let personal) = replies[Self.setupCount],
                case .success(let layout) = replies[Self.setupCount + 1] {
                 // Read on this connection after the subscribe: events before the first of the
-                // two replies are already in it.
-                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data) }.value
+                // replies are already in it. The document (third) is best effort: an older Mac refuses it.
+                let document: Data? = replies.count > Self.setupCount + 2 ? (try? replies[Self.setupCount + 2].get())?.data : nil
+                let next = await Task.detached { Self.arrangement(personal: personal.data, layout: layout.data, document: document) }.value
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -367,11 +368,11 @@ public final class WorkspaceSync {
             onTerminalOutput?(nil)
             drain()
             // The Mac's order and pins came with the setup; a Mac that failed either read
-            // gets them here (`arrangementStale`), and the list is checked once more.
-            Task {
-                guard self.client === client else { return }
-                await refresh()
-            }
+            // gets them here (`arrangementStale`), and the list is checked once more. The check is
+            // registered before bind returns, so a `listNow()` right after joins it instead of
+            // racing a detached start (which made a second list or not by scheduling: run
+            // 46250789336, six unchanged answers for five lists).
+            startRefresh()
         } catch {
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -393,6 +394,29 @@ public final class WorkspaceSync {
         agents.pending = pending
         agents.waitingFor = waitingFor
         agents.chatTitles = chatTitles
+        pendingChanged = true
+        drain()
+    }
+
+    /// ``setPending(_:waitingFor:chatTitles:)`` for the chats in `rows` only (nil: the chat went):
+    /// every other chat's entry stands. A row whose pending and title did not change, with the
+    /// same open asks, costs a lookup, not a pass over every chat.
+    public func setPending(rows: [String: AcpmuxSession?], waitingFor: [String: WorkspaceTab.WaitingFor]) {
+        var changed = agents.waitingFor != waitingFor
+        if changed { agents.waitingFor = waitingFor }
+        for (id, row) in rows {
+            let pending = row.map { $0.pendingPermissions > 0 }
+            let title = row?.title
+            if agents.pending[id] != pending {
+                agents.pending[id] = pending
+                changed = true
+            }
+            if agents.chatTitles[id] != title {
+                agents.chatTitles[id] = title
+                changed = true
+            }
+        }
+        guard changed else { return }
         pendingChanged = true
         drain()
     }
@@ -600,7 +624,18 @@ public final class WorkspaceSync {
             await refreshTask.value
             return
         }
-        guard let client, !initializing else { return }
+        await startRefresh()?.value
+    }
+
+    /// Starts a list now, or asks the one under way to list again; it returns the task a caller
+    /// waits on. Synchronous, so the list is registered before the caller's next suspension.
+    @discardableResult
+    private func startRefresh() -> Task<Void, Never>? {
+        if let refreshTask {
+            dirty = true
+            return refreshTask
+        }
+        guard let client, !initializing else { return nil }
         let projection = projection
         let task = Task { [weak self] in
             guard let self else { return }
@@ -666,7 +701,7 @@ public final class WorkspaceSync {
             } while dirty && !Task.isCancelled
         }
         refreshTask = task
-        await task.value
+        return task
     }
 
     /// Coalesces with an in-flight list and requires a new list after it, so a
@@ -690,7 +725,8 @@ public final class WorkspaceSync {
         arrangementStale = false
         let personal = try? await client.request("list-personal")
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout) }.value
+        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
         arrangement = next
@@ -699,9 +735,10 @@ public final class WorkspaceSync {
     /// The setup batch's requests before the arrangement's two (`prepare`).
     nonisolated static let setupCount = 5
 
-    /// The Mac's order, groups, rooms and pins from `list-personal` and `sidebar_layout.get`
-    /// replies; a missing or failed one leaves its part empty.
-    nonisolated static func arrangement(personal: Data?, layout: Data?) -> SidebarArrangement {
+    /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
+    /// `sidebar_layout.get` replies; a missing or failed one leaves its part empty. Pins come
+    /// from the sidebar document when the Mac answers one (its old layout is frozen then).
+    nonisolated static func arrangement(personal: Data?, layout: Data?, document: Data? = nil) -> SidebarArrangement {
         var next = SidebarArrangement()
         if let personal, let reply = try? check(personal) {
             next.rows = SidebarArrangement.rows(personal: reply)
@@ -709,7 +746,11 @@ public final class WorkspaceSync {
             next.rooms = SidebarArrangement.rooms(personal: reply)
             next.roomPins = SidebarArrangement.roomPins(personal: reply)
         }
-        if let layout, let reply = try? checkResource(layout) {
+        if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
+            next.pins = doc.pins
+            next.documentItems = doc.items
+            next.documentRows = doc.rows
+        } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
         return next

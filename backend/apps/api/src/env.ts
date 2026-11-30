@@ -17,6 +17,7 @@ import type { FeedDO } from "./feed-do.ts"
 import type { UsageMeterDO } from "./usage-meter-do.ts"
 import type { SpendGuardDO } from "./inference/spend-guard-do.ts"
 import type { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
+import type { ClientCensusDO } from "./client-census.ts"
 import type { FreeDeviceDO } from "./inference/free-device-do.ts"
 import type { AutomationRunParams, SchedulerDO } from "./scheduler-do.ts"
 import type { TeamDO } from "./team-do.ts"
@@ -85,6 +86,20 @@ export interface WorkerBindings {
   readonly HAND_RELEASE_BASE?: string
   /** Secret: the hands-only Freestyle key (hand-sandbox.ts is its only reader). Never logged. */
   readonly HAND_FREESTYLE_API_KEY?: string
+  /** Secret: the hands-only E2B key (providers/e2b/hand.ts is its only reader). Set: Chief can make E2B hand sandboxes. Never logged. */
+  readonly HAND_E2B_API_KEY?: string
+  /** The E2B template hand sandboxes start from (default `base`). */
+  readonly HAND_E2B_TEMPLATE?: string
+  /** E2B's API base (default https://api.e2b.dev) and sandbox domain (default e2b.app); a test or a self-hosted E2B sets them. */
+  readonly HAND_E2B_API_URL?: string
+  readonly HAND_E2B_DOMAIN?: string
+  /** Secret: the hands-only Daytona key (providers/daytona/hand.ts is its only reader). Set: Chief can make Daytona hand sandboxes. Never logged. */
+  readonly HAND_DAYTONA_API_KEY?: string
+  /** The Daytona snapshot hand sandboxes start from (unset: Daytona's default) and its target region. */
+  readonly HAND_DAYTONA_SNAPSHOT?: string
+  readonly HAND_DAYTONA_TARGET?: string
+  /** Daytona's API base (default https://app.daytona.io/api). */
+  readonly HAND_DAYTONA_API_URL?: string
   /** The mac-hand classifier's model (hand-classify.ts; default claude-haiku-5-5, else the route's model). */
   readonly HAND_CLASSIFIER_MODEL?: string
   /** The classifier's time limit in ms (at most and by default 8000); a test sets it low to prove the timeout path. */
@@ -105,6 +120,8 @@ export interface WorkerBindings {
   readonly TRAJECTORY_DO: DurableObjectNamespace<TrajectoryDO>
   /** "1": the trajectory routes answer (development, tests). Unset: 404 cloud.trajectory.disabled. */
   readonly CLOUD_TRAJECTORIES_ENABLED?: string
+  /** "1": integration.approval.approve answers (approve-one-call.ts; development, staging and production). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
+  readonly CLOUD_APPROVE_ONE_CALL?: string
   /** One TeamVmDO per team: the team VM record, wake leases, provider calls (plans/cmux-next/team-vm-plan.md S2). */
   readonly TEAM_VM_DO: DurableObjectNamespace<TeamVmDO>
   /**
@@ -176,8 +193,6 @@ export interface WorkerBindings {
   readonly CLOUD_FREESTYLE_SNAPSHOT?: string
   /** Var: provider name prefix; must equal this environment's (cmuxnp-dev-cld-, cmuxnp-stg-cld-, cmuxnp-prod-cld-; FREESTYLE-NAMES) or the provider is off. */
   readonly CLOUD_NAME_PREFIX?: string
-  /** Var (development only): the public coderouter host the coderouter.cmux.internal edge rule forwards to (cloud-coderouter-edge.ts); unset = no rule. */
-  readonly CLOUD_CODEROUTER_EDGE_HOST?: string
   /** Var: comma-separated team ids that get the stub plan and provider calls outside production (P1-1); unset = nobody. */
   readonly CLOUD_ALLOWED_TEAMS?: string
   /** Var: "on" = Cloud machine limits follow the team's paid plan (cloud-entitlements.ts); anything else = off (stub plan only). Production stays off until go-live. */
@@ -288,6 +303,7 @@ export interface WorkerBindings {
   /** The low lane of the Stack read pace (stack-server.ts stackLowReadPace): syncs of never-mirrored teams no person waits on. */
   readonly STACK_READ_LOW_LIMIT?: RateLimit
   /** Secrets per provider; a provider without its secrets reports `configured: false`. */
+  /** Only the fallback: the slug is read from GitHub's GET /app (providers.ts githubAppSlug), so a renamed App needs no change here. */
   readonly GITHUB_APP_SLUG?: string
   readonly GITHUB_APP_CLIENT_ID?: string
   readonly GITHUB_APP_CLIENT_SECRET?: string
@@ -503,6 +519,10 @@ export interface WorkerBindings {
   readonly SPEND_GUARD_DO: DurableObjectNamespace<SpendGuardDO>
   /** The live model catalog (src/models-catalog): one instance "global" holds published versions, kills and scout runs. */
   readonly MODEL_CATALOG_DO?: DurableObjectNamespace<ModelCatalogDO>
+  /** RFD 0224 Phase 6 (src/client-census.ts): one instance "global" counts client versions and refusals, no ids. */
+  readonly CLIENT_CENSUS_DO?: DurableObjectNamespace<ClientCensusDO>
+  /** The floor every client must meet (`client.too_old` below it, header absent passes). Unset: off. */
+  readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */
