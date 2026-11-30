@@ -1,4 +1,7 @@
 public import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// The chat rules in Rust (cmux-tui/crates/cmux-home-rules, area `chat`): a Chief thought's headline
 /// and the Chiefs that answer a message. This package links no Rust binary; each app installs the
@@ -18,7 +21,7 @@ public enum HomeChatRules {
 
     /// Sets the caller every rule below asks; the last install wins.
     public static func install(_ caller: @escaping Caller) {
-        Installed.shared.set(caller)
+        Installed.set(caller)
     }
 
     /// The headline of one of the Chief's thoughts: its last bold heading line, else its last
@@ -50,37 +53,40 @@ public enum HomeChatRules {
     }
 
     private static func ask<In: Encodable, Out: Decodable>(_ op: String, _ input: In) -> Out? {
-        guard let caller = Installed.shared.caller() else { return nil }
+        guard let caller = Installed.caller() else { return nil }
         do {
             let request = try String(decoding: JSONEncoder().encode(input), as: UTF8.self)
             return try JSONDecoder().decode(Out.self, from: Data(caller(op, request).utf8))
         } catch {
-            Installed.shared.report("\(op): \(error)")
+            Installed.report("\(op): \(error)")
             return nil
         }
     }
 
-    private final class Installed: @unchecked Sendable {
-        static let shared = Installed()
-        private let lock = NSLock()
-        private var installed: Caller?
-        private var reported = false
-
-        func set(_ caller: @escaping Caller) {
-            lock.withLock { installed = caller }
+    /// The installed caller, under one lock (the portable `OSAllocatedUnfairLock`, no `@unchecked`).
+    private enum Installed {
+        private struct State: Sendable {
+            var caller: Caller?
+            var reported = false
         }
 
-        func caller() -> Caller? {
-            lock.withLock {
-                if installed == nil { installed = HomeRulesProcess.fallback() }
-                return installed
+        private static let state = OSAllocatedUnfairLock(initialState: State())
+
+        static func set(_ caller: @escaping Caller) {
+            state.withLock { $0.caller = caller }
+        }
+
+        static func caller() -> Caller? {
+            state.withLock { state in
+                if state.caller == nil { state.caller = HomeRulesProcess.fallback() }
+                return state.caller
             }
         }
 
-        func report(_ problem: String) {
-            let first = lock.withLock { () -> Bool in
-                defer { reported = true }
-                return !reported
+        static func report(_ problem: String) {
+            let first = state.withLock { state in
+                defer { state.reported = true }
+                return !state.reported
             }
             if first { FileHandle.standardError.write(Data("HomeChatRules: \(problem)\n".utf8)) }
         }
