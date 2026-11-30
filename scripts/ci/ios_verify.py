@@ -515,7 +515,7 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
 
     No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
-    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    to follow it to the end (cmux-ci --sign-in); dispatch_step bounds its own wait (signed_queue_bound), so its run keeps the others
     waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
     (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
     shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
@@ -624,9 +624,11 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     for a in step["args"]:
         cmd += ["--arg", a]
     wait = None if detach else queue_timeout() if queue_s is None else max(queue_s, 0)
+    if wait and sign_in(step):
+        wait = signed_queue_bound(wait)
     if detach:
         cmd += ["--report-check", report_check_name(step), "--detach"]
-    elif wait and not sign_in(step):
+    elif wait:
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
@@ -646,9 +648,42 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
            "result": "detached" if receipt else
                      "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    if run["result"] == "queued" and sign_in(step) and sid:
+        cancel_signed(sid, step["name"], wait)
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
     return run
+
+
+# A signed pair-e2e step got no --queue-timeout, so it waited in the fleet queue with no bound but the job's: run
+# 46309866218 (11-29 21:02-23:33Z) held a mac-gateway runner 150 min to its timeout-minutes, cancelled with nothing
+# posted, while its pair-e2e shard logged "still queued after 10...140 min" with QUEUE_TIMEOUT=600 and
+# IOS_VERIFY_QUEUE_TIMEOUT_S=3600 set. Now it waits to IOS_VERIFY_QUEUE_TIMEOUT_S, cut so a placed step still has
+# SIGNED_RUN_S (its build and run) before JOB_END_EPOCH, then is cancelled (its session lives in this client, so a
+# step left queued could not sign in later) and parks the head as queued; the requeue sends it again by its key.
+SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 4500)
+SIGNED_QUEUE_MIN_S = 60
+
+
+def signed_queue_bound(wait: int, now: float | None = None) -> int:
+    """Seconds a signed step may wait queued: WAIT, cut to SIGNED_RUN_S before JOB_END_EPOCH, never below 60."""
+    end = (os.environ.get("JOB_END_EPOCH") or "").strip()
+    if end.isdigit():
+        wait = min(wait, int(end) - int(time.time() if now is None else now) - SIGNED_RUN_S)
+    return max(wait, SIGNED_QUEUE_MIN_S)
+
+
+def cancel_signed(sid: str, name: str, wait: int) -> None:
+    """Cancel a signed step that outwaited its queue bound; a failed cancel is reported, never raised."""
+    try:
+        out = subprocess.run(["cmux-ci", "cancel", sid, "--reason",
+                              f"cmux ios verify: signed step queued past {wait} s; the head requeues"],
+                             capture_output=True, text=True, timeout=60)
+        ok = out.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    print(f"ios verify: {name}: step {sid} still queued after {wait} s; "
+          f"{'cancelled' if ok else 'cancel failed'}, the head parks and requeues", file=sys.stderr, flush=True)
 
 
 def run_result(code: int, placed: bool) -> str:
