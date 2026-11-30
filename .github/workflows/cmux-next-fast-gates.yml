@@ -1271,6 +1271,10 @@ jobs:
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
           log="$RUNNER_TEMP/cmux-tui-compile.log"
+          # The step shell is `bash -e`: with pipefail, a first pass that fails ended the step right here, so the -j1
+          # pass below never ran after a SIGKILL (jobs 141558656932, 141560402586, 141565158228, 01Z 2026-11-30).
+          # Each pass's status is read into rc instead.
+          set +e
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
