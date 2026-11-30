@@ -461,6 +461,7 @@ fn skill_of(path: &str) -> &str {
 
 /// One stdio MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct McpServer {
     pub name: String,
     pub command: PathBuf,

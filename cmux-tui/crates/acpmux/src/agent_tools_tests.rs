@@ -209,7 +209,7 @@ fn a_launch_without_servers_removes_the_last_mcp_config() {
         name: crate::acpmux_mcp_names::SERVER_NAME.to_owned(),
         command: "acpmux".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     });
     assert!(with.claude_args(&file).contains(&"--mcp-config".to_owned()));
     assert!(file.is_file());
@@ -259,7 +259,7 @@ fn a_tool_allowlist_reaches_a_standalone_acpmux_server() {
         name: name.to_owned(),
         command: "x".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![
@@ -294,7 +294,7 @@ fn the_agent_server_takes_a_leftover_entrys_name() {
         name: name.to_owned(),
         command: "acpmux".into(),
         args: vec!["acpmux-mcp".into()],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server(ours), server("cmux-forum")],
@@ -318,7 +318,7 @@ fn the_acpmux_server_gets_the_agents_gh_sign_in() {
         name: name.to_owned(),
         command: "x".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
@@ -458,7 +458,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
         name: name.into(),
         command: "/bin/true".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let full = super::materialize(state.path(), |_| true).unwrap();
     let with = super::AgentTools {
@@ -992,7 +992,7 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
         name: name.to_owned(),
         command: "/x".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
@@ -1091,7 +1091,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
         name: name.to_owned(),
         command: "/x".into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
@@ -1387,7 +1387,7 @@ fn an_agent_switched_off_gets_the_answer_off() {
             name: super::CMUX_SERVER.into(),
             command: "/bin/cmux".into(),
             args: vec![],
-            env: vec![],
+            ..Default::default()
         }],
         cmux_for_agents: true,
         ..Default::default()
@@ -1452,7 +1452,7 @@ fn folded_servers_keep_their_instructions() {
         name: name.to_owned(),
         command: "x".into(),
         args: vec![word.to_owned()],
-        env: vec![],
+        ..Default::default()
     };
     let mut tools = super::AgentTools {
         servers: vec![server("cmux", "mcp"), server(crate::offer_mcp::SERVER_NAME, "offer-mcp")],
@@ -1558,7 +1558,7 @@ fn an_unrelated_legacy_named_server_has_an_independent_off_switch() {
         name: name.into(),
         command: command.into(),
         args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server("cmux-agent", "cmux"), server("acpmux", "node")],

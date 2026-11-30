@@ -290,7 +290,7 @@ fn denied_legacy_identity_stays_denied_in_the_generated_direct_mcp_config() {
                 name: crate::acpmux_mcp_names::SERVER_NAME.to_owned(),
                 command: "cmux".into(),
                 args: vec!["acpmux-mcp".into()],
-                env: vec![],
+                ..Default::default()
             }],
             ..Default::default()
         }
