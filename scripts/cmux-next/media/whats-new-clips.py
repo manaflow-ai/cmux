@@ -123,6 +123,8 @@ OPENURL = re.compile(r"[a-z][a-z0-9+.-]*://\S+")
 # Seconds `simctl io recordVideo` has to say it started before the clip is given up.
 RECORD_START_TIMEOUT = 20
 MIN_SECONDS, MAX_SECONDS = 3.0, 8.0
+# The clip steps' waits a spec may add up to: MAX_SECONDS less a second for the commands themselves.
+CLIP_WAITS = MAX_SECONDS - 1
 HOLD, LEAD = 1.2, 0.6
 # ReleaseMediaStore.maxImageBytes: the app drops a larger picture.
 MAX_BYTES = 4 << 20
@@ -147,6 +149,14 @@ PLAN_BEFORE_ONLY = 8
 # A nightly-next tip's nightly.yml push run starts within minutes of the commit; runs created up to this
 # long after the oldest waiting highlight's parent are read for the newest tip at or before it.
 NIGHTLY_TIP_LAG = 6 * 3600
+# The oldest commit whose app builds with the Xcode the tour selects (the macOS 26 pool's line of
+# scripts/ci/xcode-pins.txt, BEFORE_BUILD_FLOOR_XCODE): a before on an older tree is a build the tour
+# cannot finish. Xcode 27.2 (#60808, 2026-11-27) refuses every tree before #61522/#61531
+# (ActionArgument.curatedThemes nonisolated): run 46266408578 (job 141385838445) built the shared before c6ff12463fb (11-27 04:08Z) for six Improved
+# highlights, it failed in SettingDescriptor+Palette.swift:37, and all six befores were lost, as they were
+# on every tour of 11-29. Move both when that pin moves (a test holds them together).
+BEFORE_BUILD_FLOOR = "12b1f9c79ea9017e8f8543399bfaf172f7e65aa2"
+BEFORE_BUILD_FLOOR_XCODE = "27.2"
 AUTO_ROLES = ("after", "before")
 # Spec step keys only `cmux-ci capture` reads: `clip` marks the clip's steps, `record` where its video starts.
 CAPTURE_ONLY_STEP_KEYS = {"clip", "record"}
@@ -190,6 +200,14 @@ def spec_problems(spec: Any) -> list[str]:
         out.append("steps: a list of capture steps")
     elif not any(s.get("clip") is True for s in steps):
         out.append('steps: mark the steps that perform the feature with "clip": true')
+    else:
+        # The clip spans at least its steps' waits, and each command's own time on top: theme-flourishes'
+        # 8 s of waits came to 10.0 s and every run was refused after its whole Mac tour (2026-11-27).
+        waits = sum(s.get("wait", 1) for s in steps if s.get("clip") is True
+                    and isinstance(s.get("wait", 1), (int, float)) and not isinstance(s.get("wait", 1), bool))
+        if waits > CLIP_WAITS:
+            out.append(f"steps: the clip steps wait {waits:g} s; at most {CLIP_WAITS:g}, so the clip fits "
+                       f"{MAX_SECONDS:g} s with its commands' own time")
     crop = spec.get("crop")
     if not (isinstance(crop, list) and len(crop) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in crop)):
         out.append("crop: [x, y, w, h] as fractions of the window")
@@ -917,10 +935,11 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
     if waiting:
         print(f"::notice title=What's New clip::{waiting} more wait for the next nightly")
     shared_before(earlier, root, tips)
-    return rows
+    return [row for row in rows if row["roles"]]
 
 
-def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None) -> None:
+def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None,
+                  floor: str | None = None) -> None:
     """Records every earlier Mac row's before (EARLIER: (its place in highlight_rows, oldest first on the
     first-parent line), row)) on one app: the newest nightly-next tip a nightly built (TIPS(until), newest
     first) at or before the parent of the oldest highlight commit among them, else that parent. It predates
@@ -928,18 +947,35 @@ def shared_before(earlier: list[tuple[int, dict]], root: Path = ROOT, tips=None)
     tour builds one extra app for all of them. One app per before commit drained them at one a nightly while
     several landed a day, and a highlight aged out of the window with no before (5 befores waited on
     2026-11-16). The bare parent can be a commit that never built: 62da55823d7 failed to compile
-    (SetupCardRoute.swift: no JSONValue) on two tours of 2026-11-16 and lost every before both planned."""
+    (SetupCardRoute.swift: no JSONValue) on two tours of 2026-11-16 and lost every before both planned.
+
+    FLOOR (BEFORE_BUILD_FLOOR) is the oldest commit that builds with the tour's Xcode: a row whose parent
+    predates it loses its before role (no tree before its change builds, and sharing one would cost every
+    other row's before too), and the shared app is a tip at or after FLOOR. A FLOOR this checkout does not
+    have (shallow) is no answer."""
+    if not earlier:
+        return
+    floor = BEFORE_BUILD_FLOOR if floor is None else floor
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
+    builds = lambda sha: True
+    if floor and git("cat-file", "-e", f"{floor}^{{commit}}").returncode == 0:
+        builds = lambda sha: sha == floor or git("merge-base", "--is-ancestor", floor, sha).returncode == 0
+    old = [(order, row) for order, row in earlier if not builds(row["before"])]
+    for _, row in old:
+        row["roles"] = [role for role in row["roles"] if role != "before"]
+        print(f"::notice title=What's New clip::{row['id']}: no before; its tree "
+              f"{row.pop('before')[:12]} predates {floor[:12]}, the oldest that builds with this Xcode")
+    earlier = [item for item in earlier if item not in old]
     if not earlier:
         return
     before = min(earlier, key=lambda item: item[0])[1]["before"]
     if tips is not None:
-        git = lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True)
         stamp = git("show", "-s", "--format=%ct", before)
         if stamp.returncode == 0 and stamp.stdout.strip().isdigit():
             for tip in tips(int(stamp.stdout.strip()) + NIGHTLY_TIP_LAG):
                 # A tip outside this checkout's history (past its shallow boundary) is no answer.
                 if tip == before or git("merge-base", "--is-ancestor", tip, before).returncode == 0:
-                    before = tip
+                    before = tip if builds(tip) else before
                     break
             else:
                 print(f"::notice title=What's New clip::no nightly tip at or before {before[:12]}; "

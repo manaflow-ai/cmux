@@ -21,6 +21,18 @@ struct ChatRestingStack: Codable, Equatable {
     static let fallback = ChatRestingStack(height: 96, bottomGap: 80)
 }
 
+/// A transcript's reading place: the row at the top of the visible part, by its row id, and how
+/// far the view is scrolled past that row's top, in points.
+public struct ChatReadingAnchor: Equatable, Sendable {
+    public var row: String
+    public var offset: Double
+
+    public init(row: String, offset: Double) {
+        self.row = row
+        self.offset = offset
+    }
+}
+
 /// View state of one open agent chat, shared by its transcript and its
 /// bottom stack. The pushed `AgentChatScreen` owns one; a workspace tab
 /// (CmuxTabsKit) keeps one per tab so the transcript (the tab's page) and
@@ -34,6 +46,10 @@ public final class AgentChatSurface {
     }
     /// Told when the draft changes: a workspace tab keeps it on disk (`ComposerDraftStore`).
     @ObservationIgnored public var onTextChange: (@MainActor (String) -> Void)?
+    /// Where the reader was when the app last ran (a workspace tab's chat, `LastPlaceMemory`).
+    @ObservationIgnored public var restoreAnchor: ChatReadingAnchor?
+    /// Told when the reader comes to rest: the row at the top, or nil on the newest turn.
+    @ObservationIgnored public var onReadingAnchor: (@MainActor (ChatReadingAnchor?) -> Void)?
     /// The transcript holds its rows as they are (the page is shown as a
     /// small card on the tab grid): streamed changes wait and apply in one
     /// reload when this goes back to false, or on `refreshHeldTranscript()`.
@@ -546,13 +562,6 @@ public struct AgentChatTranscript: View {
                 context.attachmentLoader = AttachmentLoader(load: { [weak source = store.source] attachment in
                     await source?.attachmentData(attachment)
                 }, files: store.source.artifactSource)
-                // A file link in an answer opens its preview, a cmux link what it names; web links open as before.
-                context.openURL = OpenURLAction { url in
-                    if CmuxLinkOpener.shared.open(url) { return .handled }
-                    guard let link = FileLink(url: url) else { return .systemAction }
-                    openFile(link.reference, line: link.line)
-                    return .handled
-                }
             },
             empty: AnyView(AgentChatEmptyState(store: store)),
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,

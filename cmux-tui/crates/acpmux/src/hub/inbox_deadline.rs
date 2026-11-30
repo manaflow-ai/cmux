@@ -234,6 +234,7 @@ impl Hub {
                 report: false,
                 waited: false,
                 gather: false,
+                supersede: None,
                 watch_due: false,
                 at: now_ms(),
                 within: None,

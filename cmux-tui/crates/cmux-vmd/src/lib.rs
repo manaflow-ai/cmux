@@ -10,10 +10,13 @@
 pub mod cmd;
 pub mod console;
 pub mod credproxy;
+pub mod edge;
 pub mod fc;
 pub mod fleet;
 pub mod forward;
 pub mod host;
+pub mod ingress;
+pub mod jail;
 pub mod ledger;
 pub mod net;
 pub mod ownhost;
