@@ -162,3 +162,12 @@ async fn a_forget_that_expired_once_is_asked_again_and_decides_the_move() {
     assert!(matches!(second, TargetSays::NotLanded), "the next lease's ask decides the move");
     assert_eq!(fake.0.lock().unwrap().len(), 2, "each ask is its own hub message");
 }
+
+#[test]
+fn changes_are_applied_only_in_a_fresh_worktree_of_the_pushed_commit() {
+    let repo = json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x"});
+    assert!(carries_into(&json!({"folder": repo, "commit": "c0ffee"})));
+    assert!(!carries_into(&json!({"folder": repo})), "no commit");
+    assert!(!carries_into(&json!({"folder": {"cwd": "/home/x/p"}, "commit": "c0ffee"})));
+    assert!(!carries_into(&json!({"folder": {"home": "p"}, "commit": "c0ffee"})));
+}

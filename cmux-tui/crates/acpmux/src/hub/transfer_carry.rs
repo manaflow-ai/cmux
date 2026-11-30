@@ -148,3 +148,7 @@ pub(super) fn too_old(why: &str, host: &str) -> Option<RpcError> {
         .with_data(json!({"refused": true, "reason": "transfer.target_too_old", "detail": why}))
     })
 }
+
+#[cfg(test)]
+#[path = "transfer_carry_tests.rs"]
+mod tests;

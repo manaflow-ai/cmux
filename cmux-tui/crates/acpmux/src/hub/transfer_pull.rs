@@ -257,6 +257,16 @@ fn plain_relative(path: &str) -> bool {
 }
 
 /// The folder a `move` names, checked before anything is made of it.
+/// Whether `body`'s folder is one changes may be applied in: a fresh worktree of a repo (never a
+/// folder that is already there), with the commit it was pushed at named.
+fn carries_into(body: &Value) -> bool {
+    let worktree = body
+        .get("folder")
+        .and_then(Value::as_object)
+        .is_some_and(|f| f.contains_key("repo") && !f.contains_key("cwd") && !f.contains_key("home"));
+    worktree && body.get("commit").and_then(Value::as_str).is_some_and(|c| !c.is_empty())
+}
+
 fn named_folder(
     folder: &serde_json::Map<String, Value>,
 ) -> Result<crate::cli::session_move_plan::Folder, RpcError> {
@@ -378,8 +388,8 @@ impl Hub {
     }
 
     /// The changes `carry` (`carryPull`) names, pulled over `pages` and applied in `cwd`, the
-    /// worktree this move made: the archive's bytes. Refused for a folder the move did not make
-    /// as a worktree of `commit`, or when they do not apply.
+    /// worktree this move made ([`carries_into`] checked before it was made): the archive's
+    /// bytes. Refused when they do not apply.
     async fn pull_carry(
         &self,
         pages: &mut dyn PageSource,
@@ -388,16 +398,7 @@ impl Hub {
         body: &Value,
         cwd: &str,
     ) -> Result<u64, RpcError> {
-        let worktree = body
-            .get("folder")
-            .and_then(Value::as_object)
-            .is_some_and(|f| f.contains_key("repo") && !f.contains_key("cwd"));
         let commit = body.get("commit").and_then(Value::as_str).unwrap_or("");
-        if !worktree || commit.is_empty() {
-            return Err(RpcError::invalid_params(
-                "move: uncommitted changes go only into a worktree of the pushed commit",
-            ));
-        }
         let (base, archive) = transfer_carry::pull(pages, carry, transfer_id, commit).await?;
         let bytes = archive.len() as u64;
         let there = cwd.to_owned();
@@ -459,6 +460,12 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
+        let carry = body.get("carryPull").filter(|p| p.is_object());
+        if carry.is_some() && !carries_into(body) {
+            return Err(RpcError::invalid_params(
+                "move: uncommitted changes go only into a worktree of the pushed commit",
+            ));
+        }
         let answer = |mut moved: Value| {
             for key in ["branch", "commit"] {
                 if let Some(v) = body.get(key).and_then(Value::as_str) {
@@ -501,7 +508,7 @@ impl Hub {
         }
         // Uncommitted changes (`transfer_carry.rs`): applied in the folder made above before the
         // chat is imported, so a failure refuses the move and the source gives the chat back.
-        let carried = match body.get("carryPull").filter(|p| p.is_object()) {
+        let carried = match carry {
             Some(carry) => Some(self.pull_carry(&mut pages, carry, transfer_id, body, &cwd).await?),
             None => None,
         };
