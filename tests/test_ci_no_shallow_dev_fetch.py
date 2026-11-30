@@ -96,6 +96,8 @@ OWN_REPOSITORY = {
     "scripts/measure/screen-stream-eval/rate-sweep.py": "build_all fetches into its own work/src, which it `git init`s on its first run",
     "scripts/cmux-next/swift-logic-pr-status.py":
         "merge_base and swift_trees fetch only into `git init --bare` repositories partial_repo just made in its work dir",
+    "scripts/ios-live/host.sh": "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` "
+                                "cache repository the ios-live boot script makes for it (scripts/ios-live/ios-live)",
     "scripts/ci/ci_receipt.py": "the compare read fetches only into a `git init --bare` temporary repository it just made",
     "scripts/cmux-next/media/whats-new-clips.py":
         "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
