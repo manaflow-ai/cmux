@@ -16,16 +16,6 @@ use crate::agent_credentials::{AgentCredential, Family};
 use crate::store::ClaudeTokenRecovery;
 
 impl Hub {
-    /// `credential`, the one the Mac sent with a new or forked chat, held for its first spawn and
-    /// kept in the kernel's user keyring from the start (`kept_credential.rs`): a daemon restart
-    /// before the first reply (an update's, a service restart) reads it back. Memory only else.
-    pub(crate) fn hold_sent_credential(session: &Session, credential: Option<AgentCredential>) {
-        if let Some(credential) = &credential {
-            crate::kept_credential::keep(&session.id, credential);
-        }
-        *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
-    }
-
     /// After a daemon restart, the credential the adopted agent `harness_pid` of `session` was
     /// launched on (`agent_credentials::recovered`), held again for its next start. A credential
     /// already held (one the Mac sent since) stays. Its family was checked when it was applied, and
@@ -51,18 +41,19 @@ impl Hub {
         };
         let names: Vec<&str> = credential.names().collect();
         tracing::info!(session = %session.id, ?names, "the adopted agent's launch credential is held again");
-        // Kept from now on too: an agent of an older daemon's that ends before the next restart.
-        crate::kept_credential::keep(&session.id, &credential);
         *held = Some(credential);
+        drop(held);
+        self.keep_held_credential(session);
         true
     }
 
-    /// A chat's held credential, kept in the kernel's user keyring from its delivery until it is
-    /// withdrawn or the chat is purged (`kept_credential.rs`): a daemon that ends any way (an
-    /// update's restart, a crash, a service restart before its agent even started) no longer
-    /// takes it along. Called again at each hibernation, which renews the kernel's timeout.
-    /// None for a withdrawn credential or the machine's Claude login. Names only are logged.
-    pub(crate) fn keep_delivered_credential(&self, session: &Session) {
+    /// A chat's held credential, kept in the kernel's user keyring for as long as it is held
+    /// (`kept_credential.rs`): a daemon that ends or hands off before an agent carries it (a
+    /// chat whose first start has not run yet, one asleep, one whose agent crashed) no longer
+    /// takes it along (cmux#57418: a fresh Cloud chat's first reply said "lost the Claude
+    /// sign-in"). Called wherever a credential becomes held. None for a withdrawn credential or
+    /// the machine's Claude login. Names only are logged.
+    pub(crate) fn keep_held_credential(&self, session: &Session) {
         if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
             return;
         }
@@ -72,12 +63,10 @@ impl Hub {
         }
     }
 
-    /// A chat loaded after a daemon restart that was delivered a credential (`owner_credential`):
-    /// the one its last daemon kept for it (`keep_delivered_credential`), held again for its next
-    /// start, whether it was asleep or its agent had not started or had ended (cmux#57418: an
-    /// AutoCloud chat's first reply said "lost the Claude sign-in your Mac sent"). An adopted
-    /// agent's own word (`hold_launch_credential`) later replaces nothing: one held already
-    /// stays. A withdrawn one or the machine's Claude login takes none. Whether one was.
+    /// A chat loaded after a daemon restart or handoff: the credential its last daemon kept for
+    /// it (`keep_held_credential`), held again for its next start. Only a chat that says the
+    /// owner sent it one (`owner_credential`), so a recreated id never takes an old one. One held
+    /// already stays; a withdrawn one or the machine's Claude login takes none. Whether one was.
     pub(crate) fn restore_kept_credential(&self, session: &Session) -> bool {
         if session.read_meta(|meta| {
             !meta.owner_credential || meta.credential_withdrawn || uses_claude_machine_login(meta)
@@ -90,7 +79,7 @@ impl Hub {
         }
         let Some(credential) = crate::kept_credential::read(&session.id) else { return false };
         let names: Vec<&str> = credential.names().collect();
-        tracing::info!(session = %session.id, ?names, "a hibernated chat's kept launch credential is held again");
+        tracing::info!(session = %session.id, ?names, "a chat's kept launch credential is held again");
         *held = Some(credential);
         true
     }
@@ -148,8 +137,9 @@ impl Hub {
         }
         let names: Vec<&str> = credential.names().collect();
         tracing::info!(session = %session.id, ?names, "the adopted agent's host said its launch credential; held again");
-        crate::kept_credential::keep(&session.id, &credential);
         *held = Some(credential);
+        drop(held);
+        self.keep_held_credential(session);
         true
     }
 
@@ -399,8 +389,6 @@ impl Hub {
             if changed && credential.family() == Family::Copilot {
                 crate::agent::copilot_auth::remove_session(&session.id);
             }
-            // The newest delivery is what a restart reads back (`keep_delivered_credential`).
-            crate::kept_credential::keep(&session.id, &credential);
             *held = Some(credential.clone());
         };
         // A start waiting for it goes on now (`owner_credential_ready`).
@@ -409,6 +397,7 @@ impl Hub {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
             self.save_meta(&session);
         }
+        self.keep_held_credential(&session);
         if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }

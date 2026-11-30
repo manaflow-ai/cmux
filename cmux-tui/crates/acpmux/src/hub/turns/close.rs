@@ -186,6 +186,11 @@ impl Hub {
             // A starting agent ends on the stop count and releases its launch directory.
             crate::agent::copilot_auth::remove_legacy_session(&session.id);
         }
+        // A closed chat's kept credential goes (`kept_credential.rs`); a chat an import replaces
+        // keeps it for the copy that takes its id.
+        if !session.replaced.load(Ordering::SeqCst) {
+            crate::kept_credential::forget(&session.id);
+        }
         {
             let mut credential = session.credential.lock().unwrap_or_else(|e| e.into_inner());
             if credential
@@ -193,12 +198,7 @@ impl Hub {
                 .is_some_and(|c| c.family() == crate::agent_credentials::Family::Copilot)
             {
                 *credential = None;
-                crate::kept_credential::forget(&session.id);
             }
-        }
-        // A purged chat is never started again: its kept credential goes (`kept_credential.rs`).
-        if purge {
-            crate::kept_credential::forget(&session.id);
         }
         // The session's Claude Code MCP config holds the helper token.
         crate::agent_tools::remove_mcp_config(&crate::config::home(), &session.id);

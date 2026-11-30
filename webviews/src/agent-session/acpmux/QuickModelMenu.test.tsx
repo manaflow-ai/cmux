@@ -1112,7 +1112,7 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   };
   const tabs = familyTabs([gemini, antigravity]);
   expect(tabs.map((tab) => [tab.key, tab.name, tab.mark, tab.routes.map((route) => route.id)])).toEqual([
-    ["gemini", "Antigravity", "antigravity", ["gemini", "antigravity"]],
+    ["gemini", "Antigravity", "gemini", ["gemini", "antigravity"]],
   ]);
   // The tab opens on the route that can start: Gemini CLI failed its probe (not signed in), even
   // when it is the new chat's harness.
@@ -1123,6 +1123,36 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   expect(leadRoute(ready[0]!, "gemini").id).toBe("gemini");
   // One product's routes keep their own name and mark.
   expect(familyTabs(familyRail)[0]?.mark).toBeUndefined();
+});
+
+// cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
+test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
+  const { familyTabs } = await import("./quickModelMenuModel");
+  const rail = [
+    route("claude", "Claude Code", "claude"),
+    route("codex", "Codex", "openai"),
+    route("github-copilot", "GitHub Copilot", "copilot"),
+    route("opencode", "OpenCode", "opencode"),
+    route("pi", "Pi", "pi"),
+    route("gemini", "Antigravity", "", { group: undefined, mark: "gemini" }),
+    route("antigravity", "Antigravity", "", { group: undefined, mark: "antigravity" }),
+  ];
+  expect(familyTabs(rail).map((tab) => [tab.key, tab.mark ?? null])).toEqual([
+    ["claude", null],
+    ["openai", null],
+    ["gemini", "gemini"],
+    ["copilot", null],
+    ["opencode", null],
+    ["pi", null],
+  ]);
+  // Without a Codex tab the rail keeps its own order.
+  expect(familyTabs(rail.filter((entry) => entry.id !== "codex")).map((tab) => tab.key)).toEqual([
+    "claude",
+    "copilot",
+    "opencode",
+    "pi",
+    "gemini",
+  ]);
 });
 
 test("searchGroups: a family's routes share one heading and list a model once", async () => {

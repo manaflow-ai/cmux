@@ -648,8 +648,8 @@ impl Hub {
             crate::store::now_ms().max(1);
         self.save_meta(session);
         // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`); kept
-        // since its delivery, renewed here.
-        self.keep_delivered_credential(session);
+        // again here so its kernel timeout counts from the sleep.
+        self.keep_held_credential(session);
         // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
         crate::mcp_gateway::hibernated(&session.id);
         true
@@ -663,9 +663,9 @@ impl Hub {
         let was = std::mem::take(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms,
         );
+        // Its kept credential stays while the chat holds it (`keep_held_credential`): a woken
+        // agent that crashes, or a daemon that ends before the wake's start, still has it.
         if was != 0 {
-            // The kept credential stays: it is the chat's, not the hibernation's (a restart
-            // after the wake reads it back too); a withdrawal or a purge forgets it.
             self.save_meta(session);
         }
     }

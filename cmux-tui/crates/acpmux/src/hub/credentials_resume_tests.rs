@@ -78,14 +78,11 @@ async fn paused_and_resumed(
     first.store.flush_session(&session.id).unwrap();
     first.shutdown_all().await;
     drop(first);
-    // A pause ends the machine's kernel too: the copy kept in its user keyring
-    // (`kept_credential.rs`) is gone with it, as on a reboot.
-    crate::kept_credential::forget(&session.id);
     let resumed = hub_at(dir.path());
     let restored = resumed.resolve(&session.id).unwrap();
     assert!(
         restored.credential.lock().unwrap().is_none(),
-        "the daemon that resumed holds no credential: memory and keyring went with the pause"
+        "the daemon that resumed holds no credential: it lived in memory only"
     );
     (resumed, restored, dir)
 }

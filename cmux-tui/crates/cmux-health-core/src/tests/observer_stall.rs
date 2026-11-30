@@ -77,7 +77,7 @@ fn an_on_time_timer_forgives_nothing() {
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
             // Every tick a little late, still under the bound.
             let late = at + policy::OBSERVER_LATE_MS - 1;
-            actions.extend(h.tick(late).into_iter().map(|a| (late, a.action)));
+            actions.extend(tick_hung(&mut h, late).into_iter().map(|a| (late, a.action)));
         }
     }
     assert_eq!(h.observer_stalls(), 0);
