@@ -839,7 +839,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # Compile breaks, on every pull request head the router starts this workflow for, in minutes. Leo, 2026-11-29: "you
   # guys absolutely need to be rushing to fix compile breaks man and compile breaking logic needs to be part of

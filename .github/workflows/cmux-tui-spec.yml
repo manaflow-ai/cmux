@@ -2373,7 +2373,7 @@ jobs:
           name: panic-clippy-pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The runtime half of the ratchet above: each registered rail draws at 100 and 10,000
       # items and its per-frame work (walked, cloned, built) stays flat in N, or keeps a baseline
