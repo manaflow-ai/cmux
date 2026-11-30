@@ -319,24 +319,33 @@ fn heartbeat_wait(options: &RelayOptions, ttl_seconds: u64) -> Duration {
 const BOOK_READ_BUDGET: Duration = Duration::from_secs(20);
 
 /// The address book read in flight: one at a time, so a slow hub gets one read per answer
-/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay.
-#[derive(Default)]
-struct BookRead(Option<tokio::task::JoinHandle<()>>);
+/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay: its
+/// scope owns the read (check-spawn-owner), and dropping it cancels and aborts a read still running.
+struct BookRead {
+    scope: cmux_scope::Scope,
+    task: Option<tokio::task::JoinHandle<Option<()>>>,
+}
+
+impl Default for BookRead {
+    fn default() -> Self {
+        Self { scope: cmux_scope::Scope::new("mesh-relay-book-read"), task: None }
+    }
+}
 
 impl BookRead {
     /// Start `read` unless the last one is still running; true when it started.
     fn start(&mut self, read: impl std::future::Future<Output = ()> + Send + 'static) -> bool {
-        if self.0.as_ref().is_some_and(|task| !task.is_finished()) {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
             return false;
         }
-        self.0 = Some(tokio::spawn(read));
+        self.task = Some(self.scope.spawn_until_cancelled("mesh-relay-book-read", read));
         true
     }
 }
 
 impl Drop for BookRead {
     fn drop(&mut self) {
-        if let Some(task) = self.0.take() {
+        if let Some(task) = self.task.take() {
             task.abort();
         }
     }
