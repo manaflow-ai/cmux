@@ -12,6 +12,11 @@
 //! halves and encodes them at once on two threads, each through its own encoder session at
 //! half the rate; `encode_ms` is then the wall time of both (the later half), the per-frame
 //! latency a split stream would add.
+//! `--scale F` (a measurement probe, VideoToolbox on macOS only, off by default) encodes the
+//! picture at F times its size, scaled on the GPU first as the resolution ladder scales a
+//! captured surface; `encode_ms` then counts the scale and the encode, and `scale_ms` is the
+//! scale alone. `CMUX_RD_VT_CODEC=hevc` (also a measurement) has VideoToolbox encode HEVC; the
+//! structure check then reads HEVC's NAL types.
 
 use crate::args::Opts;
 use crate::clock::{now_ns, Rng};
@@ -66,13 +71,31 @@ fn draw_typed(pic: &mut I420, i: usize) -> (usize, usize, usize, usize) {
     (x, y, 8, 16)
 }
 
-/// NAL unit types in an Annex-B access unit.
+/// A `CMUX_RD_VT_CODEC=hevc` measurement: the stream is HEVC.
+fn hevc_stream() -> bool {
+    std::env::var("CMUX_RD_VT_CODEC").is_ok_and(|v| v.trim().eq_ignore_ascii_case("hevc"))
+}
+
+/// HEVC's NAL type as the H.264 type the structure check reads: SPS 7, PPS 8, IDR 5, other
+/// slices 1; the VPS and the rest 0 (not checked).
+fn hevc_as_h264(t: u8) -> u8 {
+    match t {
+        33 => 7,
+        34 => 8,
+        19 | 20 => 5,
+        0..=9 | 21 => 1,
+        _ => 0,
+    }
+}
+
+/// NAL unit types in an Annex-B access unit (H.264's, HEVC's mapped by [`hevc_as_h264`]).
 fn nal_types(au: &[u8]) -> Vec<u8> {
+    let hevc = hevc_stream();
     let mut out = Vec::new();
     let mut i = 0;
     while i + 3 < au.len() {
         if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 {
-            out.push(au[i + 3] & 0x1f);
+            out.push(if hevc { hevc_as_h264((au[i + 3] >> 1) & 0x3f) } else { au[i + 3] & 0x1f });
             i += 3;
         } else {
             i += 1;
@@ -104,6 +127,10 @@ pub fn run(opts: &Opts) -> Res<()> {
     let convert_threads: usize = opts.num_or("convert-threads", cmux_encode::convert_threads())?;
     if width < 640 || height < 64 || width % 2 == 1 || height % 2 == 1 {
         return Err("encode-selftest needs an even size of at least 640x64".into());
+    }
+    let scale: f64 = opts.num_or("scale", 1.0)?;
+    if scale != 1.0 {
+        return run_scaled(opts, scale, width, height, frames, &workload, kbps, &profile, gap_ms);
     }
     let split: usize = opts.num_or("split", 1)?;
     if split > 1 {
@@ -211,6 +238,7 @@ pub fn run(opts: &Opts) -> Res<()> {
             "gap_ms": gap_ms,
             "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),
             "keepwarm": std::env::var("CMUX_RD_VT_KEEPWARM").ok(),
+            "codec": std::env::var("CMUX_RD_VT_CODEC").ok(),
             "rewarm_idle_ms": std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok(),
             "rewarm_frames": rewarm_frames,
             "rewarm_encode_ms": pct(&mut rewarm_encode_ms),
@@ -371,6 +399,127 @@ fn run_split(
     );
     if !structure_ok {
         return Err("split encoder output failed the Annex-B structure check".into());
+    }
+    Ok(())
+}
+
+/// `--scale F` on a non-Mac: VideoToolbox's GPU scaler is the probe's subject.
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::too_many_arguments)]
+fn run_scaled(
+    _opts: &Opts,
+    _scale: f64,
+    _width: u32,
+    _height: u32,
+    _frames: usize,
+    _workload: &str,
+    _kbps: u32,
+    _profile: &str,
+    _gap_ms: u64,
+) -> Res<()> {
+    Err("encode-selftest --scale needs macOS (VideoToolbox)".into())
+}
+
+/// `--scale F`: one VideoToolbox session at F times the size, fed the full-size picture scaled
+/// on the GPU each frame (the resolution ladder's path for a captured surface); a measurement
+/// of what fewer pixels save per frame, the scale included. With `CMUX_RD_VT_KEEPWARM`, the
+/// warm-up frames go through the same scaled path first.
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+fn run_scaled(
+    _opts: &Opts,
+    scale: f64,
+    width: u32,
+    height: u32,
+    frames: usize,
+    workload: &str,
+    kbps: u32,
+    profile: &str,
+    gap_ms: u64,
+) -> Res<()> {
+    if !(0.1..1.0).contains(&scale) {
+        return Err("encode-selftest --scale needs a factor from 0.1 to under 1".into());
+    }
+    let even = |v: u32| ((f64::from(v) * scale).round() as u32) & !1;
+    let (sw, sh) = (even(width), even(height));
+    let mut vt = cmux_encode::videotoolbox::VideoToolbox::new(
+        width,
+        height,
+        60,
+        kbps,
+        profile == "baseline",
+    )?;
+    vt.set_picture_size(Some((sw, sh)));
+    let (w, h) = (width as usize, height as usize);
+    let mut pic = I420::new(w, h);
+    draw_text(&mut pic, 0, 7);
+    let mut au = Vec::new();
+    let warm: usize = match std::env::var("CMUX_RD_VT_KEEPWARM").ok().as_deref().map(str::trim) {
+        Some("1") => 12,
+        Some(n) => n.parse::<usize>().map_or(0, |n| n.min(60)),
+        None => 0,
+    };
+    for i in 0..warm {
+        vt.encode_i420_scaled(&pic, i == 0, i as i64 * 16_667, &mut au)?;
+    }
+    let base_pts = warm as i64 * 16_667;
+    let (mut encode_ms, mut scale_ms, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
+    let mut structure_ok = true;
+    for i in 0..frames {
+        match workload {
+            "text" => draw_text(&mut pic, i * 13, 7),
+            "type" => {
+                draw_typed(&mut pic, i);
+            }
+            _ => {
+                draw_marker(&mut pic, i as u32);
+            }
+        }
+        if gap_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+        }
+        let t0 = now_ns();
+        let (idr, sms) =
+            vt.encode_i420_scaled(&pic, i == 0, base_pts + i as i64 * 16_667, &mut au)?;
+        encode_ms.push((now_ns() - t0) as f64 / 1e6);
+        scale_ms.push(sms);
+        if au.is_empty() {
+            continue;
+        }
+        sizes.push(au.len() as f64);
+        let types = nal_types(&au);
+        structure_ok &= if idr {
+            types.contains(&7) && types.contains(&8) && types.contains(&5)
+        } else {
+            types.contains(&1) || types.contains(&5)
+        };
+        if i == 0 {
+            structure_ok &= idr;
+        }
+    }
+    println!(
+        "{}",
+        json!({
+            "encoder": cmux_encode::H264Encoder::name(&vt),
+            "workload": workload,
+            "size": format!("{width}x{height}"),
+            "encoded_size": format!("{sw}x{sh}"),
+            "scale": scale,
+            "frames": frames,
+            "gap_ms": gap_ms,
+            "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),
+            "keepwarm": std::env::var("CMUX_RD_VT_KEEPWARM").ok(),
+            "codec": std::env::var("CMUX_RD_VT_CODEC").ok(),
+            "rewarm_idle_ms": null,
+            "rewarm_frames": 0,
+            "scale_ms": pct(&mut scale_ms),
+            "encode_ms": pct(&mut encode_ms),
+            "bytes_per_frame": pct(&mut sizes),
+            "annexb_structure_ok": structure_ok,
+        })
+    );
+    if !structure_ok {
+        return Err("scaled encoder output failed the Annex-B structure check".into());
     }
     Ok(())
 }
