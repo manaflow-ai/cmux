@@ -196,6 +196,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
+          # command not found", so every fetch failed at once); perl's alarm bounds it.
+          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
@@ -273,6 +276,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
+          # command not found", so every fetch failed at once); perl's alarm bounds it.
+          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
