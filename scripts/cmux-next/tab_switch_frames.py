@@ -505,6 +505,17 @@ class Agents:
                 raise Unmeasurable(f"send turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
         return session, round(time.monotonic() - started, 1)
 
+    def rows_chat(self, turns, rows):
+        """A chat of `turns` "rows: N" turns: short tool calls and one-line replies, unlike long_chat's turns."""
+        started = time.monotonic()
+        session = self.new(TURNS_AGENT[0], f"rows: {rows}")
+        for i in range(1, turns):
+            sent = subprocess.run([self.cli, "send", session, f"rows: {rows}"], capture_output=True, text=True,
+                                  timeout=180, env=self.env)
+            if sent.returncode != 0:
+                raise Unmeasurable(f"send rows turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
+        return session, round(time.monotonic() - started, 1)
+
     def stream_chats(self, count):
         self.ensure_background(count)
         return self.background[:count]
@@ -1511,9 +1522,11 @@ def main(argv=None):
             say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
             extra["seed_s"] = seed_s
             if "chat-chat-return" in scenarios:
+                # Another shape of turn than the long chat's: two transcripts of "turn: N" end on the same thought,
+                # tool calls and Markdown, so at 480 px their pictures were one (steps 3b98b12c, 97a84be1, 11-30).
                 second_turns = max(2, min(40, args.chat_turns // 5))
-                second, second_s = agents.long_chat(second_turns)
-                say(f"second chat {second}: {second_turns} turns in {second_s} s")
+                second, second_s = agents.rows_chat(second_turns, 400)
+                say(f"second chat {second}: {second_turns} turns of 400 rows in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
