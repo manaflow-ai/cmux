@@ -328,6 +328,13 @@ impl AgentCredential {
         self.connection = id.map(str::to_owned);
     }
 
+    /// Whether an agent launched on `launched` runs on this credential: the same variables and
+    /// endpoint. The connection id is the chat's binding, never in an agent's env, so a credential
+    /// read back from a launch ([`recovered_from_launch`]) has none and still matches.
+    pub(crate) fn launches_as(&self, launched: &AgentCredential) -> bool {
+        self.env == launched.env && self.endpoint == launched.endpoint
+    }
+
     /// The family its variable serves.
     pub fn family(&self) -> Family {
         if self.env.contains_key(GEMINI_KEY) || self.env.contains_key(VERTEX_EXPRESS_KEY) {

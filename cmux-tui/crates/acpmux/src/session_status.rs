@@ -47,18 +47,20 @@ pub fn has_plan_limits(auth: &str, route: &str) -> bool {
 }
 
 /// A launcher that brings its own sign-in and endpoint (the harness argv): the env acpmux saw
-/// is not the one Claude Code runs with.
+/// is not the one Claude Code runs with. SR2 is a pool of accounts the router picks among, never
+/// a token (cmux#66547: "SR2 token" read as the Cloud-only token account). The web reads the
+/// bracket (`sr2 claude`, `sr claude proxy`) as a launcher's (`chatAccounts.ts` LAUNCHER_SIGN_IN).
 fn launcher(argv: &[String]) -> Option<(&'static str, &'static str)> {
     let program = argv.first().map(|a| a.rsplit('/').next().unwrap_or(a));
     match program {
         Some("sr2") if argv.get(1).is_some_and(|a| a.starts_with("claude")) => {
-            Some(("SR2 token (sr2 claude)", "SR2 (sr2 claude)"))
+            Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
         }
         // The `claude-sr2` wrappers (`~/.local/bin/claude-sr2`, `claude-sr2-pipe`: a harness
         // profile's command) exec `sr2 claude`: read as Claude's own keychain login, the composer's
         // account card named a chat on SR2 "Claude subscription" (cmux#63167).
         Some(name) if name != "sr2" && crate::sr2_priority::is_sr2_launcher(name) => {
-            Some(("SR2 token (sr2 claude)", "SR2 (sr2 claude)"))
+            Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
         }
         _ if crate::config::is_subrouter_proxy(argv) => {
             Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))

@@ -1050,6 +1050,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -1206,6 +1209,29 @@
       },
       "/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/session/turnCount": {
@@ -14744,6 +14770,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -15123,6 +15152,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -15434,6 +15466,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -15740,6 +15775,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16160,6 +16198,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -16466,6 +16507,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -16783,6 +16827,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17105,6 +17152,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -17417,6 +17467,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -17850,6 +17903,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -18173,6 +18229,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -18492,6 +18551,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -18858,6 +18920,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19236,6 +19301,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -19548,6 +19616,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -19864,6 +19935,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -20176,6 +20250,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -20492,6 +20569,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -20806,6 +20886,9 @@
       "/_meta/acpmux/vmBoundary": {
         "ty": "json"
       },
+      "/_meta/acpmux/waitForLink": {
+        "ty": "json"
+      },
       "/_meta/acpmux/waitStart": {
         "ty": "json"
       },
@@ -21115,6 +21198,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/vmBoundary": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/waitForLink": {
         "ty": "json"
       },
       "/_meta/acpmux/waitStart": {
@@ -25257,6 +25343,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -25413,6 +25502,29 @@
       },
       "/data/session/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/session/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/session/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/session/turnCount": {
@@ -26908,6 +27020,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -27064,6 +27179,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {
@@ -28199,6 +28337,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -28355,6 +28496,29 @@
       },
       "/data/sessions/*/turn/turnSeq": {
         "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan": {
+        "ty": "object",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/boundMs": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/startedAt": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/sessions/*/turn/wchan/title": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/sessions/*/turn/wchan/toolCallId": {
+        "ty": "string",
         "required": true
       },
       "/data/sessions/*/turnCount": {

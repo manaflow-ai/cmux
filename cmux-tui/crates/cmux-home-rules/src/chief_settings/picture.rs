@@ -191,6 +191,27 @@ pub fn names_picture(avatar: &str) -> bool {
         && PICTURE_EXTENSIONS.contains(&path_extension(avatar).to_lowercase().as_str())
 }
 
+/// What a profile's `avatar` shows (`HomeChiefFiles.headerAvatar`, `tileAvatar`): nothing when it
+/// sets none (missing, not a string, or empty), the picture file beside profile.json when it names
+/// one ([`names_picture`]), else the text. Reading the picture stays in Swift: one it cannot read
+/// shows nothing, never its file name as text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AvatarShown {
+    None,
+    Text { text: String },
+    Picture { file: String },
+}
+
+/// [`AvatarShown`] for profile.json as it is (any JSON; a non-object sets no avatar).
+pub fn avatar_shown(profile: &Value) -> AvatarShown {
+    match profile.get("avatar").and_then(Value::as_str) {
+        None | Some("") => AvatarShown::None,
+        Some(avatar) if names_picture(avatar) => AvatarShown::Picture { file: avatar.to_owned() },
+        Some(avatar) => AvatarShown::Text { text: avatar.to_owned() },
+    }
+}
+
 /// A stable short key of `path` (FNV-1a 32, as `ChiefHome.host` keys a mux home).
 pub fn path_key(path: &str) -> String {
     let mut hash: u32 = 0x811c_9dc5;
@@ -288,6 +309,12 @@ fn object(request: &Value) -> Value {
     if request.is_null() { Value::Object(Map::new()) } else { request.clone() }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ProfileRequest {
+    profile: Value,
+}
+
 pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     let request = &object(request);
     match name {
@@ -316,6 +343,10 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&picture_file_name(&ops::parse::<MediaRequest>(request)?.media_type))
         }
         "namesPicture" => ops::reply(&names_picture(&ops::parse::<AvatarRequest>(request)?.avatar)),
+        "avatarShown" => {
+            let request: ProfileRequest = ops::parse(request)?;
+            ops::reply(&avatar_shown(&request.profile))
+        }
         "pathKey" => ops::reply(&path_key(&ops::parse::<PathRequest>(request)?.path)),
         "squareCrop" => {
             let request: SizeRequest = ops::parse(request)?;

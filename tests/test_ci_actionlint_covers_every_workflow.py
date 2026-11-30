@@ -33,7 +33,14 @@ CONFIG = ROOT / ".github" / "actionlint.yaml"
 # ack jobs, kept in main's shape (see actionlint.yaml).
 # backend.yml: only `concurrency.queue`, which GitHub accepts and the pinned
 # actionlint's schema predates.
-SUPPRESSED = {".github/workflows/backend.yml", ".github/workflows/nightly.yml", ".github/workflows/test-ios.yml"}
+# cmux-mobile-ffi-release.yml: only the two FFI release App names its jobs read from
+# their environment, not from an undeclared workflow_call secret (#67621).
+SUPPRESSED = {
+    ".github/workflows/backend.yml",
+    ".github/workflows/cmux-mobile-ffi-release.yml",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/test-ios.yml",
+}
 
 failures: list[str] = []
 

@@ -362,13 +362,46 @@ struct Attachment {
     /// The session's descendants this attachment follows
     /// (`agent-session-children-v1`): their changes are streamed too.
     children: Mutex<HashSet<String>>,
+    /// A person's writable chat (`activity::is_chat_person`): its attach and its prompts' first
+    /// streamed record are the wake-to-first-echo marks (`activity::ECHO_CAPABILITY`).
+    person: bool,
+    /// This attachment's key in the echo marks, unique in the daemon.
+    echo_key: u64,
 }
 
 impl Attachment {
+    /// A person's prompt went out on this attachment: the wake echo's input.
+    fn arm_echo(&self) {
+        if self.person
+            && let Some(mux) = self.mux.upgrade()
+        {
+            mux.activity.arm_chat_echo(self.echo_key);
+        }
+    }
+
+    /// The prompt armed by [`Self::arm_echo`] never reached acpmux.
+    fn disarm_echo(&self) {
+        if self.person
+            && let Some(mux) = self.mux.upgrade()
+        {
+            mux.activity.disarm_chat_echo(self.echo_key);
+        }
+    }
+
+    /// A record went out to this attachment's person: the echo of an armed prompt.
+    fn note_streamed(&self) {
+        if self.person
+            && let Some(mux) = self.mux.upgrade()
+        {
+            mux.activity.note_chat_output(self.echo_key);
+        }
+    }
+
     /// The connection echoed `agent-session-presence-v1` in `set-client-info`.
     fn wants_presence(&self) -> bool {
         self.mux.upgrade().is_some_and(|mux| {
-            mux.control_clients.supports_capability(self.client, AGENT_SESSION_PRESENCE_CAPABILITY)
+            mux.control_clients()
+                .supports_capability(self.client, AGENT_SESSION_PRESENCE_CAPABILITY)
         })
     }
 
@@ -380,10 +413,9 @@ impl Attachment {
         match &self.author {
             None => self.wants_presence(),
             Some(author) if proxy::is_guest(author) || proxy::is_member(author) => false,
-            Some(_) => self
-                .mux
-                .upgrade()
-                .is_some_and(|mux| mux.control_clients.agent_sessions.proxy_presence(self.client)),
+            Some(_) => self.mux.upgrade().is_some_and(|mux| {
+                mux.control_clients().agent_sessions.proxy_presence(self.client)
+            }),
         }
     }
 
@@ -433,7 +465,7 @@ impl Attachment {
             return Ok(write());
         }
         let Some(mux) = self.mux.upgrade() else { return Err(Refusal::NotShared) };
-        let _shared = mux.control_clients.agent_sessions.shared();
+        let _shared = mux.control_clients().agent_sessions.shared();
         if self.ended.load(Ordering::Acquire) || !self.tab_current() {
             return Err(Refusal::NotShared);
         }
@@ -971,7 +1003,8 @@ pub(super) fn try_handle(
             return Some(refuse(writer, id, Refusal::NotTrusted));
         }
         let vm_kind = agent_session_start::vm_word(&params.vm_kind);
-        if vm_kind != Some("owner") || !mux.control_clients.agent_sessions.starts.owner_cloud(true)
+        if vm_kind != Some("owner")
+            || !mux.control_clients().agent_sessions.starts.owner_cloud(true)
         {
             return Some(ok(writer, id, json!({"refused": {"reason": "shared_machine"}})));
         }
@@ -981,7 +1014,7 @@ pub(super) fn try_handle(
         if params.key.is_some() || !settings_login_step(&params) {
             return Some(refuse(writer, id, Refusal::BadRequest));
         }
-        let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+        let Some(socket) = mux.control_clients().agent_sessions.socket() else {
             return Some(refuse(writer, id, Refusal::Unavailable));
         };
         return Some(run_machine_login(mux, id, socket, params, true, writer));
@@ -998,16 +1031,16 @@ pub(super) fn try_handle(
         return Some(refuse(writer, id, Refusal::NotTrusted));
     }
     if let AgentSessionCommand::Login(_) = &command
-        && mux.control_clients.agent_sessions.starts.on_cloud_vm()
+        && mux.control_clients().agent_sessions.starts.on_cloud_vm()
     {
         if phone_sign_in(mux, client) || !mux.agent_carrier_allowed(client) || author.is_some() {
             return Some(refuse(writer, id, Refusal::NotTrusted));
         }
-        if !mux.control_clients.agent_sessions.starts.owner_cloud(true) {
+        if !mux.control_clients().agent_sessions.starts.owner_cloud(true) {
             return Some(ok(writer, id, json!({"refused": {"reason": "shared_machine"}})));
         }
     }
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let Some(socket) = sessions.socket() else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };
@@ -1078,7 +1111,7 @@ fn machine_login(
 
 fn phone_sign_in(mux: &Mux, client: u64) -> bool {
     mux.cloud_mobile_client(client)
-        || mux.control_clients.supports_capability(client, CLOUD_MOBILE_CHAT_CAPABILITY)
+        || mux.control_clients().supports_capability(client, CLOUD_MOBILE_CHAT_CAPABILITY)
 }
 
 fn settings_login_step(params: &LoginParams) -> bool {
@@ -1153,7 +1186,7 @@ fn prewarm(
     if !mux.agent_carrier_allowed(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     agent_session_start::prewarm(mux, client, id, socket, params, writer)
@@ -1175,7 +1208,7 @@ fn start(
     if !mux.agent_carrier_allowed(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     agent_session_start::start(mux, client, id, socket, params, writer)
@@ -1292,7 +1325,7 @@ fn forward_credential_update(
     surface: Option<SurfaceId>,
     mut params: Value,
 ) -> bool {
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     let (worker_mux, worker_writer, worker_id) = (mux.clone(), writer.clone(), id.clone());
@@ -1350,7 +1383,7 @@ fn trust(
     if !mux.agent_carrier_allowed(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return refuse(writer, id, Refusal::Unavailable);
     };
     agent_session_trust::trust(mux, client, id, socket, params, writer)
@@ -1368,7 +1401,7 @@ fn folders(
     let Ok(params) = serde_json::from_value(Value::Object(params)) else {
         return refuse(writer, id, Refusal::BadRequest);
     };
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     agent_session_folders::folders(mux, id, params, writer)
@@ -1418,10 +1451,10 @@ pub(super) fn proxy_bound(mux: &Mux, client: u64) -> bool {
 /// run the share verbs (same-user unix, not bound, not a remote relay) and echoed
 /// [`AGENT_SESSION_SHARE_EVENTS_CAPABILITY`]. Read at each event, as a bind can come later.
 pub(super) fn hears_share_events(mux: &Mux, client: u64) -> bool {
-    mux.control_clients.is_unix(client)
+    mux.control_clients().is_unix(client)
         && !mux.is_remote_client(client)
         && !proxy_bound(mux, client)
-        && mux.control_clients.supports_capability(client, AGENT_SESSION_SHARE_EVENTS_CAPABILITY)
+        && mux.control_clients().supports_capability(client, AGENT_SESSION_SHARE_EVENTS_CAPABILITY)
 }
 
 /// A frame of a teammate's link: the agent-session verbs [`try_handle`] allows it, and a refusal
@@ -1505,8 +1538,8 @@ fn attach(
     writer: &MessageWriter,
 ) -> bool {
     let cloud_mobile =
-        mux.control_clients.supports_capability(client, CLOUD_MOBILE_CHAT_CAPABILITY);
-    let sessions = &mux.control_clients.agent_sessions;
+        mux.control_clients().supports_capability(client, CLOUD_MOBILE_CHAT_CAPABILITY);
+    let sessions = &mux.control_clients().agent_sessions;
     if let Some(attachment) = sessions.attachment(client, params.surface) {
         if author.is_some() && pinned.as_deref() != Some(attachment.record_session.as_str()) {
             return refuse(writer, id, Refusal::NotShared);
@@ -1640,7 +1673,7 @@ pub(crate) use proxy::shares::{
 
 #[cfg(test)]
 pub(crate) fn export_transferred_chat_shares(mux: &Mux, session: &str) -> Option<Value> {
-    mux.control_clients
+    mux.control_clients()
         .agent_sessions
         .link_shares
         .export_for_transfer(mux.session_state_directory().as_deref(), session)
@@ -1666,7 +1699,7 @@ fn run_on_worker(
     // The tab must still show the attached session (closed or rebound tabs
     // end their attachment).
     if tab_session(mux, attachment.surface).as_deref() != Some(attachment.record_session.as_str()) {
-        mux.control_clients.agent_sessions.remove(&attachment);
+        mux.control_clients().agent_sessions.remove(&attachment);
         attachment.end(Some("detached"));
         return refuse(writer, id, Refusal::UnknownTab);
     }
@@ -1722,7 +1755,7 @@ fn run_on_worker(
     let teammate_presence = attachment.author.is_some()
         && !guest
         && !member
-        && mux.control_clients.agent_sessions.proxy_presence(attachment.client);
+        && mux.control_clients().agent_sessions.proxy_presence(attachment.client);
     // Only the owner answers an ask or decides a held prompt (acpmux refuses an author too).
     if attachment.author.is_some()
         && matches!(
@@ -1937,6 +1970,9 @@ fn submit_steering_prompt(
     {
         meta.insert("steer".to_owned(), json!(true));
     }
+    // A person's prompt is the input whose echo, the first record streamed back to them, ends a
+    // wake (armed before the send: a record may come before the acceptance).
+    attachment.arm_echo();
     // The request's own reply comes at the end of the turn: it is listened to only until the
     // acceptance and forgotten then, so a queued prompt holds no call slot past it (permission
     // answers stay possible while turns queue). At most [`MAX_CALLS`] listen at once.
@@ -1952,6 +1988,7 @@ fn submit_steering_prompt(
         Ok(request) => request,
         Err(refusal) => {
             attachment.prompts.lock().unwrap_or_else(|e| e.into_inner()).remove(&prompt_id);
+            attachment.disarm_echo();
             return Err(refusal.into());
         }
     };
@@ -2103,7 +2140,7 @@ impl Mux {
     /// like `cmux acp`). Without one the daemon does not advertise
     /// `agent-session-attach-v1` and refuses the verbs.
     pub fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
-        self.control_clients.agent_sessions.set_socket(socket);
+        self.control_clients().agent_sessions.set_socket(socket);
     }
 
     /// True when the daemon resolved an acpmux socket path at start. The
@@ -2111,7 +2148,7 @@ impl Mux {
     /// answers `agent_session.unavailable` (acpmux starts and stops on its own
     /// schedule, so the socket's presence at `identify` time proves nothing).
     pub(crate) fn serves_agent_session_attach(&self) -> bool {
-        self.control_clients.agent_sessions.socket().is_some()
+        self.control_clients().agent_sessions.socket().is_some()
     }
 
     /// How this daemon starts its machine's acpmux when an
@@ -2119,14 +2156,14 @@ impl Mux {
     /// `cmux acp daemon start`). Without one a start answers
     /// `agent_session.acpmux_unavailable` while acpmux is down.
     pub fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
-        self.control_clients.agent_sessions.starts.set_starter(starter);
+        self.control_clients().agent_sessions.starts.set_starter(starter);
     }
 
     /// How the binary reads this machine's kind from its own identity (at
     /// each `agent-session-start`). Until it is set, the verb refuses
     /// (`agent_session.host_unverified`).
     pub fn set_agent_start_host(&self, host: AgentStartHostSource) {
-        self.control_clients.agent_sessions.starts.set_host(host);
+        self.control_clients().agent_sessions.starts.set_host(host);
     }
 
     /// True when the daemon serves `agent-session-start` (as attach: an
@@ -2136,7 +2173,7 @@ impl Mux {
     }
 
     pub(super) fn endpoint_start_harnesses(&self) -> &[&'static str] {
-        self.control_clients.agent_sessions.starts.endpoint_harnesses()
+        self.control_clients().agent_sessions.starts.endpoint_harnesses()
     }
 
     /// True when `agent-session-start` starts any agent here on the
@@ -2146,7 +2183,7 @@ impl Mux {
     /// or opencode chat send to a session there.
     pub(crate) fn serves_owner_cloud_start(&self) -> bool {
         self.serves_agent_session_start()
-            && self.control_clients.agent_sessions.starts.owner_cloud(true)
+            && self.control_clients().agent_sessions.starts.owner_cloud(true)
     }
 }
 
