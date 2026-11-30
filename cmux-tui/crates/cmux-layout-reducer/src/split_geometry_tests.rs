@@ -158,3 +158,37 @@ fn wire_serves_split_ops() {
     .unwrap();
     assert_eq!(rows, json!([["r1", 500], ["r2", 500]]));
 }
+
+/// The columns look's stacked column (Swift `SplitGeometryRustParityTests`): two panes in 863 pt put
+/// the divider on y 431 and the lower pane on 432, as the Swift math did.
+#[test]
+fn stacked_column_edges_match_swift() {
+    let style = SplitStyle {
+        minimum_pane_size: Size { width: 100., height: 80. },
+        divider_thickness: 1.,
+        ..Default::default()
+    };
+    let tree = split("s", Axis::Vertical, 0.5, leaf("a"), leaf("b"));
+    let out = layout(&tree, Rect::new(271., 0., 404., 863.), &style, 2.);
+    assert_eq!(out.panes[0].frame, Rect::new(271., 0., 404., 431.));
+    assert_eq!(out.panes[1].frame, Rect::new(271., 432., 404., 431.));
+    assert_eq!(out.dividers[0].frame, Rect::new(271., 431., 404., 1.));
+    let three = split(
+        "s",
+        Axis::Vertical,
+        1. / 3.,
+        leaf("a"),
+        split("t", Axis::Vertical, 0.5, leaf("b"), leaf("c")),
+    );
+    let out = layout(&three, Rect::new(0., 0.5, 400., 862.5), &style, 2.);
+    let frames: Vec<Rect> = out.panes.iter().map(|p| p.frame).collect();
+    assert_eq!(
+        frames,
+        vec![
+            Rect::new(0., 0.5, 400., 287.),
+            Rect::new(0., 288.5, 400., 287.),
+            Rect::new(0., 576.5, 400., 286.5),
+        ]
+    );
+    assert_eq!(minimum_size(&three, &style), Size { width: 100., height: 242. });
+}
