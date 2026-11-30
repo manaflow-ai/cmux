@@ -1458,7 +1458,7 @@ class E2E(unittest.TestCase):
         self.assertNotIn("rerun-failed", api.calls)
 
 
-SIDE = "glaeda-side-std-xcode-26.6"
+SIDE = "glaeda-side-std-xcode-27.2"
 
 
 def side_event(**overrides):
@@ -2418,7 +2418,7 @@ class BlacksmithStall(unittest.TestCase):
         self.assertTrue({"rerun", "rerun-failed"} & set(api.calls))
 
 
-GUI = "glaeda-gui-std-xcode-26.6"
+GUI = "glaeda-gui-std-xcode-27.2"
 
 
 def depth_snapshot(*, source=1, destination=61, source_oldest=2, destination_oldest=203):
@@ -2435,7 +2435,7 @@ def gui_daemon_tests(seconds):
 
 class DeeperDestination(unittest.TestCase):
     """A rescue never sends a job to a pool deeper than the one it leaves. Run 43718265555's cmux-next daemon tests
-    waited on glaeda-gui-std-xcode-26.6 with 1 job queued there, and attempt 2 took glaeda-side-std-xcode-26.6, 61
+    waited on glaeda-gui-std-xcode-27.2 with 1 job queued there, and attempt 2 took glaeda-side-std-xcode-27.2, 61
     deep with its oldest job queued 203 minutes (2026-11-15)."""
 
     PAYLOAD = side_event(path=".github/workflows/cmux-next.yml", event="workflow_dispatch", pull_requests=[])
@@ -2529,7 +2529,7 @@ def side_daemon_tests(seconds):
 class SameLabelQueuedRerun(unittest.TestCase):
     """A queue rescue never cancels and re-runs a job that is only queued when the re-run takes the label it waits on.
     With vars.CI_BLACKSMITH_MACOS unset (05:40Z, 2026-11-17), cmux-next.yml's Mac fallbacks take CI_SIDE_LANE_RUNNER
-    on every attempt, so a bot re-run of a job queued on glaeda-side-std-xcode-26.6 lands there again with a new
+    on every attempt, so a bot re-run of a job queued on glaeda-side-std-xcode-27.2 lands there again with a new
     created_at: the move only sends it to the back of the queue it waited in. On 2026-11-17 at 12:29Z, 54 of the 159
     jobs queued there were bot re-runs (attempt 2 and 3). A refused (failed) job's re-run stays as it was."""
 
@@ -2796,7 +2796,7 @@ class RerunInput(unittest.TestCase):
 
     def test_a_side_re_run_deeper_than_the_gui_queue_is_refused_aloud(self):
         # Rescue run 43738245468 on 2026-11-15: "re-ran the failed and cancelled jobs of run 43716323834 as attempt
-        # 5; attempt 5 takes glaeda-side-std-xcode-26.6", and 'cmux-next generated files' queued on side-std again
+        # 5; attempt 5 takes glaeda-side-std-xcode-27.2", and 'cmux-next generated files' queued on side-std again
         # while gui-std had 0 queued. It left side-std, so no label it left was shallower; the GUI label was.
         clock = Clock()
         generated = [{**job("cmux-next generated files", labels=[SIDE], created=0), "id": WAITING_ID}]
@@ -3344,7 +3344,7 @@ class SideLanes(unittest.TestCase):
         self.assertIs(target.refusals_only, True)
         self.assertEqual(rescue.next_attempt(target), "attempt 4 takes Blacksmith: a mini refused attempt 3")
         # cmux#45612 item 4, 2026-11-17: with vars.CI_BLACKSMITH_MACOS off, run 44067209239's attempt 4 was logged as
-        # taking Blacksmith and queued on glaeda-side-std-xcode-26.6 again; the line names the label it rejoins.
+        # taking Blacksmith and queued on glaeda-side-std-xcode-27.2 again; the line names the label it rejoins.
         off = dataclasses.replace(target, rerun_side=SIDE)
         self.assertEqual(rescue.next_attempt(off),
                          f"attempt 4 rejoins {SIDE}: vars.CI_BLACKSMITH_MACOS is not on, so cmux-next.yml's Mac "
@@ -3414,7 +3414,7 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("rerun-failed", api.calls)
         self.assertNotIn("cancel", api.calls)
         # vars.CI_BLACKSMITH_MACOS is unset here (off), so attempt 3 rejoins the side label (cmux#45612 item 4)
-        self.assertIn("attempt 3 rejoins glaeda-side-std-xcode-26.6: vars.CI_BLACKSMITH_MACOS is not on", summary)
+        self.assertIn("attempt 3 rejoins glaeda-side-std-xcode-27.2: vars.CI_BLACKSMITH_MACOS is not on", summary)
 
     def test_a_completed_attempt_someone_else_re_ran_ends_at_the_first_look(self):
         # Run 44961464126 (2026-11-21): the `completed` watch of 44957702876's attempt 1 found its refusal, then
@@ -4025,7 +4025,7 @@ class NightlyRetryDestination(unittest.TestCase):
     Blacksmith; a busy owned Mac could only take its jobs once the rescue had a timed Blacksmith fallback."""
 
     SMALL, LARGE = "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
-    SIDE = "glaeda-side-std-xcode-26.6"
+    SIDE = "glaeda-side-std-xcode-27.2"
     TARGET = rescue.Target(RUN_ID, 1, HEAD, 0, side=True, nightly=True, path=rescue.NIGHTLY_WORKFLOW_PATH,
                            push_branch="nightly-next")
     BUILD_LOG = ["2026-10-27T13:51:45Z nightly build runner: owned: none (no idle runner)\n",
@@ -4202,7 +4202,7 @@ class Nightly(unittest.TestCase):
         def jobs(_seconds):
             return [job("runner", status="completed", runner="linux"),
                     {**job("tip-dmg-build", status="completed", runner="mini"), "conclusion": "success"},
-                    job("verify", status="queued", labels=["glaeda-side-std-xcode-26.6"])]
+                    job("verify", status="queued", labels=["glaeda-side-std-xcode-27.2"])]
 
         api = NightlyAPI(clock, jobs)
         target = rescue.Target(RUN_ID, 1, HEAD, 0, e2e=True, path=DEV_DAILY, event="workflow_dispatch")
@@ -4342,7 +4342,7 @@ class Nightly(unittest.TestCase):
     def next_helper_run(self, *, app_running_until, refused_at=None):
         """A nightly-next dispatch or re-pick: the Ghostty helper on the picker's owned side label, the app
         build on Blacksmith."""
-        side = "glaeda-side-std-xcode-26.6"
+        side = "glaeda-side-std-xcode-27.2"
 
         def jobs(seconds):
             app = job("build-nightly-app", labels=[BLACKSMITH], runner="bs",
@@ -5823,7 +5823,7 @@ class Sweeper(unittest.TestCase):
 
     def test_a_queued_side_lane_run_is_adopted_without_a_marker_or_a_failure(self):
         # Run 41055587932, 2026-10-30: nightly-next-launch-smoke.yml's pull request run put its smoke on
-        # glaeda-side-std-xcode-26.6 at 12:28Z, a label with no runner online, and it sat queued for over five
+        # glaeda-side-std-xcode-27.2 at 12:28Z, a label with no runner online, and it sat queued for over five
         # hours. The workflow uploads no marker and main's rescue has no workflow_run wakeup for it, and a run
         # that only waits never fails, so no sweeper ever watched it and the open-head failover never saw it.
         smoke = dict(path=".github/workflows/nightly-next-launch-smoke.yml", status="queued", conclusion=None)
@@ -5837,7 +5837,7 @@ class Sweeper(unittest.TestCase):
         self.assertEqual(api.queued_listings, 2)
 
     def test_a_queued_side_lane_run_whose_watch_ended_is_watched_again(self):
-        # Runs 41456110862 and 41461805617 (cmux-next pushes, 2026-11-02) stayed queued on glaeda-side-std-xcode-26.6
+        # Runs 41456110862 and 41461805617 (cmux-next pushes, 2026-11-02) stayed queued on glaeda-side-std-xcode-27.2
         # for hours after a newer push superseded them, each holding a branch job group: a watch ends at its limit,
         # and the sweeper never looked at the run again. Still queued at the next listing, it is watched anew.
         push = dict(path=".github/workflows/cmux-next.yml", event="push", pull_requests=[],
@@ -6035,7 +6035,7 @@ class Sweeper(unittest.TestCase):
         api = FakeAPI(clock, lambda seconds: [queued], marker=True)
         rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)
         self.assertIn("cancel", api.calls)
-        self.assertIsNone(rescue.started_dev_compile([dict(started, labels=["glaeda-side-std-xcode-26.6"])]))
+        self.assertIsNone(rescue.started_dev_compile([dict(started, labels=["glaeda-side-std-xcode-27.2"])]))
         self.assertIsNone(rescue.started_dev_compile([dict(started, status="completed")]))
 
     def test_a_finished_run_only_when_it_failed_since_the_last_sweeper(self):
@@ -7551,7 +7551,7 @@ class BotRerunRouteTests(unittest.TestCase):
     """Where the bot's re-run of failed jobs sends a leg still queued on an owned label.
 
     queue_janitor.py's unclaimed-leg rule (run 39652497071's cmux-tui macOS leg, queued 18:25Z to 00:37Z on
-    glaeda-side-std-xcode-26.6) re-runs a run only when that re-run leaves the owned pool.
+    glaeda-side-std-xcode-27.2) re-runs a run only when that re-run leaves the owned pool.
     """
 
     def test_a_side_lane_attempt_1_goes_to_its_blacksmith_default(self):
@@ -7736,12 +7736,12 @@ class OpenHeadUnstartedFailover(unittest.TestCase):
 
     def test_a_started_or_taken_mac_job_keeps_the_open_head_rule(self):
         def running(seconds):
-            return [*self.gates(seconds), job("cmux-next swift test", labels=["glaeda-gui-std-xcode-26.6"],
+            return [*self.gates(seconds), job("cmux-next swift test", labels=["glaeda-gui-std-xcode-27.2"],
                                               status="in_progress", runner="mini-11")]
 
         def carried(seconds):
             # A re-run of failed jobs carries attempt 1's finished Mac job: a full re-run would lose it.
-            return [*self.gates(seconds), job("cmux-next swift test", labels=["glaeda-gui-std-xcode-26.6"],
+            return [*self.gates(seconds), job("cmux-next swift test", labels=["glaeda-gui-std-xcode-27.2"],
                                               status="completed", runner="mini-11")]
 
         def linux_running(seconds):
@@ -7899,7 +7899,7 @@ class OpenHeadUnstartedFailover(unittest.TestCase):
 
     def test_a_pull_request_run_of_the_canary_or_launch_smoke_is_not_excluded(self):
         # The ruling never meant a pull request's test run of a post-publish check: it publishes, signs, rolls back
-        # and files nothing (8 such jobs held glaeda-side-std-xcode-26.6 as reserved on 2026-10-30 14:16Z).
+        # and files nothing (8 such jobs held glaeda-side-std-xcode-27.2 as reserved on 2026-10-30 14:16Z).
         for path in (".github/workflows/nightly-next-canary.yml", ".github/workflows/nightly-next-launch-smoke.yml"):
             self.assertFalse(rescue.never_fails_over(path, "pull_request"), path)
 
@@ -7924,7 +7924,7 @@ class OpenHeadUnstartedFailover(unittest.TestCase):
         return clock, api, target
 
     def test_a_cmux_next_push_run_at_its_tip_fails_over_a_dead_label(self):
-        # Run 41220917513's fast tier (job 124595260374) waited 82 minutes on glaeda-side-std-xcode-26.6 with no
+        # Run 41220917513's fast tier (job 124595260374) waited 82 minutes on glaeda-side-std-xcode-27.2 with no
         # runner, and nothing moved it: no marker, no pull request, and the janitor protects feat-cmux-next pushes.
         clock, api, target = self.push_world(self.gates)
         self.assertTrue(rescue.push_tip_failover(target))
@@ -8074,7 +8074,7 @@ jobs:
     runs-on: macos-26
     steps: [{run: "true"}]
 """
-SIDE_STD = "glaeda-side-std-xcode-26.6"
+SIDE_STD = "glaeda-side-std-xcode-27.2"
 
 
 # The portable workflows share this small placement graph. The paid fallback
@@ -8132,7 +8132,7 @@ class OpenHeadSettledFailover(unittest.TestCase):
         placement, the Release compile queued on glaeda-std-xcode-26.6 since 03:35Z."""
         jobs = [finished("cmux-next path routing", "success"), finished("cmux-next push head preflight", "success"),
                 finished(rescue.CMUX_NEXT_PLACEMENT_JOB, "success", job_id=1),
-                finished("cmux-next swift test", "failure", labels=("glaeda-gui-std-xcode-26.6",), runner="mini-11"),
+                finished("cmux-next swift test", "failure", labels=("glaeda-gui-std-xcode-27.2",), runner="mini-11"),
                 finished("cmux-next fast tier", "failure", labels=(SIDE,), runner="mini-5")]
         jobs += [finished(f"linux check {index}", "success", labels=("blacksmith-4vcpu-ubuntu-2404",))
                  for index in range(23)]
@@ -8513,7 +8513,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
 
     def test_attempt_3_and_a_dispatched_later_attempt_are_placed_again_after_a_long_owned_wait(self):
         # cmux#44757's run 44018861106 (2026-11-17): the bot's attempt 3 of its fast tier waited 5 to 7 hours on
-        # glaeda-side-std-xcode-26.6 while that label ran other jobs. Its head places every bot attempt, yet
+        # glaeda-side-std-xcode-27.2 while that label ran other jobs. Its head places every bot attempt, yet
         # nothing placed attempt 3 again, and a dispatch naming the run answered "not watched: attempt 3".
         bounded = rerun_workflow()
         for attempt, workflow, dispatched, moved in (
@@ -8593,7 +8593,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
 
     def test_a_dispatch_of_attempt_1_looks_again_until_the_long_owned_wait_places_it_again(self):
         # cmux#44805's run 44067910921 (2026-11-17): attempt 1's "cmux app scheme compile (Debug)" waited 5 hours on
-        # glaeda-side-std-xcode-26.6. A dispatch naming it watched attempt 1 as its workflow_run event does, so the
+        # glaeda-side-std-xcode-27.2. A dispatch naming it watched attempt 1 as its workflow_run event does, so the
         # watch, dating the wait from its own first sighting, ended at its first open-head answer. A dispatch of
         # attempt 1 now looks again like a later attempt's (Target.dispatched).
         clock, api, target = self.busy_side_world(1, workflow=self.BOT_PLACED)
@@ -8618,7 +8618,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
     def test_a_dispatch_never_re_places_a_job_onto_the_side_label_it_waits_on(self):
         # 2026-11-17 16:22Z, controller feed: with Blacksmith macOS off the placement re-run finds no idle runner and
         # defers the job to SIDE_LANE_RUNNER again, so each long-wait re-placement only put it back at the back of
-        # glaeda-side-std-xcode-26.6's queue (46-58 joins an hour; 124 of 222 queued on attempt 3). A dispatched
+        # glaeda-side-std-xcode-27.2's queue (46-58 joins an hour; 124 of 222 queued on attempt 3). A dispatched
         # watch of such a run now cancels nothing: it looks again until the watch limit.
         clock, api, target = self.busy_side_world(1, workflow=self.BOT_PLACED)
         rows = [{**row, "conclusion": "success"} if row.get("conclusion") == "failure" else row
@@ -8640,7 +8640,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
 
     def test_a_dispatched_watch_looks_again_until_the_long_owned_wait_places_the_run_again(self):
         # Run 44018861106's dispatched watch (2026-11-17 15:46Z, after #45601): its fast tier had waited on
-        # glaeda-side-std-xcode-26.6 since 07:49Z, but a watch dates a wait from its own first sighting, so the
+        # glaeda-side-std-xcode-27.2 since 07:49Z, but a watch dates a wait from its own first sighting, so the
         # first look found no long owned wait. The watch answered "not rescued: PR #44757 is open at the run's
         # head" and ended. A dispatched watch now looks again every FAILOVER_LOOK_SECONDS until the failover places
         # the run again or the watch limit ends it.
@@ -8703,7 +8703,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         waited LIGHT_MOVE_SECONDS on a busy std side label is placed again once a light side runner listens: its
         run's placement re-runs, so the job takes the light label, long before OWNED_REPLACE_SECONDS."""
         self.assertNotEqual(self.LIGHT_FIXTURE, CMUX_NEXT_FIXTURE)
-        light = "glaeda-side-light-xcode-26.6"
+        light = "glaeda-side-light-xcode-27.2"
 
         def gates(listening=1, queued=0, age=30):
             return lambda seconds: {"as_of": stamp(seconds - age), "labels": {light: {
@@ -8717,7 +8717,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
             "a stale gates reading": (self.LIGHT_FIXTURE, gates(age=360), {}, {},
                                       False),
             "a nightly waits on the light family": (self.LIGHT_FIXTURE, gates(),
-                                                    {"glaeda-trusted-light-xcode-26.6": {"reserved_queued": 1}}, {},
+                                                    {"glaeda-trusted-light-xcode-27.2": {"reserved_queued": 1}}, {},
                                                     False),
             "attempt 3 is the last placed attempt": (self.LIGHT_FIXTURE, gates(), {}, {"attempt": 3}, False),
         }
@@ -8746,7 +8746,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
                     assert_left_at_open_head(self, api, result, number=27797)
 
     def test_light_wait_is_only_for_a_pull_requests_std_side_queue(self):
-        light = "glaeda-side-light-xcode-26.6"
+        light = "glaeda-side-light-xcode-27.2"
         target = rescue.Target(run_id=RUN_ID, attempt=1, head_sha=HEAD, pr_number=27797, side=True,
                                path=rescue.CMUX_NEXT_WORKFLOW_PATH)
         snap = {"pools": {}, "gates": {"labels": {light: {"as_of": stamp(-30), "listening": 1, "queued": 0}}}}
@@ -8814,7 +8814,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         old = job("cmux app scheme compile (Debug)", labels=[SIDE_STD], status="in_progress", created=-7200,
                   runner="mini-12")
         old["started_at"] = stamp(-7000)
-        newer = finished("cmux-next swift test", "success", labels=("glaeda-gui-std-xcode-26.6",), runner="mini-11")
+        newer = finished("cmux-next swift test", "success", labels=("glaeda-gui-std-xcode-27.2",), runner="mini-11")
         newer["started_at"] = stamp(-100)
         queued = job("cmux-next fast tier", labels=[SIDE_STD], created=-30)
         queued["started_at"] = stamp(-30)  # GitHub dates a queued job's start by its creation: never counted
@@ -8824,18 +8824,18 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         linux["started_at"] = stamp(-5)
         snapshot = janitor.pool_load_snapshot([run], {9: [old, newer, queued, skipped, linux]}, now=START)
         self.assertEqual(snapshot[rescue.LABEL_STARTED_KEY],
-                         {SIDE_STD: stamp(-7000), "glaeda-gui-std-xcode-26.6": stamp(-100),
+                         {SIDE_STD: stamp(-7000), "glaeda-gui-std-xcode-27.2": stamp(-100),
                           "blacksmith-16vcpu-ubuntu-2404": stamp(-5)})
 
     def test_a_job_the_rerun_would_repeat_or_kill_keeps_the_open_head_rule(self):
         def mac_done():
-            return finished("cmux-next swift test", "success", labels=("glaeda-gui-std-xcode-26.6",), runner="mini-11")
+            return finished("cmux-next swift test", "success", labels=("glaeda-gui-std-xcode-27.2",), runner="mini-11")
 
         def mac_failed():
-            return finished("cmux-next swift test", "failure", labels=("glaeda-gui-std-xcode-26.6",), runner="mini-11")
+            return finished("cmux-next swift test", "failure", labels=("glaeda-gui-std-xcode-27.2",), runner="mini-11")
 
         def mac_running():
-            return job("cmux-next swift test", labels=["glaeda-gui-std-xcode-26.6"], status="in_progress",
+            return job("cmux-next swift test", labels=["glaeda-gui-std-xcode-27.2"], status="in_progress",
                        runner="mini-11")
 
         def linux_running():
@@ -8846,7 +8846,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
             return finished("a job this file does not name", "success")
 
         def assigned():
-            queued = job("cmux-next swift test", labels=["glaeda-gui-std-xcode-26.6"])
+            queued = job("cmux-next swift test", labels=["glaeda-gui-std-xcode-27.2"])
             queued["runner_id"] = 7
             return queued
 
@@ -8902,7 +8902,7 @@ class OpenHeadPlacementRerun(unittest.TestCase):
         self.assertFalse(plan.reruns({"name": "cmux-next fast tier (cargo)"}))
         self.assertTrue(plan.reruns({"name": "cmux-next fast tier"}))
         self.assertTrue(plan.reruns({"name": "not in the file"}))
-        self.assertFalse(rescue.failover_loses(job("cmux-next swift test", labels=["glaeda-gui-std-xcode-26.6"]),
+        self.assertFalse(rescue.failover_loses(job("cmux-next swift test", labels=["glaeda-gui-std-xcode-27.2"]),
                                                plan), "a queued job the re-run runs again loses nothing")
         checks = job("cmux-next checks (god files, concurrency, crash safety, l10n)")
         self.assertTrue(rescue.failover_loses(checks, plan), "a queued job the re-run would leave cancelled")
@@ -9900,7 +9900,7 @@ class StallMove(unittest.TestCase):
 
     def test_a_stalled_job_in_a_red_run_moves_to_blacksmith(self):
         # Run 43675467123 (PR #43391, 2026-11-15): `checks` failed (god files, concurrency, crash safety, l10n) and
-        # generated files stayed queued on glaeda-side-std-xcode-26.6 for good, which merge_hold read as
+        # generated files stayed queued on glaeda-side-std-xcode-27.2 for good, which merge_hold read as
         # checks_running. Its failed jobs are re-run with the stalled one, which takes Blacksmith on attempt 4.
         clock = Clock()
 
@@ -10070,7 +10070,7 @@ class StallMove(unittest.TestCase):
 
     def test_a_refusals_only_attempt_3_queued_past_the_bound_moves_to_blacksmith(self):
         # Run 42878905180 (PR #40461): attempt 3 (a person's re-run) queued its generated files on
-        # glaeda-side-std-xcode-26.6 from 20:23Z to 22:26Z; its next bot attempt (4) takes Blacksmith.
+        # glaeda-side-std-xcode-27.2 from 20:23Z to 22:26Z; its next bot attempt (4) takes Blacksmith.
         clock = Clock()
 
         def jobs(attempt, seconds):
@@ -10185,7 +10185,7 @@ class StallMove(unittest.TestCase):
     def test_no_destination_while_the_blacksmith_macos_switch_is_off(self):
         # 2026-11-15: CI_BLACKSMITH_MACOS unset (off, PR #43255), so cmux-next.yml's Mac fallbacks resolve to
         # CI_SIDE_LANE_RUNNER. The 11:23Z move of run 43696823582 logged "attempt 4 takes Blacksmith", and its
-        # fast tier queued again on glaeda-side-std-xcode-26.6, at the back of a 42-job queue.
+        # fast tier queued again on glaeda-side-std-xcode-27.2, at the back of a 42-job queue.
         six = rescue.STALL_DESTINATION
         for off in ("", "off", "0", "false", None):
             self.assertIsNone(rescue.stall_destinations("", "", off), off)
@@ -10199,7 +10199,7 @@ class StallMove(unittest.TestCase):
     def test_pr_rescue_moves_a_bot_s_final_owned_attempt_of_a_pull_request_run(self):
         # cmuxterm-hq#11566, 2026-11-15: vars.CI_BLACKSMITH_MACOS was `pr-rescue`, so the stall move had no
         # destination, and PR #43388's run 43738810586 attempt 3 (cmux-bot's, refusals only) queued its generated
-        # files on the saturated glaeda-side-std-xcode-26.6 from 18:14Z with nothing to move it. Under `pr-rescue`
+        # files on the saturated glaeda-side-std-xcode-27.2 from 18:14Z with nothing to move it. Under `pr-rescue`
         # cmux-next.yml sends a pull_request run's bot attempt 4 to RUNNER_POOLS' macos_26.
         six = rescue.STALL_DESTINATION
         self.assertEqual(rescue.stall_destinations("", "", "pr-rescue"), (six,))
@@ -10250,7 +10250,7 @@ class StallMove(unittest.TestCase):
 
     def test_pr_rescue_moves_a_same_tree_dispatch_whose_head_sends_the_bot_s_rerun_off_the_minis(self):
         # cmuxterm-hq#12109, 2026-11-16: cmux#44529's scheme compile (job 133341854319) in same-tree run 43879624016,
-        # `cmux-next · <head>`, queued on the saturated glaeda-side-std-xcode-26.6 from 13:50Z; under `pr-rescue` the
+        # `cmux-next · <head>`, queued on the saturated glaeda-side-std-xcode-27.2 from 13:50Z; under `pr-rescue` the
         # scan left every dispatch. A head whose cmux-next.yml sends a bot's re-run of such a dispatch to Blacksmith
         # (PULL_DISPATCH_RESCUE_CLAUSE) is moved; an older head's re-run would rejoin the side lane, so it is left.
         six = rescue.STALL_DESTINATION
@@ -10624,7 +10624,7 @@ class OwnedStallMove(unittest.TestCase):
             self.assertFalse(any(call.startswith(("cancel", "rerun")) for call in api.calls), api.calls)
             return text
         # Another class or another Xcode is never a destination.
-        light = "glaeda-side-light-xcode-26.6"
+        light = "glaeda-side-light-xcode-27.2"
         self.assertIn("class and Xcode", scan(owned_route(label=light, rows=[("cmux11-glaeda", light)]),
                                              {light: (3, 0, 0), GUI: (0, 6, 2700)}))
         older = "glaeda-side-std-xcode-26.4"
@@ -10732,7 +10732,7 @@ WAIT_BOUND = 45 * 60
 
 
 def bound_snapshot(seconds):
-    """glaeda-side-std-xcode-26.6 starving (hq#12087) and Blacksmith full, stalled and deeper than it: every soft hold
+    """glaeda-side-std-xcode-27.2 starving (hq#12087) and Blacksmith full, stalled and deeper than it: every soft hold
     the stall move had answers "wait"."""
     return {"generated_at": stamp(seconds), "pools": {
         rescue.STALL_DESTINATION: {"queued": 27, "running": 10, "oldest_queued_minutes": 30},
@@ -10742,7 +10742,7 @@ def bound_snapshot(seconds):
 class OwnedWaitBound(unittest.TestCase):
     """No job of a run that gates a pull request's required checks waits past one bound on an owned label: past it,
     it moves to Blacksmith whatever the soft holds say (no free slot, a stalled or deeper Blacksmith queue). On
-    2026-11-16 glaeda-side-std-xcode-26.6 had 5-8 of 53 runners online and its oldest job queued 2.5 h (hq#12087)."""
+    2026-11-16 glaeda-side-std-xcode-27.2 had 5-8 of 53 runners online and its oldest job queued 2.5 h (hq#12087)."""
 
     def test_a_person_s_re_run_queued_past_the_bound_moves_to_blacksmith_however_full(self):
         # A person's full re-run of a pull request run (attempt 2, teamleaderleo) places it again, so its daemon
