@@ -252,7 +252,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_pkg_in_one.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_pkg_in_one.py"
 
 [[test]]
 path = "tests/test_nightly_next_push_slot_at_build.py"
