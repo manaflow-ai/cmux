@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func replyEncodesOffTheMainThread() async throws {
-        #expect(Thread.isMainThread)
+        MainActor.preconditionIsolated()
         let reply = try await ChangelogPageProvider.json(WhereEncoded())
         #expect(reply["mainThread"]?.boolValue == false)
     }
