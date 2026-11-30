@@ -25,7 +25,7 @@
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
 //! `--log` appends the report as one JSON line to the opt-in log (macOS
-//! `~/Library/Logs/cmux/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux/perf-doctor.jsonl`);
+//! `~/Library/Logs/cmux-next/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux-next/perf-doctor.jsonl`);
 //! `--log-file <path>` to another file. Without either nothing is written.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,13 +97,13 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
 pub(super) fn default_log_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        return home.map(|home| home.join("Library/Logs/cmux/perf-doctor.jsonl"));
+        return home.map(|home| home.join("Library/Logs/cmux-next/perf-doctor.jsonl"));
     }
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| home.map(|home| home.join(".local/state")))?;
-    Some(state.join("cmux/perf-doctor.jsonl"))
+    Some(state.join("cmux-next/perf-doctor.jsonl"))
 }
 
 /// One process read at one instant.
