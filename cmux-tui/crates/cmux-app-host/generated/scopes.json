@@ -549,6 +549,10 @@
       "scope": "cloud:execute",
       "class": "mutation"
     },
+    "cloud.vm.machine.keep_warm": {
+      "scope": "cloud:execute",
+      "class": "mutation"
+    },
     "cloud.vm.machine.request": {
       "scope": "cloud:execute",
       "class": "mutation"

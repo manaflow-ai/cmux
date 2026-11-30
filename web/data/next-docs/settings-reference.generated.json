@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 889,
+  "count": 896,
   "sections": [
     {
       "id": "general",
@@ -1998,6 +1998,30 @@
           "help": "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep.",
           "kind": "toggle",
           "default": false,
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.lockdown",
+          "title": "Lockdown Mode",
+          "help": "Turns off Cloud and computer use, and runs only the agents and models listed below.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.lockdownHarnesses",
+          "title": "Lockdown Agents",
+          "help": "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
+          "kind": "text",
+          "default": "",
+          "group": "Agent Sessions"
+        },
+        {
+          "key": "sessions.lockdownModels",
+          "title": "Lockdown Models",
+          "help": "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
+          "kind": "text",
+          "default": "",
           "group": "Agent Sessions"
         },
         {
@@ -4421,6 +4445,18 @@
             "shapes",
             "bars",
             "letters"
+          ]
+        },
+        {
+          "key": "appearance.statusIndicator.pulse",
+          "title": "Pulse",
+          "help": "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
+          "kind": "choice",
+          "default": "smooth",
+          "group": "Loading Indicator",
+          "values": [
+            "smooth",
+            "stepped"
           ]
         },
         {
@@ -9065,6 +9101,14 @@
           "group": "Experiments"
         },
         {
+          "key": "experiments.findGlass",
+          "title": "Find Glass",
+          "help": "The find bar in chats sits on the same glass as the app's own find bar.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
           "key": "experiments.foldSummaryCounts",
           "title": "Fold Summary Counts",
           "help": "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -9113,6 +9157,19 @@
           "group": "Experiments"
         },
         {
+          "key": "experiments.lookDescriptions",
+          "title": "Look Descriptions",
+          "help": "How each look in the Looks gallery is described.",
+          "kind": "choice",
+          "default": "phrase",
+          "group": "Experiments",
+          "values": [
+            "phrase",
+            "name",
+            "tagged"
+          ]
+        },
+        {
           "key": "experiments.menuRowStates",
           "title": "Menu Row States",
           "help": "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -9154,6 +9211,14 @@
           "key": "experiments.quietConnect",
           "title": "Quiet Connections",
           "help": "Hide Resuming… and connection waits that end within 10 seconds.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Experiments"
+        },
+        {
+          "key": "experiments.quietToasts",
+          "title": "Quiet Toasts",
+          "help": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"
