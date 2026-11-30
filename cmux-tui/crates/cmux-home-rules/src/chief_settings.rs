@@ -21,6 +21,7 @@
 pub mod card;
 pub mod chief_names;
 pub mod computer;
+pub mod computer_lease;
 pub mod engine;
 pub mod model_menu;
 pub mod names;
@@ -84,6 +85,21 @@ pub const OPS: &[&str] = &[
     "computerSection",
     "computerNote",
     "computerPoll",
+    // computer lease
+    "computerLeaseCurrent",
+    "computerLeasePerform",
+    "computerLeaseRun",
+    "computerLeaseNotHeld",
+    "computerLeaseInUse",
+    "computerLeaseInput",
+    "computerLeaseApply",
+    "computerMachineKey",
+    "computerTrimmedReason",
+    "computerMachineName",
+    "computerMachineGone",
+    "computerAttached",
+    "computerMachineStatus",
+    "computerAgentActs",
     // card and profile
     "keepsHarness",
     "harnessPick",
@@ -123,6 +139,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
+        name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
         "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
         | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
         | "profileControl" => card::call(name, request),
