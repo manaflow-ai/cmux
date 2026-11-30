@@ -69,6 +69,11 @@ pub enum State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RepairAction {
+    /// Ask a page the person can see whether its thread still runs (`cmux.page.save_state`, answered
+    /// in at most [`crate::policy::PAGE_PROBE_MS`]), before any reload. An answer is the page's beat:
+    /// a page Chromium throttled (1 s frames, its 2 s beat timer late) answers and is not reloaded
+    /// under the person's eyes. Not a repair: it counts toward no cap and starts no attempt.
+    ProbePage,
     /// Reload the page (it saves scroll and draft first if it can still
     /// answer, else the last autosave is used).
     ReloadPage,

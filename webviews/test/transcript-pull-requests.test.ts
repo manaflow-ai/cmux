@@ -1007,3 +1007,29 @@ test("a running turn's row written again with one more call parses only the new 
   expect(refs([rows.get("turn")!])).toEqual(refs([fresh]));
   expect(refs([fresh])).toHaveLength(20);
 });
+
+test("a running turn's row read from its previous object: a new call, a settled last call and a changed earlier call each find what a fresh read finds", () => {
+  const view = (n: number, status: "pending" | "completed" = "completed") =>
+    tool(`gh pr view manaflow-ai/cmux#${n}`, "execute", status, {
+      command: `gh pr view manaflow-ai/cmux#${n}`,
+      output: "",
+      exitCode: status === "completed" ? 0 : undefined,
+    });
+  const fresh = (items: ReturnType<typeof view>[]) =>
+    refs([
+      activity(
+        items.map((item) => ({ ...item, tool: { ...item.tool! } })),
+        1,
+      ),
+    ]);
+  const rows = new OrderedRows();
+  const a = view(1),
+    b = view(2),
+    pending = view(3, "pending"),
+    settled = view(3);
+  const steps = [[a], [a, b], [a, b, pending], [a, b, settled], [a, view(9), settled], [settled]];
+  for (const items of steps) {
+    rows.set("turn", activity(items, 1));
+    expect(refs([rows.get("turn")!])).toEqual(fresh(items));
+  }
+});

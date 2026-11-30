@@ -152,6 +152,33 @@ class BuildErrors(unittest.TestCase):
         self.assertEqual(receipt["source_key"], "bundle-key")
 
 
+class FetchDeadline(unittest.TestCase):
+    def test_a_stalled_fetch_aborts_with_its_cause(self) -> None:
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        with mock.patch.object(cp.subprocess, "run", fake_run), self.assertRaises(SystemExit):
+            cp.git_run(Path("."), "fetch", "origin", "main")
+        self.assertEqual(seen["timeout"], cp.FETCH_DEADLINE_S)
+        self.assertIn("http.lowSpeedTime=60", seen["cmd"])
+
+    def test_other_git_commands_have_no_deadline(self) -> None:
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(cp.subprocess, "run", fake_run):
+            cp.git_run(Path("."), "rev-parse", "HEAD")
+        self.assertIsNone(seen["timeout"])
+
+
 class LiveBase(unittest.TestCase):
     """cmux#51044: the preflight built GitHub's stale merge commit and passed; the base had moved."""
 
@@ -408,6 +435,10 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn("inputs.source_ref != github.sha", checkouts[1]["if"])
         worktree = next(step for step in steps if step.get("name", "").startswith("The requested bundle source is the root checkout"))
         self.assertIn("inputs.source_ref == github.sha", worktree["if"])
+        # With publish false nothing reads the consumer tree: no worktree, the root (live base) is the one source.
+        self.assertIn("inputs.publish", worktree["if"])
+        source_root = document["jobs"]["web"]["env"]["WEB_SOURCE_ROOT"]
+        self.assertIn("(inputs.publish || inputs.source_ref != github.sha)", source_root)
         self.assertIn('git worktree add --force --detach web-source "$SOURCE_REF"', worktree["run"])
         names = [step.get("name") for step in steps]
         self.assertLess(names.index(worktree["name"]), names.index("Merge the head onto the live base"))
@@ -624,7 +655,7 @@ class SharedWebArtifact(unittest.TestCase):
             if step.get('name') in {
                 'Restore pinned Bun 1.4.4 from the CI cache bucket',
                 'Setup Bun', 'Give this job its own bun',
-                'Restore pinned Node 24.22.1 from the CI cache bucket',
+                'Restore pinned Node from the CI cache bucket',
                 'Setup Node', 'Restore the webviews Bun package cache',
                 'Build the web bundles (the build NIGHTLY runs)',
             }
