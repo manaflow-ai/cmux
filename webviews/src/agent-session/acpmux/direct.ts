@@ -10569,6 +10569,8 @@ export class AcpmuxDirectClient {
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
+        // A turn's claim_checks mark its own reply: until it replies, there is none to mark.
+        this.lastReplyRow = undefined;
         if (startedTurnId !== undefined) this.runningTurnId = startedTurnId;
         else if (agentStarted) this.runningTurnId = undefined;
         this.turnTokens = event.seq >= this.usageFromSeq ? 0 : undefined;
@@ -17079,7 +17081,22 @@ export class AcpmuxDirectClient {
     // next record shed it again (~7/s at 60 chunks, 2,000 lines/s: a third of the main thread). Scrolling
     // up stops following; `through` and `chat.history` still read.
     if (ahead && this.following && this.shedFollowingGeneration === this.selectionGeneration) return Promise.resolve();
-    if (this.loadingOlder) return this.loadingOlder;
+    // An ask while a page is still landing is for the page after it (the view asked with the rows that
+    // page brought): read it once that one settles. Handing back the in-flight read settled this ask
+    // with nothing, so the view waited out its recheck (VirtualTranscript.tsx OLDER_RECHECK_MS, 500 ms)
+    // and read the next page then: a god chat's read-ahead landed in the 5 s at rest after a switch
+    // (bench/chat-switch.bench.ts chat_switch.god.unread.idle_wakeups, 20 wakeups: the recheck, the
+    // page's commit and the frame budget's 12 frames).
+    const inFlight = this.loadingOlder;
+    if (inFlight) {
+      const generation = this.selectionGeneration;
+      const pagingEpoch = this.olderPagingEpoch;
+      const next = () =>
+        generation === this.selectionGeneration && this.canPageOlder(pagingEpoch)
+          ? this.loadOlder(through, fill, rising, ahead)
+          : undefined;
+      return inFlight.then(next, next);
+    }
     // Inside a failed page's back-off, wait then read: returning at once stranded a top-scrolled
     // 720-turn chat (Leo 2026-10-21).
     const wait = this.olderRetryAt - Date.now();
@@ -17572,6 +17589,8 @@ export class AcpmuxDirectClient {
       // Live `replySegment` survives the page.
       streamingSegment: this.streamingSegment,
       assistantCut: this.assistantCut,
+      // A turn's claim checks mark the live chat's last reply, never an older page's.
+      lastReplyRow: this.lastReplyRow,
       personCut: this.personCut,
       pausedReply: this.pausedReply,
       streamingActivity: this.streamingActivity,
