@@ -1362,7 +1362,7 @@ final class WebMarkdownPlaces {
     /// pass sees (the re-parent, the render, and Core Animation's commit of the web view's layers after it: 7
     /// hand-offs and their releases in one pass made an 18 ms frame), so a list that rests with many bodies
     /// waiting fills them two a frame, none of its frames over budget.
-    static let settleTakes = 2
+    static let settleTakes = 1_000 // MUTATION no-settle-cap
     static let settleBudget: CFTimeInterval = 0.004
     /// This frame's takes: when its first came, and how many (a frame can run several passes).
     private var frameTakes: (start: CFTimeInterval, count: Int) = (0, 0)
