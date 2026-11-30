@@ -1009,6 +1009,7 @@ pub mod sidebar_layout_fold;
 pub mod sidebar_layout_plan;
 pub mod sidebar_list_rules;
 pub mod sidebar_model;
+pub mod sidebar_model_selection;
 pub mod sidebar_pending_records;
 pub mod sidebar_rail_layout;
 pub mod sidebar_region_layout;
@@ -1020,6 +1021,7 @@ pub mod sidebar_sections;
 pub mod sidebar_session_tree;
 pub mod tab_drag_ghost;
 pub mod tab_drag_rules;
+pub mod window_membership;
 pub mod window_registry;
 pub mod window_registry_store;
 #[cfg(test)]
