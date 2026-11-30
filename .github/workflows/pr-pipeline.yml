@@ -283,7 +283,7 @@ jobs:
           elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then
             # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must
             # not stop the head's own steps on it.
-            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off"
+            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2
             export CI_RUN_FAIL_FAST=0
           fi
           ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
