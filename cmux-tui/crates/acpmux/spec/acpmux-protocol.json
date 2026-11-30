@@ -3538,6 +3538,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/rewound",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/machine_join_progress",
       "params": true
     },
@@ -8787,6 +8792,13 @@
           "items": true,
           "type": "array"
         },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9769,6 +9781,13 @@
         },
         "peer": {
           "description": "The peer daemon a remote session runs on; absent for this daemon's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
           "type": [
             "string",
             "null"
