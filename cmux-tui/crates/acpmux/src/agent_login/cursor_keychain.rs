@@ -9,15 +9,15 @@ pub(super) fn cursor_login_keychain_item_exists(refresh: bool) -> bool {
         // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
         !crate::vault::store::keychain_locked()
             && probe_status(
-            Command::new("/usr/bin/security").args([
-                "find-generic-password",
-                "-s",
-                "cursor-access-token",
-                "-a",
-                "cursor-user",
-            ]),
-            Duration::from_secs(1),
-        )
+                Command::new("/usr/bin/security").args([
+                    "find-generic-password",
+                    "-s",
+                    "cursor-access-token",
+                    "-a",
+                    "cursor-user",
+                ]),
+                Duration::from_secs(1),
+            )
     })
 }
 
