@@ -108,6 +108,9 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sessions.keepAwakeForCommands` | boolean | `false` |  | Also While Terminal Commands Run. A build or test running over a minute keeps the Mac awake. |
 | `sessions.resumeAgents` | boolean | `true` |  | Resume Agents After Restart. Terminal agents reopen their session after a crash or restart. |
 | `sessions.allowFullAccess` | boolean | `true` |  | Allow Full-Access Modes. Off, cmux won't switch an agent into a mode that skips approvals. |
+| `sessions.lockdown` | boolean | `false` |  | Lockdown Mode. Turns off Cloud and computer use, and runs only the agents and models listed below. |
+| `sessions.lockdownHarnesses` | string | `""` |  | Lockdown Agents. Agent ids such as claude, codex, comma separated. Empty allows every agent. |
+| `sessions.lockdownModels` | string | `""` |  | Lockdown Models. Model ids or prefixes such as claude-opus, comma separated. Empty allows every model. |
 | `sessions.promptSuggestions` | boolean | `true` |  | Suggest Follow-Up Tasks. Agents suggest next tasks you can start as child chats. |
 | `agents.promptSuggestions` | boolean | `true` |  | Suggest Next Prompt. Suggests your next prompt in grey; Tab takes it. Each one is an extra model call. |
 | `phone.keepAwake` | string | `"pluggedIn"` | `off`, `pluggedIn`, `always` | Keep Mac Awake for Your Phone. Closing the lid still puts the Mac to sleep. |
