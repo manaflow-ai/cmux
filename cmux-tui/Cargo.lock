@@ -2840,6 +2840,7 @@ dependencies = [
  "cmux-rd-proto",
  "cmux-relay-snapshot",
  "cmux-tab-snapshots",
+ "cmux-tailnet-local",
  "cmux-terminal-projection",
  "cmux-transport",
  "cmux-wg",
