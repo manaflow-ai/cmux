@@ -464,7 +464,7 @@ def load_phase(arm: str, count: int, seconds: float, members, rpc) -> dict:
 
 
 def run_cmux(opts, url: str, work: str) -> dict:
-    home = os.path.join(work, "cmux")
+    home = os.path.join(work, "next-arm")
     shutil.rmtree(home, ignore_errors=True)
     acp_home = os.path.join(home, "acpmux-home")
     os.makedirs(acp_home)
