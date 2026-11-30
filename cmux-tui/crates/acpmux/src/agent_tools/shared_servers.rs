@@ -479,6 +479,6 @@ fn legacy_named<'a>(entries: impl Iterator<Item = (&'a str, Value)>) -> Option<S
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "shared_servers_tests.rs"]
 mod tests;
