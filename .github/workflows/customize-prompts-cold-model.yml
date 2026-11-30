@@ -5,7 +5,15 @@ name: Customize copy-paste prompts (cold model, nightly)
 # the folder it leaves ends in a working customization: `cmux ext dev --once --headless --json` exits 0 (the real
 # QuickJS app host runs without cmux) and the scene or command behavior matches the page's prompt-check.
 #
+# No real model: Claude Code talks to the shared model stub (tests/fixtures/model-stub) on the runner's loopback with
+# a made-up login (`--model-stub`), and the stub plays a model that followed the prompt (it reads the docs surface the
+# prompt names, writes tests/fixtures/model-stub/customize-prompts/PAGE, runs `ext dev`). Each row fails unless every
+# model request carried that login (cred_sha256). It proves the harness, the docs surfaces and the checks against this
+# client; it no longer grades a real model's reading of the prompt.
+#
 # Leo: "good docs for agents and good copy-paste prompts for agents"
+# Leo: "id rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of tools
+# and folders they expect at this point"
 #
 # The schedule registers from main; the prompts, the script and the cmux client always come from feat-cmux-next.
 on:
@@ -16,9 +24,6 @@ on:
       prompts:
         description: space-separated prompt names (sidebar-show clone-app-flow ...); default every prompt
         default: ""
-      model:
-        description: the Claude model the cold agent runs on
-        default: haiku
 
 permissions:
   contents: read
@@ -90,29 +95,27 @@ jobs:
           python3 tests/test_ext_prompt_checks.py
           python3 tests/test_ext_prompt_composer.py
           python3 tests/test_ext_prompt_palette.py
+          python3 tests/test_ext_prompt_model_stub.py
       - name: Install Claude Code
         run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284
-      - name: Paste every prompt into a cold agent
-        timeout-minutes: 60
+      - name: Paste every prompt into a cold agent on the model stub
+        timeout-minutes: 30
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PROMPTS: ${{ inputs.prompts }}
-          MODEL: ${{ inputs.model || 'haiku' }}
         run: |
           set -uo pipefail
           picks=()
           for name in $PROMPTS; do picks+=(--recipe "$name"); done
-          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model "$MODEL" ${picks[@]+"${picks[@]}"} \
+          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model-stub ${picks[@]+"${picks[@]}"} \
             > "$RUNNER_TEMP/prompts.json"
           status=$?
           python3 - "$RUNNER_TEMP/prompts.json" >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
           import json, sys
           rows = json.load(open(sys.argv[1]))
-          print("| prompt | result | wall s | source reads | guesses | docs reads | why |\n|---|---|---|---|---|---|---|")
+          print("| prompt | result | wall s | source reads | guesses | docs reads | stub requests | why |\n|---|---|---|---|---|---|---|---|")
           for r in rows:
               print(f"| {r['recipe']} | {'pass' if r['passed'] else 'FAIL'} | {r.get('wallSeconds')} | {r.get('sourceReads')}"
-                    f" | {r.get('guesses')} | {r.get('docReads')} | {(r.get('why') or '').replace('|', '/')} |")
+                    f" | {r.get('guesses')} | {r.get('docReads')} | {r.get('stubRequests')} | {(r.get('why') or '').replace('|', '/')} |")
           print("\nEvery source read and every guess is a docs bug: fix the page or `cmux customize docs`.")
           PY
           cat "$RUNNER_TEMP/prompts.json"
