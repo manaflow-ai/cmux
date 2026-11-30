@@ -15,8 +15,12 @@ import Network
 ///
 /// Kept from the one-shot call:
 /// - A call's deadline or its caller's cancel ends that call alone; the daemon gets `$/cancel_request`.
-///   The line itself is given up only when it heard nothing for the whole call (at least
-///   ``silentLine``): a daemon that stopped reading it. The next call connects again.
+///   The line itself is retired only when it heard nothing for the whole call (at least
+///   ``silentLine``): a daemon that stopped reading it. The next call connects again; the calls
+///   already on the retired line keep it until they are answered or it closes.
+/// - A reply typed `daemon.restarting` (`shutdown_drain.rs`: cut before its answer, retryable)
+///   retires the line and sends the call once more on a fresh one.
+/// - A handshake unanswered for ``handshakeBound`` gives that connection up.
 /// - The daemon's close (a restart, an exit) fails the calls already sent with
 ///   ``AcpmuxStatusClient/Failure/closed``; the next call connects again. A call that never got
 ///   its bytes out (it waited for the handshake, or the send failed) goes once more on a fresh line.
@@ -28,9 +32,11 @@ actor AcpmuxHeldLine {
     nonisolated static let maxInFlight = 32
     nonisolated static let idleClose: Duration = .seconds(20)
     nonisolated static let silentLine: Duration = .seconds(2)
+    /// A loaded daemon can take seconds to answer `initialize`; past this the connection is given up.
+    nonisolated static let handshakeBound: Duration = .seconds(10)
     nonisolated static let oneShotMethods: Set<String> = ["_acpmux/shutdown"]
 
-    nonisolated static var enabled: Bool { ProcessInfo.processInfo.environment["CMUX_ACPMUX_ONE_SHOT_CALLS"] != "1" }
+    nonisolated static let enabled = ProcessInfo.processInfo.environment["CMUX_ACPMUX_ONE_SHOT_CALLS"] != "1"
 
     nonisolated private static let registry = Mutex<[String: AcpmuxHeldLine]>([:])
 
@@ -61,22 +67,19 @@ actor AcpmuxHeldLine {
         let connection: NWConnection
         let generation: Int
         let started: ContinuousClock.Instant
+        let timer: Task<Void, Never>
     }
 
     nonisolated private struct Pending {
         let generation: Int
         let started: ContinuousClock.Instant
+        /// A `daemon.restarting` reply sends it again (first attempt only).
+        let retriesRestart: Bool
         let continuation: CheckedContinuation<Data, any Error>
     }
 
     /// The request never reached the daemon: safe to send once more.
     nonisolated private struct Unsent: Error {}
-
-    nonisolated private struct Hello: Sendable {
-        let features: [String]
-        let capabilities: [String]
-        let leftover: Data
-    }
 
     let socketPath: String
     private var open: Open?
@@ -87,6 +90,8 @@ actor AcpmuxHeldLine {
     private var live: Set<Int> = []
     private var abandoned: Set<Int> = []
     private var pending: [Int: Pending] = [:]
+    /// Lines no new call rides, kept open for the calls already on them.
+    private var retired: [Int: NWConnection] = [:]
     private var idle: Task<Void, Never>?
     private var lastHeard = ContinuousClock.now
     /// Connections this line opened, one `initialize` each.
@@ -114,11 +119,11 @@ actor AcpmuxHeldLine {
             scheduleIdleClose()
         }
         do {
-            return try await attempt(id: id, method: method, params: params,
+            return try await attempt(id: id, method: method, params: params, retriesRestart: true,
                                      requiredFeature: requiredFeature, requiredCapability: requiredCapability)
         } catch is Unsent {
             do {
-                return try await attempt(id: id, method: method, params: params,
+                return try await attempt(id: id, method: method, params: params, retriesRestart: false,
                                          requiredFeature: requiredFeature, requiredCapability: requiredCapability)
             } catch is Unsent {
                 throw AcpmuxStatusClient.Failure.closed
@@ -126,7 +131,7 @@ actor AcpmuxHeldLine {
         }
     }
 
-    private func attempt(id: Int, method: String, params: [String: any Sendable],
+    private func attempt(id: Int, method: String, params: [String: any Sendable], retriesRestart: Bool,
                          requiredFeature: String?, requiredCapability: String?) async throws -> Data {
         let open = try await connected(id: id)
         if abandoned.contains(id) { throw CancellationError() }
@@ -141,7 +146,8 @@ actor AcpmuxHeldLine {
         let generation = open.generation
         let connection = open.connection
         return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = Pending(generation: generation, started: .now, continuation: continuation)
+            pending[id] = Pending(generation: generation, started: .now, retriesRestart: retriesRestart,
+                                  continuation: continuation)
             connection.send(content: bytes, completion: .contentProcessed { error in
                 guard error != nil else { return }
                 // task-owner: one hop to the line's actor; it fails the request and returns
@@ -159,7 +165,7 @@ actor AcpmuxHeldLine {
     }
 
     /// The caller of `id` passed its deadline or was cancelled: answer it now, tell the daemon,
-    /// and give the line up when it heard nothing since the call began.
+    /// and retire the line when it heard nothing since the call began.
     func abandon(id: Int) {
         guard live.contains(id) else { return }
         abandoned.insert(id)
@@ -170,14 +176,17 @@ actor AcpmuxHeldLine {
         }
         guard let entry = pending.removeValue(forKey: id) else { return }
         entry.continuation.resume(throwing: CancellationError())
-        guard let open, open.generation == entry.generation else { return }
-        if lastHeard < entry.started, ContinuousClock.now - entry.started >= Self.silentLine {
-            drop(entry.generation)
-        } else if let cancel = try? JSONSerialization.data(withJSONObject: [
-            "jsonrpc": "2.0", "method": "$/cancel_request", "params": ["id": id],
-        ] as [String: Any]) {
-            open.connection.send(content: cancel + Data([0x0A]), completion: .idempotent)
+        let generation = entry.generation
+        let isOpen = open?.generation == generation
+        if isOpen, lastHeard < entry.started, ContinuousClock.now - entry.started >= Self.silentLine {
+            retire(generation)
+        } else if let connection = isOpen ? open?.connection : retired[generation],
+                  let cancel = try? JSONSerialization.data(withJSONObject: [
+                      "jsonrpc": "2.0", "method": "$/cancel_request", "params": ["id": id],
+                  ] as [String: Any]) {
+            connection.send(content: cancel + Data([0x0A]), completion: .idempotent)
         }
+        closeIfRetiredAndDone(generation)
     }
 
     /// The daemon on this socket was stopped or replaced: the next call connects again.
@@ -203,7 +212,14 @@ actor AcpmuxHeldLine {
         generation += 1
         let generation = generation
         let connection = CmuxEgress.connection(to: endpoint, using: .tcp, site: "CmuxNextAgentPane.AcpmuxHeldLine")
-        opening = Opening(connection: connection, generation: generation, started: .now)
+        // task-owner: kept in `opening`; the handshake's end or `drop` cancels it
+        let timer = Task {
+            // wakeup-allow: one-shot bound on a handshake; its answer cancels it
+            try? await Task.sleep(for: Self.handshakeBound)
+            guard !Task.isCancelled else { return }
+            if self.opening?.generation == generation { self.drop(generation) }
+        }
+        opening = Opening(connection: connection, generation: generation, started: .now, timer: timer)
         // task-owner: the handshake; `drop` cancels its connection, which ends it
         Task.detached(priority: WorkPriority.userVisible.taskPriority) {
             let result: Result<Hello, any Error>
@@ -217,6 +233,7 @@ actor AcpmuxHeldLine {
             connection.cancel()
             return  // dropped while opening: `drop` answered its waiters
         }
+        opening.timer.cancel()
         self.opening = nil
         let waiting = waiters
         waiters = [:]
@@ -233,31 +250,6 @@ actor AcpmuxHeldLine {
         case .failure(let error):
             connection.cancel()
             for waiter in waiting.values { waiter.resume(throwing: error) }
-        }
-    }
-
-    /// Starts `connection` and sends `initialize`: what its reply advertised and the bytes past it.
-    nonisolated private static func handshake(_ connection: NWConnection) async throws -> Hello {
-        try await AcpmuxStatusClient.start(connection)
-        let hello: [String: Any] = [
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": ["protocolVersion": 1, "clientInfo": ["name": "cmux-next-agent-pane", "version": "1"],
-                       "clientCapabilities": [:]] as [String: Any],
-        ]
-        try await AcpmuxStatusClient.send(try JSONSerialization.data(withJSONObject: hello) + Data([0x0A]), on: connection)
-        var buffer = Data()
-        while true {  // wakeup-allow: each pass awaits socket data; EOF, error or `drop` (connection cancel) ends it
-            guard let chunk = try await AcpmuxStatusClient.receive(on: connection) else { throw AcpmuxStatusClient.Failure.closed }
-            buffer += chunk
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = Data(buffer[buffer.startIndex..<newline])
-                buffer.removeSubrange(buffer.startIndex...newline)
-                guard let result = try AcpmuxStatusClient.detailedReply(to: 1, in: line) else { continue }
-                let meta = (result["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-                return Hello(features: meta?["features"] as? [String] ?? [],
-                             capabilities: meta?["capabilities"] as? [String] ?? [], leftover: Data(buffer))
-            }
-            if buffer.count > AcpmuxCheckedLine.maxLine { throw AcpmuxStatusClient.Failure.rpc("initialize reply too large") }
         }
     }
 
@@ -293,11 +285,40 @@ actor AcpmuxHeldLine {
     private func heard(_ lines: [Data], generation: Int) {
         for line in lines {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  object["method"] == nil,  // the daemon's own requests and notifications
                   let id = (object["id"] as? NSNumber)?.intValue,
                   let entry = pending[id], entry.generation == generation else { continue }
             pending[id] = nil
-            entry.continuation.resume(returning: line)
+            if entry.retriesRestart, Self.restarting(object) {
+                // Cut before its answer by a daemon going away: once more on a fresh line.
+                retire(generation)
+                entry.continuation.resume(throwing: Unsent())
+            } else {
+                entry.continuation.resume(returning: line)
+            }
         }
+        closeIfRetiredAndDone(generation)
+    }
+
+    nonisolated private static func restarting(_ reply: [String: Any]) -> Bool {
+        ((reply["error"] as? [String: Any])?["data"] as? [String: Any])?["errorKind"] as? String == "daemon.restarting"
+    }
+
+    /// No new call rides `generation`; its connection stays for the calls already on it.
+    private func retire(_ generation: Int) {
+        guard let open, open.generation == generation else { return }
+        self.open = nil
+        idle?.cancel()
+        idle = nil
+        retired[generation] = open.connection
+        closeIfRetiredAndDone(generation)
+    }
+
+    private func closeIfRetiredAndDone(_ generation: Int) {
+        guard let connection = retired[generation],
+              !pending.values.contains(where: { $0.generation == generation }) else { return }
+        retired[generation] = nil
+        connection.cancel()
     }
 
     /// Ends the connection of `generation`: requests sent on it fail as closed, ones waiting for
@@ -309,7 +330,9 @@ actor AcpmuxHeldLine {
             idle?.cancel()
             idle = nil
         }
+        if let connection = retired.removeValue(forKey: generation) { connection.cancel() }
         if let opening, opening.generation == generation {
+            opening.timer.cancel()
             opening.connection.cancel()
             self.opening = nil
             let waiting = waiters
