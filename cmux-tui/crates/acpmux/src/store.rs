@@ -1,5 +1,8 @@
-//! Metadata/event log stores: `Local` (`sessions/<id>/session.json`, append-only
-//! `events/NNNNNN.ndjson`) or `Memory`; same API.
+//! Persistence tiers for session metadata and the event log.
+//!
+//! `Local` writes `sessions/<id>/session.json` and append-only
+//! `events/NNNNNN.ndjson` segments. `Memory` keeps the same data in RAM.
+//! Both expose the same API so the hub does not care which is active.
 
 use crate::config::{StoreConfig, StoreMode, write_atomic};
 use crate::goal::GoalState;
@@ -66,7 +69,9 @@ pub use session_meta::{
     SubsessionLink, ToolInventory, ToolRow, TurnUsage,
 };
 
-/// Chat root from spawn env; `harness` is adapter (`claude-code`, ...) or profile id.
+/// One chat store root a spawn's env named: `harness` is a chat index
+/// adapter id (`claude-code`, `codex`, ...) or, for a profile's own `sessions`
+/// roots, the profile id. Never carries other env values.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessRoot {
@@ -97,31 +102,38 @@ pub fn now_ms() -> u64 {
     now
 }
 
-/// Test clock (`stress/`): this thread's [`now_ms`] runs ahead when moved, others
-/// wall. `follow_tokio`: wall at follow plus tokio's ticks.
+/// Compressed time for tests (`stress/`): this thread's [`now_ms`] runs ahead of the wall clock
+/// by what it was moved, so a day of timestamps passes in a loop. Other threads see wall time.
+/// Followed (`follow_tokio`), it is the wall time at the follow plus tokio's ticked time, never
+/// the real time since.
 #[cfg(test)]
 pub(crate) mod test_clock;
 
 pub trait Store: Send + Sync {
     fn list(&self) -> Result<Vec<SessionMeta>>;
-    /// Chats the last `list` skipped as unreadable; callers needing all (fork-aware
-    /// deletes) reread them.
+    /// The chats whose metadata the last `list` found and could not read, so left out. A caller
+    /// that must know every chat (a delete that writes each fork's history in first) reads these
+    /// again. None for a store that leaves none out.
     fn unlisted(&self) -> Vec<String> {
         Vec::new()
     }
     fn load(&self, id: &str) -> Result<Option<SessionMeta>>;
-    /// Visible as in `list`; raw `load` may return a purged chat's late save.
+    /// One startup entry, with the same visibility rules as `list`. Raw `load` may still
+    /// return a purged chat's late metadata save for recovery/maintenance callers.
     fn load_startup(&self, id: &str) -> Result<Option<SessionMeta>> {
         self.load(id)
     }
     fn save(&self, meta: &SessionMeta) -> Result<()>;
-    /// [`ShowAfter::Written`] `save` (draft, name): with the journal, its line waits for
-    /// the write, not sync.
+    /// `save` of a kept change ([`ShowAfter::Written`]: a draft, a name): with the event journal, a
+    /// line that shows it waits only for its record's write, not its sync. Without the journal
+    /// there is no gate, and this is `save`.
     fn save_kept(&self, meta: &SessionMeta) -> Result<()> {
         self.save(meta)
     }
-    /// `save`/`save_kept`, plus written digest ([`Store::digest`]) that `hub/meta_save.rs`
-    /// compares at shutdown instead of rehashing. None: caller hashes.
+    /// `save` (`ShowAfter::Durable`) or `save_kept` (`Written`), and the digest of what it wrote
+    /// when the store keeps one ([`Store::digest`]): the metadata writer compares memory with it
+    /// at shutdown instead of serializing and hashing every chat again after each save
+    /// (`hub/meta_save.rs`). None: the caller makes its own.
     fn save_digest(&self, meta: &SessionMeta, keep: ShowAfter) -> Result<Option<MetaDigest>> {
         match keep {
             ShowAfter::Durable => self.save(meta)?,
@@ -129,17 +141,23 @@ pub trait Store: Send + Sync {
         }
         Ok(None)
     }
-    /// `save_digest`'s digest for `meta`; None if no digest.
+    /// What `save_digest` returns for metadata equal to `meta`, from `meta` alone; None for a
+    /// store that keeps no digest.
     fn digest(&self, _meta: &SessionMeta) -> Option<MetaDigest> {
         None
     }
     fn append(&self, id: &str, record: &EventRecord) -> Result<()>;
-    /// Sync one session's log and metadata. Local stores override to sync segment and dirs.
+    /// Flush one session's event log and metadata to stable storage.
+    ///
+    /// The default is sufficient for memory stores and older implementations; local stores
+    /// override it to sync the segment and its containing directories.
     fn flush_session(&self, _id: &str) -> Result<()> {
         self.flush()
     }
-    /// v2 raw source (`hub/v1_source.rs`, `store/log_bytes.rs`): `id`'s lines from `from`
-    /// `filter` keeps, ≤ a chunk, into `out` under `stamp`/`marks`.
+    /// v2's raw source (`hub/v1_source.rs`, `store/log_bytes.rs`): chat `id`'s lines from seq
+    /// `from` that `filter` keeps, whole and as written, at most one chunk of them (or one line
+    /// when a line is larger), into `out`, read under count `stamp` with `marks`. A store that
+    /// holds parsed records writes each as its line.
     fn read_log(
         &self,
         id: &str,
@@ -186,8 +204,10 @@ pub trait Store: Send + Sync {
         chunk.read = out.len() as u64;
         Ok(chunk)
     }
-    /// v2 `RawSource::read_at`: ≤ `max` bytes of line `seq` from `offset`, and whether it
-    /// ends. Default reads the whole line via `read_log`.
+    /// v2's `RawSource::read_at`: at most `max` bytes of chat `id`'s line at seq `seq`, from
+    /// `offset` in it, into `out`, read under count `stamp` with `marks`; and whether the line
+    /// ends there. A store whose lines are files reads that part alone; this default reads the
+    /// line whole through `read_log`.
     #[allow(clippy::too_many_arguments)]
     fn read_log_part(
         &self,
@@ -211,7 +231,8 @@ pub trait Store: Send + Sync {
         out.truncate(end - start);
         Ok(LogPart { ends: end == line, read: chunk.read })
     }
-    /// Rewrites of written lines (`store/log_bytes.rs`).
+    /// Chat `id`'s count of changes to lines already written (`store/log_bytes.rs`): 0 for a
+    /// store whose lines never change.
     fn log_stamp(&self, _id: &str) -> Result<u64> {
         Ok(0)
     }
@@ -234,8 +255,10 @@ pub trait Store: Send + Sync {
         }
         Ok(())
     }
-    /// `scan` for some records: a file store skips lines `may_match` rejects unparsed (`visit`
-    /// decides the rest). Paging an old subagent once parsed every later line.
+    /// `scan` for a reader that wants only some records: a line `may_match` is false for holds
+    /// none of them, and a file store passes it without parsing it (a store that holds parsed
+    /// records may ignore it; `visit` still decides on the rest). A subagent pane's read of an
+    /// old subagent passed a long chat's every later line through a parse, on each of its pages.
     fn scan_matching(
         &self,
         id: &str,
@@ -245,9 +268,12 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan(id, after, visit)
     }
-    /// `scan` as unparsed log lines (no newline) past `after`. A copying reader
-    /// (`hub/transfer_history.rs` `emit_lines`) parses only lines it changes, and must skip
-    /// torn or stale-`seq` lines as `scan` would. A parsed-record store serializes each.
+    /// `scan` as lines: each record past `after` as its log line, without its newline, until
+    /// `visit` returns false. A file store hands over the bytes it read, unparsed, so a reader
+    /// that copies most lines as they are (a pack's lines, `hub/transfer_history.rs`
+    /// `emit_lines`) parses only those it changes; a line may then be one `scan` would skip (a
+    /// torn line, a `seq` at or before `after` it could not read without parsing), and the
+    /// reader decides on it as `scan` does. A store that holds parsed records serializes each.
     fn scan_raw(&self, id: &str, after: u64, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
         let mut failed = None;
         self.scan(id, after, &mut |rec| match serde_json::to_vec(&rec) {
@@ -262,8 +288,9 @@ pub trait Store: Send + Sync {
             None => Ok(()),
         }
     }
-    /// `scan`, but a torn or malformed record errors instead of being skipped (full-access
-    /// bound's left-host readback, #23322).
+    /// `scan`, but a record that cannot be read (a torn or malformed line) is an error instead of
+    /// being skipped: a reader that must see every record (the full-access bound's readback of a
+    /// left host, #23322) learns that it did not. A memory store holds only whole records.
     fn scan_strict(
         &self,
         id: &str,
@@ -272,9 +299,11 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan(id, after, visit)
     }
-    /// [`Store::scan_back`] when `skip` passes only [`INDEXED_KINDS`]: a file store reads a
-    /// segment's kind copy (`store/kind_index.rs`) where good, else the segment back; never
-    /// costlier.
+    /// [`Store::scan_back`] for a read whose `skip` passes only kinds in [`INDEXED_KINDS`] (a
+    /// page of prompts, the queue, turn results): a file store reads a segment's copy of those
+    /// kinds where the copy is good (`store/kind_index.rs`), and the segment itself back from its
+    /// end where it is not, so the read never costs more than `scan_back`'s and stops where it
+    /// does. Every other store reads as `scan_back`.
     fn scan_back_indexed(
         &self,
         id: &str,
@@ -285,8 +314,9 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
     }
-    /// [`Store::scan_back_indexed`] ahead of a strict scan (`Hub::catch_up_locked`) that
-    /// reuses its segment copy (`ReadBackMode::Checked`).
+    /// [`Store::scan_back_indexed`] for a read a strict scan follows (a log load's first read
+    /// back, `Hub::catch_up_locked`): a file store makes a segment's copy by reading every line,
+    /// so the strict scans take it instead of reading the segment again (`ReadBackMode::Checked`).
     fn scan_back_checked(
         &self,
         id: &str,
@@ -297,6 +327,7 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_back_indexed(id, after, before, skip, visit)
     }
+    /// [`Store::scan_back_checked`] when `checked`, else [`Store::scan_back_indexed`].
     fn scan_back_read(
         &self,
         checked: bool,
@@ -327,8 +358,11 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
     }
-    /// `scan` in reverse for `after < seq < before`, newest first. `skip(dir, kind)` true
-    /// lets a file store pass a line unparsed; `visit` decides the rest.
+    /// Visit records with `after < seq < before` newest first until `visit`
+    /// returns false: the reverse of `scan`, for pages taken from the end.
+    /// `skip(dir, kind)` true says a record is surely not wanted: a file store
+    /// passes such a line without parsing it (a store that holds parsed
+    /// records may ignore it; `visit` still decides on the rest).
     fn scan_back(
         &self,
         id: &str,
@@ -354,8 +388,9 @@ pub trait Store: Send + Sync {
         }
         Ok(())
     }
-    /// Count and last `seq` of records past `after` (meta catch-up); a file store reads only
-    /// the tail.
+    /// How many records follow `after`, and the last one's `seq` (`after` when none): the
+    /// catch-up of a log that ran ahead of its saved meta. A file store reads only the tail
+    /// past `after`, never the whole log (daemon start, 2026-10-20).
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         let mut count = 0;
         let mut last = after;
@@ -366,12 +401,16 @@ pub trait Store: Send + Sync {
         })?;
         Ok((count, last))
     }
-    /// Where the newest `n` records before `before` start, so a capped replay
-    /// (`session/load`) sends the newest. A file store reads `n` seqs back, unparsed.
+    /// Where the newest `n` records before seq `before` start ([`NewestWindow`]): a replay that
+    /// may send only `n` records sends the newest ones (`session/load`), not the oldest. A file
+    /// store reads the lines' seqs back from the end and parses none, so the answer costs `n`
+    /// lines however long the log is.
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
         newest_window_by_scan(self, id, before, n)
     }
-    /// `scan` of only `kinds`; a file store parses no other line (daemon-start queue restore).
+    /// `scan` from the start, visiting only records whose `kind` is in `kinds`. A file store
+    /// parses no other line (the queue restore at daemon start reads its few kinds out of
+    /// logs that are mostly agent output).
     fn scan_kinds(
         &self,
         id: &str,
@@ -382,8 +421,9 @@ pub trait Store: Send + Sync {
             if kinds.contains(&rec.kind.as_str()) { visit(rec) } else { true }
         })
     }
-    /// `scan_kinds`, strict like `scan_strict`; a file store uses a segment's kind copy only if
-    /// every line read whole.
+    /// `scan_kinds`, but strict as `scan_strict` is: a record that cannot be read is an error. A
+    /// file store reads a segment's copy of its kinds (`store/kind_index.rs`) only when every line
+    /// the copy covers read whole.
     fn scan_kinds_strict(
         &self,
         id: &str,
@@ -394,7 +434,8 @@ pub trait Store: Send + Sync {
             if kinds.contains(&rec.kind.as_str()) { visit(rec) } else { true }
         })
     }
-    /// `scan_kinds` past `after` (restore-point load, `hub/restore_point.rs`).
+    /// `scan_kinds` of the records past `after` only: a log load that begins at a restore point
+    /// (`hub/restore_point.rs`). A file store reads from the segment that holds `after + 1`.
     fn scan_kinds_after(
         &self,
         id: &str,
@@ -424,9 +465,11 @@ pub trait Store: Send + Sync {
             if kinds.contains(&rec.kind.as_str()) { visit(rec) } else { true }
         })
     }
-    /// `scan_kinds` of only records whose head (`store/kind_heads.rs`) `keep` keeps; a file
-    /// store parses nothing else. `keep` may over-keep, never under-keep, and may see a head
-    /// twice (fork join, segment reread).
+    /// `scan_kinds`, visiting only the records whose head (`store/kind_heads.rs`) `keep` keeps,
+    /// shown in order: a caller that wants one prompt's few records out of a chat's many says so,
+    /// and a file store reads and parses no other once it knows the chat's heads. `keep` may
+    /// keep more than the caller needs (an unread head, a list of prompts), never fewer, and may
+    /// be shown a head more than once (a fork's join, a segment read again whole).
     fn scan_kinds_keyed(
         &self,
         id: &str,
@@ -439,23 +482,26 @@ pub trait Store: Send + Sync {
             !kept || visit(rec)
         })
     }
-    /// `id`'s saved restore point (`hub/restore_point.rs`).
+    /// The restore point `id`'s last log load saved (`hub/restore_point.rs`), as saved. None in a
+    /// store that keeps none.
     fn restore_point(&self, _id: &str) -> Option<Vec<u8>> {
         None
     }
-    /// Saves `id`'s restore point atomically.
+    /// Saves `bytes` as `id`'s restore point, whole or not at all. A store that keeps none
+    /// drops it.
     fn save_restore_point(&self, _id: &str, _bytes: &[u8]) -> Result<()> {
         Ok(())
     }
-    /// `id`'s saved inbox point (`hub/inbox_point.rs`).
+    /// The inbox point `id`'s last inbox restore saved (`hub/inbox_point.rs`), as saved. None in
+    /// a store that keeps none.
     fn inbox_point(&self, _id: &str) -> Option<Vec<u8>> {
         None
     }
-    /// Saves `id`'s inbox point atomically.
+    /// Saves `bytes` as `id`'s inbox point, whole or not at all. A store that keeps none drops it.
     fn save_inbox_point(&self, _id: &str, _bytes: &[u8]) -> Result<()> {
         Ok(())
     }
-    /// Search records, archives unthawed.
+    /// Records used by the whole-store search, including an archive without thawing it.
     fn search_records(&self, id: &str, visit: &mut dyn FnMut(EventRecord)) -> Result<()> {
         self.scan_kinds(id, crate::session_search::KINDS, &mut |rec| {
             visit(rec);
@@ -476,13 +522,18 @@ pub trait Store: Send + Sync {
         }
     }
 
-    /// [`RecordHead`]s from the start. A file store parses no line: host adoption reads the log
-    /// 4x, and parsing held big-red's daemon at a core for minutes.
+    /// `scan` from the start, passing each record's head ([`RecordHead`]) until `visit` returns
+    /// false; the reader parses only the records it needs (`RecordHead::record`). A file store
+    /// reads a head without parsing its line: adopting a host after a restart reads its whole
+    /// log four times, and parsing every line held big-red's daemon at a full core for minutes.
     fn scan_heads(&self, id: &str, visit: &mut dyn FnMut(&RecordHead<'_>) -> bool) -> Result<()> {
         self.scan(id, 0, &mut |rec| visit(&RecordHead::parsed(&rec)))
     }
-    /// `scan_heads` from `from` with [`LinePos`] (`hub/hosts/checkpoint.rs` resume). A file
-    /// store starts at `hint` if it still holds `from`, else at its segment.
+    /// `scan_heads` of the records from `from` on, each with where its line is ([`LinePos`]) in
+    /// a store that knows: an adoption that resumes from its checkpoint
+    /// (`hub/hosts/checkpoint.rs`). `hint` is where the line of `from` was; a file store reads
+    /// from there, when that line still holds `from`, and from the segment that holds `from`
+    /// otherwise. Never more records than `scan_heads`, never fewer past `from`.
     fn scan_heads_from(
         &self,
         id: &str,
@@ -492,16 +543,34 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
     }
-    /// `id`'s checkpoint (`hub/hosts/checkpoint.rs`).
+    /// The heads a fold of an adoption whose host has not started yet steps
+    /// (`hub/hosts/journal.rs`): before `raw_from`, the records of
+    /// [`kind_index::ADOPTION_KINDS`] and the tool calls that name a subagent, with no place,
+    /// which a file store reads from its segments' kind copies; from `raw_from` on (and in the
+    /// open segment), every head with its place, as `scan_heads_from`. A store with no copies
+    /// shows every head, which such a fold passes as it is.
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _ = raw_from;
+        self.scan_heads_from(id, 0, None, visit)
+    }
+    /// The adoption checkpoint of `id` (`hub/hosts/checkpoint.rs`), as saved. None in a store
+    /// that keeps none.
     fn adoption_checkpoint(&self, _id: &str) -> Option<Vec<u8>> {
         None
     }
-    /// Saves `id`'s adoption checkpoint atomically. Owned: a long chat's is MBs, and a copy
-    /// was the restart peak (`restartPeakRss`, infinite-chats).
+    /// Saves `bytes` as `id`'s adoption checkpoint, whole or not at all. A store that keeps none
+    /// drops it. Owned: a long chat's checkpoint is MBs, and a copy of it beside the one the
+    /// caller serialized was the restart's peak (`restartPeakRss`, infinite-chats).
     fn save_adoption_checkpoint(&self, _id: &str, _bytes: Vec<u8>) -> Result<()> {
         Ok(())
     }
-    /// Messages, oldest first, from `store/text_index.rs` plus the unindexed tail.
+    /// The log's messages (`session_search.rs`), oldest first. A file store reads each segment's
+    /// text copy (`store/text_index.rs`) and only the bytes appended past it.
     fn text_entries(
         &self,
         id: &str,
@@ -519,57 +588,71 @@ pub trait Store: Send + Sync {
     fn flush(&self) -> Result<()> {
         Ok(())
     }
-    /// Waits up to `timeout` for all appends to be durable; false on timeout. Tests and tools
-    /// only. Local and Memory stores never sync, so return true.
+    /// Waits up to `timeout` until every record appended so far is durable; false when the time
+    /// ran out. For tests and tools: a request never blocks on the disk. The Local and Memory
+    /// stores do not sync an append, so they return true at once (their appends are as durable
+    /// as they will be until `flush`).
     fn wait_durable(&self, timeout: std::time::Duration) -> Result<bool> {
         let _ = timeout;
         Ok(true)
     }
-    /// See `server/durable_gate.rs`. None: appends unjournaled.
+    /// How durable its appends are (`server/durable_gate.rs`). None: appends are not journaled,
+    /// and no connection waits for them.
     fn durability(&self) -> Option<Durability> {
         None
     }
-    /// LSN of the last append; [`Durability::durable`] passes it once all up to it (and a new
-    /// chat's folder) are durable.
+    /// The LSN of the last record appended so far, which [`Durability::durable`] passes once it
+    /// and every record before it is durable (a new chat's folder synced too). None: appends are
+    /// not journaled, and `flush_session` is the only way to make a chat's log durable.
     fn appended_lsn(&self) -> Option<u64> {
         None
     }
-    /// Restart request: `Some(reason)` once unsafe to continue (journal store's frozen
-    /// checkpoint).
+    /// Why the store asks the daemon to stop with a restart, as it changes: `Some(reason)` once
+    /// the store cannot go on safely (the journal store's frozen checkpoint, whose logs only a
+    /// restart's replay writes again). None: a store that never asks.
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         None
     }
-    /// Shutdown done: waits for writes, then refuses all. Next daemon may read once
-    /// `daemon.lock` drops (`Hub::shutdown_all`).
+    /// The daemon's shutdown is done: from now on every write is refused. It lets go of
+    /// `daemon.lock` before its process exits, so the next daemon may already read this store;
+    /// what it reads is the old daemon's last word (`Hub::shutdown_all`). Waits for writes under
+    /// way.
     fn seal(&self) {}
     /// Close the session's log until it is next written (a closed session's).
     fn close_log(&self, _id: &str) {}
-    /// Log's `seq` at last compaction.
+    /// Retention (`store/compact.rs`): the log's last `seq` when it was last compacted.
     fn compacted_seq(&self, _id: &str) -> Option<u64> {
         None
     }
-    /// Newest segment's write time, ms. None: no log on disk.
+    /// Retention: when the log was last written, in ms, from its newest segment. None: the store
+    /// keeps no log on disk, or the chat has none.
     fn log_written_at(&self, _id: &str) -> Option<u64> {
         None
     }
-    /// Stages compacted segments (not on dry run). None: no log.
+    /// Reads the log and, unless a dry run, writes its compacted segments beside it. None: the
+    /// store keeps no log on disk, or the chat has none.
     fn stage_compaction(&self, _id: &str, _mode: CompactMode) -> Result<Option<Staged>> {
         Ok(None)
     }
-    /// False if the log changed. Caller holds append lock.
+    /// Puts a staged compaction in place unless the log changed since (false). The caller holds
+    /// the chat's append lock.
     fn commit_compaction(&self, _id: &str, _staged: Staged) -> Result<bool> {
         Ok(false)
     }
-    /// Truncates past `after` under the caller's append lock; false if the log changed
-    /// (`hub/journal_restore.rs`).
+    /// Leaves out every record of chat `id` past `after`, in place (`CompactMode::Truncate`):
+    /// false when the log changed meanwhile, or the store cannot. Its caller holds the chat's
+    /// append lock. A journal restore's only (`hub/journal_restore.rs`).
     fn truncate_after(&self, id: &str, after: u64) -> Result<bool> {
         match self.stage_compaction(id, CompactMode::Truncate { after })? {
             Some(staged) => self.commit_compaction(id, staged),
             None => Ok(false),
         }
     }
-    /// Durably replaces chat `id`'s parked records (`hub/restore_writer.rs`) beside its log;
-    /// None removes them. Seqless: the restore needs those past the log's end.
+    /// Keeps `kept`, the records chat `id` keeps while a journal restore holds it
+    /// (`hub/restore_writer.rs`), whole and durably beside its log, in place of what it kept
+    /// before; None removes them. They take no seq: the restore needs the seqs past the log's
+    /// end. Done only when it answers Ok. A store that keeps nothing across a restart keeps
+    /// nothing here.
     fn keep_parked(&self, _id: &str, _kept: Option<&[u8]>) -> Result<()> {
         Ok(())
     }
@@ -577,26 +660,31 @@ pub trait Store: Send + Sync {
     fn kept_parked(&self, _id: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
-    /// Replaces slot `slot` (lowercase hex, `Deferral::slot`) with `held`, a deferred body
-    /// (`store/deferred.rs`); None removes it. Kept before its stub is logged so a restart
-    /// recovers it (`Hub::take_back_held`). Unsynced: kill-safe, not power-cut-safe. Never
-    /// recreates a gone folder.
+    /// Keeps `held`, the body of a tool output snapshot or turn diff chat `id` holds back from
+    /// its log (`store/deferred.rs`), as slot `slot` (lowercase hex, `Deferral::slot`) beside the
+    /// log, in place of what the slot kept; None removes it, and a slot with nothing is Ok. The
+    /// body is kept before its stub is logged, so the next start stores what a killed daemon held
+    /// (`Hub::take_back_held`). Not synced: a kill keeps it, a power cut may not. Never makes a
+    /// chat's folder that is gone. A store that keeps nothing across a restart keeps nothing here.
     fn keep_held(&self, _id: &str, _slot: &str, _held: Option<&[u8]>) -> Result<()> {
         Ok(())
     }
-    /// Slots and bytes, unordered.
+    /// What [`Store::keep_held`] keeps for chat `id`: each slot and its bytes, in no order.
     fn kept_held(&self, _id: &str) -> Result<Vec<(String, Vec<u8>)>> {
         Ok(Vec::new())
     }
-    /// Writes and checks a cold archive (`store/cold.rs`). None: no log.
+    /// Writes a cold archive of `id`'s log beside it and checks it (`store/cold.rs`); None
+    /// without a log to archive, or for a store that keeps none.
     fn stage_cold(&self, _id: &str) -> Result<Option<StagedCold>> {
         Ok(None)
     }
-    /// False if the log changed. Caller holds append lock.
+    /// Puts `staged` in place of the log, unless the log changed since (false). The caller holds
+    /// the chat's append lock.
     fn commit_cold(&self, _id: &str, _staged: StagedCold) -> Result<bool> {
         Ok(false)
     }
-    /// Unarchives a cold chat; false if not archived. Reads do it implicitly.
+    /// Puts a cold-archived chat's log back; false when it was not archived. Any read of the log
+    /// does this on its own; the hub calls it to open a chat on purpose.
     fn rehydrate(&self, _id: &str) -> Result<bool> {
         Ok(false)
     }
@@ -604,28 +692,35 @@ pub trait Store: Send + Sync {
     fn is_cold(&self, _id: &str) -> bool {
         false
     }
-    /// Offloads the cold archive to opt-in cloud history (`cmux-session-cloud`), leaving a
-    /// stub. Bytes freed, or None.
+    /// Moves a cold-archived chat's archive to the person's cloud history store (opt-in,
+    /// `cmux-session-cloud`), leaving a stub; its next read fetches it back. The bytes freed, or
+    /// None when the chat is not archived here, cloud history is off, or the archive changed.
     fn offload_cold(&self, _id: &str) -> Result<Option<u64>> {
         Ok(None)
     }
-    /// Registers this machine's cloud GC root naming every blob offloaded here (roots expire
-    /// after 90 days). Call per batch. Blobs named, or None.
+    /// Registers this machine's cloud history GC root: one tree naming the blob of every chat
+    /// offloaded here, so the store keeps them (roots expire unless registered again within 90
+    /// days). Call it after a batch of offloads, not per chat. The blobs named, or None when cloud
+    /// history is off.
     fn register_cloud_root(&self) -> Result<Option<usize>> {
         Ok(None)
     }
-    /// Cloud config reads; no request.
+    /// Cloud history is set up for this store's home (its config reads; no request).
     fn cloud_configured(&self) -> bool {
         false
     }
-    /// In cloud: stub, no `cold.zst`.
+    /// The chat's archive went to cloud history: its stub is here and no `cold.zst`.
     fn offloaded(&self, _id: &str) -> bool {
         false
     }
-    /// Hook on any rehydrate; the hub drops the preview (`hub/cold_archive.rs`). Runs inside
-    /// store locks: take none a caller may hold. Set once.
+    /// Called with a chat's id each time its log comes back from its cold archive, on any path
+    /// (a read, an append, a fork's history): the hub drops the chat's preview
+    /// (`hub/cold_archive.rs`). Called inside the store's own locks: it must take none of its
+    /// own that a store caller may hold. Set once.
     fn on_rehydrate(&self, _hook: RehydrateHook) {}
-    /// Archives up to `max` hot sealed segments at zstd `level` (`store/cold_segments.rs`).
+    /// Writes and checks the archives of at most `max` of `id`'s sealed segments still hot, at
+    /// zstd `level`, beside them (`store/cold_segments.rs`). None: nothing to move, or a store
+    /// that keeps no segments.
     fn stage_cold_segments(
         &self,
         _id: &str,
@@ -634,80 +729,98 @@ pub trait Store: Send + Sync {
     ) -> Result<Option<StagedColdSegments>> {
         Ok(None)
     }
-    /// Unlocked prep: journal checkpoint must cover the segments. False: not now.
+    /// Readies the store for a cold segments' commit, with no lock of the chat held: the journal
+    /// store's checkpoint must cover every line of them. False: not now.
     fn prepare_cold_segments(&self, _id: &str, _staged: &StagedColdSegments) -> Result<bool> {
         Ok(true)
     }
-    /// Commits unchanged archives under the append lock.
+    /// Puts staged archives in place of their segments, each unless it changed since. The caller
+    /// holds the chat's append lock. What it moved.
     fn commit_cold_segments(&self, _id: &str, _staged: StagedColdSegments) -> Result<ColdMoved> {
         Ok(ColdMoved::default())
     }
-    /// Finishes a crashed segment move.
+    /// Finishes what a crash left of a move of `id`'s segments (`store/cold_segments.rs`).
     fn settle_cold_segments(&self, _id: &str) -> Result<()> {
         Ok(())
     }
-    /// Restores cold segments to `.ndjson`, SHA-256-checked (`cmux chats warm`).
+    /// Brings every cold segment of `id` back to a plain `.ndjson`, each checked against its
+    /// index's SHA-256 before it goes in place (`store/cold_segments.rs`, `cmux chats warm`).
     fn warm_cold_segments(&self, _id: &str) -> Result<ColdWarmed> {
         Ok(ColdWarmed::default())
     }
-    /// Hook on segment rollover, under writers' lock: note id, wake worker. Set once.
+    /// Called with a chat's id when its log seals a segment (rolls over to the next), under the
+    /// store's writers' lock: it may only note the id and wake a worker. Set once.
     fn on_segment_sealed(&self, _hook: SealHook) {}
-    /// Hook every [`GROWN_EVERY`] bytes (`hub/pack_as_it_grows.rs`), after the write, outside
-    /// writers'/segment locks: note id, wake worker. Set once.
+    /// Called with a chat's id each time its log grows past another [`GROWN_EVERY`] bytes
+    /// (`hub/pack_as_it_grows.rs`), on the appending thread after the write, outside the store's
+    /// writers' and segment's locks (the caller's append lock may be held): it may only note the
+    /// id and wake a worker. Set once.
     fn on_log_grown(&self, _hook: SealHook) {}
     fn delete(&self, id: &str) -> Result<()>;
     fn session_dir(&self, _id: &str) -> Option<PathBuf> {
         None
     }
-    /// Path only, lock-free, for callers not touching the chat's files; those use
-    /// `session_dir` (journal store writes metadata first).
+    /// The chat's folder path only, for a caller that needs the path or its parent and reads or
+    /// moves none of the chat's own files: no lock, no wait, no write. `session_dir` is for code
+    /// that reads or moves them (the journal store writes the chat's metadata first).
     fn session_path(&self, id: &str) -> Option<PathBuf> {
         self.session_dir(id)
     }
-    /// `handoffs/` beside `sessions/`.
+    /// Where handoff records live: `handoffs/` beside `sessions/`, or none
+    /// (in memory) for the memory store.
     fn handoff_dir(&self) -> Option<PathBuf> {
         None
     }
-    /// Peer session cache: `peers/` beside `sessions/`.
+    /// Where each peer's last-known sessions are saved: `peers/` beside
+    /// `sessions/`, or none (in memory) for the memory store.
     fn peer_cache_dir(&self) -> Option<PathBuf> {
         None
     }
-    /// `briefs.json` (`hub/dispatch.rs`); None in memory so tasks name own-store sessions.
+    /// Where the brief and task ledger is saved (`hub/dispatch.rs`): `briefs.json` beside
+    /// `sessions/`, or none (in memory) for the memory store, so a hub's tasks always name
+    /// sessions of its own store.
     fn briefs_path(&self) -> Option<PathBuf> {
         None
     }
-    /// Forks' history written into logs; false: copied as records.
+    /// Whether [`Store::history_writer`] can write a fork's history into its log
+    /// (`store/fork_view.rs`). False: forks copy their history as records.
     fn writes_history(&self) -> bool {
         false
     }
-    /// Marks `fork` as referencing before meta save, so deletes/compactions write history first.
+    /// Names `fork` a fork of `reference` before its meta is saved, so a delete or compaction of
+    /// the chat from now on writes the history into it first (`store/fork_view.rs`). An error:
+    /// the chat is gone.
     fn reserve_reference(&self, _fork: &str, _reference: &HistoryRef) -> Result<()> {
         Ok(())
     }
     /// Takes back a [`Store::reserve_reference`] of a fork that was not made.
     fn forget_reference(&self, _fork: &str) {}
-    /// Pre-replace/remove: forks copy `id`'s history; none join until [`Store::end_release`]
-    /// (#37020). Use [`fence_history`].
+    /// Before `id`'s folder is replaced whole (a chat moved back here) or removed: every fork that
+    /// references its history holds that history itself first, and no new fork references it
+    /// until [`Store::end_release`] (review of #37020). Use [`fence_history`].
     fn release_history(&self, _id: &str) -> Result<()> {
         Ok(())
     }
     /// Ends one [`Store::release_history`].
     fn end_release(&self, _id: &str) {}
-    /// Writes fork history as the log's first segment.
+    /// A writer of the history a fork referenced, as its log's first segment. None: this store
+    /// writes none ([`Store::writes_history`]).
     fn history_writer(&self, _id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
         Ok(None)
     }
-    /// `audit/` beside `sessions/` (`hub/audit_log.rs`).
+    /// Where the approvals audit trail is kept (`hub/audit_log.rs`): `audit/` beside
+    /// `sessions/`, or none (in memory) for the memory store.
     fn audit_dir(&self) -> Option<PathBuf> {
         None
     }
-    /// `usage-trackers/` beside `sessions/` (`hub/usage_view.rs`).
+    /// Where each chat's usage tracker is saved (`hub/usage_view.rs`): `usage-trackers/` beside
+    /// `sessions/`, or none (in memory, read over by each daemon) for the memory store.
     fn usage_tracker_dir(&self) -> Option<PathBuf> {
         None
     }
 }
 
-/// Fallback via `scan_back`.
+/// [`Store::newest_window`] by `scan_back`, for a store with no cheaper read of its seqs.
 pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
     store: &S,
     id: &str,
@@ -731,7 +844,8 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 mod log_line;
 pub use log_line::RecordHead;
 
-/// Segment and line byte offset.
+/// Where a log line is: its segment's number and the byte offset its line starts at
+/// (`Store::scan_heads_from`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinePos {
     pub segment: u32,
@@ -758,10 +872,13 @@ pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
     })
 }
 
-/// Replays `home`'s leftover event journal into its logs and `session.json` files, then
-/// checkpoints and retires it, so `sessions/` stand alone. For daemonless folder moves
-/// (`cmux-tui`'s `build_adopt`): an unclean stop leaves changes only in the journal. Caller
-/// holds `daemon.lock`.
+/// Writes the event journal a run left in `home`, if any, into that home's logs and
+/// `session.json` files, checkpoints it and retires its records: afterwards the home's `sessions/`
+/// hold every acknowledged change on their own. For code that moves or merges a home's chat
+/// folders without a daemon (the build adoption, `cmux-tui`'s `build_adopt`): a daemon that
+/// stopped without a shutdown leaves changes only its journal holds (a new chat's `session.json`
+/// is written by a checkpoint). Nothing to do without a journal. No daemon may run in `home`: the
+/// caller holds its `daemon.lock`.
 pub fn catch_up_journal(config: &StoreConfig, home: &Path) -> Result<()> {
     journal_store::catch_up(config, home)
 }
@@ -769,7 +886,7 @@ pub fn catch_up_journal(config: &StoreConfig, home: &Path) -> Result<()> {
 mod durability;
 pub use durability::{Durability, FULL_WAIT, ShowAfter};
 
-/// Equal metadata, equal digest.
+/// A saved image's digest ([`Store::save_digest`]): equal metadata gives an equal one.
 pub type MetaDigest = [u8; 32];
 pub(crate) use durability::{RecordClass, record_class, streamed};
 mod journal_store;
@@ -800,10 +917,10 @@ pub(crate) use memory::{COPY_FORKS, REFUSE_APPENDS};
 /// A chat's restore point, beside its `session.json` (`hub/restore_point.rs`).
 const RESTORE_POINT: &str = "restore-point.json";
 const INBOX_POINT: &str = "inbox-point.json";
-/// See `hub/hosts/checkpoint.rs`.
+/// A chat's adoption checkpoint, beside its `session.json` (`hub/hosts/checkpoint.rs`).
 const ADOPTION_CHECKPOINT: &str = "adoption-checkpoint.json";
 
-/// Held-home read; None if unreadable.
+/// `path`'s bytes, read in the held home (`None` when it is missing or unreadable).
 fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     crate::home_fs::private_state_file(path).ok()?.read_to_end(&mut bytes).ok()?;
@@ -816,16 +933,23 @@ pub struct LocalStore {
     writers: Mutex<Writers>,
     /// The most logs held open ([`open_logs`]).
     open_logs: usize,
-    /// Write read-lock vs `seal`: lands before or never.
+    /// Read-held by every write, true once `seal` ran: a write either lands before the seal
+    /// returns or not at all.
     sealed: std::sync::RwLock<bool>,
-    /// Close-sync failed: journal store then keeps all lines in its journal.
+    /// A log's sync on its close failed (`SegmentWriter::close`): its lines may be lost on the
+    /// disk. The journal store then keeps every line in its journal (`store/journal_store.rs`).
     sync_failed: std::sync::atomic::AtomicBool,
     /// [`Store::unlisted`]: folders whose `session.json` is there and did not read.
     unlisted: Mutex<std::collections::BTreeSet<String>>,
-    /// Per-chat lock for changes removing a log copy (`store/cold.rs`,
-    /// `store/cold_segments.rs`). Taken after the writers' lock; a rehydrate runs once.
+    /// One lock per chat ([`cold::ChatLocks`]), held by every change that removes one of the
+    /// chat's log's copies: a cold archive's commit, a rehydrate and its settle
+    /// (`store/cold.rs`), and a cold segment's commit, warm and settle
+    /// (`store/cold_segments.rs`). Always after the writers' lock when both are taken: two reads
+    /// of an archived chat rehydrate it once.
     cold: cold::ChatLocks,
-    /// Tag in temp cold-segment names: settle removes only other stores' (#43562 review F1).
+    /// What this store's temporary cold-segment files carry in their names
+    /// (`store/cold_segments.rs`): a settle removes only those of another store, a crash's,
+    /// never one a move or warm of this store is writing (#43562 review F1).
     cold_tag: String,
     /// [`Store::on_rehydrate`].
     rehydrate_hook: std::sync::OnceLock<RehydrateHook>,
@@ -837,7 +961,7 @@ pub struct LocalStore {
     parts: meta_parts::PartsMemo,
     /// The segments' record heads a keyed scan read (`store/kind_heads.rs`).
     kind_heads: kind_heads::KindHeads,
-    /// Checked kind copies.
+    /// The copies of segments' indexed kinds the reads checked (`store/kind_index.rs`).
     kind_index_checks: kind_index::Checked,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
@@ -846,19 +970,21 @@ pub struct LocalStore {
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// Open logs, LRU-capped (`store/open_logs.rs`).
+/// The logs held open, at most `LocalStore::open_logs` (`store/open_logs.rs`): the least
+/// recently written one is closed for a new one.
 #[derive(Default)]
 struct Writers {
     open: HashMap<String, SegmentWriter>,
     /// Counts appends; a writer's `used` is the count at its last one.
     clock: u64,
-    /// Rewrite counts (`store/log_bytes.rs`), under this lock.
+    /// Each chat's count of changes to lines already written, once read (`store/log_bytes.rs`):
+    /// read and bumped only under this lock.
     stamps: HashMap<String, u64>,
 }
 
-/// Kept during journal restore.
+/// What a chat keeps while a journal restore holds it (`Store::keep_parked`), beside its log.
 const PARKED: &str = "parked.json";
-/// Held tool output bodies.
+/// The folder of a chat's held tool output bodies (`Store::keep_held`), beside its log.
 const HELD: &str = "held";
 
 impl LocalStore {
@@ -901,10 +1027,14 @@ impl LocalStore {
         self.root.join(id)
     }
 
-    /// The log's segments, oldest first. A half-done cut (`store/compact.rs` `finish_cut_locked`)
-    /// is finished first, so no reader sees unevenly cut segments (#37284 F2). A cold chat is
-    /// rehydrated first; listing is retaken regardless, as another thread may have restored it
-    /// (#39141).
+    /// The log's segments, in order. A cut a crash or a failure left halfway
+    /// (`store/compact.rs` `finish_cut_locked`) is finished first: no reader ever sees a log
+    /// whose segments were cut to different ends (review of #37284 at b7496c3f, F2).
+    /// The log's segments, oldest first. A cold-archived chat's log is rehydrated first
+    /// (`store/cold.rs`): only a chat with no segment pays for the look, one `lstat` and a second
+    /// listing. The listing is taken again whatever `rehydrate` answers: another thread's
+    /// rehydrate may have put the log back since the first, and this one then answers false
+    /// (review of #39141: an append went on in `000001` of a log that ran on past it).
     fn segments(&self, id: &str) -> Result<SegmentList> {
         let (segments, cut_pending) = self.list_segments(id)?;
         if !cut_pending {
@@ -918,9 +1048,11 @@ impl LocalStore {
         Ok(self.list_segments(id)?.0)
     }
 
-    /// The log's segments in order, and whether a cut's intent (`store/compact.rs` `CUT`) is
-    /// beside them, from one listing. Rehydrates a cold archive first (`store/cold.rs`) and decodes
-    /// segments zstd'd in place by an outside tool (`store/sealed_segments.rs`).
+    /// The log's segments, in order, as the folder lists them, and whether a cut's intent
+    /// (`store/compact.rs` `CUT`) is beside them: read in the same listing, so it costs nothing.
+    /// A cold archive's log is rehydrated first (`store/cold.rs`).
+    /// Segments zstd'd in place by a tool outside acpmux are decoded back first
+    /// (`store/sealed_segments.rs`): the same listing says whether there are any.
     fn list_segments(&self, id: &str) -> Result<(SegmentList, bool)> {
         let (mut segments, mut cut_pending, sealed) = self.listed_files(id)?;
         if sealed {
@@ -943,8 +1075,8 @@ impl LocalStore {
         Ok(self.listed_files(id)?.0)
     }
 
-    /// [`Self::segment_files`], whether a cut's intent is beside them, and whether any segment is
-    /// zstd'd in place with no plain twin (`store/sealed_segments.rs`).
+    /// [`Self::segment_files`], whether a cut's intent is beside them, and whether a segment
+    /// zstd'd in place with no plain one of its name is (`store/sealed_segments.rs`).
     fn listed_files(&self, id: &str) -> Result<(SegmentList, bool, bool)> {
         self.segment_table.list(id, &self.dir(id).join("events"))
     }
@@ -977,8 +1109,8 @@ impl LocalStore {
         };
         let mut text = String::new();
         BufReader::new(file).read_to_string(&mut text)?;
-        // Only a closed chat can be a purged one revived by a late save; open chats skip
-        // segment enumeration until their log read.
+        // Only a closed chat can be a purged chat revived by a late save. Open chats need
+        // no segment enumeration: that work belongs to their on-demand log read.
         if let Ok(meta) = serde_json::from_str::<StatusOnly>(&text)
             && self.purged_startup_entry(&id, meta.status)?
         {
@@ -1007,8 +1139,8 @@ impl LocalStore {
         }
     }
 
-    /// Exact reads apply the background list's directory checks (neither may be a link)
-    /// before trusting metadata or a log.
+    /// Exact on-demand reads use the same directory checks as the background list before
+    /// trusting metadata or reading any log. In particular, neither directory may be a link.
     fn validate_session_dir(
         &self,
         root: &crate::home_fs::PrivateDir,
@@ -1027,13 +1159,17 @@ impl LocalStore {
         Ok(status == SessionStatus::Closed && !self.has_records(id)?)
     }
 
-    /// Whether the log holds a record: a nonempty segment (unread), or a compaction record
-    /// (`store/compact.rs`). The hub logs `created` right after a first save, so a record with
-    /// no log is a purged session a late save wrote back. A cold archive (`store/cold.rs`), its
-    /// cloud stub, and an in-place zstd segment (`store/sealed_segments.rs`) count, unopened.
+    /// Whether the session's log holds a record: a segment with a byte in it (no line
+    /// is read), or a compaction's record (`store/compact.rs`), which keeps a closed
+    /// chat's log however little of it stays. Every session the hub creates logs `created`
+    /// right after its first save, so a record without a log is a purged session's that a
+    /// late save wrote back.
+    /// A cold archive (`store/cold.rs`) is a log too, and is not opened; so is its cloud stub
+    /// (an archive offloaded to cloud history), and a segment zstd'd in place
+    /// (`store/sealed_segments.rs`), which its first read decodes back.
     fn has_records(&self, id: &str) -> Result<bool> {
-        // A home no longer held is an error, never "no record", which would read as
-        // purged (#41721 review F1).
+        // A home that is no longer the held one is an error, never "no record" (#41721
+        // review F1): a closed chat with no record reads as purged.
         if crate::home_fs::try_exists_nofollow(self.marker(id))?
             || crate::home_fs::try_exists_nofollow(self.cold_path(id))?
             || crate::home_fs::try_exists_nofollow(self.cloud_stub_path(id))?
@@ -1058,11 +1194,12 @@ impl LocalStore {
         let dir = self.dir(id).join("events");
         crate::config::private_state_dir(&self.dir(id))?;
         crate::config::private_state_dir(&dir)?;
-        // Under the writers' lock (`append_line`), which finished any half-done cut.
+        // Under the writers' lock (`append_line`), which finished any cut left halfway first.
         let (segs, _) = self.list_segments(id)?;
-        // Never append to `000000`: a fork's history renamed in whole (`history_writer`) would
-        // replace the record (review of #37020); continue in `000001`. Nor to a cold segment's
-        // archive (`store/cold_segments.rs`): continue in the next.
+        // Never segment `000000`: it holds only a fork's history, written whole and renamed in
+        // place (`history_writer`), which would replace a record appended to it (review of
+        // #37020). A log whose only segment it is goes on in `000001`.
+        // Nor a cold segment's archive (`store/cold_segments.rs`): the log goes on in the next.
         let (index, path) = match segs.last().filter(|(i, _)| *i > 0) {
             Some((i, p)) if cold_segments::is_cold(p) => {
                 (i + 1, dir.join(format!("{:06}.ndjson", i + 1)))
@@ -1086,8 +1223,8 @@ struct StatusOnly {
     status: SessionStatus,
 }
 
-/// Per-kind write budget (`cmux_tui_platform::write_budget`): past 8 MiB or 20,000
-/// records an hour, or mostly repeats, is a writer to fix.
+/// The event logs' write budget per kind (`cmux_tui_platform::write_budget`): a kind past 8 MiB
+/// or 20,000 records an hour, or one whose records mostly repeat, is a writer to fix.
 static EVENT_LOG_BUDGET: std::sync::LazyLock<cmux_tui_platform::write_budget::WriteBudget> =
     std::sync::LazyLock::new(|| {
         cmux_tui_platform::write_budget::WriteBudget::new(
@@ -1101,8 +1238,8 @@ static EVENT_LOG_BUDGET: std::sync::LazyLock<cmux_tui_platform::write_budget::Wr
         )
     });
 
-/// Counts `record`'s `bytes` against [`EVENT_LOG_BUDGET`] (debug, tests,
-/// `CMUX_WRITE_BUDGET=1`); warns once a kind is over.
+/// Counts `record`, `bytes` on disk, against [`EVENT_LOG_BUDGET`] where budgets count (debug
+/// builds, tests, `CMUX_WRITE_BUDGET=1`), and warns once a kind is over.
 fn note_write_budget(record: &EventRecord, bytes: usize) {
     if !cmux_tui_platform::write_budget::WriteBudget::enabled() {
         return;
@@ -1112,9 +1249,10 @@ fn note_write_budget(record: &EventRecord, bytes: usize) {
     }
 }
 
-/// Truncates `path` to `len` via its own write handle: the writer's is append-only (Windows
-/// `FILE_APPEND_DATA`; truncate needs `FILE_WRITE_DATA`). Same owner-only, no-link checks
-/// (`journal_store::repair::open_segment_to_write`).
+/// Cuts the log segment at `path` to `len` bytes, through its own handle opened to write: the
+/// writer's handle may only append (Windows grants it `FILE_APPEND_DATA` alone, and a truncate
+/// needs `FILE_WRITE_DATA`). The handle gets the same owner-only, no-link checks as every other
+/// open of a segment (`journal_store::repair::open_segment_to_write`).
 fn cut_back(path: &Path, len: u64) -> Result<()> {
     #[cfg(test)]
     if test_write_fault::take_cut_failure() {
@@ -1127,9 +1265,10 @@ fn cut_back(path: &Path, len: u64) -> Result<()> {
     Ok(())
 }
 
-/// Cuts an append segment back to its last whole line; returns the new length. Bytes past
-/// the last newline are a torn append (kill, full disk) that would swallow the next record;
-/// they were never a record.
+/// Cuts a segment opened for appending back to its last whole line and returns its length
+/// after. Every record is written with its newline, so bytes after the last one are a torn
+/// append (a process killed mid-write, a full disk): left there, the next record would be glued
+/// onto them and lost. They never were a record, so nothing kept is cut.
 fn cut_torn_tail(file: &File, path: &Path) -> Result<u64> {
     use std::io::{Seek, SeekFrom};
     let len = file.metadata()?.len();
@@ -1141,7 +1280,7 @@ fn cut_torn_tail(file: &File, path: &Path) -> Result<u64> {
     let mut chunk = vec![0u8; 64 * 1024];
     while end > 0 {
         let start = end.saturating_sub(chunk.len() as u64);
-        // `end - start` never exceeds the chunk, so `get_mut` finds it.
+        // `end - start` is at most the chunk length, so `get_mut` always finds the part.
         let want = usize::try_from(end - start)?;
         let Some(part) = chunk.get_mut(..want) else {
             anyhow::bail!("torn-tail read of {want} bytes is past its {} byte chunk", chunk.len());
@@ -1192,8 +1331,9 @@ impl HistoryWriter for SegmentZero {
         file.sync_all()?;
         crate::home_fs::rename(&self.tmp, &self.path)?;
         sync_directory(&self.dir)?;
-        // `events/` and the chat folder may be new (a fork with no record yet): sync their
-        // parents, or power loss could keep the meta and lose its history (review of #37020).
+        // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
+        // folders that name them are synced too, or a power loss could keep the meta that drops the
+        // reference and lose the history it now stands for (review of #37020).
         for made in self.dir.ancestors().skip(1).take(2) {
             sync_directory(made)?;
         }
@@ -1210,8 +1350,8 @@ impl Drop for SegmentZero {
 
 impl Store for LocalStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
-        // No sessions folder: no chat. An unreadable one is a failed list, never empty: an
-        // empty list proves every chat gone (`hub/hosts.rs`).
+        // No sessions folder yet: no chat. One that is there and does not read is a failed list,
+        // never an empty one: an empty list proves every chat gone (`hub/hosts.rs`).
         if !crate::home_fs::try_exists_nofollow(&self.root)? {
             return Ok(Vec::new());
         }
@@ -1225,7 +1365,8 @@ impl Store for LocalStore {
         if entries.is_empty() {
             return Ok(Vec::new());
         }
-        // The checked store is held for the pass; workers check only their chats' folders.
+        // Hold the checked store for the pass. Each worker checks only its chats and their
+        // events folders, never the same ancestors again.
         let workers = std::thread::available_parallelism().map_or(1, usize::from).min(8);
         std::thread::scope(|scope| {
             let workers: Vec<_> = entries
@@ -1235,7 +1376,8 @@ impl Store for LocalStore {
                     scope.spawn(move || {
                         let mut metas = Vec::new();
                         for name in chunk {
-                            // A refused or unreadable chat is skipped (counted unread), never fails the list.
+                            // One chat that is refused or does not read is left out (and
+                            // counted unread), never the reason no chat is listed.
                             match self.list_entry(root, name) {
                                 Ok(Some(meta)) => metas.push(meta),
                                 Ok(None) => {}
@@ -1306,7 +1448,7 @@ impl Store for LocalStore {
         let _open = self.writable()?;
         let dir = self.dir(&meta.id);
         crate::config::private_state_dir(&dir)?;
-        // Changed large fields (`store/meta_parts.rs`), then the rest.
+        // The large fields only when they changed (`store/meta_parts.rs`), then the rest.
         let parts = self.parts.write(&dir, meta)?;
         let text = meta_parts::to_string_pretty(meta, &parts)?;
         meta_parts::note_written(text.len());
@@ -1369,7 +1511,7 @@ impl Store for LocalStore {
         true
     }
 
-    /// Segment `000000`, written under a temp name and renamed whole.
+    /// Segment `000000`, written beside the log under a temporary name and renamed in whole.
     fn history_writer(&self, id: &str) -> Result<Option<Box<dyn HistoryWriter + '_>>> {
         // An archived log comes back before a segment is written beside it.
         self.rehydrate(id)?;
@@ -1386,9 +1528,11 @@ impl Store for LocalStore {
         Ok(Some(Box::new(SegmentZero { file: Some(file), tmp, path, dir })))
     }
 
-    /// Reads only past `after`: skips segments wholly before it and passes earlier lines on
-    /// `seq` alone, unparsed. A forward page costs its records, not the prefix (perf100: a
-    /// 70 MB log in 10,000-record pages reparsed all earlier ones each page).
+    /// Reads only past `after`: a segment whose successor starts at or before `after + 1`
+    /// holds nothing past it and is not opened, and a line at or before `after` is passed
+    /// on its `seq` alone, unparsed. A forward page of a long log costs its own records,
+    /// not the log's prefix (perf100: a 70 MB log read in 10,000-record pages parsed
+    /// every earlier record again on each page).
     fn scan(&self, id: &str, after: u64, visit: &mut dyn FnMut(EventRecord) -> bool) -> Result<()> {
         self.scan_lines(id, after, false, None, visit)
     }
@@ -1416,8 +1560,12 @@ impl Store for LocalStore {
         self.scan_lines(id, after, true, None, visit)
     }
 
-    /// Reads from `hint` if its line holds `from` (an adoption checkpoint), else from the
-    /// segment holding `from`, passing earlier lines on `seq` alone.
+    /// Reads from `hint` when the line there holds `from`, or holds `from - 1` and is passed (an
+    /// adoption's checkpoint: no byte before it), else from the start of the segment that holds
+    /// `from`, passing the lines before `from` on their `seq` alone. A checkpoint kept at the
+    /// log's end names its own last line: the line after it was not written yet, and without a
+    /// place each later adoption read that whole segment again (12 MB of a 103 MB god chat at
+    /// every restart, `stress::god_chat`).
     fn scan_heads_from(
         &self,
         id: &str,
@@ -1435,8 +1583,16 @@ impl Store for LocalStore {
                 BufReader::with_capacity(64 * 1024, crate::config::private_state_file(path).ok()?);
             reader.seek(SeekFrom::Start(h.offset)).ok()?;
             line.clear();
-            reader.read_until(b'\n', &mut line).ok()?;
-            (record_seq(&line) == Some(from)).then_some((index, h.offset, reader))
+            let n = reader.read_until(b'\n', &mut line).ok()?;
+            let seq = record_seq(&line)?;
+            if seq == from {
+                return Some((index, h.offset, reader));
+            }
+            // The checkpoint's own last line, whole: the scan starts at the line after it.
+            (from > 0 && seq == from - 1 && line.ends_with(b"\n")).then(|| {
+                line.clear();
+                (index, h.offset + n as u64, reader)
+            })
         });
         let (start, mut first) = match hinted {
             Some((index, offset, reader)) => (index, Some((offset, reader))),
@@ -1484,8 +1640,18 @@ impl Store for LocalStore {
         Ok(())
     }
 
-    /// None if compacted since saved: compaction cuts strings in place (`store/compact.rs`),
-    /// changing a fold. The first line is the compaction marker's digest.
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.scan_adoption_heads_in(id, raw_from, visit)
+    }
+
+    /// None once the log was compacted since it was saved: a compaction cuts records' strings
+    /// in place (`store/compact.rs`), which a fold of them would read differently. The file's
+    /// first line is the digest of the compaction marker it was saved under.
     fn adoption_checkpoint(&self, id: &str) -> Option<Vec<u8>> {
         let mut bytes = held_file_bytes(&self.dir(id).join(ADOPTION_CHECKPOINT))?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
@@ -1500,17 +1666,19 @@ impl Store for LocalStore {
     fn save_adoption_checkpoint(&self, id: &str, mut bytes: Vec<u8>) -> Result<()> {
         let _open = self.writable()?;
         let dir = self.dir(id);
-        // As `save_restore_point`: a chat whose folder went away gets no file again.
+        // As `save_restore_point`: a chat whose folder went away gets no file of its own again.
         let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
         anyhow::ensure!(folder, "no folder for {id}");
-        // Prepend the digest in place (`serde_json::to_vec` leaves room), not via a second buffer.
+        // The digest line goes in front in place (`serde_json::to_vec` leaves room as it
+        // grows), not into a second buffer the size of the checkpoint.
         let mut head = self.compaction_digest(id).into_bytes();
         head.push(b'\n');
         bytes.splice(..0, head);
         write_atomic(&dir.join(ADOPTION_CHECKPOINT), &bytes)
     }
 
-    /// Reads each line's head (`RecordHead::read`); parses only requested lines or bad heads.
+    /// Reads each line's head (`RecordHead::read`) and parses only the lines the reader asks
+    /// for, or a line whose head does not read.
     fn scan_heads(&self, id: &str, visit: &mut dyn FnMut(&RecordHead<'_>) -> bool) -> Result<()> {
         let mut line = Vec::new();
         let mut pass = crate::perf_watch::LogPass::start(id, true);
@@ -1581,7 +1749,8 @@ impl Store for LocalStore {
         self.scan_kinds_in(id, kinds, true, visit)
     }
 
-    /// Backward from `before`, segment by segment, by seq headers; parses only bad headers.
+    /// Back from the end of the records before `before`, segment by segment, reading each line's
+    /// seq from its first bytes: no line is parsed but one whose header does not read.
     fn newest_window(&self, id: &str, before: u64, n: u64) -> Result<NewestWindow> {
         let mut window = NewestWindow::default();
         let mut seen = 0u64;
@@ -1616,9 +1785,10 @@ impl Store for LocalStore {
         Ok(window)
     }
 
-    /// Through the kind copies (`store/kind_index.rs`) from the segment holding `after + 1`
-    /// (`scan_kinds_past`): a log scan parses that whole segment per fold, reading more
-    /// (`a_restored_chats_log_load_reads_the_copies_not_its_log`).
+    /// Through the copies of the kinds (`store/kind_index.rs`), past `after`: a scan of the log
+    /// from the segment that holds `after + 1` parses that whole segment, for each fold of a
+    /// load, and read more than the copies do (`a_restored_chats_log_load_reads_the_copies_not_its_log`).
+    /// Only the copies from the segment that holds `after + 1` on (`scan_kinds_past`).
     fn scan_kinds_after(
         &self,
         id: &str,
@@ -1656,8 +1826,8 @@ impl Store for LocalStore {
     fn save_restore_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
         let dir = self.dir(id);
-        // A deleted chat's folder gets no file again. Checked in the held home, not by path
-        // (#41721 review F1).
+        // A chat whose folder went away (a delete) gets no file of its own again. Read in the
+        // held home, never by path (#41721 review F1).
         let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
         anyhow::ensure!(folder, "no folder for {id}");
         write_atomic(&dir.join(RESTORE_POINT), bytes)
@@ -1670,7 +1840,7 @@ impl Store for LocalStore {
     fn save_inbox_point(&self, id: &str, bytes: &[u8]) -> Result<()> {
         let _open = self.writable()?;
         let dir = self.dir(id);
-        // As the restore point (#41721 review F1).
+        // As the restore point's: a deleted chat's folder is not made again (#41721 review F1).
         let folder = crate::home_fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir());
         anyhow::ensure!(folder, "no folder for {id}");
         write_atomic(&dir.join(INBOX_POINT), bytes)
@@ -1695,10 +1865,16 @@ impl Store for LocalStore {
         }
     }
 
-    /// Segments newest first; a segment starting at or past `before` is skipped after one line.
-    /// Reads backward in blocks from `before`'s offset (header search), never whole; lines in
-    /// `skip` or at/past `before` pass unparsed. A page costs its bytes (perf100: each older
-    /// page parsed its whole 8 MiB segment, and opening a chat read the log three times).
+    /// Segments newest first, so a page from the end reads only the segments it
+    /// needs however long the log is. A segment whose first record is at or past
+    /// `before` holds nothing for the page and is skipped after one line.
+    /// Reads backwards from the end of the records before `before` only: the
+    /// segment is read in blocks from the offset where `before` starts (found
+    /// by a search on the line headers), never whole, and a line `skip` names,
+    /// or one at or past `before`, is passed on its header unparsed. A page
+    /// costs its own bytes, not its segment's (perf100: every older page of a
+    /// scroll to the first message read and parsed its whole 8 MiB segment,
+    /// and opening a chat read the log once for each of its three reads).
     fn scan_back(
         &self,
         id: &str,
@@ -1777,8 +1953,9 @@ impl Store for LocalStore {
     }
 
     fn stage_compaction(&self, id: &str, mode: CompactMode) -> Result<Option<Staged>> {
-        // Unsealed: staging only writes copies, and a large stage would hold a shutdown's seal
-        // (router review of #28503). The commit is sealed.
+        // Not under the seal: staging writes only copies beside the log, and a large log's
+        // stage would hold a shutdown's seal for as long as it reads (router review of #28503).
+        // The commit that puts them in place is sealed.
         LocalStore::stage_compaction(self, id, mode)
     }
 
@@ -1862,8 +2039,8 @@ impl Store for LocalStore {
         *self.sealed.write().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
     }
 
-    /// `<id>/parked.json`: renamed whole, file and folder synced first. Never makes the
-    /// chat folder: a purged chat keeps none.
+    /// `<id>/parked.json`, beside the chat's `events/`: written whole by a rename, its file and
+    /// folder synced before it answers. Never makes the chat's folder: a purged chat keeps none.
     fn keep_parked(&self, id: &str, kept: Option<&[u8]>) -> Result<()> {
         let _open = self.writable()?;
         let path = self.dir(id).join(PARKED);
@@ -1894,8 +2071,9 @@ impl Store for LocalStore {
         }
     }
 
-    /// `<id>/held/<slot>.json`: renamed whole, unsynced (a kill keeps it). Never makes the
-    /// chat folder: a deleted chat gets no file again.
+    /// `<id>/held/<slot>.json`, beside the chat's `events/`: written whole by a rename, not
+    /// synced (a kill keeps what the kernel was given). Never makes the chat's folder: a deleted
+    /// chat gets no file of its own again.
     fn keep_held(&self, id: &str, slot: &str, held: Option<&[u8]>) -> Result<()> {
         anyhow::ensure!(deferred::is_slot(slot), "{slot:?} names no held slot");
         let _open = self.writable()?;
@@ -1903,8 +2081,8 @@ impl Store for LocalStore {
         let path = dir.join(format!("{slot}.json"));
         match held {
             Some(bytes) => {
-                // Only `held/`, never its parent: fails if a delete removed the chat folder. Held home,
-                // not path (#41721 review F1).
+                // `held/` alone, never its parent: whenever a delete removed the chat's folder,
+                // this fails. Read in the held home, never by path (#41721 review F1).
                 if crate::home_fs::symlink_metadata(&dir).is_err() {
                     match crate::home_fs::create_dir(&dir, 0o700) {
                         Ok(()) => {}
@@ -1924,7 +2102,8 @@ impl Store for LocalStore {
         }
     }
 
-    /// Every `<id>/held/<slot>.json`; none without the folder. `<slot>.tmp-<pid>` is no slot.
+    /// Every `<slot>.json` in `<id>/held/`; none without the folder. A copy a write left (named
+    /// `<slot>.tmp-<pid>`) is no slot's.
     fn kept_held(&self, id: &str) -> Result<Vec<(String, Vec<u8>)>> {
         let dir = self.dir(id).join(HELD);
         let entries = match crate::home_fs::read_dir(&dir) {
@@ -2007,7 +2186,7 @@ fn sync_directory(path: &Path) -> Result<()> {
     if log_sync::fail_dir_sync(path) {
         return Err(SyncFailed(std::io::Error::other("a failed folder sync (a test)")).into());
     }
-    // The held home's folder at `path` (`home_fs`), the one a rename changed.
+    // The folder the held home has at `path` (`home_fs`), the one a rename through it changed.
     let dir = crate::home_fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -2023,13 +2202,15 @@ fn sync_directory(_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Opens a segment for append, owner-only, fixing an older build's wider permissions.
+/// Open one event segment for append, owner-only from creation and after an
+/// older build left it with wider permissions.
 #[cfg(unix)]
 pub(crate) fn open_private_append(path: &Path) -> Result<File> {
     use std::os::unix::fs::PermissionsExt;
     crate::config::refuse_lost_home(path)?;
 
-    // Via the held folder (`home_fs`): a home swapped after the check never gets it.
+    // Through the folder this daemon holds (`home_fs`): a home replaced after the check never
+    // gets the segment.
     let file = crate::home_fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -2114,8 +2295,9 @@ impl LocalStore {
         })
     }
 
-    /// Raw log lines past `after` (no newline, blanks, or `seq` <= `after`), in order, with
-    /// their segment, until `visit` stops.
+    /// The log's lines past `after`, as they are on the disk (no newline, no blank line, none
+    /// whose leading `seq` is at or before `after`), in order, until `visit` says stop. Each
+    /// comes with the segment it was read from.
     fn log_lines(
         &self,
         id: &str,
@@ -2123,7 +2305,8 @@ impl LocalStore {
         strict: bool,
         visit: &mut dyn FnMut(&[u8], &Path) -> Result<bool>,
     ) -> Result<()> {
-        // Strict: fail if segments can't be listed (`segments` lists none then).
+        // A strict read learns that the log's segments could not be listed (`segments` lists
+        // none then).
         if strict {
             self.rehydrate(id)?;
             std::fs::read_dir(self.dir(id).join("events"))?;
@@ -2131,12 +2314,15 @@ impl LocalStore {
         let segments = self.segments(id)?;
         let mut line = Vec::new();
         let mut pass = crate::perf_watch::LogPass::start(id, after == 0);
-        // Start at the segment holding `after + 1` (`store/segment_starts.rs`).
+        // The segment that holds `after + 1`, found from the segments' kept first seqs: the read
+        // opens only the segments it reads (`store/segment_starts.rs`).
         let start = self.segment_starts.start(id, &segments, after)?;
         for (n, (_, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
             let mut file = cold_segments::open_segment(path)?;
-            // Seek near `after + 1` by search (`log_line::start_of_seq`), not the segment start: a
-            // settled attach's tail read cost the whole live segment. Cold segments read from start.
+            // The segment that holds `after + 1` is read from a line at or before it, found by a
+            // search, not from its start: a read near the log's end (a settled attach's records
+            // since its view) cost the whole segment being written (`log_line::start_of_seq`).
+            // A cold segment is read from its start, as before.
             if n == 0 && after > 0 && file.local().is_some() {
                 let from = start_of_seq(&mut file, after.saturating_add(1))?;
                 std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
@@ -2168,7 +2354,7 @@ impl LocalStore {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests only: bytes this thread's `scan_lines` read.
+    /// Tests only: the bytes of the lines this thread's forward reads (`scan_lines`) read.
     pub(crate) static FORWARD_READ_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -2176,8 +2362,10 @@ thread_local! {
 #[path = "store/startup_tests.rs"]
 mod startup_tests;
 
-/// Tests only: chats whose next `compact.rs` `commit_compaction` fails after segments land,
-/// before the completion record (review of #37284 at fd33a65b, F2).
+/// Tests only: the chat whose next commit (`compact.rs` `commit_compaction`) fails once its
+/// segments are in place, before its record says it is complete, as a failed write of that
+/// record does: the log is the shorter one already, and the call fails (review of #37284 at
+/// fd33a65b, F2).
 #[cfg(test)]
 static FAIL_BEFORE_MARKER: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -2187,8 +2375,9 @@ pub(crate) fn fail_before_marker_once(id: &str) {
     FAIL_BEFORE_MARKER.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());
 }
 
-/// Tests only: runs in `compact.rs` `commit_compaction` between replacing the first and
-/// second segment, simulating a crash (review of #37284 at b7496c3f, F2).
+/// Tests only: what runs once a commit of chat `id`'s staged log (`compact.rs`
+/// `commit_compaction`) replaced its first segment, before its second: a crash there, as a test
+/// copies what the disk holds then (review of #37284 at b7496c3f, F2).
 #[cfg(test)]
 type Crash = Box<dyn FnOnce() + Send>;
 
@@ -2196,14 +2385,14 @@ type Crash = Box<dyn FnOnce() + Send>;
 #[cfg(test)]
 static BETWEEN_SEGMENTS: std::sync::Mutex<Vec<(String, Crash)>> = std::sync::Mutex::new(Vec::new());
 
-/// Tests only: arms [`BETWEEN_SEGMENTS`] once for `id`. Process-wide hook, parallel tests:
-/// use a unique `id`.
+/// Tests only: arms [`BETWEEN_SEGMENTS`] for chat `id`, once. The hook is process-wide and tests
+/// run in parallel: `id` is a chat no other test uses, or another test's commit takes the crash.
 #[cfg(test)]
 pub(crate) fn between_segments_once(id: &str, crash: Crash) {
     BETWEEN_SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).push((id.to_owned(), crash));
 }
 
-/// Runs [`between_segments_once`]'s crash for `id`.
+/// Runs [`between_segments_once`]'s crash of chat `id`, on the committing thread.
 #[cfg(test)]
 fn between_segments(id: &str) {
     let crash = {
@@ -2216,12 +2405,13 @@ fn between_segments(id: &str) {
     }
 }
 
-/// Tests only: chats whose `Store::kept_parked` reads fail until [`kept_reads_again`]
-/// (review of #37284 at 23e76b07, F2). Per chat for parallel tests.
+/// Tests only: the chats whose reads of their kept records (`parked.json`, `Store::kept_parked`)
+/// fail, as a transient read error does, until [`kept_reads_again`] (review of #37284 at
+/// 23e76b07, F2). Per chat: tests run at once.
 #[cfg(test)]
 static FAIL_KEPT_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Tests only: fails `id`'s kept reads ([`FAIL_KEPT_READ`]).
+/// Tests only: every read of chat `id`'s kept records fails from now ([`FAIL_KEPT_READ`]).
 #[cfg(test)]
 pub(crate) fn fail_kept_reads(id: &str) {
     FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());

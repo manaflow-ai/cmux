@@ -1,5 +1,6 @@
-//! The `--effort`, `--mode` and `--model` words `cloud start-chat` takes (moved from
-//! cloud_start_chat.rs as is).
+//! The `--effort`, `--mode`, `--model` and `--connection` words `cloud start-chat` takes, the
+//! folder flags' refusal and the shell word its printed commands use (moved from
+//! cloud_start_chat.rs as is; `connection_word` is new).
 
 use super::UsageError;
 
@@ -34,4 +35,31 @@ pub(in crate::cli) fn model_word(word: &str) -> Result<String, UsageError> {
     } else {
         Err(UsageError::new(format!("--model {word:?}: a model id such as claude-haiku-5-5")))
     }
+}
+
+/// `--connection`'s word: a Cloud connection id, 1 to 128 letters, digits, `.`, `-`, `_`, `:`
+/// or `@`.
+pub(in crate::cli) fn connection_word(id: String) -> Result<String, UsageError> {
+    let ok = (1..=128).contains(&id.len())
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-_:@".contains(&byte));
+    if ok {
+        Ok(id)
+    } else {
+        Err(UsageError::new("--connection CONNECTION: a valid Cloud connection id"))
+    }
+}
+
+pub(in crate::cli) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
+     --from-folder";
+
+/// One word for a POSIX shell. A word that starts with `=` is quoted too:
+/// zsh expands a bare `=name` to the path of `name`.
+pub(in crate::cli) fn shell_quote(text: &str) -> String {
+    if !text.is_empty()
+        && !text.starts_with('=')
+        && text.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_./:@=+,".contains(ch))
+    {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
 }

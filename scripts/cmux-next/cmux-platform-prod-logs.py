@@ -279,6 +279,9 @@ PLATFORM_MSGS = frozenset({
     "inference.call_shared",
     "inference.config_invalid",
     "inference.finish_failed",
+    # cmux-platform#2648 (InferenceGatewayRoute.ts staleTokenRetry): a machine token just past its expiry, answered 503
+    # and retried instead of 401; the line says which route and how many seconds stale.
+    "inference.gateway_token_stale",
     "inference.request",
     "inference.settle_failed",
     "inference.spend.read_failed",
@@ -377,6 +380,7 @@ PLATFORM_MSGS = frozenset({
     "mesh.device.intent_pending",
     "mesh.device.mesh_unknown",
     "mesh.device.unavailable",
+    "mesh.authority.unavailable",
     "mesh.hub.slow",
     "mesh.hub.unavailable",
     "mesh.node.detached",
@@ -482,6 +486,7 @@ PLATFORM_MSGS = frozenset({
 })
 
 INT, TOKEN, ID = base.INT, base.TOKEN, base.ID
+MESH_BUDGET_OK = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,63}$")
 # Typed fields a kept line may keep; everything else on the line is dropped.
 PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm": ID, "vmId": ID, "user": ID,
                  "outcome": TOKEN, "code": TOKEN, "type": TOKEN, "step": TOKEN, "op": TOKEN, "kind": TOKEN,
@@ -510,11 +515,22 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
-                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # inference.gateway_token_stale (cmux-platform#2648): seconds past the token's expiry.
+                 "stale_s": INT,
+                 # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
+                 # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
+                 # a mesh whose every pass is refused names the limit it hits.
+                 "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
+                 "carried": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
+# cloud coderouter edge / cloud platform edge no_rule (cmux-platform#2662): `kept`, whether the machine stays on the
+# refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept")
+# inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
+STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
@@ -991,6 +1007,11 @@ WORK_MACHINE_SKIPPED = frozenset({"no_plan", "agent_is_enough", "max_active", "m
 WORK_MACHINE_POLICIES = frozenset({"current", "aggressive", "turn_end", "deployment"})
 
 
+# cmux-platform Authority.ts authorityCall: the TeamDO/DomainDO call a mesh.authority.unavailable names. "member_role"
+# reads as an id (the `member_` prefix) to base.typed, so the op prints only as one of these fixed words.
+MESH_AUTHORITY_OPS = frozenset({"member_role", "sign_in_rules", "sso_session", "domain_owner"})
+
+
 def work_machine(j):
     """cloud.work_machine.*'s typed projection: ids hashed, sizes and timings as ints, a fixed why and pause policy."""
     msg = j["msg"]
@@ -1355,6 +1376,9 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
+    if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
+        out["budget"] = j["budget"]
     # A gateway mode the claim could not read is null on the line; kept as "null", told apart from no field.
     if msg == "cloud.spare.gateway_read" and "mode" in j and j["mode"] is None:
         out["mode"] = "null"
@@ -1365,6 +1389,8 @@ def public_log(j):
         power = power_split(j.get("power"))
         if power is not None:
             out["power"] = power
+    if msg == "mesh.authority.unavailable" and "op" in j:
+        out["op"] = j["op"] if isinstance(j["op"], str) and j["op"] in MESH_AUTHORITY_OPS else "other"
     if msg == "cloud.create.trace":
         out.pop("kind", None)
         if j.get("kind") in CREATE_KINDS:
@@ -1389,6 +1415,8 @@ def public_log(j):
     # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
     if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
         out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
+    if msg == "inference.gateway_token_stale" and "route" in j:
+        out["route"] = j["route"] if j["route"] in STALE_TOKEN_ROUTES else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:

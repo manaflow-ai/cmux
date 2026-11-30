@@ -634,6 +634,8 @@ impl Hub {
         // Released before the rows are counted, so this read takes `peers` and
         // `remote_sessions` separately and never in the reverse nested order.
         let registry = super::agent_vm::registry_now();
+        // Indexed once for every row: a walk of the registry per row was most of this call.
+        let names = registry.as_deref().map(super::agent_vm::RegistryNames::new);
         let (listed, brokers): (Vec<(String, Value)>, std::collections::HashSet<String>) = {
             let peers = self.peers.load();
             let listed = peers
@@ -651,9 +653,9 @@ impl Hub {
                         set: p.group_override(),
                         vm_boundary: p.vm_boundary(),
                         leased: p.leased,
-                        registry_agent_vm: registry
+                        registry_agent_vm: names
                             .as_ref()
-                            .is_some_and(|r| super::agent_vm::agent_vm_in(r, &p.name, &p.url)),
+                            .is_some_and(|r| r.agent_vm(&p.name, &p.url)),
                     });
                     s.set("group", json!(group));
                     if let Some(n) = s.pointer("/health/liveSessions").and_then(Value::as_u64) {
@@ -694,9 +696,9 @@ impl Hub {
                 set: None,
                 vm_boundary: false,
                 leased: false,
-                registry_agent_vm: registry.as_ref().is_some_and(|r| {
-                    super::agent_vm::agent_vm_in(r, &host, &format!("ssh://{host}"))
-                }),
+                registry_agent_vm: names
+                    .as_ref()
+                    .is_some_and(|r| r.agent_vm(&host, &format!("ssh://{host}"))),
             });
             row.set("group", json!(group));
             row
