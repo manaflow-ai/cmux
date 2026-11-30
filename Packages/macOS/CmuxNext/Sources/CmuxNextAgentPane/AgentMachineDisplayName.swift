@@ -1,7 +1,8 @@
 import Foundation
 
 /// A machine's name as the chat page shows it: control characters dropped, at most 255 bytes, trimmed; nil when nothing is left.
-public nonisolated enum AgentMachineDisplayName {
+public nonisolated struct AgentMachineDisplayName {
+    public nonisolated init() {}
     public static func clean(_ name: String) -> String? {
         var result = ""
         for character in name where !character.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
