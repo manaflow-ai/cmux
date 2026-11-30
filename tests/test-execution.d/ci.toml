@@ -126,6 +126,10 @@ path = "tests/test_ci_cdn_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cef_shim_compile_route.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_change_areas.py"
 lane = "linux-guard"
 
@@ -230,6 +234,10 @@ lane = "linux-guard"
 path = "tests/test_ci_db_expand_contract.py"
 lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
+path = "tests/test_ci_dead_label_reaper.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
@@ -1399,6 +1407,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ci_tailnet_oidc_identity_scope.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tailscale_action_keeps_host_identity.py"
 lane = "linux-guard"
 
 [[test]]
