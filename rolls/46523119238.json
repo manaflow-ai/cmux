@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46523119238",
+  "recorded_at": "2026-11-30T22:30:01Z",
+  "reason": "cmux-tui bf42e89f4bed changes the image's cmux-tui (pinned 37e16788ba64)",
+  "dry_run": false,
+  "cmux_tui": "bf42e89f4bed7a2ab26c33c3c381716c8260997e",
+  "fixes": [
+    {
+      "sha": "bf42e89f4bed7a2ab26c33c3c381716c8260997e",
+      "mergedAt": "2026-11-30T21:16:36Z",
+      "subject": "acpmux: read a second route before telling a lane dead over an unreachable row (#69130)"
+    },
+    {
+      "sha": "6e60bc03caf239bdd0efdf9c67877d77ee0f9f88",
+      "mergedAt": "2026-11-30T21:06:55Z",
+      "subject": "ci: fix two feat-cmux-next base reds in the linux tooling tests (#69680)"
+    },
+    {
+      "sha": "0255090067d2c0f3e8ba08ee77b0f1a366e45ed2",
+      "mergedAt": "2026-11-30T21:03:48Z",
+      "subject": "perf(palette-ranker): keep per-row highlight and typo buffers inline (SmallVec) (#69886)"
+    },
+    {
+      "sha": "19703a76c277ebe2d79701f17f8e113c4e8f5162",
+      "mergedAt": "2026-11-30T21:03:42Z",
+      "subject": "CmuxNext toast: overlay anchor layout through cmux-design-core (PR B, toast-stack) (#70133)"
+    },
+    {
+      "sha": "9005b92e384488c94bd0217e8e9cb0e5f9dd6dfb",
+      "mergedAt": "2026-11-30T21:03:23Z",
+      "subject": "cmux-tui (rd): move inline tests into sibling _tests.rs files (no code change) (#70036)"
+    },
+    {
+      "sha": "46388d38b0e20795fcf13b3a7eb1776c97346ed4",
+      "mergedAt": "2026-11-30T20:59:55Z",
+      "subject": "chat perf: rerenders by component and sampled layout shifts (WebKit) (#70188)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T22:30:01Z",
+    "snapshot_id": "sh-96d72fdd36184c61b240c0dbb82cbe47",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46523119238): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3267141cfe3e673549a0390ab48a6b37c3360019",
+    "image": "cloud-native-auto-bf42e89f-46523119238-1",
+    "revision": "ci-46523119238-1",
+    "at": "2026-11-30T22:30:01Z"
+  },
+  "rolled_back": false
+}
