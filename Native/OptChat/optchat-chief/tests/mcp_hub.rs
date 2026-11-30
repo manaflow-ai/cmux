@@ -566,7 +566,9 @@ fn device_code_sign_in_shows_the_code_then_connects_and_wakes_the_chief() {
     );
     // Settings > MCP Servers reads the same page and code from the hub, not the prose, where
     // the page sits mid-sentence.
-    let shown = hub.sign_in_page("devfake").expect("a waiting device sign-in has a page");
+    let shown = hub
+        .sign_in_page("devfake")
+        .expect("a waiting device sign-in has a page");
     assert_eq!(shown.page, format!("http://127.0.0.1:{port}/device"));
     assert_eq!(shown.code.as_deref(), Some("WDJB-MJHT"));
     // The fake answers authorization_pending once, then the token.
