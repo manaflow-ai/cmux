@@ -1,3 +1,19 @@
+/// Every chain in the scripts this module feeds nft has a name a real nft parsed: a keyword
+/// (`fwd`, `dup`, `queue`, ...) as a chain name fails the whole script on a real host, which
+/// unit tests without nft never see (the real-VM drill did, #67658).
+#[test]
+fn nft_chain_names_are_ones_nft_parses() {
+    const PARSED_ON_A_REAL_HOST: &[&str] =
+        &["forward", "input", "output", "postrouting", "post"];
+    for script in [host_table(&all_limits()), ns_table("vmdg1", "10.201.0.6", "fd01:cafe:1::2")]
+    {
+        for name in script.lines().filter_map(|l| l.trim().strip_prefix("chain ")) {
+            let name = name.trim_end_matches(" {").trim();
+            assert!(PARSED_ON_A_REAL_HOST.contains(&name), "chain {name:?} in:\n{script}");
+        }
+    }
+}
+
 #[test]
 fn guest_port_rule_opens_one_port_from_guest_veths_only() {
     let r = guest_port_rule(7071);
@@ -81,9 +97,9 @@ fn allow_rules_split_families_and_refuse_injection() {
 fn internet_blocks_v6_ranges_that_reach_private_v4() {
     let rules = egress_rules(&Slot { n: 1 }, &Egress::Internet, &Limits::default()).unwrap();
     let v6 = rules.lines().find(|l| l.contains("ip6 daddr")).unwrap_or_default();
-    // Loopback and unspecified (in ::/96), mapped, NAT64, Teredo, 6to4, ULA, link-local, multicast.
-    for prefix in [
-        "::/96",
+        // Loopback and unspecified (in ::/96), mapped, NAT64, Teredo, 6to4, ULA, link-local, multicast.
+        for prefix in [
+            "::/96",
         "::ffff:0:0/96",
         "64:ff9b::/96",
         "64:ff9b:1::/48",
@@ -137,7 +153,8 @@ fn allow_lists_never_reach_blocked_ranges() {
 #[test]
 fn a_slot_chain_drops_every_source_but_its_namespace() {
     let slot = Slot { n: 5 };
-    for egress in [Egress::None, Egress::Internet, Egress::Allow { cidrs: vec!["1.2.3.4".into()] }]
+    for egress in
+        [Egress::None, Egress::Internet, Egress::Allow { cidrs: vec!["1.2.3.4".into()] }]
     {
         let rules = slot_rules(&slot, &egress, &all_limits()).unwrap();
         let mut lines = rules.lines().map(str::trim);
@@ -149,7 +166,10 @@ fn a_slot_chain_drops_every_source_but_its_namespace() {
 #[test]
 fn default_egress_is_none() {
     assert_eq!(Egress::default(), Egress::None);
-    assert_eq!(egress_rules(&Slot { n: 1 }, &Egress::None, &Limits::default()).unwrap(), "drop");
+    assert_eq!(
+        egress_rules(&Slot { n: 1 }, &Egress::None, &Limits::default()).unwrap(),
+        "drop"
+    );
     assert!(!Limits::default().any());
 }
 
