@@ -624,7 +624,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         contentHeight = height
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
-        if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
+        if foldHolding { updateInsets(); return }
+        let before = scrollView.contentOffset
+        UIView.performWithoutAnimation { updateInsets() }
+        // The offset lands at once. An animation already on the list's bounds that none of the
+        // transcript's own glides started (a layout pass of the page inside someone else's
+        // animation sets the list's frame, and UIKit animates its bounds to whatever they become)
+        // would carry this placement instead: the rows on screen jumped by the content's growth and
+        // slid back (TranscriptLayoutShiftTests load-kept: +306 pt, then 5 frames back).
+        if scrollView.contentOffset != before, offsetGlides == 0 {
+            scrollView.layer.removeAnimation(forKey: "bounds.origin")
+        }
+    }
+
+    /// The transcript's own offset animations running (the keyboard's, the stack's spring, a
+    /// disclosure's hold, a jump): `transcriptLaidOut` leaves the list's bounds animation to them.
+    private var offsetGlides = 0
+
+    /// A spring settles a little after its duration; the count outlives it by half again.
+    private func glide(for duration: TimeInterval) {
+        offsetGlides += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(duration, 0) * 1.5 + 0.05) { [weak self] in self?.offsetGlides -= 1 }
     }
 
     // MARK: Disclosures
@@ -690,6 +710,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if UIAccessibility.isReduceMotionEnabled {
                 scrollView.contentOffset.y = target
             } else {
+                glide(for: 0.35)
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.scrollView.contentOffset.y = target
                 }
@@ -732,6 +753,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.springTarget == target else { return }
                 self.springTarget = nil
+                self.glide(for: 0.35)
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.applyStackHeight(target)
                     self.view.layoutIfNeeded()
@@ -873,6 +895,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // Interruptible: without `.allowUserInteraction` UIKit drops every
         // touch on the views this pass moves (composer, transcript) until the
         // keyboard settles: a tap inside the keyboard's animation did nothing.
+        glide(for: remaining)
         UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { layout() }
     }
 
@@ -1112,6 +1135,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 scrollView.layoutIfNeeded()
                 CATransaction.commit()
             }
+            glide(for: 0.4)
             UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = target }
         } else {
             scrollView.contentOffset = target
