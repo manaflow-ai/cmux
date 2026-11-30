@@ -397,6 +397,8 @@
     "plans/cmux-next/swift-logic-classes.tsv",
     ".github/workflows/swift-acpmux-protocol.yml"
    ],
+   "land_affected": true,
+   "land_affected_why": "Its one router job is the Swift logic ratchet (swift-logic-delta.py --gate, seconds), the only check that asks a Swift-growing pull request why. Without land_affected it skipped every affected-tier landing head (\"landing on the affected tier: the full tier runs once an hour\"), so it judged no landing pull request: the 174 feat-cmux-next merges that touched Swift in the 12 h to 2026-11-30T03Z added 3,869 swift_logic_lines, 29 commits over 50 each; all 28 of those that came from a pull request show the ratchet SKIPPED, and 25 of them had no Swift-growth line (cmux#46130 +452, router run 46329431693). The hourly full tier runs on the base's head, which has no pull request body to read, so it never stood in for this.",
    "affects_why": "swift-logic-delta.py --gate counts swift_logic_lines + mirror_lines (swift-logic-lines.py) at the base and the merge commit: it reads only Swift files, the class table plans/cmux-next/swift-logic-classes.tsv and its own counter. A change touching none of them moves neither number. Before: the 400 feat-cmux-next merges to 2026-11-25T23Z added 3,334 lines in 43 PRs, none asked why.",
    "skip_docs_only": true
   },
