@@ -22,15 +22,28 @@ use serde_json::{Value, json};
 
 const READY_BOUND: Duration = Duration::from_secs(45);
 
-/// What a person sees of the session: each workspace's name with its tab names, in order.
-fn shape(owner: &Owner<'_>, dir: &FaultDir) -> Vec<(String, String, Vec<String>)> {
-    let listed = owner.data(json!({"cmd": "list-workspaces"}));
-    let workspaces = listed["workspaces"].as_array().cloned().unwrap_or_default();
-    workspaces
+/// The rows of a list reply: the array itself, or the first array under `value`, `tabs` or
+/// `workspaces` (the list operations answer in one of those shapes).
+fn rows(reply: &Value) -> Vec<Value> {
+    let candidates = [
+        reply,
+        &reply["value"],
+        &reply["tabs"],
+        &reply["workspaces"],
+        &reply["value"]["tabs"],
+        &reply["value"]["workspaces"],
+    ];
+    candidates.iter().find_map(|value| value.as_array().cloned()).unwrap_or_default()
+}
+
+/// What a person sees of the session: each workspace's id and name with its tab ids, in order.
+fn shape(dir: &FaultDir) -> Vec<(String, String, Vec<String>)> {
+    let listed = v2(&dir.socket(), "workspace.list", json!({}), &format!("rj-ws-{}", nonce()));
+    rows(&listed)
         .iter()
         .filter_map(|workspace| {
             let id = workspace["id"].as_str()?.to_string();
-            let name = workspace["name"].as_str()?.to_string();
+            let name = workspace["name"].as_str().unwrap_or_default().to_string();
             Some((id, name))
         })
         .map(|(id, name)| {
@@ -38,22 +51,15 @@ fn shape(owner: &Owner<'_>, dir: &FaultDir) -> Vec<(String, String, Vec<String>)
                 &dir.socket(),
                 "tab.list",
                 json!({"workspace": id}),
-                &format!("rj-tabs-{id}-{}", nonce()),
+                &format!("rj-tabs-{}", nonce()),
             );
-            let tabs = tab_names(&tabs);
+            let tabs = rows(&tabs)
+                .iter()
+                .map(|tab| tab["id"].as_str().unwrap_or_default().to_string())
+                .collect();
             (id, name, tabs)
         })
         .collect()
-}
-
-fn tab_names(listed: &Value) -> Vec<String> {
-    let rows = listed["value"]
-        .as_array()
-        .or_else(|| listed["value"]["tabs"].as_array())
-        .or_else(|| listed.as_array())
-        .cloned()
-        .unwrap_or_default();
-    rows.iter().map(|tab| tab["id"].as_str().unwrap_or_default().to_string()).collect()
 }
 
 fn nonce() -> u128 {
@@ -104,7 +110,8 @@ fn workspaces_tabs_and_closes_survive_a_relaunch_and_a_crash() {
         json!({"workspace": beta, "name": "beta renamed"}),
         "rj-rename",
     );
-    let before_close = ours(&shape(&owner, &dir), &[&alpha]);
+    let before_close = ours(&shape(&dir), &[&alpha]);
+    assert_eq!(before_close.len(), 1, "alpha {alpha} is not listed: {:?}", shape(&dir));
     let alpha_tabs = before_close[0].2.clone();
     assert_eq!(
         alpha_tabs.len(),
@@ -115,7 +122,7 @@ fn workspaces_tabs_and_closes_survive_a_relaunch_and_a_crash() {
     v2(&dir.socket(), "workspace.close", json!({"workspace": gamma}), "rj-close");
 
     let ids = [alpha.as_str(), beta.as_str(), gamma.as_str()];
-    let expected = ours(&shape(&owner, &dir), &ids);
+    let expected = ours(&shape(&dir), &ids);
     let names: Vec<&str> = expected.iter().map(|(_, name, _)| name.as_str()).collect();
     assert_eq!(names, ["alpha", "beta renamed"], "{expected:?}");
     assert_eq!(expected[0].2.len(), 2, "one alpha tab was closed: {expected:?}");
@@ -128,7 +135,7 @@ fn workspaces_tabs_and_closes_survive_a_relaunch_and_a_crash() {
     let mut owner = owner;
     let ready = owner.wait_ready(READY_BOUND);
     eprintln!("RESTORE-JOURNEY relaunch ready_ms={:.0}", ready.as_secs_f64() * 1000.0);
-    let after_relaunch = ours(&shape(&owner, &dir), &ids);
+    let after_relaunch = ours(&shape(&dir), &ids);
     assert_eq!(after_relaunch, expected, "the session changed across a relaunch");
 
     // A crash: SIGKILL, no goodbye.
@@ -136,7 +143,7 @@ fn workspaces_tabs_and_closes_survive_a_relaunch_and_a_crash() {
     let mut owner = Owner::spawn(&dir, session, &[NO_MAINTENANCE]);
     let ready = owner.wait_ready(READY_BOUND);
     eprintln!("RESTORE-JOURNEY crash ready_ms={:.0}", ready.as_secs_f64() * 1000.0);
-    let after_crash = ours(&shape(&owner, &dir), &ids);
+    let after_crash = ours(&shape(&dir), &ids);
     assert_eq!(after_crash, expected, "the session changed across a crash");
 
     owner.stop();
