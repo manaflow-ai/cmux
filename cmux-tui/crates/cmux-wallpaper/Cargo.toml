@@ -27,6 +27,7 @@ naga = { version = "30.0.2", default-features = false, features = ["wgsl-in", "m
 schemars = { version = "1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [build-dependencies]
 # build.rs checks and translates every first-party program (src/program.rs, the same code).

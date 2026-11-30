@@ -15,6 +15,7 @@ cmux-pty.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 socket2.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 anyhow.workspace = true

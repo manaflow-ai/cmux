@@ -21,3 +21,4 @@ cmux-cas.workspace = true
 flate2.workspace = true
 libc.workspace = true
 zstd = { workspace = true, features = ["zdict_builder"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

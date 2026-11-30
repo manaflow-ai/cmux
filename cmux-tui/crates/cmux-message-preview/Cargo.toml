@@ -10,6 +10,7 @@ description = "A message's Markdown as the one line a preview shows (the daemon'
 [dependencies]
 # home_table walks text by grapheme, as Swift walks a String's Characters.
 unicode-segmentation.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }

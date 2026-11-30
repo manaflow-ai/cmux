@@ -18,3 +18,4 @@ serde.workspace = true
 serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 unicase = "2.9"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

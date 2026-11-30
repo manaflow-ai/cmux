@@ -10,6 +10,7 @@ description = "The Mac's iPhone host rules (CmuxNextMobileHost): each paired pho
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

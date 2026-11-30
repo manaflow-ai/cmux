@@ -10,6 +10,7 @@ description = "Read-only reader of the macOS Messages database (chat.db) for cmu
 [dependencies]
 rusqlite = { workspace = true }
 serde = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde_json = { workspace = true }

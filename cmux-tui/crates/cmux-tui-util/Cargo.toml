@@ -27,6 +27,7 @@ libc.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

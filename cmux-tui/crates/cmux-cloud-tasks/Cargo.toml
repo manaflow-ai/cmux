@@ -10,6 +10,7 @@ description = "The NEXT app's follower of the cloud tasks it handed off (sandbox
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

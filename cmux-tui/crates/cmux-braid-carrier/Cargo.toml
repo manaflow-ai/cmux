@@ -12,3 +12,6 @@ description = "Braid's carriers (RFD 0164 B7): what moves a link's bytes (UDP, T
 
 [lints]
 workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

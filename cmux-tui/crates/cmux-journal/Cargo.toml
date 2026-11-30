@@ -17,6 +17,7 @@ sim = []
 
 [dependencies]
 crc32fast = "1.5"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

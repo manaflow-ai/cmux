@@ -16,6 +16,7 @@ tokio = ["dep:tokio"]
 
 [dependencies]
 tokio = { workspace = true, optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 regex.workspace = true

@@ -19,6 +19,7 @@ syn = { version = "2", default-features = false, features = ["full", "parsing", 
 # cmux-tui/.config/nextest.toml: which tests run alone (`/regex/` filtersets).
 regex.workspace = true
 toml.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

@@ -14,6 +14,7 @@ workspace = true
 cmux-process.workspace = true
 cmux-signed-bundle.workspace = true
 libc.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

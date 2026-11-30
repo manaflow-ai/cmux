@@ -24,6 +24,7 @@ rustls = { workspace = true }
 tokio = { workspace = true }
 futures-util = { workspace = true }
 url = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 cmux-egress = { workspace = true, features = ["capture"] }

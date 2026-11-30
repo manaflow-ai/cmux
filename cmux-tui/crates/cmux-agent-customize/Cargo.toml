@@ -29,6 +29,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 toml_edit.workspace = true
 # SKILL.md frontmatter is YAML (block scalars, quotes); the version cmux-host already builds.
 yaml-rust = "0.4.5"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

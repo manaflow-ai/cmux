@@ -36,6 +36,7 @@ sha2.workspace = true
 subtle.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -11,3 +11,4 @@ description = "Each cmux window's last committed frame for the launch's first fr
 workspace = true
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

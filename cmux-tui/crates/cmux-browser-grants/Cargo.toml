@@ -16,3 +16,4 @@ workspace = true
 psl = "2"
 # IDNA: a Unicode host and its punycode name are one site.
 url.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

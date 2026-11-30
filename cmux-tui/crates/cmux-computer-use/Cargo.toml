@@ -29,6 +29,7 @@ png = { workspace = true }
 # The live preview's frames (preview_poll.rs), pure Rust.
 jpeg-encoder = { workspace = true }
 libc = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 # Owned child processes: an app launched for the agent (linux) and bounded

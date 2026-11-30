@@ -28,6 +28,7 @@ serde_json.workspace = true
 tempfile = "3"
 tokio.workspace = true
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # Seeded-secret tests: the gate sends each request to a local capture server.

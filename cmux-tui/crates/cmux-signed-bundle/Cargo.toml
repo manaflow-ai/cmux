@@ -16,6 +16,7 @@ cmux-process.workspace = true
 # The folder's lock, which every stager of a helper takes.
 cmux-file-lock.workspace = true
 sha2.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 # `renamex_np(RENAME_SWAP)` and `O_NOFOLLOW`.

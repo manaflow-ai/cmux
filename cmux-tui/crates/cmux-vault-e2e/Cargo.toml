@@ -20,3 +20,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

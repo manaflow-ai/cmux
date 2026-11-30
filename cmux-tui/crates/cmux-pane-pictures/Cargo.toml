@@ -11,3 +11,4 @@ description = "When a pane's live thumbnail (the picture a hover card shows) mus
 workspace = true
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

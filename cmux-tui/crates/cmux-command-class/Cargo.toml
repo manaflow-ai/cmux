@@ -9,3 +9,6 @@ description = "Classifies a shell command by what it needs to run (file read, ne
 
 [lints]
 workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

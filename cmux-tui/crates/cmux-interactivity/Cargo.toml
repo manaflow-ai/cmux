@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 libc = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -23,6 +23,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tracing = "0.1"
 url = "2"
 webpki-roots = "1"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # The system's proxy settings (manual, PAC, WPAD, MDM) through CFNetwork (src/apple.rs); already in

@@ -35,6 +35,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 # SHA-256 socket-path digests; see src/socket_hash.rs.
 sha2 = { workspace = true, optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../../crates/cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 snow.workspace = true
 wasm-bindgen.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # snow's ring and rand_core pull both getrandom lines; on wasm32-unknown-unknown

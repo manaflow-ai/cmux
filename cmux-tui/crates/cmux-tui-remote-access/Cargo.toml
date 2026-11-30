@@ -20,3 +20,4 @@ base64.workspace = true
 cmux-link.workspace = true
 cmux-tui-util.workspace = true
 getrandom.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

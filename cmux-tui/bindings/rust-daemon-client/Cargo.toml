@@ -20,6 +20,7 @@ cmux-local-auth = { workspace = true }
 getrandom = { workspace = true }
 log = "0.4"
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../../crates/cmux-workspace-hack" }
 
 [dev-dependencies]
 base64 = { workspace = true }

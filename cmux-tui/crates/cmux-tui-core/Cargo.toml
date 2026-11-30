@@ -129,6 +129,7 @@ zeroize.workspace = true
 url.workspace = true
 cmux-app-manifest.workspace = true
 cmux-app-host.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # The integration tests serve `identify` with no cmux-tui binary (server/identify_reply.rs).

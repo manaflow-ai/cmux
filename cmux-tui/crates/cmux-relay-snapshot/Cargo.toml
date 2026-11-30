@@ -18,3 +18,4 @@ hkdf = "0.12"
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha2.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

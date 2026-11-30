@@ -16,3 +16,4 @@ serde_json.workspace = true
 sha2.workspace = true
 # Device names are cut on a character (grapheme cluster) boundary, as Swift does.
 unicode-segmentation.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -28,6 +28,7 @@ hmac.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 cmux-unix-socket.workspace = true

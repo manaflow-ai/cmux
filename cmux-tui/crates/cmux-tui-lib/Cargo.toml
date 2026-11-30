@@ -201,6 +201,7 @@ acpmux-tui = { path = "../acpmux-tui" }
 cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 # The hidden `__computer-use-worker` mode (computer_use_worker.rs): the Linux
 # and Windows Computer Use worker the daemon supervises. macOS runs it in the

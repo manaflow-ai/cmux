@@ -14,3 +14,4 @@ workspace = true
 clap = { version = "4.5", default-features = false, features = ["std", "error-context"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

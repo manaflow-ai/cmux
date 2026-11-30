@@ -14,3 +14,4 @@ workspace = true
 cmux-rd-screen = { path = "../cmux-rd-screen" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

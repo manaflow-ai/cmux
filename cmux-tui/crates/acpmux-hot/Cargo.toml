@@ -27,6 +27,7 @@ wasmtime = { version = "48.0.8", optional = true, default-features = false, feat
     "component-model",
     "std",
 ] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [[example]]
 name = "hot_bench"

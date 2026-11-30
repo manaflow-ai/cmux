@@ -16,3 +16,4 @@ ghostty-vt-sys.workspace = true
 memchr.workspace = true
 simdutf8.workspace = true
 png.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

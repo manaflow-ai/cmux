@@ -11,6 +11,7 @@ description = "The palette ranker's quality eval, its speed bench and its settin
 cmux-palette-ranker = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # tests/tab_moves.rs ranks the catalog's own rows.

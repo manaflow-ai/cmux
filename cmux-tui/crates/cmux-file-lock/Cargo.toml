@@ -11,6 +11,7 @@ description = "A held file lock that unlocks before it closes, so a child proces
 workspace = true
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true

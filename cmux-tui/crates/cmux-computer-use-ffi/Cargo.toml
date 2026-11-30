@@ -18,3 +18,4 @@ workspace = true
 [dependencies]
 cmux-computer-use = { path = "../cmux-computer-use" }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

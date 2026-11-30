@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 libc.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(windows)'.dependencies]
 wait-timeout.workspace = true

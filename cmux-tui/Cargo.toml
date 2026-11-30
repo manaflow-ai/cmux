@@ -926,3 +926,6 @@ opt-level = 0
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
 [profile.dev.package.cmux-api-compat]
 opt-level = 3
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "crates/cmux-workspace-hack" }

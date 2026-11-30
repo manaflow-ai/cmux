@@ -46,6 +46,7 @@ tokio-util.workspace = true
 tungstenite.workspace = true
 url.workspace = true
 x25519-dalek.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 cmux-unix-socket.workspace = true

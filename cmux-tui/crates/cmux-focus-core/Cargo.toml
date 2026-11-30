@@ -12,6 +12,7 @@ serde = { workspace = true, features = ["derive"] }
 # float_roundtrip: the Esc Esc gesture compares key timestamps that went to the app and back.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 unicode-segmentation = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

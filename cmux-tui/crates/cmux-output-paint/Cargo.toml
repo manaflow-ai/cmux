@@ -12,3 +12,4 @@ workspace = true
 
 # std only, so the cmux-next-ios workspace takes it by path too.
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

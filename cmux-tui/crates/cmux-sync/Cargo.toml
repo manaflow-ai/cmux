@@ -14,6 +14,7 @@ workspace = true
 serde.workspace = true
 # A synced revision is content-addressed: its id is the SHA-256 of its bytes (two_way.rs).
 sha2.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde_json.workspace = true

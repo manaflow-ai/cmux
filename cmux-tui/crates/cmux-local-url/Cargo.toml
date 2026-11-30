@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 regex-automata.workspace = true
 url.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -16,6 +16,7 @@ base64.workspace = true
 cmux-signed-envelope = { path = "../cmux-signed-envelope" }
 serde.workspace = true
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # Signs the test switch files.

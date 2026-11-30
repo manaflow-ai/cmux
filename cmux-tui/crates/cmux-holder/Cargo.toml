@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 cmux-flow-trace.workspace = true
 libc.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # The spawn-race test only: the holder binary stays std and libc.

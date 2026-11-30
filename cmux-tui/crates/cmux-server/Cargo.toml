@@ -42,6 +42,7 @@ tokio-tungstenite.workspace = true
 url.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.

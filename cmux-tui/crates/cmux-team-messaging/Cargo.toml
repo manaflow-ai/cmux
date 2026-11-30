@@ -14,6 +14,7 @@ workspace = true
 cmux-forum-hosted = { path = "../cmux-forum-hosted" }
 cmux-sync = { workspace = true }
 serde = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

@@ -31,3 +31,4 @@ cmux-file-lock.workspace = true
 # wrote it.
 hpke = { version = "0.13", default-features = false, features = ["alloc", "p256"] }
 p256 = { version = "0.13", default-features = false, features = ["pkcs8"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -16,6 +16,7 @@ serde_json.workspace = true
 sha2.workspace = true
 hmac.workspace = true
 libc.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 # Windows: whether a run's process is alive (OpenProcess, GetExitCodeProcess).
 [target.'cfg(windows)'.dependencies]

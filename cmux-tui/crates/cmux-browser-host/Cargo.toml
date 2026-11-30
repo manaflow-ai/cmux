@@ -37,6 +37,7 @@ chacha20poly1305 = "0.10"
 getrandom.workspace = true
 sha1 = "0.10"
 rquickjs = "0.14"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

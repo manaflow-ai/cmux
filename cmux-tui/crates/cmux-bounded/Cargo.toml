@@ -19,6 +19,7 @@ cmux-deadline.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, optional = true }
 tracing = "0.1"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde_json.workspace = true

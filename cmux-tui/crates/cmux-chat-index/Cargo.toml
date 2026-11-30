@@ -11,6 +11,7 @@ description = "Device-wide chat index for cmux: read-only adapters that turn eac
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

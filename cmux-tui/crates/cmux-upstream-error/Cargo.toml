@@ -12,3 +12,4 @@ workspace = true
 
 # No dependencies: acpmux, optchat-host and optchat-chief (two workspaces, two lockfiles) all take it.
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

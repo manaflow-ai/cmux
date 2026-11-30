@@ -14,6 +14,7 @@ serde_json = { workspace = true }
 memchr = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-general-category = "1.1"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

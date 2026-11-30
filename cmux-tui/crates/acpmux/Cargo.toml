@@ -321,6 +321,7 @@ async-trait = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 # The hub carrier's iroh path (`hub_carrier_iroh.rs`), on where `irohDirect` or `directPort` is set.
 iroh = { workspace = true, optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 # Windows: the daemon socket is `cmux::local_socket` (AF_UNIX with its
 # same-user checks); the detached start (CreateProcess with a handle list),

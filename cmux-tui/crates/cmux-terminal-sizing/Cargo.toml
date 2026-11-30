@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 serde.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -14,6 +14,7 @@ workspace = true
 cmux-flow-trace.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rustc-demangle = "0.1"

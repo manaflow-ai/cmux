@@ -17,3 +17,6 @@ getrandom.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

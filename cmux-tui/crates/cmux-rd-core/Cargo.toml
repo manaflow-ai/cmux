@@ -21,6 +21,7 @@ workspace = true
 cmux-rd-proto = { path = "../cmux-rd-proto" }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

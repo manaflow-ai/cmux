@@ -13,6 +13,7 @@ test-support = ["dep:tempfile"]
 
 [dependencies]
 tempfile = { version = "3", optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

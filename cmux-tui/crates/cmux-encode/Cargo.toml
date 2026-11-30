@@ -34,6 +34,7 @@ rustls = { workspace = true, optional = true }
 rustls-native-certs = { version = "0.8", optional = true }
 # Cisco serves bzip2 files; the default backend is the pure-Rust libbz2-rs-sys.
 bzip2 = { version = "0.6", optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(windows)'.dependencies]
 # Media Foundation's H.264 encoder MFTs (module `mediafoundation`) are COM interfaces, so the

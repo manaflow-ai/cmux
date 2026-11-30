@@ -23,6 +23,7 @@ cmux-wg = { path = "../cmux-wg" }
 libc.workspace = true
 tokio.workspace = true
 x25519-dalek.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 base64.workspace = true

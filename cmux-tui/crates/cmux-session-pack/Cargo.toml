@@ -22,3 +22,4 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 zstd.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

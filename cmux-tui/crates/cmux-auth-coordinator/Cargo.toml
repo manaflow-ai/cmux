@@ -9,6 +9,7 @@ description = "The sign-in and session state machine of the app's AuthCoordinato
 
 [dependencies]
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

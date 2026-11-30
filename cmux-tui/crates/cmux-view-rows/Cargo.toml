@@ -13,6 +13,7 @@ description = "Revisioned keyed row windows and their minimal edits: the one con
 frame-work = []
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

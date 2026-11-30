@@ -16,3 +16,4 @@ serde.workspace = true
 serde_json.workspace = true
 unicode-general-category = "1.1"
 unicode-segmentation.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

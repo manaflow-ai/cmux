@@ -17,6 +17,7 @@ default = ["settings"]
 settings = ["dep:objc2-app-kit", "dep:libc", "dep:windows-sys"]
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # The light field gallery fixtures (examples/light_fixtures.rs).

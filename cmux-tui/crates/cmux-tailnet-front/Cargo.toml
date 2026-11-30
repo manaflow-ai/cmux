@@ -21,6 +21,7 @@ libc = { version = "0.2", optional = true }
 cmux-scope.workspace = true
 serde.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "sync", "rt", "macros", "time"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 serde_json.workspace = true

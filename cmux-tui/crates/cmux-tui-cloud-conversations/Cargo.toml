@@ -28,6 +28,7 @@ serde_json.workspace = true
 sha2.workspace = true
 url.workspace = true
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 rand_core = { version = "0.6", features = ["getrandom"] }

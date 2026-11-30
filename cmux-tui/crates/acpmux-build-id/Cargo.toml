@@ -9,3 +9,6 @@ description = "The acpmux build id (git short hash, dirty tag, date), in a leaf 
 
 [lints]
 workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

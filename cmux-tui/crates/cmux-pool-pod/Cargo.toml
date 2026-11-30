@@ -17,6 +17,7 @@ cmux-tui-machine-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tokio.workspace = true

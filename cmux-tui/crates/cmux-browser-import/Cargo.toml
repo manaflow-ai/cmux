@@ -18,6 +18,7 @@ serde_json.workspace = true
 plist = { version = "1.10", default-features = false }
 # The `base64` request field: a file's bytes the app already holds (an archive entry).
 base64.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tempfile = "3"

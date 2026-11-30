@@ -14,3 +14,6 @@ path = "lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../../../../cmux-workspace-hack" }

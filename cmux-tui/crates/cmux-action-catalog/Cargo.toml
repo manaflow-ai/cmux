@@ -9,6 +9,7 @@ description = "cmux NEXT's action catalog: every action descriptor (id, title in
 
 [dependencies]
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 # build.rs turns strings.json into a static table.
 [build-dependencies]

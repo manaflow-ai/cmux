@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 libc.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

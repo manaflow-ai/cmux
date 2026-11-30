@@ -9,3 +9,6 @@ description = "Where a GitHub release asset or archive URL is read from on this 
 
 [lints]
 workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -16,3 +16,4 @@ serde_json.workspace = true
 base64.workspace = true
 # The ticket's fingerprint signatures (ECDSA P-256 SHA-256), as cmux-hub-host checks them.
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

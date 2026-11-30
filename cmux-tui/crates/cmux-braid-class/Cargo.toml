@@ -9,6 +9,7 @@ description = "Braid's data classes (RFD 0164 B5): one class enum, its repair ru
 
 # No dependencies: cmux-next-ios/rust and the Worker target build this crate as a path dependency.
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

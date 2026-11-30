@@ -25,6 +25,7 @@ regex.workspace = true
 # contributes.wallpapers (package.rs): the manifest check; the program check only
 # with the feature wallpaper-programs below.
 cmux-wallpaper = { path = "../cmux-wallpaper" }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [features]
 # The WGSL program check of `contributes.wallpapers` (naga, about 1.8 MB):

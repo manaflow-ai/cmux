@@ -37,6 +37,7 @@ reqwest = { workspace = true, features = ["query", "stream"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["time"], optional = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 # The generator's own pins (workers/cmux-vm/cli/Cargo.toml), so the client
 # generated here is the one cmux-vm-codegen writes.

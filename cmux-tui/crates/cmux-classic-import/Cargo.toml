@@ -16,6 +16,7 @@ cmux-file-lock.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = "3"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

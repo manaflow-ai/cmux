@@ -10,6 +10,7 @@ description = "The one keymap layer of app.keyStyle (standard, vim, emacs list k
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

@@ -14,6 +14,7 @@ description = "Normalization of typed browser addresses (scheme inference, loopb
 ffi = []
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

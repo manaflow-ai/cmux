@@ -13,6 +13,7 @@ description = "Braid's path manager (RFD 0164): one racer for every dial, the la
 cmux-transport = { path = "../cmux-transport" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["time", "macros"] }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["time", "macros", "rt", "rt-multi-thread", "net", "io-util", "test-util"] }

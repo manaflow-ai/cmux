@@ -31,6 +31,7 @@ path = "src/main.rs"
 
 [dependencies]
 libc.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 cmux-holder.workspace = true

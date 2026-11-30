@@ -55,6 +55,7 @@ sha2.workspace = true
 ring.workspace = true
 # gh's hosts.yml, read for the own-login check (`github_cli::parse_gh_hosts`).
 yaml-rust = "0.4.5"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # The composed bootstrap journey reuses cmux-server’s signed-channel fixtures.

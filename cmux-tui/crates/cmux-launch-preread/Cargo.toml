@@ -17,3 +17,6 @@ path = "src/main.rs"
 # setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) and syslog(3) on macOS.
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

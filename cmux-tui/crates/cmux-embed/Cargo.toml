@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 cmux-embed-macros = { path = "../cmux-embed-macros" }
 zstd.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 # The design tokens compiled in compressed (src/spec.rs).
 cmux-embed.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

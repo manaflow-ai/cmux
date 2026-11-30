@@ -9,6 +9,7 @@ description = "Seeded, procedural Frutiger Aero 2027 backdrops (sky, lagoon, aur
 
 [dependencies]
 png = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

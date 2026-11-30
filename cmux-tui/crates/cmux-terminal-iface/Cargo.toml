@@ -14,3 +14,4 @@ workspace = true
 # samples/apps/ssh-terminal) take this crate by path, so it stays small.
 [dependencies]
 serde.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

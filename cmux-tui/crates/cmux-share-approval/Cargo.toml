@@ -10,6 +10,7 @@ description = "cmux.share-approval.v1, the signed yes behind Share This Mac from
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [lints]
 workspace = true

@@ -108,6 +108,7 @@ dependencies = [
  "cmux-web-route",
  "cmux-wg",
  "cmux-wire-lockstep",
+ "cmux-workspace-hack",
  "cmux-worktree-care",
  "dhat",
  "diffy",
@@ -176,6 +177,7 @@ version = "0.1.0"
 dependencies = [
  "acpmux-list-types",
  "bincode",
+ "cmux-workspace-hack",
  "crc32fast",
  "imbl",
  "libc",
@@ -187,12 +189,16 @@ dependencies = [
 [[package]]
 name = "acpmux-build-id"
 version = "1.0.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "acpmux-client"
 version = "1.0.0"
 dependencies = [
  "acpmux-list-types",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "tokio",
@@ -207,6 +213,7 @@ dependencies = [
  "acpmux-list-types",
  "arc-swap",
  "cmux-scope",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -221,6 +228,7 @@ name = "acpmux-hot"
 version = "0.0.0"
 dependencies = [
  "arc-swap",
+ "cmux-workspace-hack",
  "hex",
  "libc",
  "sha2 0.10.9",
@@ -231,6 +239,7 @@ dependencies = [
 name = "acpmux-list-types"
 version = "1.0.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -242,6 +251,7 @@ dependencies = [
  "acpmux",
  "acpmux-build-id",
  "anyhow",
+ "cmux-workspace-hack",
  "mimalloc",
 ]
 
@@ -249,6 +259,7 @@ dependencies = [
 name = "acpmux-team-space"
 version = "1.0.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -265,6 +276,7 @@ dependencies = [
  "cmux-json",
  "cmux-scope",
  "cmux-view-rows",
+ "cmux-workspace-hack",
  "crossterm",
  "dirs",
  "futures-util",
@@ -1233,6 +1245,7 @@ dependencies = [
  "cmux-json",
  "cmux-pty",
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "futures-util",
  "getrandom 0.3.4",
  "http",
@@ -1354,6 +1367,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 name = "cmux-acpmux-remote-wire"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1362,6 +1376,7 @@ dependencies = [
 name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -1371,6 +1386,7 @@ version = "0.1.0"
 dependencies = [
  "acpmux",
  "base64",
+ "cmux-workspace-hack",
  "ghostty-vt",
  "serde_json",
 ]
@@ -1384,6 +1400,7 @@ dependencies = [
  "cmux-process",
  "cmux-tui-hooks",
  "cmux-tui-platform",
+ "cmux-workspace-hack",
  "indexmap",
  "libc",
  "serde",
@@ -1399,6 +1416,7 @@ name = "cmux-agent-pane-policy"
 version = "0.1.0"
 dependencies = [
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "regex",
  "serde",
  "serde_json",
@@ -1424,6 +1442,7 @@ dependencies = [
 name = "cmux-api-compat"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -1434,6 +1453,7 @@ name = "cmux-app-closed-tabs"
 version = "0.1.0"
 dependencies = [
  "cmux-window-rules",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1443,6 +1463,7 @@ name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "p256",
  "regex",
  "serde",
@@ -1459,6 +1480,7 @@ dependencies = [
  "chrono-tz",
  "cmux-embed",
  "cmux-json",
+ "cmux-workspace-hack",
  "libc",
  "rquickjs",
  "serde",
@@ -1473,6 +1495,7 @@ dependencies = [
  "cmux-config",
  "cmux-embed",
  "cmux-wallpaper",
+ "cmux-workspace-hack",
  "hex",
  "jsonschema",
  "regex",
@@ -1484,6 +1507,7 @@ dependencies = [
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1494,6 +1518,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-process",
+ "cmux-workspace-hack",
  "libc",
  "png",
  "serde",
@@ -1504,6 +1529,7 @@ dependencies = [
 name = "cmux-auth-coordinator"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -1511,6 +1537,7 @@ dependencies = [
 name = "cmux-auto-session"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "hex",
  "serde",
  "serde_json",
@@ -1530,6 +1557,7 @@ dependencies = [
  "cmux-egress",
  "cmux-process",
  "cmux-scope",
+ "cmux-workspace-hack",
  "crossterm",
  "futures-util",
  "ratatui",
@@ -1544,6 +1572,7 @@ dependencies = [
 name = "cmux-automations"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "hmac",
  "libc",
  "serde",
@@ -1556,6 +1585,7 @@ dependencies = [
 name = "cmux-backdrop-gen"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "png",
 ]
 
@@ -1563,6 +1593,7 @@ dependencies = [
 name = "cmux-bookmarks-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "url",
@@ -1573,6 +1604,7 @@ name = "cmux-bookmarks-ops"
 version = "0.1.0"
 dependencies = [
  "cmux-bookmarks-core",
+ "cmux-workspace-hack",
  "serde",
  "unicode-normalization",
 ]
@@ -1582,6 +1614,7 @@ name = "cmux-bounded"
 version = "0.1.0"
 dependencies = [
  "cmux-deadline",
+ "cmux-workspace-hack",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -1593,16 +1626,23 @@ dependencies = [
 [[package]]
 name = "cmux-braid-carrier"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-braid-class"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-braid-path"
 version = "0.1.0"
 dependencies = [
  "cmux-transport",
+ "cmux-workspace-hack",
  "futures-util",
  "tokio",
 ]
@@ -1611,6 +1651,7 @@ dependencies = [
 name = "cmux-braid-session"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1619,6 +1660,7 @@ dependencies = [
 name = "cmux-browser-grants"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "psl",
  "url",
 ]
@@ -1634,6 +1676,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -1649,6 +1692,7 @@ name = "cmux-browser-import"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "plist",
  "rusqlite",
  "serde_json",
@@ -1660,6 +1704,7 @@ name = "cmux-browser-rules"
 version = "0.1.0"
 dependencies = [
  "cmux-url-input",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1671,6 +1716,7 @@ dependencies = [
  "anyhow",
  "base64",
  "cmux-egress",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "reqwest",
  "ring",
@@ -1687,6 +1733,7 @@ name = "cmux-build-identity"
 version = "0.1.0"
 dependencies = [
  "cmux-tui-source-watch",
+ "cmux-workspace-hack",
 ]
 
 [[package]]
@@ -1695,6 +1742,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-agent-pane-policy",
  "cmux-scope",
+ "cmux-workspace-hack",
  "http",
  "tokio",
 ]
@@ -1706,6 +1754,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "cmux-fault",
+ "cmux-workspace-hack",
  "flate2",
  "tokio",
  "zstd",
@@ -1718,6 +1767,7 @@ dependencies = [
  "base64",
  "blake3",
  "cmux-cas",
+ "cmux-workspace-hack",
  "flate2",
  "libc",
  "zstd",
@@ -1731,6 +1781,7 @@ dependencies = [
  "blake3",
  "cmux-process",
  "cmux-signed-envelope",
+ "cmux-workspace-hack",
  "flate2",
  "libc",
  "ring",
@@ -1746,6 +1797,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1756,6 +1808,7 @@ dependencies = [
 name = "cmux-chat-markdown"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
  "unicode-general-category",
  "unicode-normalization",
@@ -1767,6 +1820,7 @@ name = "cmux-chief"
 version = "0.1.0"
 dependencies = [
  "cmux-conversation",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1777,6 +1831,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-config",
  "cmux-file-lock",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -1810,6 +1865,7 @@ dependencies = [
  "cmux-cloud-machine",
  "cmux-egress",
  "cmux-json",
+ "cmux-workspace-hack",
  "reqwest",
  "rustls",
  "serde",
@@ -1825,6 +1881,9 @@ dependencies = [
 [[package]]
 name = "cmux-cloud-cli"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-cloud-client"
@@ -1838,6 +1897,7 @@ dependencies = [
  "cmux-cloud-wire",
  "cmux-egress",
  "cmux-lifeline",
+ "cmux-workspace-hack",
  "futures",
  "getrandom 0.3.4",
  "openapiv3",
@@ -1860,6 +1920,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-cloud-environment",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1870,6 +1931,7 @@ dependencies = [
 name = "cmux-cloud-disk"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1880,6 +1942,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-build-space",
  "cmux-egress",
+ "cmux-workspace-hack",
  "reqwest",
  "rustls",
  "serde",
@@ -1894,6 +1957,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-disk",
  "cmux-cloud-start-core",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1904,6 +1968,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-disk",
  "cmux-lifeline",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -1914,6 +1979,7 @@ name = "cmux-cloud-phone-acp"
 version = "0.1.0"
 dependencies = [
  "cmux-deadline",
+ "cmux-workspace-hack",
  "serde_json",
  "tokio",
 ]
@@ -1922,6 +1988,7 @@ dependencies = [
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "hex",
  "serde",
  "serde_json",
@@ -1933,6 +2000,7 @@ dependencies = [
 name = "cmux-cloud-tasks"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1941,6 +2009,7 @@ dependencies = [
 name = "cmux-cloud-wire"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -1956,12 +2025,16 @@ dependencies = [
 [[package]]
 name = "cmux-command-class"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-composer-send"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -1972,6 +2045,7 @@ dependencies = [
  "base64",
  "block2",
  "cmux-process",
+ "cmux-workspace-hack",
  "jpeg-encoder",
  "libc",
  "objc2",
@@ -1993,6 +2067,7 @@ name = "cmux-computer-use-ffi"
 version = "1.0.0"
 dependencies = [
  "cmux-computer-use",
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2001,6 +2076,7 @@ name = "cmux-conductor-import"
 version = "0.1.0"
 dependencies = [
  "cmux-git",
+ "cmux-workspace-hack",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2021,6 +2097,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-message-preview",
  "cmux-theme-tokens",
+ "cmux-workspace-hack",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "jsonschema",
@@ -2040,6 +2117,7 @@ name = "cmux-conversation"
 version = "0.1.0"
 dependencies = [
  "cmux-message-preview",
+ "cmux-workspace-hack",
  "pulldown-cmark",
  "serde",
  "serde_json",
@@ -2050,6 +2128,7 @@ dependencies = [
 name = "cmux-cookie-sync"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "notify",
  "rusqlite",
@@ -2062,6 +2141,7 @@ dependencies = [
 name = "cmux-critpath"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2074,6 +2154,7 @@ dependencies = [
  "cmux-config",
  "cmux-file-lock",
  "cmux-theme-tokens",
+ "cmux-workspace-hack",
  "fs4",
  "serde",
  "serde_json",
@@ -2088,6 +2169,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-config",
  "cmux-customize",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -2101,6 +2183,7 @@ dependencies = [
  "base64",
  "cmux-local-auth",
  "cmux-sdk",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "log",
@@ -2113,6 +2196,7 @@ dependencies = [
 name = "cmux-daemon-conn-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2124,6 +2208,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-cloud-environment",
  "cmux-local-auth",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -2133,6 +2218,7 @@ dependencies = [
 name = "cmux-deadline"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex",
  "tokio",
 ]
@@ -2145,6 +2231,7 @@ dependencies = [
  "cmux-config",
  "cmux-motion",
  "cmux-theme-tokens",
+ "cmux-workspace-hack",
  "plist",
  "serde",
  "serde_json",
@@ -2155,6 +2242,7 @@ dependencies = [
 name = "cmux-device-kind"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -2168,6 +2256,7 @@ dependencies = [
  "cmux-agent-cli-render",
  "cmux-fault",
  "cmux-output-paint",
+ "cmux-workspace-hack",
  "ghostty-vt",
  "hex",
  "serde",
@@ -2184,6 +2273,7 @@ dependencies = [
  "bytes",
  "cmux-egress",
  "cmux-scope",
+ "cmux-workspace-hack",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2200,6 +2290,7 @@ name = "cmux-embed"
 version = "0.1.0"
 dependencies = [
  "cmux-embed-macros",
+ "cmux-workspace-hack",
  "zstd",
 ]
 
@@ -2207,6 +2298,7 @@ dependencies = [
 name = "cmux-embed-macros"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "zstd",
 ]
 
@@ -2215,6 +2307,7 @@ name = "cmux-encode"
 version = "0.1.0"
 dependencies = [
  "bzip2",
+ "cmux-workspace-hack",
  "openh264-sys2",
  "rustls",
  "rustls-native-certs",
@@ -2226,6 +2319,7 @@ dependencies = [
 name = "cmux-error-journal"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex",
  "serde",
  "serde_json",
@@ -2240,6 +2334,7 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-customize",
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2248,6 +2343,7 @@ name = "cmux-fault"
 version = "0.1.0"
 dependencies = [
  "cmux-scope",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -2260,6 +2356,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "cmux-json",
+ "cmux-workspace-hack",
  "icu_normalizer",
  "serde",
  "serde_json",
@@ -2270,6 +2367,7 @@ dependencies = [
 name = "cmux-feed-push-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2280,6 +2378,7 @@ dependencies = [
 name = "cmux-felt"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2287,6 +2386,7 @@ dependencies = [
 name = "cmux-file-lock"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2296,6 +2396,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-process",
  "cmux-signed-bundle",
+ "cmux-workspace-hack",
  "libc",
  "tempfile",
 ]
@@ -2304,6 +2405,7 @@ dependencies = [
 name = "cmux-flow-trace"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2311,6 +2413,7 @@ dependencies = [
 name = "cmux-focus-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -2321,6 +2424,7 @@ name = "cmux-follow-cam"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2329,6 +2433,7 @@ dependencies = [
 name = "cmux-forum-hosted"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -2341,6 +2446,7 @@ name = "cmux-git"
 version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
+ "cmux-workspace-hack",
  "libc",
  "serde_json",
  "sha2 0.10.9",
@@ -2359,6 +2465,7 @@ dependencies = [
  "cmux-process",
  "cmux-scope",
  "cmux-transport-rewrite",
+ "cmux-workspace-hack",
  "flate2",
  "futures-util",
  "hex",
@@ -2376,6 +2483,7 @@ dependencies = [
 name = "cmux-health-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2384,6 +2492,7 @@ dependencies = [
 name = "cmux-history"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "icu_normalizer",
  "proptest",
@@ -2400,6 +2509,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-flow-trace",
  "cmux-process",
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2408,6 +2518,7 @@ name = "cmux-holder-v3"
 version = "0.1.0"
 dependencies = [
  "cmux-holder",
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2415,6 +2526,7 @@ dependencies = [
 name = "cmux-home-rules"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -2429,6 +2541,7 @@ dependencies = [
  "cmux-scope",
  "cmux-transport",
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "hmac",
  "serde_json",
@@ -2457,6 +2570,7 @@ dependencies = [
  "cmux-tui-util",
  "cmux-unix-socket",
  "cmux-vault-e2e",
+ "cmux-workspace-hack",
  "flate2",
  "libc",
  "ring",
@@ -2476,6 +2590,7 @@ dependencies = [
 name = "cmux-host-budget"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "dirs",
  "libc",
  "serde",
@@ -2492,6 +2607,7 @@ dependencies = [
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
+ "cmux-workspace-hack",
  "hpke",
  "libc",
  "p256",
@@ -2506,6 +2622,7 @@ dependencies = [
 name = "cmux-image-linear"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "png",
 ]
 
@@ -2513,6 +2630,7 @@ dependencies = [
 name = "cmux-imessage"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2522,6 +2640,7 @@ dependencies = [
 name = "cmux-install-check"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2531,6 +2650,7 @@ name = "cmux-intent"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2539,6 +2659,7 @@ dependencies = [
 name = "cmux-interactivity"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2546,6 +2667,7 @@ dependencies = [
 name = "cmux-journal"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "crc32fast",
  "libc",
  "tempfile",
@@ -2555,6 +2677,7 @@ dependencies = [
 name = "cmux-json"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2562,6 +2685,7 @@ dependencies = [
 name = "cmux-keymap"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2571,6 +2695,7 @@ name = "cmux-kitty-media"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "libc",
  "memchr",
  "tempfile",
@@ -2579,11 +2704,15 @@ dependencies = [
 [[package]]
 name = "cmux-launch-image"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-launch-preread"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -2593,6 +2722,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
  "cmux-motion",
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -2604,6 +2734,7 @@ dependencies = [
 name = "cmux-lifeline"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2615,6 +2746,7 @@ dependencies = [
  "base64",
  "cmux-process",
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "libc",
  "ring",
  "serde",
@@ -2628,6 +2760,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cmux-sync",
+ "cmux-workspace-hack",
  "crossbeam-channel",
  "diffy",
  "ignore",
@@ -2642,6 +2775,7 @@ dependencies = [
 name = "cmux-local-auth"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "hmac",
  "sha2 0.10.9",
  "subtle",
@@ -2651,6 +2785,7 @@ dependencies = [
 name = "cmux-local-url"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex-automata",
  "url",
 ]
@@ -2660,6 +2795,7 @@ name = "cmux-mcp-connect"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2670,6 +2806,7 @@ dependencies = [
 name = "cmux-message-preview"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -2680,6 +2817,7 @@ name = "cmux-migrate"
 version = "0.1.0"
 dependencies = [
  "cmux-git",
+ "cmux-workspace-hack",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2695,6 +2833,7 @@ dependencies = [
  "cmux-cloud-wire",
  "cmux-relay-snapshot",
  "cmux-terminal-sizing",
+ "cmux-workspace-hack",
  "p256",
  "rand_core 0.6.4",
  "serde_json",
@@ -2710,6 +2849,7 @@ dependencies = [
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "uniffi",
@@ -2719,6 +2859,7 @@ dependencies = [
 name = "cmux-mobile-host-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2727,6 +2868,7 @@ dependencies = [
 name = "cmux-mobile-last-place"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2735,6 +2877,7 @@ dependencies = [
 name = "cmux-motion"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "objc2-app-kit",
  "png",
@@ -2747,6 +2890,7 @@ name = "cmux-nat-probe"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2755,6 +2899,7 @@ dependencies = [
 name = "cmux-netwatch"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "tokio",
 ]
@@ -2770,6 +2915,7 @@ dependencies = [
  "cmux-no-checkout",
  "cmux-process",
  "cmux-scope",
+ "cmux-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -2781,6 +2927,9 @@ dependencies = [
 [[package]]
 name = "cmux-output-paint"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-palette-eval"
@@ -2788,6 +2937,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
  "cmux-palette-ranker",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2796,6 +2946,7 @@ dependencies = [
 name = "cmux-palette-ranker"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "memchr",
  "proptest",
  "serde",
@@ -2807,6 +2958,9 @@ dependencies = [
 [[package]]
 name = "cmux-pane-pictures"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-pane-protocol"
@@ -2816,6 +2970,7 @@ dependencies = [
  "base64",
  "bytes",
  "cmux-local-auth",
+ "cmux-workspace-hack",
  "futures-util",
  "getrandom 0.3.4",
  "jsonschema",
@@ -2837,6 +2992,7 @@ name = "cmux-panic-log"
 version = "0.1.0"
 dependencies = [
  "cmux-flow-trace",
+ "cmux-workspace-hack",
  "flate2",
  "libc",
  "rustc-demangle",
@@ -2847,6 +3003,7 @@ dependencies = [
 name = "cmux-phone-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-segmentation",
@@ -2856,6 +3013,7 @@ dependencies = [
 name = "cmux-phone-page"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2863,6 +3021,7 @@ dependencies = [
 name = "cmux-place-cost"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -2873,6 +3032,7 @@ dependencies = [
  "async-trait",
  "cmux-process",
  "cmux-tui-machine-protocol",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "tokio",
@@ -2882,6 +3042,7 @@ dependencies = [
 name = "cmux-presence"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -2890,6 +3051,7 @@ dependencies = [
 name = "cmux-process"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "wait-timeout",
  "windows-sys 0.61.2",
@@ -2905,6 +3067,7 @@ dependencies = [
  "cmux-egress",
  "cmux-file-lock",
  "cmux-process",
+ "cmux-workspace-hack",
  "flate2",
  "fuser",
  "ignore",
@@ -2928,6 +3091,7 @@ name = "cmux-proxy"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "rcgen",
@@ -2948,6 +3112,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "cmux-process",
+ "cmux-workspace-hack",
  "libc",
  "portable-pty",
  "windows-sys 0.61.2",
@@ -2958,6 +3123,7 @@ name = "cmux-rd-core"
 version = "0.1.0"
 dependencies = [
  "cmux-rd-proto",
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -2969,6 +3135,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-rd-core",
  "cmux-rd-proto",
+ "cmux-workspace-hack",
 ]
 
 [[package]]
@@ -3003,6 +3170,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-rd-proto",
  "cmux-transport",
+ "cmux-workspace-hack",
  "hmac",
  "libc",
  "md-5",
@@ -3019,6 +3187,7 @@ name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -3029,6 +3198,7 @@ name = "cmux-rd-screen"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "p256",
  "serde",
  "serde_json",
@@ -3040,6 +3210,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-rd-screen",
  "cmux-vnc",
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -3048,6 +3219,7 @@ name = "cmux-redact"
 version = "0.1.0"
 dependencies = [
  "acpmux",
+ "cmux-workspace-hack",
  "serde_json",
 ]
 
@@ -3060,6 +3232,7 @@ dependencies = [
  "base64",
  "bytes",
  "cmux-remote-protocol",
+ "cmux-workspace-hack",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
@@ -3076,6 +3249,7 @@ name = "cmux-relay-snapshot"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "cmux-workspace-hack",
  "hkdf",
  "p256",
  "rand_core 0.6.4",
@@ -3112,6 +3286,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-wg",
  "cmux-wire-lockstep",
+ "cmux-workspace-hack",
  "diffy",
  "flate2",
  "fs4",
@@ -3152,6 +3327,7 @@ dependencies = [
 name = "cmux-remote-browser"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3163,6 +3339,7 @@ dependencies = [
  "base64",
  "cmux-braid-class",
  "cmux-wire-lockstep",
+ "cmux-workspace-hack",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -3177,6 +3354,7 @@ dependencies = [
  "bytes",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-workspace-hack",
  "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
@@ -3193,6 +3371,7 @@ name = "cmux-repro"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3202,6 +3381,7 @@ dependencies = [
 name = "cmux-rollout"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3211,6 +3391,7 @@ dependencies = [
 name = "cmux-scope"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "tokio",
  "tokio-util",
  "tracing",
@@ -3221,6 +3402,7 @@ name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
  "cmux-rd-screen",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3229,6 +3411,7 @@ dependencies = [
 name = "cmux-screenshots"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde_json",
  "unicode-normalization",
 ]
@@ -3238,6 +3421,7 @@ name = "cmux-sdk"
 version = "1.0.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "serde",
@@ -3259,6 +3443,7 @@ dependencies = [
  "cmux-link",
  "cmux-server-core",
  "cmux-tui-util",
+ "cmux-workspace-hack",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
@@ -3285,6 +3470,7 @@ dependencies = [
  "base64",
  "cmux-json",
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "hmac",
  "proptest",
  "ring",
@@ -3302,6 +3488,7 @@ dependencies = [
  "chacha20poly1305",
  "cmux-egress",
  "cmux-session-pack",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "hex",
  "reqwest",
@@ -3320,6 +3507,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "cmux-workspace-hack",
  "memchr",
  "serde",
  "serde_json",
@@ -3331,6 +3519,7 @@ dependencies = [
 name = "cmux-share-approval"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3339,6 +3528,7 @@ dependencies = [
 name = "cmux-shotdiff"
 version = "1.0.0"
 dependencies = [
+ "cmux-workspace-hack",
  "png",
  "serde",
  "serde_json",
@@ -3351,6 +3541,7 @@ version = "1.0.0"
 dependencies = [
  "base64",
  "cmux-sdk",
+ "cmux-workspace-hack",
  "crossterm",
  "ratatui",
  "serde_json",
@@ -3360,6 +3551,7 @@ dependencies = [
 name = "cmux-sign-clone-sweep"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -3369,6 +3561,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
  "cmux-process",
+ "cmux-workspace-hack",
  "libc",
  "sha2 0.10.9",
  "tempfile",
@@ -3380,6 +3573,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-process",
+ "cmux-workspace-hack",
  "ring",
  "serde",
  "serde_json",
@@ -3390,6 +3584,7 @@ dependencies = [
 name = "cmux-source-scan"
 version = "1.0.0"
 dependencies = [
+ "cmux-workspace-hack",
  "proc-macro2",
  "quote",
  "regex",
@@ -3403,6 +3598,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-egress",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "httpdate",
  "reqwest",
@@ -3420,6 +3616,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-process",
  "cmux-tui-platform",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -3429,6 +3626,7 @@ dependencies = [
 name = "cmux-sync"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "diffy",
  "serde",
  "serde_json",
@@ -3439,6 +3637,7 @@ dependencies = [
 name = "cmux-tab-discard"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3447,6 +3646,7 @@ dependencies = [
 name = "cmux-tab-snapshots"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "hex",
  "serde",
  "serde_json",
@@ -3456,6 +3656,9 @@ dependencies = [
 [[package]]
 name = "cmux-tag-cache"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-tailnet"
@@ -3463,6 +3666,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-egress",
+ "cmux-workspace-hack",
  "libc",
  "reqwest",
  "rustls",
@@ -3476,6 +3680,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-scope",
  "cmux-tailnet",
+ "cmux-workspace-hack",
  "libc",
  "serde",
  "serde_json",
@@ -3486,6 +3691,7 @@ dependencies = [
 name = "cmux-tailnet-join"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3496,6 +3702,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-process",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3505,6 +3712,7 @@ name = "cmux-tasks"
 version = "0.1.0"
 dependencies = [
  "cmux-tasks-core",
+ "cmux-workspace-hack",
  "fs4",
  "getrandom 0.3.4",
  "serde",
@@ -3516,6 +3724,7 @@ dependencies = [
 name = "cmux-tasks-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -3526,6 +3735,7 @@ dependencies = [
 name = "cmux-tcp-listeners"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
 ]
 
@@ -3535,6 +3745,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-forum-hosted",
  "cmux-sync",
+ "cmux-workspace-hack",
  "proptest",
  "serde",
  "serde_json",
@@ -3551,6 +3762,7 @@ dependencies = [
  "cmux-remote-protocol",
  "cmux-tui-core",
  "cmux-wg",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "ghostty-vt",
  "serde",
@@ -3565,6 +3777,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex",
  "serde",
  "serde_json",
@@ -3576,6 +3789,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cmux-pty",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "serde",
  "socket2",
@@ -3585,6 +3799,7 @@ dependencies = [
 name = "cmux-terminal-iface"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
 ]
 
@@ -3593,12 +3808,14 @@ name = "cmux-terminal-prediction"
 version = "0.1.0"
 dependencies = [
  "cmux-felt",
+ "cmux-workspace-hack",
 ]
 
 [[package]]
 name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "ghostty-vt",
  "unicode-segmentation",
  "unicode-width",
@@ -3608,6 +3825,7 @@ dependencies = [
 name = "cmux-terminal-sizing"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -3618,6 +3836,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-config",
  "cmux-file-lock",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -3628,12 +3847,14 @@ name = "cmux-theme-tokens"
 version = "0.1.0"
 dependencies = [
  "cmux-embed",
+ "cmux-workspace-hack",
 ]
 
 [[package]]
 name = "cmux-transcript-view"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex",
  "serde_json",
 ]
@@ -3645,6 +3866,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "cmux-wire-lockstep",
+ "cmux-workspace-hack",
  "libc",
  "proptest",
 ]
@@ -3652,6 +3874,9 @@ dependencies = [
 [[package]]
 name = "cmux-transport-rewrite"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-tui"
@@ -3763,6 +3988,7 @@ dependencies = [
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
+ "cmux-workspace-hack",
  "core-foundation 0.10.1",
  "crossbeam-channel",
  "crossterm",
@@ -3822,6 +4048,7 @@ dependencies = [
  "anyhow",
  "base64",
  "cmux-json",
+ "cmux-workspace-hack",
  "serde_json",
  "tungstenite",
 ]
@@ -3836,6 +4063,7 @@ dependencies = [
  "cmux-egress",
  "cmux-json",
  "cmux-relay-snapshot",
+ "cmux-workspace-hack",
  "hex",
  "p256",
  "rand_core 0.6.4",
@@ -3925,6 +4153,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "cmux-workspace-hack",
  "crossbeam-channel",
  "fancy-regex 0.16.2",
  "flate2",
@@ -3972,6 +4201,7 @@ dependencies = [
  "anyhow",
  "cmux-json",
  "cmux-tui-platform",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "serde_json",
@@ -3989,6 +4219,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "serde",
@@ -4105,6 +4336,7 @@ dependencies = [
  "cmux-vnc",
  "cmux-web-pieces",
  "cmux-wg",
+ "cmux-workspace-hack",
  "core-foundation 0.10.1",
  "crossbeam-channel",
  "crossterm",
@@ -4163,6 +4395,7 @@ name = "cmux-tui-machine-agent-protocol"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "subtle",
@@ -4174,6 +4407,7 @@ name = "cmux-tui-machine-protocol"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "subtle",
@@ -4190,6 +4424,7 @@ dependencies = [
  "cmux-pty",
  "cmux-sdk",
  "cmux-unix-socket",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "serde_json",
@@ -4207,16 +4442,23 @@ dependencies = [
  "base64",
  "cmux-link",
  "cmux-tui-util",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
 ]
 
 [[package]]
 name = "cmux-tui-source-watch"
 version = "0.0.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-tui-test-modules"
 version = "0.0.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-tui-util"
@@ -4226,6 +4468,7 @@ dependencies = [
  "cmux-config",
  "cmux-json",
  "cmux-tui-platform",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "rusqlite",
@@ -4237,6 +4480,7 @@ dependencies = [
 name = "cmux-unix-socket"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "libc",
  "tempfile",
 ]
@@ -4245,6 +4489,7 @@ dependencies = [
 name = "cmux-update-prewarm-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -4252,10 +4497,16 @@ dependencies = [
 [[package]]
 name = "cmux-upstream-error"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-url-input"
 version = "0.1.0"
+dependencies = [
+ "cmux-workspace-hack",
+]
 
 [[package]]
 name = "cmux-usage-patterns"
@@ -4264,6 +4515,7 @@ dependencies = [
  "chrono",
  "cmux-config",
  "cmux-tui-platform",
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4275,6 +4527,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "cmux-config",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "hex",
  "serde",
@@ -4290,6 +4543,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "chacha20poly1305",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "hpke",
  "rand_core 0.9.5",
@@ -4306,6 +4560,7 @@ dependencies = [
  "base64",
  "bytes",
  "cmux-scope",
+ "cmux-workspace-hack",
  "http",
  "http-body-util",
  "hyper",
@@ -4328,6 +4583,7 @@ dependencies = [
 name = "cmux-view-rows"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "proptest",
 ]
 
@@ -4366,6 +4622,7 @@ name = "cmux-vm-pool"
 version = "0.1.0"
 dependencies = [
  "cmux-egress",
+ "cmux-workspace-hack",
  "futures-util",
  "reqwest",
  "rustls",
@@ -4389,6 +4646,7 @@ dependencies = [
  "cmux-scope",
  "cmux-tui-machine-protocol",
  "cmux-vault-egress",
+ "cmux-workspace-hack",
  "futures-util",
  "http",
  "http-body-util",
@@ -4414,6 +4672,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "base64",
+ "cmux-workspace-hack",
  "flate2",
  "getrandom 0.3.4",
  "num-bigint",
@@ -4425,6 +4684,7 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "naga",
  "schemars 1.2.2",
  "serde",
@@ -4437,6 +4697,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-signed-envelope",
+ "cmux-workspace-hack",
  "ring",
  "serde",
  "serde_json",
@@ -4446,6 +4707,7 @@ dependencies = [
 name = "cmux-web-route"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "regex",
  "serde_json",
 ]
@@ -4458,6 +4720,7 @@ dependencies = [
  "base64",
  "cmux-egress",
  "cmux-wg",
+ "cmux-workspace-hack",
  "futures-util",
  "getrandom 0.3.4",
  "hex",
@@ -4489,6 +4752,7 @@ dependencies = [
  "cmux-rd-link",
  "cmux-rd-proto",
  "cmux-transport",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "ip_network",
  "libc",
@@ -4506,6 +4770,7 @@ dependencies = [
  "base64",
  "boringtun",
  "cmux-wg",
+ "cmux-workspace-hack",
  "getrandom 0.3.4",
  "libc",
  "tokio",
@@ -4516,6 +4781,7 @@ dependencies = [
 name = "cmux-window-rules"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
  "unicode-normalization",
@@ -4527,6 +4793,7 @@ dependencies = [
 name = "cmux-wire-lockstep"
 version = "0.1.0"
 dependencies = [
+ "cmux-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -4534,6 +4801,164 @@ dependencies = [
 [[package]]
 name = "cmux-workspace-hack"
 version = "0.1.0"
+dependencies = [
+ "aead",
+ "aes-gcm",
+ "aho-corasick",
+ "anyhow",
+ "base16ct 0.2.0",
+ "bitflags 1.3.2",
+ "bitflags 2.13.2",
+ "blake2",
+ "block2",
+ "bumpalo",
+ "byteorder",
+ "camino",
+ "cc",
+ "chacha20poly1305",
+ "cipher",
+ "clap",
+ "clap_builder",
+ "cranelift-bitset",
+ "crc32fast",
+ "crossbeam-epoch",
+ "crossbeam-utils",
+ "crossterm",
+ "crypto-common 0.1.7",
+ "curve25519-dalek 4.1.3",
+ "data-encoding",
+ "der 0.7.10",
+ "derive_more",
+ "derive_more-impl",
+ "digest 0.10.7",
+ "displaydoc",
+ "ecdsa",
+ "either",
+ "elliptic-curve",
+ "errno",
+ "fastrand",
+ "ff",
+ "fnv",
+ "form_urlencoded",
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-task",
+ "futures-util",
+ "generic-array",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "group",
+ "h2",
+ "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
+ "hmac",
+ "hpke",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "icu_locale_core",
+ "idna",
+ "indexmap",
+ "ipnet",
+ "itertools 0.14.0",
+ "libc",
+ "libmimalloc-sys",
+ "linux-raw-sys",
+ "lock_api",
+ "log",
+ "memchr",
+ "mimalloc",
+ "mio",
+ "nom",
+ "noq",
+ "noq-udp",
+ "num-bigint",
+ "num-traits",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "once_cell",
+ "p256",
+ "parking_lot",
+ "percent-encoding",
+ "pkcs8 0.10.2",
+ "plist",
+ "portable-atomic",
+ "postcard",
+ "ppv-lite86",
+ "proc-macro2",
+ "pulley-interpreter",
+ "quote",
+ "rand 0.9.5",
+ "rand_chacha",
+ "rand_core 0.6.4",
+ "rand_core 0.9.5",
+ "rcgen",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "reqwest",
+ "ring",
+ "rquickjs",
+ "rquickjs-core",
+ "rusqlite",
+ "rustc-hash 1.1.0",
+ "rustc-hash 2.1.3",
+ "rustix",
+ "rustls",
+ "rustls-webpki",
+ "schemars 1.2.2",
+ "sec1",
+ "security-framework-sys",
+ "semver",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "sha2 0.10.9",
+ "simd-adler32",
+ "simdutf8",
+ "slab",
+ "smallvec",
+ "spki 0.7.3",
+ "strum",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.6",
+ "sync_wrapper",
+ "tar",
+ "thiserror 2.0.21",
+ "time",
+ "tinystr",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml_datetime 0.6.11",
+ "toml_edit 0.22.27",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-core",
+ "tracing-subscriber",
+ "tungstenite",
+ "typenum",
+ "uniffi",
+ "url",
+ "uuid",
+ "wasm-encoder",
+ "wasmparser",
+ "wasmtime-internal-core",
+ "x25519-dalek",
+ "zerocopy 0.8.62",
+ "zeroize",
+ "zerotrie",
+ "zstd",
+ "zstd-safe",
+ "zstd-sys",
+]
 
 [[package]]
 name = "cmux-worktree-care"
@@ -4542,6 +4967,7 @@ dependencies = [
  "cmux-cas",
  "cmux-file-lock",
  "cmux-git",
+ "cmux-workspace-hack",
  "flate2",
  "libc",
  "serde",
@@ -5922,6 +6348,7 @@ name = "ghostty-vt"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-workspace-hack",
  "ghostty-vt-sys",
  "memchr",
  "png",
@@ -5934,6 +6361,7 @@ version = "0.1.0"
 dependencies = [
  "bindgen",
  "cmux-transport-rewrite",
+ "cmux-workspace-hack",
 ]
 
 [[package]]

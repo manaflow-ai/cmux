@@ -15,6 +15,7 @@ workspace = true
 rusqlite.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 # The scan thread's CPU time (clock_gettime CLOCK_THREAD_CPUTIME_ID), reported

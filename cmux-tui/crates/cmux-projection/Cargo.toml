@@ -35,6 +35,7 @@ ignore.workspace = true
 # O_NOFOLLOW for the way back (layer.rs), on the Mac too.
 libc.workspace = true
 cmux-file-lock.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 # The overlay served over NFSv3 (nfs.rs), which a Mac mounts from localhost with its own mount_nfs:

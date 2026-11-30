@@ -22,3 +22,4 @@ getrandom.workspace = true
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

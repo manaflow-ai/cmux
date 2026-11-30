@@ -29,6 +29,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 # ENOBUFS, which UDP sends answer on macOS when the interface queue is full.

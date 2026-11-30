@@ -14,3 +14,6 @@ workspace = true
 # confstr, statvfs, ffsctl's EBUSY and proc_pidinfo for this process (src/host.rs, macOS).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

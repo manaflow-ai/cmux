@@ -11,3 +11,4 @@ description = "A bounded cache whose entries carry tags; invalidating a tag writ
 workspace = true
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

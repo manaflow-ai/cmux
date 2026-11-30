@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 cmux-rd-core = { path = "../cmux-rd-core" }
 cmux-rd-proto = { path = "../cmux-rd-proto" }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

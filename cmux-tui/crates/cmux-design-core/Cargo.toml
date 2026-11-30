@@ -24,3 +24,4 @@ cmux-theme-tokens = { workspace = true }
 cmux-config = { workspace = true }
 # Swift `String.prefix(_:)` counts grapheme clusters (the sidebar row decoration caps).
 unicode-segmentation = { workspace = true }
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

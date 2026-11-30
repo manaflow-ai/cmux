@@ -16,3 +16,4 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }

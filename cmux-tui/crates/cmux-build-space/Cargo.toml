@@ -16,6 +16,7 @@ workspace = true
 # cmux-next-ios workspace resolves it too.
 cmux-agent-pane-policy = { path = "../cmux-agent-pane-policy" }
 http.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [features]
 # `testing::Heads`: a loopback listener that records request heads, for the

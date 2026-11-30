@@ -32,6 +32,7 @@ tokio.workspace = true
 tokio-tungstenite.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 cmux-egress = { workspace = true, features = ["capture"] }

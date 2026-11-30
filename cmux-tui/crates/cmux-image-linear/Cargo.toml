@@ -11,6 +11,7 @@ description = "Image downscaling that averages light, not sRGB code values: 8-bi
 workspace = true
 
 [dependencies]
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [dev-dependencies]
 # tests/compare.rs writes its before/after PNGs.

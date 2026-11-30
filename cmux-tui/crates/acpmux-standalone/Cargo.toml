@@ -21,6 +21,7 @@ path = "src/main.rs"
 acpmux = { path = "../acpmux", default-features = false }
 acpmux-build-id = { path = "../acpmux-build-id" }
 anyhow = "1"
+cmux-workspace-hack = { version = "0.1", path = "../cmux-workspace-hack" }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
 # The daemon's allocator on musl Linux, the shipped packages (src/main.rs); gnu builds keep glibc.
