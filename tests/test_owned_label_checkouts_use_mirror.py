@@ -88,8 +88,10 @@ def main() -> int:
             if not isinstance(job, dict) or not LABEL.search(str(job.get("runs-on", ""))):
                 continue
             steps = job.get("steps") or []
+            # A checkout gated on a GitHub-hosted runner (a top-level `runner.environment != 'self-hosted'`) never runs on an owned label.
+            hosted_only = lambda s: re.search(r"(^|&& )runner\.environment != 'self-hosted'( &&|$)", str(s.get("if", "")).strip())
             checkouts = [k for k, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")
-                         and not (s.get("with") or {}).get("repository")]
+                         and not (s.get("with") or {}).get("repository") and not hosted_only(s)]
             if not checkouts:
                 continue
             where = f"{wf.name}:{name}"
