@@ -67,6 +67,7 @@ echo read >> "$log"
         SshMux {
             program: self.program.clone().into(),
             channels,
+            direct: false,
             ..SshMux::for_home(self.dir.path())
         }
     }

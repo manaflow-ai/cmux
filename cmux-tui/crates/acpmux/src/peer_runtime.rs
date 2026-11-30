@@ -471,6 +471,9 @@ impl Peer {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
         let remote_port = to.port();
+        if let Some((carrier, stream, errors)) = self.direct_tunnel(to).await {
+            return Ok((Some(carrier), stream, remote_port, errors));
+        }
         if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
             return Ok((carrier, stream, remote_port, errors));
         }
@@ -546,6 +549,14 @@ impl Peer {
         if url_port != SSH_PEER_PORT || self.stop.load(Ordering::SeqCst) {
             return None;
         }
+        if let Some(out) = self.ssh_direct_exec(LISTENER_COMMAND, self.timings.connect).await {
+            if !out.success && out.stdout.is_empty() {
+                return None;
+            }
+            let recorded = remote_listener_text(&out.stdout);
+            self.note_remote_listener(recorded);
+            return recorded.filter(|addr| addr.port() != tried);
+        }
         let mut command = self.ssh_command();
         command
             .args(read_listener_argv(&host, self.ssh_connect_secs()))
@@ -580,9 +591,47 @@ impl Peer {
         if let (Some(t), Some(p)) = (&self.token, &self.peer_token) {
             return Ok((t.clone(), Some(p.clone())));
         }
+        // The host's in-process connection (`peer_ssh_direct.rs`), else OpenSSH.
+        let direct = tokio::select! {
+            out = self.ssh_direct_exec(READ_CONFIG_COMMAND, self.timings.connect) => out,
+            _ = self.stop_signal.notified() => {
+                // Put the permit back for `run` and `serve`, which wait on it too.
+                self.stop_signal.notify_one();
+                return Err("peer stopped".to_owned());
+            }
+        };
+        let out = match direct {
+            // The read ends with the token `cat`, which fails when there is no token: only an
+            // empty answer is a failed read.
+            Some(out) if out.stdout.is_empty() && !out.success => {
+                return Err(format!("ssh to {host} failed (the remote read exited non-zero)"));
+            }
+            Some(out) => out,
+            None => self.remote_tokens_openssh(&host).await?,
+        };
+        let (config, peer) = split_remote_read(&out.stdout);
+        self.note_remote_listener(remote_read_listener(&out.stdout));
+        let peer = self.peer_token.clone().or(peer);
+        if let Some(t) = &self.token {
+            return Ok((t.clone(), peer));
+        }
+        let remote = remote_daemon_config(config).map_err(|why| match why {
+            RemoteConfigError::Unreadable => {
+                format!("remote {host} has no readable {REMOTE_ACPMUX_CONFIG_PATH}")
+            }
+            RemoteConfigError::NoToken => format!("remote {host} config has no websocket token"),
+        })?;
+        Ok((remote.token, peer))
+    }
+
+    /// `remote_tokens`' read over an OpenSSH process: its output, or the failure it names.
+    async fn remote_tokens_openssh(
+        &self,
+        host: &str,
+    ) -> Result<super::wanted::direct::Output, String> {
         let mut command = self.ssh_command();
         command
-            .args(read_config_argv(&host, self.ssh_connect_secs()))
+            .args(read_config_argv(host, self.ssh_connect_secs()))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -622,19 +671,7 @@ impl Peer {
                 reason,
             ));
         }
-        let (config, peer) = split_remote_read(&out.stdout);
-        self.note_remote_listener(remote_read_listener(&out.stdout));
-        let peer = self.peer_token.clone().or(peer);
-        if let Some(t) = &self.token {
-            return Ok((t.clone(), peer));
-        }
-        let remote = remote_daemon_config(config).map_err(|why| match why {
-            RemoteConfigError::Unreadable => {
-                format!("remote {host} has no readable {REMOTE_ACPMUX_CONFIG_PATH}")
-            }
-            RemoteConfigError::NoToken => format!("remote {host} config has no websocket token"),
-        })?;
-        Ok((remote.token, peer))
+        Ok(super::wanted::direct::Output { stdout: out.stdout, success: out.status.success() })
     }
 
     /// `remote_tokens`, read again (`TOKEN_REREADS`) while the remote has
