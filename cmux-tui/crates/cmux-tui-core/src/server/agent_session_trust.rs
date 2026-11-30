@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
-use crate::server::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 

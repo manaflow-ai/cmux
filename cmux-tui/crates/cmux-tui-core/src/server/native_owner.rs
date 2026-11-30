@@ -2,7 +2,7 @@
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use cmux_link::token::VmKind;
 use serde::Deserialize;
