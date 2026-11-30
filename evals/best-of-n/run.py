@@ -57,7 +57,7 @@ TASKS = HERE / "tasks"
 # judge (gain +0.26, judge gap 0; results/tasks_deep-*.json).
 # `tasks_deep2` (make_deep2.py): each task is two tasks_deep modules whose bugs must both be fixed, so a single
 # attempt solves it at about the product of the two rates (luna ~0.45, near the 0.37 where best-of-4's bound peaks).
-SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep", "tasks_deep2")
+SETS = ("tasks", "tasks_hard", "tasks_real", "tasks_report", "tasks_deep", "tasks_deep2", "tasks_deep2h")
 REPORT_SETS = ("tasks_report",)
 
 
@@ -151,8 +151,8 @@ def acpmux(*args: str, timeout: float = 120) -> dict:
 def prompt_for(name: str) -> str:
     spec = (TASKS / name / "prompt.md").read_text().strip()
     if len(modules(name)) > 1:
-        files = " and ".join(f"`{name}/{m}.py`" for m in modules(name))
-        return (f"In this repository, edit only {files} (their specs are `{name}/SPEC.md`, repeated here; both must "
+        files = ", ".join(f"`{name}/{m}.py`" for m in modules(name))
+        return (f"In this repository, edit only {files} (their specs are `{name}/SPEC.md`, repeated here; every one must "
                 f"meet them). Write your own checks if you want; do not add dependencies.\n\n{spec}")
     if brief_name() == "ISSUE.md":
         return (f"In this repository, fix the bug reported in `{name}/ISSUE.md` (repeated here) in `{name}/{name}.py`. "

@@ -9,13 +9,22 @@ from pathlib import Path
 import shutil
 
 HERE = Path(__file__).resolve().parent
-SRC, OUT = HERE / "tasks_deep", HERE / "tasks_deep2"
+SRC = HERE / "tasks_deep"
 PAIRS = (
     ("oscparse", "backoff"), ("oscparse", "mdlinks"), ("keyring", "argvquote"), ("keyring", "splittree"),
     ("intervalset", "ansiwrap"), ("intervalset", "wcdiff"), ("cursorpage", "globmatch"), ("cursorpage", "ttlcache"),
     ("sortkeys", "focusorder"), ("sortkeys", "envexpand"), ("tablefmt", "sessiontree"), ("tablefmt", "rangemerge"),
     ("tokenbucket", "focusorder"), ("tokenbucket", "backoff"), ("splittree", "rangemerge"), ("ansiwrap", "globmatch"),
 )
+# tasks_deep2h: the same build for claude/haiku, the only attempt model while Codex is capped: haiku solves 22 of
+# tasks_deep's 27 modules every time, so these join the five it misses (keyring 0, hunkapply 0.5, envexpand,
+# globmatch and tokenize2 0.75; results/tasks_deep-haiku4-sonnet-identical.json), products 0.28-0.56.
+HAIKU = (
+    ("hunkapply", "envexpand"), ("hunkapply", "globmatch"), ("hunkapply", "tokenize2"), ("envexpand", "globmatch"),
+    ("envexpand", "tokenize2"), ("globmatch", "tokenize2"), ("envexpand", "globmatch", "tokenize2"),
+    ("keyring", "envexpand"),
+)
+SETS = {"tasks_deep2": PAIRS, "tasks_deep2h": HAIKU}
 HIDDEN = '''import importlib.util, pathlib
 
 _here = pathlib.Path(__file__).resolve().parent
@@ -29,26 +38,31 @@ for _m in {mods!r}:
 '''
 
 
-def main() -> None:
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    for a, b in PAIRS:
-        task = OUT / f"{a}_{b}"
+def build(out: Path, groups: tuple) -> None:
+    if out.exists():
+        shutil.rmtree(out)
+    for mods in groups:
+        task = out / "_".join(mods)
         for v in ("starter", "reference", "partial"):
             (task / v).mkdir(parents=True)
-        for m in (a, b):
+        for m in mods:
             for v in ("starter", "reference"):
                 shutil.copy(SRC / m / f"{v}.py", task / v / f"{m}.py")
             shutil.copy(SRC / m / "hidden_test.py", task / f"hidden_{m}.py")
-        # partial: the first module fixed, the second left as shipped, so one bug fixed alone fails.
-        shutil.copy(SRC / a / "reference.py", task / "partial" / f"{a}.py")
-        shutil.copy(SRC / b / "starter.py", task / "partial" / f"{b}.py")
-        (task / "modules").write_text(f"{a}\n{b}\n")
-        (task / "hidden_test.py").write_text(HIDDEN.format(mods=(a, b)))
+        # partial: every module fixed but the last, so any one bug left in fails.
+        for m in mods[:-1]:
+            shutil.copy(SRC / m / "reference.py", task / "partial" / f"{m}.py")
+        shutil.copy(SRC / mods[-1] / "starter.py", task / "partial" / f"{mods[-1]}.py")
+        (task / "modules").write_text("".join(f"{m}\n" for m in mods))
+        (task / "hidden_test.py").write_text(HIDDEN.format(mods=tuple(mods)))
         (task / "prompt.md").write_text("\n\n".join(f"## `{m}.py`\n\n" + (SRC / m / "prompt.md").read_text().strip()
-                                                   for m in (a, b)) + "\n")
-    print(f"tasks_deep2: {len(PAIRS)} tasks")
+                                                   for m in mods) + "\n")
+    print(f"{out.name}: {len(groups)} tasks")
 
+
+def main() -> None:
+    for name, groups in SETS.items():
+        build(HERE / name, groups)
 
 if __name__ == "__main__":
     main()
