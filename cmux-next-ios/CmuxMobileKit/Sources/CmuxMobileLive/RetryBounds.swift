@@ -26,8 +26,8 @@ public enum RetryBounds {
     /// `attempt` counts from 0. Nil: stop trying by itself.
     public static func workspacesRebindDelay(attempt: Int) -> Duration? {
         let backoff: [Duration] = [.milliseconds(250), .seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
-        guard attempt >= 0, attempt < backoff.count else { return nil }
-        return backoff[attempt]
+        guard attempt >= 0 else { return nil }
+        return backoff[min(attempt, backoff.count - 1)]
     }
 
     /// The tries above are one link's: a list bound again that is lost again within this keeps
