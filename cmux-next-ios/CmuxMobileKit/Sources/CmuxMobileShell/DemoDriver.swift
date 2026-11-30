@@ -896,12 +896,20 @@ struct DemoDriver {
         step("plan done")
     }
 
+    /// What a live demo saw when the focused link never came up: no coordinator on the shell, or the
+    /// focused Mac, its phase and the Macs with a link (pair-e2e reads this line).
+    private func linkSeen() -> String {
+        guard let live = shell.live else { return "no coordinator on the shell, \(shell.store.workspaces.count) workspace(s)" }
+        return "focused \(live.focusedMacID ?? "none") \(live.link.phase), linked \(live.linkedMacIDs.sorted().joined(separator: ",")), "
+            + "\(shell.store.workspaces.count) workspace(s)"
+    }
+
     /// Live end to end (real Mac): the paired Mac's first terminal, with its colors printed in it,
     /// so a capture shows the terminal in that Mac's terminal theme (`cmux_next_pair_e2e.py --theme`).
     private func liveTerminal() async {
         step("live-terminal start")
         shell.tab = .workspaces
-        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link") }
+        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-terminal no link: \(linkSeen())") }
         guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
               let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-terminal no terminal") }
@@ -972,7 +980,7 @@ struct DemoDriver {
         step("live-attach start")
         guard let path = UserDefaults.standard.string(forKey: "CmuxMobileAttachE2EFile") else { return step("live-attach no file") }
         shell.tab = .workspaces
-        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-attach no link") }
+        guard await until(120, { shell.live?.link.phase.isConnected == true }) else { return step("live-attach no link: \(linkSeen())") }
         guard await until(60, { shell.store.workspaces.contains { $0.tabs.contains { $0.kind == .terminal } } }),
               let ws = shell.store.workspaces.first(where: { $0.tabs.contains { $0.kind == .terminal } }),
               let tab = ws.tabs.first(where: { $0.kind == .terminal }) else { return step("live-attach no terminal") }

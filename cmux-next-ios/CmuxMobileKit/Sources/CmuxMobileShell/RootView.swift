@@ -830,8 +830,11 @@ struct ShellView: View {
             // On the model SwiftUI keeps (init also builds throwaway ones).
             FeedRouting.shared.openTerminal = { [weak shell] item in shell?.openTerminal(item) }
         }
-        .onChange(of: live.map(ObjectIdentifier.init)) { _, _ in
-            shell.attach(live: live)
+        // `initial: true`: RootView sets the account (this view's `.id(accountUserID)`) and its coordinator
+        // in one update, so a new ShellView can first appear with `live` already set while the kept model,
+        // built before sign-in finished, still holds none (pair-e2e "live-terminal no link: focused none, linked -").
+        .onChange(of: live.map(ObjectIdentifier.init), initial: true) { _, _ in
+            if shell.live !== live { shell.attach(live: live) }
             // A tapped notification that waited for the link (cold launch) opens now, or waits for its Mac's tree.
             if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
         }
