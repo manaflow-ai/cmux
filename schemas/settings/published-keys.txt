@@ -36,6 +36,8 @@ agentPane.display.layout.messages
 agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
+agentPane.display.modelMenu.accountRow
+agentPane.display.modelMenu.searchField
 agentPane.display.modelPickerOrder
 agentPane.display.modelPickerStyle
 agentPane.display.ownHarnessUpdatesOnly
@@ -760,6 +762,9 @@ sessions.allowFullAccess
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
+sessions.lockdown
+sessions.lockdownHarnesses
+sessions.lockdownModels
 sessions.promptSuggestions
 sessions.resumeAgents
 shortcuts.showModifierHoldHints
@@ -1012,6 +1017,7 @@ ui.reducedBackgrounds
 updates.automatic
 updates.channel
 updates.checkAutomatically
+updates.checkExtensions
 updates.checkIntervalSeconds
 updates.daemon
 updates.downloadAutomatically

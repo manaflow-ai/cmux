@@ -141,6 +141,7 @@ jobs:
           # refuses more than 500 in one process.
           chunk=400
           : > "$RUNNER_TEMP/sim.log"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --features sim --test sim --no-run 2>&1 | tail -n 5
           done_seeds=0
           while [ "$done_seeds" -lt "$SIM_SEEDS" ]; do

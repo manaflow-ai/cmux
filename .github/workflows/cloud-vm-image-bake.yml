@@ -291,7 +291,7 @@ jobs:
           [ "$MODE" = bake ] && [ -z "$ROLL" ] && [ -z "$KEEP" ] || refuse "a canary is mode bake, never a roll, never kept"
           [[ "$PR" =~ ^[0-9]+$ ]] || refuse "canary_pr must be a PR number"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "canary_head_sha must be a full commit sha"
-          git fetch --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
           [ "$(git rev-parse refs/canary/head)" = "$HEAD_SHA" ] || refuse "PR #$PR moved past $HEAD_SHA; the run for its new head tests that"
           payload=(
             images/cmux-vm/inputs.lock.json
@@ -887,7 +887,7 @@ jobs:
           name: cmux-vm-image-first-build-before-${{ github.run_id }}
           path: ${{ github.workspace }}/cmux-vm-image-out
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The before/after table in the run summary (first-build.ts --report; no Freestyle access).
   first-build-report:
