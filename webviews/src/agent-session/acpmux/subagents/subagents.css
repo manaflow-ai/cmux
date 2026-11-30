@@ -2782,13 +2782,16 @@ button.cv-subagent > :last-child {
   height: var(--acpmux-tray-control);
 }
 /* The lines under the header keep its columns: each mark centred in +'s box, its
-   words at the prompt's start. */
-.acpmux-running-tray .acpmux-agent-line__button > .acpmux-lineage__icon {
+   words at the prompt's start. `:not([data-crown])` as the line grid's own rules above take it: without
+   it they outranked these, so a line's mark kept a 14 px box flush left, its centre 7 px left of +'s and
+   the header's, and its words 10 px short of the prompt's (cmux#68791; the person: "why are these not
+   aligned"). test/hat-line-icon-column.test.ts. */
+.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-lineage__icon {
   box-sizing: border-box;
   width: var(--acpmux-tray-lead-box);
   justify-content: center;
 }
-.acpmux-running-tray .acpmux-agent-line__button > .acpmux-summary-text {
+.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-summary-text {
   margin-left: calc(var(--acpmux-tray-lead-box) + var(--acpmux-tray-lead-gap) + var(--acpmux-tray-indent, 0px));
 }
 

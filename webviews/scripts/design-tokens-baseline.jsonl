@@ -868,10 +868,10 @@
 {"file":"ui/Toolbar.gallery.css","kind":"spacing","property":"margin","values":{"0 3px":1}}
 {"file":"ui/Toolbar.gallery.css","kind":"spacing","property":"padding","values":{"28px":1,"0 7px":1}}
 {"file":"ui/ui.css","kind":"easing","property":"transition","values":{"opacity var(--cmux-motion-quick) ease-out":1}}
-{"file":"ui/ui.css","kind":"height","property":"height","values":{"6px":2,"1px":2,"16px":1}}
+{"file":"ui/ui.css","kind":"height","property":"height","values":{"6px":2,"1px":1,"16px":1}}
 {"file":"ui/ui.css","kind":"radius","property":"border-radius","values":{"5px":1}}
 {"file":"ui/ui.css","kind":"spacing","property":"gap","values":{"6px":1,"2px":1}}
-{"file":"ui/ui.css","kind":"spacing","property":"margin","values":{"4px 2px":1,"-1px":1}}
+{"file":"ui/ui.css","kind":"spacing","property":"margin","values":{"4px 2px":1}}
 {"file":"ui/ui.css","kind":"spacing","property":"padding","values":{"2px var(--ui-row-padding-inline)":1,"6px 8px 2px":1,"0 6px":1,"3px 8px":1}}
 {"file":"ui/ui.css","kind":"token-copy","property":"gap","values":{"2px":1}}
 {"file":"ui/ui.css","kind":"token-copy","property":"margin","values":{"2px":1}}
@@ -903,8 +903,7 @@
 {"file":"pages/home-channels/chiefWork.css","kind":"spacing","property":"margin","values":{"6px 0 0":1,"0 0 6px":1}}
 {"file":"agent-session/acpmux/run-board/variants/compare/styles.css","kind":"easing","property":"transition","values":{"border-color var(--cmux-motion-micro, 120ms) ease, box-shadow var(--cmux-motion-micro, 120ms) ease":1}}
 {"file":"gallery/fixtures/VisualMediaBoard.css","kind":"easing","property":"transition","values":{"opacity var(--cmux-motion-standard, 180ms) ease-out":1}}
-{"file":"pages/changelog/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":2}}
 {"file":"pages/changelog/updateSurfaces.css","kind":"easing","property":"transition","values":{"color var(--cmux-motion-micro, 120ms) ease-out":1,"opacity var(--cmux-motion-micro, 120ms) ease-out":1}}
 {"file":"pages/debug-settings/styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":1}}
-{"file":"styles.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":1}}
-{"file":"ui/Disclosure.gallery.css","kind":"easing","property":"transition","values":{"transform var(--cmux-motion-micro, 120ms) ease":1}}
+{"file":"ui/srOnly.css","kind":"height","property":"height","values":{"1px":1}}
+{"file":"ui/srOnly.css","kind":"spacing","property":"margin","values":{"-1px":1}}

@@ -171,6 +171,11 @@
   :is(.acpmux-thread, .acpmux-permission, .acpmux-composer, .acpmux-host-error, .acpmux-switch-notice) {
   padding-right: var(--cv-inset-end);
 }
+/* With `cmux.acpmux.rowInsetPx` the thread already ends at the column's end inset (conversation.css,
+   `.acpmux-spacer[data-row-inset-px] > .acpmux-thread`), so its padding stays 0. */
+.acpmux-shell[data-session-info-chat-placement="push"] > .acpmux-main .acpmux-spacer[data-row-inset-px] > .acpmux-thread {
+  padding-right: 0;
+}
 .acpmux-shell[data-session-info-chat-placement="push"]
   > .acpmux-main
   :is(

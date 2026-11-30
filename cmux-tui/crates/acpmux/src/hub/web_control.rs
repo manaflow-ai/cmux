@@ -166,7 +166,11 @@ impl Hub {
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
             for w in writes {
                 match w {
-                    ModeWrite::Modes(v) => m.modes = Some(v),
+                    ModeWrite::Modes(mut v) => {
+                        let family = crate::web_modes::family_of(&m);
+                        super::start_mode::augment_standin_modes(&family, &mut v);
+                        m.modes = Some(v);
+                    }
                     ModeWrite::CurrentMode(v) => {
                         let written = m
                             .modes
