@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import unittest
@@ -19,12 +18,9 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-bui
 
 
 def matrix_script() -> str:
-    text = WORKFLOW.read_text()
-    m = re.search(r"python3 <<'PY' >> \"\$GITHUB_OUTPUT\"\n(.*?)\n\s*PY\n", text, re.S)
-    assert m, "matrix heredoc not found"
-    lines = m.group(1).splitlines()
-    indent = min(len(l) - len(l.lstrip()) for l in lines if l.strip())
-    return "\n".join(l[indent:] for l in lines)
+    # plan-build runs scripts/ci/cmux_tui_select_targets.py (it was a heredoc in the workflow).
+    assert "scripts/ci/cmux_tui_select_targets.py" in WORKFLOW.read_text(), "plan-build no longer runs the target script"
+    return (WORKFLOW.parents[2] / "scripts/ci/cmux_tui_select_targets.py").read_text()
 
 
 def run(fat: str, darwin_builder: str = "linux", packages: str = "false") -> list[dict]:
