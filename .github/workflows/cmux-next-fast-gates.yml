@@ -953,6 +953,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &compile-swift-sparse |
             /scripts/ci/fleet_compile_result.py
+            /.gitmodules
 
       - name: "Pool mirror: checkout the reader"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
