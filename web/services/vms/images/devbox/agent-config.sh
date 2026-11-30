@@ -53,7 +53,7 @@ cmux_claude_plane_pair() {
 # the image's plane: take the origin from the image's file. Without it the
 # per-home file was rewritten with no origin, hid the image's, and every agent
 # with no sign-in had no model route ("Not logged in", the 2026-11-25
-# cloud-claude-matrix the pool gateway rows). Any other base URL is the person's: no origin.
+# cloud-claude-matrix sr2 rows). Any other base URL is the person's: no origin.
 cmux_heal_model_plane_origin() {
   [ -z "${CMUX_CODEROUTER_URL-}" ] && [ -n "${OPENAI_BASE_URL-}" ] && [ -f /etc/cmux/model-plane.env ] || return 0
   cmux_heal_base=${OPENAI_BASE_URL%/}
