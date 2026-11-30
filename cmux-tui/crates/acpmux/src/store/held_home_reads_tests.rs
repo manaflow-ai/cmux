@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The lint for existence and metadata checks in the store (#41721 review F1: "Use the held-handle
 //! check on every platform, and add a lint that nothing in store/ calls the path-based form.").
 //!

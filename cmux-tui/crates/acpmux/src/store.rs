@@ -2229,45 +2229,45 @@ pub(crate) fn open_private_append(path: &Path) -> Result<File> {
     Ok(crate::owner_only::open_append(path)?)
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod permission_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod torn_tail_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod list_entry_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod line_rev_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod agent_session_history_tests;
 
 fn is_zero(v: &u64) -> bool {
     *v == 0
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod head_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod no_rolling_summary_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod journal_meta_tests;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod journal_pause_tests;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod journal_store_tests;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod journal_sync_tests;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod journal_write_back_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod torn_append_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod held_home_reads_tests;
 
 impl LocalStore {
@@ -2358,7 +2358,7 @@ thread_local! {
     pub(crate) static FORWARD_READ_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "store/startup_tests.rs"]
 mod startup_tests;
 
