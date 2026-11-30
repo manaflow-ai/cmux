@@ -1969,7 +1969,11 @@ jobs:
               export CMUX_WEB_TEST_SHARD=1 CMUX_WEB_TEST_SHARD_COUNT=1 CMUX_WEB_TEST_SHARD_HEAD_START=""
               echo "shard ${{ matrix.shard }} runs its $(printf '%s\n' "$own" | wc -l) touched tests"
             fi
-            export CMUX_WEB_TEST_FILES
+            # The list goes by file, not in the environment: a change that reaches most tests (3486 files for #66007's
+            # 1386 changed paths, run 46417711572) passes the 128 KiB one variable may hold (MAX_ARG_STRLEN), and every
+            # command after an export fails with E2BIG ("mkdir: Argument list too long"), so the shard had no verdict.
+            printf '%s\n' "$CMUX_WEB_TEST_FILES" > "$RUNNER_TEMP/webviews-test-files"
+            if [ -n "$CMUX_WEB_TEST_FILES" ]; then export CMUX_WEB_TEST_FILES_FROM="$RUNNER_TEMP/webviews-test-files"; fi
             # A fast push (docs or comments only, webviews_pr_shards.py classify), or a pick that left shard 1 no
             # touched test, runs no test file there: shard 1's checks above were its run. An empty head map is a run
             # with no red, which react-apps-base-check passes.
