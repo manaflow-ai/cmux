@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import { useOverlayPosition, usePortalContainer } from "./UiProvider";
 import { cx } from "./cx";
+import { useClosesWhenSurfaceHidden } from "./surfaceHidden";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction } from "./popupDescriptors";
@@ -144,7 +145,11 @@ export function Popover({
     nativePopup.available && native !== undefined && open,
     typeof finalFocus === "function" ? undefined : finalFocus,
   );
+  // A page hidden under another (New Tab under Harnesses) keeps its state but not its portal: the
+  // popover draws nothing there and closes once the page shows (surfaceHidden.ts).
+  const surfaceHidden = useClosesWhenSurfaceHidden(open, () => onOpenChange(false, { escape: false }));
   if (nativePopup.available && native !== undefined) return null;
+  if (surfaceHidden) return null;
   return (
     <BasePopover.Root
       open={open}
