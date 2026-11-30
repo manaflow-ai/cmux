@@ -38,7 +38,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitMachine, waitRunning, type Exec } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, sleep, STACK, STACK_API, waitMachine, waitRunning, type Exec } from "./cloud-journey.ts";
 import { createWithProviderRetry } from "./cloud-resume-matrix.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
@@ -274,8 +274,27 @@ async function main(): Promise<number> {
   };
   const owners: Owner[] = [];
   const stack = STACK[backend.stack];
-  /** A fresh person bearer: Stack access tokens are short, and the walk outlives one. */
-  const bearer = async (o: Owner) => { const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh); return t.access; };
+  /**
+   * A person bearer, signed in again once it is BEARER_REUSE_MS old: Stack access tokens are short and the walk outlives
+   * one, but a sign-in per call ran dozens of sign-ins for two accounts and Stack answered HTTP 429 (run 46522889340,
+   * at "A's machine is deleted"). A 429 on sign-in waits and asks again.
+   */
+  const BEARER_REUSE_MS = 4 * 60_000;
+  const tokens = new Map<Owner, { access: string; at: number }>();
+  const bearer = async (o: Owner) => {
+    const held = tokens.get(o);
+    if (held && performance.now() - held.at < BEARER_REUSE_MS) return held.access;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh);
+        tokens.set(o, { access: t.access, at: performance.now() });
+        return t.access;
+      } catch (e) {
+        if (attempt >= 4 || !/Stack sign-in HTTP 429\b/.test(String(e))) throw e;
+        await sleep(5_000 * 2 ** attempt);
+      }
+    }
+  };
   const person = async (o: Owner, team: string, host: string | null, method: string, route: string, body?: unknown) =>
     http(method, `${forum.origin}/v1/forum${route}`, body, { authorization: `Bearer ${await bearer(o)}`, "x-cmux-team": team, ...(host && host !== team ? { "x-forum-host-team": host } : {}) }, 30_000);
   const want = (r: { status: number; body: any }, what: string, ...ok: number[]) => { if (!ok.includes(r.status)) throw new Error(`${what}: HTTP ${r.status} ${JSON.stringify(r.body ?? null).slice(0, 300)}`); return r.body; };
