@@ -243,6 +243,93 @@ import Testing
         #expect(search.state == .notLoaded)
     }
 
+    // MARK: - A seed that waits for the surface's grid
+
+    @Test(.timeLimit(.minutes(1))) func aLoadWhoseSeedIsDroppedBeforeItPaintsFails() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let sessionMirror = mirrorHoldingPane7(fixture)
+        defer { sessionMirror.detachObserver() }
+        // tmux publishes a grid larger than the surface has applied, so the load's seed
+        // waits in the mirror instead of painting.
+        publishLaggingGrid(on: fixture.connection)
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+        let deadlineID = try #require(sessionMirror.pendingPaneSeedDeadlineIDs[7])
+
+        // The surface never reached the grid, so the mirror drops the seed and asks for
+        // a plain reseed. The history never reached the terminal.
+        sessionMirror.expirePendingPaneSeedDelivery(paneId: 7, deadlineID: deadlineID)
+
+        #expect(await load.value == false)
+        #expect(search.state == .failed)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLoadWhoseSeedWaitsForTheGridEndsWhenItPaints() async throws {
+        let fixture = attachedConnection()
+        defer { fixture.close() }
+        let sessionMirror = mirrorHoldingPane7(fixture)
+        defer { sessionMirror.detachObserver() }
+        publishLaggingGrid(on: fixture.connection)
+
+        let search = sessionMirror.fullHistorySearch(forPane: 7)
+        let load = Task { await search.load() }
+        _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "40 80 0", sampleRow: "sample")
+        replyToSeedQueue(fixture, history: [["history-1", "history-2"]])
+        #expect(sessionMirror.pendingPaneSeedBytes[7] != nil)
+
+        // tmux goes back to the grid the surface already shows, and the waiting seed paints.
+        fixture.connection.windowsByID[1] = Self.window(columns: 80, rows: 24)
+        sessionMirror.reconcilePendingPaneSeedDeliveries(keeping: [7])
+        #expect(sessionMirror.pendingPaneSeedBytes[7] == nil)
+
+        #expect(await load.value)
+        #expect(search.state == .loaded(historyRows: 2, truncated: false))
+    }
+
+    /// A session mirror whose window 1 holds pane 7 on an 80x24 grid, with every command
+    /// its attach sent answered.
+    private func mirrorHoldingPane7(_ fixture: Fixture) -> RemoteTmuxSessionMirror {
+        fixture.connection.windowsByID[1] = Self.window(columns: 80, rows: 24)
+        fixture.connection.windowOrder = [1]
+        fixture.connection.recordPublishedPaneOwnership(windowId: 1, paneIds: [7])
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = manager.selectedWorkspace!
+        workspace.isRemoteTmuxMirror = true
+        let sessionMirror = RemoteTmuxSessionMirror(
+            host: fixture.connection.host,
+            sessionName: "work",
+            connection: fixture.connection,
+            tabManager: manager,
+            workspace: workspace
+        )
+        var number = 20
+        while !fixture.connection.pendingCommandKindsForTesting.isEmpty {
+            fixture.reply(number: number, lines: [])
+            number += 1
+        }
+        _ = fixture.pipe.fileHandleForReading.availableData
+        sessionMirror.clearPendingPaneSeedDeliveries()
+        return sessionMirror
+    }
+
+    /// Publishes a grid for pane 7 larger than any surface here has applied.
+    private func publishLaggingGrid(on connection: RemoteTmuxControlConnection) {
+        connection.windowsByID[1] = Self.window(columns: 400, rows: 200)
+    }
+
+    private static func window(columns: Int, rows: Int) -> RemoteTmuxWindow {
+        RemoteTmuxWindow(
+            id: 1,
+            width: columns,
+            height: rows,
+            layout: RemoteTmuxLayoutNode(width: columns, height: rows, x: 0, y: 0, content: .pane(7))
+        )
+    }
+
     private static func seed(_ kind: RemoteTmuxPaneSeedKind) -> RemoteTmuxPaneSeed {
         RemoteTmuxPaneSeed(kind: kind, discardedOutput: [], snapshot: Data("rows".utf8), catchUpOutput: [], state: Data())
     }
