@@ -1273,7 +1273,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             LaunchMarks.shared.markNextFrame("chat_latest_output_frame")
         }
         if !heldMissing.isEmpty { prepare(heldMissing, urgent: true) }
-        if !missing.isEmpty { prepare(nearestFirst(missing), urgent: false) }
+        if !missing.isEmpty {
+            // The snapshot apply above reconfigured the cells on screen, which laid their rows out
+            // on the spot (`configureNative`): no batch is queued for those, so nothing weighed them
+            // again and the rows the reader sees kept their estimates after a width change
+            // (`ResizeReflowTests`). They are weighed now, as a landed batch is.
+            let madeMeanwhile = missing.filter { id in
+                lookup.layouts.has(id, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
+            }
+            prepare(nearestFirst(missing), urgent: false)
+            if !madeMeanwhile.isEmpty {
+                Task { @MainActor [weak self] in self?.layoutsReady(madeMeanwhile) }
+            }
+        }
         queueWarmUp(weighed)
         spillIfResting()
         // After the layout pass that places what this reload put in.
