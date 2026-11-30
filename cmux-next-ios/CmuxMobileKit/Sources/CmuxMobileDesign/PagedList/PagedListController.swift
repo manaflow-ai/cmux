@@ -300,7 +300,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var newerEdge: PagedListEdge = .end
     private var showsEdge = false
     private var showsNewerEdge = false
-    private var heights: [Item.ID: (width: CGFloat, height: CGFloat)] = [:]
+    /// Each row's height as its cell measured it, with the value and width it was measured for: only
+    /// that value at that width reads it back. A cell still drawing a row's old value can measure
+    /// after the value changed (UIKit sizes the visible cells around the reconfigure); keyed by the
+    /// row alone, that old height then sized the new value, and a row that grew on screen stayed
+    /// at its old height for good (kit units 0ed39f9c: row 10 laid out at 60 pt, its content 82).
+    private var heights: [Item.ID: KnownHeight] = [:]
+    private struct KnownHeight {
+        let width: CGFloat
+        let height: CGFloat
+        let item: Item
+    }
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     private(set) var followsNewest = true
@@ -457,10 +467,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         cell.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         guard cachesHeights else { return }
         cell.knownHeight = { [weak self] width in
-            guard let known = self?.heights[id], known.width == width else { return nil }
+            guard let known = self?.heights[id], known.width == width, known.item == item else { return nil }
             return known.height
         }
-        cell.measured = { [weak self] width, height in self?.heights[id] = (width, height) }
+        // The value this cell draws: a measure is of it, whatever the row's value is by then.
+        cell.measured = { [weak self] width, height in self?.heights[id] = KnownHeight(width: width, height: height, item: item) }
     }
 
     /// A row's cell gave the layout its size: one that differs from what the layout had, for a row
