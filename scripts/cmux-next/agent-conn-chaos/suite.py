@@ -95,7 +95,10 @@ class Run:
         self.root = tempfile.mkdtemp(prefix="agent-conn-chaos-")
         self.agent_log = os.path.join(self.root, "agent.ndjson")
         self.acpmux_home = os.path.join(self.root, "acpmux")
-        self.env = {"ACPMUX_HOME": self.acpmux_home}
+        # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build starts `cmux-tui __dev-reaper`, which SIGTERMs the daemon and
+        # every agent host once the app's process is gone (DevBuildReaper.swift). A shipped app starts none, so with
+        # the reaper on, the app-kill and update cases measured the reaper cutting the turn, not the app's recovery.
+        self.env = {"ACPMUX_HOME": self.acpmux_home, "CMUX_DEV_KEEP_HELPERS": "1"}
         self.config = {}
         self.scratch = None
         self.generation = 0
