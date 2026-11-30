@@ -42,6 +42,7 @@
 //! note: the history is still on the source, whose copy of a moved chat keeps its log, and
 //! steps 4 to 6 can run again. A chat that awaits its history does not move on.
 
+use super::pack_counters;
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
@@ -52,10 +53,13 @@ pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 
 #[path = "pack_as_it_grows.rs"]
 mod pack_as_it_grows;
+#[path = "pack_reuse.rs"]
+mod pack_reuse;
 #[path = "pack_trust.rs"]
 mod pack_trust;
 #[path = "pack_whole.rs"]
 mod pack_whole;
+pub(in crate::hub) use pack_reuse::{pack_reuse, unchanged_stats};
 use pack_whole::{Counted, PackScratch};
 /// Each chat's newest history-later prepare's pack ([`Hub::prepack_history`]): the seq it packs
 /// through, and its result once done.
@@ -130,74 +134,6 @@ struct LoggedLine<'a> {
     msg: &'a serde_json::value::RawValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host_seq: Option<u64>,
-}
-
-impl LoggedLine<'_> {
-    /// Whether `line`, which this was read from, is the bytes `serde_json` writes for it, as
-    /// `serde_json::to_writer(self) == line` asks, without writing the message again: only the
-    /// fields around it are written (into `scratch`, the message a one-byte stand-in) and
-    /// compared, and the message is the line's own bytes where they stand. Writing and
-    /// comparing every message was most of a whole pack's time (cosmic-gray, 2026-11-30: 3,036
-    /// samples in `LoggedLine::serialize`, 3,125 in `serde_json::ser::to_writer`).
-    fn writes_back(&self, line: &[u8], scratch: &mut Vec<u8>) -> bool {
-        static STAND_IN: std::sync::LazyLock<Box<serde_json::value::RawValue>> =
-            std::sync::LazyLock::new(|| {
-                serde_json::value::RawValue::from_string("0".to_owned()).expect("a JSON number")
-            });
-        let msg = self.msg.get().as_bytes();
-        let Some(at) = (msg.as_ptr() as usize).checked_sub(line.as_ptr() as usize) else {
-            return false;
-        };
-        let end = at.saturating_add(msg.len());
-        if end > line.len() {
-            return false;
-        }
-        let around = LoggedLine {
-            seq: self.seq,
-            at: self.at,
-            dir: std::borrow::Cow::Borrowed(&self.dir),
-            kind: std::borrow::Cow::Borrowed(&self.kind),
-            msg: &STAND_IN,
-            host_seq: self.host_seq,
-        };
-        scratch.clear();
-        if serde_json::to_writer(&mut *scratch, &around).is_err() {
-            return false;
-        }
-        // The stand-in follows the message's key: a `,"msg":` outside a string, as no string
-        // `serde_json` writes holds an unescaped quote.
-        const KEY: &[u8] = b",\"msg\":";
-        let Some(key) = scratch.windows(KEY.len()).position(|w| w == KEY) else { return false };
-        let stand_in = key + KEY.len();
-        stand_in == at
-            && scratch.get(stand_in) == Some(&b'0')
-            && line.get(..at) == scratch.get(..at)
-            && line.get(end..) == scratch.get(stand_in + 1..)
-    }
-}
-
-/// What a pack that found `manifest` already through its seq did: kept every segment,
-/// encoded nothing.
-fn unchanged_stats(manifest: &pack::Manifest) -> pack::PackStats {
-    pack::PackStats {
-        raw_bytes: manifest.raw_bytes,
-        stored_bytes: manifest.stored_bytes(),
-        manifest_bytes: manifest.to_json().map_or(0, |j| j.len() as u64),
-        kept_segments: manifest.segments.len() as u64,
-        ..pack::PackStats::default()
-    }
-}
-
-/// Whether a pack may reuse what an earlier one did (`ACPMUX_PACK_REUSE`, on unless `0`,
-/// `false` or `off`): a pack already through the asked seq is not made again, a kept trust
-/// holds across builds that write the same lines ([`pack_trust::PACK_LINE_RULES`]), and a whole
-/// pack keeps its trust piece by piece. Off, every pack does what it did before them (a bench's
-/// before, on the same build).
-pub(in crate::hub) fn pack_reuse() -> bool {
-    !matches!(
-        std::env::var("ACPMUX_PACK_REUSE").ok().as_deref().map(str::trim),
-        Some("0" | "false" | "off")
-    )
 }
 
 /// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
@@ -581,7 +517,7 @@ impl Hub {
         store: &pack::Store,
         work: &Path,
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
-        let _timer = crate::pack_counters::PackTimer::start();
+        let _timer = pack_counters::PackTimer::start();
         crate::home_fs::create_dirs(work)?;
         if let Some(kept) = self.pack_kept_through(session, through, store, work)? {
             return Ok(kept);
@@ -628,8 +564,7 @@ impl Hub {
                 .map_err(|e| anyhow::anyhow!("{}", e.message))?
                 .ok_or_else(|| anyhow::anyhow!("the log here holds no record at seq {through}"))?;
             if self.store.log_stamp(&session.id)? == stamp {
-                crate::pack_counters::PACKS_UNCHANGED
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                pack_counters::PACKS_UNCHANGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let stats = unchanged_stats(&manifest);
                 return Ok(Some((manifest, stats, digest)));
             }
@@ -637,7 +572,7 @@ impl Hub {
         let keep = if trusted {
             candidates.len()
         } else {
-            crate::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
@@ -825,7 +760,7 @@ impl Hub {
             }
         }
         {
-            use crate::pack_counters as c;
+            use crate::hub::pack_counters as c;
             use std::sync::atomic::Ordering::Relaxed;
             c::RENDERED_BYTES.fetch_add(out.1.saturating_sub(written_before), Relaxed);
             c::RENDERED_LINES.fetch_add(lines, Relaxed);
@@ -1020,6 +955,9 @@ mod emit_lines_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "pack_reuse_tests.rs"]
+mod reuse_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_history_tests.rs"]
 mod tests;

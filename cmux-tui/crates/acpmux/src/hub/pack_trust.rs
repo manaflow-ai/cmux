@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 pub(in crate::hub) const PACK_LINE_RULES: u32 = 1;
 
 /// The kept trust's file in a chat's pack store.
-const TRUST_FILE: &str = "checked.json";
+pub(super) const TRUST_FILE: &str = "checked.json";
 
 /// What `checked.json` holds.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
