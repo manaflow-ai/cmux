@@ -67,7 +67,11 @@ fn make_full(
 }
 
 fn gray(white: f64) -> Color {
-    Color { r: white, g: white, b: white, a: 1.0 }
+    rgb(white, white, white)
+}
+
+fn rgb(r: f64, g: f64, b: f64) -> Color {
+    Color { r, g, b, a: 1.0 } // struct-literal-ok: opaque color helper; a new Color field must be set here on purpose
 }
 
 fn vector(glyph: StaticStatusGlyph) -> Glyph {
@@ -83,10 +87,11 @@ const AUTH: State = State::Waiting { kind: Some(BlockedKind::Auth) };
 
 /// CodexStatusIconSetTests.swift lines 9-12.
 fn codex_colors() -> Colors {
+    // struct-literal-ok: parity golden, every color from the Swift test spelled out
     Colors {
         loading: gray(0.6),
         attention: gray(0.7),
-        danger: Color { r: 1.0, g: 0.4, b: 0.39, a: 1.0 },
+        danger: rgb(1.0, 0.4, 0.39),
         success: gray(0.8),
         accent: Some(gray(1.0)),
         working: None,
@@ -596,6 +601,7 @@ fn loading_and_known_progress_keep_their_marks() {
 
 /// Lines 11-17: the indicator's gray colors.
 fn settle_colors() -> Colors {
+    // struct-literal-ok: parity golden, every color from the Swift test spelled out
     let g = gray(0.5);
     Colors {
         loading: g,

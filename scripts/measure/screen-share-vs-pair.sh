@@ -337,7 +337,7 @@ PY
   done
   echo "SSVP peer $url out=${got:0:300}" | tee -a "$work/probe.txt"
   [[ "$got" == "$partner"* ]] && target="$partner" viewer_url="$url" \
-    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token")
+    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
 fi
 [[ -n "$peer_token" ]] || for t in "$partner" "$partner.local" ${partner_ip:+"$partner_ip"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)

@@ -230,9 +230,7 @@ fn pixel_rects(art: &[&str]) -> Vec<Op> {
             while cells.next_if(|&(_, c)| c == b'#').is_some() {
                 width += 1;
             }
-            match rects
-                .iter_mut()
-                .find(|r| r.x == start && r.width == width && r.y + r.height == y)
+            match rects.iter_mut().find(|r| r.x == start && r.width == width && r.y + r.height == y)
             {
                 Some(above) => above.height += 1,
                 None => rects.push(Run { x: start, y, width, height: 1 }),
