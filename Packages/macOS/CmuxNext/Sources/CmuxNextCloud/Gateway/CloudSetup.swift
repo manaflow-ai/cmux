@@ -314,10 +314,16 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { @MainActor id in await r(id, "claude") } })
-            : readMachineLogin.map { r in { @MainActor id in await r(id, agent) } }
-        guard let reader else { return [] }
+        // Assigned branch by branch: a ternary over `??` and `map` inferred the adapter as
+        // `@concurrent` and broke the Release compile (CloudSetup.swift:318, 8178b4d6).
+        let reader: @MainActor (String) async -> Bool
+        if agent == "claude", let claude = readClaudeMachineLogin {
+            reader = claude
+        } else if let login = readMachineLogin {
+            reader = { @MainActor id in await login(id, agent) }
+        } else {
+            return []
+        }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
