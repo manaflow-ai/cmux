@@ -23,12 +23,7 @@ extension CloudPlaceFlows {
             let reply = await Self.readStart(core, stateDir: stateDir, session: session)
             guard let self else { return }
             startReads.remove(session)
-            var start: Any?
-            // main-actor-ok: that chat's `{start: {cloud, reason?, sinceMs?}}`, a few scalars, once per Show.
-            if let reply, let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
-               let value = answer["start"] as? [String: Any], JSONSerialization.isValidJSONObject(value) {
-                start = value
-            }
+            let start: Any? = reply.flatMap(Self.startValue)
             // A read under an older revision still shows; the header's next read asks again.
             starts[session] = (revision, start)
             startsLanded &+= 1
@@ -42,17 +37,27 @@ extension CloudPlaceFlows {
         return core("cloud_hybrid_start", request)
     }
 
+    /// That chat's `{start: {cloud, reason?, sinceMs?}}` from `cloud_hybrid_start`'s reply, decoded off the main actor's isolation.
+    nonisolated fileprivate static func startValue(_ reply: Data) -> Any? {
+        guard let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let value = answer["start"] as? [String: Any], JSONSerialization.isValidJSONObject(value) else { return nil }
+        return value
+    }
+
     /// Rust's `{blocked, holders, keep}` for `session` under `control`, asked once per change of the facts: the same facts
     /// (one row per open chat) read for every header would cost an encode and an FFI call per header, O(chats²) per sweep.
     func controlAnswer(session: String, control: ControlFacts) -> [String: Any]? {
         if controlAsked?.facts != control { controlAsked = (control, [:]) }
         if let known = controlAsked?.answers[session] { return known }
-        // main-actor-ok: one row of eight scalars per open chat, sent once per change of the facts per chat, not per read.
-        guard let request = try? JSONEncoder().encode(control.with(session: session)), let reply = core("cloud_move_place_control", request),
-              // main-actor-ok: Rust's `{blocked, holders, keep}` for this chat's control.
-              let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return nil }
+        guard let answer = Self.askControl(core, control.with(session: session)) else { return nil }
         controlAsked?.answers[session] = answer
         return answer
+    }
+
+    /// One `cloud_move_place_control` ask: the facts encoded and Rust's answer decoded off the main actor's isolation.
+    nonisolated fileprivate static func askControl(_ core: Core, _ facts: ControlFacts) -> [String: Any]? {
+        guard let request = try? JSONEncoder().encode(facts), let reply = core("cloud_move_place_control", request) else { return nil }
+        return try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
     }
 
     /// ``computerStatus(session:place:)``, reused while the chat's `at` and `start` are unchanged; a chat with a move in its

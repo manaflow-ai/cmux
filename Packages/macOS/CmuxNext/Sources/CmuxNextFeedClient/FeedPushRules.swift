@@ -36,6 +36,11 @@ package struct FeedPushRules {
     }
 
     private func reply(_ op: String, _ request: [String: Any]) -> [String: Any]? {
+        Self.reply(op, request, call: call)
+    }
+
+    /// One `feed_push_<op>` ask: the request encoded and the reply decoded off the main actor's isolation.
+    private nonisolated static func reply(_ op: String, _ request: [String: Any], call: (String, Data) -> Data?) -> [String: Any]? {
         guard JSONSerialization.isValidJSONObject(request),
               let data = try? JSONSerialization.data(withJSONObject: request),
               let answer = call("feed_push_" + op, data) else { return nil }
