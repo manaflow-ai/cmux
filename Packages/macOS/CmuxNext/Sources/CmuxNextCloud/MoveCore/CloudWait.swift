@@ -395,7 +395,7 @@ extension CloudWait {
     /// start-session's chat open's `dropped` (``relinkedOnce(epoch:held:dropped:relink:_:)``): ``linkDropped(_:)`` when
     /// ``startRelinkOnDropKey`` is set, else none. The keyed acpmux restart that runs beside the open (#66441) can end
     /// its request (an EOF, `daemon.restarting`) before the store's epoch moves, which refused the start as
-    /// cloud.machine.not_connected, one of that refusal's four sites (cmux16, 2026-11-30: the top cause, 8 of 11 refused
+    /// cloud.machine.not_connected, one of that refusal's four sites (prod, 2026-11-30: the top cause, 8 of 11 refused
     /// AutoCloud starts in 24 h).
     public nonisolated static func startOpenDropped(_ defaults: UserDefaults = .standard) -> @Sendable (any Error) -> Bool {
         defaults.bool(forKey: startRelinkOnDropKey) ? { linkDropped($0) } : { _ in false }
