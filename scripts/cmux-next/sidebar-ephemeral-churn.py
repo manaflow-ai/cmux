@@ -16,7 +16,7 @@ Read around the churn: `debug.sidebar_perf` (reset first) and `debug.frames` (st
   sessions       started, seen running at the peak (`_acpmux/status`), failed starts
 
 Fleet: cmux-ci run --class exclusive --measurement --label measure --ref SHA --artifact OUT
-       --script scripts/cmux-next/sidebar-ephemeral-churn.py --arg=--app=APP
+       --build-first --script scripts/measure/split-spring.sh --arg=--suite=ephemeral-churn
 """
 import argparse
 import json
@@ -78,7 +78,9 @@ def main():
     parser.add_argument("--warmup", type=float, default=5, help="idle seconds after launch before measuring")
     parser.add_argument("--priority", choices=("on", "off"), default="on", help="the Priority view (default on)")
     parser.add_argument("--out", default=os.environ.get("CMUX_CI_ARTIFACT_DIR") or None)
-    opts = parser.parse_args()
+    parser.add_argument("--json", help="also write the result here (split-spring.sh's report.json)")
+    parser.add_argument("--tag", help="the build's tag (split-spring.sh passes it; BenchApp reads the bundle's)")
+    opts, _ = parser.parse_known_args()  # split-spring.sh passes its own flags too
 
     bench_config = {"appearance": {"backgroundOpacity": 1}}
     if opts.priority == "on":
@@ -158,8 +160,9 @@ def main():
         bench.stop()
         line = json.dumps(results, sort_keys=True)
         print("EPHEMERAL-CHURN " + line, flush=True)
-        with open(os.path.join(bench.out, "ephemeral-churn.json"), "w") as f:
-            f.write(line + "\n")
+        for path in filter(None, (os.path.join(bench.out, "ephemeral-churn.json"), opts.json)):
+            with open(path, "w") as f:
+                f.write(line + "\n")
 
 
 if __name__ == "__main__":
