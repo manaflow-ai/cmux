@@ -204,3 +204,37 @@ fn a_held_message_keeps_its_class_across_its_record() {
     old.as_object_mut().unwrap().remove("class");
     assert_eq!(Held::from_record("b", &old).unwrap().class, None);
 }
+
+async fn chat() -> (Arc<Hub>, Arc<Session>) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let req = crate::hub::NewRequest {
+        cwd: Some(std::env::temp_dir()),
+        ..crate::hub::NewRequest::default()
+    };
+    let session = hub.new_session(req).await.unwrap();
+    (hub, session)
+}
+
+/// A person's prompt right after a start (logs still being read) never waits for the reads that
+/// restore its pairs: they go on after it, in the hub's scope. With every log read it resumes
+/// at once.
+#[tokio::test]
+async fn a_persons_prompt_does_not_wait_for_the_logs_that_restore_its_pairs() {
+    let (hub, session) = chat().await;
+    assert!(hub.person_prompt_pairs(&session), "every log read: resumed at once");
+
+    hub.logs_ready.send_replace(false);
+    session.log_loaded.store(false, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    assert!(!hub.person_prompt_pairs(&session), "logs unread: deferred, not awaited");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    hub.shutdown_all().await;
+}

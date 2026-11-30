@@ -144,9 +144,9 @@ pub(super) async fn person_prompt(
         hub.unsettle_on_person_prompt(s);
     }
     if !agent_message && local_person(conn) {
-        // After its log and its peers' load, which restore the pairs this resumes.
-        hub.pair_peer_logs(s).await;
-        hub.agent_pair_person_prompt(s);
+        // After its log and its peers' load, which restore the pairs this resumes: those reads
+        // never hold the person's prompt (`Hub::person_prompt_pairs`).
+        hub.person_prompt_pairs(s);
     }
 }
 

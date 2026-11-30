@@ -920,6 +920,25 @@ impl Hub {
         }
     }
 
+    /// A person's prompt to `session` resumes its pairs, without waiting for the logs that restore
+    /// them. Right after a start those reads (a blocking-pool job per chat, then its peers') took
+    /// longer than the prompt's 5 s preparation bound at high load, and "Not sent:
+    /// agent_messages::person_prompt did not finish" refused the person's own message. When every
+    /// log it needs is read this resumes at once and returns true; otherwise the reads and the
+    /// resume go on in the hub's scope, after the prompt is on its way, and this returns false.
+    pub(crate) fn person_prompt_pairs(self: &Arc<Self>, session: &Arc<Session>) -> bool {
+        if self.logs_loaded() && self.session_log_loaded(session) {
+            self.agent_pair_person_prompt(session);
+            return true;
+        }
+        let (hub, session) = (self.clone(), session.clone());
+        let _task = self.scope.spawn_named("person-prompt-pairs", async move {
+            hub.pair_peer_logs(&session).await;
+            hub.agent_pair_person_prompt(&session);
+        });
+        false
+    }
+
     /// The person prompted `session`: every pair it is in starts over, and a paused one is
     /// resumed.
     pub fn agent_pair_person_prompt(self: &Arc<Self>, session: &Session) {
