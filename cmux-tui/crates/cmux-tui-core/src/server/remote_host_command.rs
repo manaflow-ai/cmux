@@ -207,7 +207,21 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
             return Ok(mux.computer_use.restart(crate::computer_use_host::ENDPOINT_WAIT));
         }
         "status" | "refresh" | "request" | "open_settings" | "restart" | "screen.stop_session" => {}
-        "computer_use.session" => computer_use_session(&caller, &params)?,
+        "computer_use.session" => {
+            computer_use_session(&caller, &params)?;
+            // This daemon runs the Computer Use worker itself (a Mac build with no cmux Remote,
+            // Linux, Windows): the person's Stop, Resume, Show Cursor and Show Window go to it.
+            let own = &mux.computer_use;
+            if own.configured() {
+                let field = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+                return own
+                    .session_control(field("action"), field("session"), field("label"))
+                    .map_err(|(code, message)| match code {
+                        "bad_request" => RemoteRefused { code: "bad_request", message }.into(),
+                        _ => unavailable(message),
+                    });
+            }
+        }
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host

@@ -32,6 +32,11 @@ pub struct MacPresence {
     pub last_seen_at: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_user_id: Option<String>,
+    /// The peer relay this Mac offers its owner's other devices (RFD 0142 T-d, PROTOCOL.md
+    /// "Peer relays"): set while it is online and said so with [`SignalingClient::send_peer_relay`];
+    /// absent from a Worker before it and from a Mac that offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_relay: Option<crate::peer_relay::PeerRelayOffer>,
 }
 
 /// `payload` of a `signal` message, tagged by `kind`.
@@ -439,6 +444,11 @@ struct Shared {
     link_stat_sent: Mutex<Option<std::time::Instant>>,
     /// An older Worker refused `link_stat`: none is sent on this socket again.
     link_stat_refused: std::sync::atomic::AtomicBool,
+    /// When the last `peer_relay` went out ([`SignalingClient::send_peer_relay`]); an older
+    /// Worker's refusal of it is swallowed as `link_stat`'s is.
+    peer_relay_sent: Mutex<Option<std::time::Instant>>,
+    /// An older Worker refused `peer_relay`: none is sent on this socket again.
+    peer_relay_refused: std::sync::atomic::AtomicBool,
     /// Whether a `wg-relay` for an unknown session opens one (relay first on this
     /// side): the phone's early cue to join the relay (PROTOCOL.md "Early join"). Else
     /// it is dropped, as a Mac before relay first drops it.
@@ -685,6 +695,8 @@ impl SignalingClient {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relay_sent: Mutex::new(None),
+            peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
             early_relay_cue: std::sync::atomic::AtomicBool::new(false),
             local: std::sync::atomic::AtomicBool::new(false),
             hub_version: std::sync::atomic::AtomicU32::new(0),
@@ -949,6 +961,22 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text))
     }
 
+    /// Offer this device as a peer relay at `url` to its owner's other devices (`peer_relay`,
+    /// PROTOCOL.md "Peer relays"; an empty `url` withdraws it). The service puts it in this
+    /// device's presence while its socket is open. Sent only while [`crate::peer_relay::enabled`]
+    /// and until an older Worker refused the frame on this socket: `Ok(false)` when not sent.
+    pub fn send_peer_relay(&self, url: &str) -> Result<bool, SignalingError> {
+        if !crate::peer_relay::enabled()
+            || self.shared.peer_relay_refused.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Ok(false);
+        }
+        let text = serde_json::json!({"type": "peer_relay", "url": url}).to_string();
+        *self.shared.peer_relay_sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        self.shared.out.push_signal(Signal::Text(text)).map(|()| true)
+    }
+
     /// Let a `wg-relay` that arrives for an unknown session open it (default off: it is
     /// dropped). The answer then joins the relay at once, with the Bearer token (and a
     /// relay ticket only if the service stamped one), and waits for the `wg-init`
@@ -1008,23 +1036,30 @@ impl Shared {
         }
     }
 
-    /// Whether `text` is an older Worker's refusal of the `link_stat` this socket just sent: a
-    /// session-less `bad_request "unknown frame type"` within [`LINK_STAT_ANSWER_WITHIN`] of it.
-    /// It stops this socket's stats; it never reaches a dial (it would fail every dial in flight).
+    /// Whether `text` is an older Worker's refusal of the `link_stat` or `peer_relay` this socket
+    /// just sent: a session-less `bad_request "unknown frame type"` within
+    /// [`LINK_STAT_ANSWER_WITHIN`] of it (the later of the two, when both went out). It stops
+    /// that frame on this socket; it never reaches a dial (it would fail every dial in flight).
     fn answers_link_stat(&self, text: &str) -> bool {
         if !text.contains(UNKNOWN_FRAME_TYPE) {
             return false;
         }
-        let sent = *self.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner);
-        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
-            return false;
-        }
+        let recent = |sent: &Mutex<Option<std::time::Instant>>| {
+            (*sent.lock().unwrap_or_else(PoisonError::into_inner))
+                .filter(|at| at.elapsed() < LINK_STAT_ANSWER_WITHIN)
+        };
+        let (refused, frame) = match (recent(&self.link_stat_sent), recent(&self.peer_relay_sent)) {
+            (None, None) => return false,
+            (Some(stat), Some(peer)) if stat >= peer => (&self.link_stat_refused, "link_stat"),
+            (Some(_), None) => (&self.link_stat_refused, "link_stat"),
+            _ => (&self.peer_relay_refused, "peer_relay"),
+        };
         match serde_json::from_str::<SignalMessage>(text) {
             Ok(SignalMessage::Error { code, message, session_id: None })
                 if code == "bad_request" && message == UNKNOWN_FRAME_TYPE =>
             {
-                self.link_stat_refused.store(true, std::sync::atomic::Ordering::Relaxed);
-                tracing::debug!("this Worker does not take link_stat; not sending it on this socket");
+                refused.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::debug!(frame, "this Worker does not take the frame; not sending it on this socket");
                 true
             }
             _ => false,
@@ -1256,6 +1291,8 @@ mod tests {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relay_sent: Mutex::new(None),
+            peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
             early_relay_cue: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)

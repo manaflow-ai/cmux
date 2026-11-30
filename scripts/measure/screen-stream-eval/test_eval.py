@@ -302,6 +302,9 @@ class ReportTests(unittest.TestCase):
             folder, state = Path(name), Path(name) / "state"
             state.mkdir()
             (folder / "latency-only").touch()
+            # The harness writes the requested repeat count for every target (screen-stream-eval.sh), and a
+            # latency-only one runs none of them: they are not owed (run 46254661443 exited 5 on "ocr N: no result").
+            (folder / "repeats-requested.json").write_text(json.dumps({"count": 3}))
             env = {**os.environ, "EVAL_STATE": str(state), "EVAL_ROOT": str(HERE.parents[2]), "EVAL_BIN": str(state)}
             caps = subprocess.run(["bash", str(HERE / "targets/iphone-sim.sh"), "caps"], env=env, check=True,
                                   capture_output=True, text=True).stdout.strip()
