@@ -8,7 +8,6 @@ fn offer(device: &str, user: &str, at_ms: u64) -> PeerRelayOffer {
         user_id: user.into(),
         url: format!("https://{device}.example/v1/relay"),
         at_ms,
-        ..Default::default()
     }
 }
 
@@ -83,4 +82,44 @@ fn the_offer_round_trips_as_camel_case_json() {
     let json = serde_json::to_string(&vm).unwrap();
     assert!(json.contains("\"deviceId\":\"vm\"") && json.contains("\"atMs\":"));
     assert_eq!(serde_json::from_str::<PeerRelayOffer>(&json).unwrap(), vm);
+}
+
+fn mac(device: &str, online: bool, peer_relay: Option<PeerRelayOffer>) -> crate::signaling::MacPresence {
+    serde_json::from_value(
+        serde_json::json!({ "deviceId": device, "online": online, "peerRelay": peer_relay }),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_book_holds_online_offers_and_forgets_withdrawn_offline_and_forged_ones() {
+    let mut book = PeerRelayBook::default();
+    book.hello(&[
+        mac("vm", true, Some(offer("vm", "u1", NOW))),
+        mac("mini", false, Some(offer("mini", "u1", NOW))),
+    ]);
+    assert_eq!(book.offers().map(|o| o.device_id.as_str()).collect::<Vec<_>>(), ["vm"]);
+    // One device's presence naming another device's relay is not held.
+    book.presence(&mac("mini", true, Some(offer("vm", "u1", NOW))));
+    assert_eq!(book.offers().count(), 1);
+    book.presence(&mac("mini", true, Some(offer("mini", "u1", NOW))));
+    assert_eq!(book.offers().count(), 2);
+    // Withdrawn (no offer), then offline.
+    book.presence(&mac("vm", true, None));
+    book.presence(&mac("mini", false, Some(offer("mini", "u1", NOW))));
+    assert_eq!(book.offers().count(), 0);
+    // A new hello is the whole list.
+    book.presence(&mac("vm", true, Some(offer("vm", "u1", NOW))));
+    book.hello(&[]);
+    assert_eq!(book.offers().count(), 0);
+}
+
+#[test]
+fn presence_from_a_worker_before_peer_relays_parses_without_an_offer() {
+    let m: crate::signaling::MacPresence =
+        serde_json::from_value(serde_json::json!({ "deviceId": "vm", "online": true })).unwrap();
+    assert_eq!(m.peer_relay, None);
+    let mut book = PeerRelayBook::default();
+    book.presence(&m);
+    assert_eq!(book.offers().count(), 0);
 }

@@ -81,7 +81,10 @@ async fn immediate_prewarm_skips_pool_debounce() {
         ..Default::default()
     };
     let result = hub.prewarm(request).await;
-    assert!(result.is_err(), "unknown harness should fail immediately without waiting for debounce");
+    assert!(
+        result.is_err(),
+        "unknown harness should fail immediately without waiting for debounce"
+    );
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "immediate prewarm waited for debounce_ms: {:?}",

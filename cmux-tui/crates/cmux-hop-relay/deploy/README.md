@@ -33,3 +33,17 @@ One `cmux-hop-relay serve` per region. Each is two things at once:
   `HOP_RELAY_TICKET_SECRET` (the same value as `HOP_RELAY_SECRET`); `/v1/ice` then issues hop tickets.
 
 Health: `curl 127.0.0.1:3480` on the box (per-leg stats). Logs: `journalctl -u cmux-hop-relay`.
+
+## Upgrade without dropping sessions (RFD 0142 M3, opt-in)
+
+`cmux-hop-relay.service` above restarts on upgrade, which drops every session. The slot units do not:
+`cmux-hop-relay@a` and `cmux-hop-relay@b` (`cmux-hop-relay@.service`, started by `pop-start.sh`) take turns.
+
+- Once per box, after `install.sh`: `HOP_RELAY_BIN=./cmux-hop-relay ./upgrade.sh --from-legacy`. It moves the
+  PoP to slot a with one restart (the legacy unit has no handoff socket).
+- Each upgrade after that: `HOP_RELAY_BIN=./cmux-hop-relay ./upgrade.sh`. The idle slot starts the new build
+  with `--take-over`; it takes the UDP sockets and every session's leg state over
+  `/run/cmux-hop-relay/handoff.sock`, the old slot exits 0 and is disabled, the new one is enabled.
+- `./rollback.sh` hands back to the other slot's binary, which stays on disk, the same way.
+- `./slot-handoff-test.sh BIN` runs the same handoff and its rollback without systemd and counts the STUN probes
+  lost during each.
