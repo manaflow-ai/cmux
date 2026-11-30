@@ -329,10 +329,12 @@ import Testing
         let (held, heldContinuation) = AsyncStream<Void>.makeStream()
         let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
         let (going, goingContinuation) = AsyncStream<Void>.makeStream()
+        let (listedB, listedBContinuation) = AsyncStream<Void>.makeStream()
         defer {
             heldContinuation.finish()
             gateContinuation.finish()
             goingContinuation.finish()
+            listedBContinuation.finish()
         }
         // Holds the first read at `at` once armed (the setup's at once; a refresh's after the setup).
         var armed = at == .setup
@@ -359,12 +361,16 @@ import Testing
         _ = try await replayValue(held) { _ in true }
 
         // Line B binds, and its setup's list is held: B holds the rows and is setting up.
-        let lineB = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-b"), holdSnapshotRequests: [1])
+        let lineB = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line-b"), holdSnapshotRequests: [1],
+                                        onSnapshotHeld: { listedBContinuation.yield(()) })
         defer { lineB.finish() }
         let preparedB = await WorkspaceSync.prepare(lineB, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
         sync.onLineGoing = { goingContinuation.yield(()) }
         let bindingB = Task { await sync.bind(preparedB, macID: mac) }
         _ = try await replayValue(going) { _ in true }
+        // B's setup list reaches the Mac from the prepared batch's own task, unordered against the
+        // bind: wait for it, so the count below is 1 unless another list ran on B.
+        _ = try await replayValue(listedB) { _ in true }
         #expect(sync.isSettingUp)
         let before = published
 
