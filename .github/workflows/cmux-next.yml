@@ -871,14 +871,15 @@ jobs:
       # Why: 2026-11-29-hand-push-own-commit.md
       run_direct_pushes: true
 
-  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
+  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; on here unless the repo variable is 'off', Leo
+  # 2026-11-22: "running fuller suites in batches every now and then"; the machine channel's gate stays opt-in, 'on'):
   # the feat-cmux-next push's heavy jobs run on the first push of each CI_POSTMERGE_BATCH_MINUTES window (default
   # 30, tools/postmerge_batch_shadow.py's EVERY_MIN), covering every merge since the last tip that ran; base-red-watch
   # bisects a red over that range (base-coalesce.yml). A coalesced push reads as superseded (push-head-preflight
-  # current=false), the state every push already takes when a newer one lands. Unset or any other value: this job
-  # is skipped, its output is empty and push-head-preflight answers as before.
+  # current=false), the state every push already takes when a newer one lands. 'off': this job is skipped, its
+  # output is empty and push-head-preflight answers as before.
   postmerge-batch:
-    if: ${{ vars.CI_POSTMERGE_BATCH == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.same_tree_sha == '' }}
+    if: ${{ vars.CI_POSTMERGE_BATCH != 'off' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.same_tree_sha == '' }}
     permissions:
       actions: read
     uses: ./.github/workflows/base-coalesce.yml
@@ -965,6 +966,8 @@ jobs:
       cmuxnext_swift: ${{ steps.route.outputs.cmuxnext_swift }}
       # Why: note-90
       mac_release: ${{ steps.route.outputs.mac_release }}
+      # Why: 2026-11-29-cef-shim-pr-compile.md
+      cef_shim: ${{ steps.route.outputs.cef_shim }}
       swift_canary_targets: ${{ steps.route.outputs.swift_canary_targets }}
       macos: ${{ steps.route.outputs.macos }}
       # Why: docs/ci/cmux-next-workflow-notes.md#note-97
@@ -1044,7 +1047,8 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
-          # Why: 2026-11-29-path-route-workspace.md
+          # Why: docs/ci/cmux-next-workflow-notes/2026-11-28-pool-ws-per-sparse-list.md
+          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
           ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
           key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
           have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
@@ -1144,15 +1148,29 @@ jobs:
           CI_HEAVY_AT_LAND: ${{ vars.CI_HEAVY_AT_LAND || '1' }}
           CI_LAND_TIER_AT_ASK: ${{ vars.CI_LAND_TIER_AT_ASK || '1' }}
         run: bash -e scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
+      - &ats
+        name: Check out the App token spread action
+        # Why: .github/actions/app-token-spread (#64871); no if: the step is continue-on-error and only the mint is gated.
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
+          persist-credentials: false
       - name: Mint a read token with its own quota
         id: base-red-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
       # Why: 2026-11-24-path_route-3.md, 2026-11-26-route-retry.md, 2026-11-27-base-red-token-burn.md
       - name: Jobs red on the base right now
@@ -1219,7 +1237,7 @@ jobs:
         with:
           name: cmux-next-tree-wait-${{ steps.tree.outputs.tree_key }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
 
       # Why: note-103
@@ -1394,7 +1412,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
@@ -1408,15 +1425,19 @@ jobs:
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-owned-pool-routing-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -1446,15 +1467,19 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
+      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-glaeda-read-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
           permission-pull-requests: read
 
@@ -1603,7 +1628,7 @@ jobs:
         with:
           name: ${{ steps.place.outputs.free_retry_runner == '' && 'owned-pool-watch-refusals' || 'owned-pool-watch' }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   checks:
     # Why: note-26, note-430, 2026-11-27-checks-not-in-tip-suites.md
@@ -1790,6 +1815,14 @@ jobs:
         id: test-notification-centers
         continue-on-error: true
         run: scripts/cmux-next/check-test-notification-centers.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
+
+      # Why: cmuxterm-hq docs/handbook/test-argument-reads-main-actor.md (cmux#67167 broke CmuxNextAppTests' compile)
+      - name: Test arguments read no main-actor value
+        id: test-arguments-isolation
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
+          python3 -I scripts/cmux-next/check-test-arguments-isolation.py
 
       - name: String tables (21 languages)
         id: l10n
@@ -2188,6 +2221,7 @@ jobs:
             ${{ steps.crash-safety.outcome }}|Crash safety
             ${{ steps.raw-kvc.outcome }}|Private KVC is checked
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
+            ${{ steps.test-arguments-isolation.outcome }}|Test arguments read no main-actor value
             ${{ steps.l10n.outcome }}|String tables (21 languages)
             ${{ steps.module-resources.outcome }}|Module resource bundles
             ${{ steps.scrollbars.outcome }}|Scrollbars thin, one style
@@ -2442,7 +2476,7 @@ jobs:
           name: cmux-next-web-bundles-${{ steps.web-bundle-key.outputs.key }}
           path: web-bundles-out
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       # Why: note-399
@@ -2512,7 +2546,7 @@ jobs:
         with:
           name: cmux-next-tree-wait-${{ steps.unavailable.outputs.key }}
           path: ${{ steps.unavailable.outputs.marker }}
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: 2026-11-24-same-tree-cmux-tui-1.md, note-33
@@ -2577,7 +2611,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-app-compile-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
@@ -2587,13 +2620,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2798,7 +2839,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-fast-tier-rerun-placement-mint-the-cmux-bot-read-token.md
         id: route-token-bot
@@ -2808,13 +2848,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2921,15 +2969,15 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event_name == 'push' && format('cmux-next-push-{0}-fast-tier-fleet-mac', github.ref) || format('cmux-next-run-{0}-fast-tier-fleet-mac', github.run_id) }}
       cancel-in-progress: false
     # Why: note-190, 2026-11-29-fast-tier-fleet-mac-linux.md
-    runs-on: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') || needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) && needs.fast-tier-rerun-placement.outputs.gateway_runner || needs.macos-placement.outputs.gateway_runner }}
+    runs-on: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') || needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) && needs.fast-tier-rerun-placement.outputs.gateway_runner || needs.macos-placement.outputs.gateway_runner }}
     permissions:
       contents: read
     # Why: note-191
-    timeout-minutes: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && 70 || 50 }}
+    timeout-minutes: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && 70 || 50 }}
     outputs:
       verdict: ${{ steps.client.outputs.verdict }}
     steps:
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
@@ -2938,9 +2986,9 @@ jobs:
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         run: scripts/ci/reset-stale-submodules.sh
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/fleet-client
@@ -2950,7 +2998,7 @@ jobs:
         id: client
         env:
           # A Linux waiter holds no Mac, so it waits out a full fleet queue instead of handing the suites to one.
-          QUEUE_WAIT: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && 2400 || 1200 }}
+          QUEUE_WAIT: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && 2400 || 1200 }}
           # Why: note-192
           REF: ${{ github.sha }}
           # Why: note-193
@@ -2984,7 +3032,6 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
-
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-fast-tier-handback-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
@@ -2994,13 +3041,21 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with
 
+      - *ats
       - name: Mint the owned-pool routing token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-routing-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -3027,13 +3082,21 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
+      - *ats
       - name: Mint the glaeda read token
         id: snapshot-read-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-glaeda-read-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-actions: read
+          permission-pull-requests: read
 
       # Why: note-425
       - name: Restore the shared pool snapshot
@@ -3355,7 +3418,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       # Why: note-42
       - name: Record this pass for the same inputs
@@ -3372,7 +3435,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-205
@@ -3810,7 +3873,7 @@ jobs:
           name: cmux-next-fast-tier-cargo-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier-cargo.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-442
       - name: Upload the fixit-compile patch
@@ -3820,7 +3883,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-212
       - name: Record rebuild mirror outcome
@@ -3843,7 +3906,7 @@ jobs:
           name: ci-rebuild-mirror-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Save observed candidate pass
         if: ${{ success() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.rebuild-mirror.outputs.key != '' }}
@@ -3853,7 +3916,7 @@ jobs:
           name: ${{ steps.rebuild-mirror.outputs.key }}
           path: ${{ runner.temp }}/ci-rebuild-result.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       # Why: note-45
@@ -3869,16 +3932,16 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-373
   # Why: 2026-11-29-swift-test-fleet.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_SWIFT_TEST_STEP != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 165
@@ -3945,6 +4008,24 @@ jobs:
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'swift-test' }}
     steps:
       # Why: note-219
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -3954,7 +4035,14 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -4227,7 +4315,7 @@ jobs:
           name: cmux-next-build-metrics-swift-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-230
       - name: Check generated action catalog, surfaces and inventory
@@ -4352,7 +4440,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-236
       - name: Give the generated files verdict
@@ -4382,7 +4470,7 @@ jobs:
           name: swift-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # Why: note-54
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -4396,16 +4484,23 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-55
   # Why: 2026-11-29-daemon-test-fleet.md
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && needs.push-head-preflight.outputs.current == 'true' && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_DAEMON_TEST_STEP != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
+    if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_DAEMON_TEST_STEP || '0') != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
     name: cmux-next daemon tests (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 135
@@ -4463,6 +4558,24 @@ jobs:
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'daemon-test' }}
     steps:
       # Why: note-246
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -4472,7 +4585,16 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.same_tree_sha || '' }}
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -4724,7 +4846,7 @@ jobs:
           name: cmux-next-build-metrics-daemon-test-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-257
       - name: Check generated action catalog, surfaces and inventory
@@ -4773,7 +4895,7 @@ jobs:
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Compile string catalogs into the resource bundles
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -4844,7 +4966,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-261
       - name: Give the generated files verdict
@@ -4873,7 +4995,7 @@ jobs:
           name: daemon-test-crash-reports-${{ github.run_attempt }}
           path: ${{ runner.temp }}/swift-test-crash-reports
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: 2026-11-25-daemon-reuse.md
       - name: Record this pass for the same inputs
@@ -4888,10 +5010,17 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   # Why: 2026-11-24-daemon-test-2.md, note-556
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -4910,16 +5039,20 @@ jobs:
           # Why: 2026-11-24-generated-files-base-red-1.md
           path: .base-red-src
           sparse-checkout: scripts/ci
+      - *ats
       - name: Mint a read token with its own quota
         id: base-red-token
         # Why: 2026-11-29-github-token-403-app-token.md
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-actions: read
       - name: Red on the base right now?
         id: decide
@@ -5026,7 +5159,7 @@ jobs:
           name: ${{ steps.base-exports.outputs.name }}
           path: ${{ runner.temp }}/base-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       # Why: note-516
       - name: Pack the exports for the PR autofix
         id: pr-exports
@@ -5042,7 +5175,7 @@ jobs:
           name: ${{ steps.pr-exports.outputs.name }}
           path: ${{ runner.temp }}/pr-exports
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
       # Why: note-277
       - name: Regenerate stale files
@@ -5058,7 +5191,7 @@ jobs:
           name: cmux-next-generated-patch
           path: ${{ runner.temp }}/generated/files
           include-hidden-files: true
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Verdict
         id: verdict
         if: ${{ steps.parity.outputs.go == 'true' && steps.settings.outputs.undecided != 'true' }}
@@ -5103,6 +5236,24 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       # Why: note-267
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -5112,7 +5263,14 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -5373,7 +5531,7 @@ jobs:
           name: cmux-next-build-metrics-generated-files-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Check generated action catalog, surfaces and inventory
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -5492,10 +5650,17 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-63
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -5623,7 +5788,7 @@ jobs:
     # Why: note-cheap-gate (a PR head's Release compile starts only after Linux cargo is not red, as macos-placement)
     needs: [path_route, macos-placement, push-head-preflight, app-compile-fleet, release-compile-fast, pure-checks-coalesce, fast-tier-cargo, compile-status]
     # Why: 2026-11-27-release-compile-pr-fleet-pass.md (undo: vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC = '0')
-    if: ${{ (always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'pass' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0'))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next Release compile (Xcode 26)
     # Why: note-6
     continue-on-error: false
@@ -5805,13 +5970,15 @@ jobs:
           name: cmux-next-release-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/release
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-68
       - name: Fetch the Chromium engine
         id: cef
-        if: ${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || needs.path_route.outputs.cef_shim == 'true') && steps.reuse.outputs.hit != 'true' }}
         env:
+          # Why: 2026-11-29-cef-shim-pr-compile.md
+          CEF_SHIM_CHANGED: ${{ needs.path_route.outputs.cef_shim }}
           CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
           CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
           CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
@@ -5851,7 +6018,7 @@ jobs:
           name: ${{ steps.reuse-key.outputs.key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
   # Why: note-70
@@ -5963,15 +6130,19 @@ jobs:
           permission-organization-self-hosted-runners: read
           permission-actions: read
 
+      - *ats
       - name: Mint the owned-pool read token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &mint-the-owned-pool-read-token-with
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
           permission-actions: read
@@ -6034,9 +6205,9 @@ jobs:
   # Why: 2026-11-29-dev-release-fleet.md
   dev-release-fleet:
     needs: [path_route, push-head-preflight, dev-daily-tree-wait, web-bundles]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && needs.push-head-preflight.outputs.current == 'true' && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_DEV_RELEASE_FLEET != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_DEV_RELEASE_FLEET || '0') != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
     name: cmux NEXT DEV Release compile (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
     timeout-minutes: 115
@@ -6073,7 +6244,7 @@ jobs:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha }}
           path: ${{ steps.run.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
   cmux-scheme-compile:
@@ -6389,7 +6560,7 @@ jobs:
           name: cmux-next-scheme-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/scheme
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-76
       - name: Key the DEV compile cache (Blacksmith)
@@ -6460,7 +6631,7 @@ jobs:
           name: cmux-next-dev-cas-holder-${{ steps.dev-holder.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
       - name: Upload DEV daily compile timing
@@ -6471,7 +6642,7 @@ jobs:
           name: cmux-next-dev-daily-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-daily
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Upload the cmux NEXT DEV Release app
         if: steps.compile-cmux-next-dev-release.outcome == 'success'
@@ -6480,7 +6651,7 @@ jobs:
           name: cmux-next-dev-daily-unsigned-${{ inputs.dev_daily_sha || github.sha }}
           path: ${{ steps.compile-cmux-next-dev-release.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
 
       # Why: note-322
@@ -6509,7 +6680,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
           if-no-files-found: error
           # Why: 2026-11-24-cmux-scheme-compile-6.md
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
 
       # Why: note-77
@@ -6528,7 +6699,7 @@ jobs:
           name: cmux-next-crash-gate-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/crash-gate/out
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # Why: note-78
       - name: Package the trusted cmux-next dogfood artifact
@@ -6547,7 +6718,7 @@ jobs:
           name: ${{ steps.dogfood-artifact.outputs.artifact_name }}
           path: ${{ steps.dogfood-artifact.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
       # Why: note-79
       - name: Capture the fleet build's REF
@@ -6585,7 +6756,7 @@ jobs:
           name: ${{ steps.hybrid-ref-capture.outputs.complete != 'true' && 'hybrid-ref-capture-incomplete-' || 'hybrid-ref-capture-' }}${{ steps.hybrid-ref.outputs.key }}
           path: ${{ runner.temp }}/hybrid-ref-capture/manifest.json
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   # Why: note-326
   crash-ends-app:
@@ -6753,13 +6924,22 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-read-token-with-3
 
+      - *ats
       - name: Mint the owned-pool read token
         id: route-token
         if: (vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: *mint-the-owned-pool-read-token-with
+        uses: ./.app-token-spread/.github/actions/app-token-spread
+        with:
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
+          permission-actions: read
       - name: Place the compile
         id: place
         env:
@@ -6925,7 +7105,7 @@ jobs:
           name: ${{ steps.cas-seed.outputs.record }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-record/manifest.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload DEV landing compile timing
         if: ${{ always() && steps.compile.outcome != 'skipped' }}
         continue-on-error: true
@@ -6934,14 +7114,14 @@ jobs:
           name: cmux-next-dev-landing-compile-timing-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-build-metrics/dev-landing
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the cmux NEXT DEV Release app
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-next-dev-daily-unsigned-${{ github.sha }}
           path: ${{ steps.compile.outputs.archive }}
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           compression-level: 0
       - name: Record the DEV Release app under its input key
         id: dev-product-record
@@ -6965,7 +7145,7 @@ jobs:
           name: cmux-next-dev-release-product-${{ steps.dev-product.outputs.key }}
           path: ${{ runner.temp }}/cmux-next-dev-product-record/manifest.json
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
           overwrite: true
       # Why: note-335
       - name: Report the landing compile
@@ -6985,7 +7165,7 @@ jobs:
           name: cmux-next-dev-cas-holder-${{ steps.report.outputs.holder }}
           path: ${{ runner.temp }}/cmux-next-dev-cas-holder/holder.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   request-cmux-next-dev-publish:
@@ -7044,7 +7224,7 @@ jobs:
           name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}
           path: ${{ runner.temp }}/cmux-next-dev-handoff/receipt.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
       - name: Dispatch the exact source run to the publisher
         id: app-dispatch
