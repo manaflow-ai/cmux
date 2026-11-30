@@ -27,7 +27,14 @@ runs only nightly-next's app build, so it keeps one DerivedData per identity and
 each new tip on it. Every runner of the dedicated nightly-only minis (`<host>-glaeda-nightly-only-K`) does
 the same through the Mac's host build root (below). An incremental build is a real compile of every changed file. It
 starts clean (CLEAN_REASONS) when:
-- the last build on it did not finish (no `mark-built` after `prepare`);
+- the last build on it did not finish (no `mark-built` after `prepare`), unless xcodebuild ran to its end and
+  reported a failed build (fail-host: status 65, a compile error) and the build before it had not failed too.
+  xcodebuild records a task's result only once the task has finished, so the tasks the failed build completed
+  are as reusable as a finished build's, and the import and structure rules below, checked against the failed
+  build's commit, cover what it compiled: every build into the DerivedData since the last clean one was itself
+  checked against the one before it, and no import, structure or key change across each step means none across
+  the chain. Run 43371038867 failed on a Swift error on the signing Mac, and the next build, 43390156751, compiled clean
+  for 438 s. A second failure in a row starts clean, so kept state that breaks the build cannot break every one;
 - the key changed: the toolchain (Xcode, SDK, DEVELOPER_DIR) or a lockfile, toolchain
   pin or submodule commit (KEY_PATHS). A Cargo.lock is not one: the Release build's cargo
   phases (Build Diff Sidecar, Bundle optchat-chief, Bundle cmux-mobile-host) list their lockfiles
@@ -333,8 +340,10 @@ def clean_reason(state: dict, key: str, workspace: Path) -> str:
         return 'no earlier build on this builder'
     if not checkpoint_complete(state):
         return 'the kept build state is malformed'
-    if state['built'] is not True:
+    if state['built'] is not True and state.get('failed') is not True:
         return 'the last build did not finish'
+    if state['built'] is not True and state.get('after_failure') is True:
+        return 'the last two builds on this DerivedData failed'
     if state.get('key') != key:
         return 'the toolchain, a lockfile or a submodule changed'
     changed = structure_changed(workspace, str(state.get('sha') or ''))
@@ -440,7 +449,7 @@ def notices_cache(home: Path, runner: str) -> Path:
     if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
-    # which the notices read as text. The iroh-ffi, cmux-cua and cmux-tui
+    # which the notices read as text. The cmux-tui
     # checkouts are where generate-third-party-notices.sh runs cargo, so
     # each job checks them out again: a file another job planted there
     # (a .cargo/config.toml) never runs in this one.
@@ -532,6 +541,47 @@ def seed_packages(packages: Path, workspace: Path) -> None:
     packages.mkdir(parents=True, exist_ok=True)
 
 
+# Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
+HOST_CRASH_MARK = 'xcode-service-crashed'
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. ultra1 ran at
+# 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
+HOST_DISK_FULL_PERCENT = 90
+
+
+def disk_used_percent(path: Path) -> float:
+    override = os.environ.get('CMUX_NIGHTLY_DISK_USED_PERCENT')
+    if override:
+        return float(override)
+    usage = shutil.disk_usage(path)
+    return 100.0 * usage.used / usage.total if usage.total else 0.0
+
+
+def prune_reason(root: Path) -> str:
+    """Why ROOT's compilation cache and DerivedData must go before this build, or ''."""
+    if (root / HOST_CRASH_MARK).exists():
+        return 'the Xcode build service crashed in the last build'
+    used = disk_used_percent(root)
+    if used > HOST_DISK_FULL_PERCENT:
+        return f'the data volume is {used:.0f}% used (over {HOST_DISK_FULL_PERCENT}%)'
+    return ''
+
+
+def prune_host(root: Path) -> str:
+    """Drop ROOT's CAS and DerivedData (only paths this script made) when prune_reason says so; returns
+    the reason, or ''."""
+    why = prune_reason(root)
+    if not why:
+        return ''
+    targets = [root / 'CompilationCache', root / 'DerivedData']
+    freed = sum(tree_bytes(path) for path in targets if path.is_dir() and not path.is_symlink())
+    for path in targets:
+        remove(path)
+    (root / HOST_CRASH_MARK).unlink(missing_ok=True)
+    print(f'NEXT host build root pruned: {why}; removed CompilationCache and DerivedData '
+          f'({freed / 2**30:.1f} GiB) in {root}', flush=True)
+    return why
+
+
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
     """Ready ROOT/DerivedData for the tree cloned into ROOT/src; returns (mode, reason). The caller
     holds ROOT's lock."""
@@ -539,7 +589,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    reason = clean_reason(state, key, src)
+    reason = prune_host(root) or clean_reason(state, key, src)
     derived_data = root / 'DerivedData'
     if reason:
         remove(derived_data)
@@ -553,11 +603,39 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     link(src / '.spm-cache', root / 'SourcePackages')
     remove(src / 'build-universal')
     head = git(src, 'rev-parse', 'HEAD').strip()
-    state = {'key': key, 'sha': head, 'built': False, 'since_clean': 0 if reason else since_clean(state) + 1}
+    state = {'key': key, 'sha': head, 'built': False, 'since_clean': 0 if reason else since_clean(state) + 1,
+             'after_failure': not reason and state.get('built') is not True}
     temporary = state_file.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
-    return ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build')
+    if reason:
+        return 'clean', reason
+    after = ', on a failed build' if state['after_failure'] else ''
+    return 'incremental', f'{state["since_clean"]} since the last clean build{after}'
+
+
+# xcodebuild's status when it ran to its end and the build failed (a compile or link error). Any other
+# status (a signal, a timeout's kill, a wrapper's own error) leaves the build unfinished.
+XCODEBUILD_FAILED = 65
+
+
+def fail_host(root: Path, status: int) -> bool:
+    """After a build in ROOT that xcodebuild ended with a failure: record it, so the next build may build on
+    what it finished (clean_reason). Only XCODEBUILD_FAILED counts; a killed build stays unfinished."""
+    state_file = root / HOST_STATE
+    state = read_state(state_file)
+    if status != XCODEBUILD_FAILED or not checkpoint_complete(state) or state['built'] is True:
+        return False
+    state['failed'] = True
+    temporary = state_file.with_suffix('.tmp')
+    try:
+        temporary.write_text(json.dumps(state, sort_keys=True))
+        temporary.replace(state_file)
+    except OSError as error:
+        print(f'::warning title=nightly build state::could not record the failed build ({error}); '
+              'the next build starts clean')
+        return False
+    return True
 
 
 def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
@@ -623,6 +701,10 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == 'finish-host':
         finish_host(Path(argv[2]), workspace, Path.home(), os.environ.get('RUNNER_NAME', ''))
         return 0
+    if len(argv) == 4 and argv[1] == 'fail-host':
+        if fail_host(Path(argv[2]), int(argv[3]) if argv[3].isdigit() else -1):
+            print('NEXT Release build failed in xcodebuild; the next build may build on what it finished')
+        return 0
     if len(argv) == 2 and argv[1] == 'mark-built':
         if mark_built(workspace, Path.home(), os.environ.get('RUNNER_NAME', '')):
             print('NEXT Release build finished; the next build on this builder may build on its DerivedData')
@@ -631,7 +713,8 @@ def main(argv: list[str]) -> int:
         if release_lease(Path.home()):
             print('nightly-next-one released its kept tree')
         return 0
-    print('usage: nightly_build_state.py prepare TRACK | mark-built | release | prepare-host ROOT | finish-host ROOT',
+    print('usage: nightly_build_state.py prepare TRACK | mark-built | release | prepare-host ROOT | finish-host ROOT'
+          ' | fail-host ROOT STATUS',
           file=sys.stderr)
     return 2
 
