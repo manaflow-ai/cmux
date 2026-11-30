@@ -13929,18 +13929,29 @@ export class AcpmuxDirectClient {
   agentLoginCancel(loginId: string, sessionId: string | undefined): Promise<unknown> {
     return this.request("_acpmux/agent_login/cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
-  /// Starts a GitHub sign-in (`_acpmux/account/sign_in`) on chat `sessionId`'s machine; only its
-  /// owner may run it. Returns the device page and one-time code, shown on its card only.
-  accountSignInStart(family: "github", sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in", { family, sessionId });
+  /// Starts an account sign-in (`_acpmux/account/sign_in`): GitHub's on chat `sessionId`'s machine
+  /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
+  /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
+  /// one-time code, shown on its card only.
+  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in", {
+      family,
+      ...(sessionId ? { sessionId } : {}),
+      ...(name ? { name } : {}),
+    });
   }
-  /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`).
-  accountSignInFinish(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.finish", { loginId, sessionId });
+  /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`); Claude's pasted `code` with it.
+  /// No code in the wire log (wire.ts).
+  accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in.finish", {
+      loginId,
+      ...(sessionId ? { sessionId } : {}),
+      ...(code ? { code } : {}),
+    });
   }
   /// Stops sign-in `loginId` (`_acpmux/account/sign_in.cancel`).
-  accountSignInCancel(loginId: string, sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/account/sign_in.cancel", { loginId, sessionId });
+  accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_in.cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
   async sessionAuth(query: SessionAuthQuery, refresh = false): Promise<unknown> {
     if (!this.features.has("sessionAuth")) return UNKNOWN_AUTH;
