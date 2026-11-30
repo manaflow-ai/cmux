@@ -1453,6 +1453,8 @@ pub struct Hub {
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
     /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
+    /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
+    pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -2054,6 +2056,7 @@ impl Hub {
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
+            kept_list_probe_bound: StdMutex::new(None),
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
