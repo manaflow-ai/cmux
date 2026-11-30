@@ -123,7 +123,7 @@ jobs:
           name: machine-channel-journey-baseline
           path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       # Only a baseline with no failed step is kept: a red one (a staging capacity miss) would hide a regression,
       # and so a rollback, from every push for the rest of the hour; the next push runs it again instead.
       - name: Is this baseline green
@@ -218,7 +218,7 @@ jobs:
   machine-channel-settle:
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: settle the Cloud machine channel on its journey verdict
     needs: [machine-channel-journey]
     if: ${{ !cancelled() && inputs.phase == 'after' && needs.machine-channel-journey.outputs.commit == github.sha && (needs.machine-channel-journey.outputs.verdict == 'pass' || needs.machine-channel-journey.outputs.verdict == 'regressed') }}

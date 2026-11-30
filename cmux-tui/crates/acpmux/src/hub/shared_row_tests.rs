@@ -153,3 +153,35 @@ fn held_rows_are_bounded_and_dropped_with_their_event() {
     drop(events);
     assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a row");
 }
+
+/// Review of the hold for connections still owed a record: a connection that lags past the
+/// record or closes before it takes it never calls `taken`, so a held value stays until the
+/// event leaves the ring and every queue. A large one (a tool output, up to a 31 MiB frame) is
+/// not held: each connection builds it again, and a small one is still built once.
+#[test]
+fn a_large_value_is_not_held_for_connections_still_owed_it() {
+    let small: Shared<String> = Shared::default();
+    drop(small.get_or_build_for(3, || Some("x".repeat(100))));
+    assert!(small.held(), "a small line is kept for the two connections still owed it");
+    small.release();
+    assert!(!small.held());
+
+    let large: Shared<String> = Shared::default();
+    drop(large.get_or_build_for(3, || Some("x".repeat(super::shared::HOLD_MAX_BYTES + 1))));
+    assert!(!large.held(), "a line past HOLD_MAX_BYTES is kept for no one");
+
+    let params: Shared<serde_json::Value> = Shared::default();
+    let big = serde_json::json!({"update": {"content": [{"text": "y".repeat(200 * 1024)}]}});
+    drop(params.get_or_build_for(3, || Some(big)));
+    assert!(!params.held(), "params past HOLD_MAX_BYTES are kept for no one");
+}
+
+#[test]
+fn a_value_weight_stops_counting_past_its_cap() {
+    use super::shared::Weigh;
+    let rows: Vec<_> = (0..100_000).map(|n| serde_json::json!({"n": n, "t": "abc"})).collect();
+    let value = serde_json::Value::Array(rows);
+    let weight = value.weight(1024);
+    assert!(weight > 1024 && weight < 1024 + 64, "{weight}");
+    assert_eq!(serde_json::json!("abcd").weight(usize::MAX), 6);
+}

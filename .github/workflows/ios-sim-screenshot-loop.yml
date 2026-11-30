@@ -34,6 +34,8 @@ on:
       - Packages/iOS/**
       - scripts/ci/cmux-next-ios-sim.sh
       - .github/workflows/ios-sim-screenshot-loop.yml
+      # Prose (package READMEs, the App Review notes) no build or screenshot reads (tests/test_ci_docs_only_prs.py).
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -135,5 +137,5 @@ jobs:
             artifacts/ios-sim/ui-video.mp4
             artifacts/ios-sim/SUMMARY.md
             artifacts/ios-sim/ui-tests-failures.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn
