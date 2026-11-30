@@ -481,7 +481,7 @@ jobs:
             ${{ runner.temp }}/message.txt
             ${{ runner.temp }}/approve.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # RFD 0100 step 6: every rolled image also goes out as a compressed qcow2 with its sha256, the second format
   # beside the Freestyle snapshot chain, for hosts that run agent VMs themselves. It runs beside promote, never
@@ -570,7 +570,9 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 75
     # The dev Freestyle account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     permissions:
       contents: read
     defaults:
@@ -656,7 +658,7 @@ jobs:
             cmux-vm-image-out/*.qcow2.sha256
             cmux-vm-image-out/qcow2-export*
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The record and, on a red gate or promotion, the loud part: an ::error, the summary and a comment on the
   # one open cloud-image-roll issue. The GITHUB_TOKEN writes both; its push to the record branch starts nothing.
