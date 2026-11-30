@@ -232,6 +232,8 @@ impl Hub {
         &self,
         notices: Vec<(String, u64, crate::peer::PeerNotice)>,
     ) -> Vec<SessionChange> {
+        let stages = &crate::gauges::peer_notices().stages;
+        let building = std::time::Instant::now();
         let mut built: Vec<SessionChange> = Vec::with_capacity(notices.len());
         for (session, earlier) in fold_session_changes(notices) {
             let (peer, generation, notice) = session;
@@ -249,16 +251,23 @@ impl Hub {
                 built.push(change);
             }
         }
+        stages.build.record(building.elapsed());
         if built.is_empty() {
             return built;
         }
         {
             #[cfg(test)]
             self.pause_after_peer_session_projection_for_test();
+            let waiting = std::time::Instant::now();
             let mut map = self.remote_sessions.write();
+            let holding = std::time::Instant::now();
+            stages.lock_wait.record(holding - waiting);
             for change in &mut built {
                 self.session_change_apply(&mut map, change);
             }
+            // The hold ends at the publish (the guard's drop), counted with it.
+            drop(map);
+            stages.lock_hold.record(holding.elapsed());
         }
         built.retain(|c| c.announced.is_some());
         built

@@ -74,9 +74,6 @@ public final class AgentPaneModel {
     @ObservationIgnored public var onCloudStartQueue: ((String) -> Void)? // what Return sent while a Cloud start was out
     @ObservationIgnored public var onNewChatLeftover: ((String) -> Void)? // what a new chat leaves when its tab opens another chat
     @ObservationIgnored public var onNewChatLeftoverTaken: ((String) -> Void)? // a New Tab page showed that text as its draft
-    /// What a new chat of this page's window left (``AgentUnsentDrafts/leftover(inWindow:)``), for a
-    /// New Tab page whose host gave it none (``newTabForPage``).
-    @ObservationIgnored public var newChatLeftoverDraft: (() -> String?)?
     @ObservationIgnored public var machineLink: AgentPaneMachineLink? // the chat's machine dot (``AgentPanePageHost/currentEvents(_:)``)
     /// The questions this pane's Cloud starts wait on in their cards (`cloud.answerStart`).
     @ObservationIgnored public let cloudAsks = AgentPaneCloudAsks()
@@ -621,17 +618,17 @@ public final class AgentPaneModel {
     /// The request that first touched the page, its case name only (diagnostics).
     public private(set) var touchedBy: String?
 
+    /// The page is tab's New Tab page from here, with `page` as its whole context. Only chat-less views
+    /// are handed one (the spare pool's, an untouched New Tab tab's: ``AgentPaneView/isUntouchedNewTab``), so
+    /// there is no chat here to refuse it for (ask-acaf57cddd: "a new tab shouldn't be reading agent-chat state").
     public func adoptNewTab(_ page: AgentPaneNewTab) {
-        guard newTab != nil || sessionId == nil else { return } // a chat-less page takes it, as becomeNewTab does (ask-acaf57cddd)
         newTab = page
     }
 
-    /// The New Tab page's context as the page gets it: with what a new chat of its window left
-    /// (cmux#32276) when the host gave it none. The slot gives it up only once the page reports it
-    /// showed it (`chat.leftoverTaken`).
+    /// The New Tab page's context as the page gets it: the host's page and the start folder, nothing
+    /// from any agent chat (no window leftover, no chat's draft; ask-acaf57cddd).
     public var newTabForPage: AgentPaneNewTab? {
         guard var page = newTab else { return nil }
-        if page.draft == nil { page.draft = newChatLeftoverDraft?() }
         page.start = startFolders.local(of: self)
         return page
     }
@@ -822,7 +819,7 @@ public final class AgentPaneModel {
         case .attachmentSourceIcon(let bundleId):
             return AgentPaneReply.success(sourceIcons.dataURL(bundleId).map { ["src": $0] } ?? [:])
         // A GitHub repository with no folder (`github:owner/name`): only a Cloud start clones one (``AgentPaneCloudStart/repository``).
-        case .useFolder(let cwd, _) where AgentPaneGitHubFolder.isGitHub(cwd):
+        case .useFolder(let cwd, _) where AgentPaneGitHubFolder.isRepository(cwd):
             return AgentPaneReply.failure(code: AgentPaneGitHubFolder.cloudOnlyReason, message: Self.gitHubFolderCloudOnlyMessage)
         case .useFolder(let cwd, let confirm) where remoteChat:
             // A folder of that machine: its store answers as this Mac's does (cx-1bhjj), its acpmux
