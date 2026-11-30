@@ -128,7 +128,9 @@ import Testing
     }
 
     /// A stand-in hostd: reports online and one phone once it has a token,
-    /// asks for acpmux, and exits when stdin closes (as hostd does).
+    /// and exits when stdin closes (as hostd does). The supervisor sends its
+    /// handoff lines (site data, identity, devices, ...) before the token, so
+    /// the stand-in skips every line until the token arrives.
     @Test(.timeLimit(.minutes(1))) func supervisorRunsHostdAndStops() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-sup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -137,8 +139,8 @@ import Testing
         try """
         #!/bin/sh
         echo '{"type":"connecting"}'
-        read token
-        case "$token" in *'"type":"token"'*) ;; *) exit 3 ;; esac
+        while read line; do case "$line" in *'"type":"token"'*) break ;; esac; done
+        case "$line" in *'"type":"token"'*) ;; *) exit 3 ;; esac
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
         echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}'
         while read line; do :; done
