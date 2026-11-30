@@ -101,6 +101,81 @@ def make_movie(work: Path) -> Path:
     raise RuntimeError("ffmpeg could not encode the test movie with h264_videotoolbox or libx264")
 
 
+def tail(proc: subprocess.CompletedProcess, limit: int = 300) -> str:
+    """A command's stderr and stdout ends, one line each, so a failure says what the app answered."""
+    parts = [f"{name}={(text or '').strip()[-limit:]}" for name, text in (("stderr", proc.stderr), ("stdout", proc.stdout))
+             if (text or "").strip()]
+    return " ".join(parts).replace("\n", " ") or "no output"
+
+
+def tab_from(stdout: str) -> str | None:
+    """The tab `tab new-mac-screen --json` names, if it names one.
+
+    With no --device it opens the Screen Sharing home page and carries `tab` only when the app lists the tab it
+    opened (scripts/measure/screen-share-replay.sh reads it the same way); NIGHTLY 4624602551001 on a fleet Mac,
+    2026-11-29, answered exit 0 with none, and the replay stopped before it played a frame."""
+    try:
+        value = json.loads(stdout or "")
+    except ValueError:
+        return None
+    tab = value.get("tab") if isinstance(value, dict) else None
+    return str(tab) if tab else None
+
+
+def replay_argv(cli: str, tab: str | None, movie: Path, frames: str) -> list[str]:
+    """`app mac-screen-replay`, into the opened tab when the app named it, else the one it picks (mac_screen.replay)."""
+    return [cli, "app", "mac-screen-replay", *(["--tab", tab] if tab else []), "--path", str(movie),
+            "--frames", frames, "--json"]
+
+
+def replay_once(cli: str, cli_env: dict, tab: str | None, movie: Path, frames: str):
+    """One `app mac-screen-replay` run: its report (a dict; a non-JSON answer as ok false with its output) and process."""
+    proc = subprocess.run(replay_argv(cli, tab, movie, frames), env=cli_env, capture_output=True, text=True, timeout=200)
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        report = None
+    return (report if isinstance(report, dict) else {"ok": False, "error": tail(proc)}), proc
+
+
+def retry_tabs(report: dict) -> list[str]:
+    """The ids to `tab ID focus` before replaying once more, the store tab first: a replay that played into a tab
+    but put no frame on glass.
+
+    `tab focus` resolves the store tab id (tab_...), not the page key: every 11-29/11-30 fleet run (three Macs,
+    NIGHTLYs 4632599195001 and 4635901076201) focused `local-page:mac-screen:UUID` first, got "no tab
+    matches", replayed into a pane nobody drew, and read frames_presented 0 with window_on_primary_display false."""
+    if report.get("ok") is True and isinstance(report.get("decode_present_ms"), dict):
+        return []
+    ids = [str(report[k]) for k in ("store_tab", "tab") if report.get(k)]
+    return list(dict.fromkeys(ids))
+
+
+def window_tab(stdout: str) -> str | None:
+    """From `app mac-screens --json`: the first Screen Sharing tab whose pane has a window (one that can present)."""
+    try:
+        rows = json.loads(stdout or "").get("tabs", [])
+    except (ValueError, AttributeError):
+        return None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("window_id") and row.get("tab"):
+            return str(row["tab"])
+    return None
+
+
+DIAG_KEYS = ("tab", "window_id", "window_on_primary_display", "window_visible", "window_occluded",
+             "window_on_active_space", "window_miniaturized", "app_active")
+
+
+def diag(stdout: str) -> list[dict]:
+    """Why a pane got no present time: each Screen Sharing tab's window facts from `app mac-screens --json`."""
+    try:
+        rows = json.loads(stdout or "").get("tabs", [])
+    except (ValueError, AttributeError):
+        return []
+    return [{k: r.get(k) for k in DIAG_KEYS} for r in rows if isinstance(r, dict)][:6] if isinstance(rows, list) else []
+
+
 def result_line(report: dict, selected: dict, movie: str) -> str:
     """The one line the receipt reads: the replay's report with which NIGHTLY and which movie."""
     return f"{MARK} " + json.dumps({**report, "nightly_build": selected.get("build"),
@@ -176,20 +251,41 @@ def main() -> int:
         if owned_pid is None:
             raise RuntimeError("NIGHTLY did not identify its exact private app path within 90 seconds")
         tab = subprocess.run([cli, "tab", "new-mac-screen", "--json"], env=cli_env, capture_output=True, text=True, timeout=30)
-        try:
-            tab_id = json.loads(tab.stdout).get("tab")
-        except ValueError:
-            tab_id = None
-        if not tab_id:
-            raise RuntimeError(f"tab new-mac-screen gave no tab (exit {tab.returncode})")
-        replay = subprocess.run([cli, "app", "mac-screen-replay", "--tab", str(tab_id), "--path", str(movie),
-                                 "--frames", args.get("frames", "120"), "--json"],
-                                env=cli_env, capture_output=True, text=True, timeout=200)
-        try:
-            report = json.loads(replay.stdout)
-        except ValueError:
-            report = {"ok": False, "error": (replay.stderr or replay.stdout or "").strip()[-300:]}
-        print(result_line(report if isinstance(report, dict) else {"ok": False}, selected, movie.name), flush=True)
+        if tab.returncode != 0:
+            raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
+        tab_id = tab_from(tab.stdout)
+        report, replay = replay_once(cli, cli_env, tab_id, movie, args.get("frames", "120"))
+        again = retry_tabs(report)
+        if again:
+            # An automation open never selects its tab, so nothing drew its pane and no frame reached glass
+            # (screen-share-replay.sh, cmuxs, cmux13s and cmux11s Macs, 2026-11-29). Wake the display, select the
+            # tab by its store id, and replay into a tab that has a window; with none, open a window of its own
+            # and a fresh Screen Sharing tab in it (screen-share-replay.sh's retry, which this script lacked).
+            def cli_run(*argv):
+                return subprocess.run([cli, *argv], env=cli_env, capture_output=True, text=True, timeout=30)
+            first = {k: report.get(k) for k in ("error", "frames_presented", "window_on_primary_display")}
+            screens = cli_run("app", "mac-screens", "--json")
+            first["tabs"] = diag(screens.stdout)
+            subprocess.Popen(["caffeinate", "-u", "-t", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            focus = {}
+            for tab_ref in again:
+                got = cli_run("tab", tab_ref, "focus")
+                focus[tab_ref] = {"exit": got.returncode, "out": tail(got, 160)}
+            time.sleep(3)
+            into = window_tab(cli_run("app", "mac-screens", "--json").stdout)
+            if into is None:
+                cli_run("app", "new-window")
+                time.sleep(3)
+                cli_run("tab", "new-mac-screen", "--json")
+                time.sleep(3)
+                into = window_tab(cli_run("app", "mac-screens", "--json").stdout)
+            report, replay = replay_once(cli, cli_env, into or again[-1], movie, args.get("frames", "120"))
+            retry = {"first": first, "focus": focus, "into": into}
+            if not (report.get("ok") is True and isinstance(report.get("decode_present_ms"), dict)):
+                retry["tabs"] = diag(cli_run("app", "mac-screens", "--json").stdout)
+            report.setdefault("retry", retry)
+        report.setdefault("tab_open", {"exit": tab.returncode, "out": tail(tab)})
+        print(result_line(report, selected, movie.name), flush=True)
         status = 0 if replay.returncode == 0 and isinstance(report, dict) and report.get("ok") is True else 1
     except Exception as error:
         reason = str(error) if type(error) is RuntimeError else f"{type(error).__name__}: {str(error)[:200]}"

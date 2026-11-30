@@ -217,6 +217,7 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
@@ -897,6 +898,6 @@ fn through_hub_only(host: &str, why: &str) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_tests.rs"]
 mod tests;

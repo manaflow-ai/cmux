@@ -114,10 +114,10 @@ impl Client {
 
     fn emit(&self, machine: &str, kind: &str, record: Option<&Machine>) {
         let mut event = json!({ "event": EVENT, "machine": machine, "kind": kind });
-        if let Some(record) = record {
-            if let Some(map) = event.as_object_mut() {
-                map.insert("record".into(), serde_json::to_value(record).unwrap_or(Value::Null));
-            }
+        if let Some(record) = record
+            && let Some(map) = event.as_object_mut()
+        {
+            map.insert("record".into(), serde_json::to_value(record).unwrap_or(Value::Null));
         }
         (self.sink)(&event);
     }
@@ -312,7 +312,7 @@ impl Host for MuxHost {
 
     fn forward(&self, data: &Value) -> bool {
         let Some(mux) = self.0.upgrade() else { return false };
-        let supervisor = mux.control_clients.apps.get_or_init(&mux);
+        let supervisor = mux.apps.get_or_init(&mux);
         push::handed_off(supervisor.team_event("cloud.machine.state", data).ok().as_ref())
     }
 

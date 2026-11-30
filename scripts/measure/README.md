@@ -57,6 +57,7 @@ actions, including doctor refusal and terminal MCP denial.
 
 | bench | wraps (script) | what |
 |---|---|---|
+| png-off-main | `png-off-main.sh` → `png-off-main.swift` (fleet Mac, no app, no build) | Longest main-thread block of a 2800×1800 PNG encode on the main thread (before) vs a detached task (after), idle and under `memory_pressure -l warn` (hang-watch 3cbda935f7). |
 | localization-discovery | `localization-discovery.py` (anywhere, checkout source) | Swift source discovery with 2,000 excluded dependency directories: directory reads and wall time; compare `--arg algorithm=baseline` with `--arg algorithm=current`. |
 | local-summary | `local_summary_gate.py` (`local-summary-gate.sh` as a fleet Mac step) | Smallest installed on-device model (ollama, llama.cpp, mlx_lm) writing the sidebar's one-line session summary for 30 labeled, redacted sessions: warm/cold p95, first token, length, key-fact recall, unsupported status claims, against the deterministic baseline; verdict pass, fail or no-runtime (hq finding 2026-11-20-local-model-session-summary). |
 | coordinator-cpu | `chat-open.sh --coordinator-cpu` | Whole-renderer CPU on a 10,000-row chat with twenty ACP children updating at 1 Hz. Saves raw CPU intervals, daemon tick receipts, a JavaScript profile and a macOS sample. |
@@ -215,6 +216,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `split-ab.sh` | A split-spring A/B (base vs head, any suite) in one step on any measure Mac, rounds interleaved on the same host; per-arm medians and the head - base delta (`split_ab_summary.py`). Use it instead of pinning both arms to cmux20-bench. | goal instant-splits | 2026-11-28 | active |
 | `diff-page-frames.sh` | A large diff tab at two commits: code view open, Plain English first paint, rAF scroll frame times, a clip (`diff-page-frames.py`). | cmux#46299 | 2026-11-20 | active |
 | `transcript-fling.sh` | The React transcript against the native Metal one (RFD 0121), interleaved in one bench app on a 120 Hz virtual display, 3,000 rows: fling frame-interval p50/p95/max, late frames, late textures (`scripts/ci/frame-pacing/transcript_fling.py`). | RFD 0121 | 2026-11-28 | active |
+| `webviews-bench-120hz.sh` | Any `webviews/bench/*.bench.ts` in headed Chrome on a 120 Hz virtual main display (`BENCH_HEADED=1`), so its frames-over-8.33 ms and missed-120 Hz rows read a 120 Hz display, not the headless shell's 60 Hz. | c-4b52dfb1d9 | 2026-11-29 | active |
 | `perf-10x-drag.sh` | Pane and divider drags at 120 Hz, plus daemon cost per drag value. | perf-10x | 2026-10-22 | active |
 | `perf-10x-drag-daemon.py` | Daemon-side cost of one drag value. | perf-10x | 2026-11-13 | active |
 | `pane-motion-films.sh` | One movie per pane act, for a person to look at (judges nothing). | - | 2026-11-15 | active |
@@ -323,7 +325,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `browser-fuzz.sh` | Seeded fuzz of URLs, navigation and tab storms (correctness). | fuzz row k | 2026-11-14 | active |
 | `browser-use-perf.sh` | cmux browser host REPL against other browser-automation tools, no model. | - | 2026-11-03 | active |
 | `pane-compile-ab.mjs` | The agent pane's JS compile before first paint, A against B, cold or with a warm code cache, in headless Chrome over http; `--attach PORT` checks a running cmux's pane for code cache consumption. | research:startup | 2026-11-23 | active |
-| `crash-report-read.sh` | A fleet Mac's cmux crash reports as image + offset per frame (crashed thread, lastExceptionBacktrace, main) with image UUIDs and load addresses, plus recent cef.log FATAL / Check failed lines, so a stripped CEF frame ("ChromeWebAppShortcutCopierMain") can be symbolicated against the CEF `-debug` asset. Read only; `--class light --target-worker HOST`. | feature-flows walk SIGTRAP (run 46185455947) | 2026-11-28 | active |
+| `crash-report-read.sh` | A fleet Mac's cmux crash reports as image + offset per frame (crashed thread, lastExceptionBacktrace, main) with image UUIDs and load addresses, plus recent cef.log FATAL / Check failed lines, so a stripped CEF frame ("ChromeWebAppShortcutCopierMain") can be symbolicated against the CEF `-debug` asset. `disasm=N` with `offset=` prints each offset's enclosing function (LC_FUNCTION_STARTS): brk immediates, loaded C strings, call targets, and the N innermost as disassembly, to tell a PartitionAlloc OOM trap from a CHECK without a dSYM (cmux#66083). Read only; `--class light --target-worker HOST`. | feature-flows walk SIGTRAP (run 46185455947) | 2026-11-28 | active |
 | `cef-tab.sh` | New Chromium tab: input to visible and to page pixels. | PL-cef-tab | 2026-10-27 | active |
 | `cef-embedder.sh` | CEF fork embedder tests against an unreleased fork build. | PL-cef-fork | 2026-11-12 | active |
 | `cef-helpers.sh` | Chromium helper check: renderer and GPU helpers start, no V8 OOM. | - | 2026-11-05 | active |

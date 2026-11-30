@@ -452,6 +452,12 @@
         "nullable": true
       }
     },
+    "event:_acpmux/rewound": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "event:_acpmux/room": {
       "/deltas": {
         "ty": "array"
@@ -1131,6 +1137,10 @@
         "nullable": true
       },
       "/session/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/session/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -2104,6 +2114,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -2419,6 +2432,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -2741,6 +2757,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -3053,6 +3072,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -3372,6 +3394,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -3681,6 +3706,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -4006,6 +4034,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4320,6 +4351,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -4629,6 +4663,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -4948,6 +4985,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -5265,6 +5305,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -5577,6 +5620,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -5905,6 +5951,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -6225,6 +6274,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -6543,6 +6595,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -6871,6 +6926,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -7183,6 +7241,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -7521,6 +7582,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -7909,6 +7973,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -8303,6 +8370,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -8612,6 +8682,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -8959,6 +9032,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -9324,6 +9400,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -10039,6 +10118,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -10404,6 +10486,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -10716,6 +10801,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -11246,6 +11334,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -11620,6 +11711,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -11929,6 +12023,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -12254,6 +12351,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -12566,6 +12666,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -12886,6 +12989,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -13221,6 +13327,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -13595,6 +13704,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -13909,6 +14021,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -14221,6 +14336,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -14709,6 +14827,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15056,6 +15177,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15233,6 +15357,12 @@
       }
     },
     "request:_acpmux/machine_consent_set": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/machine_echo": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true
@@ -15643,6 +15773,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -15981,6 +16114,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16310,6 +16446,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16627,6 +16766,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -16939,6 +17081,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -17262,6 +17407,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -17656,6 +17804,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -17977,6 +18128,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -18309,6 +18463,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -18930,6 +19087,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19281,6 +19441,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -19596,6 +19759,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -19924,6 +20090,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20250,6 +20419,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20570,6 +20742,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -20881,6 +21056,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -21187,6 +21365,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -21502,6 +21683,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -21824,6 +22008,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -22144,6 +22331,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -22456,6 +22646,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -22784,6 +22977,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -23096,6 +23292,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -23460,6 +23659,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -23799,6 +24001,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -24190,6 +24395,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -24571,6 +24779,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -25100,6 +25311,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -25435,6 +25649,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -25747,6 +25964,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -26066,6 +26286,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -26378,6 +26601,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -26694,6 +26920,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -27003,6 +27232,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -27317,6 +27549,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -27645,6 +27880,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -27971,6 +28209,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -28283,6 +28524,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -28611,6 +28855,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -28935,6 +29182,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -29577,6 +29827,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -29898,6 +30151,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -30257,6 +30513,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -30693,6 +30952,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -31049,6 +31311,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -31476,6 +31741,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -31791,6 +32059,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -32161,6 +32432,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -32482,6 +32756,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -32825,6 +33102,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -33140,6 +33420,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -33465,6 +33748,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -33782,6 +34068,9 @@
       "/_meta/acpmux/restricted": {
         "ty": "json"
       },
+      "/_meta/acpmux/roles": {
+        "ty": "json"
+      },
       "/_meta/acpmux/route": {
         "ty": "json"
       },
@@ -34094,6 +34383,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/restricted": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/roles": {
         "ty": "json"
       },
       "/_meta/acpmux/route": {
@@ -35093,6 +35385,10 @@
       },
       "/data/session/pending/*": {
         "ty": "json"
+      },
+      "/data/session/pendingEffort": {
+        "ty": "string",
+        "nullable": true
       },
       "/data/session/pendingPermissions": {
         "ty": "uint64",
@@ -37110,6 +37406,12 @@
         "nullable": true
       }
     },
+    "response:_acpmux/machine_echo": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "response:_acpmux/machine_enroll": {
       "/data/*untyped*": {
         "ty": "json",
@@ -38470,6 +38772,10 @@
         "nullable": true
       },
       "/data/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -40342,6 +40648,10 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -42383,6 +42693,10 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
+        "ty": "string",
+        "nullable": true
+      },
+      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
