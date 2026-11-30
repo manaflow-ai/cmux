@@ -48,7 +48,7 @@ export async function servePane(): Promise<{
   return {
     origin: `http://127.0.0.1:${statics.port}`,
     stop: () => {
-      statics.stop(true);
+      void statics.stop(true);
       fs.rmSync(out, { recursive: true, force: true });
     },
   };
