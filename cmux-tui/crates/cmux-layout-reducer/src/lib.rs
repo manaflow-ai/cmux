@@ -994,6 +994,7 @@ pub mod sidebar_doc;
 pub mod sidebar_doc_target;
 pub mod sidebar_drag;
 pub mod sidebar_drag_geometry;
+pub mod sidebar_drag_look;
 pub mod sidebar_drop;
 pub mod sidebar_drop_geometry;
 pub mod sidebar_edits;
