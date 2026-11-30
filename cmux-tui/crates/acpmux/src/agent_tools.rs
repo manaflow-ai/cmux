@@ -2009,6 +2009,8 @@ fn home_env() -> String {
     crate::config::home().to_string_lossy().into_owned()
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 #[cfg(all(test, unix))]
 #[path = "agent_tools_tests.rs"]
 mod tests;

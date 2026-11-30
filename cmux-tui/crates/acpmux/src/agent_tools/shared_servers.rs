@@ -479,6 +479,8 @@ fn legacy_named<'a>(entries: impl Iterator<Item = (&'a str, Value)>) -> Option<S
     None
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "shared_servers_tests.rs"]
 mod tests;
