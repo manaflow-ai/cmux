@@ -679,6 +679,22 @@ pub fn reads_fail(peer: &str, n: u32) {
     *UNKNOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some((peer.to_owned(), n));
 }
 
+/// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
+/// out or dead store would (`hub::peer_snapshot_reads_fail`).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn peer_snapshot_reads_fail(peer: &str, n: u32) {
+    reads_fail(peer, n);
+}
+
+/// Debug builds only: each copy keeps at most `n` records from its next change on (0: the
+/// bound as built), as a turn past the bound would leave it (`peer_snapshot.rs` `bound`).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn peer_snapshot_bound(n: usize) {
+    super::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg(debug_assertions)]
 fn test_unknown(peer: &str) -> bool {
     let mut unknown = UNKNOWN.lock().unwrap_or_else(|e| e.into_inner());
