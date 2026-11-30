@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   drill:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # owned-pool-unfit: needs /dev/kvm (Firecracker) and sudo nftables on a throwaway VM
     timeout-minutes: 45
     env:
       ROOTFS_URL: https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/ubuntu-24.04.squashfs
