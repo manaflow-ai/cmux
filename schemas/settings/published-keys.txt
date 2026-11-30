@@ -555,6 +555,7 @@ experiments.forumCallCard
 experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
+experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2
 experiments.palettePreview
