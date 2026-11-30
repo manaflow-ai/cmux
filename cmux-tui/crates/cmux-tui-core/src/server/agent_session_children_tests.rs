@@ -6,7 +6,6 @@
 // agent_session_attach_tests.rs.
 
 /// A sub-session of [`SESSION`] (`start_session`, its `startedBy` link).
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 const CHILD: &str = "acp_child";
 /// A chat [`SESSION`]'s agent started with `acpmux new` (`spawnedBy`).
 const SPAWNED: &str = "acp_spawned";

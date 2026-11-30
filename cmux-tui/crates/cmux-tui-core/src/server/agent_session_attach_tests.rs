@@ -2128,8 +2128,8 @@ fn model_mode_and_option_picks_go_to_the_pinned_session() {
 
 // MARK: Presence
 
-/// Chat multiplayer (hq#4389): the person's typing and view go to acpmux on the tab's own session,
-/// and who is in the chat comes back as `agent-session-presence`, for that session only.
+/// Chat multiplayer (hq#4389): typing and view go to acpmux on the tab's own session, and who
+/// is in the chat comes back as `agent-session-presence`, for that one only.
 #[test]
 fn typing_and_view_go_to_the_pinned_session_and_presence_streams_back() {
     let mut fake = FakeAcpmux::start("presence");
