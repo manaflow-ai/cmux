@@ -1,33 +1,26 @@
-// When the pane draws a snapshot the direct client sent: at once, or as a transition a key can go
-// before (App.tsx, the direct client's snapshot callback).
+// Draws a direct-client snapshot at once, or as a transition a key can go before (App.tsx snapshot callback).
 //
-// A snapshot that is not a streamed chunk redraws the whole pane: the transcript, the composer's
-// chrome, Session Info. As a default-lane update that render ran in one piece, and a key typed while
-// it ran waited for all of it before the page's keydown listener (24% of the renderer main-thread
-// time keys waited behind while a reply streamed, bench/shared-renderer-typing.bench.ts --trace).
-// As a transition React renders it from scheduler tasks in 5 ms slices with input between them.
+// A non-chunk snapshot redraws the whole pane (transcript, composer chrome, Session Info). As a default-lane
+// update it rendered in one piece and keys typed meanwhile waited for it (24% of renderer main-thread time keys
+// waited while a reply streamed, bench/shared-renderer-typing.bench.ts --trace). As a transition React renders
+// it in 5 ms slices with input between them.
 //
-// What stays consistent while a transition is pending: nothing of it shows until React commits it
-// whole, so the transcript's rows, its follow and pin to bottom, the fold set and the scroll
-// position are the last committed snapshot's until then, and its list places, measures and scrolls
-// once, on commit. The streaming row's draw (streamingRow.ts) is a transition too: React renders
-// all pending transitions together, so the pane's rows and the live row commit in one render, and
-// the live row's `drawnText` matches the row it draws over. Updates keep their order: React applies
-// a state's queued updates in the order they were made, so a later snapshot always wins, including
-// over a pending one an urgent draw overtook.
+// While a transition is pending nothing shows until React commits it whole: rows, follow/pin to bottom, fold set
+// and scroll position stay the last committed snapshot's, and the list places, measures and scrolls once, on
+// commit. The streaming row's draw (streamingRow.ts) is a transition too, so rows and live row commit in one
+// render and the live row's `drawnText` matches the row under it. Updates keep order: a later snapshot always
+// wins, including over a pending one an urgent draw overtook.
 //
-// What draws at once (urgent): the first snapshot, another chat's (a chat switch), and one that
-// carries what the person just did: a sent prompt's row, a queued or steered prompt, a stop. Those
-// answer the person's own gesture, and the composer that sent them redraws at once too: a sent
-// message must not leave the composer a frame before the transcript shows it.
+// Urgent (at once): the first snapshot, another chat's (chat switch), and one carrying what the person just did
+// (sent prompt's row, queued or steered prompt, stop). The composer redraws at once too, so a sent message never
+// leaves the composer a frame ahead of the transcript.
 import { startTransition } from "react";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { sameValue } from "./session-info/sameValue";
 import { turnPhase } from "./turnPhase";
 import { holdSettle, releaseSettle } from "./paneSettle";
 
-/// The id of the last row the person wrote, scanning back from the end (a sent prompt is appended
-/// there, so this reads a few rows, not the chat).
+/// The last row the person wrote, scanning back from the end (a sent prompt is appended there, so it reads a few rows).
 function lastUserRow(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   for (let index = rows.length - 1; index >= 0; index -= 1) if (rows[index]!.kind === "user") return rows[index];
   return undefined;
@@ -47,13 +40,12 @@ function sameList(a: readonly string[] | undefined, b: readonly string[] | undef
   return true;
 }
 
-/// Whether `next` draws at once rather than as a transition, given the snapshot the pane last
-/// set (`drawn`, undefined before the first).
+/// Whether `next` draws at once rather than as a transition; `drawn` is the snapshot last set (undefined before the first).
 export function drawsAtOnce(drawn: AcpmuxSnapshot | undefined, next: AcpmuxSnapshot): boolean {
   if (!drawn) return true;
   // A chat switch, or a new chat's first frame.
   if (drawn.sessionId !== next.sessionId) return true;
-  // A sent prompt: its row (pending, then delivered or failed), its place in the queue, its steer.
+  // A sent prompt: its row (pending, delivered, failed), queue place, steer.
   const before = lastUserRow(drawn.rows);
   const after = lastUserRow(next.rows);
   if (before?.id !== after?.id || before?.pending !== after?.pending || before?.failed !== after?.failed) return true;
@@ -61,26 +53,23 @@ export function drawsAtOnce(drawn: AcpmuxSnapshot | undefined, next: AcpmuxSnaps
   if (!sameList(drawn.waitingSteers, next.waitingSteers) || drawn.newestOwnSteer !== next.newestOwnSteer) return true;
   // A stop the person asked for.
   if (drawn.stopping !== next.stopping) return true;
-  // Older history the reader scrolled up to: a page that landed above the first row, or what the transcript
-  // sizes the room above the rows from (the prompt counts, whether more is left). The reader is scrolling while
-  // it lands, and each scroll frame's urgent render restarted a pending transition, so a dragged scroll drew
-  // none of the page until it stopped: 15 to 28 blank frames a drag where #45749 had 0
+  // Older history the reader scrolled up to: a page landed above the first row, or the counts the transcript sizes
+  // the room above the rows from. Each scroll frame's urgent render restarted a pending transition, so a dragged
+  // scroll drew none of the page until it stopped: 15 to 28 blank frames a drag where #45749 had 0
   // (bench/transcript-scroll-up.bench.ts MODE=drag; Leo, 2026-11-22: "scrolling.. bit of blank screening
   // when the content loads").
   if (olderHistoryMoved(drawn, next)) return true;
-  // The turn starts or ends, or the link goes up or down: the composer's Send and Stop and the
-  // line above it follow the turn's phase, and a deferred phase lets the composer's own state move
-  // its buttons a frame before the snapshot that matches them (agentStart.gallery.ts slow-start).
+  // Turn starts/ends or link up/down: Send, Stop and the line above follow the turn's phase, and a deferred phase
+  // lets the composer's state move its buttons a frame before the matching snapshot (agentStart.gallery.ts slow-start).
   if (turnPhase(drawn) !== turnPhase(next)) return true;
-  // A pick the person made (harness, model, effort and the other config options, access mode)
-  // coming back from the daemon: its chip shows the pick until the call settles, then reads the
-  // snapshot, so a deferred echo would flash the old value (agent-pane-picks-hold.test.ts).
+  // A pick the person made (harness, model, effort, config options, access mode) coming back from the daemon: the
+  // chip shows the pick until the call settles, so a deferred echo would flash the old value (agent-pane-picks-hold.test.ts).
   if (!samePicks(drawn.summary, next.summary)) return true;
   return false;
 }
 
-/// Whether `next` changes the history above the rows: a new first row (a page prepended, or the oldest let
-/// go), more or less left to load, or the counts the room above the rows is sized from. O(1).
+/// Whether `next` changes the history above the rows: a new first row, more or less left to load, or the counts
+/// the room above is sized from. O(1).
 function olderHistoryMoved(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   return (
     drawn.rows[0]?.id !== next.rows[0]?.id ||
@@ -108,25 +97,22 @@ function samePicks(a: Summary, b: Summary): boolean {
   return true;
 }
 
-/// Whether the pane has a transition draw it has not committed yet. While it has, a running
-/// command's output does not go around the pane (liveToolOutput.ts): that store is read in sync
-/// renders, so an entry told from the pending snapshot's rows would leave the committed row
-/// without its newer output (its output would go back) until the draw commits. The output goes
-/// through the pane's draw instead, which React folds into the pending one.
+/// Whether the pane has an uncommitted transition draw. While it has, a running command's output skips the pane
+/// (liveToolOutput.ts): that store is read in sync renders, so an entry told from the pending rows would leave the
+/// committed row without its newer output until commit. The output goes through the pane's draw, which React folds
+/// into the pending one.
 ///
-/// A record that would draw the pane again while such a draw is pending waits for it (`owe`): once it
-/// commits, the newest record goes through the pane's bypasses from what that draw drew, and draws
-/// the pane again only if none takes it. Before, each one set the pane again, which restarts the
-/// pending transition, and every record until it committed (each thought chunk, each call) drew the
-/// whole pane too: 347 of 969 pane renders a replay window under load (bench replay-under-load
-/// RENDERS=1, `miss:…|pending`; goal renderer-main-busy).
+/// A record that would redraw the pane while one is pending waits (`owe`): on commit the newest record goes through
+/// the pane's bypasses from what that draw drew, and redraws only if none takes it. Before, each set restarted the
+/// pending transition and every record redrew the whole pane: 347 of 969 pane renders in a replay window under load
+/// (bench replay-under-load RENDERS=1, `miss:…|pending`; goal renderer-main-busy).
 export class PendingPaneDraw {
   private rows: readonly AcpmuxRow[] | undefined;
   private owed: (() => void) | undefined;
   get pending(): boolean {
     return this.rows !== undefined;
   }
-  /// The pane set `next` (urgent: at once, which overtakes any pending draw and what it owed).
+  /// The pane set `next` (urgent: at once, overtaking any pending draw and what it owed).
   drew(next: AcpmuxSnapshot, urgent: boolean): void {
     this.rows = urgent ? undefined : next.rows;
     if (urgent) {
@@ -134,7 +120,7 @@ export class PendingPaneDraw {
       releaseSettle(this);
     } else holdSettle(this);
   }
-  /// What runs once the pending draw commits; the newest replaces any before it.
+  /// Runs once the pending draw commits; the newest replaces earlier ones.
   owe(then: () => void): void {
     this.owed = then;
   }
@@ -147,7 +133,7 @@ export class PendingPaneDraw {
   committed(snapshot: AcpmuxSnapshot): void {
     if (snapshot.rows !== this.rows) return;
     this.rows = undefined;
-    // The live stores' news first (paneSettle.ts), then the record the draw owed.
+    // Live stores' news first (paneSettle.ts), then the owed record.
     releaseSettle(this);
     const owed = this.owed;
     this.owed = undefined;
@@ -155,8 +141,7 @@ export class PendingPaneDraw {
   }
 }
 
-/// Runs `draw` (the pane's `setSnapshot` of `next`) at once or as a transition, given the
-/// snapshot the pane last set (`drawn`), and records it in `pending`.
+/// Runs `draw` (the pane's `setSnapshot` of `next`) at once or as a transition, given the last-set `drawn`, and records it in `pending`.
 export function drawPaneSnapshot(
   drawn: AcpmuxSnapshot | undefined,
   next: AcpmuxSnapshot,
@@ -169,16 +154,12 @@ export function drawPaneSnapshot(
   else startTransition(draw);
 }
 
-/// `next` with each member that holds the same data as the one in `drawn` kept as `drawn`'s object,
-/// or `drawn` itself when every member does: a snapshot the client sends again with nothing the pane
-/// draws changed (a status read that lists the same peers, a reply that repeats the summary, the
-/// restored chat's open sends several) redraws nothing, and a member that did not change keeps its
-/// identity, so what the pane derives from it (memos, Session Info, the rows' layout) is not rebuilt.
-/// The comparison stops at the first difference and costs nothing for members that are the same
-/// object, which the ones the client kept are.
+/// `next` with each member holding the same data as `drawn`'s kept as `drawn`'s object, or `drawn` itself when all
+/// do: a resent snapshot with nothing changed (same peers, repeated summary, a restored chat's several opens)
+/// redraws nothing, and unchanged members keep identity so memos, Session Info and row layout are not rebuilt.
+/// Stops at the first difference; free for members that are the same object.
 ///
-/// Each member kept goes in `aliases` (`KeptMembers`), so the client's next snapshots, which still hold
-/// the client's object, read as the drawn one.
+/// Kept members go in `aliases` (`KeptMembers`) so the client's later snapshots, still holding its object, read as the drawn one.
 export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, aliases?: KeptMembers): AcpmuxSnapshot {
   if (drawn === next) return drawn;
   const before = drawn as unknown as Record<string, unknown>;
@@ -198,26 +179,21 @@ export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, al
   return (kept ?? after) as unknown as AcpmuxSnapshot;
 }
 
-/// The members `keepDrawnMembers` kept as the drawn object while the client holds another object with
-/// the same data, and what the pane reads them as from then on (`adopt`).
+/// Members `keepDrawnMembers` kept as the drawn object while the client holds another with the same data; the pane reads them so from then on (`adopt`).
 ///
-/// Every one-row path (streamedOnly.ts, liveToolOutput.ts `sameButRows`) compares the snapshot's other
-/// members by identity against what the pane drew. The client publishes a new object for a member once
-/// in a while with the same data (the permission client's state after a refresh, a queue or subagent
-/// views record rebuilt equal); the pane kept its drawn one, and from then on every streamed chunk
-/// differed from the drawn snapshot by that member, missed every one-row path and redrew the whole pane.
-/// The composer typing bench's WebKit L1 window (a reply streaming beside a running command, 1,500
-/// rows) drew the pane 161 times; 86 of those redraws differed only by `permissionGroups`, `queue` and
-/// `subagentViews` holding equal data, and a key typed meanwhile waited behind each one's render.
+/// Every one-row path (streamedOnly.ts, liveToolOutput.ts `sameButRows`) compares other members by identity with
+/// what the pane drew. The client sometimes publishes a new equal object (permission state after a refresh, rebuilt
+/// queue or subagent views); then every streamed chunk differed by that member, missed every one-row path and
+/// redrew the whole pane. The composer typing bench's WebKit L1 window (1,500 rows) drew the pane 161 times; 86
+/// differed only by equal `permissionGroups`, `queue` and `subagentViews`, each making a typed key wait.
 export class KeptMembers {
   private readonly kept = new Map<string, { client: unknown; drawn: unknown }>();
-  /// The pane drew `drawn` for `key` where the client sent `client`, which holds the same data.
+  /// The pane drew `drawn` for `key` where the client sent `client`, holding the same data.
   keep(key: string, client: unknown, drawn: unknown): void {
     if (key === "rows") return;
     this.kept.set(key, { client, drawn });
   }
-  /// `next` with each member still the client's object the pane kept another for read as that one,
-  /// else `next` itself. A member the client changed since drops its entry. O(kept members).
+  /// `next` with each member still the client's object (one the pane kept another for) read as the kept one. A member the client changed drops its entry. O(kept members).
   adopt(next: AcpmuxSnapshot): AcpmuxSnapshot {
     if (this.kept.size === 0) return next;
     const after = next as unknown as Record<string, unknown>;
@@ -229,7 +205,7 @@ export class KeptMembers {
     }
     return (adopted ?? next) as unknown as AcpmuxSnapshot;
   }
-  /// Another chat, or the pane stopped: nothing it drew stands for the client's objects.
+  /// Another chat, or the pane stopped: nothing drawn stands for the client's objects.
   clear(): void {
     this.kept.clear();
   }
