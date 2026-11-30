@@ -39,7 +39,8 @@ final class AppControl {
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
-        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) })
+        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
+        driveKeys: PerfProbes.foundation { [driver = PerfKeyDriver()] in driver.handle($0) })
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
