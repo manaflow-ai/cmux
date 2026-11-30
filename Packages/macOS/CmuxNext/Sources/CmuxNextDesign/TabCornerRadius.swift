@@ -56,7 +56,7 @@ extension Metrics {
     /// between the card and the strip (none under Floating Panes, where the card is the padded
     /// cell) plus the pill's inset in the strip (`layout.cornerPadding` when set), on the 2x
     /// pixel grid.
-    public static var tabStripCardInset: CGFloat { PaneChromeMetrics.current.tabGap(scale: 2) }
+    public static var tabStripCardInset: CGFloat { PaneChromeMetrics.currentResolved(scale: 2).tabGap }
 
     /// Corner radius of every tab pill, the strip's + and a tab's hover card: Chrome's tab radius
     /// on the tab's height (``chromeRowCornerRadius(height:)``; Lawrence 2026-11-11, "same roundness
