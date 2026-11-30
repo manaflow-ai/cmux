@@ -60,7 +60,9 @@ extension CloudStartChat {
         await CloudWait.firstList(loaded: { cloud.hasLoadedCurrentMachines }, signedIn: { cloud.isSignedIn }) { _ = await cloud.refresh() } // Rust's `list_wait`; the card shows the machine step meanwhile
         try await importKeptSends(cli)
         try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
-        let listed = cloud.listedMachineIDs
+        var listed = cloud.listedMachineIDs
+        // A pinned machine this list lacks is read by its own record before the send refuses it (``CloudMachineConfirm/session(_:listed:unread:)``; an unread one says why).
+        if let id = start.machine, !listed.contains(id), try await cloud.confirm.session(id, listed: true, unread: { CloudMove.Failure(message: $0, sendAgain: true) }) != nil { listed = cloud.listedMachineIDs }
         let ensureProject = CloudStartCore().ensuresProject(account: account, platform: cloud.configuration.artifactsAPIBaseURL(), production: cloud.auth.configuration.isProductionAuth)
         let reserved = start.machine == nil && start.environment == nil && start.reservationKey != nil
         async let installRead = { @MainActor in ensureProject || reserved ? try await cloud.installIdentity.installToken() : nil }()
