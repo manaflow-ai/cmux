@@ -18,6 +18,7 @@
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
+pub mod card;
 pub mod chief_names;
 pub mod computer;
 pub mod computer_lease;
@@ -99,6 +100,18 @@ pub const OPS: &[&str] = &[
     "computerAttached",
     "computerMachineStatus",
     "computerAgentActs",
+    // card and profile
+    "keepsHarness",
+    "harnessPick",
+    "modelPick",
+    "popupItems",
+    "modelMenuSelected",
+    "computerItems",
+    "nameCommit",
+    "primaryRow",
+    "profileGate",
+    "gateNote",
+    "profileControl",
 ];
 
 /// Runs `chief_settings.NAME`.
@@ -127,6 +140,9 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             computer::call(name, request)
         }
         name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
+        "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
+        | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
+        | "profileControl" => card::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }
