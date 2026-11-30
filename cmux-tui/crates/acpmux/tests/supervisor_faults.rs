@@ -587,7 +587,7 @@ fn update_handoff_the_daemon_waits_for_the_relaunched_app_and_follows_it() {
     let log = fs::read_to_string(dir.join("daemon.log")).unwrap_or_default();
     eprintln!(
         "update-handoff: stop line: {:?}",
-        log.lines().filter(|l| l.contains("its app quit")).last()
+        log.lines().filter(|l| l.contains("its app quit")).next_back()
     );
 }
 
