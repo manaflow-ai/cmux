@@ -19,13 +19,19 @@ use serde_json::{Value, json};
 #[path = "place_hub_health.rs"]
 mod hub_health;
 
-/// `{"work": "agent"|"build", "offInteractive": bool, "outdatedOk": bool}` →
-/// `placement::place`'s verdict. With `offInteractive` (a command-line `new` on a machine a
+/// `{"work": "agent"|"build", "harness": name, "offInteractive": bool, "outdatedOk": bool,
+/// "skip": [host]}` →
+/// `placement::place_demoting`'s verdict. With `offInteractive` (a command-line `new` on a machine a
 /// person works at, `cli/place.rs`), the machines the registry marks interactive
 /// (`placement::interactive`), this one included, are not candidates. With `outdatedOk` (a
 /// `session move`, which reaches the peer's own daemon over ssh), a peer whose only fault is a
 /// stale build (`placement::only_outdated`) stays a candidate, its host row marked
 /// `outdated: true` with the `refresh` command that updates it.
+/// `skip`: the machines whose remote chain already refused this one start (`cli/place.rs`
+/// `try_next`), out for the rest of it only. A peer whose chain refused a start lately goes
+/// after the others (`refusing`). `harness` (a family or profile; the default harness when absent):
+/// a host that cannot sign that harness in for a start from another machine is left out, in
+/// `down` with why (`placement::signed_in`).
 pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     let work = match params.get("work").and_then(Value::as_str) {
         Some("build") => Work::Build,
@@ -38,15 +44,35 @@ pub(super) async fn place(hub: &Hub, params: &Value) -> Value {
     if params.get("hubHealth").and_then(Value::as_bool) != Some(false) {
         hub_health::refresh(hub).await;
     }
-    let (mut candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
+    let (candidates, mut down, outdated) = candidates_with(hub, outdated_ok).await;
+    let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     let registry = crate::placement::load_registry();
+    let mut candidates = skipped(candidates, params.get("skip"), &mut down);
+    let family = hub.admission_family(params.get("harness").and_then(Value::as_str)).await;
+    candidates = crate::placement::signed_in(candidates, &family, &mut down);
     if off_interactive {
         candidates = off_interactive_hosts(candidates, registry.as_ref());
         down.retain(|(name, _)| !crate::placement::interactive(registry.as_ref(), name));
     }
-    let verdict = crate::placement::place(&candidates, registry.as_ref(), work);
+    let verdict = crate::placement::place_demoting(&candidates, &demoted, registry.as_ref(), work);
     let verdict = with_outdated(crate::placement::with_down(verdict, &down), &outdated);
     crate::shadow_admission::with_shadow("place", verdict, &candidates)
+}
+
+/// `candidates` without the ones `skip` names (`place`), each in `down` with why.
+fn skipped(
+    candidates: Vec<Candidate>,
+    skip: Option<&Value>,
+    down: &mut Vec<(String, String)>,
+) -> Vec<Candidate> {
+    let skip: Vec<String> = skip
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(crate::placement::canonical).collect())
+        .unwrap_or_default();
+    let (kept, out) =
+        leave_out(candidates, |name| skip.contains(&crate::placement::canonical(name)));
+    down.extend(out.into_iter().map(|n| (n, "its remote chain refused this start".to_owned())));
+    kept
 }
 
 /// `verdict` with each host `outdated` names marked `outdated: true` and its `refresh` command.
@@ -94,24 +120,33 @@ async fn this_machine(hub: &Hub) -> Candidate {
 
 /// `dispatch --host auto`'s pick (and the host a dispatch on a busy machine suggests): this
 /// machine and every connected peer `dispatch_hosts` keeps, weighed for `work`.
-pub(super) async fn pick(hub: &Hub, work: Work) -> Value {
+/// `harness`: as `place`'s, a host that cannot sign it in is left out.
+pub(super) async fn pick(hub: &Hub, work: Work, harness: Option<&str>) -> Value {
     let registry = crate::placement::load_registry();
     hub_health::refresh(hub).await;
     let (candidates, _) = candidates(hub).await;
+    let family = hub.admission_family(harness).await;
+    let candidates = crate::placement::signed_in(candidates, &family, &mut Vec::new());
     // A brief goes to its host's daemon over a direct link (`requests.rs` `dispatch_brief`):
     // a machine only the hub reaches takes none yet.
     let candidates: Vec<Candidate> = candidates.into_iter().filter(|c| !c.via_hub).collect();
+    let demoted = refusing(&candidates, &hub.start_refusals, crate::store::now_ms());
     // The shadow judges only the hosts the pick weighs, not the ones `dispatch_hosts` leaves out.
     let (weighed, _) = dispatch_hosts(candidates.clone(), registry.as_ref(), work);
-    let verdict = dispatch_place(candidates, registry.as_ref(), work);
+    let verdict = dispatch_place(candidates, &demoted, registry.as_ref(), work);
     crate::shadow_admission::with_shadow("pick", verdict, &weighed)
 }
 
-/// `placement::place` over the hosts `dispatch_hosts` keeps. With no pick, `why` also names
-/// the hosts it left out and why, which the verdict's `hosts` no longer lists.
-fn dispatch_place(candidates: Vec<Candidate>, registry: Option<&Value>, work: Work) -> Value {
+/// `placement::place_demoting` over the hosts `dispatch_hosts` keeps. With no pick, `why` also
+/// names the hosts it left out and why, which the verdict's `hosts` no longer lists.
+fn dispatch_place(
+    candidates: Vec<Candidate>,
+    demoted: &[(String, String)],
+    registry: Option<&Value>,
+    work: Work,
+) -> Value {
     let (kept, left_out) = dispatch_hosts(candidates, registry, work);
-    let mut v = crate::placement::place(&kept, registry, work);
+    let mut v = crate::placement::place_demoting(&kept, demoted, registry, work);
     if v.get("pick").is_some_and(Value::is_null) && !left_out.is_empty() {
         let why = v.get("why").and_then(Value::as_str).unwrap_or_default();
         let why = format!(
@@ -161,6 +196,23 @@ async fn candidates_with(
     let mut candidates = vec![this_machine(hub).await];
     candidates.extend(peers);
     (candidates, down, outdated)
+}
+
+/// The `peers` whose own remote chain refused a start while that record is fresh at `now_ms`
+/// (`start_refusals.rs`), each with the refusal and its time: the pick puts them after every
+/// other host but still weighs them (`placement::place_demoting`).
+fn refusing(
+    peers: &[Candidate],
+    refusals: &crate::start_refusals::StartRefusals,
+    now_ms: u64,
+) -> Vec<(String, String)> {
+    peers
+        .iter()
+        .filter_map(|peer| {
+            let r = refusals.fresh(&peer.name, now_ms)?;
+            Some((peer.name.clone(), crate::start_refusals::line(&r, now_ms)))
+        })
+        .collect()
 }
 
 /// Peer rows split into candidates and the names of the others with why
@@ -230,6 +282,55 @@ pub(super) async fn subsession_host(
     let verdict = crate::placement::place(&here, crate::placement::load_registry().as_ref(), work);
     let verdict = crate::shadow_admission::with_shadow("subsession", verdict, &here);
     placed_here(&verdict).map(Some)
+}
+
+/// What a `start_session` asks that decides where it may run (`subsession_off_here`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SubsessionAsk {
+    /// A `host` was named (`local`, this machine, `auto`, another): kept as today.
+    pub host: bool,
+    /// The caller is an agent session, not the person (the app).
+    pub agent: bool,
+    /// A `cwd` or `worktree: true`: the work is this machine's checkout.
+    pub here_files: bool,
+    /// An explicit `fork: true` or a named `parent`: the family lives on this daemon.
+    pub fork: bool,
+}
+
+/// Off switch for `subsession_off_here`: `ACPMUX_SUBSESSION_PLACE=0`.
+pub(super) fn subsession_place_off() -> bool {
+    std::env::var("ACPMUX_SUBSESSION_PLACE").is_ok_and(|v| v.trim() == "0")
+}
+
+/// Whether an agent's sub-session start goes to a fleet host instead of this daemon: this
+/// machine is one a person works at (`placement::interactive`, registry-driven: no registry,
+/// no change) and the ask names nothing that binds it here (`SubsessionAsk`). `new` already
+/// does this for a command-line start (`cli/place.rs` `new_target`); agents' helpers did not,
+/// so every coordinator's helpers ran on the person's Mac.
+pub(super) fn subsession_off_here(
+    registry: Option<&Value>,
+    here: &str,
+    ask: SubsessionAsk,
+    off: bool,
+) -> bool {
+    !off && ask.agent
+        && !ask.host
+        && !ask.here_files
+        && !ask.fork
+        && crate::placement::interactive(registry, here)
+}
+
+/// The fleet host `pick` places `work` on, off this machine; `None` when it places it here or
+/// finds none (the start then stays here, as before).
+pub(super) async fn fleet_host(hub: &Hub, work: Work, harness: Option<&str>) -> Option<String> {
+    fleet_pick(&pick(hub, work, harness).await)
+}
+
+fn fleet_pick(v: &Value) -> Option<String> {
+    if v.get("local").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    v.get("pick").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 /// The placed line of a verdict on this machine alone, or why it has no room.
@@ -382,6 +483,22 @@ fn chat_target(target: &Value) -> Option<Room> {
 #[cfg(test)]
 #[path = "place_chat_tests.rs"]
 mod place_chat_tests;
+
+/// `dispatch --host auto`: the placement engine's pick for the brief, `None` for this machine,
+/// or why no host has room.
+pub(super) async fn auto_host(
+    hub: &Hub,
+    brief: &str,
+    harness: Option<&str>,
+) -> Result<Option<String>, String> {
+    let v = pick(hub, brief_work(brief), harness).await;
+    let why = v.get("why").and_then(Value::as_str).unwrap_or_default().to_owned();
+    match v.get("pick").and_then(Value::as_str) {
+        Some(_) if v.get("local").and_then(Value::as_bool) == Some(true) => Ok(None),
+        Some(name) => Ok(Some(name.to_owned())),
+        None => Err(why),
+    }
+}
 
 #[cfg(test)]
 #[path = "place_tests.rs"]

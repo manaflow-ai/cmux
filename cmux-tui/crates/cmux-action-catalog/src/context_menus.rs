@@ -249,9 +249,11 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
     // a group"; under More it was not found). Send Message… (u5402) opens the Chief's chat about
     // this workspace. Rename and the color row open the menu as its name field and swatches
     // (Leo 2026-10-20: "like Chrome"). Archive sits in the closing section just above Close
-    // (#48536).
+    // (#48536). Mark as Read / Mark as Unread follow Pin, as in classic (#44931); the App shows the
+    // one that fits the row's unread dot.
     ("workspaceRow", Essentials {
-        top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"), C("palette.workspaceColor"),
+        top: &[A("renameWorkspace"), A("palette.toggleWorkspacePin"),
+               A("palette.markWorkspaceRead"), A("palette.markWorkspaceUnread"), C("palette.workspaceColor"),
                A("workspace.newBelow"), A("home.messageAbout"), Entry::Folder("move", Vec::new())],
         group: &[C("moveWorkspaceToGroup"), A("groupSelectedWorkspaces"), A("removeWorkspaceFromGroup")],
         close: &["workspace.toggleArchive", "closeWorkspace"],

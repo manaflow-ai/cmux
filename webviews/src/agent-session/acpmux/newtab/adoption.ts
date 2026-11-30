@@ -114,34 +114,29 @@ export function injectedNewTabContext(): NewTabHost | undefined {
 /// field, empty list) at first render and the rows fill in after. Calls `onContext` once with the
 /// context; `applied` turns true so the handshake keeps what the page did since (a left page stays
 /// left). A page that rendered first with the injected context (`injectedNewTabContext`) does
-/// not ask. `onSettled` runs once the host answered either way (or refused): the page then knows
-/// whether it is a New Tab page.
+/// not ask. The read never says the page is a chat: the chat view is opt-in (App `optsIntoChat`), so a
+/// reply with no New Tab and a refused read are the same no-op (ask-acaf57cddd).
 export function useEarlyNewTabContext(
   callNative: (method: string) => Promise<unknown>,
   onContext: (host: NewTabHost) => void,
-  onSettled?: () => void,
 ): { readonly current: boolean } {
   const [applied] = useState(() => ({ current: injectedNewTabContext() !== undefined }));
   useEffect(() => {
     if (applied.current) return;
     let cancelled = false;
-    void callNative("newTab.context").then(
-      (reply) => {
+    void callNative("newTab.context")
+      .then((reply) => {
         const host = cancelled ? undefined : newTabHost({ newTab: (reply as { newTab?: unknown } | null)?.newTab });
         if (host && !applied.current) {
           applied.current = true;
           onContext(host);
         }
-        if (!cancelled) onSettled?.();
-      },
-      () => {
-        if (!cancelled) onSettled?.();
-      },
-    );
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [callNative, onContext, onSettled, applied]);
+  }, [callNative, onContext, applied]);
   return applied;
 }
 

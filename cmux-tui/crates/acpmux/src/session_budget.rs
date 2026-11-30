@@ -14,7 +14,8 @@
 //! env, then the default below; 0 turns one off:
 //! - memory: `ACPMUX_SESSION_MEMORY_MB`, default RAM / lanes x [`LANE_HEADROOM`], at least
 //!   [`MEMORY_FLOOR`] and at most half the RAM (half the RAM, as before, with no lane cap);
-//!   `MemoryHigh` 9/10 of it (`ACPMUX_SESSION_MEMORY_HIGH_MB`).
+//!   `MemoryHigh` 9/10 of it on a host with swap, none without (`ACPMUX_SESSION_MEMORY_HIGH_MB`);
+//!   a task scope's at most the session's total less [`HARNESS_RESERVE`] ([`task_memory_max`]).
 //! - lanes: `session.lanes`, else `ACPMUX_HOST_LANES`, else this host's fleet-registry.json
 //!   `lanes.max_lanes` (read once per daemon), else none.
 //! - CPU: `ACPMUX_SESSION_CPU_WEIGHT` (default 50, systemd's is 100) and a ceiling
@@ -74,6 +75,10 @@ pub(crate) const VERSION: u64 = 4;
 pub(crate) const LANE_HEADROOM: u64 = 2;
 /// The least memory a session's default ceiling gives, however many lanes share the host.
 pub(crate) const MEMORY_FLOOR: u64 = 2 << 30;
+/// What a session's task scopes leave its harness scope (the agent, its MCP servers and the
+/// commands it runs itself) under the session's total ([`task_memory_max`]): a Claude or Codex
+/// harness runs at 0.3-1 GB.
+pub(crate) const HARNESS_RESERVE: u64 = 2 << 30;
 /// The default CPU ceiling, a percent of the machine.
 pub(crate) const CPU_QUOTA_PCT: u64 = 75;
 /// The default CPU and IO weights (systemd's own are 100).
@@ -301,8 +306,14 @@ impl Budget {
         let knob = |key: &str| get(key).and_then(|v| v.trim().parse::<u64>().ok());
         let mb = |n: u64| n.saturating_mul(MIB);
         let memory_max = knob("ACPMUX_SESSION_MEMORY_MB").map_or_else(|| memory_default(host), mb);
-        // Throttled (reclaim, slower allocation) a little before it is killed.
-        let high = knob("ACPMUX_SESSION_MEMORY_HIGH_MB").map_or(memory_max / 10 * 9, mb);
+        // Throttled (reclaim, slower allocation) a little before it is killed, where there is
+        // swap to push to. Without swap a scope over `MemoryHigh` is throttled without end and
+        // never reaches `MemoryMax` ([`task_budget`]), and a harness scope holds the agent itself:
+        // fs-agent-lane-19, 2026-11-29, a session's harness scope sat at its 15.2 GB throttle (14.3
+        // GB peak, 964k `high` events in a neighbor) while tsgolint in it grew, so the agent stalled
+        // with it until the session was ended, instead of the kernel ending tsgolint at `MemoryMax`.
+        let high = knob("ACPMUX_SESSION_MEMORY_HIGH_MB")
+            .map_or(if host.swap == 0 { 0 } else { memory_max / 10 * 9 }, mb);
         let memory_high = if memory_max > 0 { high.min(memory_max) } else { high };
         let swap_max = knob("ACPMUX_SESSION_SWAP_MB").map_or(host.swap / 4, mb);
         let cpu_weight = knob("ACPMUX_SESSION_CPU_WEIGHT")
@@ -545,10 +556,25 @@ pub(crate) fn task_budget_from(get: &dyn Fn(&str) -> Option<String>, host: &Host
     if let Some(w) = class_weight(get, TASK_CLASS_WEIGHT) {
         budget.cpu_weight = w;
     }
-    if host.swap == 0 && get("ACPMUX_SESSION_MEMORY_HIGH_MB").is_none() {
-        budget.memory_high = 0;
-    }
+    // No default `MemoryHigh` without swap comes from `Budget::read`, as for every scope.
+    budget.memory_max =
+        task_memory_max(budget.memory_max, session_total_from(get, host, &budget).memory_max);
     budget
+}
+
+/// A task scope's memory ceiling: its own, but never so close to its session's total that one
+/// build or lint takes the memory the session's agent runs in. The task is ended in its own
+/// scope at this ceiling with [`HARNESS_RESERVE`] (at most half the total) still free for the
+/// harness scope beside it. fs-agent-lane-19, 2026-11-29: a session's task scopes and harness
+/// scope each had the session's whole 16.9 GB, so a `bun` bench (3.6 GB) and tsgolint runs (up to
+/// 6 GB each) filled the session's slice together and the kernel ended processes across it, 9
+/// OOM kills in 6 h. A total that is off (0) leaves the ceiling as it is.
+pub(crate) fn task_memory_max(own: u64, total: u64) -> u64 {
+    if total == 0 {
+        return own;
+    }
+    let cap = total - HARNESS_RESERVE.min(total / 2);
+    if own == 0 { cap } else { own.min(cap) }
 }
 
 /// This machine's [`Host`]. The registry is read once per process; the rest is cheap.
