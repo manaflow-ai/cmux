@@ -18,11 +18,13 @@ pub const FORK_TIMEOUT_MS: u64 = 90_000;
 /// The reply's `fallback`: the `placement` to start on when the fork does not happen, and `line`
 /// when that start is a fresh Cloud machine.
 pub fn fallback(placement: &Value) -> Value {
-    let mut out = json!({"placement": placement, "forkTimeoutMs": FORK_TIMEOUT_MS});
+    let mut out = serde_json::Map::new();
+    out.insert("placement".into(), placement.clone());
+    out.insert("forkTimeoutMs".into(), json!(FORK_TIMEOUT_MS));
     if is_cold(placement) {
-        out["line"] = json!(COLD_LINE);
+        out.insert("line".into(), json!(COLD_LINE));
     }
-    out
+    Value::Object(out)
 }
 
 /// A placement on Cloud is a machine taken for this chat: with no fork, a fresh one.
