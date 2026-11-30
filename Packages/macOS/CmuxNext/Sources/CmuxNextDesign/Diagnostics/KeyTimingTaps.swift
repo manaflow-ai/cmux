@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextWakeups
+import CmuxNextCompat
 
 /// The two main-thread taps a key-latency measure reads (`perf.input_latency`, `perf.drive.keys`): the end of each
 /// main run-loop turn, after its Core Animation commit, and each key-down the app dispatches, before it handles it.
