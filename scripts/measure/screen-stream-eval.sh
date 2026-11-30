@@ -25,6 +25,7 @@ ocr_host_crop="" ocr_viewer_crop="" ocr_calibration=""
 video_path="" video_sha=""
 netem_rtt_ms="" netem_loss_pct=0 netem_seed=1
 stage_table="" stage_table_no_signin="" seed_grants=0
+granted_step="" granted_args=""
 for arg in "$@"; do
   case "$arg" in
     targets=*) targets="${arg#targets=}" ;;
@@ -64,6 +65,12 @@ for arg in "$@"; do
     # lacks Screen Recording or Accessibility, write the two rows a person's console grant makes
     # (launcher/seed-grants.sh), so a new fleet Mac needs no console step. Printed, never silent.
     seed-grants=*) seed_grants="${arg#seed-grants=}" ;;
+    # granted-step=NAME granted-args=FILE: in place of the targets, run scripts/measure/NAME.sh --granted FILE under
+    # the same grant check and launcher, for a measure step whose own tool captures the screen and posts keys
+    # (claude-code-key-latency.sh: a step's processes hold neither grant on a fleet Mac). NAME is one of the list
+    # below, never a path.
+    granted-step=*) granted_step="${arg#granted-step=}" ;;
+    granted-args=*) granted_args="${arg#granted-args=}" ;;
     # tools-only=1: build the rd tools for prebuilt= into artifacts/screen-stream-eval/tools.tar.gz, and stop.
     tools-only=*) tools_only="${arg#tools-only=}" ;;
     # Apple always requires a fresh source marker. Other displayed viewers may
@@ -89,6 +96,12 @@ for arg in "$@"; do
   esac
 done
 [[ "$samples" =~ ^[0-9]+$ ]] || { echo "screen-stream-eval.sh: samples= is a number" >&2; exit 2; }
+case "$granted_step" in
+  "") [[ -z "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= goes with granted-step=" >&2; exit 2; } ;;
+  claude-code-key-latency)
+    [[ "$granted_args" == /* && -f "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= is the absolute path of a file" >&2; exit 2; } ;;
+  *) echo "screen-stream-eval.sh: granted-step= is claude-code-key-latency" >&2; exit 2 ;;
+esac
 [[ "$input_frame_now" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: input-frame-now= is 0 or 1" >&2; exit 2; }
 [[ "$ltr" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: ltr= is 0 or 1" >&2; exit 2; }
 [[ -z "$netem_rtt_ms" || "$netem_rtt_ms" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "screen-stream-eval.sh: netem-rtt-ms= is non-negative milliseconds" >&2; exit 2; }
@@ -574,6 +587,13 @@ if ! granted "$grants"; then
   finish "the step's processes lack Screen Recording or Accessibility on this worker ($grants)"
   exit 3
 fi
+# granted-step=: that step's own run in place of the targets, inside this process's grants.
+if [[ -n "$granted_step" ]]; then
+  status=0
+  bash "$root/scripts/measure/$granted_step.sh" --granted "$granted_args" || status=$?
+  finish "granted-step=$granted_step: its own report holds the numbers (exit $status)"
+  exit "$status"
+fi
 # stage-table=: the stage ledger in place of the targets, both halves inside this process's grants.
 if [[ -n "$stage_table" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"
@@ -644,12 +664,18 @@ view() {
   return "$vrc"
 }
 # view_why: ": REASON" from the last view's stderr (its last lines, at most 600 characters, with no
-# pairing link, QR code or vnc:// password), or nothing.
+# pairing link, QR code or vnc:// password), or nothing. Error lines come first: osascript's
+# "-:START:END: execution error: ... (-NNNN)" and the target's "apple-high: ...; next: ..." lines
+# are what name the cause, and a bare tail hid them behind lines of AppleScript source, as
+# "window 1 failed: end repeat end tell return missing value end quality_item_of OSA" did
+# (ssqc-0001, 2026-11-30). With no error-shaped line, the last 6 lines as before.
 view_why() {
-  local errf="$EVAL_STATE/view.err" why
+  local errf="$EVAL_STATE/view.err" why clean errs
   [[ -s "$errf" ]] || return 0
-  why=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g' |
-    tail -n 6 | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
+  clean=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g')
+  errs=$(printf '%s\n' "$clean" | grep -E -i '(execution|syntax|script) error|error:|\(-[0-9]{3,5}\)|; next:|refused|not allowed|not authori[sz]ed|denied' | tail -n 3 || true)
+  [[ -n "$errs" ]] || errs=$(printf '%s\n' "$clean" | tail -n 6)
+  why=$(printf '%s\n' "$errs" | sed -E 's/^[[:space:]]+//' | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
   [[ -n "$why" ]] && printf ': %s' "$why"
   return 0
 }
