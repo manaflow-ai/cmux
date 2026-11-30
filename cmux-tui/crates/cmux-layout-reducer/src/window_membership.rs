@@ -124,12 +124,8 @@ pub fn place(facts: &PlaceFacts) -> PlacePlan {
     }
     let mut pending = facts.pending.clone();
     // background ⊆ pending.
-    let mut background: BTreeSet<String> = facts
-        .background
-        .iter()
-        .filter(|id| pending.contains_key(*id))
-        .cloned()
-        .collect();
+    let mut background: BTreeSet<String> =
+        facts.background.iter().filter(|id| pending.contains_key(*id)).cloned().collect();
     let mut quiet: BTreeSet<String> = facts.quiet.iter().cloned().collect();
     let agent_only: HashSet<&str> = facts.agent_only.iter().map(String::as_str).collect();
     let unopened = unopened_cloud(
@@ -333,9 +329,7 @@ pub fn hand_off_key(facts: &HandOffFacts) -> Option<String> {
         .iter()
         .find(|id| controlled.contains(id.as_str()))
         .cloned()
-        .or_else(|| {
-            facts.recency.iter().find(|w| w.controlled && w.visible).map(|w| w.id.clone())
-        })
+        .or_else(|| facts.recency.iter().find(|w| w.controlled && w.visible).map(|w| w.id.clone()))
 }
 
 // MARK: Sync
@@ -387,7 +381,9 @@ pub fn sync_plan(facts: &SyncFacts) -> SyncPlan {
     let make = facts
         .windows
         .iter()
-        .filter(|(id, open)| *open && !controlled.contains(id.as_str()) && !deferred.contains(id.as_str()))
+        .filter(|(id, open)| {
+            *open && !controlled.contains(id.as_str()) && !deferred.contains(id.as_str())
+        })
         .map(|(id, _)| id.clone())
         .collect();
     let closing: Vec<&ControllerFacts> = facts
@@ -402,7 +398,12 @@ pub fn sync_plan(facts: &SyncFacts) -> SyncPlan {
         .filter(|id| !open.contains_key(id.as_str()) && Some(id.as_str()) != launch)
         .cloned()
         .collect();
-    SyncPlan { make, close: closing.into_iter().map(|c| c.id.clone()).collect(), closed_key, drop_states }
+    SyncPlan {
+        make,
+        close: closing.into_iter().map(|c| c.id.clone()).collect(),
+        closed_key,
+        drop_states,
+    }
 }
 
 // MARK: Selection repair
@@ -510,7 +511,11 @@ pub fn respond(operation: &str, request: &[u8]) -> Option<Value> {
             let facts: UnopenedFacts = read(request)?;
             let opened: HashSet<&str> = facts.opened.iter().map(String::as_str).collect();
             let agent_only: HashSet<&str> = facts.agent_only.iter().map(String::as_str).collect();
-            let ids = unopened_cloud(&facts.machines, |id| opened.contains(id), |id| !agent_only.contains(id));
+            let ids = unopened_cloud(
+                &facts.machines,
+                |id| opened.contains(id),
+                |id| !agent_only.contains(id),
+            );
             json!({ "unopened": ids })
         }
         "membership_place" => json!(place(&read(request)?)),

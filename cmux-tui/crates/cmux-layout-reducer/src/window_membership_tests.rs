@@ -35,7 +35,11 @@ fn s(v: &[&str]) -> Vec<String> {
 // MARK: Swift transliterations
 
 /// `Set(machines.filter { !$0.contains { opened($0) && opensMachine($0) } }.joined().filter { !opened($0) })`
-fn swift_unopened(machines: &[Vec<String>], opened: &HashSet<String>, agent_only: &HashSet<String>) -> BTreeSet<String> {
+fn swift_unopened(
+    machines: &[Vec<String>],
+    opened: &HashSet<String>,
+    agent_only: &HashSet<String>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for m in machines {
         let mut any = false;
@@ -182,7 +186,17 @@ fn random_place(rng: &mut Rng) -> PlaceFacts {
         cloud.push(rest.drain(..n).collect());
     }
     let agent_only = rng.subset(&workspaces, 20);
-    PlaceFacts { live, owned, open_windows, pending, background, quiet, incognito_homes, cloud, agent_only }
+    PlaceFacts {
+        live,
+        owned,
+        open_windows,
+        pending,
+        background,
+        quiet,
+        incognito_homes,
+        cloud,
+        agent_only,
+    }
 }
 
 fn random_hold(rng: &mut Rng) -> HoldFacts {
@@ -253,8 +267,14 @@ fn unopened_matches_the_swift_for_random_machines() {
 fn is_dead_matches_the_swift_for_every_fact() {
     for bits in 0u32..1 << 10 {
         let b = |i: u32| bits & (1 << i) != 0;
-        let seen = b(9).then(|| SeenMachine { has_daemon: b(4), daemon_loaded: b(5), cloud: b(6), machine_left: b(7) });
-        let facts = DeadFacts { claimed: b(0), known: b(1), seen, local_loaded: b(2), cloud_settled: b(3) };
+        let seen = b(9).then(|| SeenMachine {
+            has_daemon: b(4),
+            daemon_loaded: b(5),
+            cloud: b(6),
+            machine_left: b(7),
+        });
+        let facts =
+            DeadFacts { claimed: b(0), known: b(1), seen, local_loaded: b(2), cloud_settled: b(3) };
         assert_eq!(is_dead(&facts), swift_is_dead(&facts), "{bits:#b}");
     }
 }
@@ -334,7 +354,8 @@ fn a_foreground_claim_opens_its_machine() {
 fn a_landed_claim_is_selected_and_cleared() {
     let facts = HoldFacts {
         live: s(&["a", "b"]),
-        placements: [("a".to_string(), "w1".to_string()), ("b".to_string(), "w1".to_string())].into(),
+        placements: [("a".to_string(), "w1".to_string()), ("b".to_string(), "w1".to_string())]
+            .into(),
         pending: [("a".to_string(), "w1".to_string())].into(),
         background: s(&["a"]),
         ..Default::default()
@@ -387,8 +408,14 @@ fn a_claim_for_a_window_awaiting_the_restore_waits() {
 #[test]
 fn a_cloud_workspace_survives_a_disconnected_cloud() {
     // P-AUSTIN B7b: no daemon this run is not gone unless the machine left the account.
-    let seen = SeenMachine { has_daemon: false, daemon_loaded: false, cloud: true, machine_left: false };
-    let facts = DeadFacts { seen: Some(seen), local_loaded: true, cloud_settled: true, ..Default::default() };
+    let seen =
+        SeenMachine { has_daemon: false, daemon_loaded: false, cloud: true, machine_left: false };
+    let facts = DeadFacts {
+        seen: Some(seen),
+        local_loaded: true,
+        cloud_settled: true,
+        ..Default::default()
+    };
     assert!(!is_dead(&facts));
 }
 
@@ -422,7 +449,12 @@ fn without_a_receiver_the_key_goes_to_the_most_recent_visible_window() {
 #[test]
 fn sync_keeps_the_launch_window_and_closes_the_rest() {
     let facts = SyncFacts {
-        windows: vec![("open".into(), true), ("closed".into(), false), ("new".into(), true), ("later".into(), true)],
+        windows: vec![
+            ("open".into(), true),
+            ("closed".into(), false),
+            ("new".into(), true),
+            ("later".into(), true),
+        ],
         controllers: vec![
             ControllerFacts { id: "open".into(), key: false },
             ControllerFacts { id: "closed".into(), key: true },
@@ -493,13 +525,17 @@ fn every_op_answers_over_json() {
     assert_eq!(place["placements"], json!({ "a": "w" }));
     let hold = respond(
         "membership_hold",
-        json!({ "live": ["a"], "placements": { "a": "w" }, "pending": { "a": "w" } }).to_string().as_bytes(),
+        json!({ "live": ["a"], "placements": { "a": "w" }, "pending": { "a": "w" } })
+            .to_string()
+            .as_bytes(),
     )
     .unwrap();
     assert_eq!(hold["preferred"], json!({ "w": ["a"] }));
     assert_eq!(respond("membership_is_dead", b"{}"), Some(json!({ "dead": false })));
     assert_eq!(respond("membership_hand_off_key", b"{}"), Some(json!({ "window": null })));
-    let sync = respond("membership_sync_plan", json!({ "windows": [["a", true]] }).to_string().as_bytes()).unwrap();
+    let sync =
+        respond("membership_sync_plan", json!({ "windows": [["a", true]] }).to_string().as_bytes())
+            .unwrap();
     assert_eq!(sync["make"], json!(["a"]));
     let wanted = respond("membership_repair_wanted", b"{}").unwrap();
     assert_eq!(wanted, json!({ "wanted": [], "gone": false }));
