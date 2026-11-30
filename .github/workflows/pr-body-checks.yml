@@ -99,6 +99,7 @@ jobs:
             .github/cloud-backend-paths.json
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             scripts/ci/ci_steps.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py

@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "turn.tryAnotherApproach" : {
-      "comment" : "Agent pane: turn action that branches the latest turn onto a forked Cloud machine",
+    "turn.workedUntimed" : {
+      "comment" : "Agent pane: label of a finished turn's fold when its time and call count are unknown (history paged in mid-turn); one word, never an empty fold line",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "جرّب نهجًا آخر"
+            "value" : "عمل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Probaj drugi pristup"
+            "value" : "Radilo"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prøv en anden tilgang"
+            "value" : "Arbejdede"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Anderen Ansatz versuchen"
+            "value" : "Gearbeitet"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Try another approach"
+            "value" : "Worked"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Probar otro enfoque"
+            "value" : "Trabajó"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Essayer une autre approche"
+            "value" : "A travaillé"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prova un altro approccio"
+            "value" : "Ha lavorato"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "別の方法を試す"
+            "value" : "作業しました"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "សាកល្បងវិធីផ្សេង"
+            "value" : "បានធ្វើការ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "다른 방법 시도"
+            "value" : "작업함"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Prøv en annen tilnærming"
+            "value" : "Jobbet"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Spróbuj innego podejścia"
+            "value" : "Pracował"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Tentar outra abordagem"
+            "value" : "Trabalhou"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Попробовать другой подход"
+            "value" : "Работал"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ลองวิธีอื่น"
+            "value" : "ทำงานแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Başka bir yaklaşım dene"
+            "value" : "Çalıştı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Спробувати інший підхід"
+            "value" : "Працював"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Thử cách khác"
+            "value" : "Đã làm việc"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "尝试其他方法"
+            "value" : "已工作"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "嘗試其他方法"
+            "value" : "已工作"
           }
         }
       }
