@@ -1,7 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
 import CmuxNextControl
-import CmuxNextFocusUI
 import CmuxNextSettings
 
 /// `debug.key {"sequence": [...]}` (DEBUG builds): a keyboard's raw
@@ -43,7 +42,9 @@ extension DebugKey {
                                                        probeSeconds: probe.flatMap { NSEvent(cgEvent: $0)?.timestamp }) else {
             return .object(["error": .string("no event timestamp to start the sequence from")])
         }
-        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { [weak addressee] in NSEvent.postKey($0, addressedTo: addressee, ticksPerSecond: stamp.ticksPerSecond) }
+        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { [weak addressee] cgEvent in
+            if let event = stamp.keyEvent(from: cgEvent, addressedTo: addressee) { NSApp.postEvent(event, atStart: false) }
+        }
         return sequence.scheduledReply(stamp: stamp, keyWindow: keyWindow, delivery: addressee == nil ? .keyWindow : .addressed)
     }
 
@@ -67,8 +68,7 @@ extension DebugKey {
         }
         shell.orderFrontRegardless()
         window.makeKey()
-        let delivery = DebugKeySequence.Delivery(becameKey: NSApp.keyWindow === window || window.isKeyWindow, appActive: NSApp.isActive,
-                                                 addressWhenInactive: params["address_when_inactive"]?.boolValue == true)
+        let delivery = DebugKeySequence.Delivery(of: window, addressWhenInactive: params["address_when_inactive"]?.boolValue == true)
         addressee = delivery == .addressed ? window : nil
         return delivery != nil ? nil : "the \(wanted) window did not become key (app active: \(NSApp.isActive))"
     }

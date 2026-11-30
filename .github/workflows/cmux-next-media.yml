@@ -116,8 +116,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   route:
@@ -133,6 +133,8 @@ jobs:
     outputs:
       runs_on: ${{ steps.pick.outputs.runs_on }}
       reason: ${{ steps.pick.outputs.reason }}
+      # The Xcode the tour builds both trees with (cmux_next_media_runner.py tour_xcode_app()).
+      xcode_app: ${{ steps.pick.outputs.xcode_app }}
       wanted: ${{ steps.decide.outputs.wanted }}
       # The What's New clips a nightly tip records (whats-new-clips.py plan): the plan as compact JSON and
       # the commit its tip highlights' befores are recorded on.
@@ -255,6 +257,22 @@ jobs:
       # tour past PLAN_LIMIT left them waiting, or their spec came later), so it reads that much history:
       # commits and trees only, the highlights it reads are in the sparse checkout. Best effort: a failed
       # plan records no clips and leaves the pick as it was.
+      # The Xcode the tour builds both trees with: the pin when its gui or session labels have runners, else
+      # the newest Xcode the tip builds with that has them (cmux_next_media_runner.py tour_xcode_app()).
+      # Runs 46407060369 and 46409970234 (2026-11-30) pinned 27.2 with only xcode-26.6 gui runners and
+      # skipped the tour. The plan reads it too: an Xcode older than the before floor's builds those trees.
+      - name: Pick the tour's Xcode
+        id: xcode
+        if: ${{ steps.decide.outputs.wanted == 'true' }}
+        continue-on-error: true
+        env:
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
+          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
+          PR_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+          SAME_REPO: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" --xcode-only
+
       - name: Plan the What's New clips
         id: clips
         # Also on a tip under the gap: a clip still waiting tours it anyway (the hold step below).
@@ -265,6 +283,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base_sha || steps.last_toured.outputs.base || github.event.before }}
           HEAD: ${{ github.sha }}
+          TOUR_XCODE: ${{ steps.xcode.outputs.xcode_app }}
         run: |
           set -euo pipefail
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE" != 0000000000000000000000000000000000000000 ]] \
@@ -275,7 +294,7 @@ jobs:
           # The previous tip is in that history; a depth-1 fetch of it would cut the history at it.
           git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
           python3 scripts/cmux-next/media/whats-new-clips.py plan --app mac --base "$BASE" --head "$HEAD" \
-            --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" | tee /dev/stderr
+            --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" ${TOUR_XCODE:+--xcode "$TOUR_XCODE"} | tee /dev/stderr
           echo "plan=$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$RUNNER_TEMP/clips-plan.json")" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
@@ -303,13 +322,15 @@ jobs:
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+          # The tour's Xcode the plan used (steps.xcode), else the pin.
+          PR_XCODE_APP: ${{ steps.xcode.outputs.xcode_app || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '') }}
           # A batch dispatch (docs/ci/cmux-next-batch.md#groups) tours a branch of this repository.
           SAME_REPO: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
           FORCE_MAC: ${{ contains(github.event.pull_request.labels.*.name, 'media-tour-mac') }}
           # A planned clip needs both apps whatever the paths say.
           CLIPS_PLAN: ${{ steps.clips.outputs.plan }}
         run: |
+          set -o pipefail
           force=()
           if [ "$FORCE_MAC" = true ]; then force=(--force-mac); fi
           if [ -n "$CLIPS_PLAN" ] && [ "$CLIPS_PLAN" != "[]" ]; then
@@ -317,7 +338,14 @@ jobs:
             force=(--force-mac)
           fi
           python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" \
-            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}"
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}" | tee "$RUNNER_TEMP/pick.txt"
+          # No Xcode has gui or session runners: a nightly fails loud with the operator command (a pull
+          # request's comment carries it as the reason, so its route still hands the tour off).
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && grep -q '^runs_on=$' "$RUNNER_TEMP/pick.txt" \
+              && grep -q 'set-owned-slots.sh' "$RUNNER_TEMP/pick.txt"; then
+            echo "::error title=media tour::$(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")"
+            exit 1
+          fi
 
   tour:
     name: Tour the app
@@ -347,7 +375,7 @@ jobs:
       # What's New clips recorded on a nightly tip (the whats-new-clips job publishes them).
       clips: ${{ steps.clips.outputs.count }}
     env:
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ needs.route.outputs.xcode_app || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '') }}
       # GhosttyKit comes prebuilt; the ghostty CLI helper zig build is skipped.
       CMUX_SKIP_ZIG_BUILD: "1"
       CMUX_GHOSTTYKIT_PREPROVISIONED: "1"
@@ -503,7 +531,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
