@@ -56,7 +56,7 @@ def codex_login(now: float | None = None) -> str:
     # acpmux's chatgpt.import (chatgpt/import.rs) reads the ID token unverified but needs its `aud` to name Codex's
     # OAuth client (CODEX_CLIENT_ID) and a `sub`: without them run 46450289766 stopped at "import codex chatgpt
     # connection" on staging and prod.
-    claims = {"aud": [CODEX_CLIENT_ID], "sub": f"proofstub|{seed[:12]}",
+    claims = {"aud": CODEX_CLIENT_ID, "sub": f"proofstub|{seed[:12]}",
               "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
