@@ -28,6 +28,14 @@ if [ "$1" = "workflow" ]; then
     *) echo "HTTP 422: Workflow does not have 'workflow_dispatch' trigger" >&2; exit 1 ;;
   esac
 fi
+if [ "$1" = "api" ] && [[ "$*" == *"/runs"* ]]; then
+  # The live-run lookup: $FAKE_DIR/live holds the queued-or-running count at this head, `fail` for an unreadable list.
+  echo "$*" >> "$FAKE_DIR/lookups"
+  live="$(cat "$FAKE_DIR/live" 2>/dev/null || echo 0)"
+  [ "$live" = fail ] && exit 1
+  [[ "$*" == *"status=in_progress"* ]] && echo "$live" || echo 0
+  exit 0
+fi
 if [ "$1" = "api" ]; then cat "$FAKE_DIR/reset"; exit 0; fi
 exit 2
 """
@@ -38,7 +46,7 @@ echo "$1" >> "$FAKE_DIR/slept"
 
 
 class IosVerifyAutoRequestTest(unittest.TestCase):
-    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token"):
+    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token", live=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -48,6 +56,8 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
                 path.write_text(body)
                 path.chmod(path.stat().st_mode | stat.S_IXUSR)
             (tmp / "dispatches").write_text("\n".join(dispatches) + "\n")
+            if live is not None:
+                (tmp / "live").write_text(str(live))
             (tmp / "reset").write_text(str(int(time.time()) + reset_in) if reset_in is not None else "")
             summary = tmp / "summary.md"
             summary.write_text("")
@@ -59,7 +69,8 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
                        IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
             proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
-            count = int((tmp / "count").read_text())
+            count = int((tmp / "count").read_text()) if (tmp / "count").exists() else 0
+            self.lookups = (tmp / "lookups").read_text() if (tmp / "lookups").exists() else ""
             self.output = output.read_text()
             return proc, summary.read_text(), slept, count
 
@@ -68,6 +79,27 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("requested for #65473 at f875e01622cc", summary)
         self.assertEqual((slept, count), ([], 1))
+
+    def test_a_head_already_verifying_is_not_dispatched_again(self):
+        # land-judge's ready-to-land pulse at the head it lands cancelled the verify running there (run 46313011606).
+        proc, summary, slept, count = self.run_step(["ok"], live=1)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("#65473 at f875e01622cc: already queued or running", summary)
+        self.assertEqual(count, 0)
+        self.assertIn('display_title == "cmux ios verify #65473 at f875e01622cc290358bd7fd772af709e183f2ab2"', self.lookups)
+
+    def test_an_unreadable_run_list_dispatches_as_before(self):
+        proc, summary, slept, count = self.run_step(["ok"], live="fail")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("requested for #65473 at f875e01622cc", summary)
+        self.assertEqual(count, 1)
+
+    def test_the_lookup_reads_queued_and_running_dispatches_of_this_head(self):
+        self.run_step(["ok"])
+        self.assertIn("status=in_progress", self.lookups)
+        self.assertIn("status=queued", self.lookups)
+        self.assertIn("event=workflow_dispatch", self.lookups)
+        self.assertIn("cmux ios verify #65473 at f875e01622cc290358bd7fd772af709e183f2ab2", self.lookups)
 
     def test_rate_limit_waits_for_reset_then_requests(self):
         proc, summary, slept, count = self.run_step(["ratelimit", "ok"], reset_in=60)

@@ -2349,7 +2349,10 @@ class Remote:
         kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
         p = subprocess.run(self.argv(cmd), capture_output=True, text=True, timeout=timeout + self.admit_s, **kw)
         if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}")
+            # The probes (clock-probe, localnet-probe) print their JSON error on stdout, not stderr.
+            out = p.stdout.strip().splitlines()[-1:] if p.stdout else []
+            raise RuntimeError(f"{self.name}: {cmd[:80]}: exit {p.returncode}: {p.stderr.strip()[-400:]}"
+                               + (f" stdout: {out[0][-300:]}" if out else ""))
         return p.stdout
 
     def popen(self, cmd):
@@ -2912,6 +2915,14 @@ class Orchestrator:
                 print(f"clock probe try {len(errors)} of {self.CLOCK_TRIES} failed: {errors[-1]}", file=sys.stderr, flush=True)
         raise RuntimeError(f"clock probe failed {len(errors)} times: " + " | ".join(errors))
 
+    def viewer_lan_ip(self):
+        """The viewer's LAN address for the probes that dial it directly (clock, localnet). The
+        pair job's --peer-url is the rig's peer_relay on 127.0.0.1 since the relay landed, so its host
+        is this Mac's loopback: a clock probe there found no clock-serve and every run died at its
+        clock (exit 2, 2026-11-30). --peer-lan-ip names the real address."""
+        from urllib.parse import urlsplit
+        return getattr(self.a, "peer_lan_ip", None) or urlsplit(self.viewer.url).hostname
+
     def clock_over_peer(self):
         """Whether the clock rides TCP from the host to the viewer's LAN address: a fleet pair job
         (the host local, the viewer a PeerRemote). That is the path the host's peer-serve calls
@@ -2943,8 +2954,10 @@ class Orchestrator:
         return json.loads(out.strip().splitlines()[-1])
 
     def clock_once_tcp(self):
-        from urllib.parse import urlsplit
-        viewer_ip = urlsplit(self.viewer.url).hostname
+        viewer_ip = self.viewer_lan_ip()
+        if ipaddress.ip_address(viewer_ip).is_loopback:
+            raise RuntimeError(f"the viewer's address {viewer_ip} is a loopback (a relay's --peer-url); "
+                               "pass --peer-lan-ip VIEWER_LAN_IP")
         srv = self.viewer.popen(f"{self.py} {self.me} clock-serve --tcp --bind {viewer_ip} "
                                 f"--port 0 --seconds 180")
         line = readline(srv, time.time() + 45)
@@ -2969,8 +2982,7 @@ class Orchestrator:
         the rig (source=screen) or this step (synthetic); macOS Local Network privacy refuses a
         process with no grant at once (EHOSTUNREACH), and every leg then failed the same way, as "link
         failed: no network path ... sends refused: No route to host (os error 65)" (2026-11-27)."""
-        from urllib.parse import urlsplit
-        viewer_ip = urlsplit(self.viewer.url).hostname
+        viewer_ip = self.viewer_lan_ip()
         rec = {}
         try:
             out = self.viewer.run(f"{self.py} {self.me} localnet-probe --to {shlex.quote(self.a.host_ip)}", timeout=30)
@@ -4081,6 +4093,8 @@ def build_parser():
                    "and only the other end goes over --via")
     r.add_argument("--peer-url", help="--via peer: http://LAN_IP:PORT of the other Mac's peer-serve")
     r.add_argument("--peer-token-file", help="--via peer: the run token (64 hex), 0600")
+    r.add_argument("--peer-lan-ip", help="--via peer: the other Mac's LAN address, when --peer-url is a "
+                   "relay on 127.0.0.1 (the pair job's rig peer_relay); the clock and localnet probes dial it")
     r.add_argument("--root", default="cmux-rd-test", help="relative to the remote home")
     r.add_argument("--python", default="/usr/bin/python3")
     r.add_argument("--bin", help="local cmux-rd (macOS arm64, features bench,link) to install")

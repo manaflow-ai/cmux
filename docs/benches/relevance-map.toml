@@ -64,8 +64,11 @@ capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift r
 Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
 nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
 the Node pin setup-node and scripts/ci read; no app target reads them.
+CmuxNext's app-ffi-pin.json is the release the NEXT app build links its Rust FFI from (the repin bot, after a publish). The library
+itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it in from that release, not from this pin), so the repin
+commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
 '''
-pattern = '^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"
@@ -555,7 +558,7 @@ name = "Tab strip and tab names"
 paths = [
   "Packages/macOS/CmuxNext/Sources/CmuxNextTabs",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabTitleResolver.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatTabTitle.swift",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentChatTabTitle.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/SubagentTabTitles.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+TabStripMenu.swift",
 ]
@@ -2790,6 +2793,10 @@ tests = ["swift test --package-path Packages/macOS/CmuxUpdater --filter CmuxUpda
 name = "swiftpkg:Prototypes/UiLayerHost"
 paths = ["Prototypes/UiLayerHost/**"]
 tests = ["swift test --package-path Prototypes/UiLayerHost"]
+
+[[unit]]
+name = "swift:UiActionsHost"
+paths = ["Prototypes/UiLayerHost/Sources/UiActionsHost/**"]
 
 [[unit]]
 name = "swift:UiAgentPaneHost"

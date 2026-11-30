@@ -433,6 +433,32 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
     return seen
 
 
+SEED_MARKER = ".cmux-clippy-workspace-seed"
+
+
+def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
+    """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
+
+    SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
+    cmux-tui-clippy-seed.yml's `--workspace` build; this run consumes it, so a reused slot later lints `-p` as
+    before (members other changes touched since its seed would all recheck under `--workspace`). Cargo (1.95, no
+    stable `resolver.feature-unification = "workspace"`) resolves features for the packages a command names, so a
+    `-p` subset (and `--workspace --exclude`) builds some shared dependencies with other features than the seed did
+    (bitflags 2, once_cell, num-traits, schemars 1 for the acpmux set) and rebuilds them and everything above them:
+    44 crates from serde_core up, 13 of the 25 minutes at one job, on #48371 (jobs 141514423210, 141529081388,
+    141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
+    reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
+    A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail."""
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    marker = Path(target) / SEED_MARKER if target else None
+    if marker is None or not marker.is_file():
+        return packages
+    marker.unlink(missing_ok=True)
+    print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
+          "dependency features (the members this change does not reach stay Fresh)", flush=True)
+    return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path)
@@ -514,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.panic_ratchet:
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *packages, *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
