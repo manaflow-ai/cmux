@@ -304,6 +304,9 @@ class HotApplyRust(unittest.TestCase):
     def test_a_short_stamp_missing_here_fetches_the_branch(self):
         clone = self.tmp / "clone"
         subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        # An origin to fetch from: without one fetch_remotes tries the public repository instead (#66789).
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(self.tmp / "no-such-origin")],
+                       check=True)
         objects = run_git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() + "/objects"
         with open(self.app / "Contents/Info.plist", "wb") as handle:
             plistlib.dump({"CMUXCommit": self.base[:11]}, handle)
@@ -315,7 +318,8 @@ class HotApplyRust(unittest.TestCase):
         real = hot.subprocess.run
 
         def run(argv, **kwargs):
-            if argv[:4] == ["git", "-C", str(clone), "fetch"]:
+            # git_fetch puts `-c gc.auto=0 -c maintenance.auto=false` before `fetch` (#67185).
+            if argv[:3] == ["git", "-C", str(clone)] and "fetch" in argv:
                 fetched.append(argv)
                 # The fetch brings the nightly's commit: here, this checkout's objects.
                 (clone / ".git/objects/info/alternates").write_text(objects + "\n")
@@ -1134,6 +1138,33 @@ class LiveFromWholeApp(unittest.TestCase):
         out = self.hot.live_from(self.repo, with_web, 3)
         self.assertEqual((out["live_from"], out["floor"]), ([with_web, bumped], bumped))
         self.assertIn("webviews/src/web-abi.json", out["floor_paths"])
+
+    def test_web_bundle_builders_ride_the_web_channel_unless_the_web_abi_moves(self):
+        # The app's Xcode project names the web bundle builders, but they are web source key inputs: the web
+        # channel rebuilds and ships the bundles when one changes (#67426 floored four publishes before this).
+        project = self.repo / "cmux.xcodeproj/project.pbxproj"
+        project.write_text(project.read_text() + '"$(SRCROOT)/scripts/cmux-next/build-web-bundles.sh"\n'
+                           '"$(SRCROOT)/scripts/cmux-next/bundle-acpmux.sh"\n')
+        self.commit("webviews/src/web-abi.json", '{"abi": 9}\n')
+        builder = self.commit("scripts/cmux-next/build-web-bundles.sh", "#!/bin/sh\necho 1\n")
+        daemon = self.commit("cmux-tui/crates/cmux-wg/src/lib.rs", builder)
+        out = self.hot.live_from(self.repo, daemon, 3)
+        self.assertEqual(out["live_from"][:2], [daemon, builder])
+        bundled = self.commit("scripts/cmux-next/bundle-acpmux.sh", "#!/bin/sh\necho 2\n")
+        self.assertEqual(self.hot.live_from(self.repo, bundled, 3)["floor"], bundled)
+        bumped = self.commit("webviews/src/web-abi.json", '{"abi": 10}\n')
+        after = self.commit("scripts/cmux-next/build-web-bundles.sh", "#!/bin/sh\necho 3\n")
+        out = self.hot.live_from(self.repo, after, 3)
+        self.assertEqual((out["live_from"], out["floor"]), ([after, bumped], bumped))
+
+    def test_helper_crate_scripts_and_tests_do_not_floor(self):
+        # cmux-git builds into the diff sidecar the app bundles, but its scripts/ and tests/ never reach the
+        # binary (#67423's screen-share-vs.py under cmux-rd-host/scripts floored a publish before this).
+        source = self.commit("cmux-tui/crates/cmux-git/src/lib.rs", "pub fn git() {}\n")
+        script = self.commit("cmux-tui/crates/cmux-git/scripts/measure.py", "print(1)\n")
+        test = self.commit("cmux-tui/crates/cmux-git/tests/hostile.rs", "#[test] fn t() {}\n")
+        out = self.hot.live_from(self.repo, test, 3)
+        self.assertEqual((out["live_from"], out["floor"]), ([test, script, source], source))
 
     def test_daemon_from_walks_past_the_whole_app_floor(self):
         # The nightly-live channel swaps only the daemon: an app built before a Swift or web change can still

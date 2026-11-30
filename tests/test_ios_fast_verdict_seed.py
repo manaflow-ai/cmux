@@ -101,6 +101,29 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertFalse(any("cache-save" in str(s.get("uses", "")) for s in self.fast))
         self.assertIn('CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"', by_name(self.fast, "Replay the seed's input times")["run"])
 
+    def test_a_head_whose_ffi_is_not_the_seeds_rebuilds_the_ffi_module(self):
+        # cmux#61425, run 46273819340 (twice): the seed's CmuxMobileLinkFFIFFI .pcm, built from the seed's header,
+        # stopped the build ("has been modified since the module file ... was built"). The mismatch branch drops it
+        # and the framework copy, and keeps every other module of the seed.
+        import subprocess
+        import tempfile
+        run = by_name(self.fast, "Replay the seed's input times")["run"]
+        branch = run.split("\nelse\n", 1)[1].split("\nfi\n", 1)[0]  # the key-mismatch branch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mods = root / "kit/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
+            mods.mkdir(parents=True)
+            (mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").write_text("stale")
+            (mods / "SwiftShims-ABC.pcm").write_text("warm")
+            fw = root / "app/Build/Products/Debug-iphonesimulator/CmuxMobileLinkFFIFFI.framework/Headers"
+            fw.mkdir(parents=True)
+            (fw / "CmuxMobileLinkFFIFFI.h").write_text("old")
+            subprocess.run(["bash", "-euo", "pipefail", "-c", branch], env={"root": str(root), "PATH": "/usr/bin:/bin"},
+                           check=True, capture_output=True)
+            self.assertFalse((mods / "CmuxMobileLinkFFIFFI-1SHPL8P6E48WDJ674QOAJZ87.pcm").exists())
+            self.assertFalse(fw.parent.exists())
+            self.assertTrue((mods / "SwiftShims-ABC.pcm").exists())
+
     def test_the_verdict_keeps_an_owned_slot_first(self):
         text = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
         slot = text.index('if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then')
