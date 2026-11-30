@@ -61,25 +61,45 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     /// The strip's height: pill top + pill + gap below.
     public func resolvedStripHeight(scale: CGFloat) -> CGFloat { resolved(scale).resolvedStripHeight }
 
-    /// A top-row pill's top inside its strip, whose top edge is `stripTop` below the window's top edge: midway
-    /// between the window's top edge (under its lit `rim`, ``PaneTabRowRim``) and the strip's bottom, so the gap
-    /// above the pill equals the gap below it (#38054; Lucas 2026-11-17). Never above the strip's top, never past
-    /// its bottom, on `scale`'s pixel grid.
+    /// A top-row pill's top inside its strip, whose top edge is `stripTop` below the window's top
+    /// edge (the card's top inset plus the pane padding): midway between the window's top edge (under its rim) and
+    /// the strip's bottom (the divider under the row), so the gap above the pill equals the gap below
+    /// it, as in every other row (#38054: moving the pill inside its strip to reach the traffic
+    /// lights' line left 1 pt above it and 6 pt below at Comfortable). The gap above starts under the
+    /// window's lit `rim` (``PaneTabRowRim``, 0 where none is drawn): the rim is a line the eye reads as
+    /// the edge, so counting it left the visible gap above 1 pt short of the gap below (Lucas 2026-11-17).
+    /// Never above the strip's top, never past its bottom, on `scale`'s pixel grid.
     public func pillTop(stripTop: CGFloat, rim: CGFloat = 0, scale: CGFloat) -> CGFloat {
-        ask("chrome_pane_pill_top_at", Ask(metrics: self, scale: scale, stripTop: stripTop, rim: rim), else: 0)
+        let room = stripHeight - tabHeight
+        guard room > 0 else { return 0 }
+        return min(max(0, Self.snapDown((room - (max(0, stripTop) - max(0, rim))) / 2, scale)), room)
     }
 
     /// The top-row pill's center below the window's top edge with the card's top `cardTop` down
-    /// (``pillTop(stripTop:rim:scale:)``).
+    /// (``pillTop(stripTop:scale:)``).
     public func topRowPillCenter(cardTop: CGFloat, rim: CGFloat = 0, scale: CGFloat) -> CGFloat {
-        ask("chrome_pane_pill_center", Ask(metrics: self, scale: scale, cardTop: cardTop, rim: rim), else: cardTop + tabHeight / 2)
+        let stripTop = cardTop + Self.snap(panePadding, scale)
+        return stripTop + pillTop(stripTop: stripTop, rim: rim, scale: scale) + tabHeight / 2
     }
 
-    /// The card top, from the window's top edge, that puts the top row's pill center on `centerY` (the traffic
-    /// lights' line) with the pill's gaps above and below still equal; the card only moves down, and the gap
-    /// above starts under `rim` (``pillTop(stripTop:rim:scale:)``).
+    /// The card top, from the window's top edge, that puts the top row's pill center on `centerY`
+    /// (the traffic lights' center line) with the pill's gaps above and below still equal
+    /// (``pillTop(stripTop:scale:)``), so the tabs, the window buttons and the toolbar band share one
+    /// line. The card only moves down: a line above the pill's center with the card at the window's
+    /// top gives 0. On the pixel grid, the room left under the card splits evenly, so the center is
+    /// within a device pixel of the line. The gap above starts under `rim` (``pillTop(stripTop:rim:scale:)``).
     public func cardTop(centeringPillOn centerY: CGFloat, rim: CGFloat = 0, scale: CGFloat) -> CGFloat {
-        ask("chrome_pane_card_top", Ask(metrics: self, scale: scale, centerY: centerY, rim: rim), else: 0)
+        let rim = max(0, rim)
+        guard rim == 0 else { return rim + cardTop(centeringPillOn: centerY - rim, scale: scale) }
+        let padding = Self.snap(panePadding, scale)
+        // With the card `c` down, the pill's center is (c + padding + stripHeight) / 2.
+        let want = 2 * centerY - stripHeight - padding
+        guard want > 0 else { return 0 }
+        let room = stripHeight - tabHeight - padding
+        // A pill that fills its strip has no gaps to even out: moving the card would only open one above it.
+        guard room > 0 else { return 0 }
+        let pill = Self.snapDown(min(max(0, (room - want) / 2), room / 2), scale)
+        return room - 2 * pill
     }
 
     /// The card top that puts the pill's center on `centerY` with the pill kept at its own
@@ -89,11 +109,16 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
         ask("chrome_pane_card_top_keeping_strip_centering", Ask(metrics: self, scale: scale, centerY: centerY), else: 0)
     }
 
-    /// `cardTop` moved one device pixel, down if `range` allows it, else up, when the room it leaves the pill is
-    /// an odd number of pixels, so the pill's gaps above and below come out equal on a 1x display too.
+    /// `cardTop` (on the pixel grid) moved one device pixel, down if `range` allows it, else up, when the
+    /// room it leaves the pill is an odd number of pixels, so the pill's gaps above and below come out
+    /// equal on a 1x display too (the window's rim or the gutter clamped the card there).
     public func evenSplitCardTop(_ cardTop: CGFloat, within range: ClosedRange<CGFloat>, rim: CGFloat = 0, scale: CGFloat) -> CGFloat {
-        ask("chrome_pane_even_split_card_top", Ask(metrics: self, scale: scale, cardTop: cardTop, rim: rim,
-                                                   lower: range.lowerBound, upper: range.upperBound), else: cardTop)
+        let s = max(scale, 1)
+        let room = stripHeight - tabHeight - Self.snap(panePadding, scale) - (cardTop - max(0, rim))
+        guard room > 0, Int((room * s).rounded()) % 2 != 0 else { return cardTop }
+        if cardTop + 1 / s <= range.upperBound { return cardTop + 1 / s }
+        if cardTop - 1 / s >= range.lowerBound { return cardTop - 1 / s }
+        return cardTop
     }
 
     /// The live tokens.
@@ -119,12 +144,7 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     private struct Ask: Encodable {
         var metrics: PaneChromeMetrics
         var scale: CGFloat
-        var stripTop: CGFloat?
-        var cardTop: CGFloat?
         var centerY: CGFloat?
-        var rim: CGFloat?
-        var lower: CGFloat?
-        var upper: CGFloat?
     }
 
     /// `tokens.chrome_pane`'s scalars.
