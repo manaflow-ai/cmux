@@ -41,6 +41,7 @@ const QUEUE_SEGMENTS: usize = 256;
 
 /// The fields of a cmux-fault `LinkProfile` this model plays.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 pub struct LinkProfile {
     pub name: String,
     pub up_kbit: u64,

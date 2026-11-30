@@ -15,14 +15,7 @@ fn reads_the_profiles_the_udp_shaper_plays() {
 #[tokio::test(start_paused = true)]
 async fn periodic_loss_drops_only_inside_its_window() {
     let _serial = SERIAL.lock().await;
-    let flat = LinkProfile {
-        name: "flat".into(),
-        up_kbit: 0,
-        down_kbit: 0,
-        rtt_ms: 0,
-        jitter_ms: 0,
-        loss_percent: 0.0,
-    };
+    let flat = LinkProfile { name: "flat".into(), ..Default::default() };
     set_link_profile(Some(flat), 3);
     let loss = PeriodicLoss::parse("1000:100:100").unwrap();
     set_periodic_loss(Some(loss));
@@ -46,14 +39,7 @@ async fn periodic_loss_drops_only_inside_its_window() {
 #[tokio::test(start_paused = true)]
 async fn an_idle_radio_holds_the_next_datagram_for_its_wake() {
     let _serial = SERIAL.lock().await;
-    let profile = LinkProfile {
-        name: "flat".into(),
-        up_kbit: 0,
-        down_kbit: 0,
-        rtt_ms: 70,
-        jitter_ms: 0,
-        loss_percent: 0.0,
-    };
+    let profile = LinkProfile { name: "flat".into(), rtt_ms: 70, ..Default::default() };
     let model = RadioModel::lte();
     set_link_profile(Some(profile), 7);
     set_radio_model(Some(model));
@@ -79,14 +65,7 @@ async fn an_idle_radio_holds_the_next_datagram_for_its_wake() {
 #[tokio::test(start_paused = true)]
 async fn a_connected_radio_past_its_inactivity_timer_waits_for_its_slot() {
     let _serial = SERIAL.lock().await;
-    let profile = /* struct-literal-ok: the test pins every shaping field */ LinkProfile {
-        name: "flat".into(),
-        up_kbit: 0,
-        down_kbit: 0,
-        rtt_ms: 70,
-        jitter_ms: 0,
-        loss_percent: 0.0,
-    };
+    let profile = LinkProfile { name: "flat".into(), rtt_ms: 70, ..Default::default() };
     let model = RadioModel::lte().with_drx(Duration::from_millis(320));
     set_link_profile(Some(profile), 7);
     set_radio_model(Some(model));
