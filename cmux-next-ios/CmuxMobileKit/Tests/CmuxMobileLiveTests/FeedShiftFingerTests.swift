@@ -67,11 +67,53 @@ import UIKit
         #expect(nudged.shift.map { abs($0 - 13) < 0.01 } == true)
     }
 
-    /// The same nudge after a silent move in the same frame: still 13.
+    /// The same nudge after a silent move in the same frame: still 13. (The offset first moves in `.changed`:
+    /// runD and runF's first drag callbacks all read pan 2.)
     @Test func aNudgeAfterASilentMoveInTheSameFrameIsAShift() {
         var finger = Self.fingerDown()
-        let nudged = Self.judge(&finger, tracking: true, panState: .began, translation: Self.firstTranslation, screenMove: -13.3 - 13)
+        _ = Self.judge(&finger, tracking: true, panState: .possible, translation: Self.staleTranslation, screenMove: 0)
+        let nudged = Self.judge(&finger, tracking: true, panState: .changed, translation: Self.firstTranslation, screenMove: -13.3 - 13)
         #expect(nudged.shift.map { abs($0 - 13) < 0.01 } == true)
+    }
+
+    /// 71f0642d (every drag start in Fling, HeaderDuringDrag, RestAfterFling, SettleFrame): the pan began with
+    /// its translation at -11.3, the slop past the threshold, and the offset did not move; UIKit then zeroed the
+    /// translation, still `.began`, and the first `.changed` callback moved the offset by the translation from
+    /// zero (runD 101.5: from down -33.7, tr -12.3, offset +12.3). Read as the finger's travel, the two `.began`
+    /// frames were a pair of 11.3 pt shifts with the row still on screen.
+    @Test func aBeganPanWhoseTranslationUIKitZeroesIsAStillFinger() {
+        var finger = Self.fingerDown()
+        let began = Self.judge(&finger, tracking: true, panState: .began, translation: -11.3, screenMove: 0)
+        #expect(began.travel == 0)
+        #expect(began.shift == 0)
+        let zeroed = Self.judge(&finger, tracking: true, panState: .began, translation: 0, screenMove: 0)
+        #expect(zeroed.shift == 0)
+        let first = Self.judge(&finger, tracking: true, panState: .changed, translation: -12.3, screenMove: -12.3)
+        #expect(first.travel == -12.3)
+        #expect(first.shift.map { $0 <= 0.5 } == true)
+    }
+
+    /// 71f0642d, the other way: the pan began at -7.3 with the offset still, and its first `.changed` callback
+    /// moved the offset by all of the translation, -20.7 (the row with it); read as travel, 7.3 and 7.3.
+    @Test func aBeganTranslationTheOffsetCatchesUpWithIsNotAShift() {
+        var finger = Self.fingerDown()
+        #expect(Self.judge(&finger, tracking: true, panState: .began, translation: -7.3, screenMove: 0).shift == 0)
+        let first = Self.judge(&finger, tracking: true, panState: .changed, translation: -20.7, screenMove: -20.7)
+        #expect(first.travel == -20.7)
+        #expect(first.shift.map { $0 <= 0.5 } == true)
+    }
+
+    /// A real shift under a finger stays one: rows that move on screen while the finger holds still mid-drag
+    /// (`.changed`, the translation unchanged), and rows that move while the pan is `.began`.
+    @Test func rowsMovingUnderAStillFingerAreAShift() {
+        var finger = Self.fingerDown()
+        _ = Self.judge(&finger, tracking: true, panState: .changed, translation: -20, screenMove: -20)
+        let still = Self.judge(&finger, tracking: true, panState: .changed, translation: -20, screenMove: -9)
+        #expect(still.travel == 0)
+        #expect(still.shift.map { abs($0 - 9) < 0.01 } == true)
+        var began = Self.fingerDown()
+        let moved = Self.judge(&began, tracking: true, panState: .began, translation: -11.3, screenMove: 14)
+        #expect(moved.shift.map { abs($0 - 14) < 0.01 } == true)
     }
 
     /// A correction while the finger rests before its pan begins moves the row on screen with no travel: a shift

@@ -365,7 +365,7 @@
       "id": "feed-reader-stays",
       "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
       "source": ["regression:23"],
-      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedApplyCostTests"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedApplyCostTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests", "CmuxMobileLiveTests/FeedVisibleRowsTests"],
       "ui": ["FeedArrivalShiftUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",

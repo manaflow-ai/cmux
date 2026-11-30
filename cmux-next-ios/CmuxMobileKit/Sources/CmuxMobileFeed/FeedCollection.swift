@@ -150,10 +150,22 @@ final class FeedCollectionView: UITableView {
 
     #if DEBUG
     // The shift probe's stacks: who set the offset or the content height while the list was at rest.
+    private var settingOffset = false
     override var contentOffset: CGPoint {
-        didSet { FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self) }
+        willSet { settingOffset = true }
+        didSet {
+            settingOffset = false
+            FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self)
+        }
     }
 
+    // And who moved the offset by a bounds set alone (UIKit moving it with the content).
+    override var bounds: CGRect {
+        didSet {
+            guard !settingOffset, abs(bounds.origin.y - oldValue.origin.y) > 0.5 else { return }
+            FeedShiftProbe.shared.boundsSet(from: oldValue.origin.y, to: bounds.origin.y, in: self)
+        }
+    }
     #endif
 }
 
