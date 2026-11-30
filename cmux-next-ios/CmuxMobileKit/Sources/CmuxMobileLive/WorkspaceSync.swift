@@ -261,7 +261,6 @@ public final class WorkspaceSync {
                 await self?.receive(event, sequence: line.sequence, from: client)
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
-            guard !Task.isCancelled else { return }
             await self?.channelClosed(client)
         }
         // Publish the new owner before closing the old one; close can suspend
@@ -459,7 +458,6 @@ public final class WorkspaceSync {
     /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
     private func channelClosed(_ closed: DaemonClient) async {
-        guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
         if tree != nil { isStale = true }
         await closeFailedClient(closed)
