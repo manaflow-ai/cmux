@@ -1,6 +1,5 @@
 import AppKit
 public import CmuxNextBrowser
-import CmuxNextCompat
 public import CmuxNextSidebar
 public import Observation
 import CmuxNextWakeups
@@ -100,10 +99,7 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
         Task { [weak self] in
             let image = await tab.fetchFavicon(url)
             guard let self, self.artwork?.url == url else { return }
-            // Drawn here (an NSImage stays on the main actor), encoded off it (hang-watch 3cbda935f7).
-            let data = await image.flatMap(Self.artworkImage)?.pngDataOffMain()
-            guard self.artwork?.url == url else { return }
-            guard let data else {
+            guard let data = image.flatMap(Self.png) else {
                 self.artworkFailed(url)
                 return
             }
@@ -124,7 +120,7 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
     }
 
     /// The image drawn into a small square bitmap, as PNG.
-    private static func artworkImage(_ image: NSImage) -> CGImage? {
+    private static func png(_ image: NSImage) -> Data? {
         let side = Int(artworkSide)
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -134,6 +130,6 @@ public final class BrowserTabsNowPlaying: NowPlayingSource {
         NSGraphicsContext.current = context
         image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-        return bitmap.cgImage
+        return bitmap.representation(using: .png, properties: [:])
     }
 }

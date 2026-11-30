@@ -11,7 +11,7 @@ import CmuxNextWindowRules
 /// A closed terminal ends after the daemon's reap grace, so a close asks
 /// only while a closing terminal is doing work: an agent at work in it
 /// ("Claude is still working.", `app.warnBeforeClosingAgentSession`), else a
-/// foreground program (`app.warnBeforeClosingTab`), not a background task's viewer. Idle terminals, browser
+/// foreground program (`app.warnBeforeClosingTab`). Idle terminals, browser
 /// tabs, New Tab pages and agent chats (their session keeps running in
 /// acpmux) close at once, and the undo toast brings them back. Automation
 /// never asks.
@@ -131,7 +131,7 @@ enum TabCloseGuard {
                                  confirmed: Bool = false) async -> (prompt: DestructiveConfirmation.Prompt?, asked: RunningPrograms) {
         guard let (warnings, reads) = reads(tabs, services: services) else { return (nil, [:]) }
         let others = reads.others.filter(tabs.indices.contains).map { tabs[$0] }
-        let answers = warnings.warnTab ? await daemon.processAnswers(of: others, tabClose: true) : [:]
+        let answers = warnings.warnTab ? await daemon.processAnswers(of: others) : [:]
         let asked = others.compactMap { tab in answers[tab.surface].map { answer -> WindowRules.TerminalAnswer in
             switch answer {
             case .program(let program): .init(title: tab.displayTitle, answered: true, program: program)
