@@ -356,15 +356,15 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             paintHold.handOff { [weak self] page in self?.retire(page) }
         } else {
             // An earlier switch still waiting on a first frame ends now.
-            endPaintHold()
+            BenchSpans.measure("show.endHold") { endPaintHold() }
         }
         var leaving = hosted !== view && !holds ? hosted : nil
         // Its omnibar row on this pane's edge before it lays out here.
         (view as? any ToolbarEdgeHosting)?.toolbarPosition = toolbarPosition
-        contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } // TabSwitchMorph
-        if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; beginPaintHold(outgoing: shown, incoming: view) } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
+        BenchSpans.measure("show.install") { contentHost.easesGround(TabSwitchMorph.isOn) { if let view, !windowEntry.defers(view, to: contentHost) { install(view, replacing: leaving) } } } // TabSwitchMorph
+        if holds || (kept == nil && !isBandActive && PanePaintHold.holds(view, replacing: hosted)), let shown, let view { leaving = nil; BenchSpans.measure("show.paintHold") { beginPaintHold(outgoing: shown, incoming: view) } } // asked again once in: a chat back from drawn parking learns its move here (`AgentPaneView.movedPageWaits`)
         // A terminal's theme scope inherits this pane's workspace theme.
-        view?.reparentRootedThemeScope()
+        BenchSpans.measure("show.theme") { view?.reparentRootedThemeScope() }
         // Another pane may own `previous` now and have taken its callback.
         if let previous, previous !== view, previous.superview == nil {
             (previous as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
@@ -383,11 +383,11 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
             }
         }
         content = view
-        stripHold.follow(view, strip: stripView, first: previous == nil && view is InternalPageView) // a new pane's tab shows with its page
-        refreshNativeToolOwner()
+        BenchSpans.measure("show.stripHold") { stripHold.follow(view, strip: stripView, first: previous == nil && view is InternalPageView) } // a new pane's tab shows with its page
+        BenchSpans.measure("show.toolOwner") { refreshNativeToolOwner() }
         // After the incoming view is in: a browser that leaves stays parked
         // here, and the keyboard it held goes to what shows now.
-        if let leaving { retire(leaving) }
+        if let leaving { BenchSpans.measure("show.retire") { retire(leaving) } }
         if let inner = innerChrome {
             // A toolbar or bookmarks bar height change only reshapes the
             // pane's rounded area and ring. It arrives from the browser
@@ -408,9 +408,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
                 }
             }
         }
-        applyCornerRadius()
-        updateBand()
-        reportHeaderIfChanged()
+        BenchSpans.measure("show.corner") { applyCornerRadius() }
+        BenchSpans.measure("show.band") { updateBand() }
+        BenchSpans.measure("show.header") { reportHeaderIfChanged() }
         return previous
     }
 
