@@ -36,14 +36,13 @@ fn bounded(text: Option<&str>) -> String {
 
 fn app(value: Option<&Value>) -> Option<Value> {
     let app = value?.as_object()?;
-    let mut fields = json!({
-        "id": bounded(app.get("id").and_then(Value::as_str)),
-        "name": bounded(app.get("name").and_then(Value::as_str)),
-    });
+    let mut fields = serde_json::Map::new();
+    fields.insert("id".into(), json!(bounded(app.get("id").and_then(Value::as_str))));
+    fields.insert("name".into(), json!(bounded(app.get("name").and_then(Value::as_str))));
     if let Some(pid) = app.get("pid").and_then(Value::as_u64).filter(|pid| *pid > 0) {
-        fields["pid"] = json!(pid);
+        fields.insert("pid".into(), json!(pid));
     }
-    Some(fields)
+    Some(Value::Object(fields))
 }
 
 impl ActivityTable {
@@ -95,16 +94,17 @@ impl ActivityTable {
         Value::Array(
             rows.into_iter()
                 .map(|(session, row)| {
-                    let mut fields = json!({
-                        "session": session, "label": row.label, "last_action_ms": row.last_action_ms,
-                    });
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("session".into(), json!(session));
+                    fields.insert("label".into(), json!(row.label));
+                    fields.insert("last_action_ms".into(), json!(row.last_action_ms));
                     if let Some(app) = &row.app {
-                        fields["app"] = app.clone();
+                        fields.insert("app".into(), app.clone());
                     }
                     if row.stopped {
-                        fields["stopped"] = json!(true);
+                        fields.insert("stopped".into(), json!(true));
                     }
-                    fields
+                    Value::Object(fields)
                 })
                 .collect(),
         )
