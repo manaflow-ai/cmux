@@ -268,7 +268,9 @@ jobs:
     # As sign: the NEXT nightly's identity, on the release signers' ephemeral macOS runner. It runs none of
     # the helper's code: codesign reads it as data.
     environment: release-next
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
+    # cmux-mac is an owned glaeda Mac, and glaeda gives only its SIGNING_JOBS the whole mini, so the claim step
+    # refused every run there (blacksmith-6vcpu-macos-26 retired in #68244). macos-26 is ephemeral: no claim needed.
+    runs-on: macos-26
     timeout-minutes: 30
     permissions:
       contents: read
@@ -425,7 +427,9 @@ jobs:
     environment: release-next
     # A literal ephemeral label (tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py rule 7):
     # the release signers' ephemeral macOS runner. It never takes a fleet Mac from the nightly.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
+    # cmux-mac is an owned glaeda Mac, and glaeda gives only its SIGNING_JOBS the whole mini, so the claim step
+    # refused every run there (blacksmith-6vcpu-macos-26 retired in #68244). macos-26 is ephemeral: no claim needed.
+    runs-on: macos-26
     timeout-minutes: 30
     permissions:
       contents: read
