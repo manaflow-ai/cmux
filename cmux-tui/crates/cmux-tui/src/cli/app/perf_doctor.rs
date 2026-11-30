@@ -122,9 +122,13 @@ pub(super) struct Sample {
 }
 
 fn sample(pid: u32) -> Option<(String, Sample)> {
-    use cmux_tui_platform::process_resources::{process_activity, sample_process};
+    use cmux_tui_platform::process_resources::{
+        process_activity, sample_other_user, sample_process,
+    };
     let activity = process_activity(pid);
-    sample_process(pid).map(|sample| {
+    // Another user's process (fseventsd runs as root) refuses proc_pid_rusage: ps reads its CPU and RSS, and its
+    // wakeups and disk writes stay unknown (null rates).
+    sample_process(pid).or_else(|| sample_other_user(pid)).map(|sample| {
         (
             sample.name,
             Sample {
