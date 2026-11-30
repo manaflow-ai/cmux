@@ -55,6 +55,7 @@ struct ChromiumNewTabFrameTests {
 
     @Test func aParkedChromiumSpareGivesTheAppsNewTabFrameAPictureWithItsClearAreas() async throws {
         let (view, hosting) = try await chromiumNewTabPage()
+        let page = try #require(hosting.made.last)
         let png = try Self.clearPNG(Self.size)
         page.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(png)"}"# : nil }
         let frames = AgentPaneNewTabFrame.shared
