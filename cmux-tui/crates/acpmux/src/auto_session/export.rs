@@ -18,6 +18,7 @@ pub(crate) mod apply;
 pub(crate) mod events;
 pub(crate) mod folder;
 mod ignore;
+pub(in crate::auto_session) use ignore::ignored;
 pub(crate) mod leftover;
 pub(crate) mod native;
 mod redact;

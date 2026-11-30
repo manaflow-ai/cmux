@@ -16,6 +16,9 @@
 //! Whose turn it is to run git in a chat's folder is [`turns`].
 
 pub mod export;
+// The folder kept level while the Cloud machine holds the chat (`files.rs`).
+#[cfg(unix)]
+pub mod files;
 pub mod import;
 // The laptop transport rides cmux-cloud-api, a unix-only crate.
 #[cfg(unix)]

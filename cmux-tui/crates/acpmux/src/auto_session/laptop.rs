@@ -66,6 +66,54 @@ pub fn start(hub: Arc<Hub>) -> Option<HolderHandle> {
         clock: Arc::new(SystemClock),
         network: Some(crate::peer::network::changes()),
         new_chats: Some(Arc::new(auto_for_new_chats)),
+        #[cfg(unix)]
+        files: Some(Arc::new(FileSync {
+            sign_in: Arc::new(sign_in::AppSignIn::from_env(hub.scope.child("auto-session files"))),
+        })),
     };
     Some(spawn_holder_with(hub, cloud, Holder::device(device), importer, options))
+}
+
+/// The setting that turns the continuous folder sync on (flagged: off until it is tried on a real
+/// phone and laptop). The environment's `ACPMUX_AUTO_FILE_SYNC=1` turns it on too.
+const FILE_SYNC_KEY: &str = "cloud.autoCloudFileSync";
+
+/// Whether a chat that is held by a Cloud machine from now on has its folder synced.
+#[cfg(unix)]
+fn file_sync_on() -> bool {
+    use crate::user_settings::{self, Settings};
+    std::env::var("ACPMUX_AUTO_FILE_SYNC").is_ok_and(|v| v == "1")
+        || matches!(user_settings::read(), Settings::Parsed(doc)
+            if user_settings::value(&doc, FILE_SYNC_KEY) == Some(serde_json::Value::Bool(true)))
+}
+
+/// Starts a chat's folder sync as the owner.
+#[cfg(unix)]
+struct FileSync {
+    sign_in: Arc<sign_in::AppSignIn>,
+}
+
+#[cfg(unix)]
+impl super::files::Starter for FileSync {
+    fn start(&self, job: super::files::Job) -> super::files::Running {
+        use super::files::{engine::Engine, remote::MachineRemote, task};
+        let sign_in = self.sign_in.clone();
+        let enabled = file_sync_on();
+        super::files::Running(tokio::spawn(async move {
+            if !enabled {
+                return;
+            }
+            let local_git = job.root.join(".git").exists();
+            let remote =
+                match MachineRemote::new(sign_in, &job.machine, &job.chat, &job.root, local_git) {
+                    Ok(remote) => remote,
+                    Err(error) => {
+                        tracing::warn!("auto session: no folder sync: {error:#}");
+                        return;
+                    }
+                };
+            let root = job.root.clone();
+            task::drive(Engine::new(&root, job.state, remote), &root).await;
+        }))
+    }
 }

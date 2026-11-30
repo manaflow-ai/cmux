@@ -31,6 +31,11 @@ pub(super) struct Loop<C> {
     pub projections: Arc<super::projection::Projections>,
     network: Option<watch::Receiver<u64>>,
     new_chats: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    #[cfg(unix)]
+    pub files: Option<Arc<dyn crate::auto_session::files::Starter>>,
+    /// The chats whose folder is kept level with the machine that holds them, and which machine.
+    #[cfg(unix)]
+    pub syncing: HashMap<String, (String, crate::auto_session::files::Running)>,
 }
 
 /// Ends when the network changed. Never, for a machine that is not told.
@@ -66,6 +71,10 @@ impl<C: AutoCloud + 'static> Loop<C> {
             projections: Arc::default(),
             network: options.network,
             new_chats: options.new_chats,
+            #[cfg(unix)]
+            files: options.files,
+            #[cfg(unix)]
+            syncing: HashMap::new(),
         }
     }
 
@@ -228,6 +237,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
             self.effect(id, session.as_ref(), effect).await;
         }
         self.sync(id);
+        self.reconcile_files(id);
         // The turn a give stopped goes on here when the chat stayed, ahead of the inbox.
         self.carried_settles(id);
         self.project(id);

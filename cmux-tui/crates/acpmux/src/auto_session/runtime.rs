@@ -33,6 +33,7 @@ mod away;
 mod chats;
 pub mod clock;
 mod effects;
+mod files;
 mod give;
 mod inbox;
 mod moves;
@@ -72,11 +73,21 @@ pub struct HolderOptions {
     /// Whether a new chat starts with Auto on (the setting `cloud.autoCloud`), asked when a chat
     /// is made. None: never.
     pub new_chats: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Keeps a chat's folder level with the Cloud machine that holds it (`files`). None: the
+    /// folder moves only as a snapshot.
+    #[cfg(unix)]
+    pub files: Option<Arc<dyn super::files::Starter>>,
 }
 
 impl Default for HolderOptions {
     fn default() -> HolderOptions {
-        HolderOptions { clock: Arc::new(SystemClock), network: None, new_chats: None }
+        HolderOptions {
+            clock: Arc::new(SystemClock),
+            network: None,
+            new_chats: None,
+            #[cfg(unix)]
+            files: None,
+        }
     }
 }
 

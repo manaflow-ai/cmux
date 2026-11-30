@@ -49,7 +49,7 @@ const ENDINGS: &[&str] =
 
 /// Whether `name`, the last part of a path, stays behind: a folder when `is_dir`. `.env`
 /// files are named here too, though the secrets rule also catches them.
-pub(super) fn ignored(name: &Path, is_dir: bool) -> bool {
+pub(in crate::auto_session) fn ignored(name: &Path, is_dir: bool) -> bool {
     let name = name.to_string_lossy();
     if is_dir {
         return DIRS.contains(&name.as_ref());
