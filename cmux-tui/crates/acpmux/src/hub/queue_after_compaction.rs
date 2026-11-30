@@ -4,8 +4,8 @@
 //! later and moves the composer (Leo, 2026-11-29: "when you press enter, the stuff should just
 //! start playing").
 
-use super::Slot;
 use super::super::*;
+use super::Slot;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 

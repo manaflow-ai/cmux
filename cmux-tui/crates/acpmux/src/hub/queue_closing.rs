@@ -1,8 +1,8 @@
 //! Which prompts a closing session refuses, and whether its close has begun (`queue.rs` re-exports
 //! these; split out of it to keep it under the god-file budget).
 
-use super::Slot;
 use super::super::*;
+use super::Slot;
 use std::sync::atomic::Ordering;
 
 /// Whether the prompt is one a closing session refuses: a lane's report.

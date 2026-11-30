@@ -208,15 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
                               resolvesShellIntegration: environment.resolvesShellIntegration, prestart: daemonPrestart, launchSnapshot: launchSnapshot)
         FeaturePolicyEnforcer(services: services).start()
-        // Labs > Live Code starts the live code watcher with the other non-paint services.
-        firstFrame.whenOpen { [weak services, logger] in
-            guard let services else { return }
-            services.startNonPaintServices()
-            services.liveCode.labsSwitch(services.settings?.snapshot.liveCode == true)
-            HandlerCoverage.verify(services.registry)
-            services.registry.logBindingProblems()
-            logger.info("unbound catalog actions: \(services.registry.unboundActionIDs().count)")
-        }
+        // The non-paint services and the binding checks run as after-open steps (below, after the menu), not inside the
+        // first frame's commit turn: firstFrame.open() runs its waiters in that turn, which held `frame.loop_1` ~240 ms
+        // after `first_window_flushed` (next-launch-instant, 2026-11-29).
         LaunchTypeProbe.armChat(environment: ProcessInfo.processInfo.environment, listen: AgentPaneLaunchTimings.shared.listen) { DebugTimings.markLaunch($0) }; firstFrame.whenOpen { [weak services] in services?.startPostFrameFeeds(); LaunchTypeProbe(environment: ProcessInfo.processInfo.environment) { DebugTimings.markLaunch($0) }?.type() } // launch-ready type=1; launch_tti_check.py's chat rounds
         // Before the first window opens (restoreWhenLoaded opens one at once).
         launchReads.shell.content.contentReady = services.launchReveal.whenContentReady // swap over stage 0 once regions show content
@@ -241,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugTimings.markLaunch("frame.commit_start"); CATransaction.setMainCompletion { [weak self] in
                 DebugTimings.markLaunch("first_window_frame_committed")
                 TerminalLaunchFrames.closeLaunches() // the terminals that asked by now are this frame's
-                self?.firstFrame.open()
+                DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done")
             }
         }
         // At idle after the first terminal frame: the palette panel (native), the icon catalog (off the main actor), then the hover card. The icon picker and
@@ -321,7 +315,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         firstFrame.afterOpen(stop: stop, [{ [weak self, weak services] in mark("after_open.cloud_start"); self?.cloudContext = services?.startCloud(); mark("after_open.cloud_done"); mark("after_open.home_start"); services?.home.start(); mark("after_open.home_done") }])
         // The menu bar is built after the first frame (next-launch-instant); its readers are nil-safe (TerminalKeyEquivalent, DebugKey).
         firstFrame.afterOpen(stop: stop, mark: mark, ["menu": { [weak services] in if let services { NSApp.mainMenu = MainMenu.make(registry: services.registry, customizations: CustomizationsMenu.item(registry: services.registry,
-            settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) })) } }])
+            settings: { [weak services] in services?.settings }, openAll: { [weak services] in try? services?.settingsWindow.show(section: nil, route: SettingsDeepLink.customizeRoute) })) } },
+            // SSH, server reach, the updater, ...; Labs > Live Code starts its watcher with them. Then the binding checks, after
+            // AppActions.bindDeferred (a whenOpen waiter, so already run).
+            "non_paint_services": { [weak services] in if let services { services.startNonPaintServices(); services.liveCode.labsSwitch(services.settings?.snapshot.liveCode == true) } },
+            "binding_checks": { [weak services, logger] in if let services { HandlerCoverage.verify(services.registry); services.registry.logBindingProblems()
+                logger.info("unbound catalog actions: \(services.registry.unboundActionIDs().count)") } }])
         FrontChatPaintGate.make(after: firstFrame).afterOpen(stop: stop, mark: mark, [
             "harness_icons": { [weak services] in services?.harnessIcons.start() },
             "bookmarks": { [weak services] in if let services { services.bookmarks.start(directory: profilesDirectory, importStore: services.onboarding.importStore) } },

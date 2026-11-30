@@ -32,7 +32,15 @@ import { STARTED_SESSIONS } from "../started/startedSessions";
 import type { LiveWait } from "./liveWait";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
 import { QUESTION_RECORD } from "../question/record";
-import { answerOf, chosenAnswer, nextStepAsk, pickedAnswer, type NextStepAsk } from "./nextStepAsk";
+import {
+  answerOf,
+  chosenAnswer,
+  nextStepAsk,
+  pickedAnswer,
+  type NextStepAsk,
+  decisionIds,
+  decisionOf,
+} from "./nextStepAsk";
 import { lastWrapUp, withoutWrapUp, execWrapUp, isWrapUp, wrapUpAsk } from "./wrapUp";
 import { lastWalkthrough } from "./walkthroughModel";
 import type { Translate } from "../i18n";
@@ -1054,11 +1062,12 @@ export function turnViewFrom(
     });
   }
   // A reused card a later one now supersedes changed: the unchanged prefix ends before it.
-  // From the last kept card, back over the cards still waiting on the person or answered out of
-  // order: a click on an older pinned card settles it, so the waiting run is settled again.
+  // From the last kept card, back over the cards not settled for good or answered out of order: a
+  // click on an older pinned card, a later prompt naming its decision id, or a later asking of the
+  // same decision settles it, so that run is settled again.
   let settleFrom = Math.max(0, keptCards - 1);
   // ends: `settleFrom` falls by one each pass, to 0 at most
-  while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.spoke || nextSteps[settleFrom - 1]!.outOfOrder))
+  while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastCompleted));
@@ -1143,14 +1152,24 @@ const recoveredRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 const failedRows = new WeakMap<AcpmuxRow, AcpmuxRow>();
 
 /// A next-step card in a turn view: its index in the drawn rows, the row as its turn shaped it,
-/// whether the person said anything after it before the next card, and whether the answer clicked
-/// on it came after a later card (`settleNextSteps`).
+/// whether the person said anything after it before the next card, whether the answer clicked
+/// on it came after a later card, and whether it is settled for good: answered, or a recap a later
+/// card follows (`settleNextSteps`). A card not settled for good is settled again on each change.
 type NextStepAt = {
   at: number;
   row: AcpmuxRow;
   spoke?: boolean;
   outOfOrder?: boolean;
+  settled?: boolean;
 };
+
+/// What makes two cards one decision: the decision id their answers carry (nextStepAsk.ts
+/// `decisionOf`), else the question itself, case and spacing aside. Undefined for a recap.
+function decisionKey(ask: NextStepAsk): string | undefined {
+  if (!ask.question) return undefined;
+  const id = decisionOf(ask);
+  return id ? `id:${id}` : `q:${ask.question.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
 
 /// A card's version spans its shaped version and its settled state (none, answered, superseded,
 /// both), so its memo and height cache redraw when it settles.
@@ -1169,10 +1188,16 @@ const personPrompt = (row: AcpmuxRow) =>
 /// prompt after it that picks one of its answers settles it with that answer, and a later card
 /// (the agent's next wrap-up or tagged ask) supersedes it once the person said something between
 /// them, showing what they said. Turns other agents' messages started answer nothing, so a card they
-/// follow, a later card's included, stays a question waiting on the person (Leo, 2026-11-06). Until
-/// then its buttons still send, whatever came between. Each card's `spoke` records whether the
-/// person said anything before the next card. Returns the first index whose row it changed,
-/// `out.length` for none.
+/// follow, a later card's of another question included, stays a question waiting on the person (Leo,
+/// 2026-11-06). Until then its buttons still send, whatever came between.
+///
+/// One decision asked again settles as one (Leo, 2026-11-29, on a card he had answered by typing:
+/// why is this card still showing): a typed answer that quotes another asking of it, or
+/// none, still picks its answer (`pickedAnswer`); a person's prompt anywhere after it that names its
+/// decision id answers it; and a later asking of the same decision (`decisionKey`) takes it over,
+/// with the answer that later asking got. Each card's `spoke` records whether the person said
+/// anything before the next card. Returns the first index whose row it changed, `out.length` for
+/// none.
 function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): number {
   let changed = out.length;
   const put = (at: number, row: AcpmuxRow) => {
@@ -1201,10 +1226,31 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
       break;
     }
   }
+  // Each decision's cards from `from` on, and the person's prompts after the first of them that
+  // name a decision id one of them carries: what answers a card anywhere after it.
+  const keys: (string | undefined)[] = [];
+  const ids = new Set<string>();
   for (let index = from; index < cards.length; index += 1) {
+    const ask = cards[index]!.row.nextStep!.ask;
+    keys[index] = decisionKey(ask);
+    const id = decisionOf(ask);
+    if (id) ids.add(id);
+  }
+  const named = new Map<string, number[]>();
+  if (ids.size && from < cards.length)
+    for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
+      const said = personPrompt(out[later]!);
+      if (said === undefined) continue;
+      for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
+    }
+  // Newest first, so a card asked again knows its later asking's answer.
+  const answered = new Map<string, string | undefined>();
+  for (let index = cards.length - 1; index >= from; index -= 1) {
     const { at, row } = cards[index]!;
     const { ask } = row.nextStep!;
     const next = index + 1 < cards.length ? cards[index + 1]!.at : out.length;
+    const key = keys[index];
+    const id = decisionOf(ask);
     const mine = own.get(index);
     let answer: string | undefined;
     if (mine !== undefined) {
@@ -1222,14 +1268,24 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
         first ??= said;
         answer ??= pickedAnswer(ask, said);
       }
+    // A prompt after it that names its decision id answers it, wherever it came.
+    if (answer === undefined && id) {
+      const by = named.get(id)?.find((later) => later > at && !(claimed.has(later) && claimed.get(later) !== index));
+      if (by !== undefined) answer = chosenAnswer(ask, personPrompt(out[by]!)!);
+    }
+    // Asked again later: the later asking stands for it, with that asking's answer.
+    const askedAgain = key !== undefined && answered.has(key);
+    if (answer === undefined && askedAgain) answer = answered.get(key!);
+    const superseded = (index + 1 < cards.length && (first !== undefined || !ask.question)) || askedAgain;
+    if (answer === undefined && superseded && first !== undefined) answer = chosenAnswer(ask, first);
+    if (key !== undefined && (!answered.has(key) || answered.get(key) === undefined)) answered.set(key, answer);
     cards[index] = {
       at,
       row,
       spoke: first !== undefined,
       ...(mine !== undefined && mine >= next && { outOfOrder: true }),
+      ...((answer !== undefined || (superseded && !ask.question)) && { settled: true }),
     };
-    const superseded = index + 1 < cards.length && (first !== undefined || !ask.question);
-    if (answer === undefined && superseded && first !== undefined) answer = chosenAnswer(ask, first);
     if (answer === undefined && !superseded) {
       put(at, row);
       continue;
