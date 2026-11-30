@@ -23,7 +23,7 @@ import Testing
         home.autoresizingMask = [.width, .height]
         window.contentView = home
         home.build(MacScreenHomeSnapshot(devices: .list(Self.devices(200)),
-                                         keyboard: .init(enabled: false, needsAccessibility: false)))
+                                         keyboard: .init(enabled: false, needsAccessibility: false), sharingLook: .list))
         home.layoutPage()
         home.layoutSubtreeIfNeeded()
         let tall = home.subviews.compactMap { ($0 as? NSScrollView)?.documentView?.frame.height }.first ?? 0
