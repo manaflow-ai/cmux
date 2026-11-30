@@ -33,10 +33,16 @@ ciphertext-only bundle per destination. The `journey` target stores its staging 
 `CMUX_STAGING_STACK_EMAIL/PASSWORD`; the latter does not touch that environment's production pair. To run it and store the result:
 
 ```sh
-gh workflow run cloud-capture-provision.yml -R manaflow-ai/cmux --ref feat-cmux-next
+gh workflow run cloud-capture-provision.yml -R manaflow-ai/cmux --ref feat-cmux-next -f storer="$(gh api user -q .login)"
 gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
 python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets
 ```
+
+A rotation runs only for the person who will store it: the dispatcher sets `storer` to their own login and runs
+`put` in the same sitting. A bot, an empty `storer` or someone else's login refuses before anything changes, since the
+new value takes effect at once and only a person with secrets write can store it
+(`tests/test_ci_rotation_names_its_storer.py` holds every workflow that uploads `sealed-secrets` to this; cmuxterm-hq
+`docs/handbook/rotation-with-no-one-to-store-it.md`).
 
 Rerun it to rotate the password. The capture job reads only the two secrets. It never sees the
 staging server key and never creates users.
@@ -50,7 +56,7 @@ fresh `INTERNAL_TOKEN`, seals it to this repository's `cloud-vm-staging` environ
 three. To run it and store the result:
 
 ```sh
-gh workflow run internal-token-staging.yml -R manaflow-ai/cmux --ref feat-cmux-next
+gh workflow run internal-token-staging.yml -R manaflow-ai/cmux --ref feat-cmux-next -f storer="$(gh api user -q .login)"
 gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
 python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets.json
 ```
