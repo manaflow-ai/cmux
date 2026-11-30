@@ -134,7 +134,7 @@ public final class ChiefTeleportChip: NSView {
             layer?.backgroundColor = chip.fill.map { $0 == .selection ? Palette.selectionFill : Palette.hoverFill }?.cgColor
             layer?.borderWidth = CGFloat(chip.borderWidth)
             layer?.borderColor = Palette.separator.cgColor
-            dot.layer?.backgroundColor = chip.dotInk.theme.color.cgColor
+            dot.layer?.backgroundColor = chip.dotInk.color.cgColor
         }
     }
 
@@ -250,6 +250,15 @@ nonisolated struct ChiefTeleportChipLook: Decodable, Equatable {
             case .secondary: .secondary
             case .tertiary: .tertiary
             case .danger: .danger
+            }
+        }
+        /// theme-scoped, for a layer fill (ThemeInk's own colour is internal to CmuxNextDesign)
+        @MainActor var color: NSColor {
+            switch self {
+            case .primary: Palette.textPrimary
+            case .secondary: Palette.textSecondary
+            case .tertiary: Palette.textTertiary
+            case .danger: Palette.danger
             }
         }
     }
