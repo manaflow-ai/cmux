@@ -89,7 +89,14 @@ final class SubagentRowsMemo {
             var first = 0
             while first < common, old[first] == items[first] { first += 1 }
             from = first
-            if let row = starts.lastIndex(where: { $0 <= first }) {
+            // A change at an answer (or one appended) after a stretch leaves the stretch as it was:
+            // an answer ends a stretch, and a stretch groups by what it holds, never by what follows.
+            let inStretch = (first < items.count && Self.joinsStretch(items[first]))
+                || (first < old.count && Self.joinsStretch(old[first]))
+            if !inStretch {
+                keep = starts.firstIndex(where: { $0 >= first }) ?? rows.count
+                from = keep < starts.count ? starts[keep] : first
+            } else if let row = starts.lastIndex(where: { $0 <= first }) {
                 if Self.groups(rows[row]) {
                     keep = row
                     from = starts[row]
@@ -99,7 +106,7 @@ final class SubagentRowsMemo {
             }
             // Calls and thoughts group across a whole stretch (a run takes in the thoughts before it,
             // and a removed answer between two runs joins them): made again from the stretch's start.
-            while keep > 0, Self.groups(rows[keep - 1]) {
+            while inStretch, keep > 0, Self.groups(rows[keep - 1]) {
                 keep -= 1
                 from = starts[keep]
             }
@@ -114,6 +121,14 @@ final class SubagentRowsMemo {
         self.turn = turn
         permissionTools = tools
         return (turn, rows)
+    }
+
+    /// An item a stretch of calls and thoughts takes in.
+    private static func joinsStretch(_ item: TurnItem) -> Bool {
+        switch item {
+        case .tool, .thought: true
+        default: false
+        }
     }
 
     /// A row of a stretch of calls and thoughts, which the Mac's rule groups as one.

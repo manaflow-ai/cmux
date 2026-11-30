@@ -115,7 +115,10 @@ import UIKit
     /// c45eb3c6 (an M4 Pro). The `actions` rows read again at 2ebc0c3f (fleet step 04658352,
     /// cmux9s), after the merge of feat-cmux-next 5700025e: an actions row holds its whole turn, and
     /// `AgentTurn` gained `localSend` (#57933) and `localKey` (#56958), nil on every turn here.
-    /// Every other row, and every row's id, kind and order, is as it was at 0ddeae6e.
+    /// Every other row, and every row's id, kind and order, is as it was at 0ddeae6e, except as
+    /// https://github.com/manaflow-ai/cmux/pull/69093 read them again (the Mac's transcript shapes,
+    /// https://github.com/manaflow-ai/cmux/issues/68870): the Worked for rows hold the Mac's runs, and
+    /// the running turn folds its call under a live Working for (`wk-t4`) with the live line (`w-t4`).
     static let golden: [String: String] = [
         "open": [
             "session-start|other|1c4218c70a24b51c",
@@ -128,7 +131,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "wk-t1|worked|2fc3b6b7859f1165",
             "a-t1|actions|c1f48b059c920576",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -136,11 +139,12 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|a625db85ce3ed7d3",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "wk-t3|worked|783f10c3233e1fe4",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
-            "c-c4a|tool|2a0b043869026af4",
+            "wk-t4|worked|b2e78a31b488e25f",
             "m-m4#0|block|bd9fa6d3cde9daca",
+            "w-t4|working|ae7f03d4e939a2c",
         ].joined(separator: ";"),
         "older": [
             "session-start|other|56f8aebb3b0318ab",
@@ -153,7 +157,7 @@ import UIKit
             "m-m1#0|block|fdce16b5b0a09c17",
             "m-m1#1|block|a729456754b4ac01",
             "m-m1#2|block|2a80a48cdb204d7b",
-            "wk-t1|worked|892794efa0b3eb42",
+            "wk-t1|worked|2fc3b6b7859f1165",
             "a-t1|actions|c1f48b059c920576",
             "u-t2|prompt|13af67ce73347557",
             "m-m2#0|block|6ff6902577470b91",
@@ -161,11 +165,12 @@ import UIKit
             "m-m2#2|block|1c3ed6bfe689c82f",
             "a-t2|actions|a625db85ce3ed7d3",
             "u-t3|prompt|f5319198ea837374",
-            "wk-t3|worked|26a8ea390a4b8617",
+            "wk-t3|worked|783f10c3233e1fe4",
             "x-t3|failed|85237c66ad111166",
             "u-t4|prompt|ef5c62eedfb47df7",
-            "c-c4a|tool|2a0b043869026af4",
+            "wk-t4|worked|b2e78a31b488e25f",
             "m-m4#0|block|bd9fa6d3cde9daca",
+            "w-t4|working|ae7f03d4e939a2c",
         ].joined(separator: ";"),
         "window": [
             "session-start|other|56f8aebb3b0318ab",

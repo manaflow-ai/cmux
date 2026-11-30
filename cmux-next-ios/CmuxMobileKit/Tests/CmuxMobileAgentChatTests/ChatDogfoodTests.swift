@@ -184,8 +184,9 @@ extension StopWhileWaitingTests {
 /// old row ("Read lib.rs") over the new one ("Read 2 files").
 @Suite struct ToolRunIdentityTests {
     @Test func aRunKeepsItsRowWhileItGrows() {
-        let first = ACPToolCall(id: "a", title: "Read lib.rs", kind: .read, status: .completed)
-        let second = ACPToolCall(id: "b", title: "Read dial.rs", kind: .read, status: .inProgress)
+        // Commands, which run from two calls (reads never group, the Mac's rule, cmux#68870).
+        let first = ACPToolCall(id: "a", title: "cargo check", kind: .execute, status: .completed)
+        let second = ACPToolCall(id: "b", title: "cargo test", kind: .execute, status: .inProgress)
         var turn = AgentTurn(id: "t", prompt: "p", promptAt: Date())
         turn.items = [.tool(first)]
         let single = turn.rows.map(\.id)
