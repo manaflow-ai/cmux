@@ -6688,9 +6688,10 @@ GUARD_WORKFLOWS = {
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
-                         "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
-                         "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
-                         "dev-landing-compile", "release-compile-revert", "compile-status",
+                         "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
+                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
+                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
                          "web-bundles-fail-fast", "generated-files-fail-fast"), _FAIL_FAST),
@@ -6799,6 +6800,10 @@ PACKAGE_JOBS = {
                   # which reads the bundle rule from cmux-agent-pane-policy; its `testing` feature adds cmux-scope
                   "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-agent-pane-policy/",
                   "cmux-tui/crates/cmux-scope/", "cmux-tui/crates/cmux-unix-socket/",
+                  # cmux-mobile-link depends on cmux-wire-lockstep (#54206); its tests read the committed wire
+                  # manifests and the backend relay sources they are checked against
+                  "cmux-tui/crates/cmux-wire-lockstep/", "cmux-tui/spec/wire/",
+                  "cmux-next-ios/backend/src/link-relay.ts", "cmux-next-ios/backend/src/team-hub.ts",
                   # cmux-next-ios/rust names the phone's message preview words (cmux-message-preview, d1024754)
                   "cmux-tui/crates/cmux-message-preview/",
                   # cmux-agent-pane-policy's bundle rule tests read the shared build-identity vectors

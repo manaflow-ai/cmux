@@ -148,7 +148,7 @@ impl Mux {
     /// active workspace, or a client is attached to one of its tabs.
     pub(crate) fn slot_workspace_shown(&self, slot: SurfaceId) -> bool {
         // The client registry first: never under the state lock.
-        let attached = self.control_clients.attached_client_ids_by_surface();
+        let attached = self.clients.attached_client_ids_by_surface();
         self.with_state(|state| {
             let workspace_of = |surface: SurfaceId| {
                 state.pane_of(surface).and_then(|pane| state.screen_of(pane)).map(|(w, _)| w)
@@ -413,7 +413,7 @@ impl Mux {
     /// Whether a client shows the workspace `workspace_key`: one is
     /// attached to a tab of it.
     fn workspace_key_shown(&self, workspace_key: &str) -> bool {
-        let attached = self.control_clients.attached_client_ids_by_surface();
+        let attached = self.clients.attached_client_ids_by_surface();
         if attached.is_empty() {
             return false;
         }

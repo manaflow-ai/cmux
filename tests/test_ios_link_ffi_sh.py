@@ -2,8 +2,9 @@
 """scripts/ci/ios_link_ffi.sh: the build fleet builds the framework, a fleet red is the step's red, and a copy is
 marked with its input key, so the job's next step reuses it.
 
-Only a run that cannot ask the fleet (no client, no OIDC token: a fork's pull request) or gets no answer from it
-(timeout, unreachable, no output) builds on its Mac; a fleet red still fails the step.
+Only a run that cannot ask the fleet (no client, no OIDC token: a fork's pull request; an OIDC token that names
+another commit than the checkout's: a dispatched ios fast verdict) or gets no answer from it (timeout, unreachable,
+no output) builds on its Mac; a fleet red still fails the step.
 
 The `ios` job runs ios-kit (`ios_link_ffi.sh 8`) and then ios-phone-cells (`ios_link_ffi.sh 4`) in one checkout. Only
 a fleet copy was marked, so after a Mac fallback the second step built the framework again (1.9 min of Blacksmith run
@@ -180,15 +181,43 @@ class FleetTest(Repo):
         self.assertIn("Mac fallback", r.stdout)
         self.assertEqual(self.builds(), 1)
 
-    def test_hosted_mac_asks_the_oidc_route(self):
+    def hosted(self, github_sha):
         (self.dir / ".local/bin/cmux-ci").rename(self.dir / ".local/bin/stub")
         (self.dir / "scripts/ci/fleet_ios_build.py").write_text(
             "import os, subprocess, sys\n"
             "sys.exit(subprocess.call([os.environ['HOME'] + '/.local/bin/stub', 'route'] + sys.argv[1:]))\n")
-        r = self.run_fleet(RUNNER_NAME="blacksmith-6vcpu-macos-26", ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example")
+        return self.run_fleet(RUNNER_NAME="blacksmith-6vcpu-macos-26", ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example",
+                              GITHUB_SHA=github_sha)
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.dir, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def test_hosted_mac_asks_the_oidc_route(self):
+        r = self.hosted(self.head())
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.builds(), 0)
         self.assertTrue(self.fleet_calls()[0].startswith("route --what ffi"), self.fleet_calls())
+        self.assertEqual(self.framework().strip(), "fleet")
+
+    def test_a_checkout_that_is_not_the_tokens_commit_builds_on_the_mac(self):
+        # Run 46437201221 (cmux#66704, a dispatched ios fast verdict): the checkout was the merge commit 6743147e, the
+        # token named feat-cmux-next's ab41b255, and the route's framework from ab41b255 failed every test bundle
+        # with "UniFFI API checksum mismatch" against the pull request's own bindings.
+        for github_sha in ("ab41b255ae0c885bf75469da1ac6284cc25dd053", ""):
+            with self.subTest(github_sha=github_sha):
+                (self.tmp / "link-ffi-fleet.key").unlink(missing_ok=True)
+                if (self.dir / ".local/bin/stub").exists():
+                    (self.dir / ".local/bin/stub").rename(self.dir / ".local/bin/cmux-ci")
+                before = self.builds()
+                r = self.hosted(github_sha)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.fleet_calls(), [])
+                self.assertIn("Mac fallback", r.stdout)
+                self.assertIn("is not the token's commit", r.stdout)
+                self.assertEqual(self.builds(), before + 1)
+                self.assertEqual(self.framework().strip(), "plist")
+                self.assertEqual((self.tmp / "link-ffi-fleet.key").read_text().strip(), "k1")
 
     def test_the_kill_switch_builds_on_the_mac(self):
         r = self.run_fleet(CI_IOS_FFI_FLEET="0")
