@@ -113,11 +113,12 @@ public final class SidebarModel {
     func groupSection(_ id: GroupID) -> SidebarSection? {
         groupPaths[id].map { storedSections[$0.section] }
     }
-    /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the moved
-    /// active row; nil, none waits. Changes from others never move the view (DESIGN.md scroll reveal, cx-ml98q).
+    /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the
+    /// moved active row; nil, none waits. Others' changes never move the view (DESIGN.md scroll reveal, cx-ml98q).
     @ObservationIgnored public private(set) var userMoveRevision: UInt64?
     /// Rows the selection left that keep drawing: a collapsed group's members, shown agent sessions (``keptStartedRows``).
-    @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:], lookedStarted: Set<WorkspaceID> = []
+    @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:]
+    @ObservationIgnored var lookedStarted: Set<WorkspaceID> = []
     /// The user moved rows: the structural set that shows the move may reveal the active row.
     public func noteUserMove() {
         userMoveRevision = sectionsRevision
@@ -168,9 +169,8 @@ public final class SidebarModel {
     @ObservationIgnored public var drawnSelectionOrder: () -> [WorkspaceID] = { [] }
     /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID` when that is set.
     public var selection: Set<WorkspaceID> = []
-    /// Where a Shift range starts: the row last clicked, Cmd-clicked in or
-    /// moved to without Shift. Shift+Arrow and Shift-click select from it to
-    /// the new row, so going back shrinks the range.
+    /// Where a Shift range starts: the row last clicked, Cmd-clicked in or moved to without Shift. Shift+Arrow and
+    /// Shift-click select from it to the new row, so going back shrinks the range.
     @ObservationIgnored var selectionAnchor: WorkspaceID?
     /// The moving end of a Shift range (the row last Shift-clicked or
     /// Shift-arrowed to): the next Shift+Arrow steps from it, as in Finder.
