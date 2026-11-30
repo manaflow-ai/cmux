@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46491915198",
+  "recorded_at": "2026-11-30T19:24:53Z",
+  "reason": "cmux-tui 3f59378f59e2 changes the image's cmux-tui (pinned 69e643a95ef7)",
+  "dry_run": false,
+  "cmux_tui": "3f59378f59e28a78312e772c33141278a466c781",
+  "fixes": [
+    {
+      "sha": "3f59378f59e28a78312e772c33141278a466c781",
+      "mergedAt": "2026-11-30T18:41:27Z",
+      "subject": "cmux-vmd: pause on every model wait (P2), disk-pause after 120 s, idle 2 s (#69611)"
+    },
+    {
+      "sha": "16d175d19ac7508186195fd09f62de3e7358038b",
+      "mergedAt": "2026-11-30T18:39:57Z",
+      "subject": "acpmux gh-read: freshness after writes, strict refusal, caller log (#69339)"
+    },
+    {
+      "sha": "8769c84d9daba9ae2cea9ddc0d2da082f9d14856",
+      "mergedAt": "2026-11-30T10:30:05-08:00",
+      "subject": "sidebar layout engine: folderless grouping and a packed layout for Swift (step A, slice I) (#69601)"
+    },
+    {
+      "sha": "773ded4c4d6a5cbfb125ed195ef68d7d2a9c5e74",
+      "mergedAt": "2026-11-30T10:26:43-08:00",
+      "subject": "agent-pane-policy: AcpmuxPathPolicy's folder rule as the path_check op (step A) (#66970)"
+    },
+    {
+      "sha": "6374148bdf15a0278ea301943156986ae43511ac",
+      "mergedAt": "2026-11-30T10:25:41-08:00",
+      "subject": "cmux models: router models as an Endpoint tab preset (NEXT) (#50043)"
+    },
+    {
+      "sha": "a454398e8fa23f90ab9dd46c8b602aa892683ea7",
+      "mergedAt": "2026-11-30T10:24:02-08:00",
+      "subject": "acpmux: re-bless the protocol IR, ABI surface and api registry"
+    },
+    {
+      "sha": "dba8480f5aa47c3668ad9df72ca6127e9fec7cb5",
+      "mergedAt": "2026-11-30T18:18:51Z",
+      "subject": "cmux-vmd: Host::replace takes &Arc<Self> (fix base compile) (#70089)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T19:24:53Z",
+    "snapshot_id": "sh-cd579aad431d4c36b891e3da3467957a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46491915198): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7fbc9eccf062709aa1202f79f2eafb1e9ea035e5",
+    "image": "cloud-native-auto-3f59378f-46491915198-1",
+    "revision": "ci-46491915198-1",
+    "at": "2026-11-30T19:24:53Z"
+  },
+  "rolled_back": false
+}
