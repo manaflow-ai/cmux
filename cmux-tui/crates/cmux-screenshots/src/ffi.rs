@@ -1,12 +1,8 @@
-//! The C ABI of the Screenshots pane's rules for the macOS app (`include/cmux_screenshots.h`,
-//! Swift module `CCmuxScreenshotsFFI`), linked into the app through cmux-app-ffi.
-//!
-//! Strings go in as UTF-8 bytes and a length (not NUL-terminated; invalid UTF-8 is replaced).
-//! Strings come out NUL-terminated, owned by the caller, freed with `cmux_screenshots_string_free`,
-//! except `cmux_screenshots_listing_path_at`, which lends a pointer valid until the listing
-//! changes. Kinds: 1 image, 2 video, 3 other (0: not listed). Entry kinds: 1 file, 2 folder,
-//! 3 package, anything else other. A handle is used by one thread at a time. No function unwinds
-//! across the boundary.
+//! C ABI of the Screenshots pane (`include/cmux_screenshots.h`, Swift `CCmuxScreenshotsFFI`),
+//! linked via cmux-app-ffi. Strings in: UTF-8 bytes + length (invalid replaced). Strings out:
+//! NUL-terminated, freed with `cmux_screenshots_string_free`, except
+//! `cmux_screenshots_listing_path_at` (lent until the listing changes). Kinds: 1 image, 2 video,
+//! 3 other, 0 unlisted. Entry kinds: 1 file, 2 folder, 3 package. One thread per handle; no unwinding.
 
 use crate::detect::{Detector, Environment, Origin, looks_like_folder_key, sources_json};
 use crate::gate::Gate;
@@ -43,8 +39,7 @@ pub struct CmuxScreenshotsGate {
     inner: Gate,
 }
 
-/// Where an environment callback writes its answer (`cmux_screenshots_reply_set`); no call means
-/// none (nil).
+/// A callback's answer (`cmux_screenshots_reply_set`); unset is nil.
 pub struct CmuxScreenshotsReply {
     value: Option<String>,
 }
@@ -69,7 +64,7 @@ pub struct CmuxScreenshotsEntry {
 /// One file for `cmux_screenshots_listing_replace`.
 #[repr(C)]
 pub struct CmuxScreenshotsItem {
-    /// The path's UTF-8 bytes (the item's identity; its last component is the name).
+    /// Path UTF-8 bytes (identity; last component is the name).
     pub path: *const u8,
     /// The path's length in bytes.
     pub path_len: usize,
@@ -81,8 +76,8 @@ pub struct CmuxScreenshotsItem {
     pub modified: f64,
 }
 
-/// What `cmux_screenshots_detect` reads from this Mac. Each callback may be null (no answer).
-/// Strings are UTF-8 bytes and a length; answers go through `cmux_screenshots_reply_set`.
+/// What `cmux_screenshots_detect` reads; null callbacks answer nothing.
+/// Answers go via `cmux_screenshots_reply_set`.
 #[repr(C)]
 pub struct CmuxScreenshotsEnvironment {
     /// Passed back to every callback.
@@ -114,11 +109,11 @@ pub struct CmuxScreenshotsEnvironment {
 /// What `cmux_screenshots_open` tells a `screenshots.open` run.
 #[repr(C)]
 pub struct CmuxScreenshotsOpen {
-    /// 0 nothing to tell (the person's own run), 1 a new tab opened behind, 2 the tab was there.
+    /// 0 nothing (person's run), 1 new tab behind, 2 tab existed.
     pub opened: u32,
     /// Whether the tab lists its screenshots.
     pub listing: bool,
-    /// 0 none, 1 opened in the background, 2 open but waiting for the person's click.
+    /// 0 none, 1 opened behind, 2 awaits a click.
     pub note: u32,
 }
 
@@ -140,10 +135,10 @@ fn out(value: Option<String>) -> *mut c_char {
     value.and_then(|v| CString::new(v).ok()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
-/// Frees a string this library returned; null does nothing.
+/// Frees a returned string.
 ///
 /// # Safety
-/// `string` is null or a string from this library, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_string_free(string: *mut c_char) {
     if !string.is_null() {
@@ -152,10 +147,10 @@ pub unsafe extern "C" fn cmux_screenshots_string_free(string: *mut c_char) {
     }
 }
 
-/// Whether `url` is the Screenshots page (`cmux://screenshots`, any case).
+/// Is `url` `cmux://screenshots` (any case).
 ///
 /// # Safety
-/// `url` is null or `url_len` readable bytes.
+/// Null or `url_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_page_matches(url: *const u8, url_len: usize) -> bool {
     // SAFETY: caller contract.
@@ -163,11 +158,10 @@ pub unsafe extern "C" fn cmux_screenshots_page_matches(url: *const u8, url_len: 
     guard(false, || page::matches(&url))
 }
 
-/// Whether a preference key names a save folder (`exportPath`, `SaveLocation`; not `NS...` or
-/// `recent...`).
+/// Key names a save folder (`exportPath`, `SaveLocation`; not `NS...`/`recent...`).
 ///
 /// # Safety
-/// `key` is null or `key_len` readable bytes.
+/// Null or `key_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_looks_like_folder_key(
     key: *const u8,
@@ -178,11 +172,10 @@ pub unsafe extern "C" fn cmux_screenshots_looks_like_folder_key(
     guard(false, || looks_like_folder_key(&key))
 }
 
-/// Whether a source whose origin case is `origin` (`system`, `systemPreview`, `tool`,
-/// `toolHistory`, `custom`) takes dropped files; false for any other name.
+/// Whether origin (`system`, `systemPreview`, `tool`, `toolHistory`, `custom`) takes drops.
 ///
 /// # Safety
-/// `origin` is null or `origin_len` readable bytes.
+/// Null or `origin_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_origin_accepts_drops(
     origin: *const u8,
@@ -193,8 +186,7 @@ pub unsafe extern "C" fn cmux_screenshots_origin_accepts_drops(
     guard(false, || Origin::named_accepts_drops(&origin))
 }
 
-/// What a `screenshots.open` run is told once the tab is open (`existing`: it was already there;
-/// `listing`: it lists). A run's note before the tab opens is its answer for a new tab.
+/// The `screenshots.open` note once the tab opens; before, its new-tab answer.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_screenshots_open(
     persons_run: bool,
@@ -236,10 +228,10 @@ pub extern "C" fn cmux_screenshots_dropped_name(
     })
 }
 
-/// The name a rename gives the file (the typed name trimmed), or null when it is the current name.
+/// Trimmed typed name, or null if unchanged.
 ///
 /// # Safety
-/// `current` and `typed` are null or their lengths' readable bytes.
+/// Null or their lengths' bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_rename_target(
     current: *const u8,
@@ -280,12 +272,11 @@ fn rule_from_value(value: &serde_json::Value) -> ScanRule {
     }
 }
 
-/// A rule from its JSON (`{kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}`, a
-/// source's `rule` from `cmux_screenshots_detect`; a missing field takes the default); null when
-/// the JSON is not an object. Free it with `cmux_screenshots_rule_free`.
+/// A rule from a source's `rule` JSON (missing fields default); null if not an object.
+/// Free with `cmux_screenshots_rule_free`.
 ///
 /// # Safety
-/// `json` is null or `json_len` readable bytes.
+/// `json` is null or `json_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_rule_new(
     json: *const u8,
@@ -299,10 +290,10 @@ pub unsafe extern "C" fn cmux_screenshots_rule_new(
     })
 }
 
-/// Frees a rule; null does nothing.
+/// Frees a rule.
 ///
 /// # Safety
-/// `rule` is null or from `cmux_screenshots_rule_new`, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_rule_free(rule: *mut CmuxScreenshotsRule) {
     if !rule.is_null() {
@@ -311,11 +302,10 @@ pub unsafe extern "C" fn cmux_screenshots_rule_free(rule: *mut CmuxScreenshotsRu
     }
 }
 
-/// The kind the grid shows a directory entry as (1 image, 2 video, 3 other), or 0 when the rule
-/// does not list it. `system_kind` is what the system says its extension is.
+/// An entry's grid kind (0 unlisted); `system_kind` is its extension's system kind.
 ///
 /// # Safety
-/// `rule` is null or a live rule; `name` is null or `name_len` readable bytes.
+/// `rule` null or live; `name` null or `name_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_rule_item_kind(
     rule: *const CmuxScreenshotsRule,
@@ -341,10 +331,10 @@ pub unsafe extern "C" fn cmux_screenshots_rule_item_kind(
     })
 }
 
-/// The position of the newest picture among `entries` (the first listed wins a tie), or -1.
+/// Newest picture's index (first wins ties), or -1.
 ///
 /// # Safety
-/// `entries` is null or `count` readable entries whose names are readable.
+/// Null or `count` readable entries.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_newest_picture(
     entries: *const CmuxScreenshotsEntry,
@@ -379,10 +369,10 @@ pub extern "C" fn cmux_screenshots_listing_new() -> *mut CmuxScreenshotsListing 
     Box::into_raw(Box::new(CmuxScreenshotsListing { inner: Listing::default() }))
 }
 
-/// Frees a listing; null does nothing.
+/// Frees a listing.
 ///
 /// # Safety
-/// `listing` is null or from `cmux_screenshots_listing_new`, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_free(listing: *mut CmuxScreenshotsListing) {
     if !listing.is_null() {
@@ -395,10 +385,10 @@ fn kind_or_other(raw: u32) -> MediaKind {
     MediaKind::from_raw(raw).unwrap_or(MediaKind::Other)
 }
 
-/// Adds a file of `source`, or moves it to its new place when its path is listed.
+/// Adds a `source` file, or moves it if listed.
 ///
 /// # Safety
-/// `listing` is null or a live listing; `path` and `source` are null or their lengths' bytes.
+/// Listing null or live; strings null or their bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_upsert(
     listing: *mut CmuxScreenshotsListing,
@@ -419,10 +409,10 @@ pub unsafe extern "C" fn cmux_screenshots_listing_upsert(
     });
 }
 
-/// Removes the file at `path`.
+/// Removes `path`.
 ///
 /// # Safety
-/// `listing` is null or a live listing; `path` is null or `path_len` readable bytes.
+/// Listing null or live; `path` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_remove(
     listing: *mut CmuxScreenshotsListing,
@@ -436,11 +426,10 @@ pub unsafe extern "C" fn cmux_screenshots_listing_remove(
     guard((), || listing.inner.remove(&path));
 }
 
-/// Swaps every file of `source` for `items` (a fresh scan of that folder; `count` 0 drops them).
+/// Replaces `source`'s files with a fresh scan (`count` 0 drops them).
 ///
 /// # Safety
-/// `listing` is null or a live listing; `source` is null or `source_len` bytes; `items` is null
-/// or `count` readable items whose paths are readable.
+/// Listing null or live; `source` null or its bytes; `items` null or `count` readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_replace(
     listing: *mut CmuxScreenshotsListing,
@@ -470,10 +459,6 @@ pub unsafe extern "C" fn cmux_screenshots_listing_replace(
     });
 }
 
-/// The number of files listed.
-///
-/// # Safety
-/// `listing` is null or a live listing.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_count(
     listing: *const CmuxScreenshotsListing,
@@ -482,10 +467,10 @@ pub unsafe extern "C" fn cmux_screenshots_listing_count(
     unsafe { listing.as_ref() }.map_or(0, |l| l.inner.len())
 }
 
-/// The position of the file at `path`, newest first, or -1 when it is not listed.
+/// `path`'s index (newest first), or -1.
 ///
 /// # Safety
-/// `listing` is null or a live listing; `path` is null or `path_len` readable bytes.
+/// Listing null or live; `path` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_position(
     listing: *const CmuxScreenshotsListing,
@@ -499,11 +484,10 @@ pub unsafe extern "C" fn cmux_screenshots_listing_position(
     guard(-1, || listing.inner.position(&path).and_then(|i| i64::try_from(i).ok()).unwrap_or(-1))
 }
 
-/// The path of the file at `index` (newest first): its UTF-8 bytes, length in `*len`, valid until
-/// the listing changes; null (and `*len` 0) past the end.
+/// Path at `index` (newest first), lent until changed; null, `*len` 0, past end.
 ///
 /// # Safety
-/// `listing` is null or a live listing; `len` is null or writable.
+/// Listing null or live; `len` null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_path_at(
     listing: *const CmuxScreenshotsListing,
@@ -520,14 +504,11 @@ pub unsafe extern "C" fn cmux_screenshots_listing_path_at(
     ptr
 }
 
-/// Writes the positions of the files whose name contains `query` (case- and diacritic-insensitive)
-/// and whose source is one of `sources` (newline-separated ids; null means every source) into
-/// `out`, up to `capacity`, newest first. Returns how many match (more than `capacity`: call again
-/// with a bigger buffer).
+/// Writes up to `capacity` positions (newest first) of names containing `query` (case/diacritic
+/// blind) from `sources` (newline ids; null: all). Returns the match count; retry if larger.
 ///
 /// # Safety
-/// `listing` is null or a live listing; `query` and `sources` are null or their lengths' bytes;
-/// `out` is null or `capacity` writable positions.
+/// Listing null or live; strings null or their bytes; `out` null or `capacity` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_filter(
     listing: *const CmuxScreenshotsListing,
@@ -555,11 +536,10 @@ pub unsafe extern "C" fn cmux_screenshots_listing_filter(
     found.len()
 }
 
-/// How many files each source lists, as a JSON object of source id to count; null for a null
-/// listing.
+/// JSON source id to file count; null for null.
 ///
 /// # Safety
-/// `listing` is null or a live listing.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_listing_counts(
     listing: *const CmuxScreenshotsListing,
@@ -577,10 +557,10 @@ pub extern "C" fn cmux_screenshots_gate_new() -> *mut CmuxScreenshotsGate {
     Box::into_raw(Box::new(CmuxScreenshotsGate { inner: Gate::default() }))
 }
 
-/// Frees a gate; null does nothing.
+/// Frees a gate.
 ///
 /// # Safety
-/// `gate` is null or from `cmux_screenshots_gate_new`, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_gate_free(gate: *mut CmuxScreenshotsGate) {
     if !gate.is_null() {
@@ -589,10 +569,10 @@ pub unsafe extern "C" fn cmux_screenshots_gate_free(gate: *mut CmuxScreenshotsGa
     }
 }
 
-/// Unlocks the pane `key` (the app then remembers access).
+/// Unlocks pane `key`; app remembers access.
 ///
 /// # Safety
-/// `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+/// Gate null or live; `key` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_gate_unlock(
     gate: *mut CmuxScreenshotsGate,
@@ -606,10 +586,10 @@ pub unsafe extern "C" fn cmux_screenshots_gate_unlock(
     guard((), || gate.inner.unlock(&key));
 }
 
-/// Whether the pane `key` was unlocked this launch.
+/// Pane `key` unlocked this launch.
 ///
 /// # Safety
-/// `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+/// Gate null or live; `key` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_gate_is_unlocked(
     gate: *const CmuxScreenshotsGate,
@@ -623,10 +603,10 @@ pub unsafe extern "C" fn cmux_screenshots_gate_is_unlocked(
     guard(false, || gate.inner.is_unlocked(&key))
 }
 
-/// Whether sources may be detected (some pane is unlocked).
+/// Some pane unlocked.
 ///
 /// # Safety
-/// `gate` is null or a live gate.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_gate_may_detect(
     gate: *const CmuxScreenshotsGate,
@@ -635,11 +615,10 @@ pub unsafe extern "C" fn cmux_screenshots_gate_may_detect(
     unsafe { gate.as_ref() }.is_some_and(|g| g.inner.may_detect())
 }
 
-/// Whether the pane `key`, shown now, starts listing on its own: access is remembered and it is
-/// not unlocked yet.
+/// Pane `key` lists when shown: access remembered, not yet unlocked.
 ///
 /// # Safety
-/// `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+/// Gate null or live; `key` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_gate_starts_when_shown(
     gate: *const CmuxScreenshotsGate,
@@ -654,10 +633,10 @@ pub unsafe extern "C" fn cmux_screenshots_gate_starts_when_shown(
     guard(false, || gate.inner.starts_when_shown(&key, remembers_access))
 }
 
-/// Answers an environment callback with `value`'s UTF-8 bytes (the last call wins).
+/// Sets a callback's answer (last wins).
 ///
 /// # Safety
-/// `reply` is null or the reply the callback was given; `value` is null or `value_len` bytes.
+/// `reply` null or the given one; `value` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_reply_set(
     reply: *mut CmuxScreenshotsReply,
@@ -734,14 +713,11 @@ impl Environment for CallerEnvironment<'_> {
     }
 }
 
-/// The sources the pane lists, in menu order, as JSON: an array of `{id, folder, origin (system,
-/// systemPreview, tool, toolHistory, custom), tool, toolName, acceptsDrops, rule}`; null when
-/// `env` is null. `extra_folders` is a JSON array of path strings (anything else: none);
-/// `find_tools` false lists only macOS's folders and those.
+/// Sources in menu order, JSON `[{id, folder, origin, tool, toolName, acceptsDrops, rule}]`;
+/// null if `env` is. `extra_folders`: JSON path array. `find_tools` false: macOS's and extras only.
 ///
 /// # Safety
-/// `env` is null or readable with callbacks safe to call during this call; the strings are null or
-/// their lengths' readable bytes.
+/// `env` null or readable, callbacks safe now; strings null or their bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_detect(
     env: *const CmuxScreenshotsEnvironment,
@@ -771,7 +747,7 @@ pub unsafe extern "C" fn cmux_screenshots_detect(
     })
 }
 
-/// macOS's screenshot folder: the `location` preference when it is a folder, else the Desktop.
+/// The `location` preference if a folder, else Desktop.
 ///
 /// # Safety
 /// As `cmux_screenshots_detect`.
@@ -791,17 +767,16 @@ pub unsafe extern "C" fn cmux_screenshots_system_folder(
     })
 }
 
-/// A pane with no sources; `listing` reads and watches as soon as sources are set. Free it with
-/// `cmux_screenshots_pane_free`.
+/// Empty pane; `listing` reads once sources are set. Free with `cmux_screenshots_pane_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_screenshots_pane_new(listing: bool) -> *mut CmuxScreenshotsPane {
     Box::into_raw(Box::new(CmuxScreenshotsPane { inner: Pane::new(listing) }))
 }
 
-/// Frees a pane; null does nothing.
+/// Frees a pane.
 ///
 /// # Safety
-/// `pane` is null or from `cmux_screenshots_pane_new`, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_free(pane: *mut CmuxScreenshotsPane) {
     if !pane.is_null() {
@@ -810,11 +785,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_free(pane: *mut CmuxScreenshotsPa
     }
 }
 
-/// Starts reading and watching; false when it already was. On true the app reads every source
-/// and watches the state's `watched` folders.
+/// Starts; false if started. On true the app reads all and watches `watched`.
 ///
 /// # Safety
-/// `pane` is null or a live pane.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_start(pane: *mut CmuxScreenshotsPane) -> bool {
     // SAFETY: caller contract.
@@ -822,11 +796,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_start(pane: *mut CmuxScreenshotsP
     guard(false, || pane.inner.start())
 }
 
-/// Stops reading and watching (access was taken back): forgets failed reads and entered
-/// subfolders.
+/// Access revoked: stops, forgets failures and subfolders.
 ///
 /// # Safety
-/// `pane` is null or a live pane.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_pause(pane: *mut CmuxScreenshotsPane) {
     // SAFETY: caller contract.
@@ -858,13 +831,11 @@ fn json_strings(json: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Shows these sources: `json` is an array, in menu order, of `{id, label, folder, acceptsDrops,
-/// rule: {kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}}` (an entry without an
-/// id or a folder is skipped). Returns `{changed, removed: [id], read: [id]}`: when changed, the
-/// app drops the removed sources' reads and files and reads the `read` ones (when listing).
+/// Sets sources (JSON array, menu order, `{id, label, folder, acceptsDrops, rule}`; no id or
+/// folder: skipped). Returns `{changed, removed: [id], read: [id]}` for the app to act on.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `json` is null or `json_len` readable bytes.
+/// Pane null or live; `json` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_set_sources(
     pane: *mut CmuxScreenshotsPane,
@@ -884,11 +855,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_set_sources(
     })
 }
 
-/// Takes a finished read of source `id`: `folders_json` is the JSON array of the folders it
-/// covered (read when `readable`). False when `id` is no longer a source (the app drops the read).
+/// Takes source `id`'s read (`folders_json`); false if `id` is gone.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `id` and `folders_json` are null or their lengths' bytes.
+/// Pane null or live; strings null or their bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_read_done(
     pane: *mut CmuxScreenshotsPane,
@@ -905,11 +875,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_read_done(
     guard(false, || pane.inner.read_done(&id, readable, json_strings(&folders)))
 }
 
-/// The pane's state: `{listing, accessMissing, unreadable: [id], watched: [path] or null}`
-/// (`watched` null when not listing: the app keeps its watches as they are).
+/// `{listing, accessMissing, unreadable, watched}`; `watched` null: keep watches.
 ///
 /// # Safety
-/// `pane` is null or a live pane.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_state(
     pane: *const CmuxScreenshotsPane,
@@ -930,11 +899,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_state(
     })
 }
 
-/// The id of the source a drop is saved into: `selected` (null or empty for none) when it takes
-/// drops, else the first that does; null when none does.
+/// Drop target: `selected` if it takes drops, else the first that does, or null.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `selected` is null or `selected_len` readable bytes.
+/// Pane null or live; `selected` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_drop_source(
     pane: *const CmuxScreenshotsPane,
@@ -951,10 +919,10 @@ pub unsafe extern "C" fn cmux_screenshots_pane_drop_source(
     })
 }
 
-/// The id of the source whose folder holds `path` (the deepest), or null.
+/// Deepest source holding `path`, or null.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `path` is null or `path_len` readable bytes.
+/// Pane null or live; `path` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_source_containing(
     pane: *const CmuxScreenshotsPane,
@@ -968,14 +936,11 @@ pub unsafe extern "C" fn cmux_screenshots_pane_source_containing(
     guard(std::ptr::null_mut(), || out(pane.inner.source_containing(&path).map(|s| s.id.clone())))
 }
 
-/// What a watch event of `folder` asks: `names_json` is the JSON array of the changed entries'
-/// names, null for an event that is not a list of names. Returns null for nothing,
-/// `{"rescan": id}` to read the source again, or `{"source": id, "relist": bool, "paths": [path]}`
-/// to look at each path alone (`cmux_screenshots_pane_entry_action`) and then read the source
-/// again when `relist`.
+/// A `folder` event (`names_json`: changed names, or null): null, `{"rescan": id}`, or
+/// `{"source", "relist", "paths"}` for `cmux_screenshots_pane_entry_action` then a reread.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `folder` and `names_json` are null or their lengths' bytes.
+/// Pane null or live; strings null or their bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_change(
     pane: *const CmuxScreenshotsPane,
@@ -1000,14 +965,11 @@ pub unsafe extern "C" fn cmux_screenshots_pane_change(
     })
 }
 
-/// What a looked-at `path` of a watch event of `folder` in source `id` does to the listing:
-/// 0 remove it, 1 read the source again (a subfolder the rule enters), 2 list it. `entry` is
-/// what the disk says is at `path` now (its name, kind, hidden flag and system kind), null when
-/// it is gone.
+/// For an event `path`: 0 remove, 1 reread (entered subfolder), 2 list. `entry`: disk now,
+/// null if gone.
 ///
 /// # Safety
-/// `pane` is null or a live pane; `id`, `folder` and `path` are null or their lengths' bytes;
-/// `entry` is null or one readable entry whose name is readable.
+/// Pane null or live; strings null or their bytes; `entry` null or readable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_pane_entry_action(
     pane: *const CmuxScreenshotsPane,
@@ -1049,11 +1011,10 @@ pub struct CmuxScreenshotsWalk {
     inner: reader::Walk,
 }
 
-/// A read of the folder at `root` under `rule` (the rule is copied). Free it with
-/// `cmux_screenshots_walk_free`; null when `rule` is null.
+/// Reads `root` under a copied `rule`; null if `rule` is. Free: `cmux_screenshots_walk_free`.
 ///
 /// # Safety
-/// `rule` is null or a live rule; `root` is null or `root_len` readable bytes.
+/// `rule` null or live; `root` null or its bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_walk_new(
     rule: *const CmuxScreenshotsRule,
@@ -1070,10 +1031,10 @@ pub unsafe extern "C" fn cmux_screenshots_walk_new(
     })
 }
 
-/// Frees a walk; null does nothing.
+/// Frees a walk.
 ///
 /// # Safety
-/// `walk` is null or from `cmux_screenshots_walk_new`, freed once.
+/// Null or ours, freed once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_walk_free(walk: *mut CmuxScreenshotsWalk) {
     if !walk.is_null() {
@@ -1082,11 +1043,10 @@ pub unsafe extern "C" fn cmux_screenshots_walk_free(walk: *mut CmuxScreenshotsWa
     }
 }
 
-/// The next folder to list (the caller frees it), or null when the read is done. Hand its
-/// listing to `cmux_screenshots_walk_listed` before asking again.
+/// Next folder (caller frees), null when done; answer via `cmux_screenshots_walk_listed`.
 ///
 /// # Safety
-/// `walk` is null or a live walk.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_walk_next(walk: *mut CmuxScreenshotsWalk) -> *mut c_char {
     // SAFETY: caller contract.
@@ -1094,13 +1054,11 @@ pub unsafe extern "C" fn cmux_screenshots_walk_next(walk: *mut CmuxScreenshotsWa
     guard(std::ptr::null_mut(), || out(walk.inner.next_folder().map(str::to_owned)))
 }
 
-/// Takes the listing of the folder `cmux_screenshots_walk_next` named (`readable` false: it could
-/// not be read) and writes into `kinds` the kind each entry is listed as (1 image, 2 video,
-/// 3 other; 0: not listed, or a subfolder the walk reads next).
+/// Takes the named folder's listing (`readable` false: unreadable); writes kinds (0: unlisted
+/// or subfolder next).
 ///
 /// # Safety
-/// `walk` is null or a live walk; `entries` is null or `count` readable entries whose names are
-/// readable; `kinds` is null or `count` writable values.
+/// `walk` null or live; `entries`, `kinds` null or `count` long.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_walk_listed(
     walk: *mut CmuxScreenshotsWalk,
@@ -1143,12 +1101,10 @@ pub unsafe extern "C" fn cmux_screenshots_walk_listed(
     }
 }
 
-/// What the read found, as JSON `{"folders": [...], "readable": bool}` (the caller frees it):
-/// every folder listed (the source's and each subfolder entered), and false when the source's
-/// own folder could not be read. Null when `walk` is null.
+/// JSON `{"folders", "readable"}` (caller frees): folders listed; false if root unreadable.
 ///
 /// # Safety
-/// `walk` is null or a live walk.
+/// Null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_screenshots_walk_result(
     walk: *const CmuxScreenshotsWalk,
@@ -1412,7 +1368,7 @@ mod tests {
         }
     }
 
-    /// A C-style environment: every folder below `/mac/` exists, one preference is set.
+    /// Folders under `/mac/` exist; one preference set.
     unsafe extern "C" fn pref(
         _: *mut c_void,
         d: *const u8,

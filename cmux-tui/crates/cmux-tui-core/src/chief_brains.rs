@@ -1,47 +1,29 @@
-//! The daemon's Chief brain supervisor (Multi-Chief S6, bead cx-ebm.60.6;
-//! hq .cmux-scratch/hq6d-multi-chief/DESIGN.md section 10): every Chief that
-//! is not the default gets its own brain host (`optchat-chief host`), started
-//! and stopped by the daemon that owns its conversations.
+//! Chief brain supervisor (Multi-Chief S6, bead cx-ebm.60.6; hq
+//! .cmux-scratch/hq6d-multi-chief/DESIGN.md §10): each non-default Chief gets a
+//! brain host (`optchat-chief host`) run by the daemon owning its conversations.
 //!
-//! The app (or another launcher) turns it on with `CMUX_TUI_CHIEF_BRAINS`, a
-//! JSON object: `executable` (the brain), `home` (this build's Chief home
-//! root) and `app`, the values only the app knows (its bundle `bin`, the
-//! person's name, the localized Chief title, the MCP command, the bundled
-//! CLI and acpmux). The daemon takes the variable out of its environment at
-//! start (`take_from_env`), so no terminal it starts inherits it. Without
-//! it nothing starts.
+//! Enabled by `CMUX_TUI_CHIEF_BRAINS` JSON: `executable`, `home` (Chief home
+//! root), `app` (bundle `bin`, person's name, Chief title, MCP command, bundled
+//! CLI, acpmux). `take_from_env` removes it so terminals don't inherit it.
 //!
-//! Each brain runs in `<home>/c/<last 8 of id>`, as the participant `<id>`
-//! with a token minted in process (`agent-token`, 0600). The directory is
-//! short because a Unix socket lives under it (optchat/tools.sock) and a
-//! socket path has at most 103 bytes; `<home>/chiefs/<id>` was 120 and more
-//! on a DEV build (2026-10-14, cmux-lawrence-2).
+//! Each brain runs in `<home>/c/<last 8 of id>` as participant `<id>` with an
+//! in-process token (`agent-token`, 0600). Short because optchat/tools.sock
+//! must fit 103 bytes; `<home>/chiefs/<id>` was 120+ (2026-10-14, cmux-lawrence-2).
 //!
-//! One acpmux per Chief home (hq-6d 2026-10-14): every brain uses the Chief
-//! home's acpmux, `<home>/acpmux`, the default Chief's (one config, one
-//! login-env cache, one daemon), with `OPTCHAT_ACPMUX_SHARED=1`: the brain
-//! starts it when none answers and never shuts it down; each Chief's
-//! sessions keep their own names and tags (its home id), and a Chief reaches
-//! only its own (optchat-chief agents.rs). Delete ends that Chief's sessions
-//! only (the brain's `end-sessions`). At start the supervisor removes the
-//! per-Chief acpmux homes `<home>/c/<id>/a` of earlier builds (never in the
-//! person's shared `~/.cmux/chief/default`).
-//! The default Chief (`agent_mux`) is never started here: the app's Home
-//! keeps its lifecycle (and NIGHTLY's shared home) as it was.
+//! One acpmux per Chief home (hq-6d 2026-10-14): `<home>/acpmux`, with
+//! `OPTCHAT_ACPMUX_SHARED=1` (brain starts it if absent, never stops it); a
+//! Chief reaches only its own sessions (optchat-chief agents.rs); delete ends
+//! only its own (`end-sessions`). Start removes old `<home>/c/<id>/a` homes
+//! (never in `~/.cmux/chief/default`). The default Chief (`agent_mux`) stays
+//! the app's Home.
 //!
-//! - Start: on `chief.profile.create`, and on a committed message by a person
-//!   or another Chief in a conversation where the Chief is a participant and
-//!   not the author. The brain applies its own wake rule
-//!   (`OPTCHAT_GROUP_WAKE=every` by default).
-//! - Restart: a brain that fails is started again after 1 s, doubling to
-//!   60 s; one that exits 0 waits for the next message. A record change of a
-//!   field the prompt renders restarts the brain between turns (the brain
-//!   types while a main turn runs).
-//! - Stop (SIGTERM to its process group; the host ends its own sessions):
-//!   `chief.profile.delete`, 30 minutes with no message and no turn, and
-//!   daemon shutdown. After a delete, once the brain and its `end-sessions`
-//!   ended, its folder `<home>/c/<id tail>` (memory, state, token) is removed
-//!   when its `chief-id` names it and no brain holds its lock.
+//! - Start: `chief.profile.create`, or a committed message by a person/Chief
+//!   in its conversation, not its own (`OPTCHAT_GROUP_WAKE=every` default).
+//! - Restart: failure backoff 1 s doubling to 60 s; exit 0 waits for a message.
+//!   A rendered-field record change restarts between turns.
+//! - Stop (SIGTERM to group): delete, 30 min idle, shutdown. After delete and
+//!   `end-sessions`, `<home>/c/<id tail>` is removed if its `chief-id` matches
+//!   and no brain holds its lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -61,13 +43,11 @@ pub const ENV: &str = "CMUX_TUI_CHIEF_BRAINS";
 const IDLE: Duration = Duration::from_secs(30 * 60);
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-/// A brain that ran this long before it failed starts again at the shortest backoff.
+/// A run this long before failing resets the backoff.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
 /// How long daemon shutdown waits for the brains to end after SIGTERM.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-/// A brain's `host.log` larger than this at a launch moves to `host.log.1`
-/// (replacing the one before), so the log of a brain that runs for months
-/// stays at most twice this size.
+/// Larger `host.log` at launch moves to `host.log.1`, capping logs at twice this.
 const HOST_LOG_ROTATE_BYTES: u64 = 8 << 20;
 
 /// `CMUX_TUI_CHIEF_BRAINS`.
@@ -85,15 +65,12 @@ pub struct BrainsConfig {
 pub struct AppValues {
     /// The bundle's `bin` (first on `PATH`).
     pub bin_dir: Option<PathBuf>,
-    /// The person's login-shell `PATH` (the app's login environment
-    /// capture; the `cmux chief` CLI's own `PATH`): after `bin_dir`, before
-    /// the fixed tool directories, so the brain and its acpmux find the
-    /// harnesses a terminal finds (claude under Homebrew, nvm, ...).
+    /// The person's login-shell `PATH`, after `bin_dir`, before fixed dirs, so
+    /// harnesses (Homebrew, nvm) are found.
     pub path: Option<String>,
     /// The person's name (`MUX_USER_NAME`).
     pub user_name: Option<String>,
-    /// The localized Chief title (`MUX_CHIEF_TITLE` when the record has no
-    /// display_name; a Chief's own name comes first, `brain_environment`).
+    /// Localized title (`MUX_CHIEF_TITLE` without display_name; `brain_environment`).
     pub chief_title: Option<String>,
     pub bundled_cli: Option<PathBuf>,
     pub acpmux_bin: Option<PathBuf>,
@@ -103,12 +80,11 @@ pub struct AppValues {
 
 static TAKEN: OnceLock<Option<String>> = OnceLock::new();
 
-/// Reads `CMUX_TUI_CHIEF_BRAINS` and removes it from this process.
+/// Reads and removes `CMUX_TUI_CHIEF_BRAINS`.
 ///
 /// # Safety
 ///
-/// Call it before this process starts any thread: removing an environment
-/// variable is unsound while another thread can read the environment.
+/// Call before any thread starts (env removal is racy).
 pub unsafe fn take_from_env() {
     let value = std::env::var(ENV).ok().filter(|v| !v.trim().is_empty());
     // SAFETY: forwarded from this function's contract (no other thread yet).
@@ -116,8 +92,7 @@ pub unsafe fn take_from_env() {
     let _ = TAKEN.set(value);
 }
 
-/// The value this process started with, as given (`server ensure` hands it
-/// to the owner it spawns).
+/// The start value, for `server ensure` to pass on.
 pub fn taken() -> Option<String> {
     match TAKEN.get() {
         Some(taken) => taken.clone(),
@@ -140,26 +115,20 @@ fn config() -> Option<BrainsConfig> {
     }
 }
 
-/// The Chief home of this daemon's brains config (`home`), when it runs
-/// brains: the default Chief's own brain home, and the root of the others'.
+/// Configured Chief `home`: default Chief's brain home, others' root.
 pub(crate) fn configured_home() -> Option<PathBuf> {
     config().map(|config| config.home)
 }
 
-/// The brain directory of Chief `chief` under the Chief home `home`: the
-/// last 8 characters of its id (40 random bits of the ULID), lowercased.
+/// Brain dir: id's last 8 chars (40 ULID random bits), lowercased.
 pub fn brain_home(home: &Path, chief: &str) -> PathBuf {
     let tail = chief.get(chief.len().saturating_sub(8)..).unwrap_or(chief);
     home.join("c").join(tail.to_ascii_lowercase())
 }
 
-/// The tools socket of Chief `chief`'s brain (`optchat/tools.sock` in its
-/// directory), where `chief.engine.*` and `chief.stop` with `chief` go
-/// (chief-brains-v1). Refused with a reason and a message when this daemon
-/// runs no brains (`not_configured`) or the directory is not this Chief's
-/// (`unavailable`: never started here, or another id with the same tail). A
-/// brain that does not run now (idle stop, restart backoff) has a path whose
-/// socket does not answer: `chief_control::ask` says `unavailable`.
+/// Brain's `optchat/tools.sock` for `chief.engine.*`/`chief.stop` (chief-brains-v1).
+/// Errors: `not_configured`, or `unavailable` (dir not this Chief's). A stopped
+/// brain's socket won't answer (`chief_control::ask`: `unavailable`).
 pub fn tools_socket(chief: &str) -> Result<PathBuf, (&'static str, String)> {
     let config =
         config().ok_or(("not_configured", "this daemon runs no Chief brains".to_owned()))?;
@@ -171,22 +140,16 @@ pub fn tools_socket(chief: &str) -> Result<PathBuf, (&'static str, String)> {
     Ok(mux_home.join(LONGEST_SOCKET))
 }
 
-/// The longest socket path under a brain directory (the Chief home's acpmux
-/// has its own, the default Chief's). A home whose socket does not fit
-/// starts no brain.
+/// Longest socket under a brain dir; if it doesn't fit, no brain.
 const LONGEST_SOCKET: &str = "optchat/tools.sock";
 
 fn sockets_fit(mux_home: &Path) -> bool {
     mux_home.join(LONGEST_SOCKET).as_os_str().len() <= cmux_unix_socket::PORTABLE_MAX_PATH_BYTES
 }
 
-/// The brain's whole environment (the brain starts from an empty one): the
-/// one list of what a Chief brain needs, from the Chief home, the brain's
-/// own directory, the app's values and a few user variables of the daemon.
-/// `title` is the Chief's own name (its record's display_name): the brain's
-/// `MUX_CHIEF_TITLE`, which titles its conversation, so each Chief's DM
-/// shows its name, not the app's "Chief" (hq-6d 2026-10-14); `None` or
-/// empty keeps the app's title.
+/// The brain's whole environment (it starts empty). `title` (record's
+/// display_name) becomes `MUX_CHIEF_TITLE` so each DM shows its name (hq-6d
+/// 2026-10-14); `None`/empty keeps the app's.
 pub fn brain_environment(
     config: &BrainsConfig,
     chief: &str,
@@ -195,11 +158,8 @@ pub fn brain_environment(
 ) -> BTreeMap<String, String> {
     let mux_home = brain_home(&config.home, chief);
     let app = &config.app;
-    // The account's home, as the app gives the default Chief's host
-    // (`FileManager.homeDirectoryForCurrentUser`), not the HOME the daemon
-    // inherited: an app a job runner started (nx-remote on mac26: HOME is
-    // the job root) passed that on, and the brain then found no Claude
-    // settings env (the person's API route) in it (hq-6d P1 2026-10-14).
+    // Account home, not inherited HOME: a job-runner launch (nx-remote on mac26)
+    // gave HOME=job root, hiding Claude settings env (hq-6d P1 2026-10-14).
     let user_home = account_home().or_else(|| inherited("HOME")).unwrap_or_else(|| "/".into());
     let mut env = BTreeMap::new();
     let mut put = |key: &str, value: String| {
@@ -207,8 +167,7 @@ pub fn brain_environment(
     };
     let mut path: Vec<String> = app.bin_dir.iter().map(|d| d.display().to_string()).collect();
     path.extend(
-        // Absolute entries only: a relative one (`.`, `node_modules/.bin`)
-        // would run a file planted in the project a turn works in.
+        // Absolute only: relative entries could run planted project files.
         app.path
             .iter()
             .flat_map(|p| p.split(':'))
@@ -234,8 +193,7 @@ pub fn brain_environment(
     // The constant links to the app that last opened Home (ChiefAppLinks).
     put("CMUX_SOCKET_PATH", config.home.join("state/app.sock").display().to_string());
     put("CMUX_APP_DAEMON_SOCKET", config.home.join("state/app-daemon.sock").display().to_string());
-    // The Chief home's acpmux, the default Chief's (the brain derives the
-    // socket from the home); shared: the brain never shuts it down.
+    // Shared Chief-home acpmux; brain never shuts it down.
     put("ACPMUX_HOME", config.home.join("acpmux").display().to_string());
     put("OPTCHAT_ACPMUX_SHARED", "1".into());
     put("ACPMUX_SECRET_TOOLS", "1".into());
@@ -260,9 +218,8 @@ pub fn brain_environment(
             put(key, value);
         }
     }
-    // CMUX_BUILD_SPACE: the owner's cloud build space (cmux-build-space), as the app passed it,
-    // `unusable` included: the brain, its acpmux and the `cmux` its turns run then call cmux
-    // Cloud only in this build's space, never nightly's.
+    // CMUX_BUILD_SPACE (cmux-build-space, `unusable` too): keep cmux Cloud calls
+    // in this build's space, never nightly's.
     for key in ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "CMUX_BUILD_SPACE"] {
         if let Some(value) = inherited(key) {
             put(key, value);
@@ -271,9 +228,7 @@ pub fn brain_environment(
     env
 }
 
-/// The home directory of this process's account in the user database
-/// (getpwuid_r); None where there is none (or off Unix). A brain gets it as
-/// HOME, whoever starts it (the daemon, or `cmux chief`).
+/// Account home via getpwuid_r (None off Unix); brain's HOME whoever starts it.
 pub fn account_home() -> Option<String> {
     #[cfg(unix)]
     {
@@ -320,9 +275,8 @@ enum Signal {
     Created(Box<ChiefRecord>, Option<mpsc::Sender<BrainStart>>),
     Updated(Box<ChiefRecord>),
     Deleted(String),
-    /// `chief.engine.set` for this Chief: start its brain when it does
-    /// not run (as a message would); `reply` hears whether a brain process
-    /// runs now (or starts again after the one that is ending).
+    /// `chief.engine.set`: start the brain if not running; `reply` says if one runs
+    /// (or restarts).
     Control(String, Option<mpsc::Sender<bool>>),
     #[cfg_attr(not(unix), allow(dead_code))]
     Exited {
@@ -333,34 +287,24 @@ enum Signal {
     Shutdown(mpsc::Sender<()>),
 }
 
-/// The supervisor's inbox on the Chief registry host: empty until
-/// [`start`] runs.
+/// Supervisor inbox; empty until [`start`].
 #[derive(Default)]
 pub(crate) struct Slot {
     sender: Mutex<Option<mpsc::Sender<Signal>>>,
-    /// What came before [`start`] ran (the control socket accepts clients
-    /// before the owner loop starts the supervisor): a Chief created then
-    /// still gets its brain. Kept only when brains are configured, at most
-    /// [`EARLY_MAX`]; lock order: `sender`, then `early`.
+    /// Signals before [`start`] (socket accepts first), so early creates get brains.
+    /// Only if configured, max [`EARLY_MAX`]; lock `sender` before `early`.
     early: Mutex<Vec<Signal>>,
-    /// The supervisor stopped ([`ChiefBrains::stop`]): no signal waits for
-    /// it any more, and a new Chief's brain is answered at once.
+    /// Supervisor stopped ([`ChiefBrains::stop`]): new brains answered at once.
     stopped: std::sync::atomic::AtomicBool,
-    /// Signals sent (or kept in `early`) that the supervisor has not handled
-    /// yet, apart from `Exited` and `Shutdown`: each may start a brain.
+    /// Unhandled signals (not `Exited`/`Shutdown`) that may start a brain.
     queued: std::sync::atomic::AtomicUsize,
-    /// Brains with a process, or waiting in their restart backoff, as the
-    /// supervisor last counted them.
+    /// Brains running or in backoff, last count.
     live: std::sync::atomic::AtomicUsize,
 }
 
-/// What happened to a new Chief's brain (`chief.profile.create` and
-/// `chief.profile.adopt` answer it as the record's `brain`): started, or not
-/// with the reason (`no_supervisor`: this daemon runs no brains, or its
-/// supervisor stopped; `launch_disabled`: agents are off in this build
-/// session; `error`: the start failed, see the daemon log; `unconfirmed`:
-/// the supervisor did not answer in time, it may still start). A create made
-/// while the supervisor starts waits for its real answer.
+/// New Chief's brain result (`brain` in create/adopt answers): `no_supervisor`,
+/// `launch_disabled`, `error` (see log), `unconfirmed` (may still start). Creates
+/// during supervisor start wait for the real answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BrainStart {
     Started,
@@ -400,12 +344,9 @@ impl BrainPending {
 const EARLY_MAX: usize = 256;
 
 impl Slot {
-    /// What keeps an app's Chief owner here (server/owner_keepers.rs): its
-    /// brains that run or wait for their restart, and the signals that may
-    /// start one and wait for the supervisor. A brain is a client of the
-    /// owner only while its link is up, and the owner's stop ends every
-    /// brain (cutting a turn), so a link gap, a start or a backoff must not
-    /// let the owner stop. 0 once the supervisor stopped.
+    /// Owner keepers (server/owner_keepers.rs): running/backoff brains plus queued
+    /// signals. Owner stop kills brains mid-turn, so link gaps, starts, backoffs keep
+    /// it. 0 once stopped.
     pub(crate) fn kept(&self) -> usize {
         use std::sync::atomic::Ordering;
         if self.stopped.load(Ordering::Acquire) {
@@ -414,8 +355,7 @@ impl Slot {
         self.queued.load(Ordering::Acquire).saturating_add(self.live.load(Ordering::Acquire))
     }
 
-    /// Sends `signal` on `sender`, counted in [`Self::kept`] until the
-    /// supervisor handled it; false when the supervisor is gone.
+    /// Sends, counted in [`Self::kept`] until handled; false if supervisor gone.
     fn queue(&self, sender: &mpsc::Sender<Signal>, signal: Signal) -> bool {
         use std::sync::atomic::Ordering;
         self.queued.fetch_add(1, Ordering::AcqRel);
@@ -475,9 +415,8 @@ impl Slot {
         self.send(signal);
     }
 
-    /// `chief.engine.set` names this Chief (chief_control.rs): start its
-    /// brain when it does not run now. The answer says whether a brain
-    /// process runs now; `None` while the supervisor has not started yet.
+    /// `chief.engine.set` (chief_control.rs): start if not running. Answer: runs now;
+    /// `None` before supervisor start.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn start_for_control(&self, chief: &str) -> Option<mpsc::Receiver<bool>> {
         let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
@@ -491,9 +430,8 @@ impl Slot {
         None
     }
 
-    /// A committed registry write (not a replay). For a new Chief, what
-    /// happens to its brain: known now, or the supervisor's answer to wait
-    /// for (never under the registry lock: the supervisor reads it).
+    /// Committed write (not replay). New Chief: brain result now or to await
+    /// (never under the registry lock; supervisor reads it).
     pub(crate) fn chief_written(
         &self,
         record: &ChiefRecord,
@@ -519,13 +457,9 @@ impl Slot {
         if config().is_none() || self.stopped.load(std::sync::atomic::Ordering::Acquire) {
             return Some(BrainPending::Ready(BrainStart::NotStarted("no_supervisor")));
         }
-        // The supervisor is still starting (the control socket accepts
-        // clients before the owner loop starts it): the signal waits in
-        // `early` with its reply, and `start` hands both to the supervisor,
-        // which answers the real state once it handles them. Still under the
-        // `sender` lock, so `start` cannot drain in between.
-        // A create always waits (other early signals stop at EARLY_MAX; creates
-        // are bounded by MAX_CHIEFS), so its brain is never dropped.
+        // Supervisor starting: signal and reply wait in `early` for `start`, under the
+        // `sender` lock so `start` can't drain between. Creates always wait (bounded by
+        // MAX_CHIEFS; others capped at EARLY_MAX).
         let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
         let (reply, answer) = mpsc::channel();
         self.keep_early(&mut early, Signal::Created(Box::new(record.clone()), Some(reply)));
@@ -543,8 +477,7 @@ pub struct ChiefBrains {
 }
 
 impl ChiefBrains {
-    /// Stops every brain (SIGTERM, up to 5 s for them to end, then SIGKILL)
-    /// and the supervisor.
+    /// Stops brains (SIGTERM, 5 s, SIGKILL) and the supervisor.
     pub fn stop(mut self) {
         if let Some(mux) = self.mux.upgrade() {
             let slot = &mux.chiefs().brains;
@@ -562,8 +495,7 @@ impl ChiefBrains {
     }
 }
 
-/// Starts the supervisor for `mux`, whose clients connect on `socket`, when
-/// `CMUX_TUI_CHIEF_BRAINS` is set; `None` otherwise.
+/// Starts the supervisor if `CMUX_TUI_CHIEF_BRAINS` is set.
 pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
     let Some(config) = config() else {
         // No supervisor will run: what waited for one keeps no owner.
@@ -575,10 +507,8 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
         }
         return None;
     };
-    // Tests only (a debug build): hold the install until the test opens this
-    // FIFO for writing, so a create made before it is proven to wait for the
-    // supervisor's answer (tests/cli/chief_brains.rs). Opening a FIFO for
-    // reading blocks until a writer comes: no sleep, no polling.
+    // Debug tests: block until the test opens this FIFO, proving an early create
+    // waits (tests/cli/chief_brains.rs). No sleep, no polling.
     #[cfg(debug_assertions)]
     if let Some(gate) = std::env::var_os("CMUX_TUI_TEST_CHIEF_BRAINS_GATE") {
         let _ = std::fs::File::open(gate);
@@ -616,11 +546,9 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
     Some(ChiefBrains { sender, thread: Some(thread), mux: Arc::downgrade(mux) })
 }
 
-/// The engine a Chief's record names (`cmux chief new --harness unii`, the
-/// `chiefs` tool's `harness`), as the brain's starting engine: the
-/// `OPTCHAT_CHIEF_*` values it reads before `MUX_HARNESS` and its defaults.
-/// The brain's own `engine.json` (`cmux chief engine`) still wins, so a
-/// switch made later is not undone at the next start.
+/// Record's engine (`cmux chief new --harness unii`, `chiefs` `harness`) as
+/// `OPTCHAT_CHIEF_*` (before `MUX_HARNESS`). Brain's `engine.json` (`cmux chief
+/// engine`) still wins.
 pub(crate) fn record_engine_env(engine: &crate::chief_registry::Engine) -> Vec<(String, String)> {
     [
         ("OPTCHAT_CHIEF_HARNESS", &engine.harness),
@@ -658,10 +586,8 @@ const SIGKILL: i32 = libc::SIGKILL;
 #[cfg(not(unix))]
 const SIGKILL: i32 = 9;
 
-/// A brain process this supervisor started: the leader of its own process
-/// group. `reaped` turns true (under its lock) only after the last signal
-/// the supervisor may send: the waiter takes the lock, marks it, and only
-/// then reaps the zombie, so a signalled group id is never a reused one.
+/// A started brain, its group leader. `reaped` is set under lock before the reap,
+/// so no signal hits a reused group id.
 struct Process {
     pid: u32,
     reaped: Arc<Mutex<bool>>,
@@ -694,8 +620,7 @@ struct Brain {
     stopping: bool,
     /// Start again once the process ended (a prompt change).
     restart: bool,
-    /// A message came while the process ran: if it ends anyway (exit 0, or
-    /// an idle stop), start it again for that message.
+    /// Message arrived while running: restart if it ends (exit 0, idle stop).
     pending_wake: bool,
     /// The held-lock note was logged.
     lock_noted: bool,
@@ -783,10 +708,8 @@ impl Supervisor {
         }
     }
 
-    /// Publishes what keeps the owner ([`Slot::kept`]) after a signal or a
-    /// deadline: the brains with a process or a pending restart, and, when
-    /// `counted`, one queued signal fewer. The owner's keepers watch reads
-    /// it again when it changed (its client presence wake).
+    /// Publishes [`Slot::kept`]; `counted` drops one queued signal. Keepers re-read on
+    /// change (client presence wake).
     fn publish_kept(&self, counted: bool) {
         use std::sync::atomic::Ordering;
         let Some(mux) = self.mux.upgrade() else { return };
@@ -807,10 +730,8 @@ impl Supervisor {
         self.brains
             .values()
             .flat_map(|b| {
-                // The same test as `on_time`'s idle stop: a typing brain is
-                // not stopped, so its idle deadline would stay in the past
-                // and the thread would wait zero, again and again. The end of
-                // its typing sets `last_activity`, from which the stop counts.
+                // As `on_time`: typing brains aren't idle-stopped, else a past deadline spins
+                // zero waits; typing's end sets `last_activity`.
                 let idle = (b.process.is_some() && !b.stopping && b.typing.is_empty())
                     .then_some(b.last_activity + IDLE);
                 [b.retry_at, idle]
@@ -887,8 +808,7 @@ impl Supervisor {
                 self.brains.remove(&chief);
             }
             Signal::Control(chief, reply) => {
-                // As a message: a brain that is ending (idle stop, exit 0)
-                // starts again after its exit (`pending_wake`).
+                // Like a message: an ending brain restarts after exit (`pending_wake`).
                 self.wake(&chief);
                 if let Some(reply) = reply {
                     let running = self.brains.get(&chief).is_some_and(|b| b.process.is_some());
@@ -900,9 +820,7 @@ impl Supervisor {
         }
     }
 
-    /// The Chiefs a message by `author` in `conversation` starts: each
-    /// participant that is a Chief (not the default, not the author) when the
-    /// author is a person or a Chief.
+    /// Chief participants (not default/author) woken by a person's or Chief's message.
     fn woken_by(&self, conversation: &str, author: &str) -> Vec<String> {
         let Some(mux) = self.mux.upgrade() else { return Vec::new() };
         let head = match mux.with_conversations(|store| store.head(conversation)) {
@@ -1002,8 +920,7 @@ impl Supervisor {
         if is_default(&record) {
             return;
         }
-        // cx-tgf4h: no brain while agents are off in this build session (its
-        // turns could not start an agent; it would only hold the message).
+        // cx-tgf4h: agents off this build session: no brain (it'd only hold the message).
         if crate::agent_launch::disabled() {
             let brain = self.brains.entry(chief.to_owned()).or_insert_with(Brain::new);
             if !std::mem::replace(&mut brain.lock_noted, true) {
@@ -1038,8 +955,7 @@ impl Supervisor {
             }
             return;
         }
-        // A brain this daemon did not start (one an earlier owner left)
-        // holds the lock: keep it; a new token would only end its binding.
+        // An earlier owner's brain holds the lock: keep it (new token breaks binding).
         if lock_held(&brain_home(&self.config.home, chief).join("state/host.lock")) {
             let brain = self.brains.entry(chief.to_owned()).or_insert_with(Brain::new);
             if !std::mem::replace(&mut brain.lock_noted, true) {
@@ -1115,10 +1031,8 @@ impl Supervisor {
         std::thread::Builder::new().name("chief-brain-wait".into()).spawn(move || {
             let zombie = wait_exited(pid);
             {
-                // The leader is a zombie now (its id is still taken): end what
-                // is left of its own group (a crashed host's turn processes;
-                // its acpmux has a group of its own), then mark it reaped
-                // before the reap frees the id.
+                // Leader is a zombie (id held): kill its group remains (turn processes; acpmux
+                // has its own group), mark reaped before reap frees the id.
                 let mut reaped = flag.lock().unwrap_or_else(PoisonError::into_inner);
                 if zombie && let Ok(group) = i32::try_from(pid) {
                     // SAFETY: as Process::signal; the leader is not reaped yet.
@@ -1132,11 +1046,8 @@ impl Supervisor {
         Ok(Process { pid, reaped })
     }
 
-    /// Ends the sessions of Chief `chief` on the Chief home's shared acpmux
-    /// (its turns, compactor and subagents; never another Chief's, never the
-    /// daemon): the brain executable's `end-sessions`, as that Chief. The
-    /// host ends them itself when it stops; this covers a brain that
-    /// crashed or was not running. Reaped on its own thread.
+    /// Runs `end-sessions` as `chief` on the shared acpmux (only its turns, compactor,
+    /// subagents), for crashed/stopped brains. Reaped on its own thread.
     fn end_sessions(&self, chief: &str) {
         let mux_home = brain_home(&self.config.home, chief);
         if !mux_home.is_dir() {
@@ -1152,8 +1063,7 @@ impl Supervisor {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
-        // Only a deleted Chief's sessions end here: its folder goes after them, unless a live
-        // Chief shares it (the same id tail).
+        // Deleted Chief: folder goes after, unless a live Chief shares the id tail.
         let shared = self.mux.upgrade().is_some_and(|mux| {
             list_chiefs(&mux).iter().any(|r| brain_home(&self.config.home, &r.id) == mux_home)
         });
@@ -1179,8 +1089,7 @@ impl Supervisor {
         }
     }
 
-    /// SIGTERM every brain, wait (bounded) for their exits, then SIGKILL
-    /// what is left: a brain must not outlive its owner unseen.
+    /// SIGTERM, bounded wait, SIGKILL: no brain outlives its owner unseen.
     fn shutdown(&mut self, inbox: &mpsc::Receiver<Signal>) {
         for brain in self.brains.values_mut() {
             brain.restart = false;
@@ -1210,8 +1119,7 @@ impl Supervisor {
     }
 }
 
-/// Blocks until child `pid` has exited, without reaping it (`WNOWAIT`);
-/// whether it waits as a zombie now.
+/// `WNOWAIT` wait: true once `pid` is a zombie.
 #[cfg(unix)]
 fn wait_exited(pid: u32) -> bool {
     let id = libc::id_t::from(pid);
@@ -1231,8 +1139,7 @@ fn wait_exited(pid: u32) -> bool {
     }
 }
 
-/// Whether a process holds `lock` (`flock`, as optchat-chief's lock.rs
-/// takes it). A missing file means no brain.
+/// Held by `flock` (optchat-chief lock.rs)? Missing: no.
 fn lock_held(lock: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -1246,20 +1153,16 @@ fn lock_held(lock: &Path) -> bool {
     }
 }
 
-/// [`lock_held`] on the lock file opened as `file`.
-/// The look never leaves a lock behind (a brain that starts meanwhile must find its lock free,
-/// also while a child the server forked meanwhile has this descriptor). A look that fails reads
-/// as held, as before.
+/// [`lock_held`] on open `file`. Never leaves the lock taken, even while a
+/// forked child holds this descriptor. A failed look reads as held.
 #[cfg(unix)]
 fn lock_held_on(file: std::fs::File) -> bool {
     use cmux_file_lock::{FileLock, Kind};
     FileLock::held_elsewhere(&file, Kind::Exclusive).unwrap_or(true)
 }
 
-/// Removes deleted Chief `chief`'s brain folder: a real folder only (never a link out of the
-/// Chief home), whose `chief-id` names that Chief (never another Chief's with the same id tail),
-/// and never while a brain still holds its lock (a stale holder that has not exited yet keeps
-/// it; the folder then stays).
+/// Removes `chief`'s brain folder: a real dir (no symlink), `chief-id` exactly `chief`,
+/// and lock unheld (even by a stale brain).
 fn remove_brain_home(dir: &Path, chief: &str) {
     let owner = std::fs::read_to_string(dir.join("chief-id")).unwrap_or_default();
     if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
@@ -1273,8 +1176,7 @@ fn remove_brain_home(dir: &Path, chief: &str) {
     }
 }
 
-/// SIGTERM to the process that holds `lock` (a brain an earlier owner left),
-/// by the pid optchat-chief writes in it.
+/// SIGTERMs `lock`'s holder (pid optchat-chief writes).
 fn stop_lock_holder(lock: &Path) {
     #[cfg(unix)]
     if lock_held(lock)
@@ -1294,22 +1196,16 @@ fn stop_lock_holder(lock: &Path) {
     let _ = lock;
 }
 
-/// Removes the per-Chief acpmux homes `<home>/c/<tail>/a` that brains of
-/// earlier builds used (before one acpmux per Chief home): `acpmux daemon
-/// shutdown --end-agents` there first (that Chief's own daemon, not the shared one),
-/// then the folder. Only inside this build's Chief home `home`, never in
-/// the person's shared `~/.cmux/chief/default` (NIGHTLY's), and not while
-/// a brain an earlier owner left holds that Chief's lock (it still uses
-/// its acpmux; a later start removes it). Runs on the supervisor thread
-/// before the first brain starts.
+/// Removes old acpmux homes `<home>/c/<tail>/a`: `acpmux daemon shutdown
+/// --end-agents` there, then the folder. Never NIGHTLY's `~/.cmux/chief/default`, nor
+/// while a leftover brain holds that Chief's lock. Supervisor thread, before any brain.
 fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
     // Without HOME the person's default home cannot be ruled out: keep all.
     let Some(user) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return };
     // NIGHTLY's Chief home, named by the build identity resolver.
     let nightly = BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None);
     let Ok(canonical) = std::fs::canonicalize(home) else { return };
-    // NIGHTLY's home under the inherited HOME and under the account's home
-    // (a job runner's HOME differs from it).
+    // Under HOME or account home (job runners differ).
     let defaults = [Some(PathBuf::from(user)), account_home().map(PathBuf::from)];
     if defaults.into_iter().flatten().any(|user| {
         std::fs::canonicalize(nightly.chief_home(&user, "default")).ok().as_deref()
@@ -1348,11 +1244,8 @@ fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
             }
             command.status().ok()
         };
-        // On this thread only: `daemon shutdown --end-agents` ends that daemon's agents
-        // first (acpmux bounds its own grace), then the folder goes. An acpmux of a build
-        // before the flag refuses it (usage error, exit 2); its plain shutdown ends them.
-        // A stop that failed (no acpmux to ask, or no daemon there: acpmux exits 1) removes the
-        // folder only when no daemon holds its lock; a running one keeps it.
+        // `--end-agents` ends agents first; a pre-flag acpmux exits 2, so plain shutdown.
+        // A failed stop (no acpmux, or exit 1) removes the folder only if no daemon holds its lock.
         let stopped = match stop(true) {
             Some(status) if status.code() == Some(2) => stop(false),
             other => other,
@@ -1424,11 +1317,8 @@ mod supervisor_idle_tests {
         }
     }
 
-    /// A running brain still typing past the idle stop is not stopped
-    /// (`on_time` waits for its turn to end), so its idle deadline must not
-    /// stay in the past: the supervisor thread waited zero, found nothing to
-    /// do and ran again, a core at 100% in the app's headless owner for as
-    /// long as the turn kept its typing on.
+    /// A brain typing past idle stop waits (`on_time`); a past deadline made the supervisor
+    /// thread spin a core at 100% for the whole turn.
     #[test]
     fn a_brain_typing_past_the_idle_stop_leaves_no_past_deadline() {
         let now = Instant::now();
@@ -1460,8 +1350,7 @@ mod supervisor_idle_tests {
     }
 }
 
-/// Opens a brain's log for appending, first moving a log over
-/// [`HOST_LOG_ROTATE_BYTES`] to `<log>.1`.
+/// Over [`HOST_LOG_ROTATE_BYTES`]: moved to `<log>.1`.
 #[cfg(unix)]
 fn open_host_log(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -1478,8 +1367,7 @@ fn open_host_log(path: &Path) -> std::io::Result<std::fs::File> {
 mod host_log_tests {
     use super::*;
 
-    /// A brain's log does not grow for the brain's whole life: a launch moves a log over the
-    /// limit aside (one older log kept) and starts a new one.
+    /// A launch rotates an oversized log, keeping one older.
     #[test]
     fn a_launch_rotates_a_host_log_over_the_limit() {
         let dir = std::env::temp_dir().join(format!("cmux-chief-log-{}", std::process::id()));
@@ -1506,9 +1394,7 @@ mod host_log_tests {
 mod lock_probe_tests {
     use super::*;
 
-    /// A look at a free brain lock leaves it free, also while a child the server forked
-    /// meanwhile has the look's descriptor: else a brain that starts then exits as a second
-    /// brain, and the next look reports a brain that is not there.
+    /// A look keeps a free lock free though a forked child holds its fd (else new brains quit).
     #[test]
     fn a_look_at_a_free_brain_lock_leaves_it_free_while_a_forked_child_keeps_its_descriptor() {
         let dir = crate::fork_tests::Scratch::new("chief_brains");

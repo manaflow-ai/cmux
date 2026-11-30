@@ -1,20 +1,12 @@
-//! Durable materialized views folded from the session journal.
+//! Durable views folded from the session journal.
 //!
-//! A journal reducer is a pure fold: committed `agent.*` records go in, a
-//! deterministic state comes out. The daemon persists each reducer's cursor
-//! (the last journal sequence folded) and a snapshot of its state in the
-//! registry's `meta` table, so a restart restores the snapshot and re-folds
-//! only the journal tail. Bumping a reducer's version discards the snapshot
-//! and re-folds from the journal head; state older than the earliest
-//! retained journal record is rebuilt lazily by the next events, which is
-//! acceptable for live rosters and wrong for ledgers - keep ledger-shaped
-//! reducers versioned conservatively.
+//! A reducer purely folds committed `agent.*` records. The daemon keeps its
+//! cursor and snapshot in the registry `meta` table, so a restart re-folds only
+//! the tail; a version bump re-folds from the head. State older than retained
+//! records rebuilds lazily: fine for rosters, not ledgers.
 //!
-//! The first reducer is the agent roster: the set of live agents per
-//! terminal that agents views render. Every write path is a journal event
-//! (hook helpers append `agent.*` events; socket `agent report` appends an
-//! echo event after its direct projection commit), so the roster never has
-//! a second writer to diverge from.
+//! The agent roster (live agents per terminal) has one writer: hooks and socket
+//! `agent report` (an echo event) all write journal events.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -27,44 +19,29 @@ use crate::workspace_registry::SessionJournalRecord;
 use crate::{AgentSource, AgentState, JournalSubject};
 
 pub(crate) const AGENT_ROSTER_REDUCER_ID: &str = "agent_roster";
-/// Bump to discard persisted snapshots and re-fold from the journal head.
-/// Version 2 added the agent adapter id to roster entries. Version 3
-/// added screen-detected events and hook/screen/socket arbitration. Version 5
-/// adds durable plugin-exit fences so late observations cannot resurrect rows.
-/// Version 6 folds hook events through the same per-terminal session fence as
-/// the hook projector, so a late event from an ended or superseded session
-/// cannot change a later session's roster state. The bump re-folds from the
-/// journal head so fences exist for every retained lifecycle. Version 7 keeps
-/// each terminal's last screen observation, so a hook `blocked` row clears
-/// when the screen shows its dialog gone; the re-fold clears rows that stayed
-/// blocked after a dialog was dismissed with Esc. Version 8 ties that record
-/// to the plugin child that saw it, so a restarted plugin cannot clear a block.
-/// Version 9 lets the screen end a hook `working` row whose turn ended with no
-/// hook (Esc, a lost `Stop`) and end a hook session whose agent exited; the
-/// re-fold clears rows that stayed working after either.
+/// Bump to discard snapshots and re-fold from the journal head.
+/// v2: adapter id. v3: screen events, hook/screen/socket arbitration.
+/// v5: plugin-exit fences against resurrected rows. v6: hook events pass the
+/// hook projector's session fence, so late events of ended sessions cannot
+/// change later ones. v7: last screen observation per terminal, so a hook
+/// `blocked` row clears when its dialog is gone (Esc). v8: tied to its plugin
+/// child, so a restarted plugin cannot clear a block. v9: the screen ends a hook
+/// `working` row with no turn-end hook (Esc, lost `Stop`) and a session whose
+/// agent exited.
 pub(crate) const AGENT_ROSTER_REDUCER_VERSION: u32 = 9;
-/// The oldest roster version whose snapshot [`AgentRoster::migrate`] takes.
-/// Version 6 added the hook session fences: a snapshot without them would
-/// let a late event from an ended session bring its row back while the
-/// rebuild runs.
+/// Oldest snapshot [`AgentRoster::migrate`] takes; pre-v6 lacks hook fences,
+/// so ended sessions could revive rows.
 const AGENT_ROSTER_MIGRATES_FROM: u32 = 6;
-/// Stable envelope used by userland agent plugins. The producer id is the
-/// plugin identity; the payload id must match it before the event is folded.
+/// Userland plugin envelope; payload id must equal producer id.
 pub(crate) const AGENT_PLUGIN_FORMAT: &str = "cmux.agent-plugin.v1";
-/// Legacy native event retained so journals written by the old in-core
-/// detector can still be replayed after the detector moves to userland. New
-/// detector processes must use the generic plugin event envelope instead.
+/// Legacy in-core detector event, kept for replay; new detectors use the plugin envelope.
 pub(crate) const LEGACY_SCREEN_DETECT_NATIVE_EVENT: &str = "ScreenDetect";
 
-/// A hook-owned roster entry younger than this cannot be overwritten by a
-/// screen-detected state: live hooks are stronger evidence than screen
-/// scraping. An agent whose hooks stopped reporting for this long (dead
-/// helper, uninstalled hooks) falls back to screen detection.
+/// Hook rows younger than this beat screen states; hooks silent this long
+/// (dead helper, uninstalled) fall back to screen.
 pub(crate) const STALE_HOOK_MS: u64 = 30_000;
 
-/// The adapter id and native event the socket report path uses for its echo
-/// journal events. The echo carries the explicit state in `normalized`, so
-/// the fold never has to guess a semantic mapping for it.
+/// Socket report echo; its state is explicit in `normalized`, no mapping guessed.
 pub(crate) const SOCKET_REPORT_ADAPTER: &str = "socket";
 pub(crate) const SOCKET_REPORT_NATIVE_EVENT: &str = "StateReport";
 
@@ -89,12 +66,10 @@ fn agent_source_from_str(value: &str) -> Option<AgentSource> {
     })
 }
 
-/// The lifecycle state a hook journal kind implies, or `None` for kinds
-/// that carry no top-level transition (child agents, unclassified changes).
+/// Hook kind's state; `None` for child agents, unclassified changes.
 fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
     Some(match kind {
-        // A freshly started session sits at its prompt; a completed turn
-        // returns to it.
+        // Both leave the agent at its prompt.
         "agent.session.started" | "agent.turn.completed" => AgentState::Idle,
         "agent.turn.started" => AgentState::Working,
         "agent.approval.requested"
@@ -106,11 +81,9 @@ fn state_for_hook_kind(kind: &str) -> Option<AgentState> {
     })
 }
 
-/// The roster state a hook journal event moves its terminal to, given the state the roster holds
-/// for it now (`current`); `None` when the event leaves it as it is. A question, an approval or an
-/// error blocks the agent (`state_for_hook_kind`) until the turn ends. A tool call that completes
-/// after the person answered (`PostToolUse`, or its failure) resumes a blocked agent instead:
-/// the agent runs on in its turn, so it is working, not waiting on the person.
+/// New roster state from a hook event given `current`, or `None`. Questions,
+/// approvals, errors block until turn end; a later `PostToolUse` (or failure)
+/// resumes a blocked agent to working.
 pub(crate) fn hook_roster_state(
     kind: &str,
     native_event: &str,
@@ -124,10 +97,8 @@ pub(crate) fn hook_roster_state(
     state_for_hook_kind(kind)
 }
 
-/// One journal record reduced to the fields the roster fold reads. Built
-/// from a live `JournalIngress` at commit time and from stored
-/// `SessionJournalRecord`s during tail replay, with identical semantics so
-/// both paths fold to the same state.
+/// Roster fields of a live `JournalIngress` or stored `SessionJournalRecord`;
+/// both fold identically.
 pub(crate) struct RosterEvent<'a> {
     pub(crate) producer_id: &'a str,
     pub(crate) kind: &'a str,
@@ -174,11 +145,8 @@ impl<'a> RosterEvent<'a> {
         value.as_str().and_then(|value| value.parse::<u64>().ok()).or_else(|| value.as_u64())
     }
 
-    /// A plugin can report when it observed a terminal, but it cannot make
-    /// that evidence newer than the host commit that admitted it. Keeping
-    /// older timestamps preserves the delayed-append fence, while clamping a
-    /// future timestamp prevents a buggy or hostile plugin from outranking a
-    /// live hook indefinitely.
+    /// Clamped to commit time: older stamps keep the delayed-append fence; future
+    /// ones would let a bad plugin outrank live hooks.
     fn plugin_observed_at_ms(&self) -> Option<u64> {
         self.normalized_u64("observed_at_ms").map(|observed| observed.min(self.committed_at_ms))
     }
@@ -270,10 +238,8 @@ fn decimal_u64(value: &Value) -> Option<u64> {
         .or_else(|| value.as_u64())
 }
 
-/// Generation tags are part of the public plugin envelope and must stay
-/// strings. Keeping one wire type avoids a number/string fork in replay and
-/// prevents a producer from changing the identity representation between
-/// emissions.
+/// Generation tags stay strings (public envelope): one wire type, no
+/// number/string fork in replay.
 fn decimal_string_u64(value: &Value) -> Option<u64> {
     let text = value.as_str()?;
     (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
@@ -281,9 +247,7 @@ fn decimal_string_u64(value: &Value) -> Option<u64> {
         .and_then(|text| text.parse::<u64>().ok())
 }
 
-/// Compare evidence owned by the same userland producer. A supervisor
-/// generation is a restart fence, so a newer generation wins even when its
-/// wall-clock observation is older than the previous process' last report.
+/// Same-producer order: a newer supervisor generation (restart fence) wins over wall-clock.
 fn plugin_event_order(
     existing: &RosterEntry,
     producer: &str,
@@ -316,9 +280,7 @@ fn source_rank(source: AgentSource) -> u8 {
     }
 }
 
-/// Return true only when an incoming timestamp is current or newer. Using a
-/// signed comparison avoids `saturating_sub`, which treats an older event as
-/// fresh after clock skew or journal replay.
+/// Not `saturating_sub`: that treats older events as fresh after skew or replay.
 fn timestamp_is_current(existing: u64, incoming: u64) -> bool {
     incoming >= existing
 }
@@ -327,42 +289,30 @@ fn fresh_hook(existing: u64, incoming: u64) -> bool {
     timestamp_is_current(existing, incoming) && incoming - existing < STALE_HOOK_MS
 }
 
-/// Session-less adapters get a local generation token. The journal sequence
-/// is durable and strictly increasing, so a new legacy lifecycle cannot reuse
-/// the previous fence identity after restart.
+/// Legacy generation token; the durable, increasing sequence never reuses a fence id.
 pub(crate) fn legacy_hook_session_id(terminal_id: &str, sequence: u64) -> String {
     format!("legacy:{terminal_id}:{sequence}")
 }
 
-/// When the hook helper observed a hook event (`normalized.observed_at_ms`,
-/// a decimal string stamped at invocation). Journal order says when an event
-/// arrived; this says when the agent emitted it, which is the only evidence
-/// that separates a late event of an ended incarnation from an event of a
-/// resumed incarnation that reuses the same session id. Events from older
-/// helpers and direct reports carry no stamp.
+/// Helper's invocation stamp (`normalized.observed_at_ms`, decimal string): the
+/// only way to tell a late event of an ended incarnation from a resume reusing
+/// its session id. Absent from older helpers, direct reports.
 pub(crate) fn hook_observed_at_ms(payload: &Value) -> Option<u64> {
     let value = payload.get("normalized")?.get("observed_at_ms")?;
     decimal_string_u64(value)
 }
 
-/// Per-terminal hook session fence: the agent session that owns the
-/// terminal's hook state, the last journal sequence applied for it, whether
-/// that session ended, and when its latest incarnation ended. The hook
-/// projector (public agent rows) and the roster reducer (`list_agents`, the
-/// TUI, raw `agents`) both decide hook events with
-/// [`HookFence::journal_transition`] and build the next fence with
-/// [`HookFence::next`], so the two views accept and reject exactly the same
-/// events when they fold the journal in order.
+/// Per-terminal hook fence: owning session, last applied sequence, ended flag,
+/// latest end. The hook projector and roster reducer both use
+/// [`HookFence::journal_transition`] and [`HookFence::next`], so they accept
+/// the same events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct HookFence {
     pub(crate) session_id: String,
     pub(crate) sequence: u64,
     pub(crate) ended: bool,
-    /// Observed time of the latest end of `session_id` on this terminal. It
-    /// is the incarnation boundary: an event of this session observed at or
-    /// before it belongs to an ended incarnation, and one observed after it
-    /// resumes the id as a new incarnation. It survives the
-    /// resume and resets when another session takes the terminal.
+    /// Last end of `session_id`: events observed by then belong to the ended
+    /// incarnation, later ones resume it. Survives a resume; resets on a new session.
     #[serde(default)]
     pub(crate) ended_at_ms: Option<u64>,
 }
@@ -375,8 +325,7 @@ pub(crate) enum JournalHookTransition {
 /// Outcome of a direct (socket/SDK) hook-source report against a fence.
 pub(crate) enum DirectHookTransition {
     Continue,
-    /// A fresh session id follows an ended session: the fence restarts on it
-    /// and keeps its applied sequence.
+    /// A new session after an ended one; sequence kept.
     Restart(String),
 }
 
@@ -397,10 +346,8 @@ impl DirectHookRejection {
 }
 
 impl HookFence {
-    /// Decide one journal hook event. `explicit_session_id` is the adapter's
-    /// native session id; a session-less event continues the live legacy
-    /// generation or starts a new one keyed by its sequence.
-    /// `observed_at_ms` is [`hook_observed_at_ms`] of the event.
+    /// No `explicit_session_id`: continue or start a legacy generation.
+    /// `observed_at_ms`: [`hook_observed_at_ms`].
     pub(crate) fn journal_transition(
         current: Option<&Self>,
         terminal_id: &str,

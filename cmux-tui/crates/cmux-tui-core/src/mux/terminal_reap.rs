@@ -1,58 +1,26 @@
 //! Reaping of unplaced terminals (`terminal-reap-v1`).
 //!
-//! Closing a tab, pane, screen, or workspace detaches a PTY terminal without
-//! ending it, because terminals are session-owned. The owner therefore ends
-//! a terminal once it has had zero tab placements for the reap grace period,
-//! unless the terminal is marked `keep` (`set-terminal-keep`, or `keep` on
-//! the creating command). The grace period keeps a daemon restart, a
-//! frontend quit and relaunch, and layout undo safe: a placement restored
-//! within the period cancels the reap.
+//! Terminals are session-owned: closing a tab/pane/screen/workspace detaches them. The owner
+//! ends one unplaced for the reap grace unless `keep` (`set-terminal-keep`, or on create). A
+//! placement restored in the grace (restart, relaunch, undo) cancels it. Event-driven, no polling.
 //!
-//! The reaper is event-driven. It sleeps until the next deadline or until a
-//! topology, terminal-registry, or keep change wakes it; it never polls.
+//! At most [`MAX_TERMINALS_IN_REAP_GRACE`] detached terminals wait: each holds a PTY (STATUS
+//! 7998). Past it the longest-closed ends; attached ones don't count (re-checked under locks).
 //!
-//! The grace holds at most [`MAX_TERMINALS_IN_REAP_GRACE`] closed terminals: each keeps its
-//! shell and so its PTY (a shell cannot outlive its PTY), and a script that closes several tabs a
-//! second held the machine's PTYs until every new tab was refused (STATUS 7998). Past the cap the
-//! longest-closed detached terminal ends at once; a terminal a client is attached to is not
-//! counted, and the reap close re-checks attach streams under its locks.
+//! [`ReapSchedule::relaunch_hold`]: while a served frontend is gone, and one grace after it
+//! returns, the cap stands down (Restart to Update killed agents, exit 143) and graces pause,
+//! restarting on reconnect, up to [`MAX_FRONTEND_AWAY_HOLD`].
 //!
-//! The cap stands down across an app relaunch ([`ReapSchedule::relaunch_hold`]): while the app's
-//! frontend (a role-main connection) this owner served is gone, and for one grace after a frontend
-//! connects again. A relaunch (Restart to Update) leaves many terminals unplaced for a moment
-//! while the new window restores its tabs; past the cap they ended at once, agents mid-turn with
-//! them (exit 143), instead of waiting the grace the restore uses to place them again. Each still
-//! graces do not run out while that frontend is gone either: a relaunch slower than the grace (an
-//! update that downloads, verifies and reopens) found every one of them ended. They start a fresh
-//! grace when a frontend connects again, and run out as usual once the app has stayed away for
-//! [`MAX_FRONTEND_AWAY_HOLD`].
+//! Cold adoption: a new owner inherits terminals the app kept alive by attaching, long past
+//! grace (2026-11-24: 18 of 18 ended 3.5 s after the owner change). Each inherited unplaced one
+//! gets one hold, [`COLD_ADOPTION_HOLD`] or one grace after a frontend connects, uncounted by
+//! the cap. Its start is durable (`terminal_unplaced_adopted`), renewed only after an attach,
+//! placement or keep. Until holds are read, the PTY reclaim ends no closed tab's terminal.
 //!
-//! Cold adoption. A new owner (a whole-app update, a daemon restart) starts with no attach stream
-//! and inherits terminals whose unplaced times are far past the grace: the terminals with no tab
-//! that lived because the app held an attach stream on each (an agent's terminal). Counted from
-//! those times they were due on the new owner's first pass, seconds before the app attached
-//! again (2026-11-24: 18 of 18 ended 3.5 s after the owner change). Every terminal a new owner
-//! inherits unplaced, a young one too (29 s into a 30 s grace it has 1 s left), therefore
-//! gets one adoption hold: until [`COLD_ADOPTION_HOLD`] after the owner first read it, shortened
-//! to one grace from when the app's frontend is connected, and the cap does not count it
-//! meanwhile. The hold's start is durable (`terminal_unplaced_adopted`), so owners that restart
-//! faster than the hold do not give it again and an abandoned terminal still ends; it is given
-//! anew only after a client was seen attached to the terminal (at any later pass, the hold over
-//! or not), or it was placed or kept. Until the owner has read the holds, the PTY reclaim ends
-//! no closed tab's terminal either: it could not tell a held one.
-//!
-//! The grace runs across owner restarts. The registry keeps the wall-clock
-//! time the owner first saw each terminal unplaced
-//! (`workspace_registry/terminal_unplaced_store.rs`), and a restarted owner
-//! counts the grace from it. Counted from each start instead, restarts
-//! faster than the grace (a crash loop; the restore fuzz's kill every ~14 s
-//! against the app's 30 s) reaped nothing, and the closed terminals' hosts
-//! held the machine's PTYs until every new terminal failed (P0
-//! TERMINAL-HOST LEAK, 2026-10-31). A terminal a restarted owner is still
-//! adopting keeps its time. A wall clock set back only delays a reap; one
-//! set forward (or a machine asleep across a restart) can end a closed
-//! terminal sooner after the restart, never one with a placement or `keep`:
-//! the close re-checks both atomically.
+//! The grace spans owner restarts via the stored first-unplaced wall-clock time
+//! (`workspace_registry/terminal_unplaced_store.rs`); per-start counting under ~14 s restore-fuzz
+//! kills vs a 30 s grace reaped nothing (P0 TERMINAL-HOST LEAK, 2026-10-31). Clock skew can end
+//! a closed terminal early, never a placed or `keep` one: the close re-checks both atomically.
 
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread::JoinHandle;
@@ -65,18 +33,15 @@ use attached::over_grace_cap;
 /// Default reap grace period for a terminal with no placement.
 pub const DEFAULT_TERMINAL_REAP_GRACE: Duration = Duration::from_secs(30);
 
-/// The most closed terminals that wait out the reap grace with their PTY at once (STATUS 7998).
-/// Past it, the reaper ends the longest-closed at once (its screen archived as at any reap).
+/// Max closed terminals in grace (STATUS 7998); beyond, the longest-closed is reaped now.
 pub(crate) const MAX_TERMINALS_IN_REAP_GRACE: usize = 16;
 /// Largest accepted reap grace period: one week.
 pub const MAX_TERMINAL_REAP_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// How long the app's frontend may stay away with the graces of its closed terminals held. Past
-/// it the app is taken as not coming back, and each terminal ends at its own grace again.
+/// How long graces stay held while the frontend is away; then each ends at its own grace.
 pub(crate) const MAX_FRONTEND_AWAY_HOLD: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// How long a terminal an owner inherited past its grace waits for the app to attach again when
-/// no frontend has connected (see "Cold adoption" above). Once per terminal, not per owner start.
+/// Cold-adoption wait for reattach with no frontend connected; once per terminal, not per start.
 pub(crate) const COLD_ADOPTION_HOLD: Duration = Duration::from_secs(5 * 60);
 
 const TERMINAL_REAP_MUTATION_ORIGIN: &str = "cmux-tui-terminal-reap";
@@ -97,42 +62,33 @@ pub(crate) enum ReapOutcome {
 #[derive(Debug, Default)]
 pub(crate) struct ReapSchedule {
     deadlines: HashMap<String, Instant>,
-    /// Terminals an attempt left running (`Retained`) or still listed
-    /// (`Reaped`): the earliest the next attempt may come, kept while each
-    /// stays reapable.
+    /// Next-attempt floor per `Retained`/`Reaped` terminal while reapable.
     retry_floors: HashMap<String, Instant>,
     /// Consecutive failed reapable-set scans (retry spacing).
     scan_failures: u32,
-    /// The registry holds no unplaced time (the last pass removed or found
-    /// none): a pass that sees no unplaced terminal skips the registry.
+    /// No stored unplaced times; skip registry if none unplaced.
     unplaced_rows_empty: bool,
-    /// When the app's frontend was first seen connected in its current
-    /// connection run; `None` while none is connected (relaunch hold).
+    /// Frontend connected since; `None` if absent (relaunch hold).
     frontend_since: Option<Instant>,
-    /// When a frontend this owner served was first seen gone; `None` while
-    /// one is connected or none ever was.
+    /// Served frontend gone since; else `None`.
     frontend_gone_since: Option<Instant>,
     /// This owner has read the adoption holds of the terminals it inherited.
     adoption_read: bool,
-    /// Inherited terminals in their adoption hold: when each hold ends at the latest.
+    /// Adoption-held terminals → hold end.
     adopted: HashMap<String, Instant>,
     /// The adopted terminals whose deadline already carries the hold.
     adoption_applied: HashSet<String>,
     /// A frontend was connected at an earlier pass of this owner.
     adoption_frontend: bool,
-    /// The inherited terminals with a durable adoption time, their hold over or not: one a
-    /// client is seen attached to loses it, so the next owner start holds it anew.
+    /// Durable adoption times; an attach clears one so the next owner holds anew.
     adoption_rows: HashSet<String>,
-    /// The adoption read failed: when the reaper tries it again. Without it a schedule with
-    /// no deadline yet waited for the next topology event.
+    /// Retry after a failed adoption read, not the next topology event.
     adoption_retry: Option<Instant>,
 }
 
 impl ReapSchedule {
-    /// A scan of the reapable set failed: push every due deadline out by a
-    /// capped, growing delay. A past-due deadline left in place made the
-    /// reaper thread wait zero time and re-scan in a hot loop for as long as
-    /// the scan kept failing.
+    /// Failed scan: push due deadlines out by a capped, growing delay; past-due ones made the
+    /// reaper hot-loop.
     pub(crate) fn defer_due_after_failed_scan(&mut self, now: Instant) -> Instant {
         let delay = SCAN_RETRY_INITIAL
             .saturating_mul(1_u32 << self.scan_failures.min(10))
@@ -147,11 +103,8 @@ impl ReapSchedule {
         until
     }
 
-    /// Reconcile with the current set of reapable terminals, each with how
-    /// long it has already been unplaced (across owner restarts). A terminal
-    /// that becomes reapable gets `now + grace - unplaced_for`; a terminal
-    /// that is no longer reapable (placed again, kept, or closed) loses its
-    /// deadline.
+    /// Sync with reapable terminals and unplaced times (across restarts): new get
+    /// `now + grace - unplaced_for`; gone lose their deadline.
     pub(crate) fn observe_unplaced(
         &mut self,
         now: Instant,
@@ -170,14 +123,9 @@ impl ReapSchedule {
         }
     }
 
-    /// Whether the grace cap stands down this pass because the app is
-    /// relaunching. `seen`: this owner has had a role-main connection;
-    /// `connected`: one is connected now. Held while a frontend this owner
-    /// served is gone, and for one `grace` after a frontend connects again,
-    /// the time its window takes to restore and place its tabs. While it is
-    /// gone (up to [`MAX_FRONTEND_AWAY_HOLD`]) no terminal's own grace runs
-    /// out either, and each gets a whole grace from the reconnect. An owner
-    /// that never served an app (headless, CLI only) keeps the cap.
+    /// Cap stands down for a relaunch. `seen`: had a role-main connection; `connected`: has one.
+    /// Held while a served frontend is gone (graces paused, up to [`MAX_FRONTEND_AWAY_HOLD`]) and
+    /// one `grace` after reconnect. Headless owners keep the cap.
     pub(crate) fn relaunch_hold(
         &mut self,
         now: Instant,
@@ -205,8 +153,7 @@ impl ReapSchedule {
         now.saturating_duration_since(since) < grace
     }
 
-    /// The adoption holds this owner read at its first pass: each terminal's adoption time as
-    /// how long ago it was (`adopted_for`).
+    /// First-pass adoption holds, as age (`adopted_for`).
     pub(crate) fn adopt(&mut self, now: Instant, adopted_for: HashMap<String, Duration>) {
         self.adoption_read = true;
         self.adoption_retry = None;
@@ -220,11 +167,8 @@ impl ReapSchedule {
             .collect();
     }
 
-    /// Apply the adoption holds to the deadlines (after
-    /// [`ReapSchedule::observe_unplaced`]). With no frontend a held terminal waits to its hold's
-    /// end; from the pass that first sees a frontend connected it waits one `grace`, the time
-    /// the window takes to attach again, and never past the hold's end. A terminal the owner
-    /// finishes adopting later gets the same from the pass that first lists it.
+    /// Apply adoption holds after [`ReapSchedule::observe_unplaced`]: no frontend, wait to hold
+    /// end; once one connects, one `grace` capped at hold end. Late adoptions start from first listing.
     pub(crate) fn hold_adopted(&mut self, now: Instant, grace: Duration, connected: bool) {
         self.adopted.retain(|_, limit| *limit > now);
         self.adoption_applied.retain(|terminal_id| self.adopted.contains_key(terminal_id));
@@ -243,7 +187,7 @@ impl ReapSchedule {
         }
     }
 
-    /// The terminals in an adoption hold now: the cap and the PTY reclaim leave them.
+    /// Held now; cap and PTY reclaim skip.
     pub(crate) fn adoption_held(&self, now: Instant) -> HashSet<String> {
         self.adopted
             .iter()
@@ -255,21 +199,19 @@ impl ReapSchedule {
             .collect()
     }
 
-    /// This owner has read the adoption holds: [`ReapSchedule::adoption_held`] is complete.
+    /// [`ReapSchedule::adoption_held`] is complete.
     pub(crate) fn adoption_read(&self) -> bool {
         self.adoption_read
     }
 
-    /// A client is attached to `terminal_id`, or it ended: its adoption hold is over.
+    /// Attached or ended: hold over.
     fn end_adoption(&mut self, terminal_id: &str) {
         self.adopted.remove(terminal_id);
         self.adoption_applied.remove(terminal_id);
         self.adoption_rows.remove(terminal_id);
     }
 
-    /// No deadline comes before `until`. Pushed out, never dropped, so the
-    /// reaper thread still sleeps to a real deadline instead of spinning on
-    /// past-due ones.
+    /// Push deadlines before `until` to it, not drop, so the reaper never spins.
     fn hold_deadlines(&mut self, until: Instant) {
         for deadline in self.deadlines.values_mut() {
             if *deadline < until {
@@ -307,8 +249,7 @@ impl ReapSchedule {
         self.deadlines.remove(terminal_id);
     }
 
-    /// A reap of a due terminal was attempted at `now`; `outcome` is `None`
-    /// when the attempt failed.
+    /// Reap tried at `now`; `None` outcome = failed.
     pub(crate) fn tried(
         &mut self,
         terminal_id: &str,
@@ -318,18 +259,13 @@ impl ReapSchedule {
     ) {
         let retry = deadline_after(now, grace.max(MIN_RETRY));
         match outcome {
-            // The deadline goes, so a terminal placed again and closed
-            // again gets a fresh grace from its new unplaced time. The floor
-            // stays: a terminal the attempt left reapable is otherwise
-            // re-added at its durable unplaced time, already past the grace,
-            // due at once, and the reaper thread waited zero and ran pass
-            // after pass (the app's headless owner at 150% CPU).
+            // Drop the deadline so re-placement then close gets a fresh grace. Keep the floor: a
+            // still-reapable terminal re-adds past-due and the reaper spun (headless owner 150% CPU).
             Some(ReapOutcome::Reaped | ReapOutcome::Retained) => {
                 self.forget(terminal_id);
                 self.retry_floors.insert(terminal_id.to_string(), retry);
             }
-            // An attached client keeps the terminal for another full grace
-            // period; its detach does not emit a topology event.
+            // Attached: full grace more; detach emits no event.
             Some(ReapOutcome::Attached) | None => self.postpone(terminal_id, retry),
         }
     }
@@ -368,8 +304,7 @@ impl Mux {
         Duration::from_millis(self.terminal_reap_grace_ms.load(Ordering::Acquire))
     }
 
-    /// Change the reap grace period. Zero reaps an unplaced terminal at once.
-    /// Pending deadlines keep their original grace period.
+    /// 0 reaps at once; pending deadlines unchanged.
     pub fn set_terminal_reap_grace(&self, grace: Duration) -> anyhow::Result<()> {
         let grace = validate_terminal_reap_grace(grace)?;
         let millis = u64::try_from(grace.as_millis()).unwrap_or(u64::MAX);
@@ -378,9 +313,7 @@ impl Mux {
         Ok(())
     }
 
-    /// Mark (`true`) or unmark (`false`) one hosted terminal as `keep`.
-    /// `terminal_id` is the stable host id. A kept terminal survives with
-    /// zero placements until `terminal.close` or `close-terminal`.
+    /// Set `keep` by host id; kept lives unplaced until `terminal.close`/`close-terminal`.
     pub fn set_terminal_keep(&self, terminal_id: &str, keep: bool) -> anyhow::Result<()> {
         self.workspace_registry.lock().unwrap().set_terminal_keep(terminal_id, keep)?;
         if !keep {
@@ -394,9 +327,7 @@ impl Mux {
         self.workspace_registry.lock().unwrap().terminal_keep(terminal_id)
     }
 
-    /// Whether a client streams terminal `public_id` (`terminal attach`).
-    /// The reaper and a guarded `terminal.close` (`if_unplaced`) leave such
-    /// a terminal running.
+    /// Streamed (`terminal attach`); reaper and `if_unplaced` close spare it.
     pub(crate) fn terminal_attached(&self, public_id: &TerminalPublicId) -> bool {
         self.resource_surface_for_terminal(public_id)
             .is_some_and(|runtime| self.clients.attach_observation(&[runtime]).0)
@@ -408,9 +339,7 @@ impl Mux {
         }
     }
 
-    /// Host ids of every live hosted terminal that has no tab placement and
-    /// is not marked `keep` (reapable), and of the other hosted terminals
-    /// this owner serves (placed or kept), whose unplaced times are cleared.
+    /// Host ids: reapable (unplaced, not `keep`) and retained (placed or kept; unplaced times cleared).
     pub(crate) fn reapable_and_retained_terminals(
         &self,
     ) -> anyhow::Result<(HashSet<String>, HashSet<String>)> {
@@ -438,8 +367,7 @@ impl Mux {
         Ok((unplaced, retained))
     }
 
-    /// Host ids of the hosted terminals with no tab placement and of those
-    /// with one, read under the state lock alone (no registry access).
+    /// Unplaced and placed host ids, state lock only (no registry).
     pub(crate) fn unplaced_and_placed_terminals(&self) -> (HashSet<String>, HashSet<String>) {
         let state = self.state.lock().unwrap();
         let placed_runtimes: HashSet<SurfaceId> =
@@ -462,11 +390,8 @@ impl Mux {
         (unplaced, placed)
     }
 
-    /// The reapable terminals, each with how long it has been unplaced,
-    /// counted from the durable time the owner (this one or an earlier one)
-    /// first saw it so (`terminal_unplaced_store.rs`).
-    /// A pass that sees no unplaced terminal while the registry holds no
-    /// unplaced time (`unplaced_rows_empty`) does not touch the registry.
+    /// Reapable terminals' unplaced age by durable time (`terminal_unplaced_store.rs`); no registry
+    /// read if none and `unplaced_rows_empty`.
     pub(super) fn reapable_terminals_unplaced_for(
         &self,
         unplaced_rows_empty: &mut bool,
@@ -491,9 +416,8 @@ impl Mux {
             .collect())
     }
 
-    /// This owner's first read of the unplaced times it inherited: how long ago each unplaced
-    /// terminal got its adoption hold (zero when this read gives it). A zero grace reaps at
-    /// once and holds nothing.
+    /// First read of inherited unplaced times: each hold's age (zero if given now). Zero grace
+    /// holds nothing.
     fn adopt_inherited_unplaced(
         &self,
         grace: Duration,
@@ -515,10 +439,8 @@ impl Mux {
             .collect())
     }
 
-    /// End the adoption hold of every inherited terminal a client is attached to again, durably,
-    /// so the next owner start holds it anew. Also one whose hold ran out before a pass saw the
-    /// attach: left in place, its spent adoption time gave the next owner no hold for a terminal
-    /// the app was attached to. Reads nothing once no inherited terminal has an adoption time.
+    /// Durably end the hold of each inherited terminal seen attached, even one whose hold already
+    /// ran out, so the next owner holds it anew. No read once no adoption times remain.
     fn end_adoption_of_attached(&self, schedule: &mut ReapSchedule) {
         if schedule.adoption_rows.is_empty() {
             return;
@@ -542,10 +464,7 @@ impl Mux {
         }
     }
 
-    /// End one unplaced terminal. The placement, `keep` and attach checks
-    /// are repeated atomically with the close, so a terminal that gained a
-    /// view, was kept or got an attach stream since the caller looked is
-    /// retained.
+    /// End one unplaced terminal; placement, `keep` and attach re-checked atomically with the close.
     pub(crate) fn reap_unplaced_terminal(&self, terminal_id: &str) -> anyhow::Result<ReapOutcome> {
         let (runtime_view, public_id) = {
             let state = self.state.lock().unwrap();
@@ -562,9 +481,7 @@ impl Mux {
         if self.clients.attach_observation(&[runtime_view]).0 {
             return Ok(ReapOutcome::Attached);
         }
-        // ARCHIVE-1: capture the screen and the running program before the
-        // close stops it; store them only if the close commits (a terminal
-        // placed or kept again in between keeps running, unarchived).
+        // ARCHIVE-1: capture screen and program before close; store only if it commits.
         let archives = public_id
             .as_ref()
             .and_then(|public_id| self.terminal_resource_surface(public_id))
@@ -598,12 +515,8 @@ impl Mux {
         }
     }
 
-    /// One reaper step at `now`: reconcile `schedule` with the current
-    /// reapable set and end every terminal whose deadline passed. Several
-    /// due terminals are ended in parallel on the terminal work pool, so a
-    /// burst of closed tabs is reaped within the grace period plus the
-    /// slowest single reap instead of their sum. Returns the host ids it
-    /// ended.
+    /// One step: reconcile `schedule`, end due terminals in parallel on the work pool (a burst
+    /// takes grace + slowest reap, not the sum). Returns ended host ids.
     pub(crate) fn reap_unplaced_terminals(
         self: &Arc<Self>,
         schedule: &mut ReapSchedule,
@@ -611,7 +524,7 @@ impl Mux {
     ) -> Vec<String> {
         let grace = self.terminal_reap_grace();
         if !schedule.adoption_read {
-            // Before the scan: the scan gives a terminal it first sees unplaced a time of its own.
+            // Before the scan stamps new times.
             match self.adopt_inherited_unplaced(grace) {
                 Ok(adopted_for) => schedule.adopt(now, adopted_for),
                 Err(error) => {
@@ -690,10 +603,8 @@ impl Mux {
         reaped
     }
 
-    /// One turn of the reaper thread at `now`: the reap pass, then the PTY reclaim. The reclaim
-    /// waits for the owner's adoption read: before it, the held set is empty, and under PTY
-    /// pressure the reclaim ended inherited terminals the reap pass had not classified yet (a
-    /// first read that failed). Returns the host ids the reap pass ended.
+    /// Reap pass, then PTY reclaim after the adoption read (an empty held set let it end
+    /// unclassified inherited terminals). Returns reaped ids.
     pub(crate) fn reaper_turn(
         self: &Arc<Self>,
         schedule: &mut ReapSchedule,
@@ -707,40 +618,26 @@ impl Mux {
         reaped
     }
 
-    /// End every live hosted terminal and remove its placements. Used by
-    /// `shutdown-daemon` with `end_terminals` for test teardown; a normal
-    /// shutdown keeps hosts alive for the next owner. Returns the host ids
-    /// it ended.
+    /// End all terminals and placements (`shutdown-daemon` `end_terminals`, tests). Returns ended ids.
     pub fn end_all_terminals(&self) -> anyhow::Result<Vec<String>> {
         self.end_terminals(false)
     }
 
-    /// `shutdown-daemon` with `end_terminals` and `keep_layout`
-    /// (`end-terminals-keep-layout-v1`): end every live hosted terminal, but
-    /// keep the tabs of the placed ones. The workspace store records each
-    /// kept tab and its shell's directory (`kept_tabs`) before any terminal
-    /// ends, so neither the host's exit nor the next owner's reconciliation
-    /// detaches it: the next owner shows the same screens, splits and tabs,
-    /// each dead with `relaunch: {cwd}`, and a frontend starts a new shell
-    /// there: on the workspace's first show (`on_show`), or at connect for a
-    /// terminal that ran an agent session, so the agent resumes. Terminals
-    /// without a tab end as in [`Self::end_all_terminals`].
+    /// `shutdown-daemon` `end_terminals` + `keep_layout` (`end-terminals-keep-layout-v1`): end all
+    /// terminals, keeping placed tabs, recorded with cwd in `kept_tabs` first. The next owner shows
+    /// them dead with `relaunch: {cwd}`; a frontend restarts each on first show (`on_show`), agents
+    /// at connect. Others: [`Self::end_all_terminals`].
     pub fn end_all_terminals_keeping_layout(&self) -> anyhow::Result<Vec<String>> {
         self.end_terminals(true)
     }
 
     fn end_terminals(&self, keep_layout: bool) -> anyhow::Result<Vec<String>> {
-        // Reconnects of terminals that are about to end must not schedule a
-        // session checkpoint (nx-scale S4); see mux/journal_retention.rs.
+        // Skip checkpoints on teardown (nx-scale S4, mux/journal_retention.rs).
         let _teardown = self.begin_terminal_teardown();
         let terminals = self.workspace_registry.lock().unwrap().terminal_snapshot()?.terminals;
-        // The workspace store records every kept tab before any terminal
-        // ends, so no exit can remove one (invariant 3 of
-        // plans/cmux-next/OWNERSHIP-PRINCIPLES.md).
-        // A kept plain shell or command starts on its workspace's first show:
-        // restarting all at the next connect took a PTY for every workspace
-        // nobody opens (a913). A kept agent still restarts at connect, so it
-        // resumes.
+        // Record kept tabs before any end so no exit removes one (invariant 3,
+        // plans/cmux-next/OWNERSHIP-PRINCIPLES.md). Plain shells start on first show (all at connect
+        // took a PTY each, a913); agents at connect to resume.
         let kept = if keep_layout {
             self.record_kept_tabs(&terminals, KeptStart::OnShowUnlessAgent)?
         } else {
@@ -762,9 +659,8 @@ impl Mux {
                 Err(error) => failures.push(format!("{}: {error}", terminal.terminal_id)),
             }
         }
-        // One projection and one commit for every terminal with a runtime
-        // and every ended or pending one with none (O(N), nx-scale 1b); the
-        // per-terminal close takes what the batch must not decide.
+        // One projection and commit for all (O(N), nx-scale 1b); the per-terminal close handles what
+        // the batch can't.
         let mutation = WorkspaceMutation::daemon_local(END_TERMINALS_MUTATION_ORIGIN);
         let one_by_one = match self.end_terminals_in_one_commit(&to_close, &mutation) {
             Ok(batch) => {
@@ -788,16 +684,13 @@ impl Mux {
                 Err(error) => failures.push(format!("{terminal_id}: {error}")),
             }
         }
-        // Every host was asked to exit in parallel; wait for them so the
-        // caller can rely on no host outliving this call.
+        // Wait so no host outlives this call.
         let drained = self.wait_for_terminal_host_closes(
             TERMINAL_HOST_CLOSE_WAIT,
             Instant::now() + END_TERMINALS_CLOSE_CEILING,
         );
         if !failures.is_empty() && !kept.is_empty() {
-            // The handoff is cancelled and the daemon keeps serving: a
-            // terminal that did not end must not keep a keep-layout record,
-            // or its later normal exit would keep its tab.
+            // Handoff cancelled: survivors drop keep-layout records, else their exit keeps tabs.
             let alive = kept.iter().filter(|id| !ended.contains(*id)).cloned().collect::<Vec<_>>();
             if let Err(error) = self.forget_kept_tabs_of(&alive) {
                 eprintln!("cmux-tui: could not forget keep-layout records: {error:#}");
@@ -812,10 +705,8 @@ impl Mux {
         if !drained {
             eprintln!("cmux-tui: some ended terminal hosts had not exited by the close deadline");
         }
-        // A host that missed its close deadline is left to a detached
-        // record-cleanup retry thread, which dies when this daemon exits
-        // after the handoff, so the host would outlive the call. Before
-        // reporting success, prove every host of this session ended.
+        // A host past its deadline goes to a retry thread that dies with the daemon; prove every
+        // host ended first.
         #[cfg(any(unix, windows))]
         if let Some(root) = self.surface_options.lock().unwrap().terminal_host_root.clone() {
             let survivors =
@@ -831,12 +722,9 @@ impl Mux {
 }
 
 impl Mux {
-    /// Writes a keep-layout record (`kept_tabs`) for every tab of every live
-    /// placed terminal, with the directory its shell is in (the session
-    /// host's fact: the foreground process's directory, else the OSC 7 or
-    /// launch directory) and the terminal's title. Returns the host ids of
-    /// those terminals.
-    /// `start`: when a frontend starts each kept tab again.
+    /// Write `kept_tabs` for each tab of live placed terminals: shell cwd (foreground process,
+    /// else OSC 7 or launch dir) and title. Returns their host ids.
+    /// `start`: when a frontend restarts each.
     fn record_kept_tabs(
         &self,
         terminals: &[RegistryTerminal],

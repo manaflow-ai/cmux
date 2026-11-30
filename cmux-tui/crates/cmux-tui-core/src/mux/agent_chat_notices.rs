@@ -1246,14 +1246,11 @@ struct Chat {
     held_turn: Option<String>,
     last_message: String,
     last_seq: u64,
-    /// The asks of its current wait, by group (asks grouped on one card) or permission id.
+    /// Wait's asks: card group or permission id.
     asks: HashSet<String>,
-    /// A lost transition already posted its one notice. Keep it pending through intermediate
-    /// summaries until the same dead turn is classified, so that classification cannot post a
-    /// second notice.
+    /// A lost transition posted its notice; held until the dead turn is classified so no second posts.
     notified_lost: bool,
-    /// The list position this row came with ([`ListCursor`]): a push of a lower one is older
-    /// than it. 0 when acpmux names none.
+    /// [`ListCursor`] seq: lower is older; 0 if none given.
     list_seq: u64,
 }
 
@@ -1267,7 +1264,7 @@ struct Notice {
     level: NotificationLevel,
     /// Seen first since a daemon start: it may restate one posted before.
     restated: bool,
-    /// The class of a failed turn, which folds it with the same class of other chats.
+    /// Failure class, folded across chats.
     failure: Option<FailureCode>,
 }
 
@@ -1279,8 +1276,7 @@ impl Chat {
         }
         let session = summary["sessionId"].as_str()?.to_owned();
         let text = |key: &str| summary[key].as_str().filter(|text| !text.trim().is_empty());
-        // The name it was given (`displayName`, its handle: "Mango") heads its notices, before
-        // the task title, so the person reads who it is (Leo, 2026-11-22: "I DONT SEE MANGO").
+        // `displayName` ("Mango") heads notices before the title (Leo, 2026-11-22: "I DONT SEE MANGO").
         let name = text("displayName")
             .or_else(|| text("title"))
             .or_else(|| text("name"))
@@ -1339,11 +1335,8 @@ impl Chat {
         }
     }
 
-    /// A new ask acpmux says the chat waits on (`_acpmux/permission_pending`): "needs input"
-    /// again when it comes while the chat already waits on another. The ask that starts the
-    /// wait notifies through the wait itself (`notices`); asks grouped on one card count once;
-    /// an ask an acpmux restart re-issues (`permission_reissued`, which names no turn) was told
-    /// before.
+    /// `_acpmux/permission_pending` during a wait re-posts "needs input". The first ask notifies via
+    /// `notices`; a card counts once; `permission_reissued` (no turn) was told.
     fn asked(&mut self, ask: &Value) -> Option<Notice> {
         if self.indicator != "input" || ask.get("turnId").is_none() {
             return None;
@@ -1354,8 +1347,7 @@ impl Chat {
             return None;
         }
         Some(Notice {
-            // The summary can describe another pending question. Classify this
-            // specific request using acpmux's normalized question shape.
+            // Use this ask's question shape; the summary may be another's.
             event: Some(
                 if ask
                     .pointer("/request/toolCall/_meta/acpmux/question/items")
@@ -1383,13 +1375,9 @@ impl Chat {
         !self.unread && self.indicator != "input" && self.indicator != "lost"
     }
 
-    /// What this change says to the person, given what the chat did before.
-    /// An ended turn notifies once: in the change it ends in, or once acpmux
-    /// marks the chat unread (a turn the watch saw end before it started). A
-    /// pane that showed it is no reason to stay silent: the page stays shown
-    /// while cmux is in the background, and the app reads a finish its person
-    /// saw land. A turn that ends while work it started still runs waits for
-    /// that work to end (manaflow-ai/cmux#25563, #24386).
+    /// Notices for this change. An ended turn notifies once: at its end or when acpmux marks it
+    /// unread. A showing pane doesn't silence it (cmux may be backgrounded). A turn waits for work
+    /// it started (manaflow-ai/cmux#25563, #24386).
     fn notices(&mut self, before: Option<&Chat>) -> Vec<Notice> {
         let mut notices = Vec::new();
         let name = &self.name;
@@ -1413,9 +1401,8 @@ impl Chat {
                 || self.held_turn.as_ref() == Some(turn))
             && self.notified_turn.as_ref() != Some(turn)
         {
-            // The turn is recorded before the chat's status flips, so a change in between reads
-            // `completed` and `running` for a turn nothing follows. It waits (`held_turn`) for
-            // the chat to stop running; a newer turn ending first passes it over (cmux#66105).
+            // Turn records before status flips; `held_turn` waits out `running`, a newer ended turn
+            // replaces it (cmux#66105).
             let held = status == "completed" && self.running;
             if held {
                 self.held_turn = Some(turn.clone());
@@ -1455,9 +1442,7 @@ impl Chat {
                 _ => {}
             }
         }
-        // A dead agent can report both a failed turn and a lost indicator in one
-        // summary. The failed-turn notice is the durable event for that turn, so
-        // keep the secondary lost transition from posting a duplicate.
+        // A dead agent may report failed and lost together; the failed-turn notice wins, lost stays silent.
         let was = before.map_or("", |chat| chat.indicator.as_str());
         if self.indicator == "input" && was != "input" {
             notices.push(Notice {
@@ -1483,8 +1468,7 @@ impl Chat {
                 .as_ref()
                 .is_some_and(|(_, status)| matches!(status.as_str(), "completed" | "failed"))
         {
-            // The dead turn has now been classified, so a later lost transition belongs to a
-            // new turn and must be allowed to post again.
+            // Dead turn classified; a later lost is a new turn.
             self.notified_lost = false;
         }
         if self.indicator == "lost"
@@ -1507,8 +1491,7 @@ impl Chat {
     }
 }
 
-/// The notice a failed turn posts given the failures before it: its own, the group's
-/// ("2 chats hit a rate limit"), or none when the group's is up already.
+/// Own, group ("2 chats hit a rate limit"), or none if the group's is up.
 fn fold_failure(folds: &mut FailureFolds, notice: &Notice, now: Instant) -> Option<Notice> {
     let own = || Notice {
         event: notice.event,

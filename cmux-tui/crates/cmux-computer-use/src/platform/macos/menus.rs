@@ -1,28 +1,15 @@
-//! A background app's menus ([`crate::menus`]): pop-up and menu buttons,
-//! context menus. Menu bar menus are never opened in the background.
+//! Background app menus ([`crate::menus`]): pop-up/menu buttons, context menus; never
+//! the menu bar.
 //!
-//! - A closed pop-up that lists its items (AppKit exposes its `AXMenu` while
-//!   closed for many pop-ups) is set by pressing the item's element: the menu
-//!   never shows and nothing takes the person's keyboard.
-//! - Otherwise, with `computerUse.menus` `open`, the element's own press
-//!   (`AXPress`, `AXShowMenu`) opens the menu. The app runs its menu-tracking
-//!   loop inside that press and answers it only when the menu closes, so the
-//!   press runs on a helper thread with a short timeout while this thread
-//!   waits for the menu window (layer 101) to show.
-//! - `set_value` presses the item and waits for the menu to close in the same
-//!   call. While a background app's menu is open the window server gives it
-//!   key focus: the person's typing goes to the menu (measured in a guest: a
-//!   key typed into the frontmost TextEdit while a System Settings pop-up was
-//!   open never reached TextEdit), though the frontmost app and the pointer do
-//!   not change. So the menu is open only for that moment (the result's
-//!   `menu.open_ms`, about half a second). A click or press leaves the menu open with its
-//!   items in the result, as Codex Computer Use does; the window's tree then
-//!   shows the menu (only the tree of the window it was opened for).
-//! - An item not found is cancelled (`AXCancel`, else Escape posted to the
-//!   app while its menu still shows) and the items are listed.
+//! - A closed pop-up exposing its `AXMenu`: press the item; no menu shows.
+//! - Else, with `computerUse.menus` `open`, `AXPress`/`AXShowMenu` on a helper thread
+//!   (the app answers only when the menu closes) while we wait for the layer-101 window.
+//! - An open background menu takes key focus (guest test: TextEdit typing was lost), so
+//!   `set_value` presses and closes at once (`menu.open_ms`, ~0.5 s). Click/press leave
+//!   it open, items listed, as Codex Computer Use does.
+//! - Item not found: `AXCancel`, else Escape while shown; items listed.
 //!
-//! cua-driver (MIT, read as a reference) opens pop-ups the same way and
-//! cancels with `AXCancel` then Escape.
+//! cua-driver (MIT, reference) does the same.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -48,14 +35,11 @@ const ESCAPE: u16 = 53;
 /// Why a press or right click showed no menu.
 const MENU_DID_NOT_OPEN: &str = "the menu did not open (the app showed no menu)";
 
-/// How long a call waits for the keyboard to go back to the person after
-/// its menu shows.
+/// Wait for key focus back after a menu shows.
 const RELEASE_WAIT: Duration = Duration::from_millis(300);
 
-/// The key-focus guard for one call that opens a menu of an app: armed when
-/// the person's frontmost app is another app (a menu in their own app takes
-/// their keyboard inside that app; nothing to give back). Disarmed when it
-/// drops, on every path out of the call.
+/// Key-focus guard per menu-opening call: armed only when another app is front
+/// (else nothing to give back); disarms on drop.
 pub(super) struct KeyGuard(Option<(u64, u64)>);
 
 impl KeyGuard {
@@ -70,9 +54,7 @@ impl KeyGuard {
         self.0.is_some()
     }
 
-    /// `person` when the keyboard went back to the person's app since the
-    /// guard armed, else `menu` (the menu holds it, as with Codex Computer
-    /// Use when the guard could not arm).
+    /// `person` if key focus returned since arming, else `menu`.
     fn report(&self) -> String {
         let given_back =
             self.0.is_some_and(|before| key_focus::released_since(before, RELEASE_WAIT));
@@ -88,35 +70,25 @@ impl Drop for KeyGuard {
     }
 }
 
-/// A menu just opened: its element, its windows, when it was asked for, and
-/// the keyboard guard.
+/// Element, windows, asked-at, key guard.
 type OpenedMenu = (Ax, Vec<u32>, Instant, KeyGuard);
 
-/// A menu this desktop opened and left open: the window it is for, its
-/// element and its menu windows.
+/// A menu left open by this desktop.
 pub(super) struct Opened {
     pub window_id: String,
-    /// Its app: keys posted to this process reach the menu while it shows,
-    /// whichever of the app's windows they are aimed at.
+    /// Keys posted to this pid reach the open menu, any window.
     pub pid: i32,
-    /// Its element: None for a menu that showed but could not be read (it
-    /// is still recorded, so keys, typing and drags into it are refused and
-    /// the next call closes it).
+    /// None if unreadable; kept to refuse input until the next call closes it.
     pub menu: Option<Ax>,
     pub windows: Vec<u32>,
-    /// Where an Escape goes if `AXCancel` does not close it: the menu
-    /// window's owner (a helper draws some apps' menus).
+    /// Escape's target: the menu window owner (may be a helper).
     pub escape_to: Route,
-    /// It has items the deny list hides: arrows could park the highlight
-    /// on one, so they are refused too.
+    /// Has deny-listed items, so arrows are refused too.
     pub has_hidden: bool,
-    /// It holds the person's keyboard (the handoff did not arm, or it could
-    /// not be closed).
+    /// Holds the keyboard (no handoff, or won't close).
     pub keyboard_held: bool,
-    /// Some level of it (a submenu too) may hide an item (denied or
-    /// protected), or could not be read. With `keyboard_held`, whatever the
-    /// deny list, bare arrows and opening a submenu are refused: a hidden
-    /// item could get the highlight and the person's Return would run it.
+    /// A level may hide an item or be unreadable; with `keyboard_held`, arrows and
+    /// submenus are refused (Return could run it).
     pub nested_hidden: bool,
 }
 
@@ -129,17 +101,14 @@ fn menu_window_ids() -> Vec<u32> {
     menu_windows().into_iter().map(|w| w.id).collect()
 }
 
-/// `AXCancel` on the menu, then Escape posted to `escape_to` only while the
-/// menu still shows (an Escape after it closed would reach the app's key
-/// window).
+/// `AXCancel`, then Escape only while shown (else it hits the key window).
 fn cancel(menu: &Ax, windows: &[u32], escape_to: Route) {
     let _ = menu.perform("AXCancel");
     if wait_for(CANCEL_WAIT, || !showing(windows)) {
         return;
     }
     escape_while_showing(escape_to, windows);
-    // Last: AXCancel on the menu the owner says it shows (a submenu opened
-    // by a path pick may be the one holding on).
+    // Last: AXCancel the owner's shown menu (maybe a submenu).
     if showing(windows)
         && let Route::Pid { pid, .. } = escape_to
         && let Some(shown) = Ax::application(pid).and_then(|a| a.element("AXShownMenuUIElement"))
@@ -149,17 +118,13 @@ fn cancel(menu: &Ax, windows: &[u32], escape_to: Route) {
     }
 }
 
-/// Posts Escape to the menu's app only while one of `windows` shows, read
-/// right before posting: an Escape after the menu closed would reach the
-/// app's key window (in the person's own app, their sheet or field). A menu
-/// in the person's app that AXCancel left open is closed this way too.
+/// Escape only while `windows` show (checked just before), else it hits the key
+/// window. Closes person's-app menus AXCancel left too.
 fn escape_while_showing(escape_to: Route, windows: &[u32]) {
     if !showing(windows) {
         return;
     }
-    // Under the app's lock (never into a primed app), the menu read again
-    // right before posting. Refused (a scope stayed open): the menu still
-    // shows, which the callers report.
+    // Unprimed, under the app lock; a refusal leaves it shown for callers.
     let _ = super::activation::post_unprimed(escape_to, |p| {
         if showing(windows) {
             let _ = input::key(p, ESCAPE, 0, None);
@@ -168,8 +133,7 @@ fn escape_while_showing(escape_to: Route, windows: &[u32]) {
     wait_for(CANCEL_WAIT, || !showing(windows));
 }
 
-/// Where an Escape for a menu goes: its window's owner (a System Settings
-/// pane draws its menus in a helper), else the target.
+/// Window owner (a System Settings helper), else the target.
 fn escape_route(t: &Target, windows: &[u32]) -> Route {
     cgwindows::on_screen()
         .into_iter()
@@ -181,10 +145,8 @@ fn escape_route(t: &Target, windows: &[u32]) -> Route {
         })
 }
 
-/// Whether a menu window of `owner` may be the one a call on `target`
-/// opened: the target's own, or a helper process's (not a regular app) that
-/// the deny list does not cover (a denied menu-bar app's status menu the
-/// person opens meanwhile is never taken as this call's).
+/// Whether `owner`'s menu window may be this call's: the target's, or a helper
+/// (not an app) the deny list skips.
 pub(super) fn may_be_targets_menu(owner: i32, target: i32, guard: Option<&dyn MenuGuard>) -> bool {
     if owner == target {
         return true;
@@ -198,9 +160,8 @@ pub(super) fn may_be_targets_menu(owner: i32, target: i32, guard: Option<&dyn Me
     }
 }
 
-/// The windows of a menu just found among `new` menu windows: the target's
-/// own when it owns one, else only the window the menu sits in (a status
-/// menu the person opens meanwhile is not taken as part of it).
+/// Of `new` menu windows: the target's own, else only the menu's window (no stray
+/// status menu).
 fn menu_windows_of(menu: &Ax, new: &[cgwindows::CgWindow], target: i32) -> Vec<u32> {
     let own: Vec<u32> = new.iter().filter(|w| w.pid == target).map(|w| w.id).collect();
     if !own.is_empty() {
@@ -225,9 +186,7 @@ fn showing(windows: &[u32]) -> bool {
     menu_window_ids().iter().any(|w| windows.contains(w))
 }
 
-/// The menu shown in a menu window, by its owner's own hit test inside the
-/// window (a context menu that its app lists nowhere else, as Finder's),
-/// then up to the `AXMenu`.
+/// Hit-tests the window's center up to its `AXMenu` (e.g. Finder's context menu).
 fn menu_in_window(w: &cgwindows::CgWindow) -> Option<Ax> {
     let app = Ax::application(w.pid)?;
     let x = w.frame.x + w.frame.width / 2.0;
@@ -244,9 +203,7 @@ fn menu_in_window(w: &cgwindows::CgWindow) -> Option<Ax> {
     None
 }
 
-/// Waits up to `limit` for `done`, looking every [`STEP`]: the menu lives in
-/// another process, which posts no notification this thread could wait on
-/// without a run loop of its own.
+/// Polls `done` every [`STEP`] up to `limit`: the menu's process posts nothing to wait on.
 pub(super) fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     loop {
@@ -264,8 +221,7 @@ fn is_menu(el: &Ax) -> bool {
     el.string("AXRole").as_deref() == Some("AXMenu")
 }
 
-/// The menu `el` opened: its own `AXMenu` child (a pop-up), else the app's
-/// shown menu (a context menu), else a menu among the app's children.
+/// `el`'s `AXMenu` child, else the app's shown or child menu.
 fn shown_menu(el: &Ax, app: &Ax) -> Option<Ax> {
     if let Some(m) = el.elements("AXChildren").into_iter().find(is_menu) {
         return Some(m);
@@ -284,11 +240,8 @@ pub(super) struct Item {
     pub denied: bool,
 }
 
-/// The titled items of `menu` (separators left out), each held to the deny
-/// list through the desktop's menu guard. One round trip per item (its role
-/// and title), the menu's place once: a font pop-up's thousands of items
-/// cost one pass. The rest of an item ([`Item::detail`]) is read only for
-/// the items a result lists or a pick presses.
+/// Titled items, deny-checked: one round trip each, the place once (font pop-ups
+/// have thousands). [`Item::detail`] is read lazily.
 pub(super) fn items(d: &MacDesktop, menu: &Ax) -> Vec<Item> {
     let text = |v: &Result<Option<Cf>, AXError>| -> Result<Option<String>, AXError> {
         v.as_ref().map(|v| v.as_ref().and_then(Cf::as_string)).map_err(|e| *e)
@@ -316,11 +269,9 @@ pub(super) fn items(d: &MacDesktop, menu: &Ax) -> Vec<Item> {
         })
         .collect();
     let (depth, path) = menu_place(menu);
-    // The names this listing is checked against, once for the menu (the
-    // press checks against the same kind).
+    // Names checked once per menu, like the press.
     let names = workspace::NameSource::now();
-    // Whether the menu is a launch list by its items: once per menu; a title
-    // that cannot be read leaves the siblings unknown.
+    // Launch list? Once; unreadable title: siblings unknown.
     let launch = d.opened_needs_siblings(depth) && {
         let titles: Option<Vec<String>> =
             read.iter().map(|(_, t, _)| t.clone().map(Option::unwrap_or_default).ok()).collect();
@@ -358,8 +309,7 @@ pub(super) fn items(d: &MacDesktop, menu: &Ax) -> Vec<Item> {
 pub(super) enum Row {
     /// An untitled item: a separator, left out.
     Separator,
-    /// Hidden and counted in `hidden` (denied, protected, or a title that
-    /// could not be read: an unreadable title is never a separator).
+    /// Denied, protected or unreadable (never a separator); counted.
     Hidden,
     Visible,
 }
@@ -375,21 +325,17 @@ pub(super) fn listed_row(title: &str, title_failed: bool, denied: bool) -> Row {
     }
 }
 
-/// The note a menu left open carries while the app names load: its items
-/// are hidden until they can be checked. Pure, for tests.
+/// Items stay hidden while app names load. Pure, for tests.
 pub(super) fn loading_note(names_ready: bool) -> Option<&'static str> {
     (!names_ready).then_some(menus::APP_NAMES_LOADING)
 }
 
-/// Whether a pick may choose an item now: not while the app names its
-/// items are checked against load. Pure, for tests.
+/// No pick until the app names load. Pure, for tests.
 pub(super) fn pick_gate(names_ready: bool) -> Result<(), &'static str> {
     if names_ready { Ok(()) } else { Err(menus::APP_NAMES_LOADING) }
 }
 
-/// A pick of `wanted` among a menu's items, behind [`pick_gate`]: no item,
-/// not even a visible exact match, is chosen while the names load (an item
-/// counted visible then was not checked). Pure, for tests.
+/// Pick of `wanted` behind [`pick_gate`]: nothing while names load. Pure, for tests.
 pub(super) fn gated_pick(
     names_ready: bool,
     titles: &[String],
@@ -401,9 +347,7 @@ pub(super) fn gated_pick(
 }
 
 impl Item {
-    /// Reads whether it is enabled and checked (one round trip), for an
-    /// item a result lists or a pick presses (whether it opens a submenu
-    /// came with its title; unreadable children count as one).
+    /// Reads enabled and checked (one trip) for listed or pressed items.
     pub(super) fn detail(&mut self) {
         if let Ok(v) = self.el.attrs(&["AXEnabled", "AXMenuItemMarkChar"]) {
             let get = |i: usize| v[i].as_ref().ok().and_then(|x| x.as_ref());
@@ -422,9 +366,7 @@ fn item_titles(menu: &Ax) -> Vec<String> {
     menu.elements("AXChildren").iter().map(|c| c.string("AXTitle").unwrap_or_default()).collect()
 }
 
-/// Whether a submenu has opened and filled since its parent was pressed:
-/// a new menu-layer window showed, or its items changed from what they were
-/// while closed (a placeholder, a stale list, nothing). Pure, for tests.
+/// Submenu opened and filled: new menu window, or items changed. Pure, for tests.
 pub(super) fn submenu_opened(
     windows_before: &[u32],
     windows_now: &[u32],
@@ -436,9 +378,7 @@ pub(super) fn submenu_opened(
     titled && (new_window || titles_now != titles_before)
 }
 
-/// Opens the submenu of the menu item `parent` (pressing it, else selecting
-/// it), waits up to SUBMENU_WAIT for it to open and fill, and returns its
-/// menu. None when it has no submenu.
+/// Opens `parent`'s submenu (press, else select) within SUBMENU_WAIT; None if none.
 fn open_submenu(parent: &Ax) -> Option<Ax> {
     let sub_now = || parent.elements("AXChildren").into_iter().find(is_menu);
     let closed = sub_now()?;
@@ -463,8 +403,7 @@ fn open_submenu(parent: &Ax) -> Option<Ax> {
     opened.or_else(sub_now)
 }
 
-/// How many menus enclose `menu`'s items (it and the menus above it), and
-/// the titles of the items above it (None when one cannot be read).
+/// Nesting depth and titles above `menu` (None if unreadable).
 fn menu_place(menu: &Ax) -> (usize, Option<Vec<String>>) {
     let text = |n: &Ax, a: &str| n.attr(a).map(|v| v.and_then(|v| v.as_string()));
     let mut depth = 1;
@@ -498,9 +437,7 @@ fn menu_place(menu: &Ax) -> (usize, Option<Vec<String>>) {
     (depth, path)
 }
 
-/// The titles of the menu items and menu bar items above `el` (outermost
-/// first), or None when a role or a title above it cannot be read (the
-/// caller fails closed).
+/// Titles above `el`, outermost first; None if unreadable (caller fails closed).
 pub(super) fn item_path_checked(el: &Ax) -> Option<Vec<String>> {
     let text = |n: &Ax, a: &str| n.attr(a).map(|v| v.and_then(|v| v.as_string()));
     let mut path = Vec::new();
@@ -525,26 +462,17 @@ pub(super) fn item_path_checked(el: &Ax) -> Option<Vec<String>> {
 pub(super) enum HeldMenu {
     /// Left open with its items for the next call.
     LeaveOpen,
-    /// Closed again and its titles listed (`menu.state` `listed`), for a
-    /// one-call pick with a path.
+    /// Closed and listed (`menu.state` `listed`).
     List,
-    /// Closed again: the app names its items are checked against are still
-    /// loading (APP_NAMES_LOADING).
+    /// Closed: names loading (APP_NAMES_LOADING).
     Loading,
 }
 
-/// The rule for a menu that holds the person's keyboard (the handoff did
-/// not arm, or did not give the keyboard back): their own arrows, Return
-/// and typing reach every level of it, and AX gives no sign of a submenu an
-/// app fills when it opens. So it is left open only when it hides nothing
-/// (no item the deny list or the protected apps cover) and has no submenu
-/// at all; else it is listed and closed, whether or not anything is denied
-/// (a protected app's item could sit under a submenu). While the app names
-/// its items are checked against are still loading it is closed and the
-/// call says so (the protected apps always apply). A handoff that did not
-/// give the keyboard back (`kept`) leaves the person's window looking
-/// active, so that menu is never left open. A menu that does not hold the
-/// keyboard is left open. Pure, for tests.
+/// Held-keyboard menu (handoff unarmed or `kept`): the person's keys reach every
+/// level and AX can't see app-filled submenus, so it stays open only if it hides
+/// nothing (deny list, protected apps) and has no submenu; else listed and closed.
+/// Also closed while app names load, or when `kept` (their window looks active).
+/// Unheld menus stay open. Pure, for tests.
 pub(super) fn held_menu_decision(
     held: bool,
     kept: bool,
@@ -562,8 +490,7 @@ pub(super) fn held_menu_decision(
 }
 
 impl MacDesktop {
-    /// Refuses leaving a menu open in the app the person is using (it would
-    /// track their pointer and keyboard until the next call).
+    /// No menu left open in the person's app (it'd grab their input).
     pub(super) fn refuse_left_open_in_persons_app(&self, t: &Target) -> DResult<()> {
         // Either reading of the front app (unreadable: the person's).
         if self.is_persons_app(t) {
@@ -609,9 +536,7 @@ impl MacDesktop {
         true
     }
 
-    /// Waits for a menu window that was not on screen in `before` and for
-    /// its menu element: `find`, else the menu inside that window, up to
-    /// [`OPEN_WAIT`].
+    /// Waits [`OPEN_WAIT`] for a new menu window, then `find` or its inner menu.
     fn await_menu(
         &self,
         t: &Target,
@@ -628,19 +553,14 @@ impl MacDesktop {
                 failed = Some(e);
                 return true;
             }
-            // Only the target's menus, or a helper process's (a System
-            // Settings pane draws its menus in an extension): a menu the
-            // person opens in their own app meanwhile is never taken as
-            // this call's.
+            // Only the target's or a helper's menus (System Settings), never the person's.
             let guard = self.guard();
             let mut new: Vec<cgwindows::CgWindow> = menu_windows()
                 .into_iter()
                 .filter(|w| {
                     !before.contains(&w.id)
                         && may_be_targets_menu(w.pid, t.window.pid, guard.as_deref())
-                        // A helper's menu counts only over the target's
-                        // window (a System Settings pane's pop-up): another
-                        // app's status menu elsewhere is never adopted.
+                        // A helper's menu must overlap the target window.
                         && (w.pid == t.window.pid || overlaps(&w.frame, &t.window.frame))
                 })
                 .collect();
@@ -660,21 +580,17 @@ impl MacDesktop {
             return Err(e);
         }
         if let Some(found) = found {
-            // The menu is up: when this call armed the handoff, its target
-            // theft still waiting goes back now.
+            // Menu up: give back a pending theft if armed.
             if armed {
                 key_focus::menu_opened();
             }
             return Ok(found);
         }
-        // A menu window of the app showed, but no menu element in time: it
-        // is closed, never left open unrecorded (it could hold the keyboard).
+        // Window but no element: close it, never leave it unrecorded.
         if !unread.is_empty() {
             let escape_to = escape_route(t, &unread);
             escape_while_showing(escape_to, &unread);
-            // Some menus ignore a posted Escape (Finder's context menu): one
-            // still on screen is recorded, so keys, typing and drags into
-            // it stay refused and the next call closes it.
+            // Escape-proof (Finder's context menu): recorded until next call closes it.
             if showing(&unread) {
                 *self.opened.lock().unwrap_or_else(|e| e.into_inner()) = Some(Opened {
                     window_id: t.id(),
@@ -729,16 +645,12 @@ impl MacDesktop {
         Ok((menu, windows, start, guard))
     }
 
-    /// Closes an open menu without choosing: `AXCancel`, then Escape posted
-    /// to the app only while its menu still shows (an Escape after it closed
-    /// would reach the app's key window).
+    /// Closes without choosing: `AXCancel`, then Escape only while shown.
     pub(super) fn cancel_menu(&self, t: &Target, menu: &Ax, windows: &[u32]) {
         cancel(menu, windows, escape_route(t, windows));
     }
 
-    /// [`Self::cancel_menu`], and a menu that is still on screen after it
-    /// is recorded (keys, typing and drags into the app stay refused, the
-    /// next call closes it). True when it closed.
+    /// [`Self::cancel_menu`]; records a menu still showing. True when closed.
     fn cancel_or_record(&self, t: &Target, menu: &Ax, windows: &[u32]) -> bool {
         self.cancel_menu(t, menu, windows);
         if !showing(windows) {
@@ -758,8 +670,7 @@ impl MacDesktop {
         false
     }
 
-    /// Closes `menu` and fails with `err`, or with MENU_DID_NOT_CLOSE when
-    /// it stays on screen (then recorded).
+    /// Fails `err`, or MENU_DID_NOT_CLOSE if it stays.
     fn close_and_fail(
         &self,
         t: &Target,
@@ -774,9 +685,7 @@ impl MacDesktop {
         }
     }
 
-    /// Closes the menu a call left open before another opens: one that
-    /// stays on screen refuses the new one (the single record must not be
-    /// overwritten while a menu it tracks still shows).
+    /// Closes the left-open menu; one still shown refuses the new one (one record).
     fn close_before_opening(&self) -> DResult<()> {
         self.close_opened();
         let still = self.opened.lock().unwrap_or_else(|e| e.into_inner()).is_some();
@@ -792,10 +701,8 @@ impl MacDesktop {
         opened.as_ref().is_some_and(|o| showing(&o.windows))
     }
 
-    /// Before keys or typing in the foreground to `t`: a menu left open in
-    /// another app is closed (on the fallback path it holds the keyboard,
-    /// and the keys would type-select or run one of its items); one that
-    /// stays refuses the keys.
+    /// Before foreground keys to `t`: close other apps' menus (they'd eat the keys);
+    /// refuse if one stays.
     pub(super) fn refuse_other_menus(&self, t: &Target) -> DResult<()> {
         self.close_other_menus(t);
         let other = {
@@ -808,19 +715,14 @@ impl MacDesktop {
         Ok(())
     }
 
-    /// Whether the menu left open in `pid`'s app has items the deny list
-    /// hides (bare arrows into it are refused too).
+    /// `pid`'s open menu has deny-listed items (arrows refused).
     pub(super) fn open_menu_hides_items(&self, pid: i32) -> bool {
         let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
         opened.as_ref().is_some_and(|o| o.pid == pid && o.has_hidden && showing(&o.windows))
     }
 
-    /// Whether a menu left open (any app) holds the person's keyboard and
-    /// may hide an item at some level (one recorded because it would not
-    /// close): arrows and opening submenus are refused then, whether or not
-    /// anything is denied (a protected app's item counts). A menu left open
-    /// by list_opened has no hidden item and no submenu, so it is fully
-    /// reachable, as Codex's.
+    /// A left-open menu holds the keyboard and may hide an item: arrows and submenus
+    /// are refused (protected items count). list_opened's menus hide nothing, so pass.
     pub(super) fn held_menu_guards_keys(&self) -> bool {
         let held = {
             let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
@@ -832,11 +734,8 @@ impl MacDesktop {
         held
     }
 
-    /// Refuses pressing or clicking a menu item that opens a submenu while a
-    /// menu holding the person's keyboard is open and may hide an item
-    /// (denied or protected): the submenu's hidden items could get the
-    /// highlight, and the person's Return would run one. Items are pressed by element; `click` with
-    /// `menu_item` picks in one call.
+    /// No submenu opens while a held menu may hide items: one could get the highlight
+    /// and Return run it. `click` with `menu_item` picks in one call.
     pub(super) fn refuse_submenu_open(&self, el: &Ax) -> DResult<()> {
         if !self.held_menu_guards_keys() {
             return Ok(());
@@ -859,12 +758,8 @@ impl MacDesktop {
         opened.as_ref().filter(|o| showing(&o.windows)).map(|o| (o.pid, o.windows.clone()))
     }
 
-    /// Closes the menu a call left open, in any window, while it shows: a
-    /// new menu never opens over it, and Escape for its window closes it
-    /// (an Escape posted to the app does not reach every menu: Finder's
-    /// context menu stays open). True when one was open and is closed now;
-    /// one that is still on screen stays recorded (keys, typing and drags
-    /// into it stay refused).
+    /// Closes the left-open menu (Escape to its window: an app-wide Escape misses
+    /// Finder's context menu). True if closed; one still showing stays recorded.
     pub(super) fn close_opened(&self) -> bool {
         let opened = self.opened.lock().unwrap_or_else(|e| e.into_inner()).take();
         match opened {
@@ -886,11 +781,8 @@ impl MacDesktop {
         }
     }
 
-    /// Before a foreground pointer action on `t`: a menu left open in
-    /// another app (or another window) is closed, so the click or drag
-    /// cannot land on one of its items, a hidden one too. A menu of `t`'s
-    /// own app stays (its visible items may be clicked; hidden ones are
-    /// refused by the caller's hit test).
+    /// Before pointer actions on `t`: close menus of other apps or windows; `t`'s app's
+    /// stays (the caller's hit test refuses hidden items).
     pub(super) fn close_other_menus(&self, t: &Target) {
         if !self.menu_open_in(t.window.pid) {
             self.close_opened();
@@ -942,26 +834,17 @@ impl MacDesktop {
         out
     }
 
-    /// A menu just opened, left open with its items for the next call, or
-    /// closed again when leaving it open is unsafe:
-    /// - the guard armed and the keyboard was not given back (the person's
-    ///   window would look active while their typing went to the menu);
-    /// - the guard could not arm (the menu holds the person's keyboard, as
-    ///   with Codex Computer Use) and the menu hides an item (denied or
-    ///   protected), has a submenu, or the app names are still loading
-    ///   ([`held_menu_decision`]): their typing could type-select a hidden
-    ///   item and their Return run it. A one-call pick (`click` with
-    ///   `menu_item`, `set_value`) never leaves the menu open.
+    /// Leaves a just-opened menu open with its items, unless unsafe: the guard armed
+    /// but focus didn't return (window looks active), or it couldn't arm and
+    /// [`held_menu_decision`] says close (hidden item, submenu, names loading: typing
+    /// could select a hidden item for Return). One-call picks never leave it open.
     fn list_opened(&self, t: &Target, opened: OpenedMenu, route: &str) -> DResult<ActionOutcome> {
         let (menu, windows, _, guard) = opened;
         let keyboard = guard.report();
-        // The guard armed but the keyboard was not given back: the menu holds
-        // it (the person's window would even look active), so it is never
-        // left open; it is listed and closed, as on the fallback.
+        // Armed but focus kept by the menu: list and close, as on the fallback.
         let kept = guard.armed() && keyboard == "menu";
-        // `items` snapshots the names source while deriving each item's
-        // denied flag. Wait first, then use this same readiness value for the
-        // safety decision and any loading note in `leave_open`.
+        // `items` snapshots the names source for each denied flag: wait first,
+        // then reuse this readiness for safety and `leave_open`'s loading note.
         let names_ready = workspace::app_names_ready_soon();
         let all = items(self, &menu);
         let held = !guard.armed() || kept;
@@ -1029,8 +912,7 @@ impl MacDesktop {
         Ok(out)
     }
 
-    /// Opens a pop-up's menu, presses the item titled `value` and waits for
-    /// the menu to close, all in this call.
+    /// Opens a pop-up's menu, presses item `value`, waits for it to close.
     pub(super) fn pick_by_opening(
         &self,
         t: &Target,
@@ -1043,11 +925,9 @@ impl MacDesktop {
         self.pick_in(t, opened, value, Some((el, element_id, before)))
     }
 
-    /// Presses the item titled `value` of a menu just opened and waits for
-    /// it to close, in this call: visible items first, a hidden match
-    /// refused, the one item pressed held to the full deny-list check. With
-    /// `popup` (its element, id and value before), the pop-up's new value
-    /// confirms the pick; else the menu closing does.
+    /// Presses item `value` of an open menu and waits for close: visible
+    /// first, hidden match refused, full deny-list check. With `popup`, its
+    /// new value confirms; else the close does.
     fn pick_in(
         &self,
         t: &Target,
@@ -1061,23 +941,19 @@ impl MacDesktop {
                 DesktopError::Unsupported(format!("{msg} (keyboard: {})", guard.report()));
             Err(self.close_and_fail(t, &menu, &windows, refused))
         };
-        // A path ("Sort By > Name") walks submenus, each level held to the
-        // same checks as the item pressed.
+        // A path ("Sort By > Name") walks submenus, each level checked.
         let path = menus::menu_path(value);
         let mut level = menu.clone();
         let mut chosen: Option<Item> = None;
         for (n, part) in path.iter().enumerate() {
             let last = n + 1 == path.len();
-            // Wait for the app-name index before reading item policy flags.
-            // `items` snapshots the names source, so gating only after that
-            // read can leave denied/protected items marked visible even
-            // though the index became ready before the pick.
+            // Wait for the app-name index before `items` snapshots policy flags,
+            // else denied/protected items can show as visible.
             let names_ready = workspace::app_names_ready_soon();
             let mut all = items(self, &level);
             let titles: Vec<String> = all.iter().map(|i| i.info.title.clone()).collect();
             let hidden: Vec<bool> = all.iter().map(|i| i.denied).collect();
-            // Items are checked against the app names: none is chosen while
-            // they load (the protected apps always apply).
+            // Nothing is chosen while app names load (protected apps always apply).
             let picked = match gated_pick(names_ready, &titles, &hidden, part) {
                 Ok(p) => p,
                 Err(why) => return refuse(why.into()),
@@ -1109,8 +985,7 @@ impl MacDesktop {
                 chosen = Some(item);
                 break;
             }
-            // Open the submenu (apps fill Open With, Services and the like
-            // only when it opens) and read it from there.
+            // Apps fill Open With, Services etc. only when the submenu opens.
             let Some(sub) = open_submenu(&item.el) else {
                 return refuse(format!("the item {:?} opens no submenu", item.info.title));
             };
@@ -1119,8 +994,7 @@ impl MacDesktop {
         let Some(item) = chosen else {
             return refuse(menus::not_found(value, &ItemMatch::NotFound, &[]));
         };
-        // The pop-up's baseline before the press (one already showing the
-        // item states no change; unreadable, no read-back).
+        // Pop-up baseline: already showing the item, no change; unreadable, no read-back.
         let check = popup
             .as_ref()
             .and_then(|(el, _, _)| super::readback::Check::title(el, &item.info.title));
@@ -1129,9 +1003,8 @@ impl MacDesktop {
             return Err(self.close_and_fail(t, &menu, &windows, failed));
         }
         let title = item.info.title;
-        // A pop-up shows the item a little after the press (about 0.2 s in a
-        // System Settings pane); a menu button shows no value, so its menu
-        // closing is the end, as for a context menu.
+        // A pop-up shows the item ~0.2 s after the press; a menu button
+        // shows no value, so its close ends it.
         let before = popup.as_ref().and_then(|p| p.2.clone());
         let read = || popup.as_ref().and_then(|p| p.0.value_text());
         let shows_value = before.as_deref().is_some_and(|v| !v.trim().is_empty());
@@ -1142,10 +1015,8 @@ impl MacDesktop {
         });
         let stays = showing(&windows) && !self.cancel_or_record(t, &menu, &windows);
         let open_ms = opened.elapsed().as_millis() as u64;
-        // A pop-up confirms by showing the item (read again after the
-        // settle); one that already showed it is done already. A context
-        // menu closing says only that the item was pressed: delivered, its
-        // effect is not read back.
+        // A pop-up confirms by showing the item after the settle. A context
+        // menu closing means delivered, effect unread.
         let confirmed = match &popup {
             Some(_) => after.as_deref().is_some_and(|a| roles::same_title(a, &title)),
             None => false,
@@ -1183,9 +1054,8 @@ impl MacDesktop {
         Ok(out)
     }
 
-    /// Opens the context menu at a point of the window: the element there
-    /// (or an ancestor) that offers `AXShowMenu`, else a right click posted
-    /// to the app. None when the click showed no menu.
+    /// Opens the context menu at a point: `AXShowMenu` on the element or an
+    /// ancestor, else a right click. None if no menu.
     fn open_context(&self, t: &Target, at: Point) -> DResult<Option<OpenedMenu>> {
         let pid = t.window.pid;
         let app = Ax::application(pid)
@@ -1222,8 +1092,7 @@ impl MacDesktop {
         }
     }
 
-    /// A context menu at a point of the window, left open with its items
-    /// (as [`Self::list_opened`] allows).
+    /// A context menu at a point, left open (per [`Self::list_opened`]).
     pub(super) fn context_menu_at(&self, t: &Target, at: Point) -> DResult<ActionOutcome> {
         match self.open_context(t, at)? {
             Some(opened) => Ok(self.list_opened(t, opened, "context_menu")?.at(at)),
@@ -1231,8 +1100,7 @@ impl MacDesktop {
         }
     }
 
-    /// The context menu at a point, its item titled `value` pressed and the
-    /// menu closed, in this one call (the menu is never left open).
+    /// Presses context-menu item `value` at a point; never left open.
     pub(super) fn context_pick_at(
         &self,
         t: &Target,
@@ -1245,8 +1113,7 @@ impl MacDesktop {
         Ok(self.pick_in(t, opened, value, None)?.at(at))
     }
 
-    /// An element's own menu (`AXShowMenu`), its item titled `value` pressed
-    /// and the menu closed, in this one call.
+    /// Presses item `value` of an element's `AXShowMenu` menu, then closes.
     pub(super) fn element_menu_pick(
         &self,
         t: &Target,

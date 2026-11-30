@@ -1,27 +1,15 @@
-//! Runs one tool call, in this order, for every route:
-//!
-//! 1. A retried acting call (same session and `call_id`) returns its first
-//!    result and does nothing.
-//! 2. The target app is resolved from the desktop (never from the agent's
-//!    words), then [`crate::policy::decide`]; an `Ask` goes to the
-//!    [`Approver`] and its answer is saved before the call goes on.
-//! 3. Acting calls that could meet the person's own input (foreground
-//!    delivery, or the window the person is using) wait while the person is
-//!    using the mouse or keyboard ([`PersonActivity`]) and fail with
-//!    `person_in_control` if they keep on. Background calls to other windows
-//!    never wait: they cannot collide with the person.
-//! 4. The agent cursor glides to the target, the desktop acts, the cursor
-//!    shows the click or the typing.
-//! 5. Screenshots go through [`crate::frame`]; accessibility frames come back
-//!    in the pixels of the agent's latest screenshot of that window.
-//! 6. An acting call returns the window as it is at once after acting, plus its
-//!    tree, with no wait for the screen (`settle: "openai"`, the default).
-//!    `settle: "adaptive"` waits at most [`Settle::floor`] (cut short by the
-//!    app's accessibility signal), then one screenshot. Only when the app has
-//!    no watched signals, or signalled a change the pixels do not show yet, do
-//!    more screenshots follow until the pixels differ from what the agent last
-//!    saw, up to [`Settle::ceiling`]. One round trip per step; `observe: false`
-//!    skips it.
+//! Runs a tool call, every route:
+//! 1. A retried acting call (same session, `call_id`) returns its first result.
+//! 2. Target app from the desktop, never the agent; [`crate::policy::decide`];
+//!    `Ask` goes to the [`Approver`], answer saved.
+//! 3. Acting calls that could meet the person's input wait out their use
+//!    ([`PersonActivity`]), else `person_in_control`; background to others never waits.
+//! 4. Cursor glides, desktop acts, cursor shows it.
+//! 5. Screenshots via [`crate::frame`]; AX frames in the latest screenshot's pixels.
+//! 6. Acting calls return window and tree at once (`settle: "openai"`);
+//!    `"adaptive"` waits up to [`Settle::floor`] (AX signal cuts it), then
+//!    captures to [`Settle::ceiling`] only for signal-less or unshown changes.
+//!    `observe: false` skips.
 //! 7. One audit line per call.
 
 use std::collections::HashMap;
@@ -58,13 +46,11 @@ pub struct CallContext {
     /// Set by the bridge per MCP request; a retry reuses it.
     pub call_id: Option<String>,
     pub origin: OriginKind,
-    /// The agent cursor's tag: the agent's `cursor_tag`, else its cmux workspace name; None
-    /// shows none (`computerUse.cursorTag` decides when it shows).
+    /// Cursor tag: `cursor_tag`, else workspace name; None hides it.
     pub tag: Option<String>,
 }
 
-/// The `_meta` key of an MCP text block that holds a look's outline, and
-/// where in the result's JSON it was (`tree` or `state.tree`).
+/// `_meta` key for an outline block and its JSON place.
 pub const OUTLINE_META: &str = "cmux/outline";
 
 /// A tool's result.
@@ -97,14 +83,11 @@ impl ToolOutput {
         Self::error(e.code(), e.to_string())
     }
 
-    /// The MCP `tools/call` result. An outline (`tree`, or the state's
-    /// `tree`) goes as its own text block after the JSON, as plain lines:
-    /// quoted inside JSON every line break and quote would be escaped.
+    /// MCP result; an outline goes as a plain-text block after the JSON (unescaped).
     pub fn to_mcp(&self) -> Value {
         let mut body = self.body.clone();
         let mut texts: Vec<(&str, String)> = Vec::new();
-        // The outline replaces the JSON tree (kept for direct callers) in what
-        // the model reads.
+        // Outline replaces the tree for the model.
         let mut take = |o: Option<&mut serde_json::Map<String, Value>>, place: &'static str| {
             if let Some(o) = o
                 && let Some(Value::String(t)) = o.remove("tree")
@@ -167,8 +150,7 @@ impl crate::desktop::MenuGuard for PolicyMenuGuard {
     }
 }
 
-/// The cursor's caption for an acting call that was refused, or None for an
-/// ordinary failure (a bad argument, a missing window).
+/// Caption for a refused acting call; None for ordinary failures.
 fn refusal_caption(code: &str) -> Option<&'static str> {
     Some(match code {
         "computer_use_off" => "Computer Use is off",
@@ -199,12 +181,10 @@ pub struct EngineParts {
     pub takeover: Arc<dyn PersonActivity>,
     pub machine_name: String,
     pub settle: Settle,
-    /// The settle wait's sleep and the monotonic clock it measures the
-    /// ceiling with (tests pass a pair that only advances on sleep).
+    /// Settle sleep and clock (tests advance clock only on sleep).
     pub sleep: Arc<dyn Fn(Duration) + Send + Sync>,
     pub clock: Arc<dyn Fn() -> Duration + Send + Sync>,
-    /// The sessions the person stopped ([`crate::stop`]); shared so a test
-    /// can stop a session from inside a running call.
+    /// Stopped sessions ([`crate::stop`]); shared for tests.
     pub stops: Arc<Stops>,
     /// The platform's window streams for the live preview ([`crate::preview`]).
     pub preview: Arc<dyn crate::preview::PreviewSource>,
@@ -239,8 +219,7 @@ pub struct Engine {
     desktop: Arc<dyn Desktop>,
     config: Arc<RwLock<PolicyConfig>>,
     sessions: Arc<Sessions>,
-    /// Every cursor event goes through [`crate::cursor::Lifecycle`], which
-    /// knows which sessions' Computer Use is active.
+    /// All cursor events; tracks active sessions.
     cursor: Arc<crate::cursor::Lifecycle>,
     preview: Arc<crate::preview::PreviewHub>,
     approver: Arc<dyn Approver>,
@@ -249,8 +228,7 @@ pub struct Engine {
     seen: Mutex<HashMap<(String, String), (Geometry, u64)>>,
     /// session -> its latest display screenshot key.
     last_display: Mutex<HashMap<String, String>>,
-    /// session -> the app its foreground call brought to the front (see
-    /// engine_focus: AgentFront).
+    /// Session -> app it raised (AgentFront).
     agent_front: Mutex<HashMap<String, focus::AgentFront>>,
     /// Element ids, the agents' last looks and the guards ([`crate::observe`]).
     observe: observe_glue::Observe,
@@ -268,9 +246,7 @@ pub struct Engine {
 enum Check<'a> {
     /// The policy check, asking the person when the mode says so.
     Authorize,
-    /// The state after an action already authorized on `app`: the window
-    /// must still be that app's and the app still allowed (deny list,
-    /// protected, Never), with no question asked again.
+    /// Already authorized on `app`: window still its, app still allowed; no re-ask.
     StillAllowed(&'a TargetApp),
 }
 
@@ -360,9 +336,7 @@ impl Engine {
         }
     }
 
-    /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// Revokes all grants (off, or Revoke): every cursor hides, every preview done.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
@@ -378,11 +352,8 @@ impl Engine {
         self.cursor.active()
     }
 
-    /// The agent's turn ended (`session/idle`): its Computer Use is no
-    /// longer active, so its cursor hides and its preview turns done; its
-    /// approvals stay for its next turn. `session` names one session, or
-    /// with `prefix` every session whose key starts with it (a terminal's
-    /// agents, `terminal:<id>:`). The sessions it ended.
+    /// Turn ended (`session/idle`): cursor hides, preview done, approvals kept.
+    /// `prefix`: every key starting with `session` (`terminal:<id>:`). Returns the ended.
     pub fn idle(&self, session: &str, prefix: bool) -> Vec<String> {
         if session.is_empty() {
             return Vec::new();
@@ -394,9 +365,7 @@ impl Engine {
         &self.sessions
     }
 
-    /// The window of a call that passed the policy, for its session's
-    /// preview card (also before anyone watches: the daemon's watch starts
-    /// with the session's first action); nothing while the preview is off.
+    /// Passed call's window for the preview (watch starts at first action); none if off.
     fn note_preview_window(&self, ctx: &CallContext, window_id: &str, app: Option<&TargetApp>) {
         if !self.preview.enabled() {
             return;
@@ -416,8 +385,7 @@ impl Engine {
     }
 
     pub fn call(&self, ctx: &CallContext, name: &str, args: &Value) -> ToolOutput {
-        // The label reaches the person (approval panel, cursor, notifications):
-        // any caller with the socket secret sets it, so it is bounded here.
+        // Person-facing label, settable by any socket caller: bounded.
         let safe;
         let tag = ctx.tag.as_deref().and_then(tools::safe_tag);
         let ctx = if safe_label(&ctx.label) == ctx.label && tag == ctx.tag {
@@ -432,8 +400,7 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
-        // A window named by its title or app instead of its id: the id, so
-        // the agent needs no list_windows turn first (engine_window_name.rs).
+        // Title/app names resolve to an id (engine_window_name.rs).
         let named;
         let args = match self.window_by_name(args) {
             Ok(Some(resolved)) => {
@@ -443,16 +410,12 @@ impl Engine {
             Ok(None) => args,
             Err(refused) => return refused,
         };
-        // An acting call is recorded on disk before it acts and again with its
-        // result, so a retry (same call_id), even after a worker restart,
-        // never acts twice.
+        // Recorded on disk before and after: retries never act twice.
         let acting_id = ctx.call_id.as_deref().filter(|_| tool.acts());
         if let Some(call_id) = acting_id {
             match self.sessions.prior(&ctx.session, call_id) {
                 Prior::Finished(done) => {
-                    // The first reply may not have arrived; its state did not
-                    // either, so the agent's next screenshot of the window
-                    // returns the image, not unchanged.
+                    // The first reply may be lost: the next screenshot returns the image.
                     if tools::OBSERVES.contains(&name)
                         && let Some(id) = args.get("window_id").and_then(Value::as_str)
                     {
@@ -478,20 +441,16 @@ impl Engine {
             self.sessions.begin(&ctx.session, call_id);
         }
         let args = if args.is_object() { args.clone() } else { json!({}) };
-        // The target app's windows before an observing action: a sheet,
-        // popover or window it opens is an effect a window capture misses.
+        // App's windows before acting: new sheets miss window capture.
         let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
             .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
             .flatten();
         let acted = self.acted_id(&args);
-        // Whether the agent had a screenshot of the window before acting: only
-        // then can the state say its pixels changed or not.
+        // Only with a prior screenshot can state say pixels changed.
         let had_screenshot = args_str(&args, "window_id").is_some_and(|id| {
             lock(&self.seen).contains_key(&(ctx.session.clone(), format!("w:{id}")))
         });
-        // An action whose window is watched through an adaptive settle: the
-        // app's accessibility signals and what is on screen outside the
-        // window are read from before it acts, for its outcome.
+        // Adaptive settle: AX signals and off-window screen read before acting.
         let watched = (tools::OBSERVES.contains(&name)
             && name != "batch"
             && args.get("observe").and_then(Value::as_bool) != Some(false)
@@ -515,8 +474,7 @@ impl Engine {
         }
 
         let mut focus = guard.as_mut().map(|g| self.focus_after_action(g, &out));
-        // Recorded at once (a restart must not act twice), but never with a
-        // confirmed the outcome has not decided yet: replaced below.
+        // Record now (no re-act on restart); confirmed set below.
         if let Some(call_id) = acting_id {
             self.sessions.remember(&ctx.session, call_id, provisional_record(&out));
         }
@@ -531,9 +489,7 @@ impl Engine {
                 ends: false,
             });
         }
-        // After the record: a retry returns the action's result, and the agent
-        // takes a fresh screenshot for the state then.
-        // A batch attaches its own state, once, at its end.
+        // After the record: retries get the result; batches attach state once.
         let mut settled_ms = None;
         if !out.is_error
             && tools::OBSERVES.contains(&name)
@@ -554,8 +510,7 @@ impl Engine {
                 watch.as_deref(),
             );
         }
-        // The state as the model reads it: the outline of what changed, and
-        // the app's windows that opened or closed (a batch's and a wait's too).
+        // State for the model: changed outline, opened/closed windows.
         if !out.is_error && out.body.get("state").is_some() {
             self.present_state(
                 ctx,
@@ -584,8 +539,7 @@ impl Engine {
                 }
                 Some(changes)
             });
-            // A stalled app shows nothing new because it does nothing: one
-            // AX round-trip after the settle says it still answers.
+            // One AX round-trip: is a quiet app stalled?
             let responsive = settled_ms
                 .and_then(|_| args_str(&args, "window_id"))
                 .and_then(|id| self.desktop.responsive(id));
@@ -607,8 +561,7 @@ impl Engine {
         if let Some(g) = &guard {
             focus = Some(self.focus_after_settle(g, focus));
         }
-        // After the settle wait: an app activates a little after the call
-        // asked it to, so reading the front app at once often missed it.
+        // After settle: apps activate late, an early read missed it.
         if let Some((before, inputs)) = raising {
             self.foreground_end(&ctx.session, &before, inputs, &args, &out);
         }
@@ -620,9 +573,7 @@ impl Engine {
         out
     }
 
-    /// The person stopped this session ([`Self::stop_session`]): the agent
-    /// cursor goes red with "Stopped" (then hides on its own) and the cursor
-    /// glides nowhere.
+    /// Person stopped it: cursor turns red "Stopped", then hides; no glides.
     pub fn stop_session(&self, session: &str, label: &str) -> bool {
         let added = self.stops.stop(session);
         if added {
@@ -651,8 +602,7 @@ impl Engine {
         self.stops.list()
     }
 
-    /// A stopped session's call: refused before it does anything (no
-    /// retry record, so a resumed agent's retry runs).
+    /// Refused, no retry record: a resumed retry runs.
     fn refuse_stopped(&self, ctx: &CallContext, tool: &tools::Tool, name: &str) -> ToolOutput {
         let out = stop::stopped();
         if tool.acts() {
@@ -668,16 +618,14 @@ impl Engine {
         out
     }
 
-    /// A call the person stopped while it ran ends with the stopped error,
-    /// saying whether it acted before its checkpoint.
+    /// Stopped mid-call: stopped error, saying if it acted.
     fn end_if_stopped(&self, ctx: &CallContext, out: ToolOutput) -> ToolOutput {
         if out.code.as_deref() == Some(stop::STOPPED_CODE) || !self.stops.is_stopped(&ctx.session) {
             return out;
         }
         let acted = !out.is_error && out.body.get("completed") != Some(&json!(0));
         let mut stopped = stop::stopped_in_flight(acted);
-        // A batch says how far it got, and the focus guard's report (a focus it
-        // put back) stays with the call.
+        // Keep batch progress and focus-guard report.
         for key in ["completed", "of", "stopped_at", "results", "focus"] {
             if let Some(value) = out.body.get(key) {
                 set_key(&mut stopped.body, key, value.clone());
@@ -693,9 +641,7 @@ impl Engine {
         args: &Value,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let config = self.config();
-        // Before anything is read or posted: a locked screen admits only what
-        // cannot reach its password field ([`crate::locked`]). A batch's
-        // steps come back here one by one.
+        // Locked: only what can't reach the password field ([`crate::locked`]).
         let kind = crate::locked::kind_of(tool.name, args);
         if !crate::locked::admits(kind, config.while_locked) && self.desktop.screen_locked() {
             let (message, detail) = crate::locked::refusal(tool.name, kind, config.while_locked);
@@ -743,11 +689,8 @@ impl Engine {
                 })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
-            // Not focus-guarded on purpose (Access::Discover): asking for a
-            // permission shows the OS prompt or opens System Settings in front,
-            // which is what the person must see to grant it. Only the person at
-            // this machine grants its OS permissions, so another machine's agent
-            // never raises the prompt here, and the mode still applies (Off).
+            // Not focus-guarded (Access::Discover): the OS prompt must show in front. Only
+            // this machine's person grants, so remote agents are refused; mode still applies.
             "request_permission" => {
                 if let OriginKind::Remote { .. } = ctx.origin {
                     return Err(ToolOutput::error(
@@ -929,8 +872,7 @@ impl Engine {
             }
             "launch_app" => {
                 let id = need(args, "app_id")?;
-                // Policy sees what would really start (cmd -> cmd.exe,
-                // konsole -> org.kde.konsole), never only the agent's words.
+                // Policy checks what really starts (cmd -> cmd.exe).
                 let identities =
                     self.desktop.launch_identities(id).map_err(|e| ToolOutput::desktop(&e))?;
                 let saved = self.sessions.saved();
@@ -943,13 +885,8 @@ impl Engine {
                         return Err(ToolOutput::refused(&Refusal::NeverAllowed, Some(&candidate)));
                     }
                 }
-                // Where launch_app takes an identity (macOS: a bundle id), a
-                // name that resolved to several apps is refused before anyone
-                // is asked, so no approval names an app that will not run; one
-                // identity is launched as is, the one policy just checked
-                // (resolving the name again could find another after an index
-                // rebuild). Identities that are not ids to launch by (Windows'
-                // cmd -> cmd.exe) keep the name.
+                // By identity (macOS bundle id): ambiguous names refused before asking; a single
+                // one launches as checked, not re-resolved. Others (cmd -> cmd.exe) keep the name.
                 let by_identity = self.desktop.launches_by_identity();
                 if by_identity && identities.len() > 1 {
                     return Err(ToolOutput::error(
@@ -970,15 +907,12 @@ impl Engine {
                 };
                 let started =
                     self.desktop.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?;
-                // The app that started is checked too; a blocked one is reported, not handed over.
+                // Check the started app too.
                 let started_app = TargetApp { id: started.id.clone(), name: started.name.clone() };
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
                     return Err(ToolOutput::refused(&refusal, Some(&started_app)));
                 }
-                // The app's windows come back in the same answer, as list_windows
-                // shapes them, so the next call can act on one: an app the task
-                // already opened costs no list_windows turn. A cold start's
-                // window may not have mapped yet; then the list is empty.
+                // Return the app's windows (list_windows shape), saving a turn; empty if not mapped yet.
                 let (pid, app_id) = (started.pid, started.id.clone());
                 let windows = self
                     .window_list(&config, |w| {
@@ -1015,8 +949,7 @@ impl Engine {
             "screen_locked": self.desktop.screen_locked(),
             "while_locked": config.while_locked,
             "alerts": config.alerts,
-            // Which binary answers, so `cmux computer-use doctor` can say
-            // whether the staged, verified helper is the one running.
+            // So `cmux computer-use doctor` can verify the helper.
             "worker": {
                 "executable": std::env::current_exe().ok(),
                 "pid": std::process::id(),
@@ -1024,8 +957,7 @@ impl Engine {
         }))
     }
 
-    /// Protected, denied, or answered Never: hidden from listings and painted
-    /// out of screenshots.
+    /// Protected, denied, Never: hidden, painted out.
     fn blocked(
         &self,
         config: &PolicyConfig,
@@ -1036,15 +968,13 @@ impl Engine {
             .or_else(|| saved.is_never(&app.id).then_some(Refusal::NeverAllowed))
     }
 
-    /// The on-screen windows over `window_id`'s window, from any process,
-    /// sorted ids (None when the window or the list cannot be read).
+    /// Windows over `window_id`'s, any process, sorted ids.
     fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
         let w = self.window(window_id).ok()?;
         self.desktop.window_ids_over(&w.frame).ok()
     }
 
-    /// Windows as list_windows answers them (`window_id`, `app_name`; a
-    /// blocked app's title emptied and marked denied), those `keep` takes.
+    /// list_windows shape (blocked: no title, denied), `keep` filters.
     fn window_list(
         &self,
         config: &PolicyConfig,
@@ -1196,13 +1126,9 @@ impl Engine {
         let app = self.app_of(window);
         self.authorize(config, ctx, Access::Act, Some(&app), delivery == Delivery::Foreground)?;
         self.sync_menu_policy(config);
-        // Background input meets the person's own only where theirs goes:
-        // foreground input is system-wide; keys posted to an app reach its key
-        // window (a sheet the person types in, too), so any window of the
-        // frontmost app collides; pointer input goes to the window under the
-        // person's pointer: the one they see there, not every window whose
-        // frame holds it (a browser behind the app they work in covers most
-        // of the screen, so its frame almost always holds their pointer).
+        // Collides only where the person's input goes: foreground is system-wide; keys go
+        // to the key window, so any frontmost-app window; pointer to the window under their
+        // pointer, not any frame holding it (a browser behind covers most screens).
         let could_collide = delivery == Delivery::Foreground
             || window.focused
             || self.desktop.is_frontmost_app(window)
@@ -1213,17 +1139,10 @@ impl Engine {
         Ok(app)
     }
 
-    /// With `pause_on_takeover`, waits up to [`TAKEOVER_WAIT`] for the
-    /// person to stop using the mouse and keyboard (the agent cursor shows
-    /// Paused meanwhile, at `at`), else refuses `person_in_control`. For
-    /// input that meets theirs ([`Self::act_on`]) and for calls that bring
-    /// an app to the front on their own whatever the delivery: `launch_app`
-    /// (most apps activate when they finish launching) and
-    /// `request_permission` (the OS prompt or System Settings opens in
-    /// front). Either one while the person types sends their next keys to
-    /// the app that came forward, which the focus guard can only undo
-    /// afterwards (Leo, 2026-11-22: agents kept interrupting his input and
-    /// foregrounding apps).
+    /// With `pause_on_takeover`, waits up to [`TAKEOVER_WAIT`] for the person to stop
+    /// (cursor Paused at `at`), else `person_in_control`. For input meeting theirs
+    /// ([`Self::act_on`]) and self-foregrounding `launch_app`, `request_permission`:
+    /// their keys would follow the app (Leo, 2026-11-22).
     fn wait_for_person(
         &self,
         config: &PolicyConfig,
@@ -1234,8 +1153,7 @@ impl Engine {
             return Ok(());
         }
         if !self.takeover.wait_idle(Duration::ZERO) {
-            // The person is using the mouse or keyboard right now: show that the
-            // agent waits for them before it waits.
+            // Person active: show Paused before waiting.
             self.cursor.show(CursorEvent::Paused {
                 session: ctx.session.clone(),
                 label: ctx.label.clone(),
@@ -1243,8 +1161,7 @@ impl Engine {
             });
         }
         if !self.takeover.wait_idle(TAKEOVER_WAIT) {
-            // retry-prompt-ok: a wait on the person, already waited out for
-            // TAKEOVER_WAIT inside this call; the agent's next call is the only way on.
+            // retry-prompt-ok: already waited TAKEOVER_WAIT; next call goes on.
             return Err(ToolOutput::error(
                 "person_in_control",
                 format!(
@@ -1268,12 +1185,9 @@ impl Engine {
             })
     }
 
-    /// How the agent's pixels of `window` map to the desktop: its latest
-    /// screenshot of the window, at the window's origin now (a window that
-    /// moved since is still hit where the agent saw it). Refused when the
-    /// session has no screenshot of the window (a retry, a worker restart, an
-    /// ended session: a guessed scale is twice off on a Retina display), or
-    /// when the window's size changed since (the pixels no longer say where).
+    /// Agent pixels to desktop: latest screenshot, at the window's origin now (moved windows
+    /// hit where seen). Refused without one (retry, restart, ended session: a guessed scale
+    /// is 2x off on Retina) or after a resize.
     fn pixel_geometry(&self, ctx: &CallContext, window: &Window) -> Result<Geometry, ToolOutput> {
         let stored = lock(&self.seen)
             .get(&(ctx.session.clone(), format!("w:{}", window.id)))
@@ -1429,13 +1343,9 @@ impl Engine {
         self.capture_for(config, ctx, args, true, Check::Authorize)
     }
 
-    /// Types `text` the way Anthropic's reference tool does: in groups of
-    /// [`ANTHROPIC_TYPING_GROUP`] characters, [`ANTHROPIC_TYPING_DELAY`]
-    /// between keys. Every character goes to `element` (when one was given),
-    /// so each passes the same route, focus guard and caret gate: none lands
-    /// in another field that happens to have focus. A refusal partway says
-    /// how many characters went into the element first. The result is
-    /// confirmed only when every character was.
+    /// Types like Anthropic's tool: [`ANTHROPIC_TYPING_GROUP`]-char groups,
+    /// [`ANTHROPIC_TYPING_DELAY`] per key, each to `element` through route, focus guard and
+    /// caret gate. A refusal says chars typed; confirmed only if all were.
     fn type_paced(
         &self,
         session: &str,
@@ -1489,9 +1399,8 @@ impl Engine {
         Ok(last)
     }
 
-    /// `wait`: sleeps `ms` (default [`WAIT_DEFAULT`], at most [`WAIT_MAX`];
-    /// `duration` in seconds is read too, as Anthropic's tool takes it), then
-    /// returns the window's state, or a display screenshot without a window.
+    /// Sleeps `ms` ([`WAIT_DEFAULT`], max [`WAIT_MAX`]; or `duration` s); returns state
+    /// or a display shot.
     fn wait(
         &self,
         config: &PolicyConfig,
@@ -1552,21 +1461,13 @@ impl Engine {
         args_str(args, "settle").and_then(SettleMode::parse).unwrap_or(self.config().settle)
     }
 
-    /// Waits as `mode` says after an acting call and adds the window's
-    /// screenshot and tree to `out` as `state`:
-    /// - adaptive: [`Settle`]: a floor (ended early by the app's signal and
-    ///   its burst), then a screenshot every step until it differs from what
-    ///   the agent last saw, up to the ceiling (elapsed time, captures
-    ///   included); an unchanged window returns no image. A watched app that
-    ///   sent no signal and whose window is unchanged at the first capture
-    ///   returns then: its frames are not waited for.
-    /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (none after typing), then
-    ///   the screenshot, always with its image.
-    /// - openai: the screenshot at once, always with its image.
+    /// Settles per `mode`, then adds screenshot and tree to `out` as `state`:
+    /// - adaptive: [`Settle`] floor (ends at signal), captures until changed, to ceiling;
+    ///   unchanged: no image. Watched, silent, unchanged at first capture: returns.
+    /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (not after typing), with image.
+    /// - openai: at once, with image.
     ///
-    /// The window must still be `app`'s and `app` still allowed before every
-    /// capture and the tree; a window that closed, changed app or became
-    /// denied leaves the action's result as it is, with the reason.
+    /// Every capture rechecks window is `app`'s and allowed; else the result stays, with why.
     #[allow(clippy::too_many_arguments)] // each argument is one fact of the call
     fn attach_state(
         &self,
@@ -1583,21 +1484,14 @@ impl Engine {
         let args = json!({"window_id": window_id});
         let forced = json!({"window_id": window_id, "force": true});
         let mut captures = 0u32;
-        // The app's signals at the previous capture: a change ends the wait
-        // once the app has gone quiet (no new signal since the capture
-        // before), so an effect still in progress is waited for, within
-        // the ceiling.
+        // Signals at last capture: a change ends the wait only once quiet, within ceiling.
         let mut signals_then = watch.map(|w| w.signals().total());
         let shot = match mode {
             SettleMode::Adaptive => {
-                // The floor ends at the app's own signal (and its burst),
-                // not at a fixed time: a watch that can block wakes on it.
-                // The watch counts from before the action (it starts at 0
-                // then): a signal the app sent while the action ran counts.
+                // The floor ends at the app's signal (blocking watch wakes); counts from before acting.
                 let signals_before = watch.map(|_| 0u32);
                 self.wait_change(watch, signals_then.unwrap_or(0), s.floor);
-                // The newest capture that changed: a later one compares with
-                // it, so an unchanged one after it means the window held.
+                // Newest changed capture; unchanged after it: held.
                 let mut changed_shot: Option<ToolOutput> = None;
                 let mut first = true;
                 loop {
@@ -1612,9 +1506,7 @@ impl Engine {
                             let elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
                             let signals_now = read.as_ref().map(|r| r.total());
-                            // Quiet: no new signal since the capture before,
-                            // and the last one a while ago (a burst that
-                            // straddles a capture is not over).
+                            // Quiet: no new signal, last one a while ago.
                             let quiet = signals_now == signals_then
                                 && read
                                     .as_ref()
@@ -1627,13 +1519,8 @@ impl Engine {
                             } else {
                                 Some(shot)
                             };
-                            // An app that listens and sent no signal since
-                            // before the action, with its window unchanged
-                            // after the floor: nothing is coming. Its frames
-                            // are not waited for (Leo: "why do we ever even
-                            // wait for screen frames?"); only an app without
-                            // signals, or one whose signals say it changed,
-                            // is watched frame by frame up to the ceiling.
+                            // Listening app, no signal, unchanged after floor: nothing comes, no frame wait
+                            // (Leo: "why do we ever even wait for screen frames?").
                             let silent = first
                                 && watch.is_some()
                                 && signals_now == signals_before
@@ -1674,8 +1561,7 @@ impl Engine {
                 return None;
             }
         };
-        // A real settle: the adaptive wait (one capture or more); the other
-        // modes capture once, right away or after a fixed delay.
+        // Real settle: adaptive, 1+ captures; others capture once.
         let settled =
             (mode == SettleMode::Adaptive && captures >= 1).then_some(elapsed.as_millis() as u64);
         let mut state = shot.body.clone();
@@ -1706,9 +1592,8 @@ impl Engine {
         settled
     }
 
-    /// Decides the action's outcome ([`crate::outcome`]) from its result,
-    /// its state's `changes`, the app's signals and what changed outside
-    /// the window, and writes it into the result.
+    /// Sets [`crate::outcome`] from result, `changes`, app and
+    /// off-window signals.
     fn attach_outcome(
         &self,
         out: &mut ToolOutput,
@@ -1722,24 +1607,17 @@ impl Engine {
             .as_object_mut()
             .and_then(|b| b.remove("shows"))
             .and_then(|v| v.as_str().map(String::from));
-        // Where the effect must show counts only with a read-back to check
-        // it: without one, nothing reads the target, so no no_effect.
+        // No read-back, nothing reads the target: no no_effect.
         let shows = shows.filter(|_| out.body.get("expect").is_some_and(|e| !e.is_null()));
-        // The route's read-back, done now that the action settled: typed
-        // keys and scrolls land a little after they are posted.
+        // Read back after settle: keys and scrolls land late.
         let expect = out
             .body
             .as_object_mut()
             .and_then(|b| b.remove("expect"))
             .and_then(|v| serde_json::from_value::<crate::desktop::Expect>(v).ok());
-        // Every confirmed result is read again too: an app can undo an
-        // effect a moment after it read back (a field that reformats or
-        // rejects a value, a list that reselects).
-        // The one place a result becomes, or stays, confirmed: its read-back
-        // after the settle shows the intended change, and the read-back
-        // states a change (before != wanted). A route's own confirmed
-        // without such a read-back, or one whose wanted state already held,
-        // is delivered.
+        // Confirmed results are re-read: apps undo effects (a field
+        // reformats, a list reselects). Confirmed only if the post-settle
+        // read-back shows the change and before != wanted; else delivered.
         let mut already = false;
         let confirmed = out.body.get("evidence") == Some(&json!("confirmed"));
         let read = expect.map(|expect| {
@@ -1751,8 +1629,7 @@ impl Engine {
                 None => "unread".to_string(),
             }
         });
-        // Only after a real settle (adaptive mode, or a batch step's own
-        // read now): one capture at once, or none, proves nothing.
+        // Needs a real settle; one capture or none proves nothing.
         let shown = settled_ms.is_some()
             && read.as_deref().is_some_and(|r| !matches!(r, "already" | "failed" | "unread"));
         if shown {
@@ -1787,9 +1664,7 @@ impl Engine {
         if let Some(read) = read {
             set_key(&mut out.body, "read_back", json!(read));
         }
-        // no_effect needs the target read back after the settle: a read-back
-        // that could not be read leaves the effect unknown (a web field's
-        // value that does not answer).
+        // Unread read-back (silent web field): effect unknown.
         let shows = if out.body.get("read_back") == Some(&json!("unread")) { None } else { shows };
         let facts = crate::outcome::Facts {
             evidence: out
@@ -1811,8 +1686,7 @@ impl Engine {
         crate::outcome::attach(&mut out.body, &facts, &verdict, no_visible_change_note);
     }
 
-    /// The window is still `app`'s and `app` is still allowed (deny list,
-    /// protected, Never) under `config`.
+    /// Window still `app`'s, still allowed by `config`.
     fn still_allowed(
         &self,
         config: &PolicyConfig,
@@ -1846,9 +1720,7 @@ impl Engine {
         check: Check<'_>,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-        // A window capture that holds only its window's pixels needs that
-        // window alone; everything else needs every window, to paint or leave
-        // out the denied ones.
+        // Isolated window capture: its window only; else all, for denials.
         let only_window =
             args_str(args, "window_id").filter(|_| self.desktop.window_capture_isolated());
         let (windows, names) = match only_window {
@@ -1906,27 +1778,19 @@ impl Engine {
                 rect: look_rect,
             });
         }
-        // Denied, protected and Never apps never reach an agent's screenshot.
-        // Where the display capture can leave whole processes out (macOS:
-        // ScreenCaptureKit's application filter), the compositor leaves out
-        // every window of theirs, at every level, and draws what is behind
-        // them, so an allowed window in front keeps its pixels. Elsewhere, and
-        // for a denied window whose process was not left out (an app that
-        // started during the capture), the window is painted out whole. A
-        // window capture that holds only its window's pixels (macOS) needs
-        // neither. The windows are read again after the capture; if that read
-        // fails, the capture is not returned.
+        // Denied, protected and Never apps never reach a screenshot. macOS
+        // ScreenCaptureKit excludes their processes (allowed windows in front
+        // keep pixels); else, or for apps started mid-capture, windows are
+        // painted out. Isolated window captures need neither. Windows are
+        // re-read after; on failure, no capture.
         let saved = self.sessions.saved();
         let isolated =
             matches!(&target, CaptureTarget::Window(_)) && self.desktop.window_capture_isolated();
         let blocked_pid = |pid: u32, app: &TargetApp| -> bool {
             pid != 0 && self.blocked(config, &saved, app).is_some()
         };
-        // The processes to leave out come from the capture system's own app
-        // list (every app with a window at any level, helpers with their own
-        // ids too) as well as the engine's lists; the capture refuses rather
-        // than leave a requested, running app in, and then every denied window
-        // is painted out whole instead.
+        // Exclude per capture system's app list (incl. helpers) and engine
+        // lists; if a running app can't be, paint out denied windows.
         let mut left_out: Vec<u32> = Vec::new();
         let mut excluding = false;
         if matches!(&target, CaptureTarget::Display(_))
@@ -2049,8 +1913,7 @@ impl Engine {
 /// Most characters of an agent label shown to the person.
 pub const LABEL_MAX_CHARS: usize = 60;
 
-/// An agent label fit to show the person: no control characters, one line,
-/// at most [`LABEL_MAX_CHARS`] characters, never empty.
+/// One line, no controls, non-empty, ≤ [`LABEL_MAX_CHARS`].
 pub fn safe_label(label: &str) -> String {
     let mut out = String::new();
     let mut space = false;
@@ -2112,9 +1975,7 @@ mod menus_glue;
 /// How long after its last accessibility signal an app counts as quiet.
 const QUIET_MS: u64 = 60;
 
-/// Sets `key` on a JSON object, as `target[key] = value` does (a `Null`
-/// becomes an empty object first), without its panic on any other value:
-/// a non-object is left as it is.
+/// Panic-free `target[key] = value`; non-objects but `Null` untouched.
 pub(crate) fn set_key(target: &mut Value, key: &str, value: Value) {
     if target.is_null() {
         *target = Value::Object(serde_json::Map::new());
@@ -2124,18 +1985,16 @@ pub(crate) fn set_key(target: &mut Value, key: &str, value: Value) {
     }
 }
 
-/// The note a `delivered` result gets when nothing visible changed through
-/// a real settle wait: the window's pixels, and the windows over it (sheets,
-/// panels, a Save panel another process serves).
+/// Note for `delivered` when the window and those over it never
+/// changed in a real settle.
 pub(crate) fn no_visible_change_note(waited_ms: u64) -> String {
     format!(
         "no visible change within {waited_ms} ms: this window and the windows over it looked the same in every capture. If the action should change what it shows, take a screenshot before retrying, then try another way (an element_id instead of a point, a different point, set_value, a menu item) instead of repeating it or reporting it done. An effect outside this window (copy, save, another app) is not seen here."
     )
 }
 
-/// The record written before the outcome is decided: as [`retry_record`],
-/// with a confirmed route downgraded to delivered and the outcome uncertain
-/// (a restart before the outcome must not return a confirmed it never got).
+/// [`retry_record`] before the outcome: confirmed becomes delivered,
+/// so a restart never returns it.
 fn provisional_record(out: &ToolOutput) -> String {
     let mut record = out.clone();
     if record.body.get("evidence") == Some(&json!("confirmed")) {
@@ -2152,8 +2011,7 @@ fn provisional_record(out: &ToolOutput) -> String {
     retry_record(&record)
 }
 
-/// What a retried call id returns: the result without its state, image or
-/// the route's internal keys (`shows`, `expect`).
+/// Retry result, minus state, image, `shows`, `expect`.
 fn retry_record(out: &ToolOutput) -> String {
     let mut record = out.clone();
     if let Some(body) = record.body.as_object_mut() {

@@ -88,10 +88,8 @@ const TAKES_VALUE: &[&str] = &[
     "--topic",
 ];
 
-/// `--wait` and `--no-wait` take no value in `cmux chat …` and `cloud start-chat` (unlike
-/// `terminal send --wait none`), so the global scan reads the word after them as its own:
-/// `cmux chat send S --wait -- --json` keeps `--` and sends "--json". (`vm start-chat` is
-/// refused for `cmux chat --on vm:…`, vm.rs.)
+/// `--wait`/`--no-wait` are valueless in `cmux chat …` and `cloud start-chat`, so
+/// `chat send S --wait -- --json` sends "--json".
 pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
     let ours = match command {
         [scope, ..] if scope == "chat" => true,
@@ -101,8 +99,7 @@ pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
     ours && matches!(flag, "--wait" | "--no-wait")
 }
 
-/// The `chat` verbs other modules own (chief/chat_scope.rs, chat_cd.rs, chat_move.rs,
-/// chat_pause.rs and the app's `chat …` actions).
+/// Owned by chief/chat_scope.rs, chat_{cd,move,pause}.rs, the app.
 pub(super) const OTHER_VERBS: &[&str] = &[
     "send", "cd", "move", "pause", "resume", "read", "wait", "list", "create", "replies", "colors",
 ];
@@ -110,25 +107,21 @@ pub(super) const OTHER_VERBS: &[&str] = &[
 /// The environment variable that names the target when `--on` is absent.
 pub(super) const TARGET_ENV: &str = "CMUX_ON";
 
-/// The app setting that names the target when `--on` and `CMUX_ON` are both absent
-/// (`cmux config set on TARGET` writes it; settings.rs reads `on` as this key).
+/// Fallback after `--on`, `CMUX_ON`; set by `cmux config set on TARGET`.
 pub(super) const TARGET_SETTING: &str = "chat.on";
 
-/// How long a live app is waited for in all while it answers the `chat.on` read with a passing
-/// refusal (`busy`, its own request deadline): the app bounds each request itself, so this counts
-/// only asks it refused. A loaded host (load 136 on 15 cores, 2026-11-04) passed the app's 2 s
-/// request deadline with both healthy.
+/// Total wait while a live app refuses the `chat.on` read as `busy`; load 136 on 15
+/// cores (2026-11-04) passed its 2 s deadline while healthy.
 const SETTING_WAIT: Duration = Duration::from_secs(30);
 
 /// How long the catalog read may take.
-// timeout: a daemon that never answers the catalog read fails the start with an error.
+// timeout: a mute daemon fails the start.
 const CATALOG_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a refusal says to run next.
 const LIST_DEVICES: &str = "run `cmux machine list` for your devices and their ids";
 const LIST_VMS: &str = "run `cmux vm ls` for your VMs, or use --on vm:new";
 
-/// `--account` and `--make-room` refused for a chat that does not start a Cloud machine.
 const CLOUD_START_ONLY: &str = "--account and --make-room pick and make room for a Cloud machine: \
      use them with --on cloud, vm, vm:new, vm:new:NAME or vm:ID|NAME";
 
@@ -138,36 +131,32 @@ pub(super) const USAGE: &str = include_str!("chat_start/usage.txt");
 /// A parsed `cmux chat …` start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Start {
-    /// `--on`'s value, else `CMUX_ON`'s, else the `chat.on` setting's; None is here.
+    /// `--on`>`CMUX_ON`>`chat.on`>here.
     pub on: Option<String>,
     pub agent: Option<String>,
     pub model: Option<String>,
-    /// `--effort`: the agent's thinking effort (the composer's effort picker), here and in Cloud.
+    /// `--effort`: agent thinking effort.
     pub effort: Option<String>,
     /// `--mode`: the harness permission mode the chat starts in, here and in Cloud.
     pub mode: Option<String>,
-    /// `--no-folder`: a Cloud chat in a fresh folder of its own on the VM, said outright (the
-    /// composer's No folder); refused with any folder, and for a chat that is not in Cloud.
+    /// `--no-folder`: a fresh folder on the Cloud VM; refused with any folder or off Cloud.
     pub no_folder: bool,
     pub cwd: Option<String>,
-    /// `--from-folder DIR`: a Cloud chat in a copy of this Mac's DIR (`cloud start-chat
-    /// --from-folder`); a chat here refuses it.
+    /// Cloud chat in a copy of this Mac's DIR; refused here.
     pub from_folder: Option<String>,
     /// `--repo`: the repository a chat here starts in a clone of (local_repo.rs).
     pub repo: Option<Repo>,
     pub name: Option<String>,
     pub prompt: Option<String>,
-    /// `--attach` files for the first prompt (a chat here; a Cloud chat refuses them).
+    /// First-prompt files; Cloud refuses.
     pub attach: Vec<String>,
-    /// `--environment ENV`: the Cloud environment a new machine boots in (`cloud start-chat
-    /// --environment`); None is Auto, as the composer's Environment chip defaults to.
+    /// Cloud environment a new machine boots in; None is Auto (the composer's default).
     pub environment: Option<String>,
     pub wait: bool,
     pub timeout: Option<String>,
-    /// `--allow-large`: a Cloud chat's `--from-folder` copied even past the copy's limits.
+    /// Copy `--from-folder` past its limits.
     pub allow_large: bool,
-    /// `--force`: a Cloud chat's `--name` another chat on its machine holds takes the first free
-    /// `NAME-2` to `NAME-9` (`cloud start-chat --force`) instead of refusing the start.
+    /// On a `--name` clash, take the first free `NAME-2`..`NAME-9` instead of refusing.
     pub force: bool,
     /// `--timings`: a Cloud chat's `stages` as a table on stderr (`cloud start-chat --timings`).
     pub timings: bool,

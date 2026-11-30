@@ -1,6 +1,5 @@
-//! The cloud link of one daemon (home-cloud-proxy.md, home-scale.md A7): the
-//! session lease, the HTTP calls behind each command, and one shared upstream
-//! socket per subscribed target with resume and reconnect.
+//! Cloud link (home-cloud-proxy.md, home-scale.md A7): lease, HTTP, shared
+//! resuming sockets.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -32,14 +31,12 @@ pub struct HttpReply {
 pub struct RangeReply {
     pub status: u16,
     pub content_type: Option<String>,
-    /// The whole object's size (from `Content-Range`, else `Content-Length` of a 200).
+    /// Total size (`Content-Range` or 200's).
     pub total: Option<u64>,
     pub body: Vec<u8>,
 }
 
-/// The body of an attachment `PUT`: small bytes (a derived image), or a
-/// staged file of `len` bytes that the backend streams from disk, so an
-/// original of any size never sits in memory.
+/// Small bytes, or a staged file of `len` streamed from disk (never in memory).
 #[derive(Debug)]
 pub enum PutBody {
     Bytes(Vec<u8>),
@@ -88,9 +85,7 @@ pub enum WireRecv {
 pub trait CloudWire: Send {
     fn send(&mut self, text: &str) -> Result<(), TransportError>;
     fn recv(&mut self, timeout: Duration) -> WireRecv;
-    /// Ends a `recv` that waits now (or the next one) early with `Idle`, from
-    /// any thread, so a writer never waits out a receive timeout; `None`
-    /// when this wire cannot (its reader then sends once per receive).
+    /// Ends a pending/next `recv` with `Idle` so writers don't wait; `None`: can't.
     fn interrupter(&self) -> Option<WireInterrupt> {
         None
     }
@@ -99,12 +94,9 @@ pub trait CloudWire: Send {
 /// Wakes one wire's pending receive ([`CloudWire::interrupter`]).
 pub type WireInterrupt = Arc<dyn Fn() + Send + Sync>;
 
-/// The HTTP and WebSocket seam. Calls block; the daemon runs them off the
-/// connection's request loop.
+/// Blocking HTTP/WS seam, off the request loop.
 pub trait CloudBackend: Send + Sync {
-    /// `POST url` with `authorization: Bearer <bearer>` (no Authorization
-    /// header when `bearer` is `None`: a self-hosted server on the tailnet),
-    /// the JSON `body` and, when given, `x-cmux-client-version`.
+    /// `POST` JSON with Bearer (`None`: tailnet self-host), opt. `x-cmux-client-version`.
     fn post(
         &self,
         url: &str,
@@ -112,9 +104,7 @@ pub trait CloudBackend: Send + Sync {
         client_version: Option<&str>,
         body: &Value,
     ) -> Result<HttpReply, TransportError>;
-    /// `GET url` with the bearer (the Chief brain's run reads, plain HTTP
-    /// routes outside the op catalog). A backend without it answers that it
-    /// cannot.
+    /// Bearer `GET` for Chief runs and non-op routes; optional.
     fn get(
         &self,
         url: &str,
@@ -124,8 +114,7 @@ pub trait CloudBackend: Send + Sync {
         let _ = (url, bearer, client_version);
         Err(TransportError("this cloud backend sends no GET requests".into()))
     }
-    /// Platform REST request with an install bearer supplied by the verified native app.
-    /// The concrete backend never follows redirects for this request.
+    /// Platform REST with the native app's install bearer; no redirects.
     fn platform(
         &self,
         method: &str,
@@ -136,8 +125,7 @@ pub trait CloudBackend: Send + Sync {
         let _ = (method, url, bearer, body);
         Err(TransportError("this cloud backend sends no platform requests".into()))
     }
-    /// `PUT url` with `headers` and the raw `body`, no bearer: an attachment
-    /// upload slot or a presigned object URL is its own credential.
+    /// Raw `PUT`, no bearer: the upload URL is the credential.
     fn put(
         &self,
         url: &str,
@@ -162,15 +150,12 @@ pub trait CloudBackend: Send + Sync {
         let _ = (url, headers, body);
         Err(TransportError("direct attachment uploads are unsupported".into()))
     }
-    /// `GET url` for bytes `offset..offset+length` (one `Range`), no bearer:
-    /// a signed attachment URL is its own credential.
+    /// Ranged `GET`, no bearer: the signed URL is the credential.
     fn get_range(&self, url: &str, offset: u64, length: u64) -> Result<RangeReply, TransportError> {
         let _ = (url, offset, length);
         Err(TransportError("this cloud backend reads no byte ranges".into()))
     }
-    /// Opens `url` with subprotocol `cmux.wire.v1` and the bearer in the
-    /// `authorization` header (cx-dgsp; legacy subprotocol only for an old
-    /// Worker); no Authorization header when `bearer` is `None`.
+    /// WebSocket `cmux.wire.v1`, bearer in `authorization` (cx-dgsp; legacy for old Worker).
     fn connect(
         &self,
         url: &str,
@@ -200,18 +185,15 @@ pub struct ServiceOptions {
     pub linger: Duration,
     pub backoff_min: Duration,
     pub backoff_max: Duration,
-    /// How long one upstream receive waits before the driver rechecks its
-    /// subscribers and the lease.
+    /// Receive timeout between subscriber/lease checks.
     pub poll: Duration,
-    /// Cloud HTTP requests the daemon runs at once; one more is refused with
-    /// `cloud_unavailable` (retryable) instead of queueing.
+    /// HTTP concurrency cap; excess gets `cloud_unavailable`.
     pub max_concurrent_requests: usize,
     /// Unix milliseconds.
     pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// How a stream asks again for a snapshot that did not decode.
     pub snapshot_backoff: SnapshotBackoff,
-    /// API origins beyond the built-in cmux Cloud ones that a lease from a
-    /// connection that is not the app may name (`CMUX_CLOUD_API_ORIGINS`).
+    /// Extra origins a non-app lease may use (`CMUX_CLOUD_API_ORIGINS`).
     pub api_origins: Vec<String>,
 }
 
@@ -237,7 +219,7 @@ impl Default for ServiceOptions {
     }
 }
 
-/// The origins `CMUX_CLOUD_API_ORIGINS` lists (comma-separated), each let through the egress gate.
+/// Parses and egress-allows the listed origins.
 fn named_api_origins(value: &str) -> Vec<String> {
     let origins: Vec<String> = value
         .split(',')
@@ -246,7 +228,7 @@ fn named_api_origins(value: &str) -> Vec<String> {
         .map(str::to_string)
         .collect();
     for origin in &origins {
-        // The person named this host (CMUX_CLOUD_API_ORIGINS); a redirect off it is still checked.
+        // User-named; redirects still checked.
         cmux_egress::allow_named(origin);
     }
     origins
@@ -260,40 +242,30 @@ struct Lease {
     expiring_sent: bool,
     /// A socket announced `expired` for this generation.
     expired_sent: bool,
-    /// The verified cmux app set the current lease (`cloud-lease-app-only-v1`):
-    /// no other connection may replace or clear it.
+    /// App-set lease (`cloud-lease-app-only-v1`): locked.
     app_held: bool,
 }
 
 struct Subscription {
-    /// The driver thread this entry started (unique per entry): a retired
-    /// driver's late cleanup never touches the entry that replaced it.
+    /// Driver id: a retired driver never cleans its successor.
     driver: u64,
     clients: BTreeSet<u64>,
     idle_since: Option<Instant>,
     /// The shared socket's current state, which a later subscriber is told.
     state: SocketState,
-    /// Frames a client asked the driver to send on the socket (`run.live.get`,
-    /// `typing`).
+    /// Queued frames (`run.live.get`, `typing`).
     outbox: Vec<String>,
-    /// A subscriber asked for a snapshot ([`CloudConversations::resync`]): the
-    /// driver asks the owner once its socket is live.
+    /// Pending [`CloudConversations::resync`].
     resync: bool,
-    /// The client whose `cloud-conversation-typing` is on: the indicator is
-    /// sent again after a reconnect (the owner turned it off when the old
-    /// socket closed), and turned off when that client's connection closes.
+    /// Client with typing on: resent after reconnect, cleared when it disconnects.
     typing_by: Option<u64>,
-    /// The clients whose `cloud-conversation-presence` is viewing: the
-    /// person views while any does. Sent again after a reconnect, and off
-    /// when the last one closes or unsubscribes.
+    /// Clients viewing (person views if any): resent after reconnect, off when none remain.
     viewing: BTreeSet<u64>,
-    /// The live socket's last `conversation-presence` set (none while no
-    /// socket is live), replayed after a subscribe ([`CloudConversations::announce_state`]).
+    /// Last presence while live; see [`CloudConversations::announce_state`].
     presence: Option<CloudEvent>,
 }
 
-/// One `cloud-subscription-state`: the state, its reason and the account of
-/// the lease the socket used.
+/// State, reason and lease account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SocketState {
     state: &'static str,
@@ -333,17 +305,14 @@ struct Inner {
     lease: Mutex<Lease>,
     subscriptions: Mutex<BTreeMap<Target, Subscription>>,
     sink: Mutex<Option<EventSink>>,
-    /// Bumped on every lease change, unsubscribe and shutdown; drivers wait
-    /// on it instead of sleeping, so every wait is cancellable.
+    /// Bumped on any change so driver waits cancel.
     signal: Mutex<u64>,
     wake: Condvar,
     shutdown: AtomicBool,
     /// Cloud HTTP requests running now (bounded by `max_concurrent_requests`).
     requests_in_flight: AtomicUsize,
-    /// Held across each presence cache change or replay and its emit, so the
-    /// emits go out in cache order: a replay never follows the socket's empty
-    /// set, nor an owner set newer than it. Taken before `subscriptions`; the
-    /// sink only queues the event.
+    /// Orders presence emits with cache changes (no replay after an empty or newer set).
+    /// Taken before `subscriptions`.
     presence_order: Mutex<()>,
     /// The next [`Subscription::driver`].
     next_driver: AtomicU64,
@@ -357,10 +326,8 @@ pub struct CloudConversations {
 
 /// Pages `CloudConversations::inbox_list_all` reads at most (200 entries each).
 pub const MAX_INBOX_PAGES: usize = 50;
-/// Wall time, from the start of the read, after which `inbox_list_all` asks for no
-/// further page. With one more page's read (the transport's 20 s request
-/// timeout) the read ends inside the app's 30 s Cloud request timeout, so the
-/// request slot it holds is never left with a caller that gave up.
+/// `inbox_list_all` page budget: plus one 20 s page it ends inside the app's 30 s timeout,
+/// so no slot outlives its caller.
 pub const INBOX_ALL_BUDGET: Duration = Duration::from_secs(8);
 /// The owner's longest `inbox.list` cursor (ops-home-inbox.ts).
 const MAX_INBOX_CURSOR: usize = 256;
@@ -407,22 +374,17 @@ impl CloudConversations {
         *self.inner.sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(sink);
     }
 
-    /// `cloud-session-set`: replaces the lease. Open sockets reconnect with
-    /// the new token and resume.
+    /// `cloud-session-set`; sockets reconnect.
     pub fn set_session(&self, params: SessionParams) -> Result<Value, CloudError> {
         self.set_session_by(params, true)
     }
 
-    /// `cloud-session-set` from a connection that is (`by_app`) or is not the
-    /// verified cmux app. A lease the app set is the human's: any other
-    /// connection is refused until the app clears it.
+    /// `cloud-session-set`; an app-set lease refuses others until the app clears it.
     pub fn set_session_by(&self, params: SessionParams, by_app: bool) -> Result<Value, CloudError> {
         let reply = {
             let mut lease = self.inner.lease.lock().unwrap_or_else(PoisonError::into_inner);
             check_lease_holder(&lease, by_app)?;
-            // A self-hosted server is admitted by its tailnet origin
-            // (CloudSession::new); a bearer lease from another connection
-            // must name a known cmux Cloud origin.
+            // Self-hosted: tailnet origin; others' bearer must be cmux Cloud.
             if !by_app && params.lease_auth()? == super::session::LeaseAuth::Bearer {
                 super::session::check_known_origin(
                     &params.api_base_url,
@@ -430,8 +392,7 @@ impl CloudConversations {
                 )?;
             }
             let session = CloudSession::new(params, lease.generation + 1)?;
-            // A new app lease (sign-in, account switch), not a renewal of the same one:
-            // the person's other clients (a page) list the inbox again.
+            // New app lease (sign-in/switch): other clients relist.
             let fresh = by_app
                 && !(lease.app_held
                     && lease.session.as_ref().is_some_and(|old| old.account == session.account));
@@ -457,8 +418,7 @@ impl CloudConversations {
         self.clear_session_by(true).unwrap_or_else(|_| json!({"state": "signed_out"}))
     }
 
-    /// `cloud-session-clear` from a connection that is (`by_app`) or is not
-    /// the verified cmux app; refused like `set_session_by`.
+    /// `cloud-session-clear`; refused like `set_session_by`.
     pub fn clear_session_by(&self, by_app: bool) -> Result<Value, CloudError> {
         {
             let mut lease = self.inner.lease.lock().unwrap_or_else(PoisonError::into_inner);
@@ -471,8 +431,7 @@ impl CloudConversations {
         Ok(json!({"state": "signed_out"}))
     }
 
-    /// Whether the verified cmux app set the current lease
-    /// (`cloud-lease-app-only-v1`): then only the app may use it.
+    /// App set the lease (`cloud-lease-app-only-v1`).
     pub fn app_holds_lease(&self) -> bool {
         let lease = self.inner.lease.lock().unwrap_or_else(PoisonError::into_inner);
         lease.app_held && lease.session.is_some()
@@ -490,9 +449,7 @@ impl CloudConversations {
         }
     }
 
-    /// Reserves one of the daemon's concurrent cloud request slots.
-    /// Over the limit it fails at once with `cloud_unavailable` (retryable),
-    /// so a busy client cannot pile up threads or upstream requests.
+    /// Takes a request slot, or fails `cloud_unavailable` at once so threads never pile up.
     pub fn begin_request(&self) -> Result<RequestPermit, CloudError> {
         let limit = self.inner.options.max_concurrent_requests;
         self.inner
@@ -506,10 +463,8 @@ impl CloudConversations {
         Ok(RequestPermit { inner: self.inner.clone() })
     }
 
-    /// `cloud-inbox-list`: one page of the inbox, `limit` entries (default
-    /// 200) from `cursor` (the owner's `next_cursor` of the page before), with
-    /// the owner's `next_cursor` (null on the last page). One page per call,
-    /// so every reply is one bounded read; a client pages with the cursor.
+    /// `cloud-inbox-list`: one bounded page of `limit` (default 200) from `cursor`, with the
+    /// owner's `next_cursor` (null at the end).
     pub fn inbox_list(
         &self,
         limit: Option<u32>,
@@ -519,13 +474,9 @@ impl CloudConversations {
         self.inbox_page(limit.unwrap_or(MAX_PAGE), include_archived, cursor)
     }
 
-    /// The inbox for `home-inbox`'s Cloud rows: every page the owner has,
-    /// following `next_cursor`, while `budget` lasts and for at most
-    /// `MAX_INBOX_PAGES` pages (`budget` counts from the start of the read). An entry a later page lists again (its
-    /// activity moved it while the pages were read) is kept once, where it
-    /// was first listed. Any page's failure is the read's. The budget or the
-    /// cap ends the read with the pages already read (`next_cursor` then
-    /// names where it stopped, else null).
+    /// Every inbox page for `home-inbox` within `budget` (from start) and `MAX_INBOX_PAGES`.
+    /// A repeated entry keeps its first spot; any page failure fails all; a limit returns the
+    /// pages read, `next_cursor` marking the stop.
     pub fn inbox_list_all(
         &self,
         include_archived: bool,
@@ -540,8 +491,7 @@ impl CloudConversations {
             if page_index > 0 && started.elapsed() >= budget {
                 break;
             }
-            // Any page's failure is the read's: `home-inbox` answers `unavailable` and the
-            // app keeps its last rows, where a partial list would drop the rest.
+            // Partial lists would drop rows; `unavailable` keeps the app's last.
             let page = self.inbox_page(MAX_PAGE, include_archived, cursor.as_deref())?;
             if page_index == 0 {
                 revision = page.get("revision").cloned().unwrap_or(Value::String(String::new()));
@@ -591,8 +541,7 @@ impl CloudConversations {
         inbox_list_data(value, revision)
     }
 
-    /// `cloud-requests-list`: the lease person's open message requests
-    /// (`home.requests.list`), rows without a valid conversation id dropped.
+    /// `cloud-requests-list` (`home.requests.list`), bad ids dropped.
     pub fn requests_list(&self) -> Result<Value, CloudError> {
         let reply = self.post("/v1/read", &read_body("home.requests.list", json!({})))?;
         let (value, _revision) = read_value(reply)?;
@@ -630,8 +579,7 @@ impl CloudConversations {
         history_data(value)
     }
 
-    /// `cloud-conversation-thread`: `conversation.thread`, the owner's value
-    /// unchanged (root, replies, has_more, thread).
+    /// `cloud-conversation-thread`: owner's value as-is.
     pub fn thread(
         &self,
         conversation: &str,
@@ -658,9 +606,7 @@ impl CloudConversations {
         Ok(value)
     }
 
-    /// `cloud-participant-avatar-get`: a Cloud participant's picture (the
-    /// owner's `participant.avatar.get`: `{participant_id, avatar}`, the
-    /// avatar with its base64 `data`, or null).
+    /// `cloud-participant-avatar-get`: owner's `participant.avatar.get`.
     pub fn participant_avatar(
         &self,
         participant: &str,
@@ -691,9 +637,7 @@ impl CloudConversations {
         Ok(value)
     }
 
-    /// The account (JWT `sub`) and Stack project (JWT `aud`) of the current
-    /// person's lease, when its token carries both and is no chief token:
-    /// the inputs of the person's Worker user id. Never the token.
+    /// Non-chief lease's JWT `sub` and `aud`: the Worker user id's inputs. Never the token.
     pub fn lease_person(&self) -> Option<(String, String)> {
         let lease = self.inner.lease.lock().unwrap_or_else(PoisonError::into_inner);
         let session = lease.session.as_ref()?;
@@ -703,21 +647,15 @@ impl CloudConversations {
         Some((session.account.clone()?, session.audience.clone()?))
     }
 
-    /// The origin and the person's user id (once `cloud-selfhost-info`
-    /// learned it) of a self-hosted lease (`auth: "tailscale"`); `None` for
-    /// a bearer lease or no lease.
+    /// Self-host lease origin and user id (after `cloud-selfhost-info`), else `None`.
     pub fn lease_selfhost(&self) -> Option<(String, Option<String>)> {
         let lease = self.inner.lease.lock().unwrap_or_else(PoisonError::into_inner);
         let session = lease.session.as_ref().filter(|session| session.is_tailscale())?;
         Some((session.origin().to_string(), session.account.clone()))
     }
 
-    /// `cloud-selfhost-info`: `GET /v1/selfhost/info` of the self-hosted
-    /// server (no Authorization header: it identifies the caller by
-    /// Tailscale), `{kind: "selfhost", user_id, login, display_name,
-    /// server_name}`. The person's `user_id` becomes the lease's account, so
-    /// every later event is tagged with it; open sockets reconnect to carry
-    /// it. Refused (`not_selfhost`) for a bearer lease.
+    /// `cloud-selfhost-info`: `GET /v1/selfhost/info` (unauthenticated: Tailscale identifies);
+    /// its `user_id` becomes the lease account and sockets reconnect. `not_selfhost` for bearer.
     pub fn selfhost_info(&self) -> Result<Value, CloudError> {
         let session = self.inner.usable_session()?;
         if !session.is_tailscale() {
@@ -776,9 +714,7 @@ impl CloudConversations {
         Ok(info)
     }
 
-    /// The leased chief's wake queue (`cloud-mux-subscribe`): the agent is
-    /// the lease token's `agt` claim, so a client can never name another
-    /// chief's queue. Refused for a person's session token.
+    /// Chief wake queue (`cloud-mux-subscribe`) from the token's `agt`; refused for persons.
     pub fn mux_target(&self) -> Result<Target, CloudError> {
         self.lease_agent().map(Target::Mux)
     }
@@ -793,11 +729,8 @@ impl CloudConversations {
         })
     }
 
-    /// `cloud-mux-ack`: the brain handled the wakes of `conversation` up to
-    /// `seq`. `mux.ack` for the lease's own chief; the idempotency key names
-    /// the wake row (`<conversation>:<seq>`), so a repeated ack is a replay.
-    /// No `origin`: the Worker's origin schema has no agent value, and the
-    /// chief is the token's `agt` claim (cx-59n8.17).
+    /// `cloud-mux-ack` (`mux.ack`): wakes to `seq` handled; key `<conversation>:<seq>` makes
+    /// repeats replays. No `origin`: chief is the `agt` claim (cx-59n8.17).
     pub fn mux_ack(&self, conversation: &str, seq: u64) -> Result<Value, CloudError> {
         require_conversation(conversation)?;
         let agent = self.lease_agent()?;
@@ -815,21 +748,14 @@ impl CloudConversations {
         mutation_data(self.post("/v1/ops", &body)?)
     }
 
-    /// `cloud-inbox-op`: the person's own pin or "marked unread" of one
-    /// conversation (UserDO `inbox.pin`, `inbox.mark_unread`); the reply's
-    /// `value` is the inbox entry. Never retried here.
+    /// `cloud-inbox-op`: pin or mark unread (`inbox.pin`, `inbox.mark_unread`); no retry.
     pub fn inbox_op(&self, request: &InboxOpRequest) -> Result<Value, CloudError> {
         let body = contract::inbox_op_body(request)?;
         mutation_data(self.post("/v1/ops", &body)?)
     }
 
-    /// One synced app storage write (`appkv.set` or `appkv.delete`, the
-    /// daemon's own outbox, cmux-tui-core apps/synced.rs). The caller retries
-    /// an `Unavailable` with the same idempotency key.
-    ///
-    /// `account` is the account the write was queued for: it is sent only
-    /// with a lease of that account (a sign-in to another one between the
-    /// caller's check and this send must not carry it to the new account).
+    /// One `appkv.set`/`appkv.delete` from the daemon outbox (apps/synced.rs); the caller retries
+    /// `Unavailable` with the same key. Sent only if the lease is still `account`'s.
     pub fn appkv_op(
         &self,
         account: &str,
@@ -842,8 +768,7 @@ impl CloudConversations {
         mutation_data(self.post_as(Some(account), "/v1/ops", &body)?)
     }
 
-    /// One page of the person's synced storage rows (`appkv.list`) after
-    /// `after_revision`: the rows past a snapshot's newest ones.
+    /// One `appkv.list` page after `after_revision`.
     pub fn appkv_list(&self, after_revision: u64, limit: u32) -> Result<Value, CloudError> {
         if !(1..=500).contains(&limit) {
             return Err(CloudError::BadRequest("limit must be 1-500".into()));
@@ -858,8 +783,7 @@ impl CloudConversations {
         Ok(value)
     }
 
-    /// Asks `target`'s owner for a snapshot once its socket is live (a
-    /// subscriber that needs every row again). Nothing without a subscription.
+    /// Requests a snapshot once live; no-op without a subscription.
     pub fn resync(&self, target: &Target) {
         if let Some(subscription) =
             self.inner.subscriptions.lock().unwrap_or_else(PoisonError::into_inner).get_mut(target)
@@ -879,15 +803,12 @@ impl CloudConversations {
         contract::inbox_op_body(request).map(|_| ())
     }
 
-    /// Validates a command before it leaves the request loop, so shape
-    /// errors answer at once and only network work runs elsewhere.
+    /// Shape-checks early so only network work leaves the loop.
     pub fn check_op(&self, request: &OpRequest) -> Result<(), CloudError> {
         contract::op_body(request).map(|_| ())
     }
 
-    /// `cloud-conversation-runs`: a Chief's runs in a conversation, newest
-    /// first (`GET /v1/chiefs/<agent>/runs`, members only), the owner's value
-    /// unchanged (`runs`, `has_more`).
+    /// `cloud-conversation-runs` (`GET /v1/chiefs/<agent>/runs`, members only), as-is.
     pub fn chief_runs(
         &self,
         agent: &str,
@@ -911,9 +832,7 @@ impl CloudConversations {
         Ok(value)
     }
 
-    /// `cloud-conversation-run`: one run of a Chief and its steps after
-    /// `after_seq` (`GET /v1/chiefs/<agent>/runs/<run>`), the owner's value
-    /// unchanged (`run`, `steps`, `has_more`).
+    /// `cloud-conversation-run`: `GET /v1/chiefs/<agent>/runs/<run>` from `after_seq`.
     pub fn chief_run(
         &self,
         agent: &str,
@@ -923,7 +842,7 @@ impl CloudConversations {
     ) -> Result<Value, CloudError> {
         require_conversation(conversation)?;
         require_agent(agent)?;
-        // The brain's run ids (`run_<n>`, CHIEF_BRAIN_PATH): never a dot segment in the path.
+        // CHIEF_BRAIN_PATH ids; no dot segments.
         let valid_run = run
             .strip_prefix("run_")
             .is_some_and(|n| (1..=15).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
@@ -945,8 +864,7 @@ impl CloudConversations {
             .backend
             .get(&session.http_url(path), session.bearer(), session.client_version.as_deref())
             .map_err(|TransportError(detail)| CloudError::Unavailable(detail))?;
-        // A self-hosted server refuses a login it does not admit: no Stack
-        // lease would help, so nothing is asked for.
+        // Self-host refusal: no Stack lease helps.
         if reply.status == 401 && session.is_tailscale() {
             return Err(CloudError::Unauthenticated);
         }
@@ -960,7 +878,7 @@ impl CloudConversations {
         Ok(reply)
     }
 
-    /// The lease's API origin (`https://host[:port]`), for checking URLs the owner returns.
+    /// Lease origin, to check owner URLs.
     pub(crate) fn api_origin(&self) -> Result<String, CloudError> {
         Ok(self.inner.usable_session()?.http_url(""))
     }
@@ -973,8 +891,7 @@ impl CloudConversations {
         self.post_as(None, path, body)
     }
 
-    /// [`Self::post`] with the lease it uses held to `account` when one is
-    /// named: another account's lease sends nothing.
+    /// [`Self::post`] only on `account`'s lease.
     fn post_as(
         &self,
         account: Option<&str>,
@@ -1017,8 +934,7 @@ impl CloudConversations {
         if let Target::Conversation(id) = &target {
             require_conversation(id)?;
         }
-        // A new socket starts `connecting` (or `disconnected` without a
-        // usable lease); its driver reports every later change.
+        // Starts `connecting`/`disconnected`; driver reports.
         let initial = self.inner.initial_state();
         let (start, reply) = {
             let mut subscriptions =
@@ -1028,8 +944,7 @@ impl CloudConversations {
                 subscription.idle_since = None;
                 (None, subscription.state.reply(&target))
             } else {
-                // No count cap: an open conversation costs one driver thread
-                // and one socket, and ends `linger` after its last subscriber.
+                // No cap: one thread+socket, ends `linger` after last.
                 let reply = initial.reply(&target);
                 let driver = self.inner.next_driver.fetch_add(1, Ordering::Relaxed);
                 subscriptions.insert(
@@ -1067,12 +982,8 @@ impl CloudConversations {
         Ok(reply)
     }
 
-    /// `cloud-conversation-live` (`chief-live-v1`): asks the conversation's
-    /// owner for its `run.live` snapshot on the shared socket
-    /// (`run.live.get`); the answer arrives as a `cloud-conversation-live`
-    /// event to every subscriber. Only a subscriber of the conversation asks;
-    /// while the socket is down the request waits for it (the owner also sends
-    /// the snapshot on every join).
+    /// `cloud-conversation-live` (`chief-live-v1`): a subscriber asks the owner for `run.live`
+    /// (`run.live.get`), answered to all subscribers; waits while the socket is down.
     pub fn request_live(&self, client: u64, conversation: &str) -> Result<Value, CloudError> {
         require_conversation(conversation)?;
         let target = Target::Conversation(conversation.to_string());
@@ -1096,16 +1007,10 @@ impl CloudConversations {
         Ok(subscription.state.reply(&target))
     }
 
-    /// `cloud-conversation-typing` (`cloud-conversation-typing-v1`): the
-    /// lease's participant is typing (`on`) or stopped, as the owner's
-    /// ephemeral `typing {on, conversation}` frame on the conversation's
-    /// shared socket (the owner's `onFrame`, conversation-do.ts); the owner
-    /// broadcasts it as `conversation-typing` and turns it off when the socket
-    /// closes. Any client of this daemon may send it while some client
-    /// subscribes the conversation (a Chief brain reads and writes on two
-    /// connections), else `not_subscribed`. The newest state replaces one
-    /// that has not gone out yet; it goes out once the socket is live, again
-    /// after a reconnect while on, and off when `client` closes while on.
+    /// `cloud-conversation-typing` (`cloud-conversation-typing-v1`): an ephemeral owner frame
+    /// `typing {on, conversation}` (`onFrame`, conversation-do.ts), off when the socket closes.
+    /// Any client may send while one subscribes (Chief brains use two connections), else
+    /// `not_subscribed`. Newest wins; resent on reconnect; off when `client` closes.
     pub fn typing(&self, client: u64, conversation: &str, on: bool) -> Result<Value, CloudError> {
         require_conversation(conversation)?;
         let target = Target::Conversation(conversation.to_string());
@@ -1124,15 +1029,11 @@ impl CloudConversations {
         Ok(subscription.state.reply(&target))
     }
 
-    /// `cloud-conversation-presence` (`cloud-conversation-presence-v1`):
-    /// `client` views the conversation (`viewing`) or stopped, as the
-    /// owner's ephemeral `presence.set {conversation, viewing}` frame on the
-    /// shared socket; the person views while any client of this daemon
-    /// does, so only a change of that goes out. Like `typing`: while some
-    /// client subscribes the conversation (else `not_subscribed`), the
-    /// newest state replaces one not yet sent, it goes out again after a
-    /// reconnect while viewing, and off when the last viewing client
-    /// closes or unsubscribes.
+    /// `cloud-conversation-presence-v1`: the owner's ephemeral
+    /// `presence.set {conversation, viewing}` goes out only when whether any
+    /// client views changes. Like `typing`: needs a subscriber (else
+    /// `not_subscribed`), newest unsent state wins, resent on reconnect, off
+    /// when the last viewer leaves.
     pub fn presence(
         &self,
         client: u64,
@@ -1164,12 +1065,9 @@ impl CloudConversations {
         Ok(subscription.state.reply(&target))
     }
 
-    /// Emits `target`'s current socket state. The daemon calls it after it
-    /// sent a subscribe reply: replies and events travel on different queues
-    /// of a connection, so a change that raced the reply could otherwise
-    /// arrive before it and leave the client on the reply's older state.
-    /// The live socket's last presence set follows, so a page that lost
-    /// events and subscribes again has the current set without a change.
+    /// Re-emits `target`'s socket state after a subscribe reply (events use
+    /// another queue; a racing change could beat the reply), then the live
+    /// socket's last presence set.
     pub fn announce_state(&self, target: &Target) {
         let _order = self.inner.presence_order.lock().unwrap_or_else(PoisonError::into_inner);
         let events = self
@@ -1179,9 +1077,8 @@ impl CloudConversations {
             .unwrap_or_else(PoisonError::into_inner)
             .get(target)
             .map(|subscription| {
-                // Only a live socket's set: a socket that is going away has none to tell.
-                // `presence_order` orders this replay with the socket's end (which clears
-                // the cache and emits the empty set) and with a newer owner set.
+                // `presence_order` serializes this replay with the socket's end
+                // (empty set) and newer owner sets.
                 let live = subscription.state.state == "live";
                 (subscription.state.event(target), subscription.presence.clone().filter(|_| live))
             });
@@ -1193,8 +1090,7 @@ impl CloudConversations {
         }
     }
 
-    /// Ends `client`'s interest in `target`. The socket lingers (conversation)
-    /// or closes when no client is left.
+    /// Last one out: socket lingers (conversation) or closes.
     pub fn unsubscribe(&self, client: u64, target: &Target) {
         {
             let mut subscriptions =
@@ -1218,8 +1114,7 @@ impl CloudConversations {
                 if subscription.clients.remove(&client) && subscription.clients.is_empty() {
                     subscription.idle_since = Some(Instant::now());
                 }
-                // Its indicator ends with it (another subscriber may keep
-                // the socket, so the owner's close-time off would not come).
+                // Off now: others may keep the socket open.
                 if subscription.typing_by == Some(client)
                     && let Target::Conversation(conversation) = target
                 {
@@ -1232,11 +1127,8 @@ impl CloudConversations {
         self.inner.notify();
     }
 
-    /// Whether a connection (`is_app`: the verified cmux app) receives cloud
-    /// events. While the app holds the lease, its events are the human's:
-    /// only the app gets them. Without an app lease (a headless brain's own
-    /// daemon, which reads events on a second connection) every trusted
-    /// local stream does, as before.
+    /// While the verified cmux app (`is_app`) holds the lease, only it gets
+    /// cloud events; otherwise every trusted local stream does (headless brain).
     pub fn delivers_to(&self, is_app: bool) -> bool {
         is_app || !self.app_holds_lease()
     }
@@ -1347,9 +1239,8 @@ impl Inner {
         result
     }
 
-    /// The lease for an upstream socket. Unlike a command it never announces
-    /// `missing` (a socket waits silently for a sign-in) and announces
-    /// `expiring` and `expired` once per lease, not once per poll.
+    /// Socket lease: no `missing` (waits for sign-in); `expiring`/`expired`
+    /// once per lease, not per poll.
     fn stream_session(&self) -> Result<CloudSession, &'static str> {
         let now = (self.options.now_ms)();
         let (result, event) = {
@@ -1384,8 +1275,7 @@ impl Inner {
         result
     }
 
-    /// Whether the driver of `target` should stop, removing its entry when
-    /// its last subscriber left more than `linger` ago.
+    /// Stop `target`'s driver? Drops entries idle past `linger`.
     fn retire(&self, target: &Target) -> bool {
         if self.shutdown.load(Ordering::SeqCst) {
             return true;
@@ -1401,8 +1291,7 @@ impl Inner {
         false
     }
 
-    /// Time left before an idle subscription retires, capped at `cap`.
-    /// Unix milliseconds as the mirror counts them.
+    /// Idle retire time ≤ `cap`; Unix ms (mirror's clock).
     fn now(&self) -> i64 {
         i64::try_from((self.options.now_ms)()).unwrap_or(i64::MAX)
     }
@@ -1415,9 +1304,7 @@ impl Inner {
         }
     }
 
-    /// A socket of `target` went live: an indicator that is on, and the
-    /// person's viewing, go out again (the owner ended them when the
-    /// previous socket closed).
+    /// New live socket: resend on typing and viewing (owner ended them).
     fn resend_ephemeral(&self, target: &Target) {
         let Target::Conversation(conversation) = target else { return };
         let mut subscriptions = self.subscriptions.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1430,9 +1317,8 @@ impl Inner {
         }
     }
 
-    /// The live socket's new owner set of `target`: kept for later
-    /// subscribers and emitted, in order with replays (`presence_order`).
-    /// A driver whose entry is gone or replaced shows nothing.
+    /// Keeps and emits the new owner set (`presence_order`); stale drivers
+    /// show nothing.
     fn show_presence(&self, target: &Target, driver: u64, event: CloudEvent) {
         let _order = self.presence_order.lock().unwrap_or_else(PoisonError::into_inner);
         if self.keep_presence(target, driver, Some(event.clone())) == Kept::Mine {
@@ -1440,11 +1326,8 @@ impl Inner {
         }
     }
 
-    /// `driver`'s socket of `target` ended: nothing is kept, and the set it
-    /// showed empties (`ended`), in order with replays (`presence_order`). A
-    /// driver that retired after its entry was replaced keeps its hands off
-    /// the replacement's set, and empties the clients only while the
-    /// replacement has shown none.
+    /// Socket ended: clear the kept set, emit `ended` (`presence_order`). A
+    /// replaced driver only empties clients if the replacement showed none.
     fn end_presence(&self, target: &Target, driver: u64, ended: Option<CloudEvent>) {
         let _order = self.presence_order.lock().unwrap_or_else(PoisonError::into_inner);
         if self.keep_presence(target, driver, None) == Kept::Replaced {
@@ -1455,8 +1338,7 @@ impl Inner {
         }
     }
 
-    /// Keeps `target`'s last presence set for later subscribers (`None`: its
-    /// socket is no longer live), when the entry is still `driver`'s.
+    /// Keeps `target`'s last set if still `driver`'s (`None`: not live).
     fn keep_presence(&self, target: &Target, driver: u64, presence: Option<CloudEvent>) -> Kept {
         let mut subscriptions = self.subscriptions.lock().unwrap_or_else(PoisonError::into_inner);
         match subscriptions.get_mut(target) {
@@ -1485,9 +1367,8 @@ impl Inner {
     }
 }
 
-/// Whose entry [`Inner::keep_presence`] found: the driver's own, a
-/// replacement that has shown a set, or none (gone, or a replacement that
-/// has shown nothing yet).
+/// [`Inner::keep_presence`]'s entry: own, replaced-with-a-set, or
+/// neither.
 #[derive(Debug, PartialEq, Eq)]
 enum Kept {
     Mine,
@@ -1495,8 +1376,7 @@ enum Kept {
     Gone,
 }
 
-/// Records the shared socket's state for later subscribers and emits it to
-/// subscribers whenever it changes.
+/// Caches and emits socket state changes.
 struct StateReporter<'a> {
     inner: &'a Inner,
     target: Target,
@@ -1537,8 +1417,7 @@ enum Ended {
     Unauthenticated,
 }
 
-/// Queues the owner's `typing` frame; the outbox holds at most one, the
-/// newest state.
+/// Outbox keeps only the newest `typing`.
 fn queue_typing(subscription: &mut Subscription, conversation: &str, on: bool) {
     subscription.outbox.retain(|frame| {
         !serde_json::from_str::<Value>(frame).is_ok_and(|frame| frame["t"] == "typing")
@@ -1548,8 +1427,7 @@ fn queue_typing(subscription: &mut Subscription, conversation: &str, on: bool) {
         .push(json!({"t": "typing", "on": on, "conversation": conversation}).to_string());
 }
 
-/// Queues the owner's `presence.set` frame; the outbox holds at most one,
-/// the newest state.
+/// Outbox keeps only the newest `presence.set`.
 fn queue_presence(subscription: &mut Subscription, conversation: &str, viewing: bool) {
     subscription.outbox.retain(|frame| {
         !serde_json::from_str::<Value>(frame).is_ok_and(|frame| frame["t"] == "presence.set")
@@ -1559,8 +1437,7 @@ fn queue_presence(subscription: &mut Subscription, conversation: &str, viewing: 
     );
 }
 
-/// `client` no longer views `target`: the person stops viewing when it was
-/// the last (another subscriber may keep the socket open).
+/// Last viewer gone: person stops viewing (socket may stay open).
 fn stop_viewing(subscription: &mut Subscription, target: &Target, client: u64) {
     if let Target::Conversation(conversation) = target
         && subscription.viewing.remove(&client)
@@ -1607,8 +1484,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
                     &session,
                     &mut backoff,
                 );
-                // The owner's `off` for anyone still typing could only come
-                // on this socket.
+                // Only this socket would bring `off`.
                 for event in stream.typing_ended() {
                     inner.emit(event.with_account(account));
                 }
@@ -1629,8 +1505,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
                 break;
             }
             Ended::Reconnect => {}
-            // A self-hosted server that does not admit this login: no lease
-            // to ask for; try again after the backoff (the owner may admit it).
+            // Self-hosted, login not admitted: retry after backoff.
             Ended::Unauthenticated if session.is_tailscale() => {
                 reporter.report("disconnected", Some("unauthenticated"), account);
                 let until = Instant::now() + backoff;
@@ -1698,9 +1573,8 @@ fn pump(
         if inner.stream_session().is_err() {
             return Ended::Reconnect;
         }
-        // A client's request on the socket (`run.live.get`, `typing`,
-        // `presence.set`) goes out once the stream is live; a failed send
-        // drops the socket, and the owner's join snapshot answers instead.
+        // Outbox (`run.live.get`, `typing`, `presence.set`) sends once live;
+        // failure drops the socket.
         if stream.is_live() {
             for frame in inner.take_outbox(target) {
                 if wire.send(&frame).is_err() {
@@ -1759,10 +1633,8 @@ fn pump(
                         StreamAction::Forbidden => return Ended::Forbidden,
                     }
                 }
-                // The backoff resets only when the stream works: a snapshot or
-                // an event reached clients and no snapshot is failing. A
-                // welcome alone, or a snapshot that keeps failing, keeps it,
-                // so those reconnects slow down.
+                // Reset backoff only on delivered progress and no failing snapshot,
+                // so bare welcomes slow down.
                 if stream.take_progress() && stream.is_healthy() {
                     *backoff = inner.options.backoff_min;
                 }
@@ -1771,8 +1643,7 @@ fn pump(
     }
 }
 
-/// A self-hosted server's user id (`user_ts_...`): `user_` and 6-80
-/// characters of `[A-Za-z0-9_.-]` in all.
+/// Self-host id: `user_…`, 6-80 of `[A-Za-z0-9_.-]`.
 fn valid_selfhost_user(user: &str) -> bool {
     (6..=80).contains(&user.len())
         && user.starts_with("user_")

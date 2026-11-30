@@ -776,11 +776,9 @@ const CACHED_FILES: usize = 50_000;
 /// A cached hash: the stamp it holds for, when it was taken (ns), the hash.
 type Hashed = (Stamp, u128, u64);
 
-/// Content hashes by path, with the stamp they hold for and when they were
-/// taken. A reload pass reads every watched app, so without this one save
-/// re-read every app's bundle (200 apps of 256 KiB: 50 MiB per save). The
-/// rule is git's racy-clean check: a file is read again unless its stamp is
-/// unchanged and its last change is older than the hash by `RACY_NANOS`.
+/// Hashes by path, so a save doesn't re-read every app (200 apps of
+/// 256 KiB: 50 MiB). Git's racy-clean rule: reuse when the stamp is
+/// unchanged and older than the hash by `RACY_NANOS`.
 static HASHES: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, Hashed>>> =
     std::sync::LazyLock::new(Default::default);
 
@@ -788,8 +786,7 @@ fn now_nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
-/// The hash of `file`'s first `len` bytes, from the cache when its stamp
-/// says the file has not been written since it was safely hashed.
+/// Hash of `file`'s first `len` bytes, cached per stamp.
 fn content_hash(file: &Found) -> u64 {
     {
         let hashes = HASHES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -812,8 +809,7 @@ fn content_hash(file: &Found) -> u64 {
     hash
 }
 
-/// Feeds at most `len` of `path`'s bytes to `hasher` (fewer when it cannot be
-/// read or shrank; a file that grows is read no further).
+/// Hashes up to `len` bytes of `path` (fewer if unreadable or shrunk).
 fn hash_contents(path: &Path, len: u64, hasher: &mut DefaultHasher) {
     use std::io::Read as _;
     let Ok(file) = std::fs::File::open(path) else { return };
@@ -827,8 +823,7 @@ fn hash_contents(path: &Path, len: u64, hasher: &mut DefaultHasher) {
     }
 }
 
-/// The inode and change time (ns) of `meta`; `(0, 0)` where the platform has
-/// none, which keeps that file's hash from being reused.
+/// Inode and ctime (ns); `(0, 0)` without them, so no hash reuse.
 #[cfg(unix)]
 fn identity(meta: &std::fs::Metadata) -> (u64, u128) {
     use std::os::unix::fs::MetadataExt as _;
@@ -886,12 +881,9 @@ fn watch(me: &Weak<Supervisor>, dirs: Vec<PathBuf>) {
             return;
         }
     };
-    // Each folder's entry in its parent (or, while the parent is missing,
-    // the nearest existing ancestor's next missing name) is watched for the
-    // folder appearing, vanishing or being replaced (`Folders`). It is armed
-    // before the folders, so a folder replaced after they are armed hints.
-    // Its first hint only says it is armed: the folders are armed and read
-    // next anyway.
+    // Watches each folder's entry in its parent (or nearest existing
+    // ancestor) for replacement (`Folders`). Armed before the folders so a
+    // later replacement hints; its first hint only means armed.
     let mut armed = false;
     let entries = cmux_config::watch::Watcher::start(dirs.clone(), move || {
         if std::mem::replace(&mut armed, true) {
@@ -907,14 +899,11 @@ fn watch(me: &Weak<Supervisor>, dirs: Vec<PathBuf>) {
     };
     let mut folders = Folders::default();
     folders.arm(&mut watcher, &dirs);
-    // Only events inside the watched app folders count. FSEvents names the
-    // real path, so a folder under a symlink (`/tmp`, a linked `~/.config`)
-    // is matched by its resolved spelling too.
+    // Match events in watched folders, also by resolved path (FSEvents
+    // names real paths: `/tmp`).
     let mut roots = watch_roots(&dirs);
-    // FSEvents reports only what changes after its stream starts, and the
-    // startup catalog (`Inner::local_prints`) was read before this thread armed it: a write in
-    // between (a loaded machine, an app saved as cmux starts) had no event
-    // and was never read. Read once more now that the watch is on.
+    // FSEvents misses writes before its stream starts, after
+    // `Inner::local_prints` read the startup catalog: read again now.
     let customize = match me.upgrade() {
         Some(supervisor) => {
             drop(supervisor.reload_local_apps_now());
@@ -928,8 +917,7 @@ fn watch(me: &Weak<Supervisor>, dirs: Vec<PathBuf>) {
         let package = |path: &Path| package_of(&roots, customize.as_deref(), path);
         let Some(burst) = next_burst(&events, &relevant, &root, &package) else { return };
         if burst.folder {
-            // Armed before the read: the read sees every file written before
-            // the new folder was watched, and the watch every write after.
+            // Armed before the read so no write falls between.
             folders.arm(&mut watcher, &dirs);
             roots = watch_roots(&dirs);
         }
@@ -938,10 +926,8 @@ fn watch(me: &Weak<Supervisor>, dirs: Vec<PathBuf>) {
     }
 }
 
-/// The package folder (as configured, the spelling `PrintsBefore::take`
-/// uses) that `path` is in: the customize folder, or the subfolder of a
-/// package folder it is under. `None` for a watched folder itself, whose
-/// event can mean any of its packages.
+/// `path`'s package folder, spelled as configured (`PrintsBefore::take`);
+/// `None` for a watched folder itself (any package).
 fn package_of(
     roots: &[(PathBuf, PathBuf)],
     customize: Option<&Path>,
@@ -962,18 +948,15 @@ fn package_of(
 enum Wake {
     /// A file event from the recursive folder watch.
     File(notify::Result<notify::Event>),
-    /// A watched folder's entry changed: it appeared, vanished or was
-    /// replaced, or a missing folder on the way to it did.
+    /// A watched folder or its missing ancestor changed entry.
     Folder,
 }
 
 /// The burst `next_burst` drained.
 struct Burst {
-    /// It held a `Wake::Folder`, or a watched folder itself was removed or
-    /// renamed: the folders are armed again.
+    /// Held `Wake::Folder` or a watched folder went: rearm.
     folder: bool,
-    /// The package folders its events name; every folder when it held a
-    /// folder hint, a lost-events signal or an event on a watched folder.
+    /// Named package folders; all for hints, lost events, root events.
     scope: Scope,
 }
 
@@ -1016,29 +999,19 @@ impl Burst {
 
 /// The local folders with a recursive watch.
 ///
-/// A kernel watch follows the folder, not its path: on Linux inotify's watch
-/// ends with the old folder (IN_DELETE_SELF, IN_IGNORED) or stays on it after
-/// a rename (IN_MOVE_SELF), so a folder deleted and made again (a `git
-/// checkout`, an editor that saves a folder by replacing it, `rm -rf` then a
-/// copy) was never watched again, and its saves were not reloaded until the
-/// daemon restarted. The folder's entry in its parent is watched instead
-/// (`cmux_config::watch`, which climbs to the nearest existing ancestor
-/// while the parent is missing too), and each of its hints arms every folder
-/// again. Its identity cannot tell whether its watch is still on: a folder
-/// deleted and made again at once often gets the freed inode number back,
-/// with no watch on it. On macOS the folder watch is notify's FSEvents,
-/// which watches a path, so it already reported the new folder; there the
-/// entry watch is cmux_config's kqueue vnode watch. Arming again restarts
-/// the FSEvents stream (once for the unwatch and once for the watch, per
-/// folder) on this thread, and the read after it covers what changed while
-/// the stream was down.
+/// A kernel watch follows the folder, not its path (inotify's ends with a
+/// deleted folder, stays on a renamed one), so a recreated folder (`git
+/// checkout`, replace-save, `rm -rf` and copy) went unwatched until restart.
+/// Instead the entry in its parent is watched (`cmux_config::watch`, up to
+/// the nearest existing ancestor) and each hint rearms every folder; inodes
+/// can't tell, as a recreated folder often reuses one. On macOS (FSEvents,
+/// kqueue entry watch) rearming restarts the stream twice per folder; the
+/// read after covers the gap.
 #[derive(Default)]
 struct Folders(HashSet<PathBuf>);
 
 impl Folders {
-    /// Watches each folder in `dirs` that exists, dropping its old watch
-    /// first: a renamed folder keeps its watch, and its events would come
-    /// under this path.
+    /// Watches each existing folder anew: a renamed one keeps its old watch.
     fn arm(&mut self, watcher: &mut impl notify::Watcher, dirs: &[PathBuf]) {
         for dir in dirs {
             if self.0.remove(dir) {
@@ -1051,10 +1024,8 @@ impl Folders {
     }
 }
 
-/// Each folder as configured and, when it differs, as resolved: the folder
-/// itself when it exists, else its parent resolved with its name (a
-/// customize folder the user has not made yet), each with the folder as
-/// configured.
+/// `(spelling, configured)` per folder: as configured and, if different,
+/// resolved (via parent when missing).
 fn watch_roots(dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     let mut roots = Vec::new();
     for dir in dirs {
@@ -1070,9 +1041,8 @@ fn watch_roots(dirs: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
     roots
 }
 
-/// Waits for a folder hint or an event that can mean a change (`is_change`),
-/// then drains the burst queued behind it, with the package folders its
-/// events name (`package`). `None` when the watch ended.
+/// Next hint or `is_change` event plus queued burst, with `package`
+/// folders; `None` once the watch ends.
 fn next_burst(
     events: &Receiver<Wake>,
     relevant: &dyn Fn(&Path) -> bool,
@@ -1095,10 +1065,8 @@ fn next_burst(
     }
 }
 
-/// Whether `event` says a watched folder itself (`root`) was removed or
-/// renamed. notify ends its own record of a deleted folder's watch only when
-/// it reads the kernel's event: read late, it can end the watch just armed
-/// on the new folder, so the folders are armed again after it.
+/// A watched `root` was removed or renamed. notify reading this late can
+/// end the new folder's fresh watch, so rearm after.
 fn folder_gone(event: &notify::Result<notify::Event>, root: &dyn Fn(&Path) -> bool) -> bool {
     use notify::event::ModifyKind;
     let Ok(event) = event else { return false };
@@ -1106,11 +1074,9 @@ fn folder_gone(event: &notify::Result<notify::Event>, root: &dyn Fn(&Path) -> bo
         && event.paths.iter().any(|path| root(path))
 }
 
-/// Whether `event` can mean a watched file changed. A read is no change:
-/// inotify reports every open, and the reload's own reads open the watched
-/// folders and files, so waking on them read again in a loop that never
-/// slept. A finished write is a change. An overflowed queue (a `Rescan` event
-/// that names no path) or a watch error may have lost events: read again.
+/// Whether `event` may mean a change. Reads don't: inotify reports opens,
+/// so the reload's own reads looped. Finished writes, `Rescan` and errors
+/// (lost events) do.
 fn is_change(event: &notify::Result<notify::Event>, relevant: &dyn Fn(&Path) -> bool) -> bool {
     let Ok(event) = event else { return true };
     if event.need_rescan() {
@@ -1124,11 +1090,9 @@ fn is_change(event: &notify::Result<notify::Event>, relevant: &dyn Fn(&Path) -> 
     event.paths.iter().any(|path| relevant(path))
 }
 
-/// Runs `work` with the calling thread at user-initiated QoS, then puts its
-/// class back (acpmux `qos::ThreadOnScreen`: an unspecified class goes back
-/// as default, the class such a thread runs at). A thread already above
-/// user-initiated (a connection carrying the person's keys,
-/// `server/input_qos.rs`) keeps its class. Off macOS it only runs `work`.
+/// Runs `work` at user-initiated QoS, then restores the class
+/// (acpmux `qos::ThreadOnScreen`); higher ones (`server/input_qos.rs`)
+/// stay. No-op off macOS.
 fn on_screen<T>(work: impl FnOnce() -> T) -> T {
     #[cfg(target_os = "macos")]
     {

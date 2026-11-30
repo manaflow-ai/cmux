@@ -1,86 +1,58 @@
-//! The agent chat's prompts on their way to the Mac: the chat twin of the terminal's
-//! [`Outbox`](crate::Outbox), and the one send queue for a prompt's text and its attachments.
+//! Agent chat prompts on their way to the Mac: the chat twin of [`Outbox`](crate::Outbox) and
+//! the one send queue for text and attachments.
 //!
 //! Leo (relayed, 2026-11-24): "we need to absolutely slam the s\*\*\* out of our transport
 //! protocols and make them bulletproof." And: "i also couldnt cancel out of the send. i need to
 //! be able to do that otherwise i cant edit or anything to retry or delete and remove."
 //!
-//! A [`PromptOutbox`] holds each prompt from the tap until the Mac answers it (a prompt's answer
-//! is its turn's end):
+//! [`PromptOutbox`] holds each prompt from tap until its turn ends:
+//! - Keyed by `promptId` for life; acpmux runs it once (`hub/mod.rs`, `{duplicate:true}`) and
+//!   every attempt after a write is a `resend`, so it never runs twice.
+//! - One write at a time, in tap order; offline prompts queue and go when the link returns.
+//! - Attachments are opaque upload ids (the phone's `AttachmentUploads`); a prompt goes once
+//!   [`PromptOutbox::uploaded`] covers all, never blocking those behind. Push never waits.
+//! - Jittered backoff [`RETRY_FIRST`]..[`RETRY_CAP`]; a returning link skips it.
+//! - Past the hold: [`PromptOutcome::NotSent`] if unwritten, else [`PromptOutcome::MaybeSent`];
+//!   unwritten ones behind it return too.
+//! - [`PromptOutbox::cancel`], [`PromptOutbox::edit`], [`PromptOutbox::retry_now`],
+//!   [`PromptOutbox::delete`] work anytime; one maybe on the Mac goes via `_acpmux/queue_remove`.
+//!   Anything taken back names uploads to cancel.
+//! - [`PromptLook`]: sent, retrying after [`RETRYING_AFTER`], failed.
 //!
-//! - **One id, for life.** A prompt is keyed by its `promptId`, made at the tap. acpmux runs a
-//!   `promptId` once (`hub/mod.rs`, `{duplicate:true}`), so every attempt carries the same id.
-//!   Once an attempt was written, every later one is a `resend` (acpmux checks its session log
-//!   too), so a prompt whose answer was lost is never run twice.
-//! - **In tap order.** One prompt is written at a time, and only the first unwritten one: a later
-//!   prompt never goes before an earlier one that has not gone yet, across any number of drops.
-//! - **Uploads first, never in the way.** A prompt carries its attachments as upload ids (opaque:
-//!   the phone's `AttachmentUploads` starts each at pick time, retries it itself and owns its
-//!   progress). The owner reports each upload's end ([`PromptOutbox::uploaded`],
-//!   [`PromptOutbox::upload_failed`]); the prompt is written only once all of its are on the Mac.
-//!   A push never waits for anything, so the composer is free at the tap; a prompt behind one
-//!   still uploading is queued at once and goes after it. Whatever takes a prompt back (cancel,
-//!   delete, an edit that drops an attachment, giving up) names the uploads to cancel.
-//! - **Offline, it waits.** While the link is down prompts queue; the link coming back sends them
-//!   at once, in order.
-//! - **Retries back off.** A write that fails or an answer that is lost goes again after a jittered, capped backoff ([`RETRY_FIRST`] doubling up to [`RETRY_CAP`]);
-//!   a link that comes back skips the wait.
-//! - **Gives up honestly.** A prompt that waited for the link longer than the hold comes back with
-//!   its text and attachments: [`PromptOutcome::NotSent`] when no attempt was written, else
-//!   [`PromptOutcome::MaybeSent`] (it may have run: the screen must not invite a second send).
-//!   Every unwritten prompt behind it comes back with it, so none goes after an earlier one that
-//!   did not.
-//! - **The person stays in charge.** Any pending prompt can be cancelled, edited, retried now or
-//!   deleted at any point ([`PromptOutbox::cancel`], [`PromptOutbox::edit`],
-//!   [`PromptOutbox::retry_now`], [`PromptOutbox::delete`]). One that never left comes back at
-//!   once; one that may have reached the Mac is taken off the Mac's queue (`_acpmux/queue_remove`)
-//!   and reported as [`PromptOutcome::MaybeSent`] when that is too late.
-//! - **A look per prompt** ([`PromptLook`]) for the chat to draw: sent from the tap on,
-//!   retrying only after [`RETRYING_AFTER`] without getting out, failed once it gave up.
-//!
-//! The outbox does no I/O and no uploading. Its owner (the phone's chat source) reports uploads'
-//! ends, asks for the next prompt to write, writes it and reports what happened.
+//! No I/O or uploading: the owner (phone chat source) reports and writes.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// The quiet window of a prompt: how long it may go with no progress at all (nothing heard from
-/// the Mac, no write taken, no upload chunk) before it comes back to the composer. Each progress
-/// starts it over, so it bounds a stall, never a send that is moving (Leo, 2026-11-24: "10s
-/// timeout for messages being sendsble is a shame. if it's making good progress, it shiukd be
-/// allowed to keep going?"). 30 s as on the Mac, where the same window was 10 s.
+/// Max no-progress time before a prompt returns; progress resets it (Leo: "10s timeout for
+/// messages being sendsble is a shame. if it's making good progress, it shiukd be allowed to
+/// keep going?").
 pub const DEFAULT_HOLD: Duration = Duration::from_secs(30);
 
-/// The first wait before a prompt goes again after the Mac said "not now" (busy, starting,
-/// restarting, ...), doubling to [`REFUSAL_RETRY_CAP`]; the Mac's own `_cmux/prompt_resend`
-/// outbox uses the same 1 s to 30 s.
+/// First "not now" retry wait, doubling to [`REFUSAL_RETRY_CAP`] (as the Mac's
+/// `_cmux/prompt_resend` outbox).
 pub const REFUSAL_RETRY_FIRST: Duration = Duration::from_secs(1);
 
 /// The longest wait between retries after a "not now".
 pub const REFUSAL_RETRY_CAP: Duration = Duration::from_secs(30);
 
-/// How long a prompt is retried through "not now" answers before the last one is taken as final:
-/// a Mac that is still busy after this is not coming back soon, and its own words go to the
-/// person.
+/// Retry "not now" this long, then the last answer is final and shown.
 pub const REFUSAL_PATIENCE: Duration = Duration::from_secs(300);
 
-/// The first retry's wait after a failed write or a lost answer (the chat's old
-/// single 500 ms re-flush). Each further failure doubles it.
+/// First retry wait after a failed write or lost answer; doubles.
 pub const RETRY_FIRST: Duration = Duration::from_millis(500);
 
 /// The longest wait between retries.
 pub const RETRY_CAP: Duration = Duration::from_secs(8);
 
-/// How long a prompt goes unwritten before it looks [`PromptLook::Retrying`]: below it a blip is
-/// invisible (Leo: "they dont need to know that it's updating before they KNOW it's updating").
+/// Leo: "they dont need to know that it's updating before they KNOW it's updating".
 pub const RETRYING_AFTER: Duration = Duration::from_secs(2);
 
-/// Prompts that gave up whose [`PromptLook::Failed`] is remembered (oldest forgotten first).
+/// Failed looks kept; oldest dropped first.
 pub const FAILED_MEMORY: usize = 64;
 
-/// The wait before retry number `attempt` (1 = the first retry), jittered by `unit` in `[0, 1]`:
-/// uniform in `[d/2, d]` where `d = RETRY_FIRST * 2^(attempt-1)`, capped at [`RETRY_CAP`]. The
-/// jitter keeps many chats that lost one link from writing to the next one in lockstep.
+/// Uniform in `[d/2, d]`, `d = RETRY_FIRST * 2^(attempt-1)` ≤ [`RETRY_CAP`]; jitter
+/// avoids lockstep retries.
 pub fn retry_delay(attempt: u32, unit: f64) -> Duration {
     let doublings = attempt.saturating_sub(1).min(16);
     let full = RETRY_FIRST.saturating_mul(1u32 << doublings).min(RETRY_CAP);
@@ -88,18 +60,15 @@ pub fn retry_delay(attempt: u32, unit: f64) -> Duration {
     full / 2 + (full / 2).mul_f64(unit)
 }
 
-/// The wait before retry number `attempt` (1 = the first) after a "not now": 1 s, 2 s, 4 s ... up
-/// to 30 s. Not jittered: the person is told this wait ([`PromptOutbox::retry_in`]).
+/// Unjittered: the person is told this wait ([`PromptOutbox::retry_in`]).
 pub fn refusal_delay(attempt: u32) -> Duration {
     let doublings = attempt.saturating_sub(1).min(16);
     REFUSAL_RETRY_FIRST.saturating_mul(1u32 << doublings).min(REFUSAL_RETRY_CAP)
 }
 
-/// Whether an error answer to a prompt only says "not now" (a just-restarted acpmux, a busy or
-/// draining one, the host's own wait, a timeout) and never "no": it is retried, not given back.
-/// Anything the daemon itself marks `origin: native` is the host or transport talking, not
-/// acpmux refusing the prompt. The markers match those of the Mac's prompt outbox
-/// (`AgentPanePromptRelay.transient`).
+/// Error says only "not now" (restarting, busy, draining, host wait, timeout): retried, not
+/// given back. `origin: native` is host/transport, not acpmux. Matches the Mac's
+/// `AgentPanePromptRelay.transient`.
 pub fn is_transient_refusal(
     origin: Option<&str>,
     code: Option<&str>,
@@ -132,15 +101,13 @@ pub fn is_transient_refusal(
 /// What the owner does after an error answer ([`PromptOutbox::refusal`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// "Not now": the prompt goes again after `retry_in` (attempt number `attempt` of the retries).
-    /// It stays on screen as sent, looking [`PromptLook::Retrying`].
+    /// "Not now": retried after `retry_in`, looking [`PromptLook::Retrying`].
     Retry { attempt: u32, retry_in: Duration },
-    /// A real refusal (or one that went on past [`REFUSAL_PATIENCE`]): the prompt is given back.
+    /// Refused, or past [`REFUSAL_PATIENCE`].
     Final(PromptDone),
 }
 
-/// What the Mac's prompt outbox says of a prompt it sends again for this phone
-/// (`_cmux/prompt_resend`, field `state`).
+/// `_cmux/prompt_resend` `state` from the Mac's outbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResendState {
     /// On the wire to acpmux.
@@ -154,7 +121,7 @@ pub enum ResendState {
 }
 
 impl ResendState {
-    /// The notice's `state` string (and `retryInMs`), or `None` for a state this does not know.
+    /// `None` for an unknown `state`.
     pub fn parse(state: &str, retry_in_ms: Option<u64>) -> Option<ResendState> {
         match state {
             "sent" => Some(ResendState::Sent),
@@ -171,15 +138,15 @@ impl ResendState {
 /// How a prompt looks on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptLook {
-    /// From the tap on, while it goes, uploads, or waits less than [`RETRYING_AFTER`].
+    /// Going, uploading, or briefly waiting.
     Sent,
-    /// Unwritten for [`RETRYING_AFTER`] or more after its uploads: the outbox keeps trying.
+    /// Long unwritten; still trying.
     Retrying,
-    /// The outbox gave up on it (past the hold, the Mac refused it, its upload failed).
+    /// Gave up (hold, refusal, upload).
     Failed,
 }
 
-/// Where one attachment's upload is, as its owner reported it (its progress is the uploader's).
+/// An upload's end, as its owner reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadState {
     /// Not reported done yet.
@@ -190,7 +157,7 @@ pub enum UploadState {
     Failed { reason: String },
 }
 
-/// One attachment of a prompt: its upload id (the uploader's) and its upload's end.
+/// An attachment: upload id and its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub id: String,
@@ -204,14 +171,13 @@ pub enum PromptOutcome {
     Sent,
     /// The Mac refused it: nothing ran. Its owner says why (the Mac's own words).
     Refused,
-    /// No attempt was written before the hold ran out: nothing ran, the text goes back.
+    /// Unwritten at hold's end; nothing ran.
     NotSent,
-    /// An attempt was written and its answer never came, or it could not be taken off the Mac's
-    /// queue: it may have run.
+    /// Written but unanswered, or not dequeued: may have run.
     MaybeSent,
     /// An attachment's upload failed: nothing was written.
     UploadFailed { reason: String },
-    /// The person cancelled it before it reached the Mac, or the Mac took it off its queue.
+    /// Cancelled before the Mac, or dequeued.
     Cancelled,
 }
 
@@ -222,14 +188,12 @@ pub struct PromptDone {
     pub outcome: PromptOutcome,
     pub text: String,
     pub attachments: Vec<Attachment>,
-    /// Its uploads not on the Mac yet, for the owner to cancel (empty for one that went).
+    /// Uploads not on the Mac, to cancel.
     pub cancel_uploads: Vec<String>,
 }
 
-/// One prompt still on its way, as the chat draws it with what the person can do to it
-/// ([`PromptOutbox::pending`]). Every pending send has an exit: Stop ([`PromptOutbox::cancel`],
-/// its text back in the composer to edit and send again) and Delete ([`PromptOutbox::delete`])
-/// at any point, and Send now ([`PromptOutbox::retry_now`]) while it waits on a backoff.
+/// A pending prompt as drawn ([`PromptOutbox::pending`]). Always Stop/Delete; Send now
+/// ([`PromptOutbox::retry_now`]) on backoff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSend {
     pub id: String,
@@ -237,24 +201,22 @@ pub struct PendingSend {
     /// Its attachments' upload ids, in order.
     pub attachments: Vec<String>,
     pub look: PromptLook,
-    /// Until it goes again after a "not now" (its own retry or the Mac's), when it waits on one.
+    /// Wait left on a "not now" retry.
     pub retry_in: Option<Duration>,
-    /// The chat shows its row: it has attachments (their upload takes a while), it waits
-    /// ([`PromptLook::Retrying`]), or it is being stopped. A text prompt that goes at once shows
-    /// no row (its bubble comes with the Mac's echo).
+    /// Row shown: attachments, waiting, or stopping. Text that goes at once relies on the
+    /// Mac's echo.
     pub shown: bool,
-    /// Send now is offered: the link is up and it is unwritten and waiting (a backoff, a "not now").
+    /// Link up, unwritten and waiting.
     pub can_send_now: bool,
-    /// It was stopped after it may have reached the Mac: the Mac's queue removal is awaited.
+    /// Awaiting the Mac's queue removal.
     pub stopping: bool,
 }
 
-/// One attempt to make: write `session/prompt` with this `promptId` and `resend`, its
-/// attachments at their Mac paths.
+/// One `session/prompt` write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptRequest {
     pub id: String,
-    /// An earlier attempt was written (or the person sent it again): acpmux checks its log.
+    /// Written before; acpmux checks its log.
     pub resend: bool,
     /// This attempt's number, from 1.
     pub attempt: u32,
@@ -265,22 +227,18 @@ pub struct PromptRequest {
 /// What a cancel (or delete, or the old half of an edit) asks of the owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CancelStep {
-    /// It never left: here it is back ([`PromptOutcome::Cancelled`]), with the uploads to cancel
-    /// in [`PromptDone::cancel_uploads`].
+    /// Never left: back as [`PromptOutcome::Cancelled`].
     Returned(PromptDone),
-    /// It may be on the Mac: send `_acpmux/queue_remove` for this `promptId` and report with
-    /// [`PromptOutbox::remove_answered`]. It is never sent again.
+    /// Send `_acpmux/queue_remove`; never resent.
     RemoveOnMac { id: String },
 }
 
 /// What an edit did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditStep {
-    /// It never left: its text and attachments are replaced in place, same id, same place.
-    /// `cancel_uploads`: uploads it had that the edit dropped and that are not on the Mac yet.
+    /// Never left: replaced in place. `cancel_uploads`: dropped, unfinished uploads.
     Edited { cancel_uploads: Vec<String> },
-    /// It may be on the Mac: the edit goes as a new prompt (`new_id`) in its place, and the old
-    /// one is to be taken off the Mac's queue (`RemoveOnMac`). `cancel_uploads` as for `Edited`.
+    /// Maybe on the Mac: edit goes as `new_id`, old one `remove`d from the Mac's queue.
     Replaced { remove: String, cancel_uploads: Vec<String> },
 }
 
@@ -292,8 +250,7 @@ enum State {
     Writing,
     /// Written: its answer (the turn's end) is awaited.
     Written,
-    /// Cancelled after it may have reached the Mac: never sent again; the Mac's queue removal is
-    /// awaited.
+    /// Maybe on the Mac; removal awaited, never resent.
     Cancelling,
 }
 
@@ -303,12 +260,9 @@ struct Entry {
     text: String,
     slots: Vec<Attachment>,
     tapped: Instant,
-    /// When it began to wait for the link (its tap, a hold, its uploads ending, the drop that
-    /// lost it): its age against the hold.
+    /// When its link wait began; hold age counts from it.
     waiting_since: Instant,
-    /// The last progress toward its send since it began to wait (bytes heard on the link while
-    /// it waits its turn, an upload chunk taken): its hold runs from the later of this and
-    /// `waiting_since`, so a send that keeps moving is never given up (Leo, 2026-11-24: "if it's
+    /// Last progress; hold runs from the later of it and `waiting_since` (Leo: "if it's
     /// making good progress, it should be allowed to keep going").
     progress_at: Option<Instant>,
     state: State,
@@ -323,7 +277,7 @@ struct Entry {
     refusals: u32,
     /// When the first of them came.
     refused_since: Option<Instant>,
-    /// The Mac's own outbox said it retries this at the instant (`_cmux/prompt_resend`).
+    /// The Mac outbox's own retry time.
     mac_retry_at: Option<Instant>,
     not_before: Option<Instant>,
     /// When the write now under way began (to know what a failed one took).
@@ -368,7 +322,7 @@ impl Entry {
     }
 }
 
-/// The uploads in `slots` not on the Mac (pending) and not in `kept`: the ones to cancel.
+/// Pending uploads not in `kept`.
 fn unfinished(slots: &[Attachment], kept: &[String]) -> Vec<String> {
     slots
         .iter()
@@ -411,9 +365,7 @@ impl PromptOutbox {
         self.link_up
     }
 
-    /// The link's state at `now`. Coming back, every queued prompt may go at once, in order (no
-    /// backoff wait for a link that is new). Going down, a prompt still uploading (and every one
-    /// behind it) begins to wait for the link now.
+    /// Up: queued prompts go at once, no backoff. Down: uploading ones start waiting.
     pub fn set_link(&mut self, up: bool, now: Instant) {
         if up && !self.link_up {
             for entry in &mut self.entries {
@@ -434,10 +386,8 @@ impl PromptOutbox {
         self.link_up = up;
     }
 
-    /// A tap on Send: `id` is its `promptId`, `attachments` its upload ids (each started by the
-    /// uploader, reported here when it ends), `resend` the intent's own flag. `tapped` places it among the others; it
-    /// waits from `tapped` when it can go at once, else from `now`. Never waits for anything.
-    /// False when a prompt with this id is already here (a second push is never a second send).
+    /// A Send tap. `tapped` orders it; it waits from `tapped` if it can go now, else `now`.
+    /// False for a known id (no second send).
     pub fn push(
         &mut self,
         id: impl Into<String>,
@@ -450,8 +400,7 @@ impl PromptOutbox {
         self.insert(id.into(), text.into(), attachments, resend, tapped, now).is_some()
     }
 
-    /// Preparation (including uploads and the previous prompt's handoff) just completed.
-    /// Keep tap order, but let this prompt spend its hold on the remaining work.
+    /// Preparation done: tap order kept, hold spent on what remains.
     pub fn push_prepared(
         &mut self,
         id: impl Into<String>,
@@ -509,10 +458,8 @@ impl PromptOutbox {
         self.entries.get_mut(index)
     }
 
-    /// The link made progress at `now` (bytes heard from the Mac, a channel bound, a write
-    /// taken): every unwritten prompt waiting its turn behind it is still moving, so its hold
-    /// starts over from `now`. One whose own write failed since it last took is not helped by
-    /// other traffic: it keeps its wait until a write of its own takes.
+    /// Link progress: holds of queued prompts restart, except ones whose own write failed
+    /// until a write of theirs takes.
     pub fn progressed(&mut self, now: Instant) {
         for entry in self.entries.iter_mut().filter(|e| e.state == State::Queued && e.failures == 0)
         {
@@ -522,8 +469,7 @@ impl PromptOutbox {
         }
     }
 
-    /// The upload `upload` took a chunk at `now`: the prompt holding it is moving, so its hold
-    /// starts over from `now`. An id no unwritten prompt holds is ignored.
+    /// An upload chunk restarts its prompt's hold; unknown ids ignored.
     pub fn upload_progressed(&mut self, upload: &str, now: Instant) {
         for entry in self.entries.iter_mut().filter(|e| {
             e.state == State::Queued
@@ -535,9 +481,7 @@ impl PromptOutbox {
         }
     }
 
-    /// The upload `upload` ended on the Mac at `mac_path`. When it was a prompt's last, that
-    /// prompt (and every one queued behind it) begins to wait for the link now. An id no prompt
-    /// holds (cancelled, or reported twice) is ignored.
+    /// An upload ended; a prompt's last starts its (and later ones') link wait. Unknown ids ignored.
     pub fn uploaded(&mut self, upload: &str, mac_path: impl Into<String>, now: Instant) {
         let mac_path = mac_path.into();
         let mut finished = None;
@@ -559,9 +503,7 @@ impl PromptOutbox {
         }
     }
 
-    /// The uploader gave up on `upload` (after its own retries) with `reason`: the unwritten
-    /// prompt holding it gives up ([`PromptOutcome::UploadFailed`], nothing written), naming its
-    /// other uploads to cancel. `None` when no unwritten prompt holds it.
+    /// Its unwritten prompt gives up ([`PromptOutcome::UploadFailed`]); `None` if none.
     pub fn upload_failed(&mut self, upload: &str, reason: impl Into<String>) -> Option<PromptDone> {
         let reason = reason.into();
         let index = self.entries.iter().position(|e| {
@@ -576,18 +518,15 @@ impl PromptOutbox {
         Some(entry.done(PromptOutcome::UploadFailed { reason }))
     }
 
-    /// The next prompt to write: the first unwritten one whose uploads are done (one still
-    /// uploading never holds back those behind it), when the link is up, nothing else is
-    /// being written, its retry wait is over and it is within the hold (one
-    /// past it is for [`expire`](Self::expire), never sent behind the person's back).
+    /// First unwritten prompt with uploads done, if link up, nothing writing, backoff over,
+    /// within hold (else for [`expire`](Self::expire)).
     pub fn next_request(&mut self, now: Instant) -> Option<PromptRequest> {
         if !self.link_up || self.entries.iter().any(|e| e.state == State::Writing) {
             return None;
         }
         let hold = self.hold;
-        // A prompt still waiting on its uploads does not hold back the ones behind it: text
-        // sent after a picked video goes now, and the video's prompt follows once its uploads
-        // are on the Mac (Leo, 2026-11-24: a send must never sit blocked behind a load).
+        // Uploading prompts don't block later ones (Leo, 2026-11-24: a send must never sit
+        // blocked behind a load).
         let entry = self.entries.iter_mut().find(|e| e.state == State::Queued && e.uploaded())?;
         if entry.not_before.is_some_and(|at| now < at)
             || now.saturating_duration_since(entry.stalled_since()) >= hold
@@ -614,8 +553,7 @@ impl PromptOutbox {
         })
     }
 
-    /// The prompt's write took: its answer is awaited. From now on every attempt is a resend.
-    /// A write taking is progress for the ones waiting behind it: call [`progressed`](Self::progressed).
+    /// Write took: resends from now. Also call [`progressed`](Self::progressed).
     pub fn wrote(&mut self, id: &str) {
         if let Some(entry) = self.entry_mut(id) {
             entry.resend = true;
@@ -627,13 +565,9 @@ impl PromptOutbox {
         }
     }
 
-    /// The prompt's write failed (the link did not take it): it goes again after a backoff. The
-    /// window counts only time without a usable link, never the tap, an upload or a slow write
-    /// (a write on a ready link can take longer than the hold, and would bounce at once as
-    /// unreachable though the Mac was there). So the first failure ages its wait from `now`, and
-    /// a later one moves the wait on by what the failed write took, never restarts it: a write
-    /// that fails at once on a link that still says ready keeps its age and comes back after
-    /// the hold instead of being held for good.
+    /// Write failed: retry after backoff. The hold counts only linkless time (a slow write
+    /// mustn't bounce as unreachable): first failure ages from `now`, later ones add the
+    /// write's time, so instant failures still expire.
     pub fn write_failed(&mut self, id: &str, now: Instant) {
         if let Some(entry) = self.entry_mut(id) {
             let took =
@@ -645,8 +579,7 @@ impl PromptOutbox {
         self.requeue(id, now, false);
     }
 
-    /// The prompt was written and its answer was lost (the link dropped first): it may have run,
-    /// so it goes again as a resend, waiting from `now`.
+    /// Answer lost: may have run; resent, waiting from `now`.
     pub fn lost(&mut self, id: &str, now: Instant) {
         if let Some(entry) = self.entry_mut(id) {
             entry.resend = true;
@@ -669,15 +602,14 @@ impl PromptOutbox {
         entry.not_before = Some(now + retry_delay(entry.failures, unit));
     }
 
-    /// The Mac answered the prompt (its turn ended, or `{duplicate:true}`): sent, even one the
-    /// person cancelled too late.
+    /// The Mac answered (turn ended, or `{duplicate:true}`): sent, even if cancelled too late.
     pub fn answered(&mut self, id: &str) -> Option<PromptDone> {
         let index = self.entries.iter().position(|e| e.id == id)?;
         let entry = self.entries.remove(index)?;
         Some(entry.done(PromptOutcome::Sent))
     }
 
-    /// The Mac refused the prompt (an error answer: nothing ran). Its text goes back.
+    /// The Mac refused (error answer, nothing ran); its text goes back.
     pub fn refused(&mut self, id: &str) -> Option<PromptDone> {
         let index = self.entries.iter().position(|e| e.id == id)?;
         let entry = self.entries.remove(index)?;
@@ -685,13 +617,10 @@ impl PromptOutbox {
         Some(entry.done(PromptOutcome::Refused))
     }
 
-    /// The Mac answered the prompt with an error: `transient` (see [`is_transient_refusal`]) says
-    /// it only said "not now". Nothing ran either way. A "not now" is not final: the prompt goes
-    /// again after [`refusal_delay`] (1 s doubling to 30 s), its quiet window starting over at that
-    /// retry (the Mac answered, so the link is moving), and it looks [`PromptLook::Retrying`].
-    /// Only a real refusal, or "not now" answers that went on for [`REFUSAL_PATIENCE`], give the
-    /// prompt back ([`Refusal::Final`], the same as [`refused`](Self::refused)). `None` when `id`
-    /// is not here.
+    /// An error answer; nothing ran. `transient` ([`is_transient_refusal`]) means "not now":
+    /// retry after [`refusal_delay`] (1 s doubling to 30 s), quiet window restarting, looking
+    /// [`PromptLook::Retrying`]. A real refusal, or "not now" past [`REFUSAL_PATIENCE`], gives it
+    /// back ([`Refusal::Final`], as [`refused`](Self::refused)). `None` when `id` is not here.
     pub fn refusal(&mut self, id: &str, transient: bool, now: Instant) -> Option<Refusal> {
         let entry = self.entries.iter_mut().find(|e| e.id == id)?;
         let since = *entry.refused_since.get_or_insert(now);
@@ -712,12 +641,10 @@ impl PromptOutbox {
         Some(Refusal::Retry { attempt: entry.refusals, retry_in })
     }
 
-    /// The Mac's own prompt outbox told this phone what became of the prompt it sends again
-    /// (`_cmux/prompt_resend`). Sent and accepted: it is on the Mac, its answer is awaited (the
-    /// Mac's outbox owns the resend, so this one does not write it too). Retrying: the Mac goes
-    /// again after `retry_in`, and the prompt looks [`PromptLook::Retrying`] meanwhile. Refused:
-    /// final, [`Some`] with the prompt back. Each notice is a word from the Mac, so the quiet
-    /// window starts over.
+    /// The Mac's prompt outbox reports on a resent prompt (`_cmux/prompt_resend`). Accepted:
+    /// awaits its answer (the Mac owns the resend). Retrying: Mac goes again after `retry_in`,
+    /// looking [`PromptLook::Retrying`]. Refused: final, [`Some`] with the prompt. Each notice
+    /// restarts the quiet window.
     pub fn resend_notice(
         &mut self,
         id: &str,
@@ -753,8 +680,7 @@ impl PromptOutbox {
         None
     }
 
-    /// How long until the prompt `id` goes again after a "not now" (its own retry, or the Mac's
-    /// outbox's), for the chat to say; `None` when it is not waiting on one.
+    /// Time until `id` retries after a "not now" (ours or the Mac outbox's); `None` if not waiting.
     pub fn retry_in(&self, id: &str, now: Instant) -> Option<Duration> {
         let entry = self.entries.iter().find(|e| e.id == id)?;
         let at = match entry.state {
@@ -765,9 +691,8 @@ impl PromptOutbox {
         Some(at.saturating_duration_since(now))
     }
 
-    /// The person cancels the prompt `id`, at any point. One that never left comes back at once
-    /// ([`CancelStep::Returned`]) with its uploads to cancel; one that may be on the Mac is never sent
-    /// again and is to be taken off the Mac's queue ([`CancelStep::RemoveOnMac`]).
+    /// Cancel `id` anytime. Never left: returned at once ([`CancelStep::Returned`]) with uploads
+    /// to cancel; maybe on the Mac: never resent, removed there ([`CancelStep::RemoveOnMac`]).
     pub fn cancel(&mut self, id: &str) -> Option<CancelStep> {
         let index = self.entries.iter().position(|e| e.id == id)?;
         let entry = self.entries.get_mut(index)?;
@@ -779,27 +704,23 @@ impl PromptOutbox {
         Some(CancelStep::Returned(entry.done(PromptOutcome::Cancelled)))
     }
 
-    /// The Mac's answer to `_acpmux/queue_remove` for a cancelled prompt: `removed` it from its
-    /// queue ([`PromptOutcome::Cancelled`]), or could not (it ran or is running:
-    /// [`PromptOutcome::MaybeSent`]).
+    /// Mac's `_acpmux/queue_remove` answer: `removed` ([`PromptOutcome::Cancelled`]) or ran/running
+    /// ([`PromptOutcome::MaybeSent`]).
     pub fn remove_answered(&mut self, id: &str, removed: bool) -> Option<PromptDone> {
         let index = self.entries.iter().position(|e| e.id == id && e.state == State::Cancelling)?;
         let entry = self.entries.remove(index)?;
         Some(entry.done(if removed { PromptOutcome::Cancelled } else { PromptOutcome::MaybeSent }))
     }
 
-    /// Delete: a cancel whose text the owner does not hand back, and its failed look forgotten
-    /// (also for one already given up).
+    /// A cancel without handing text back; forgets its failed look (even if given up).
     pub fn delete(&mut self, id: &str) -> Option<CancelStep> {
         self.forget(id);
         self.cancel(id)
     }
 
-    /// The person edits the prompt `id`: new `text` and `attachments` (upload ids; ones it had
-    /// keep their uploads, the step names dropped ones to cancel). One that never left is edited in place
-    /// ([`EditStep::Edited`]); one that may be on the Mac is cancelled there and the edit goes as
-    /// the new prompt `new_id` in its place ([`EditStep::Replaced`]). `None` when `id` is not
-    /// here.
+    /// Edit `id` (`attachments`: upload ids; dropped ones named to cancel). Never left: edited in
+    /// place ([`EditStep::Edited`]); maybe on the Mac: cancelled there, edit sent as `new_id`
+    /// ([`EditStep::Replaced`]). `None` if `id` is not here.
     pub fn edit(
         &mut self,
         id: &str,
@@ -849,7 +770,7 @@ impl PromptOutbox {
         Some(EditStep::Replaced { remove: id.to_owned(), cancel_uploads })
     }
 
-    /// The person asks it to go now: its retry wait ends and its hold starts over. False when `id` is not an unwritten prompt here.
+    /// Send now: ends retry wait, restarts hold. False if `id` is not an unwritten prompt.
     pub fn retry_now(&mut self, id: &str, now: Instant) -> bool {
         let Some(entry) = self.entry_mut(id) else { return false };
         if entry.state != State::Queued {
@@ -863,10 +784,8 @@ impl PromptOutbox {
         true
     }
 
-    /// Unwritten prompts past the hold: when any is, every unwritten one comes back, in tap
-    /// order (none goes after an earlier one that did not). One being written waits for its
-    /// write; written ones wait for their answers. While the link is up a prompt still uploading
-    /// (and every one behind it) is not waiting for the link, so it is not due.
+    /// If any unwritten prompt is past the hold, all unwritten ones return in tap order. Being
+    /// written or written ones wait. With link up, an uploading prompt (and those behind) is not due.
     pub fn expire(&mut self, now: Instant) -> Vec<PromptDone> {
         let hold = self.hold;
         let link_up = self.link_up;
@@ -886,7 +805,7 @@ impl PromptOutbox {
         self.take_where(|e| e.state == State::Queued)
     }
 
-    /// Gives up on the prompt `id` now and on every unwritten prompt after it, in tap order.
+    /// Gives up on `id` and every later unwritten prompt, in tap order.
     pub fn give_up_from(&mut self, id: &str) -> Vec<PromptDone> {
         let Some(index) = self.entries.iter().position(|e| e.id == id) else { return Vec::new() };
         let mut position = 0usize;
@@ -897,8 +816,7 @@ impl PromptOutbox {
         })
     }
 
-    /// Every unwritten prompt that never left, out of this outbox now (the chat's next source
-    /// takes them over), in tap order with when each was tapped.
+    /// Removes never-sent prompts for the chat's next source, in tap order with tap times.
     pub fn drain_unwritten(&mut self) -> Vec<(String, Instant)> {
         let mut out = Vec::new();
         self.entries.retain(|e| {
@@ -934,11 +852,10 @@ impl PromptOutbox {
         done
     }
 
-    /// How the prompt `id` looks at `now`. One this outbox does not hold (answered, cancelled, or
-    /// never here) looks sent.
+    /// `id`'s look at `now`; one not held (answered, cancelled, unknown) looks sent.
     pub fn look(&self, id: &str, now: Instant) -> PromptLook {
         if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
-            // A "not now" from the Mac shows at once: it is the Mac's own word that it goes again.
+            // Mac's "not now" shows at once: its own word it retries.
             let not_now = (entry.state == State::Queued && entry.refusals > 0)
                 || (entry.state == State::Written && entry.mac_retry_at.is_some());
             let waiting = not_now
@@ -960,7 +877,7 @@ impl PromptOutbox {
         self.failed.retain(|f| f != id);
     }
 
-    /// When something is next due: an unwritten prompt's hold, or (link up) the first one's retry. `None` when nothing waits.
+    /// Next due: an unwritten hold, or (link up) the first retry. `None` if nothing waits.
     pub fn next_wake(&self, now: Instant) -> Option<Duration> {
         let mut wake: Option<Instant> = None;
         let mut first_queued = true;
@@ -993,8 +910,7 @@ impl PromptOutbox {
             .map(|at| at.saturating_duration_since(now))
     }
 
-    /// Every prompt still on its way, in tap order, with the actions each has (Stop, Delete,
-    /// Send now): the chat's pending rows. Nothing here ever lacks an exit.
+    /// The chat's pending rows, in tap order, each with actions (Stop, Delete, Send now); none lacks an exit.
     pub fn pending(&self, now: Instant) -> Vec<PendingSend> {
         self.entries
             .iter()

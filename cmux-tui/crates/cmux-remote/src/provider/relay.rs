@@ -53,9 +53,8 @@ use credential_read::*;
 use errors::*;
 use liveness::retry_after_of;
 
-/// The last [`CREDENTIAL_COMMAND_STDERR_TAIL_BYTES`] a credential command
-/// wrote to stderr, read while it runs so a full pipe never stalls it. The
-/// reader stops with the source: it is aborted on drop.
+/// Stderr tail ([`CREDENTIAL_COMMAND_STDERR_TAIL_BYTES`]), read live
+/// so a full pipe can't stall; drop aborts.
 struct StderrTail {
     tail: Arc<std::sync::Mutex<VecDeque<u8>>>,
     task: Option<tokio::task::JoinHandle<()>>,
@@ -82,9 +81,7 @@ impl StderrTail {
         Self { tail, task }
     }
 
-    /// `; stderr: …` with [`stderr_summary`] of the tail, or nothing when it
-    /// was empty. Waits briefly for the reader to drain what an exited
-    /// command wrote.
+    /// `; stderr: …` via [`stderr_summary`], or empty. Briefly drains first.
     async fn describe(&mut self) -> String {
         if let Some(task) = &mut self.task
             && tokio::time::timeout(Duration::from_millis(100), task).await.is_ok()
@@ -137,29 +134,20 @@ type RelayCircuitStream = SplitStream<RelaySocket>;
 
 const MAX_RELAY_CREDENTIAL_BYTES: usize = 4 * 1024;
 const MAX_RELAY_CONTROL_MESSAGE_BYTES: usize = 16 * 1024;
-/// How long one relay WebSocket may take to open (TCP, TLS and the
-/// upgrade). The relay answers an upgrade in well under a second; a socket
-/// that dies silently mid-open (a Cloud machine whose network is settling
-/// just after a restore) would otherwise hold the caller forever. A daemon's
-/// registration held that way logs nothing and never retries, so every dial
-/// parks on the relay until the daemon restarts (65 s in one measured cold
-/// start). Past this, the open fails as a retryable transport error.
+/// Bound on opening a relay WebSocket (TCP, TLS, upgrade; normally <1 s).
+/// A socket dying mid-open (Cloud machine just restored) held a daemon's
+/// registration silently forever; dials parked till restart (65 s cold
+/// start). Then: retryable transport error.
 pub(crate) const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_CREDENTIAL_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-/// The bound on one callback credential fetch ([`RelayCredentialSource::callback`]). A
-/// callback asks a platform for a ticket (the hub carrier's `POST /v1/mesh/carrier`, itself
-/// bounded at 30 s); one that never answers (a mint that stalls) would hold a registration in
-/// `Registering` forever. Past this the fetch fails as a credential source failure, which the
-/// registration reports as [`RegistrationState::CredentialUnavailable`] and retries.
+/// Bound on a [`RelayCredentialSource::callback`] fetch (hub carrier's
+/// `POST /v1/mesh/carrier`, 30 s), so a stalled mint can't pin `Registering`;
+/// then [`RegistrationState::CredentialUnavailable`], retried.
 pub const CREDENTIAL_CALLBACK_TIMEOUT: Duration = Duration::from_secs(35);
-/// A daemon's relay ticket command's timeout ([`RelayCredentialSource::daemon_command`]).
-/// A Cloud machine's command (`cmux host cloud carrier-ticket`) waits up to
-/// 30 s for the Cloud agent's answer and then exits with its own error code;
-/// this leaves it 5 s more to start and exit, so a slow answer that still
-/// comes is used, not killed at 10 s and asked for again.
+/// [`RelayCredentialSource::daemon_command`] timeout: `cmux host cloud
+/// carrier-ticket` waits 30 s for the Cloud agent, plus 5 s to start/exit.
 pub const DAEMON_TICKET_COMMAND_TIMEOUT: Duration = Duration::from_secs(35);
-/// How much of a failed credential command's stderr its error keeps: the
-/// last bytes, where the reason usually is.
+/// Kept stderr tail of a failed command; reasons sit last.
 const CREDENTIAL_COMMAND_STDERR_TAIL_BYTES: usize = 2 * 1024;
 /// Every credential source error starts with this.
 const CREDENTIAL_SOURCE_ERROR_PREFIX: &str = "relay credential source ";
@@ -169,13 +157,9 @@ const RELAY_BATCH_HEADER_BYTES: usize = 8;
 const RELAY_BATCH_ENTRY_HEADER_BYTES: usize = 4;
 const MAX_RELAY_BATCH_FRAMES: usize = 32;
 const RELAY_BATCH_QUEUE_FRAMES: usize = 128;
-// A batched sender lingers to fill a batch only after this many consecutive
-// sends each began within RELAY_BURST_LINGER of the previous one finishing.
-// A flood builds that streak within microseconds; typed input at human pace,
-// its echo and their acknowledgements do not. Interactive frames wait on the
-// timer (at most RELAY_BURST_LINGER per hop, as every frame did before) only
-// while the sender is saturated or a request-response loop runs faster than
-// one round trip per RELAY_BURST_LINGER.
+// Linger to fill a batch only after this many back-to-back sends, each
+// within RELAY_BURST_LINGER of the last finishing. Floods get there in
+// microseconds; typing, echoes and acks don't, so they skip the timer.
 const RELAY_BURST_SENDS: usize = 4;
 const RELAY_BURST_LINGER: Duration = Duration::from_millis(1);
 const MAX_RELAY_INCOMING_TASKS: usize = 64;
@@ -186,20 +170,15 @@ type BoundCredentialFuture =
     Pin<Box<dyn Future<Output = Result<BoundCredential, ()>> + Send + 'static>>;
 type BoundCredentialCallback = dyn Fn() -> BoundCredentialFuture + Send + Sync + 'static;
 
-/// A relay ticket and the CarrierGrant it was minted beside
-/// ([`RelayCredentialSource::bound_callback`]). A Connect presents the grant
-/// with the ticket, and the relay admits a ticket that names its grant only
-/// with that grant (cmuxterm-hq#19075).
+/// Ticket plus its CarrierGrant; the relay admits a grant-naming
+/// ticket only with it (cmuxterm-hq#19075).
 pub struct BoundCredential {
     pub ticket: Zeroizing<String>,
     pub grant: Option<Zeroizing<String>>,
 }
 
-/// A refreshable source for short-lived relay provider credentials.
-///
-/// The source is queried before each provider-authenticated WebSocket and each
-/// register/connect authentication attempt. Clones share callback state but do
-/// not cache returned credentials.
+/// Short-lived relay credentials, fetched before every authentication.
+/// Clones share callback state; nothing is cached.
 #[derive(Clone)]
 pub struct RelayCredentialSource {
     inner: Arc<RelayCredentialSourceInner>,
@@ -223,25 +202,20 @@ struct CommandCredentialSource {
 struct RelayCredential(Zeroizing<String>);
 
 impl RelayCredentialSource {
-    /// Keep using one credential. This is the compatibility path used by the
-    /// existing `ticket` config fields.
+    /// One fixed credential (legacy `ticket` config).
     pub fn static_ticket(ticket: impl Into<String>) -> Result<Self, ProviderError> {
         let credential = RelayCredential::parse(ticket.into())?;
         Ok(Self { inner: Arc::new(RelayCredentialSourceInner::Static(credential)) })
     }
 
-    /// Read the credential afresh from a UTF-8 file on every authentication.
-    /// One trailing newline is accepted through surrounding whitespace trim.
+    /// Reread a UTF-8 file per auth; surrounding whitespace is trimmed.
     pub fn file(path: impl Into<PathBuf>) -> Self {
         Self { inner: Arc::new(RelayCredentialSourceInner::File(path.into())) }
     }
 
-    /// Execute an argv-based command without a shell on every authentication.
-    /// The credential is read from stdout and never appears in an error. When
-    /// the command fails or times out, its error carries the exit status and a
-    /// summary of the last [`CREDENTIAL_COMMAND_STDERR_TAIL_BYTES`] of its
-    /// stderr: the byte length and the error codes in it
-    /// ([`stderr_summary`]), never its free text.
+    /// Run argv (no shell) per auth; stdout is the credential, never in an
+    /// error. Failures carry exit status and [`stderr_summary`]: byte length
+    /// and error codes, never free text.
     pub fn command<I, S>(program: impl Into<OsString>, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -250,8 +224,7 @@ impl RelayCredentialSource {
         Self::command_with_timeout(program, args, DEFAULT_CREDENTIAL_COMMAND_TIMEOUT)
     }
 
-    /// [`RelayCredentialSource::command`] for a daemon's own relay
-    /// registration, with [`DAEMON_TICKET_COMMAND_TIMEOUT`].
+    /// `command` with [`DAEMON_TICKET_COMMAND_TIMEOUT`].
     pub fn daemon_command<I, S>(program: impl Into<OsString>, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -278,9 +251,8 @@ impl RelayCredentialSource {
         }
     }
 
-    /// Invoke an async broker callback on every authentication. Callback error
-    /// details are intentionally discarded so broker responses cannot leak
-    /// secrets through transport error strings.
+    /// Await a broker callback per auth; its error details are dropped so
+    /// secrets can't leak.
     pub fn callback<F, Fut, E>(callback: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -294,10 +266,8 @@ impl RelayCredentialSource {
         Self { inner: Arc::new(RelayCredentialSourceInner::Callback(callback)) }
     }
 
-    /// [`RelayCredentialSource::callback`] whose answer also carries the
-    /// CarrierGrant the ticket was minted beside: each client Connect presents
-    /// it. Every other use of the credential (a control socket's
-    /// authentication) takes the ticket alone.
+    /// A callback also returning the CarrierGrant each client Connect
+    /// presents; other uses take the ticket alone.
     pub fn bound_callback<F, Fut, E>(callback: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -311,8 +281,7 @@ impl RelayCredentialSource {
         Self { inner: Arc::new(RelayCredentialSourceInner::BoundCallback(callback)) }
     }
 
-    /// True when each fetch may return a new credential: a registration renews
-    /// its ticket before it expires only from such a source.
+    /// Fetches may change: only then does a registration pre-renew.
     fn renews(&self) -> bool {
         !matches!(&*self.inner, RelayCredentialSourceInner::Static(_))
     }
@@ -321,8 +290,7 @@ impl RelayCredentialSource {
         self.fetch_with_grant().await.map(|(credential, _)| credential)
     }
 
-    /// The credential and, from a [`Self::bound_callback`], the grant it was
-    /// minted beside.
+    /// Plus a [`Self::bound_callback`]'s grant.
     async fn fetch_with_grant(
         &self,
     ) -> Result<(RelayCredential, Option<Zeroizing<String>>), ProviderError> {
@@ -393,9 +361,8 @@ impl RelayCredential {
         self.0.as_str()
     }
 
-    /// How long a signed ticket (`v2.<claims>.<signature>`) lives, read from its
-    /// claims, which are not secret: the relay checks the signature, this only
-    /// schedules the renewal. None for an opaque ticket.
+    /// Lifetime from a `v2.` ticket's public claims (renewal timing
+    /// only); None if opaque.
     fn lifetime(&self) -> Option<Duration> {
         use base64::Engine as _;
         let mut parts = self.expose().split('.');
@@ -418,14 +385,10 @@ impl fmt::Debug for RelayCredential {
     }
 }
 
-/// How a relay's `wss` and `relay+do` connections leave this machine: their
-/// TLS trust and their proxy. The default trusts the platform's roots (and
-/// `SSL_CERT_FILE`/`SSL_CERT_DIR`), as every relay connection did before, and
-/// follows the system's proxy for the relay's URL (`provider::proxied`: PAC on
-/// macOS, `https_proxy` elsewhere; direct when the system says direct);
-/// [`RelayTls::with_root_certificates`] trusts only the given roots and
-/// [`RelayTls::with_proxy`] names the proxy, so a caller (a test's own CA and
-/// proxy) needs no process-wide environment.
+/// TLS trust and proxy for relay `wss`/`relay+do` connections.
+/// Default: platform roots, `SSL_CERT_FILE`/`SSL_CERT_DIR`, and the
+/// system proxy (`provider::proxied`: macOS PAC, else `https_proxy`).
+/// [`RelayTls::with_root_certificates`]/[`RelayTls::with_proxy`]: no env.
 #[derive(Clone, Default)]
 pub struct RelayTls {
     client_config: Option<Arc<rustls::ClientConfig>>,
@@ -457,9 +420,8 @@ impl RelayTls {
         Ok(Self { client_config: Some(Arc::new(config)), ..Self::default() })
     }
 
-    /// Go out through `proxy` instead of the system's proxy settings
-    /// (`ProxyConfig::Direct` never proxies; `Fixed` always does, loopback too).
-    /// The result records its own outer path, apart from the trust it came from.
+    /// Use `proxy`, not the system's (`Fixed` proxies loopback too);
+    /// records its own outer path.
     #[must_use]
     pub fn with_proxy(mut self, proxy: cmux_proxy::ProxyConfig) -> Self {
         self.proxy = proxy;
@@ -467,8 +429,7 @@ impl RelayTls {
         self
     }
 
-    /// How the last relay connection made with this trust (or a clone of it)
-    /// went out: through which proxy, and whether its TLS was inspected.
+    /// Last connection's (clones too) proxy and TLS inspection.
     pub fn outer_path(&self) -> Option<crate::observability::OuterPathSnapshot> {
         self.outer.snapshot()
     }
@@ -531,20 +492,14 @@ pub struct RelayProvider {
     config: RelayClientConfig,
     credentials: RelayCredentialSource,
     tls: RelayTls,
-    /// When set, a lane's allocation waits until this instant instead of
-    /// `control_timeout`: a Connect the relay parks until the daemon
-    /// registers then follows its caller's one deadline.
+    /// Allocation deadline replacing `control_timeout` for parked Connects.
     allocation_deadline: Option<Instant>,
-    /// When set, a first connect's lane waits this long, not
-    /// `control_timeout`, for the daemon to join its circuit once the relay
-    /// allocated it ([`RelayProvider::with_peer_join_wait`]).
+    /// Daemon join wait ([`RelayProvider::with_peer_join_wait`]).
     peer_join_wait: Option<Duration>,
-    /// Whether a first lane's Connect is early ([`RelayProvider::with_early_connect`]).
+    /// [`RelayProvider::with_early_connect`].
     early_connect: bool,
-    /// When set, a lane allocated before any other lane of its group waits
-    /// no later than this: the first lane is the one a relay parks for a
-    /// daemon that has not registered, and a caller may give up on that park
-    /// sooner than on its whole deadline.
+    /// Cap on the group's first lane's wait: the one a relay parks for an
+    /// unregistered daemon, which a caller may abandon early.
     first_allocation_deadline: Option<Instant>,
 }
 
@@ -575,45 +530,33 @@ impl RelayProvider {
         })
     }
 
-    /// Wait for each lane's allocation until `deadline` rather than for
-    /// `control_timeout`. A relay may park a Connect until the machine's
-    /// daemon registers (`RelayControl::Parked`); this lets that wait follow
-    /// the caller's remaining deadline. It applies to the first connect
-    /// (generation 0) only: a resume's allocation, and every other control
-    /// step, keeps `control_timeout`.
+    /// Generation 0 allocations wait until `deadline`, not `control_timeout`:
+    /// a relay may park them until the daemon registers (`RelayControl::Parked`).
+    /// Resumes keep `control_timeout`.
     pub fn with_allocation_deadline(mut self, deadline: Instant) -> Self {
         self.allocation_deadline = Some(deadline);
         self
     }
 
-    /// Wait `wait`, not `control_timeout`, for the daemon to join a circuit
-    /// the relay allocated, so a lane whose daemon never joins is given up
-    /// for a new allocation (a new circuit and a new `Incoming`) instead of
-    /// held to `control_timeout`. A daemon that joins does so in about a
-    /// second of its `Incoming`. It applies to the first connect (generation
-    /// 0) only, as [`Self::with_allocation_deadline`] does; connecting the
-    /// circuit's socket keeps its own bound.
+    /// Give the daemon `wait`, not `control_timeout`, to join an allocated
+    /// circuit, then reallocate (new circuit, new `Incoming`). Joins take ~1 s.
+    /// Generation 0 only; the socket connect keeps its bound.
     pub fn with_peer_join_wait(mut self, wait: Duration) -> Self {
         self.peer_join_wait = Some(wait);
         self
     }
 
-    /// Send a first lane's inline Connect and hand its socket back as the link at once, the
-    /// Connect's `Ready` read by the link's first receive, so the caller's first frame (Noise
-    /// msg1) rides right behind the Connect rather than a round trip after it. A relay that
-    /// answers `Allocated` (no Standby free) fails the link with [`EARLY_CONNECT_NOT_INLINE`],
-    /// and the caller dials again with this off. Default: `CMUX_RELAY_EARLY_CONNECT=1` (off).
+    /// Link = socket after a first lane's inline Connect (Noise msg1 skips
+    /// a round trip; first receive reads `Ready`). `Allocated` fails with
+    /// [`EARLY_CONNECT_NOT_INLINE`]: redial off. `CMUX_RELAY_EARLY_CONNECT=1`.
     pub fn with_early_connect(mut self, on: bool) -> Self {
         self.early_connect = on;
         self
     }
 
-    /// Wait for a group's first allocation no later than `deadline` (nor
-    /// later than the allocation deadline). Only the lanes opened before one
-    /// of the group's lanes is allocated wait for it: a relay parks a Connect
-    /// only while the machine's daemon has not registered, so once one lane
-    /// is allocated the later ones wait the allocation deadline in full,
-    /// however long the first one took.
+    /// Cap a group's first allocation wait at `deadline`. Relays park only
+    /// before the daemon registers, so lanes opened after one is allocated
+    /// wait the full allocation deadline.
     pub fn with_first_allocation_deadline(mut self, deadline: Instant) -> Self {
         self.first_allocation_deadline = Some(deadline);
         self
@@ -655,11 +598,9 @@ impl TransportProvider for RelayProvider {
         let framing = RelayCircuitFraming::for_route(&route);
         let endpoint =
             relay_websocket_url(&request.endpoint, &self.config.slot, RelayRole::Client)?;
-        // An inline circuit (relay_standby.rs) carries its frames on this socket, so it takes
-        // a circuit's message limit, not a control socket's.
+        // Inline circuit (relay_standby.rs): circuit's limit.
         let limit = framing.websocket_message_limit(self.config.maximum_frame_bytes);
-        // A redial takes the standby socket the dial before left open (`relay_dial_standby.rs`;
-        // off by default), then leaves one for the next.
+        // Take and leave a standby socket (`relay_dial_standby.rs`).
         let standby = dial_standby::dial_standby_wanted();
         let taken = if standby { dial_standby::take(&endpoint, limit).await } else { None };
         let control = match taken {
@@ -706,12 +647,9 @@ struct RelayLinkGroup {
     peer_join_wait: Option<Duration>,
     first_allocation_deadline: Option<Instant>,
     early_connect: bool,
-    /// Whether one of this group's lanes has been allocated: from then on no
-    /// lane waits the first allocation's deadline.
+    /// Set: no lane waits the first allocation's cap.
     allocated: AtomicBool,
-    // An allocation temporarily takes ownership of the control socket. If the
-    // allocation future is cancelled, the socket is dropped while this slot
-    // remains empty, so a later attempt cannot consume a stale response.
+    // Allocation takes the socket; a cancel leaves it empty: no stale reply.
     control: Mutex<Option<RelaySocket>>,
     closed: AtomicBool,
 }
@@ -757,8 +695,7 @@ enum RelayCircuitSender {
 struct RelayCircuitReceiver {
     stream: RelayCircuitStream,
     pending: VecDeque<Bytes>,
-    /// An early Connect's lane and generation (`RelayProvider::with_early_connect`): the socket's
-    /// first answer is still to come, and only its `Ready` makes this the circuit.
+    /// Early Connect's lane/generation: its `Ready` is still to come.
     awaiting: Option<(LaneToken, u64)>,
 }
 
@@ -800,8 +737,7 @@ impl RelayCircuitLink {
         }
     }
 
-    /// This circuit before the relay answered its early Connect: the first receive reads the
-    /// `Ready` for `lane` and `generation` (or fails on `Allocated`) before any frame.
+    /// First receive reads `lane`/`generation`'s `Ready` (fails on `Allocated`).
     fn awaiting_ready(mut self, lane: LaneToken, generation: u64) -> Self {
         self.receiver.get_mut().awaiting = Some((lane, generation));
         self
@@ -889,11 +825,8 @@ async fn run_batched_relay_sender<S>(
         let result = match command {
             RelayCircuitCommand::Frame(first) => {
                 let mut frames = vec![first];
-                // Interactive traffic normally leaves without a timer: one yield lets
-                // frames produced in the same scheduler pass join this batch,
-                // and frames queued while the previous send was in flight are
-                // drained below. Only sustained output waits to fill a batch,
-                // which keeps the relay's message count down during floods.
+                // Interactive frames skip the timer: a yield gathers same-pass frames;
+                // those queued meanwhile drain below. Floods linger to batch.
                 if burst_sends < RELAY_BURST_SENDS {
                     tokio::task::yield_now().await;
                 } else if commands.len() + 1 < MAX_RELAY_BATCH_FRAMES {
@@ -1027,9 +960,7 @@ impl FrameLink for RelayCircuitLink {
                             receiver.awaiting = None;
                         }
                         Ok(RelayControl::Parked { .. }) if receiver.awaiting.is_some() => {}
-                        // No Standby was free (`Allocated`), or the relay refused the Connect
-                        // (a ticket to renew, a slot gone offline, a relay to pass): the caller
-                        // dials again with early Connect off, which handles each of these.
+                        // No Standby free, or Connect refused: redial with early Connect off.
                         Ok(RelayControl::Allocated { .. }) if receiver.awaiting.is_some() => {
                             let error = LinkError::Transport(EARLY_CONNECT_NOT_INLINE.into());
                             self.publish_terminal(error.clone());
@@ -1160,14 +1091,12 @@ impl LinkGroup for RelayLinkGroup {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ProviderError::Transport("relay connection group is closed".into()));
             }
-            // Read under the control lock, which serializes allocations: a
-            // lane queued behind the first one sees whether it was allocated.
+            // Control lock held: queued lanes see if one allocated.
             let wait_until = self.wait_until(request.generation);
             let mut control = match stored_control.take() {
                 Some(control) => control,
                 None => {
-                    // A standby socket a dial before left open skips the TCP connect and the
-                    // upgrade (`relay_dial_standby.rs`; off by default).
+                    // Standby skips TCP and upgrade (`relay_dial_standby.rs`).
                     let standby = dial_standby::dial_standby_wanted();
                     let taken = if standby {
                         dial_standby::take(&self.endpoint, limit).await
@@ -1193,8 +1122,7 @@ impl LinkGroup for RelayLinkGroup {
                 }
             };
             if self.early_connect(request.generation) {
-                // The link is this socket from here: its first receive reads the Connect's answer
-                // (`Ready`), and what the caller sends rides right behind the Connect.
+                // This socket is the link; first receive reads `Ready`.
                 send_connect(
                     &mut control,
                     &self.config,
@@ -1306,10 +1234,8 @@ impl LinkGroup for RelayLinkGroup {
 }
 
 impl RelayLinkGroup {
-    /// When a lane's allocation stops waiting. The allocation deadline is the
-    /// first connect's; a resume (a later generation) waits `control_timeout`
-    /// as any reconnect does. Until one lane is allocated, a lane also waits no
-    /// later than the first allocation's deadline.
+    /// Gen 0: allocation deadline, capped by the first's until a lane
+    /// allocates. Resumes: `control_timeout`.
     fn wait_until(&self, generation: u64) -> Option<Instant> {
         if generation != 0 {
             return None;
@@ -1323,7 +1249,7 @@ impl RelayLinkGroup {
     }
 }
 
-/// What a Connect got: a circuit to join (the circuit-DO route), or this socket as the circuit.
+/// Circuit to join (circuit-DO) or this socket.
 enum Allocation {
     Circuit(CircuitId, String),
     Inline(CircuitId),
@@ -1343,8 +1269,7 @@ impl AllocationError {
     }
 }
 
-/// How long one lane's allocation may wait: until the provider's
-/// allocation deadline when it has one, else `control_timeout`.
+/// Until the allocation deadline, else `control_timeout`.
 fn allocation_wait(deadline: Option<Instant>, control_timeout: Duration) -> Duration {
     match deadline {
         Some(deadline) => deadline.saturating_duration_since(Instant::now()),
@@ -1406,8 +1331,7 @@ async fn read_until_allocation(
             {
                 return Ok(Allocation::Circuit(circuit, join_ticket));
             }
-            // The relay paired this inline Connect with a daemon's Standby socket: this socket
-            // is the circuit now (relay_standby.rs).
+            // Standby paired: this is the circuit (relay_standby.rs).
             RelayControl::Ready { circuit, lane, generation }
                 if lane == *expected_lane && generation == expected_generation =>
             {
@@ -1434,8 +1358,7 @@ async fn read_until_allocation(
                     .await
                     .map_err(AllocationError::Reconnect)?;
             }
-            // The relay holds the request until its daemon registers; keep
-            // reading for `Allocated` inside this call's timeout.
+            // Parked till daemon registers; await `Allocated`.
             RelayControl::Parked { .. } => {}
             _ => {}
         }
@@ -1457,11 +1380,8 @@ async fn join_circuit(
     tls: &RelayTls,
 ) -> Result<Box<dyn FrameLink>, ProviderError> {
     let circuit_endpoint = relay_circuit_url(endpoint, &circuit)?;
-    // The circuit starts with JSON Join/Ready messages before it becomes a
-    // binary frame link. A caller may intentionally choose a data-frame limit
-    // smaller than those control messages, so keep the WebSocket handshake
-    // ceiling large enough for control and enforce the advertised data limit
-    // in RelayCircuitLink after the circuit is ready.
+    // The circuit opens with JSON Join/Ready, maybe above a caller's small
+    // data limit; RelayCircuitLink enforces that limit once ready.
     let websocket_message_limit = framing.websocket_message_limit(maximum_frame_bytes);
     let mut socket =
         connect_relay_socket(&circuit_endpoint, Some(&ticket), websocket_message_limit, tls)
@@ -1516,9 +1436,8 @@ async fn join_circuit(
     )))
 }
 
-/// What a relay registration hands each joined circuit to: a cmux-remote
-/// daemon, or another endpoint that runs its own handshake over the link
-/// (acpmux's hub carrier, which bridges it to its WebSocket listener).
+/// Serves joined circuits: a cmux-remote daemon or a self-handshaking
+/// endpoint (acpmux hub carrier).
 #[async_trait]
 pub trait RelayIncoming: Send + Sync + 'static {
     /// Serve one joined circuit until it ends.
@@ -1605,7 +1524,7 @@ pub async fn register_relay_daemon(
     register_relay_daemon_with_credentials(daemon, config, credentials).await
 }
 
-/// [`register_relay_daemon`] with this TLS trust instead of the platform's roots.
+/// [`register_relay_daemon`], own TLS.
 pub async fn register_relay_daemon_with_tls(
     daemon: Arc<dyn RelayIncoming>,
     mut config: RelayDaemonConfig,
@@ -1658,23 +1577,14 @@ async fn register_with_credentials_and_tls(
     Ok(RelayDaemonRegistration { shutdown: shutdown_tx, task: Some(task), state })
 }
 
-/// Register on a relay in the background and return at once.
-///
-/// Unlike [`register_relay_daemon_with_credentials`], no failure is fatal:
-/// a credential source that fails (a ticket command that exits non-zero or
-/// hangs past its timeout) or a relay that refuses is retried until
-/// [`RelayDaemonRegistration::shutdown`] or drop. Each failed attempt is
-/// written to stderr once, prefixed by `log_label`, with its reason, and
-/// the registration's [`RelayDaemonRegistration::state`] says what the last
-/// attempt met (`CredentialUnavailable` for a ticket mint that is down). The
-/// wait between attempts is jittered and capped: 5 s after a relay failure,
-/// 60 s after a credential source failure. A resume (`relay_liveness.rs`)
-/// ends a registration from before the pause or a wait at once and
-/// registers again with no wait. A ticket that expires is renewed before it
-/// does, on a second control socket that replaces the first, and joined
-/// circuits outlive their control socket. Only an invalid configuration is
-/// an error here. A daemon uses this so that its local services start and
-/// stay up while the relay route is unavailable.
+/// Register in the background, returning at once; only a bad config
+/// errors. Credential or relay failures retry until
+/// [`RelayDaemonRegistration::shutdown`] or drop, each logged once to stderr
+/// under `log_label`; [`RelayDaemonRegistration::state`] shows the last
+/// (`CredentialUnavailable`: mint down). Jittered waits cap at 5 s (relay) or
+/// 60 s (credentials); a resume (`relay_liveness.rs`) re-registers at once.
+/// Tickets renew before expiry on a replacing control socket; joined
+/// circuits outlive it. Keeps local services up while the relay is down.
 pub fn spawn_relay_daemon_registration(
     daemon: Arc<dyn RelayIncoming>,
     mut config: RelayDaemonConfig,
@@ -1703,30 +1613,20 @@ pub fn spawn_relay_daemon_registration(
     Ok(RelayDaemonRegistration { shutdown: shutdown_tx, task: Some(task), state })
 }
 
-/// How long one daemon-side Join of an `Incoming` circuit has alone before a
-/// second one starts beside it (on a new WebSocket, with the same join ticket).
-/// A fresh Cloud machine's daemon, paired with a parked Connect the moment it
-/// registered, sometimes never joined that first circuit: production
-/// `cloud-chat-replies-production`, cold starts 2026-11-22 18:00Z to 11-23
-/// 06:10Z, the first dial of 3 of 9 created machines waited out the client's
-/// whole 4 s peer-join wait (`outcome=relay`, link 7.2 to 11.7 s) though the
-/// daemon had registered in 340 ms, and the client's redial was joined in 0.6 to
-/// 1 s every time. The one Join was given up silently, and its WebSocket connect
-/// (resolve, TCP, TLS, upgrade) is bounded only by the relay's 10 s connect.
-/// A healthy Join is Ready in well under a second (both ends join on the same
-/// Allocated/Incoming pair), so a second attempt at 1 s lands inside the client's
-/// wait. An extra Join on a circuit the first already joined is refused by the
-/// relay (`duplicate-role`) and closes; the first keeps waiting.
+/// A daemon Join of an `Incoming` runs alone this long before a second
+/// starts (new WebSocket, same ticket). Fresh Cloud daemons paired with a
+/// parked Connect sometimes never joined (`cloud-chat-replies-production`,
+/// 2026-11-22 18:00Z to 11-23 06:10Z): 3 of 9 first dials waited the full
+/// 4 s peer-join wait (`outcome=relay`, link 7.2-11.7 s) though the daemon
+/// registered in 340 ms; redials joined in 0.6-1 s. Healthy Joins are Ready
+/// well under 1 s, so a retry at 1 s fits the client's wait. A surplus Join
+/// gets `duplicate-role` and closes.
 const DAEMON_JOIN_STAGGER: Duration = Duration::from_secs(1);
-/// Daemon-side Joins of one `Incoming` in all: one every [`DAEMON_JOIN_STAGGER`]
-/// while none is Ready, all kept in flight until the registration's control
-/// timeout.
+/// Joins per `Incoming`, one per [`DAEMON_JOIN_STAGGER`] until one is Ready.
 const DAEMON_JOIN_ATTEMPTS: usize = 4;
 
-/// The first of `attempt`'s results that is Ok, starting one attempt at once
-/// and another every `stagger` while none has been (at most `most` in all,
-/// every one kept in flight), within `budget`. The error is the last failed
-/// attempt's, or a join timeout when the budget ran out first.
+/// First Ok of `attempt`: one now, one more per `stagger` (max `most`, all in
+/// flight) within `budget`. Else the last error, or a join timeout.
 async fn hedged_join<T, F, Fut>(
     mut attempt: F,
     stagger: Duration,
@@ -1767,24 +1667,17 @@ where
     Err(last_error.unwrap_or_else(|| relay_carrier_error("relay circuit join timed out")))
 }
 
-/// How long a daemon's registration WebSocket has alone before a second one opens beside it. A
-/// fresh Cloud machine's first outbound open sometimes dies silently while its network settles
-/// just after the create: production `cloud-chat-replies-production`, fresh machines, 2026-11-20
-/// to 11-24, 2 of 27 daemons logged `attempt 1 failed ... no answer within 10000 ms` and
-/// registered 10.8 and 11.1 s after they started (the retry, 86 ms later, registered in under a
-/// second), while the other 25 registered 0.15 to 0.5 s after the daemon started. Every dial
-/// parks behind that registration (`connect.link` 21 to 27 s). A healthy open is done in well
-/// under a second, so a second open at 1 s lands inside the client's wait.
+/// Delay before a second registration WebSocket opens. A fresh Cloud machine's
+/// first open can die silently as its network settles: `cloud-chat-replies-production`,
+/// 2026-11-20 to 11-24, 2 of 27 daemons logged `no answer within 10000 ms` and registered
+/// at 10.8 and 11.1 s (others 0.15-0.5 s); dials parked behind them (`connect.link` 21-27 s).
 const DAEMON_REGISTER_STAGGER: Duration = Duration::from_secs(1);
-/// Registration opens of one attempt in all: one every [`DAEMON_REGISTER_STAGGER`] while none
-/// has opened.
+/// Opens per attempt, [`DAEMON_REGISTER_STAGGER`] apart.
 const DAEMON_REGISTER_ATTEMPTS: usize = 3;
 
-/// The first of `attempt`'s results that is Ok, starting one attempt at once and another every
-/// `stagger` while none has finished (at most `most` in all). An error `fatal` names, or the
-/// last error once no attempt is left running, ends it at once: a fast refusal is the caller's
-/// retry to schedule, not an open to hedge. Each attempt keeps its own bound, and the ones that
-/// lose are dropped, which closes their sockets before any Register is sent on them.
+/// First Ok of `attempt`: one now, one more per `stagger` till one finishes (max `most`).
+/// A `fatal` error, or the last one, ends it (the caller retries fast refusals). Losers
+/// drop, closing sockets before any Register.
 async fn hedged_open<T, E, F, Fut>(
     mut attempt: F,
     stagger: Duration,
@@ -1820,10 +1713,8 @@ where
     }
 }
 
-/// Joins the circuit an `Incoming` names and hands it to `daemon`, unless the
-/// circuit is already joined or the registration holds its most circuits. The
-/// Join is hedged ([`DAEMON_JOIN_STAGGER`]); one that never became Ready is
-/// written to the registration's log, with how long it was tried.
+/// Joins an `Incoming`'s circuit for `daemon`, hedged ([`DAEMON_JOIN_STAGGER`]), unless
+/// joined or at the cap. Logs a never-Ready Join's duration.
 #[allow(clippy::too_many_arguments)]
 fn spawn_incoming(
     circuits: &mut IncomingCircuitTasks,
@@ -1943,17 +1834,13 @@ struct DaemonControl {
     lease_seconds: u32,
     /// The ticket this registered with, for its Standby sockets (relay_standby.rs).
     ticket: standby::StandbyTicket,
-    /// When to register again with a fresh ticket, before this one expires:
-    /// [`RENEW_AT_LIFETIME_FRACTION`] of the ticket's lifetime after it was
-    /// fetched (on this machine's monotonic clock, so a skewed wall clock does
-    /// not move it). None when the source cannot give a new ticket or the
-    /// ticket's lifetime is not readable: such a registration lasts as before.
+    /// Re-register time: [`RENEW_AT_LIFETIME_FRACTION`] of the ticket's lifetime after
+    /// fetch (monotonic). None if no new ticket or unreadable lifetime.
     renew_at: Option<Instant>,
 }
 
-/// A registration renews when this share of its ticket's lifetime has passed
-/// (200 s of a platform ticket's 300 s), which leaves a third of it for a
-/// renewal that fails to be retried before the relay ends the registration.
+/// Renew at this share of ticket lifetime (200 s of 300 s), leaving a third to
+/// retry a failed renewal.
 const RENEW_AT_LIFETIME_FRACTION: (u32, u32) = (2, 3);
 /// The wait before trying a failed renewal again.
 const RENEWAL_RETRY: Duration = Duration::from_secs(5);
@@ -2106,7 +1993,7 @@ async fn connect_relay_socket(
         .map_err(RelaySocketConnectError::into_provider_error)
 }
 
-/// One relay WebSocket, opened through the relay's braid carrier ([`carrier::RelaySocketRung`]).
+/// Opens via [`carrier::RelaySocketRung`].
 async fn connect_relay_socket_once(
     endpoint: &Url,
     authorization: Option<&RelayCredential>,
@@ -2116,8 +2003,7 @@ async fn connect_relay_socket_once(
     carrier::RelaySocketRung { endpoint, authorization, maximum_message_bytes, tls }.join().await
 }
 
-/// The relay carrier's open: the hedged TCP connect, TLS and the upgrade, bounded by
-/// [`RELAY_CONNECT_TIMEOUT`].
+/// Hedged TCP, TLS, upgrade: [`RELAY_CONNECT_TIMEOUT`].
 async fn open_relay_socket(
     endpoint: &Url,
     authorization: Option<&RelayCredential>,
@@ -2137,8 +2023,7 @@ async fn open_relay_socket(
         .max_message_size(Some(maximum_message_bytes))
         .max_frame_size(Some(maximum_message_bytes));
     let opened = tokio::time::timeout(RELAY_CONNECT_TIMEOUT, async {
-        // The TCP connect is hedged (`hedge`): a relay host's black-holed SYN gets a new socket
-        // in 400 ms instead of this whole budget. TLS and the upgrade run on the winner.
+        // Hedged TCP (`hedge`): a black-holed SYN retries in 400 ms, not the whole budget.
         let (socket, via) = connect_relay_tcp(endpoint, &tls.proxy).await?;
         let opened =
             client_async_tls_with_config(request, socket, Some(config), tls.connector()).await;
@@ -2176,8 +2061,7 @@ async fn open_relay_socket(
     }
 }
 
-/// The relay endpoint's TCP stream, Nagle off: through the proxy `proxy` names for the relay's
-/// URL ([`super::proxied`]), else hedged over its addresses ([`super::hedge`]).
+/// Nagle-off TCP: via `proxy` ([`super::proxied`]) or hedged ([`super::hedge`]).
 async fn connect_relay_tcp(
     endpoint: &Url,
     proxy: &cmux_proxy::ProxyConfig,
