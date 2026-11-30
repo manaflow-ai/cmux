@@ -17,10 +17,10 @@ import Testing
         var roles: [String] = []
         while ContinuousClock.now < deadline {
             roles = Self.roles(of: window)
-            if roles.contains(NSAccessibility.Role.webArea.rawValue) { break }
+            if roles.contains("AXWebArea") { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        #expect(roles.contains(NSAccessibility.Role.webArea.rawValue),
+        #expect(roles.contains("AXWebArea"),
                 "the page's web area is in the window's tree; roles: \(roles); alpha \(window.alphaValue), visible \(window.isVisible); views: \(Self.views(of: window))")
     }
 
