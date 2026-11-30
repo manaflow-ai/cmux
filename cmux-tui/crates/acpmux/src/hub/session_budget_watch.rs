@@ -413,6 +413,6 @@ pub(crate) fn status() -> Value {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_budget_watch_tests.rs"]
 mod tests;
