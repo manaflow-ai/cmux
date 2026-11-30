@@ -371,7 +371,26 @@ impl Hub {
             return;
         }
         let mut open = self.kept_list_probes.subscribe();
-        let _ = open.wait_for(|open| *open).await;
+        loop {
+            if *open.borrow_and_update() {
+                return;
+            }
+            let bound = *self.kept_list_probe_bound.lock().unwrap_or_else(|e| e.into_inner());
+            match bound {
+                Some(at) => tokio::select! {
+                    changed = open.changed() => if changed.is_err() { return },
+                    () = tokio::time::sleep_until(at) => {
+                        self.open_kept_list_probes();
+                        return;
+                    }
+                },
+                None => {
+                    if open.changed().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// The model list was read, or the startup bound passed: kept lists' probes may start.
@@ -379,15 +398,13 @@ impl Hub {
         self.kept_list_probes.send_if_modified(|open| !std::mem::replace(open, true));
     }
 
-    /// Startup is done: open kept lists' probes after `after` at the latest.
+    /// Startup is done: open kept lists' probes after `after` at the latest. A deadline that only
+    /// waiting probes sleep to: a task that slept it out woke an idle daemon with no kept list
+    /// (daemon_idle, 2026-11-29). Probes waiting already are woken to take it.
     pub(super) fn open_kept_list_probes_after(self: &Arc<Self>, after: std::time::Duration) {
-        let hub = Arc::downgrade(self);
-        self.scope.spawn_until_cancelled("kept-list-probes-open", async move {
-            tokio::time::sleep(after).await;
-            if let Some(hub) = hub.upgrade() {
-                hub.open_kept_list_probes();
-            }
-        });
+        *self.kept_list_probe_bound.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(tokio::time::Instant::now() + after);
+        self.kept_list_probes.send_modify(|_| {});
     }
 
     #[cfg(test)]
