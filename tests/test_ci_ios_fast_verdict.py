@@ -731,7 +731,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(status["needs"], ["route", "pipeline"])
         self.assertIn("needs.route.outputs.ios_status == 'pending'", status["if"])
         self.assertEqual(status["permissions"]["statuses"], "write")
-        self.assertIn("scripts/ci/ios_fast_verdict.py", router["route"]["steps"][0]["with"]["sparse-checkout"])
+        # The route's checkout is not its first step (a deadline step leads it): find it by its action.
+        checkout = next(s for s in router["route"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        self.assertIn("scripts/ci/ios_fast_verdict.py", checkout["with"]["sparse-checkout"])
         post = next(s for s in router["route"]["steps"] if s.get("name") == "Post the iOS fast verdict status")
         self.assertIn("ios_fast_verdict.py status", post["run"])
 

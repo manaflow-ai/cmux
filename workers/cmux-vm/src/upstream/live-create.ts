@@ -7,7 +7,7 @@ import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
 import { makeUpstreamHttp, type CallTrail } from "./live-http.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
 import { upstreamName } from "./naming.ts";
@@ -46,6 +46,9 @@ const sameIdleTimeout = (reported: number | null | undefined, requested: number)
  * can lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
  */
 export const GROW_START_POLLS = 30;
+/** A provider state as a fixed log token: the known ones as they are, anything else `other` (no provider text logged). */
+const GROW_STATES: ReadonlySet<string> = new Set(["starting", "running", "pausing", "paused", "stopped"]);
+const vmStateToken = (state: string): string => GROW_STATES.has(state) ? state : "other";
 export const DEFAULT_START_POLL_MS = 2_000;
 export const NON_PRODUCTION_AUTO_DELETE_SECONDS = 24 * 3600;
 const AUTO_DELETED_ENVIRONMENTS: ReadonlySet<Environment> = new Set<Environment>(["staging", "preview"]);
@@ -95,7 +98,10 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
 export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
   if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
-  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes))).pipe(
+  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes)).pipe(
+    // The caller gave up while this create queued: leave the queue (or give back a slot just granted) at once.
+    Effect.onInterrupt(() => Effect.tryPromise(() => admission.release(holder)).pipe(Effect.ignore)),
+  )).pipe(
     Effect.matchEffect({
       onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.flatMap(() => Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null })))),
       onSuccess: (outcome) => {
@@ -109,7 +115,7 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
           phases["admission"] = outcome.reason;
           phases["admitRetryAfterMs"] = Math.round(outcome.retryAfterMs);
         }
-        return Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null }));
+        return Effect.fail(new UpstreamError({ operation: outcome.reason === "past_deadline" ? CREATE_PAST_DEADLINE : CREATE_QUEUE_FULL, status: null }));
       },
     }),
   );
@@ -437,6 +443,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // A resize keeps the provider's status (failedStatus on the vm_create line); only an unreadable answer has none.
     const asResizeError = (error: unknown) => error instanceof UpstreamError ? new UpstreamError({ operation: "resizeVm", status: error.status }) : new UpstreamError({ operation: "resizeVm", status: null });
     const readVm = http.json("resizeVm", "GET", path).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
+    const startVm = http.json("resizeVm", "POST", `${path}/start`, undefined, { timeoutMs: 120_000 }).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
     const grow = (size: SizeRequest) => journal.active.pipe(Effect.zipRight(Effect.gen(function* () {
       // A VM found at its slug (a same-key retry's first read, or the read after a cut create) can still be "starting":
       // its create is in flight at the provider, and a disk grow needs a running VM, so the grow was refused and the
@@ -446,8 +453,20 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       let current: UpstreamVm = created;
       const growsDisk = () => size.diskMib !== undefined && size.diskMib > current.resources.storage;
       const foundAtSlug = Option.isSome(existing) || tookOverAfterSend;
+      // One found paused or stopped is started first, then waited for the same way: staging 2026-11-29 20:56-20:59Z
+      // (bench run 46309074645), creates cut at 114-149 s under a deep create queue recovered their VM at its slug in
+      // neither "starting" nor "running", no read was waited, and each resize answered 409. `growFoundState` names the
+      // state the grow found when it was not running (a fixed token, GROW_STATES), `growStarted` that it sent a start.
       let reads = 0;
-      for (; foundAtSlug && growsDisk() && current.state === "starting" && reads < GROW_START_POLLS; reads += 1) {
+      let started = false;
+      if (phases !== undefined && foundAtSlug && growsDisk() && current.state !== "running") phases["growFoundState"] = vmStateToken(current.state);
+      for (; foundAtSlug && growsDisk() && current.state !== "running" && reads < GROW_START_POLLS; reads += 1) {
+        if (!started && (current.state === "paused" || current.state === "stopped")) {
+          started = true;
+          if (phases !== undefined) phases["growStarted"] = true;
+          current = yield* startVm;
+          continue;
+        }
         yield* Effect.sleep(config.startPollMs ?? DEFAULT_START_POLL_MS);
         current = yield* readVm;
       }
