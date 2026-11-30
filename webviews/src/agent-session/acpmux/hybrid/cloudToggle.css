@@ -214,6 +214,59 @@
   background: var(--acpmux-session-info-row-hover);
 }
 
+/* The machine row's place (SessionInfoCloud.tsx MachinePlace): `menu`, the row's end word with a
+   chevron that opens Local, AutoCloud and Cloud; `segmented` at the row's end, `stacked` on a line of
+   its own under the row. Borderless tonal fills, as the composer's place control (place.css). */
+.acpmux-machine-place {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+  color: var(--agent-muted);
+}
+.acpmux-machine-place:hover,
+.acpmux-machine-place[data-popup-open] {
+  color: var(--agent-text);
+}
+.acpmux-machine-place-seg {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  padding: var(--grid-half-step);
+  gap: var(--grid-half-step);
+  border-radius: var(--ds-radius-control, 8px);
+  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+}
+.acpmux-machine-place-seg[data-look="stacked"] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  width: 100%;
+  margin-inline-start: 0;
+}
+.acpmux-machine-place-segbtn {
+  min-height: 20px;
+  padding: 0 var(--ds-space-2, 8px);
+  border: 0;
+  border-radius: calc(var(--ds-radius-control, 8px) - var(--grid-half-step));
+  background: transparent;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail);
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-machine-place-segbtn:hover {
+  color: var(--agent-text);
+}
+.acpmux-machine-place-segbtn[data-on="true"] {
+  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
+  color: var(--agent-text);
+}
+.acpmux-machine-place-segbtn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
+  outline-offset: calc(-1 * var(--cmux-focus-ring-width));
+}
+
 /* The sidebar mark's web sketch (the rows themselves are native): a lit cloud at the row's end. */
 .acpmux-hybrid-mark {
   display: inline-grid;

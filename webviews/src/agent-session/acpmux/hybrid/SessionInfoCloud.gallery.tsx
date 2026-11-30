@@ -12,6 +12,7 @@ import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
+import type { MachinePlaceLook } from "./machinePlace";
 import type { SessionInfoCloudGateLook, SessionInfoCloudLook } from "./SessionInfoCloud";
 
 type Props =
@@ -22,6 +23,9 @@ type Props =
       toggleLook?: HybridLook;
       gate?: "no-plan" | "signed-out";
       gateLook?: SessionInfoCloudGateLook;
+      /// AutoCloud on: the machine row picks the place, in this look.
+      machinePlace?: MachinePlaceLook;
+      pin?: HybridView["pin"];
     }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
 
@@ -31,8 +35,8 @@ const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   waiting: { lit: false, waiting: true, pin: "auto", at: "local", used: 3, total: 3 },
 };
 
-function Info({ look, state, toggleLook, gate, gateLook }: Extract<Props, { stage: "info" }>) {
-  const [view, setView] = useState(VIEWS[state]);
+function Info({ look, state, toggleLook, gate, gateLook, machinePlace, pin }: Extract<Props, { stage: "info" }>) {
+  const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -52,7 +56,9 @@ function Info({ look, state, toggleLook, gate, gateLook }: Extract<Props, { stag
             setLit: () => setView(clicked),
             setPin: (pin) => setView((now) => ({ ...now, pin })),
             ...(gate ? { gate: { why: gate } } : {}),
+            ...(machinePlace ? { modes: ["local", "cloud", "auto"] as const } : {}),
           }}
+          machinePlaceLook={machinePlace}
           cloudLook={look}
           cloudToggleLook={toggleLook}
           cloudGateLook={gateLook}
@@ -116,6 +122,25 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
   load: async () => Stage,
   variants: {
+    // Leo, 2026-11-29: "the toggle for moving chats from local to autocloud/forced cloud should be near
+    // the top in session info. we can either add some stuff to the local top bit and say you can toggle
+    // between autocloud and cloud as well there". AutoCloud on: the machine row is the place control.
+    "machine-menu": {
+      note: "Chosen: the machine row keeps its name; its end word is the place (Local, AutoCloud, Cloud) and opens a menu with a hint under each. One row, reads as before at a glance.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local" },
+    },
+    "machine-menu-auto": {
+      note: "The chosen look with AutoCloud picked.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "auto" },
+    },
+    "machine-segmented": {
+      note: "Alternative: the three side by side at the row's end. Every choice visible, one click; tight beside a long machine name at 320 px.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "segmented", pin: "auto" },
+    },
+    "machine-stacked": {
+      note: "Alternative: the row as before, the three as a full-width segmented line under it. Roomy, costs a row.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "stacked", pin: "cloud" },
+    },
     "info-where": {
       note: "Chosen: Keep Running as a switch where Remote Control was, with the plan's slots, and Runs On under it for the two pins (Only in Cloud, Only on This Mac).",
       props: { stage: "info", look: "where", state: "off" },

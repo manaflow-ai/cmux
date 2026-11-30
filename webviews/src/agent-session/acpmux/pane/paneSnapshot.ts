@@ -2778,13 +2778,18 @@ export function paneSnapshotEffect({
             harness: String(harness),
             ...(typeof model === "string" && model ? { model } : {}),
           });
-          await persistSession(forked);
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
-          // The held effort and Fast, best effort, before the first message.
-          if (typeof effort === "string" && effort)
-            await client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined);
-          if (fast === true) await client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined);
+          // Persist the tab's new session and apply held effort/Fast in parallel before the first message.
+          await Promise.all([
+            persistSession(forked),
+            ...(typeof effort === "string" && effort
+              ? [client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined)]
+              : []),
+            ...(fast === true ? [client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined)] : []),
+          ]);
+          // l10n-allow: the composer's promise only; it keeps the text and never shows this.
+          if (client.selectedSession !== forked) throw new Error("the fork is not shown");
           const message = typeof text === "string" ? text : "";
           const files = Array.isArray(attachments) ? (attachments as ComposerAttachment[]) : [];
           if (!message.trim() && files.length === 0) return forked;
