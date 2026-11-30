@@ -49,16 +49,16 @@ else, and never waits:
    wins, a slot first at equal distance;
 3. otherwise the shared DEV slot label when a slot is idle, at once; never the side label, whose queue GitHub hands
    out oldest first, so an idle side runner in the listing is no place in line (run 44941204257, 2026-11-21);
-4. an owned class pool with room (owned_room()): its label (the side label's class, glaeda-std-xcode-27.2) while
+4. an owned class pool with room (owned_room()): its label (the side label's class, glaeda-std-xcode-26.6) while
    a pool snapshot under ROOM_SNAPSHOT_MINUTES old counts fewer jobs queued on the whole family (root, side, gui
    and class labels share its Macs) than the class label has idle runners, so the compile starts at once and
    joins no queue. 2026-11-27 19:29Z-19:54Z: five DEV daily compiles took blacksmith-12vcpu-macos-26, which had
-   started nothing for 93 minutes, while glaeda-std-xcode-27.2's p90 wait was 54 s;
+   started nothing for 93 minutes, while glaeda-std-xcode-26.6's p90 wait was 54 s;
 5. with nothing owned idle, the Blacksmith macOS label whose queue moves (blacksmith_overflow(): the nightly
    signer's pick, nightly_sign_runner.pick(), from the queue janitor's pool snapshot), the routing order's last
    resort, as nightly-next's app build overflows (nightly_build_runner.blacksmith_route()); 12 vCPU only while no
    Blacksmith macOS job queues (large_blocked(), the cascade's shared-pool rule: hosted#1014). The DEV slot label
-   is one or two runners (glaeda-dev-std-xcode-27.2: one busy with feed work and one offline from 10:12Z
+   is one or two runners (glaeda-dev-std-xcode-26.6: one busy with feed work and one offline from 10:12Z
    on 2026-11-02, when 15 DEV daily compiles queued there for up to 1.5 h), so a busy slot is no fallback;
 6. only while a fresh snapshot sees every Blacksmith macOS label stalled, the shared DEV slot label while a DEV
    slot is online: it waits there behind feed work only (the slots admit nothing else), never at the back of the
@@ -341,7 +341,7 @@ def place_daily(side_label: str, fresh_label: str, read_runners: Callable[[], Se
                 "reason": f"no idle runner on a free host with a cache record; {len(slots)} DEV slots are idle"}
     # Never the shared side label, even with a side runner idle in this one listing: GitHub hands that label's queue
     # out oldest first, so the compile joins the tail behind every PR job queued there (run 44941204257, 2026-11-21:
-    # queued 76 min on glaeda-side-std-xcode-27.2 behind about 130 jobs, then refused for capacity). Leo's rule:
+    # queued 76 min on glaeda-side-std-xcode-26.6 behind about 130 jobs, then refused for capacity). Leo's rule:
     # "Nightlies come first on the fleet".
     # An owned class pool with more idle runners than its family has jobs queued starts the compile now, before any
     # Blacksmith label (CI routing is minis first; Blacksmith takes overflow only).

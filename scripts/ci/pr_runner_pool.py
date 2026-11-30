@@ -62,13 +62,13 @@ label glaeda issues, `glaeda-<class>-xcode-<version>`. glaeda puts that label
 only on a dedicated member whose Xcode at the pinned path reports the pinned
 build, so the one label carries the class, the availability and the Xcode.
 The version follows the pull-request lane's pin (vars.CMUX_CI_XCODE_APP_PR,
-`/Applications/Xcode_27.2.app` -> `glaeda-std-xcode-27.2`), so moving the
+`/Applications/Xcode_26.6.app` -> `glaeda-std-xcode-26.6`), so moving the
 pin moves the pool, and no runner carries the new label until glaeda has
 verified the new Xcode on it. Owned pools are persistent: the machine
 outlives the job. They take part only when `vars.CI_PR_POOL_OWNED == '1'`,
 and then go first in the default order so Blacksmith is overflow. Their
 capacity is the number of machines the fleet manifest gives each label,
-published as vars.CI_OWNED_POOL_SLOTS (JSON, `{"glaeda-std-xcode-27.2": 12}`;
+published as vars.CI_OWNED_POOL_SLOTS (JSON, `{"glaeda-std-xcode-26.6": 12}`;
 `{"std": 12}` and a bare `12` mean the same for the lane's Xcode pin).
 The janitor's snapshot counts the jobs queued and running on each owned label
 from the job listings it already makes, and `committed`: what the runs
@@ -287,6 +287,25 @@ or an invalid setting. The script then prints an empty runner, and every
 job's own expression resolves exactly as before.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -627,7 +646,7 @@ def sim_first(label: str) -> bool:
 
 
 def sim_first_label(pr_xcode_app: str | None) -> str:
-    """The sim-first label for the lane's Xcode pin (`glaeda-sim-xcode-27.2`), or "" without one."""
+    """The sim-first label for the lane's Xcode pin (`glaeda-sim-xcode-26.6`), or "" without one."""
     match = XCODE_APP.search(pr_xcode_app or "")
     return f"glaeda-sim-xcode-{match.group(1)}" if match else ""
 
@@ -1145,11 +1164,11 @@ def slot_problems(raw: str | None, pr_xcode_app: str | None = None) -> list[str]
 
 def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, int], list[str]]:
     # Accepted forms, so a plausible value never silently means "no minis":
-    #   {"glaeda-std-xcode-27.2": 40}  a full label
+    #   {"glaeda-std-xcode-26.6": 40}  a full label
     #   {"std": 40, "light": 4}        a class, for the lane's Xcode pin
     #   40                             the std class, for the lane's Xcode pin
     #   {"root-std": 10}               a class's root runners, one per mini
-    #   {"glaeda-root-std-xcode-27.2": 10}  (root_label()), beside its pool
+    #   {"glaeda-root-std-xcode-26.6": 10}  (root_label()), beside its pool
     #   {"gui-std": 10}                a class's gui runners, one per mini (gui_runner())
     #   {"session-std": 20}            the runners carrying a class's session label (session_label()),
     #                                  up to guiRunners per mini, so not bounded by its machines
@@ -2565,7 +2584,7 @@ class GitHub:
                       + (f"; retrying once in {wait:.0f} s" if wait is not None else ""), file=sys.stderr)
                 if wait is None:
                     raise
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
         raise AssertionError("unreachable")
 
     def _note_remaining(self, headers: Any) -> None:

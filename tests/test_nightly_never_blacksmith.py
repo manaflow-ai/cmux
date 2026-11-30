@@ -51,6 +51,9 @@ OWNED_OUTPUTS = {
     "needs.pick-nightly-build-runner.outputs.helper", "needs.pick-nightly-build-runner.outputs.dedicated",
     "needs.pick-nightly-sign-runner.outputs.owned", "needs.pick-nightly-sign-runner.outputs.sign_owned",
     "needs.pick-nightly-sign-runner.outputs.sign_owned_pool",
+    # nightly_next_signer_pick.py guest_pin_for: the picked signer Mac's own compile guest
+    # (glaeda-trusted-next-compile-guest plus glaeda-host-<mac>-compile-guest), or "" (nightly-next-prebuild, #66768).
+    "needs.pick-nightly-next-signer.outputs.guest_pin",
 }
 OWNED_LABEL = '["glaeda-nightly-only-m4pro","glaeda-runner-cmux15-glaeda-nightly-only-3"]'
 # Outputs read as conditions, with the values they take.
@@ -70,14 +73,14 @@ VARS = {
                           '"macos_26":"blacksmith-6vcpu-macos-26"}', ""),
     "vars.CI_NIGHTLY_ONLY_RUNNER": ("glaeda-nightly-only-m4pro", ""),
     "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER": ("glaeda-nightly-only-m4pro-builder", ""),
-    "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ("glaeda-nightly-std-xcode-27.2", ""),
-    "vars.CI_SIDE_LANE_RUNNER": ("glaeda-side-std-xcode-27.2", ""),
+    "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ("glaeda-nightly-std-xcode-26.6", ""),
+    "vars.CI_SIDE_LANE_RUNNER": ("glaeda-side-std-xcode-26.6", ""),
     "vars.CI_NIGHTLY_SIGN_RUNNER": ("glaeda-trusted-next-signing", ""),
     # The one-mini nightly (tests/test_nightly_one_mini.py): cmux15's nightly-only labels, or unset.
     "vars.CI_NIGHTLY_MINI": ("glaeda-nightly-mini", ""),
     "vars.CI_NIGHTLY_MINI_BUILDER": ("glaeda-nightly-mini-builder", ""),
     "vars.CI_NIGHTLY_SIGNING_POOL": ("glaeda-trusted-next-signing", ""),
-    "vars.CI_SEED_TRUSTED_POOL": ("glaeda-trusted-std-xcode-27.2", ""),
+    "vars.CI_SEED_TRUSTED_POOL": ("glaeda-trusted-std-xcode-26.6", ""),
     "vars.CI_PR_POOL_OWNED": ("1", "0"),
 }
 

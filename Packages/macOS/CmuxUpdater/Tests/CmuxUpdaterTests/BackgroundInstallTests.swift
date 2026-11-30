@@ -412,7 +412,10 @@ private final class ReopeningHost: UpdateActionDelegate {
     /// Whether a click's install reopens too (an app launched in a custom home).
     var clickReopens = false
     var clickAsked: [String] = []
+    /// Whether Sparkle's own relaunch would leave the launch home (an app launched in a custom home).
+    var leavesHome = false
     init(reopens: Bool) { self.reopens = reopens }
+    func updaterSparkleRelaunchLeavesLaunchHome() -> Bool { leavesHome }
     func updaterRequestsRetryCheckForUpdates() {}
     func updaterWillRelaunchApplication() {}
     func updaterRelaunchBlockers() -> UpdateRelaunchBlockers { .empty }
@@ -491,6 +494,22 @@ private final class ReopeningHost: UpdateActionDelegate {
         #expect(harness.controller.stagedUpdate == nil)
     }
 
+    /// cmuxterm-hq#40488: in an app launched in a custom home no path hands the install to Sparkle
+    /// to relaunch (LaunchServices would start the new build with launchd's HOME). A click while the
+    /// app waits to quit for an automatic install, and the user coming into the app, both used to.
+    @Test func noInstallRelaunchesThroughSparkleInACustomHome() {
+        let harness = Harness()
+        let host = ReopeningHost(reopens: true)
+        host.leavesHome = true
+        let ready = stage(harness, host: host, automatic: true)
+        #expect(ready.choice == nil)
+        harness.controller.installStagedUpdate()
+        #expect(ready.choice == nil, "a click while the quit waits must not relaunch through Sparkle")
+        harness.controller.relaunchHeldInstallThroughSparkle()
+        #expect(ready.choice == nil, "the user coming in must not relaunch through Sparkle")
+        #expect(harness.controller.stagedUpdate?.versionString == "0.64.17", "the update waits for a click that reopens in the home")
+    }
+
     @Test func aHostThatDoesNotReopenRelaunchesThroughSparkle() {
         let harness = Harness()
         let host = ReopeningHost(reopens: false)
@@ -526,6 +545,22 @@ private final class ReopeningHost: UpdateActionDelegate {
         harness.controller.restageAfterDeclinedQuit()
         #expect(ready.choice == nil)
         #expect(harness.controller.stagedUpdate?.versionString == "0.64.17")
+    }
+
+    /// Leo 2026-11-29: "restart to update is sometimes unresponsive/i click and it doesnt seem to do
+    /// anything". The app committed to quit for an automatic install and the quit never came: every
+    /// click returned "it reopens updated" and nothing happened. The first click still lets the quit
+    /// run; a repeat click installs and relaunches through Sparkle at once.
+    @Test func aRepeatClickWhileACommittedQuitStallsRelaunchesThroughSparkle() {
+        let harness = Harness()
+        let host = ReopeningHost(reopens: true)
+        let ready = stage(harness, host: host, automatic: true)
+        harness.controller.commitQuitInstall()
+        harness.controller.installStagedUpdate()
+        #expect(ready.choice == nil, "the first click stays with the quit in progress")
+        harness.controller.installStagedUpdate()
+        #expect(ready.choice == .install, "a repeat click while the committed quit stalls did nothing")
+        #expect(!harness.controller.waitsToQuitForInstall)
     }
 
     @Test func aHostWithTheRelaunchGateIsNotAsked() {

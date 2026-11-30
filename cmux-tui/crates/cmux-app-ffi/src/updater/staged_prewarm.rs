@@ -6,6 +6,8 @@
 //!   folders, and the runs for it.
 //! - [`read_pages`]: every page of the bundle's frameworks, read once.
 //! - [`describe_exit`]: a run's exit status for the update log.
+//! - [`await_unlinked`]: the Chromium start's code-sign clone link gone, before
+//!   the last run.
 //! - [`write_marker`] / [`consume_marker`]: the build the last pre-warm ran,
 //!   until that build's first launch takes it.
 //!
@@ -17,7 +19,7 @@ use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// The argument a pre-warm starts the staged app with: `CmuxNextApp.main()`
 /// exits on it before anything else, so exec, dyld and static initializers run
@@ -99,8 +101,15 @@ pub fn scan(request: &ScanRequest) -> Option<Staged> {
 /// What runs for `bundle`: its executable with [`ARGUMENT`], each bundled
 /// executable there with `--version`, each Chromium helper app with
 /// `--version` (with no `--type` it loads the CEF framework and returns,
-/// CEFShim/src/helper_main.mm), and last, with the framework's first load
-/// paid, the app with [`CHROMIUM_ARGUMENT`].
+/// CEFShim/src/helper_main.mm), with the framework's first load paid, the app
+/// with [`CHROMIUM_ARGUMENT`], and last the app with [`ARGUMENT`] once more.
+///
+/// That last run is the first launch's hold paid ahead. The Chromium start
+/// keeps the code-sign clone on (CEFSwitches), which hard-links the executable
+/// and unlinks it about 1 s after quit; macOS then holds the next exec of that
+/// file before its first instruction, about 1.4 s (main_start 1447 against
+/// 26 ms, CEFSwitches; launch-tti's update row read premain 1386 ms on
+/// 2026-11-29). The app runs it after [`await_unlinked`].
 pub fn runs(bundle: &Path) -> Vec<Run> {
     let mut runs = Vec::new();
     let app = info(bundle)
@@ -133,9 +142,113 @@ pub fn runs(bundle: &Path) -> Vec<Run> {
         }
     }
     if let Some(app) = app {
-        runs.push(Run { executable: app, arguments: vec![CHROMIUM_ARGUMENT.into()] });
+        runs.push(Run { executable: app.clone(), arguments: vec![CHROMIUM_ARGUMENT.into()] });
+        runs.push(Run { executable: app, arguments: vec![ARGUMENT.into()] });
     }
     runs
+}
+
+/// What [`await_unlinked`] saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Unlinked {
+    /// The executable's link count at the end (0: it could not be read).
+    pub links: u64,
+    /// The count reached `links` or fewer within the timeout.
+    pub unlinked: bool,
+    pub waited_ms: u64,
+}
+
+/// Blocks until `executable`'s hard-link count is `links` or fewer, at most
+/// `timeout`: the Chromium start's code-sign clone link removed by its cleanup
+/// helper (about 1 s after quit), so the run after it is the file's first exec
+/// in its final state. macOS: woken by the file's own link-count change
+/// (kqueue `NOTE_LINK`), no polling; elsewhere it returns at once.
+pub fn await_unlinked(executable: &Path, links: u64, timeout: Duration) -> Unlinked {
+    let started = Instant::now();
+    let count =
+        || fs::metadata(executable).map(|m| std::os::unix::fs::MetadataExt::nlink(&m)).unwrap_or(0);
+    let done = |now: u64| Unlinked {
+        links: now,
+        unlinked: now <= links,
+        waited_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    };
+    let now = count();
+    if now <= links {
+        return done(now);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(watch) = LinkWatch::open(executable) {
+            loop {
+                let left = timeout.saturating_sub(started.elapsed());
+                let now = count();
+                if now <= links || left.is_zero() || !watch.wait(left) {
+                    return done(count());
+                }
+            }
+        }
+    }
+    let _ = timeout;
+    done(count())
+}
+
+/// A kqueue watch on one file's link count and deletion.
+#[cfg(target_os = "macos")]
+struct LinkWatch {
+    queue: libc::c_int,
+    file: libc::c_int,
+}
+
+#[cfg(target_os = "macos")]
+impl LinkWatch {
+    fn open(path: &Path) -> Option<Self> {
+        let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a NUL-terminated path; O_EVTONLY opens for events only.
+        let file = unsafe { libc::open(path.as_ptr(), libc::O_EVTONLY) };
+        if file < 0 {
+            return None;
+        }
+        // SAFETY: kqueue has no preconditions.
+        let queue = unsafe { libc::kqueue() };
+        let watch = Self { queue, file };
+        if queue < 0 {
+            return None;
+        }
+        // SAFETY: zeroed is a valid kevent; one change registered on `queue`.
+        let mut change: libc::kevent = unsafe { std::mem::zeroed() };
+        change.ident = file as libc::uintptr_t;
+        change.filter = libc::EVFILT_VNODE;
+        change.flags = libc::EV_ADD | libc::EV_CLEAR;
+        change.fflags = libc::NOTE_LINK | libc::NOTE_DELETE | libc::NOTE_RENAME;
+        let added =
+            unsafe { libc::kevent(queue, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        (added == 0).then_some(watch)
+    }
+
+    /// Waits for one event, at most `left`; false on the timeout or an error.
+    fn wait(&self, left: Duration) -> bool {
+        let spec = libc::timespec {
+            tv_sec: libc::time_t::try_from(left.as_secs()).unwrap_or(libc::time_t::MAX),
+            tv_nsec: left.subsec_nanos() as libc::c_long,
+        };
+        // SAFETY: zeroed is a valid kevent; room for one event.
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        let got = unsafe { libc::kevent(self.queue, std::ptr::null(), 0, &mut event, 1, &spec) };
+        got > 0
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for LinkWatch {
+    fn drop(&mut self) {
+        // SAFETY: descriptors this watch opened; a negative one is skipped.
+        unsafe {
+            if self.queue >= 0 {
+                libc::close(self.queue);
+            }
+            libc::close(self.file);
+        }
+    }
 }
 
 /// A run's exit status for the update log. A Chromium helper with no `--type`
@@ -339,8 +452,32 @@ mod tests {
                 ("cmux NEXT Helper (Renderer)".into(), vec!["--version".into()]),
                 ("cmux NEXT Helper".into(), vec!["--version".into()]),
                 ("cmux NEXT".into(), vec![CHROMIUM_ARGUMENT.into()]),
+                ("cmux NEXT".into(), vec![ARGUMENT.into()]),
             ]
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn await_unlinked_returns_once_the_extra_link_is_gone() {
+        let root = temp("unlinked");
+        let file = root.join("exe");
+        exe(&file);
+        let quick = await_unlinked(&file, 1, Duration::from_secs(5));
+        assert!(quick.unlinked && quick.links == 1 && quick.waited_ms < 1000, "{quick:?}");
+        let clone = root.join("clone");
+        fs::hard_link(&file, &clone).unwrap();
+        let unlink = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300)); // wakeup-allow: the test's clone cleanup, once
+            fs::remove_file(&clone).unwrap();
+        });
+        let waited = await_unlinked(&file, 1, Duration::from_secs(5));
+        unlink.join().unwrap();
+        if cfg!(target_os = "macos") {
+            assert!(waited.unlinked && waited.links == 1 && waited.waited_ms >= 200, "{waited:?}");
+        } else {
+            assert!(waited.waited_ms < 200, "{waited:?}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 

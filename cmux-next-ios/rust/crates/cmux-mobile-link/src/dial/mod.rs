@@ -160,6 +160,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -176,6 +183,15 @@ pub struct DialOptions {
     /// join ends unused). On by default; off dials as a build before it did (the phone
     /// joins as its tunnel starts on the Mac's answer).
     pub relay_join_early: bool,
+    /// Keep cmux's relay joined as the warm second path while a direct path
+    /// carries the session and nothing else could take over (no TURN
+    /// allocation, no hop leg): RFD 0229 Next 4. The leave rule otherwise
+    /// lets it go after [`Self::relay_leave_after`], and a direct path that
+    /// then dies waits out a fresh join. While it is held the selector keeps
+    /// it probed, and keystrokes and screen frames are copied onto it (RFD
+    /// 0229 Next 2), so whichever path is faster delivers them. Off unless
+    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
+    pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
     pub diagnosis: diagnosis::Diagnosis,
@@ -352,9 +368,11 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
+            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,

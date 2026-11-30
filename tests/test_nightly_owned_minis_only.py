@@ -159,9 +159,12 @@ TRACK_HOSTED = f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' ||"
 # switch (vars.CI_NIGHTLY_MINI_SIGNER == 'macos-26') is gone: hosted macOS starts nothing either. These tests check
 # the owned route behind the switch.
 _PUBLISHER_SWITCH = f"vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && '{JIT_LABEL}' || "
+# republish-nightly-deltas needs no Mac (R2 and feed uploads), so on nightly-next it takes the JIT label unless
+# vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md).
+_REPUBLISH_OFF_SIGNER = f"vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && '{JIT_LABEL}' || "
 HOSTED_SIGNING_SWITCHES = {
     "publish-nightly": _PUBLISHER_SWITCH,
-    "republish-nightly-deltas": _PUBLISHER_SWITCH,
+    "republish-nightly-deltas": _REPUBLISH_OFF_SIGNER + _PUBLISHER_SWITCH,
 }
 
 
@@ -503,7 +506,7 @@ class RecoveryTakesAnOwnedPick(unittest.TestCase):
         route = re.sub(r"\s+", " ", manaflow_route("recover-nightly-next-notarization"))
         self.assertIn(OWNED_PICK, route)
         self.assertNotIn("CI_SIDE_LANE_RUNNER", route)
-        self.assertNotIn("'glaeda-std-xcode-27.2'", route)
+        self.assertNotIn("'glaeda-std-xcode-26.6'", route)
 
     def test_recovered_verify_never_takes_the_signer_pin(self) -> None:
         # glaeda admits only signing jobs on a signing mini: on the recovery signer's pin this secret-free job was

@@ -4,7 +4,7 @@
 An owned mini's runner user has no passwordless sudo: `sudo` there asks for a password and fails (`sudo -n`
 fails at once). relay-tls.yml's system-keychain job read the macos_15 pool, which a picker can point at an owned
 label, and went red at `sudo xcode-select` before any test ran (jobs 139913440688 and 139893245346 on
-glaeda-std-xcode-27.2). A job that needs root (a System keychain trust root, a new macOS user) needs a one-job
+glaeda-std-xcode-26.6). A job that needs root (a System keychain trust root, a new macOS user) needs a one-job
 machine anyway, so it names a literal ephemeral label and marks its runs-on line `ephemeral-required`; a job that
 only needs another Xcode sets DEVELOPER_DIR instead of `sudo xcode-select`.
 
@@ -43,6 +43,9 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         1, "safe: `sudo -n` installs Rosetta only when x86_64 code cannot run, which an owned mini never hits"),
     ("ios-streamed-validate.yml", "validate"): (
         4, "safe: every sudo mkdir/ln falls back to the same call without sudo"),
+    ("screen-share-remote-commands-timing.yml", "viewer"): (
+        1, "safe: the Accessibility TCC grant is `sudo -n sqlite3 ... || echo ::warning::` in a continue-on-error "
+        "step; the AX driver checks AXIsProcessTrusted and stops with a clear reason if the grant did not take"),
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {
@@ -51,15 +54,25 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/install-zig-ci.sh": (
         15, "safe: move/copy fallback and ownership calls stay inside install_zig_with_sudo, reached only after `sudo -n true`; otherwise installs job-locally"),
     "scripts/cmux-next/cloud-journey.ts": (
-        11, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback (#64195's provider-key probe "
-        "added four; 41f770da folded them into the clean-room key probe, so the count went back to 11)"),
+        12, "safe: `sudo -n` runs on the cloud VM it drives, each with a non-root fallback (#64195's provider-key probe "
+        "added four; 41f770da folded them into the clean-room key probe, so the count went back to 11; #67170's "
+        "first-turn split reads the host log with plain tail first and `sudo -n tail` only after it fails)"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
+        "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
     "scripts/cmux-next/auto-journey.ts": (1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
+        "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
+        "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
 }
 
 
@@ -154,7 +167,7 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
 
     def test_route_patterns(self) -> None:
         for runs_on in ("${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}", "${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-27.2".join("''")):
+                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-26.6".join("''")):
             self.assertTrue(reaches_owned_mac({"runs-on": runs_on}), runs_on)
         for runs_on in ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-15' }}",
                         "${{ fromJSON(vars.RUNNER_POOLS).linux_4 }}"):

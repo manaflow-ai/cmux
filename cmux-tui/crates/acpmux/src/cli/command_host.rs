@@ -25,6 +25,16 @@ pub enum PeerCmd {
         /// Only this machine.
         name: Option<String>,
     },
+    /// Round trips to one of your machines the hub lists (`machine ls` shows `via hub`) through
+    /// its echo service, on one stream of the same carrier circuit every other call to it rides:
+    /// the stream's opening, each round trip, and p50/p95/p99. Changes nothing there.
+    Echo {
+        /// The machine's name as `machine ls` lists it, or its daemonId.
+        name: String,
+        /// How many round trips (1 to 1000).
+        #[arg(long, short = 'n', default_value_t = 20)]
+        count: u32,
+    },
     /// Which machine new work would go to, and why; changes nothing. This machine
     /// and each one you added, weighed by its room (RAM, cores less load, disk,
     /// lane cap) and its role in fleet-registry.json, from the readings the links
@@ -35,6 +45,10 @@ pub enum PeerCmd {
         /// For a build or test suite: only build machines.
         #[arg(long)]
         build: bool,
+        /// Leave this machine out (repeatable): one that just refused a start you made from
+        /// the pick, as `new --machine auto` leaves out a machine whose remote chain refused it.
+        #[arg(long, value_name = "MACHINE")]
+        skip: Vec<String>,
     },
     /// The lane hosts as one cell (RFD 0181): each one's live sessions against its lane cap,
     /// the hosts past it, and the ones fleet-registry.json keeps work off (held or stopped)

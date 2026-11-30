@@ -5,6 +5,7 @@ cmux-next-fast-tier-seed.yml's job seeds the cache every PR's fast tier restores
 queue_janitor.RESERVED_POOL_WORKFLOW counts its queued job as `reserved_queued`, and next_macos_cascade gives a
 reserved label to no PR job.
 """
+# guard-inputs: .github/workflows/cmux-next-fast-tier-seed.yml
 from __future__ import annotations
 
 import datetime as dt

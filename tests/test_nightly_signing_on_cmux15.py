@@ -50,7 +50,7 @@ from test_nightly_owned_minis_only import NIGHTLY_NEXT_ONLY_OWNED  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 from signing_runner import SIGNING_JOBS  # noqa: E402
 
-DRIFTED = ("glaeda-nightly-std-xcode-27.2", "glaeda-side-std-xcode-27.2")
+DRIFTED = ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6")
 LABEL = "glaeda-trusted-next-signing"
 # Upload-only publisher: it holds the release App key and signs nothing, so it runs on the JIT VM, off the signer (5).
 UPLOADS = ("publish-nightly-next-github",)
@@ -70,8 +70,9 @@ def route(name: str, context: dict) -> object:
 class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
         # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
-        # keep-published-dsyms off the signer to the one-job JIT VM.
-        self.assertEqual(len(JOBS), 9)
+        # keep-published-dsyms off the signer to the one-job JIT VM;
+        # ten again since #63757 added nightly-next-hedge.
+        self.assertEqual(len(JOBS), 10)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -163,8 +164,8 @@ class SigningOnCmux15Test(unittest.TestCase):
                 context.update({"vars.CI_NIGHTLY_SIGN_RUNNER": rng.choice((LABEL, "", *DRIFTED)),
                                 "vars.CI_NIGHTLY_MINI": rng.choice(("glaeda-nightly-mini", "")),
                                 "vars.CI_NIGHTLY_SIGNING_POOL": rng.choice((LABEL, "", *DRIFTED)),
-                                "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-27.2",
-                                "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-27.2",
+                                "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-26.6",
+                                "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6",
                                 "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-only-m4pro"})
                 value = route(name, context)
                 if name in NIGHTLY_NEXT_ONLY_OWNED and context["github.ref"] != "refs/heads/nightly-next":

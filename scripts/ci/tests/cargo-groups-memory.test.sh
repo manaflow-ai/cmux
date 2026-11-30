@@ -205,5 +205,13 @@ grep -q '^w=$' <<<"$out" && ! grep -q giants <<<"$out" || { echo "$out"; echo "F
 echo $((14 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
 out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-}\"" 2>&1)
 grep -q '^w=$' <<<"$out" || { echo "$out"; echo "FAIL: giant lock on a fat-LTO leg"; exit 1; }
+# 11c. GIANT_LOCK_ON_REQUEST: the shipped fat-LTO musl legs build acpmux-standalone in group 1 and ask for the lock
+# over their two bins only (CARGO_GROUPS_LOCK_GIANTS, CARGO_GROUPS_GIANTS), memory to spare or not.
+for mm in 14 64; do
+  echo $((mm * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+  out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone" \
+    bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-} g=\${CARGO_GROUPS_GIANTS:-}\"" 2>&1)
+  grep -q '^w=.*cargo-giant-lock.sh g=cmux_tui acpmux_standalone$' <<<"$out" || { echo "$out"; echo "FAIL: no giant lock on request (memory.max ${mm} GiB)"; exit 1; }
+done
 
 echo PASS

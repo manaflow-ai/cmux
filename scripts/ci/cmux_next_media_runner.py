@@ -102,7 +102,7 @@ def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
     With `runners` (the CI_RUNNER_STATE census, census_runners()), a label counts the runners online and
     carrying it, busy or idle (live_online()), as pr_runner_pool.routing_slots() does for every other owned
     job; the hand-set CI_OWNED_POOL_SLOTS is only the fallback when the census cannot be read. The variable
-    named only xcode-27.2 labels after the lane's Xcode pin moved to 27.2, so from 2026-11-28 every nightly
+    named only xcode-26.6 labels after the lane's Xcode pin moved to 27.2, so from 2026-11-28 every nightly
     tour was skipped ("no owned pool has session or gui runners") with 27.2 session and gui runners online."""
     if not same_repo:
         return "", "a fork head never runs on an owned Mac"

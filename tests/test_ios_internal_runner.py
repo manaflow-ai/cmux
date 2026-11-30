@@ -187,7 +187,7 @@ class NoCarrierReroutes(unittest.TestCase):
         return {"status": status, "busy": busy, "labels": [{"name": label} for label in labels]}
 
     def test_a_declared_xcode_label_no_online_runner_carries_takes_the_fallback(self) -> None:
-        only_26 = census([self.mac("online", "glaeda-side-std-xcode-27.2", "xcode-27.2")])
+        only_26 = census([self.mac("online", "glaeda-side-std-xcode-26.6", "xcode-26.6")])
         self.assertEqual(self.fallback(only_26)[0], self.FALLBACK)
         offline_27 = census([self.mac("offline", "glaeda-side-std-xcode-27.2", "xcode-27.2")])
         self.assertEqual(self.fallback(offline_27)[0], self.FALLBACK)

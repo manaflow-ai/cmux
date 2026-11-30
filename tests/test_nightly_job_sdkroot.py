@@ -3,7 +3,7 @@
 
 A tool that runs cc or c++ with no SDK (a cargo build script under rustc 1.88.0, npm's
 node-gyp for create-dmg / fs-xattr) takes the SDK xcrun names by default. On a macOS 27 Mac
-with Command Line Tools 27 and DEVELOPER_DIR=Xcode_27.2 that default is
+with Command Line Tools 27 and DEVELOPER_DIR=Xcode_26.6 that default is
 /Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk, and the Xcode 26.6 linker cannot
 read it: "tapi error: ... unknown architecture arm64e.x1-macos". It failed the nightly two
 times on 2026-11-10: run 42775849251 (build-nightly-app, the OptChat Chief cargo build) and
@@ -103,7 +103,7 @@ class Host:
         for name, text in (("xcrun", FAKE_XCRUN), ("c++", FAKE_CXX)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
-        self.developer = root / "Applications/Xcode_27.2.app/Contents/Developer"
+        self.developer = root / "Applications/Xcode_26.6.app/Contents/Developer"
         self.xcode_sdk = self.developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk"
         self.clt_sdk = root / "Library/Developer/CommandLineTools/SDKs/MacOSX27.0.sdk"
         self.xcode_sdk.mkdir(parents=True)
@@ -172,7 +172,7 @@ class NightlyJobSdkroot(unittest.TestCase):
             "refresh-compilation-cache", "refresh-test-compilation-cache", "build-nightly-ghostty-cli-helper",
             "build-nightly-app", "build-sign-notarize-nightly", "verify-signed-nightly",
             "verify-final-dmg-nightly", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
-            "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-deltas", "nightly-next-pkg",
+            "visual-gate-nightly", "build-nightly-deltas", "generate-nightly-deltas", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-deltas", "nightly-next-pkg",
             "build-live-code-variant", "sign-live-code-variant",
         ]))
 

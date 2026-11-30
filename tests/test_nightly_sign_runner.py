@@ -282,7 +282,7 @@ class LinuxPick(unittest.TestCase):
         self.assertEqual((label, alternate, verified), (LINUX4, LINUX16, False))
 
     def test_linux_picker_never_uses_a_hosted_or_unlisted_label(self) -> None:
-        for variable in ("", "ubuntu-24.04", "glaeda-side-std-xcode-27.2"):
+        for variable in ("", "ubuntu-24.04", "glaeda-side-std-xcode-26.6"):
             label, alternate, _, _ = picker.linux_place(variable, None, NOW, 1)
             self.assertIn(label, picker.LINUX_LABELS)
             self.assertIn(alternate, picker.LINUX_LABELS)

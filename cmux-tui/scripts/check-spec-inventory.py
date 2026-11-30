@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import sys
@@ -303,6 +304,8 @@ def command_profiles() -> dict[str, set[str]]:
 
 
 def rust_raw_string_end(source: str, start: int) -> int | None:
+    if source[start] not in "rbc":
+        return None
     if source.startswith(("br", "cr"), start):
         marker = start + 2
     elif source.startswith("r", start):
@@ -323,6 +326,14 @@ def rust_raw_string_end(source: str, start: int) -> int | None:
 RUST_CHARACTER_LITERAL_RE = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'")
 
 
+# The only characters that can open a raw string, character literal, string or comment; strip_rust_comments
+# jumps from one to the next. It stepped through every character, testing four prefixes at each, and
+# the spec inventory read the same server sources about 5,000 times, so its checker tests took about
+# 2 minutes of every spec checks job (job 141534511100, 2026-11-29: 34 tests in 122.9 s).
+RUST_COMMENT_SCAN_RE = re.compile(r"""[rbc'"/]""")
+
+
+@functools.lru_cache(maxsize=None)
 def strip_rust_comments(source: str) -> str:
     output = list(source)
     index = 0
@@ -370,12 +381,18 @@ def strip_rust_comments(source: str) -> str:
                     output[offset] = " "
             index = end
             continue
-        index += 1
+        following = RUST_COMMENT_SCAN_RE.search(source, index + 1)
+        index = following.start() if following else len(source)
     return "".join(output)
 
 
 def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
     """Tokenize Rust with offsets so source exclusions preserve surrounding code."""
+    return list(_rust_token_spans(source))
+
+
+@functools.lru_cache(maxsize=None)
+def _rust_token_spans(source: str) -> tuple[tuple[str, int, int], ...]:
     tokens: list[tuple[str, int, int]] = []
     identifier_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
     index = 0
@@ -418,7 +435,7 @@ def rust_token_spans(source: str) -> list[tuple[str, int, int]]:
         if source[index] in "{}()[],:;!.=#":
             tokens.append((source[index], index, index + 1))
         index += 1
-    return tokens
+    return tuple(tokens)
 
 
 def rust_tokens(source: str) -> list[str]:
@@ -426,6 +443,7 @@ def rust_tokens(source: str) -> list[str]:
     return [token for token, _, _ in rust_token_spans(source)]
 
 
+@functools.lru_cache(maxsize=None)
 def strip_rust_test_modules(source: str) -> str:
     """Blank cfg(test) modules, retaining production code on either side."""
     spans = rust_token_spans(strip_rust_comments(source))
@@ -633,7 +651,14 @@ def serialized_literal_event_names(source: str) -> set[str]:
     return names
 
 
-CONTROL_EVENT_MODULES = ("server/url_open.rs", "server/clipboard_read.rs", "server/activity.rs")
+# machine_state_push.rs left server/ in #64801 (RFD 0174 step 3b); its apps-cloud-machine
+# event still goes to the app on its control connection.
+CONTROL_EVENT_MODULES = (
+    "server/url_open.rs",
+    "server/clipboard_read.rs",
+    "server/activity.rs",
+    "machine_state_push.rs",
+)
 
 
 # server/ modules (and their child directories) whose events are not in the
@@ -723,6 +748,12 @@ def event_names() -> set[str]:
         module_tokens = rust_tokens(source)
         module_constants = rust_string_constants(module_tokens)
         names.update(json_macro_event_names(module_tokens, module_constants))
+
+    # The VM activity stream's worker sends `activity-changed` itself, below server since #67161.
+    activity = TUI / "crates/cmux-tui-core/src/activity_stream.rs"
+    if activity.exists():
+        source = strip_rust_comments(strip_rust_test_modules(activity.read_text()))
+        names.update(json_macro_event_names(rust_tokens(source), {}))
 
     # The local conversation owner builds its subscribe-stream events itself.
     conversations = TUI / "crates/cmux-tui-core/src/conversation_store.rs"
@@ -1205,9 +1236,12 @@ def secondary_protocols() -> dict[str, object]:
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderRequest")
     }
+    # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
+    # the wire.
     provider_events = {
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderEvent")
+        if name != "Unknown"
     }
 
     agent_source = strip_rust_comments(

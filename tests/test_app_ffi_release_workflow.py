@@ -1073,6 +1073,21 @@ class RePinPublication(unittest.TestCase):
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
                 self.assertEqual(state["writes"], 0)
 
+    def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
+        # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
+        # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
+        cases = {
+            "every check green": {"checks": ("success",) * 5},
+            "checks still running, none failed": {"checks": ("success", None)},
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                result, state = self.run_repin(head_age_min=67, behind=86, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kept #1 at cccccccccccc", result.stdout)
+                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+                self.assertEqual(state["writes"], 0)
+
     def test_a_head_past_the_hold_or_with_a_failed_check_is_moved(self):
         cases = {
             "past the hold": {"head_age_min": 95},
@@ -1105,7 +1120,8 @@ class RePinPublication(unittest.TestCase):
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
             # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success",), "behind": 53},
+            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success", "failure", None),
+                                                 "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1926,8 +1942,10 @@ class PortableUnitTests(unittest.TestCase):
                                                         "run_attempt": attempt}})
             self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
         self.assertFalse(job.get("continue-on-error", False))
-        suites = {(step.get("working-directory"), step.get("run"))
-                  for step in job["steps"] if step.get("run", "").startswith("cargo test")}
+        # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
+        suites = {(step.get("working-directory"), line.strip())
+                  for step in job["steps"] for line in step.get("run", "").splitlines()
+                  if line.strip().startswith("cargo test")}
         self.assertEqual(suites, {
             ("cmux-tui", "cargo test -p cmux-layout-reducer --locked"),
             ("cmux-tui/crates/cmux-rd-ffi", "cargo test --locked"),
@@ -1941,7 +1959,7 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
     promote pool once CI_NEXT_PROMOTE_POOL is set (2026-11-10: run 42833220418's build queued 66 minutes on
     blacksmith-6vcpu-macos-26 behind pull request jobs, and the base stayed red 5 h 14 min)."""
 
-    PROMOTE = "glaeda-promote-trusted-std-xcode-27.2"
+    PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
     SMALL = "blacksmith-6vcpu-macos-26"
 
     NIGHTLY_SLOT = "mac-nightly"  # #61222 (RFD 0185): workflows read the unified mac-* labels
@@ -1957,7 +1975,7 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
 
     def test_every_attempt_takes_the_nightly_slot_ahead_of_pull_request_jobs(self):
         # RELEASE_FIRST (claude-sr2-coord, 2026-11-16): run 43869638705's build, a dispatch, queued 1 to 4 hours on
-        # glaeda-side-std-xcode-27.2 behind PR jobs. glaeda's nightly slot label carries no PR job, and glaeda's
+        # glaeda-side-std-xcode-26.6 behind PR jobs. glaeda's nightly slot label carries no PR job, and glaeda's
         # hook ranks this build as a nightly job there.
         for event in ("push", "workflow_dispatch"):
             for attempt in (1, 2, 3):
@@ -2008,11 +2026,11 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
 
 class BuildRescueToBlacksmith(unittest.TestCase):
     """hq#3690: a build no owned runner took in 20 minutes is re-dispatched to Blacksmith macOS (scripts/ci/
-    app_ffi_rescue.py). On 2026-11-16 run 43978720557's build sat queued on glaeda-side-std-xcode-27.2 from 23:23Z to
+    app_ffi_rescue.py). On 2026-11-16 run 43978720557's build sat queued on glaeda-side-std-xcode-26.6 from 23:23Z to
     02:38Z with no runner and was cancelled having never run."""
 
     SMALL, LARGE = "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
-    SIDE = "glaeda-side-std-xcode-27.2"
+    SIDE = "glaeda-side-std-xcode-26.6"
     MINUTE = 60.0
 
     def setUp(self):
@@ -2046,7 +2064,7 @@ class BuildRescueToBlacksmith(unittest.TestCase):
         self.assertEqual(self.runner("", pin_slot=""), "mac-nightly")
         self.assertEqual(self.runner("blacksmith", pin_slot=""), self.SMALL)
 
-    POOL = "glaeda-promote-trusted-light-xcode-27.2"
+    POOL = "glaeda-promote-trusted-light-xcode-26.6"
 
     def pool_runner(self, pool: str, rescue: str = "", event: str = "push", attempt: int = 1,
                     pin_slot: str = "off") -> str:
@@ -2057,7 +2075,7 @@ class BuildRescueToBlacksmith(unittest.TestCase):
             "needs": {"placement": {"outputs": {"placed_attempt": "1",
                                                 "blacksmith_6_jobs": " app-ffi-build " if rescue else ""}}},
             "vars": {"CI_FFI_RELEASE_POOL": pool, "CI_SIDE_LANE_RUNNER": self.SIDE, "CI_RELEASE_PIN_SLOT": pin_slot,
-                     "CI_NEXT_PROMOTE_POOL": "glaeda-promote-trusted-std-xcode-27.2",
+                     "CI_NEXT_PROMOTE_POOL": "glaeda-promote-trusted-std-xcode-26.6",
                      "RUNNER_POOLS": json.dumps({"macos_26": self.SMALL, "macos_26_large": self.LARGE})}})
 
     def test_the_ffi_release_pool_takes_every_attempt_when_set(self):
@@ -2225,9 +2243,9 @@ class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
     sat on, never Blacksmith."""
 
     SMALL, LARGE = "blacksmith-6vcpu-macos-26", "blacksmith-12vcpu-macos-26"
-    SIDE = "glaeda-side-std-xcode-27.2"
-    FFI_POOL = "glaeda-promote-trusted-light-xcode-27.2"
-    PROMOTE = "glaeda-promote-trusted-std-xcode-27.2"
+    SIDE = "glaeda-side-std-xcode-26.6"
+    FFI_POOL = "glaeda-promote-trusted-light-xcode-26.6"
+    PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
     BLACKSMITH = re.compile(r"blacksmith-\d+vcpu-macos-")
 
     def setUp(self):
@@ -2320,16 +2338,16 @@ class BuildRescueNeverToAnOffOrDeadBlacksmith(unittest.TestCase):
 
 
 class BuildRescueAgainToAnUntriedPool(unittest.TestCase):
-    """2026-11-20: rescued run 44734106982 (dispatched 12:14Z) sent its build to glaeda-side-std-xcode-27.2, the pool
+    """2026-11-20: rescued run 44734106982 (dispatched 12:14Z) sent its build to glaeda-side-std-xcode-26.6, the pool
     its rescue picked; it sat there 110 min with no runner and was cancelled at 14:04Z, while a push run's build got
     another owned Mac in 15 s. A rescued run never rescued again, so nothing moved it, and the app FFI pin passed its
     120 min bound (goal fix-running-ffi-pin). A rescued run now rescues again, to an owned pool no build of its chain
     has named (`rescue_tried`, pool keys), never Blacksmith again, and leaves the build queued once every owned
     pool is tried: at most three dispatches in a chain."""
 
-    SIDE = "glaeda-side-std-xcode-27.2"
-    FFI_POOL = "glaeda-promote-trusted-light-xcode-27.2"
-    PROMOTE = "glaeda-promote-trusted-std-xcode-27.2"
+    SIDE = "glaeda-side-std-xcode-26.6"
+    FFI_POOL = "glaeda-promote-trusted-light-xcode-26.6"
+    PROMOTE = "glaeda-promote-trusted-std-xcode-26.6"
 
     def setUp(self):
         self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -2371,7 +2389,7 @@ class BuildRescueAgainToAnUntriedPool(unittest.TestCase):
         # The side pool's build can ask for labels other than CI_SIDE_LANE_RUNNER (CI_SIDE_LANE_LABELS): the chain
         # records the pool it sent the build to, not the labels, so that pool still counts as tried.
         for switch in ("", "on", "pr-rescue"):
-            for stuck in (self.PROMOTE, "glaeda-side-xcode-27.2", "blacksmith-6vcpu-macos-26"):
+            for stuck in (self.PROMOTE, "glaeda-side-xcode-26.6", "blacksmith-6vcpu-macos-26"):
                 with self.subTest(switch=switch, stuck=stuck):
                     self.assertEqual(self.watch(switch, stuck, "ffi-pool,promote,side"), (m.WAIT, []))
 
