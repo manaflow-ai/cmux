@@ -1,0 +1,416 @@
+import { describe, expect, test } from "bun:test";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/TestClock";
+import * as TestContext from "effect/TestContext";
+import type { Freestyle } from "freestyle";
+
+import { FreestyleProvider } from "../services/vms/drivers/freestyle";
+import type { CreateOptions, ResumeOptions, VMHandle, VMStatus } from "../services/vms/drivers/types";
+import { VmProviderOperationError } from "../services/vms/errors";
+import { enforceVmIdlePause } from "../services/vms/idlePauseJob";
+import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
+import { VmRepository, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
+import { VmBillingGateway } from "../services/vms/billingGateway";
+import * as teamOverride from "../services/vms/teamEntitlementOverride";
+import { createVm, resumeVm } from "../services/vms/workflows";
+
+const TECORIEN_TEAM_ID = "93a7d4c3-ff5e-4616-a70c-a6621102c3f5";
+
+function makeRow(overrides: Partial<CloudVmRow> = {}): CloudVmRow {
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  return {
+    id: "row-1",
+    userId: "user-1",
+    ownerTeamId: "team-1",
+    coderouterPoolId: null,
+    billingTeamId: "team-1",
+    billingPlanId: "team",
+    provider: "freestyle",
+    providerVmId: "vm-1",
+    displayName: "dev-box",
+    slug: "quick-pearl-salmon",
+    imageId: "devbox",
+    imageVersion: "v1",
+    status: "paused",
+    idempotencyKey: null,
+    createdAt: now,
+    updatedAt: now,
+    destroyedAt: null,
+    failureCode: null,
+    failureMessage: null,
+    providerMetadata: { networkIpv4: "10.174.113.21" },
+    networkPolicy: null,
+    networkPolicyStatus: null,
+    agentUpdates: null,
+    ...overrides,
+  };
+}
+
+describe("team-level neverSleep setting", () => {
+  test("TeamEntitlementOverride parses neverSleep and defaults on for Tecorien", () => {
+    const parsed = teamOverride.parseTeamEntitlementOverrideInput({ neverSleep: true } as unknown);
+    expect(parsed).not.toBeNull();
+    expect((parsed as Record<string, unknown>).neverSleep).toBe(true);
+    expect(teamOverride.overrideChangesLimits(parsed)).toBe(true);
+
+    expect(() =>
+      teamOverride.parseTeamEntitlementOverrideInput({ neverSleep: "yes" } as unknown),
+    ).toThrow(teamOverride.TeamEntitlementOverrideInvalidError);
+
+    const isNeverSleep = (teamOverride as Record<string, unknown>).isTeamNeverSleep as
+      | ((input: { override?: teamOverride.TeamEntitlementOverride | null; teamId?: string | null }) => boolean)
+      | undefined;
+    expect(typeof isNeverSleep).toBe("function");
+    expect(isNeverSleep!({ teamId: TECORIEN_TEAM_ID })).toBe(true);
+    expect(isNeverSleep!({ teamId: TECORIEN_TEAM_ID, override: { maxActiveVms: null, poolVcpus: null, poolMemoryMb: null, maxMemoryMb: null, planLabel: null, monthlyPriceCents: null, neverSleep: false } as teamOverride.TeamEntitlementOverride })).toBe(false);
+    expect(isNeverSleep!({ teamId: "team-other" })).toBe(false);
+    expect(isNeverSleep!({ teamId: "team-other", override: parsed })).toBe(true);
+  });
+
+  test("enforceVmIdlePause skips running VMs belonging to never-sleep teams without probing or pausing", async () => {
+    const tecorienRow = makeRow({
+      id: "row-tecorien",
+      providerVmId: "vm-tecorien",
+      ownerTeamId: TECORIEN_TEAM_ID,
+      billingTeamId: TECORIEN_TEAM_ID,
+      status: "running",
+    });
+    const customTeamRow = makeRow({
+      id: "row-custom",
+      providerVmId: "vm-custom",
+      ownerTeamId: "team-custom-never-sleep",
+      billingTeamId: "team-custom-never-sleep",
+      status: "running",
+    });
+
+    const probed: string[] = [];
+    const paused: string[] = [];
+    const decisions: Array<{ id: string; outcome: string; reason: string }> = [];
+
+    const repo = {
+      idlePauseCandidates: () => Effect.succeed([tecorienRow, customTeamRow]),
+      teamNeverSleepIds: () => Effect.succeed(new Set(["team-custom-never-sleep"])),
+      recordIdleDecision: (input: { id: string; decision: { outcome: string; reason: string } }) =>
+        Effect.sync(() => {
+          decisions.push({ id: input.id, outcome: input.decision.outcome, reason: input.decision.reason });
+        }),
+      recordIdleObservation: () => Effect.succeed(true),
+      claimIdlePause: () => Effect.succeed(1),
+      claimIdleResume: () => Effect.succeed(1),
+    } as unknown as VmRepositoryShape;
+
+    const providers = {
+      exec: (_p: string, id: string) =>
+        Effect.sync(() => {
+          probed.push(id);
+          return { exitCode: 0, stdout: "", stderr: "" };
+        }),
+      pause: (_p: string, id: string) =>
+        Effect.sync(() => {
+          paused.push(id);
+        }),
+    } as unknown as VmProviderGatewayShape;
+
+    const layer = Layer.mergeAll(
+      Layer.succeed(VmRepository, repo),
+      Layer.succeed(VmProviderGateway, providers),
+    );
+
+    const summary = await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(layer)));
+    expect(probed).toEqual([]);
+    expect(paused).toEqual([]);
+    expect(summary.off).toBe(2);
+    expect(decisions.every((d) => d.outcome === "off" && d.reason === "team_never_sleep")).toBe(true);
+  });
+
+  test("createVm defaults idlePauseMinutes to 0 and passes neverSleep to provider for never-sleep teams", async () => {
+    const beginInputs: Array<Record<string, unknown>> = [];
+    const createOpts: CreateOptions[] = [];
+    const insertedRow = makeRow({
+      id: "row-new",
+      ownerTeamId: TECORIEN_TEAM_ID,
+      billingTeamId: TECORIEN_TEAM_ID,
+      status: "provisioning",
+      providerVmId: null,
+      providerMetadata: { cmuxIdlePauseMinutes: 0 },
+    });
+
+    const repo = {
+      beginCreate: (input: Record<string, unknown>) =>
+        Effect.sync(() => {
+          beginInputs.push(input);
+          return { inserted: true as const, vm: insertedRow };
+        }),
+      findNetwork: () =>
+        Effect.succeed({
+          id: "net-1",
+          userId: "user-1",
+          provider: "freestyle",
+          providerNetworkId: "vpc-1",
+          slug: "cmux-net-user-1",
+          cidr: "10.174.113.0/24",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+      upsertNetwork: () => Effect.void,
+      markCreateFailed: () => Effect.void,
+      markCreateRunning: () => Effect.succeed(makeRow({ ...insertedRow, status: "running", providerVmId: "vm-new" })),
+      recordUsageEvent: () => Effect.void,
+      recordUsageEvents: () => Effect.void,
+    } as unknown as VmRepositoryShape;
+
+    const providers = {
+      supportsPrivateNetworking: () => true,
+      capabilities: () => ({ privateNetwork: true, pause: true, resume: true, restart: true }),
+      create: (_p: string, opts: CreateOptions) =>
+        Effect.sync(() => {
+          createOpts.push(opts);
+          return {
+            provider: "freestyle",
+            providerVmId: "vm-new",
+            status: "running",
+            image: "devbox",
+            createdAt: Date.now(),
+          } satisfies VMHandle;
+        }),
+      ensureNetwork: () => Effect.succeed({ providerNetworkId: "vpc-1", slug: "cmux-net-user-1", cidr: "10.174.113.0/24" }),
+      enrollTunnel: () => Effect.void,
+      revokeTunnel: () => Effect.void,
+    } as unknown as VmProviderGatewayShape;
+
+    const billing = {
+      reserveCreate: () => Effect.succeed({ kind: "none" as const }),
+      commitCreate: () => Effect.void,
+      refundCreate: () => Effect.void,
+    };
+
+    const layer = Layer.mergeAll(
+      Layer.succeed(VmRepository, repo),
+      Layer.succeed(VmProviderGateway, providers),
+      Layer.succeed(VmBillingGateway, billing as never),
+    );
+
+    await Effect.runPromise(
+      createVm({
+        userId: "user-1",
+        billingTeamId: TECORIEN_TEAM_ID,
+        billingPlanId: "team",
+        provider: "freestyle",
+        image: "devbox",
+        maxActiveVms: 40,
+      }).pipe(Effect.provide(layer)),
+    );
+
+    expect(beginInputs[0]?.idlePauseMinutes).toBe(0);
+    expect((createOpts[0] as Record<string, unknown>)?.neverSleep).toBe(true);
+  });
+
+  test("FreestyleProvider applies never-sleep limits on create and resume", async () => {
+    const createPayloads: Array<Record<string, unknown>> = [];
+    const updatePayloads: Array<Record<string, unknown>> = [];
+    const vmData = {
+      id: "vm-fs-1",
+      state: "running",
+      idleTimeoutSeconds: null,
+      maxRunSeconds: 3600,
+      maxRunTotalSeconds: null,
+      automaticRestart: false,
+      vpcs: [{ ipv4: "10.0.0.2", ipv6: "fd00::2" }],
+    };
+    const vmRef = {
+      start: async () => vmData,
+      update: async (payload: Record<string, unknown>) => {
+        updatePayloads.push(payload);
+      },
+      data: async () => vmData,
+      exec: async () => ({ statusCode: 0, stdout: "", stderr: "" }),
+      fs: { writeTextFile: async () => {}, remove: async () => {} },
+      delete: async () => {},
+      resize: async () => {},
+    };
+    const fakeClient = {
+      vms: {
+        create: async (payload: Record<string, unknown>) => {
+          createPayloads.push(payload);
+          return { vm: vmRef, vmId: "vm-fs-1", data: vmData };
+        },
+        get: async () => ({ resources: { cpu: 2, memory: 4096, storage: 16384 } }),
+        ref: () => vmRef,
+      },
+    } as unknown as Freestyle;
+
+    const driver = new FreestyleProvider({ client: () => fakeClient });
+    await driver.create({
+      image: "sh-test",
+      neverSleep: true,
+    } as CreateOptions);
+
+    expect(createPayloads[0]?.idleTimeoutSeconds).toBe(-1);
+    expect(createPayloads[0]?.maxRunSeconds).toBe(-1);
+    expect(createPayloads[0]?.maxRunTotalSeconds).toBe(-1);
+    expect(createPayloads[0]?.automaticRestart).toBe(true);
+
+    await driver.resume("vm-fs-1", { neverSleep: true } as ResumeOptions);
+    expect(updatePayloads.some((p) =>
+      p.idleTimeoutSeconds === -1 &&
+      p.maxRunSeconds === -1 &&
+      p.maxRunTotalSeconds === -1 &&
+      p.automaticRestart === true,
+    )).toBe(true);
+  });
+});
+
+describe("wake path recovery instead of failing with 502 / 409", () => {
+  function wakeHarness(input: {
+    readonly row?: CloudVmRow;
+    readonly statuses: VMStatus[];
+    readonly resumeBehavior: (attempt: number) => Effect.Effect<VMHandle, VmProviderOperationError>;
+  }) {
+    const row = input.row ?? makeRow({ status: "paused" });
+    let statusIdx = 0;
+    let resumeAttempts = 0;
+    const paused: string[] = [];
+    const resumeOptionsSeen: Array<ResumeOptions | undefined> = [];
+    const idlePauseWrites: Array<{ id: string; minutes: number }> = [];
+    const statusesRecorded: string[] = [];
+
+    const repo = {
+      findUserVm: () => Effect.succeed(row),
+      reservePausedResume: () => Effect.succeed({ ...row, status: "running" as const }),
+      rollbackPausedResume: () => Effect.void,
+      markProviderObservedStatus: (args: { status: string }) =>
+        Effect.sync(() => {
+          statusesRecorded.push(args.status);
+          return true;
+        }),
+      recordUsageEvent: () => Effect.void,
+      setIdlePauseMinutes: (args: { id: string; minutes: number }) =>
+        Effect.sync(() => {
+          idlePauseWrites.push(args);
+        }),
+    } as unknown as VmRepositoryShape;
+
+    const providers = {
+      getStatus: () =>
+        Effect.sync(() => {
+          const next = input.statuses[Math.min(statusIdx, input.statuses.length - 1)]!;
+          statusIdx += 1;
+          return next;
+        }),
+      resume: (_p: string, _id: string, opts?: ResumeOptions) => {
+        resumeAttempts += 1;
+        resumeOptionsSeen.push(opts);
+        return input.resumeBehavior(resumeAttempts);
+      },
+      pause: (_p: string, id: string) =>
+        Effect.sync(() => {
+          paused.push(id);
+        }),
+    } as unknown as VmProviderGatewayShape;
+
+    const layer = Layer.mergeAll(
+      Layer.succeed(VmRepository, repo),
+      Layer.succeed(VmProviderGateway, providers),
+    );
+    return { layer, paused, resumeOptionsSeen, idlePauseWrites, statusesRecorded, getResumeAttempts: () => resumeAttempts };
+  }
+
+  test("recovers without pausing when provider resume() errors but VM is already running", async () => {
+    const h = wakeHarness({
+      statuses: ["paused", "running"],
+      resumeBehavior: () =>
+        Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "resume(vm-1)", cause: new Error("502 Bad Gateway") })),
+    });
+
+    const result = await Effect.runPromise(
+      resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.paused).toEqual([]);
+    expect(h.statusesRecorded).toEqual(["running"]);
+  });
+
+  test("recovers without pausing when provider resume() errors transiently while VM stayed paused and retry succeeds", async () => {
+    const h = wakeHarness({
+      statuses: ["paused", "paused"],
+      resumeBehavior: (attempt) =>
+        attempt === 1
+          ? Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "resume(vm-1)", cause: new Error("503 Service Unavailable") }))
+          : Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fork(
+          resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+        );
+        yield* TestClock.adjust("5 seconds");
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestContext.TestContext)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.getResumeAttempts()).toBe(2);
+    expect(h.paused).toEqual([]);
+  });
+
+  test("waits out a slow wake (>10s) instead of aborting and re-pausing", async () => {
+    // 15 polls of "creating" (30s at 2s intervals) then "running"
+    const statuses: VMStatus[] = ["paused", ...Array<VMStatus>(15).fill("creating"), "running"];
+    const h = wakeHarness({
+      statuses,
+      resumeBehavior: () =>
+        Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "creating", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fork(
+          resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+        );
+        yield* TestClock.adjust("60 seconds");
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestContext.TestContext)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.paused).toEqual([]);
+  });
+
+  test("falls through to resume when a concurrent wake reverts from creating back to paused", async () => {
+    const h = wakeHarness({
+      statuses: ["creating", "creating", "paused"],
+      resumeBehavior: () =>
+        Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* Effect.fork(
+          resumeVm({ userId: "user-1", billingTeamId: "team-1", teamIds: ["team-1"], providerVmId: "vm-1", maxActiveVms: 5 }).pipe(Effect.provide(h.layer)),
+        );
+        yield* TestClock.adjust("10 seconds");
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestContext.TestContext)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.getResumeAttempts()).toBe(1);
+    expect(h.paused).toEqual([]);
+  });
+
+  test("resumeVm passes neverSleep and persists idlePauseMinutes=0 for Tecorien VMs", async () => {
+    const h = wakeHarness({
+      row: makeRow({ ownerTeamId: TECORIEN_TEAM_ID, billingTeamId: TECORIEN_TEAM_ID, status: "paused" }),
+      statuses: ["paused"],
+      resumeBehavior: () =>
+        Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      resumeVm({ userId: "user-1", billingTeamId: TECORIEN_TEAM_ID, teamIds: [TECORIEN_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBe(true);
+    expect(h.idlePauseWrites).toEqual([{ id: "row-1", minutes: 0 }]);
+  });
+});
