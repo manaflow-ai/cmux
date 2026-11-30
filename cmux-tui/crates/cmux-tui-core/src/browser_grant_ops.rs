@@ -126,8 +126,9 @@ pub(crate) fn live_rows(grants: Vec<BrowserGrant>, now_ms: u64) -> Vec<Value> {
                 "holder": grant.holder,
                 "site": grant.site,
                 "tier": grant.tier,
-                "expires_at": grant.expires_at,
-                "expires_in_ms": grant.expires_at.saturating_sub(now_ms),
+                // `decimal` on the wire (uint64 as a decimal string, resource-operations-v2).
+                "expires_at": grant.expires_at.to_string(),
+                "expires_in_ms": grant.expires_at.saturating_sub(now_ms).to_string(),
                 "granted_via": grant.granted_via,
             })
         })
@@ -145,7 +146,7 @@ fn revoke(
         .personal_mutation(|registry| registry.revoke_browser_grant(id, now_ms))
         .map_err(|error| ResourceError::validation_invalid(Some("id"), error.to_string()))?;
     Ok(
-        json!({"id": grant.id, "site": grant.site, "revoked_at": grant.revoked_at, "changed": changed}),
+        json!({"id": grant.id, "site": grant.site, "revoked_at": grant.revoked_at.map(|at| at.to_string()), "changed": changed}),
     )
 }
 

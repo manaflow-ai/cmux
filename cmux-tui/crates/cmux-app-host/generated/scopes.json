@@ -169,6 +169,14 @@
       "scope": "browser:read",
       "class": "read"
     },
+    "browser.grant.list": {
+      "scope": "browser:read",
+      "class": "read"
+    },
+    "browser.grant.revoke": {
+      "scope": "browser:write",
+      "class": "mutation"
+    },
     "browser.input.key": {
       "scope": "browser:execute",
       "class": "mutation"
