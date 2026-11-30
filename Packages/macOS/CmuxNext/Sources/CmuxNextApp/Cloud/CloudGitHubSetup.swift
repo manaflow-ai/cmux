@@ -155,7 +155,7 @@ nonisolated enum CloudGitHubSetup {
         var value: ActionResultValue
         init(from decoder: any Decoder) throws {
             let single = try decoder.singleValueContainer()
-            value = (try? single.decode(Bool.self)).map(ActionResultValue.bool) ?? .string(try single.decode(String.self))
+            value = try (try? single.decode(Bool.self)).map(ActionResultValue.bool) ?? .string(single.decode(String.self))
         }
     }
 
