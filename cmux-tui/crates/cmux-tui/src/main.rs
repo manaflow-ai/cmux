@@ -1891,14 +1891,14 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
-    // SAFETY: still the first statements of main: one thread. Under a test,
-    // name the test process for every process this one starts (cx-leo45).
+    // SAFETY: still one thread. Under a test, name every process this one starts (cx-leo45).
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     unsafe {
         cmux_tui_core::test_owner::adopt();
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
+    cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
@@ -2853,11 +2853,7 @@ fn run_server(
     // source/working-tree checks keep local development installs untouched.
     let _plugin_auto_update = plugin_manager::start_auto_update();
     mux.configure_browser_host(&socket_path);
-    // The agent-share audit rows go to the host's own audit log (remote_host/config.rs).
-    if let Ok(dir) = remote_host::config::dir() {
-        cmux_tui_core::remote_host::set_agent_share_audit_dir(dir);
-    }
-    mux.configure_remote_host(&socket_path);
+    remote_host::configure_daemon(&mux, &socket_path);
     #[cfg(target_os = "linux")]
     let _provider_management = provider_management_listener
         .map(|listener| cmux_tui_core::provider_management::serve(listener, mux.clone()))

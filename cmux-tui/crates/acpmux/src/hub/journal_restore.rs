@@ -222,7 +222,7 @@ impl Hub {
         let _closing = session.close_lock.lock().await;
         if session.purged.load(Ordering::SeqCst)
             || !self.is_current_session(&session)
-            || session.meta().created_at != created_at
+            || session.read_meta(|m| m.created_at) != created_at
         {
             return Err(refused("generation", "another generation of this session", &session));
         }

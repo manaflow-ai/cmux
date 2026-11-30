@@ -42,7 +42,7 @@ it("admits an off-production team's create past the old 300-machine cap (staging
 
 it("gives off-production tenants ten times the per-minute rate, and keeps production at the default", () => {
   // cmuxterm-hq#40294: the shared staging test team's drills spent its 60 writes/min and a benchmark's create got 429.
-  for (const rateClass of ["read", "write", "exec", "files", "mesh"] as const) {
+  for (const rateClass of ["read", "write", "create", "exec", "files", "mesh"] as const) {
     expect(makeTenantPolicy({ environment: "production", devTestTenantIds: ["team_smoke"] }).rate(rateClass))
       .toEqual({ perMinute: DEFAULT_RATE_PER_MINUTE[rateClass] });
     expect(makeTenantPolicy({ environment: "staging" }).rate(rateClass))

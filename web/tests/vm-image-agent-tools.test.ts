@@ -3,7 +3,34 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, browserStallDiagnosticsCommand, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import {
+  agentStepPlan,
+  DAEMON_TERMINAL_TRIES,
+  guestEvidenceCommand,
+  stallEvidenceCommand,
+  workspaceEnsureCommand,
+  attachedComputerUse,
+  computerUseWorkerCommand,
+  CU_SERVER,
+  gatewayProblems,
+  LEGACY_CU_SERVER,
+  parseRecordedLaunch,
+  probeOptionsFromArgv,
+  rdActivateCommand,
+  rdConnectCommand,
+  rdOtherUserCommand,
+  rdReadCommand,
+  rdStaticCheckCommand,
+  RECORD_TRIES,
+  recorderScript,
+  recordSteps,
+  requiredTools,
+  screenshotShowsDisplay,
+  staticCheckCommand,
+  toolListProblems,
+  videoToolProblems,
+  browserStallDiagnosticsCommand,
+} from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -1157,5 +1184,19 @@ describe("a failing agent-tools-link check names itself (rolls 46227523819, 4622
     for (const label of ["browser link and headless run", "cmux-cua executable", "display and cua units not running at bake"])
       expect(link).toContain(`agent-tools-link: check failed: ${label}`);
     await bashSyntax(link);
+  });
+});
+
+describe("agent tools probe guest evidence", () => {
+  test("reads load, pressure, processes and every recent daemon.log, and parses as bash", async () => {
+    const cmd = guestEvidenceCommand();
+    for (const part of ["/proc/loadavg", "/proc/pressure/", "--sort=-time", "-name daemon.log", "/tmp/cmux-agent-tools-probe", "journalctl"]) expect(cmd).toContain(part);
+    await bashSyntax(`{ ${cmd}; } 2>&1`);
+  });
+
+  test("is read from the candidate and the live clone before each is deleted", () => {
+    const source = readSource(new URL("../scripts/cmux-vm-image/agent-tools-probe.ts", import.meta.url), "utf8");
+    expect(source).toContain("await guestEvidence(created.vm, outDir);\n      await deleteVm(created.vm");
+    expect(source).toContain("await guestEvidence(vm, options.outDir);\n    if (!options.vmId) await deleteVm(vm");
   });
 });

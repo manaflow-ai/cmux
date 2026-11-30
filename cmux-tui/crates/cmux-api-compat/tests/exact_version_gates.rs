@@ -23,11 +23,6 @@ use std::path::{Path, PathBuf};
 /// repo root, its count, and what the RFD says it becomes.
 const GATES: &[(&str, usize, &str)] = &[
     (
-        "cmux-tui/crates/cmux-daemon-conn-core/src/handshake.rs",
-        3,
-        "daemon socket: drop the equality, keep a minimum; the capability check that follows already decides features",
-    ),
-    (
         "cmux-tui/crates/cmux-relay/src/relay.rs",
         1,
         "CMXR relay: forward any version in the supported range, so a relay deploy cannot end older apps' sessions",
@@ -56,46 +51,6 @@ const GATES: &[(&str, usize, &str)] = &[
         "cmux-tui/crates/cmux-tui-core/src/provider_management.rs",
         2,
         "provider management: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/attachment/connect.rs",
-        1,
-        "terminal metadata: gate on FLAG_TERMINAL_METADATA, not on == PROTOCOL_VERSION",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/clipboard_read.rs",
-        1,
-        "clipboard read: gate on a hello flag or capability",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/host_serve.rs",
-        2,
-        "terminal host serve: accept the range; metadata on its flag",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/host_state.rs",
-        1,
-        "terminal host state: accept the range",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/pty_custody.rs",
-        5,
-        "PTY custody: accept the range the snapshot codec already takes (LEGACY..=current)",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-machine-agent-protocol/src/lib.rs",
-        1,
-        "machine-agent protocol: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
-        1,
-        "machine-provider protocol: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui/src/session/remote.rs",
-        1,
-        "remote session: accept the daemon's range; skew_refusal only outside it",
     ),
 ];
 

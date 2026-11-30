@@ -22,6 +22,17 @@ fn dead_reads_like_lane_deaths() {
 }
 
 #[test]
+fn an_unreachable_row_does_not_say_its_machine_is_down() {
+    let row = json!({"status": "unreachable", "lastSeen": NOW - 11 * MIN});
+    let dead = dead_why(&row, NOW, GRACE_MS).expect("past the grace");
+    assert!(dead.host_down);
+    assert!(!dead.why.contains("does not answer"), "{}", dead.why);
+    assert!(dead.why.contains("route"), "{}", dead.why);
+    let step = step_line(&Route::StartHost, "vm-1/lane");
+    assert!(step.contains("repair") && step.contains("route"), "{step}");
+}
+
+#[test]
 fn parent_is_the_first_tag_then_parent_id() {
     let row = json!({"tags": {"spawnedBy": {"value": "coord"}, "lane.reportsTo": "x"}});
     assert_eq!(parent_of(&row).as_deref(), Some("coord"));
@@ -254,8 +265,7 @@ fn a_dead_row_whose_time_moves_is_one_death() {
 
 #[test]
 fn a_machine_down_within_the_grace_asks_it_to_start() {
-    let dead =
-        Dead { why: "its machine does not answer", since_ms: NOW - 11 * MIN, host_down: true };
+    let dead = Dead { why: UNREACHABLE_WHY, since_ms: NOW - 11 * MIN, host_down: true };
     // Past the 10 min watch grace but within the 20 min host grace recovery uses.
     let r = route_of("k", "vm-1", &dead, NOW, 20 * MIN, 1, MAX_DEATHS);
     // `route_of` reads a down host as startable (#61428), so within the grace the starter

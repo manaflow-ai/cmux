@@ -38,6 +38,9 @@ class FetchReadTest(unittest.TestCase):
         poll = mock.patch.object(ios_verify, "FETCH_POLL_S", 0.1)
         poll.start()
         self.addCleanup(poll.stop)
+        wait = mock.patch.object(ios_verify, "FETCH_RETRY_WAIT_S", 0.5)
+        wait.start()
+        self.addCleanup(wait.stop)
 
     def client(self, body: str) -> None:
         """A `cmux-ci` on PATH that runs BODY (bash); $3 is the output path."""
@@ -88,6 +91,26 @@ class FetchReadTest(unittest.TestCase):
         got, why = ios_verify.fetch_read("s5", self.tmp / "s5", timeout=60, stall=5)
         self.assertIsNone(why)
         self.assertEqual([p.name for p in got], ["one.png"])
+
+    def test_a_retry_that_stalls_keeps_the_first_error(self) -> None:
+        self.client(f'n={self.tmp}/tries; echo x >> "$n"; [[ $(wc -l < "$n") -ge 2 ]] || '
+                    '{ echo "controller unavailable (infra)" >&2; exit 69; }\n'
+                    'echo -n abc > "$(dirname "$3")/.fleet-download-t"; sleep 30\n')
+        with mock.patch.object(ios_verify, "FETCH_TRIES", 2):
+            got, why = ios_verify.fetch_read("s6", self.tmp / "s6", timeout=60, stall=1)
+        self.assertEqual(got, [])
+        self.assertIn("controller unavailable (infra)", why)
+        self.assertIn("read again: no byte for 1 s", why)
+
+    def test_a_retry_waits_out_a_short_outage(self) -> None:
+        stamps = self.tmp / "stamps"
+        self.client(f'date +%s.%N >> {stamps}; echo "controller unavailable (infra)" >&2; exit 69\n')
+        got, why = ios_verify.fetch_read("s7", self.tmp / "s7", timeout=60, stall=5)
+        t = [float(x) for x in stamps.read_text().split()]
+        self.assertEqual(len(t), 3)
+        self.assertGreaterEqual(t[1] - t[0], 0.45)
+        self.assertGreaterEqual(t[2] - t[1], 0.95)  # the wait grows with each try
+        self.assertIn("controller unavailable", why)
 
     def test_the_defaults_are_progress_bounds(self) -> None:
         self.assertGreaterEqual(ios_verify.FETCH_TIMEOUT_S, 1800)
@@ -169,6 +192,40 @@ class SpoolTest(unittest.TestCase):
             ios_verify.flush_spool()
         self.assertEqual(posted, [("o/r", 7, "c" * 40, "the body")])
         self.assertFalse(d.exists())
+
+
+class PostTokenTest(unittest.TestCase):
+    """The CI pool's tokens are read-only: every automatic post was refused (run 46250069353, addComment)."""
+
+    def test_the_writes_go_out_on_the_post_token_and_reads_do_not(self) -> None:
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((list(cmd[1:3]), (kw.get("env") or {}).get("GH_TOKEN")))
+            out = json.dumps({"headRefOid": "h" * 40, "body": ""}) if list(cmd[1:3]) == ["pr", "view"] else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "read", "CMUX_IOS_VERIFY_POST_TOKEN": "write"}), \
+                mock.patch.object(ios_verify.subprocess, "run", side_effect=run):
+            ios_verify.post_proof("o/r", 7, "h" * 40, {"verdict": "pass", "captures": []}, "body", Path(tmp))
+        writes = [tok for verb, tok in calls if verb[1] in ("comment", "edit")]
+        reads = [tok for verb, tok in calls if verb[1] == "view"]
+        self.assertTrue(writes)
+        self.assertEqual(set(writes), {"write"})
+        self.assertNotIn("write", reads)
+
+    def test_the_heads_scripts_never_see_the_post_token(self) -> None:
+        self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN", ios_verify.SCRUBBED)
+
+    def test_the_workflow_hands_a_cmux_bot_write_token_to_the_post(self) -> None:
+        wf = (ROOT / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        mint = wf.split("- name: Mint the cmux-bot post token", 1)[1].split("- name:", 1)[0]
+        self.assertIn("CMUX_BOT_APP_ID", mint)
+        self.assertIn("permission-issues: write", mint)
+        self.assertIn("permission-pull-requests: write", mint)
+        step = wf.split("- name: Run cmux ios verify and post the record", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}", step)
 
 
 if __name__ == "__main__":

@@ -161,16 +161,6 @@ impl std::fmt::Debug for CarrierAnswer {
     }
 }
 
-/// One echo's timings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EchoReport {
-    /// Opening the stream: a local read-and-write on an open kept circuit plus one round trip
-    /// for the answer to its hello, and a new circuit's handshakes first when none was open.
-    pub open: Duration,
-    /// The echo itself, once the stream was open: one round trip.
-    pub round_trip: Duration,
-}
-
 /// What a circuit reaches on the machine it was dialed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CircuitService {
@@ -480,6 +470,35 @@ fn service_answer(answer: &Result<(), ServiceRefusal>) -> Bytes {
     };
     Bytes::from(value.to_string())
 }
+
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";
 
 /// The far end's answer record, read back.
 fn read_service_answer(record: &[u8]) -> Result<(), ServiceRefusal> {
@@ -931,28 +950,6 @@ impl HubCarrier {
         self.kept.live(daemon).iter().map(|mux| mux.heard_age()).min()
     }
 
-    /// One echo through the real path to `daemon`: a stream on its kept circuit (a circuit first,
-    /// when none is open) and one round trip on it. A machine from before the echo service
-    /// refuses it `service.unknown`; the circuit's liveness ([`Self::link_age`]) is then the
-    /// health read.
-    pub async fn echo(&self, daemon: &str) -> Result<EchoReport, String> {
-        let opened = Instant::now();
-        let mut stream = self.dial_service(daemon, CircuitService::Echo).await?;
-        let open = opened.elapsed();
-        let nonce: [u8; 8] = std::array::from_fn(|i| (open.subsec_nanos() >> (i * 4)) as u8);
-        let started = Instant::now();
-        let answered = tokio::time::timeout(self.timings.handshake, async {
-            stream.write_all(&nonce).await.map_err(|e| e.to_string())?;
-            let mut back = [0u8; 8];
-            stream.read_exact(&mut back).await.map_err(|e| e.to_string())?;
-            (back == nonce).then_some(()).ok_or_else(|| "the echo came back changed".to_owned())
-        })
-        .await
-        .map_err(|_| "the machine did not echo in time".to_owned())?;
-        answered?;
-        Ok(EchoReport { open, round_trip: started.elapsed() })
-    }
-
     /// This machine's key as the hub knows it (`daemonId`): standard base64.
     pub fn public_key(&self) -> String {
         base64::engine::general_purpose::STANDARD.encode(self.identity().public_key())
@@ -1379,6 +1376,9 @@ impl HubCarrier {
                                 };
                             }
                         }
+                        if unanswered_retries(&hello, early, &first) {
+                            return KeptOpen::Plain(UNANSWERED_FRESH.into());
+                        }
                         match first {
                             Ok(Ok(stream)) => {
                                 record_call(lane, false);
@@ -1420,6 +1420,14 @@ impl HubCarrier {
                 via: direct::Via::Hub,
                 early: early.len(),
             };
+            // Alive, but its service never answered the open: one fresh circuit for this dial
+            // (the caller's plain dial), the kept circuit and its other streams left as they are.
+            if unanswered_retries(&hello, early, &opened) {
+                tracing::info!(
+                    "hub carrier: a kept circuit's open went unanswered; dialing a fresh circuit"
+                );
+                return KeptOpen::Plain(UNANSWERED_FRESH.into());
+            }
             if matches!(opened, Ok(Ok(_))) {
                 crate::gauges::carrier::global().kept_stream(report.stream);
                 record_call(lane, true);
@@ -3206,7 +3214,10 @@ mod refusals;
 
 #[path = "hub_carrier_capacity.rs"]
 mod capacity;
+#[path = "hub_carrier_echo.rs"]
+mod echo;
 pub(crate) use capacity::*;
+pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
 pub(crate) use refusals::{
     carrier_not_serving, carrier_off, not_a_teammate_machine, relay_refusal, ticket_refusal,
 };
