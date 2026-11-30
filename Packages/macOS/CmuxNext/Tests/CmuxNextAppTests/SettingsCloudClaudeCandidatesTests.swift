@@ -1,5 +1,6 @@
 @testable import CmuxNextAccounts
 import CmuxNextCloud
+import CmuxNextWakeups
 import Observation
 import os
 import Testing
@@ -38,16 +39,18 @@ struct SettingsCloudClaudeCandidatesTests {
         }
     }
 
-    /// Waits (at most 2 s) for the rebuild scheduled on the main queue to move the revision past `revision`.
-    private static func settle(_ candidates: SettingsCloudClaudeCandidates, past revision: Int) async {
-        for _ in 0..<400 where candidates.revision == revision { try? await Task.sleep(for: .milliseconds(5)) }
+    /// Lets the main queue run the change callbacks queued so far (they mark what changed), then runs the rebuild
+    /// they scheduled now, as the main queue's next turn would.
+    private static func settle(_ candidates: SettingsCloudClaudeCandidates) async {
+        await withCheckedContinuation { done in MainDelivery().later { done.resume() } }
+        candidates.refresh()
     }
 
     @Test func aPassAt650MachinesBuildsOnlyWhatChanged() async {
         let fleet = Fleet(count: 650)
         let candidates = Self.candidates(fleet)
         _ = Self.pick(candidates)
-        await Self.settle(candidates, past: 0)
+        await Self.settle(candidates)
         #expect(candidates.builds == 650, "the first rebuild reads every machine once")
         #expect(Self.pick(candidates) == .link("vm-0000"))
 
@@ -57,9 +60,8 @@ struct SettingsCloudClaudeCandidatesTests {
         // One machine starts: the pass that shows the pick wakes, and only that machine is rebuilt.
         let woke = Woke()
         withObservationTracking { _ = Self.pick(candidates) } onChange: { woke.flag.withLock { $0 = true } }
-        let before = candidates.revision
         fleet.status["vm-0420"] = .running
-        await Self.settle(candidates, past: before)
+        await Self.settle(candidates)
         #expect(woke.flag.withLock { $0 }, "the Settings pass was not woken by a machine's change")
         #expect(candidates.builds == 651, "one change rebuilt \(candidates.builds - 650) entries")
         #expect(Self.pick(candidates) == .ready("vm-0420"))
@@ -72,10 +74,22 @@ struct SettingsCloudClaudeCandidatesTests {
         #expect(candidates.pick(["user_owner"], fresh: true) {
             SettingsCloudClaudeLogin.pickMachine($0, owner: "user_owner", personal: true)
         } == .ready("vm-0007"), "a fresh pick (the sign-in's prepare) reads the machines at once")
-        let before = candidates.revision
         fleet.ids.remove("vm-0007")
-        await Self.settle(candidates, past: before)
+        await Self.settle(candidates)
         #expect(Self.pick(candidates) == .link("vm-0000"))
         #expect(candidates.builds == 650, "removing a machine rebuilt \(candidates.builds - 650) entries")
+    }
+
+    /// In the app nothing calls `refresh`: a pass's pick schedules it on the main queue, and a change does again.
+    @Test func aChangeIsRebuiltOnTheMainQueuesNextTurn() async {
+        let fleet = Fleet(count: 650)
+        let candidates = Self.candidates(fleet)
+        _ = Self.pick(candidates)
+        for _ in 0..<400 where candidates.revision == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(candidates.revision == 1, "the first pick's rebuild did not run")
+        fleet.status["vm-0001"] = .running
+        for _ in 0..<400 where candidates.revision == 1 { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(candidates.revision == 2, "a machine's change was not rebuilt")
+        #expect(candidates.builds == 651)
     }
 }
