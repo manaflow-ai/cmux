@@ -256,7 +256,7 @@ export async function roundTrip(
   if (STREAM) {
     const started = (await page.evaluate(
       (seconds) => (window as any).cmuxAcpmuxDebug.loadStreamStart({ seconds }),
-      Math.ceil((HOLD_MS + steps * 2 * 120) / 1000) + 5,
+      Number(process.env.STREAM_SECONDS ?? Math.ceil((HOLD_MS + steps * 2 * 600) / 1000) + 10),
     )) as Record<string, unknown>;
     if (started.error) throw new Error(`loadStreamStart: ${String(started.error)}`);
     await settle(page, 300); // fixed-wait: the turn's first rows land below before the counted window.
@@ -301,6 +301,27 @@ export async function roundTrip(
     hold = await renderCountsTake(page);
     if (TRACE) await writesTake(page, "hold");
     deltas = (await deltasAt()) - first;
+    if (process.env.WHERE === "1")
+      console.log(
+        "WHERE " +
+          JSON.stringify(
+            await page.evaluate(() => {
+              const sc = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+              const v = sc.getBoundingClientRect();
+              const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row")];
+              return {
+                scrollTop: sc.scrollTop,
+                fromEnd: sc.scrollHeight - sc.clientHeight - sc.scrollTop,
+                view: [Math.round(v.top), Math.round(v.bottom)],
+                mounted: rows.length,
+                last: rows.slice(-4).map((r) => {
+                  const b = r.getBoundingClientRect();
+                  return [r.dataset.rowId ?? r.id, r.className.slice(0, 60), Math.round(b.top), Math.round(b.bottom)];
+                }),
+              };
+            }),
+          ),
+      );
     const after = await rowTop(page, before.id);
     holdDrift = after === null ? null : Math.round((after - before.top) * 10) / 10;
   }
