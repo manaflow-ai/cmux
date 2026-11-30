@@ -68,7 +68,8 @@ fn every_other_build_has_its_own_home() {
     let next = resolve(json!({}), Some("com.cmuxterm.app.nightly.cmux-next"), None, false);
     assert_eq!(next["root"], "/Users/me/.cmux/chief/com.cmuxterm.app.nightly.cmux-next");
     assert_eq!(next["importsOldChiefs"], false);
-    assert_eq!(next["usesAppAcpmux"], false);
+    // A tagged build's Chief shares that build's app acpmux (one daemon per build).
+    assert_eq!(next["usesAppAcpmux"], true);
     let account =
         resolve(json!({"CMUX_NEXT_CHIEF_ACCOUNT": "work"}), Some("com.cmuxterm.app"), None, false);
     assert_eq!(account["root"], "/Users/me/.cmux/chief/com.cmuxterm.app.work");
@@ -79,6 +80,22 @@ fn every_other_build_has_its_own_home() {
     assert_eq!(b["root"], "/Users/me/.cmux/chief/com.cmuxterm.app.debug--b");
     let tagged = resolve(json!({}), Some("com.cmuxterm.app.debug.my-tag"), Some("my-tag"), false);
     assert_eq!(tagged["root"], "/Users/me/.cmux/chief/com.cmuxterm.app.debug.my-tag");
+    assert_eq!(tagged["usesAppAcpmux"], true);
+    let own = resolve(
+        json!({"CMUX_CHIEF_OWN_ACPMUX": "1"}),
+        Some("com.cmuxterm.app.debug.my-tag"),
+        Some("my-tag"),
+        false,
+    );
+    assert_eq!(own["usesAppAcpmux"], false);
+    // An explicit Chief home has no build, so it keeps a daemon of its own.
+    let explicit = resolve(
+        json!({"CMUX_NEXT_CHIEF_HOME": "/tmp/c"}),
+        Some("com.cmuxterm.app.debug.x"),
+        None,
+        false,
+    );
+    assert_eq!(explicit["usesAppAcpmux"], false);
 }
 
 #[test]
@@ -104,6 +121,7 @@ fn isolated_launches_and_overrides() {
         assert_eq!(home["root"], "/Users/me/.cmux/chief/isolated/My-Tag", "{env}");
         assert_eq!(home["isolated"], true);
         assert_eq!(home["importsOldChiefs"], false);
+        assert_eq!(home["usesAppAcpmux"], false);
     }
     let untagged = resolve(json!({"CMUX_NEXT_SHOWCASE": "1"}), None, None, false);
     assert_eq!(untagged["root"], "/Users/me/.cmux/chief/isolated/untagged");
