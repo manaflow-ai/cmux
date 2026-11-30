@@ -144,7 +144,7 @@ async fn a_redial_that_opens_the_shared_master_gives_it_the_redial_timeout() {
     let provider = SshProvider::new(SshProviderConfig {
         ssh_binary: ssh,
         extra_args: vec!["-oBatchMode=yes".into(), "-oConnectTimeout=15".into()],
-        connection_share: crate::ssh_control::SshConnectionShare::new(),
+        connection_share: SshConnectionShare::new(),
         ..SshProviderConfig::default()
     })
     .unwrap();
