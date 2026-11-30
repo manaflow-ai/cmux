@@ -21,7 +21,14 @@ extension CloudAgentCredentials.Failure {
             if requiresSignIn || reason == "connections.expired" {
                 return String(localized: "cloud.modelConnection.expired", defaultValue: "This connection has expired. Reconnect it in Settings > Models.", bundle: bundle)
             }
-            return String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle)
+            return generic(reason: reason, bundle: bundle)
         }
+    }
+
+    /// The generic text covers every refusal reason the cases above do not name, so the reason goes beside it: a
+    /// person (or a probe) can tell `connections.secret_unresolved` from another refusal (2026-11-29: production
+    /// starts failed for hours with only this sentence). An `.unavailable` gets its code from ``namingSource(_:)``.
+    private func generic(reason: String, bundle: Bundle) -> String {
+        String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle) + " (\(reason))"
     }
 }
