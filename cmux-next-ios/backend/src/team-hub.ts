@@ -497,7 +497,8 @@ export class TeamHub extends DurableObject<Env> {
       // Marked replaced first, so its close event (if one ever comes) does not announce it a second time.
       this.setAttach(ws, { ...att, replaced: true })
       try {
-        ws.close(4002, "silent")
+        // Never 4002: that is `removed`, and hostd stops for good on it (a quiet Mac only lost its connection).
+        ws.close(4005, "silent")
       } catch {}
       if (this.live.get(att.deviceId) === ws) this.live.delete(att.deviceId)
       if (this.open(att.deviceId)) continue

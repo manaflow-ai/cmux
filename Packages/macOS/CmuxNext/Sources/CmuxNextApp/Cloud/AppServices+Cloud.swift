@@ -89,7 +89,7 @@ extension AppServices {
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: MobileCloudLinksReader(auth: cloud.auth, identity: cloud.installIdentity,
-                        sessions: { [weak self] in self?.machines.cloud ?? [] },
+                        sessions: { [weak self] in self.map { Array($0.machines.cloud) } ?? [] },
                         machine: { ($0.machineID, $0.machine) }, link: { $0.appLink },
                         current: { [weak self] in self?.machines.session($0.machineID) === $0 },
                         paid: { [weak self] in self?.machines.cloudLimits?.paysForCloud ?? false }).read,
