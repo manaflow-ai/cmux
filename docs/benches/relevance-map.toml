@@ -67,10 +67,8 @@ the Node pin setup-node and scripts/ci read; no app target reads them.
 CmuxNext's app-ffi-pin.json is the release the NEXT app build links its Rust FFI from (the repin bot, after a publish). The library
 itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it in from that release, not from this pin), so the repin
 commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
-Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmuxTests/ and cmuxUITests/ are the app's XCTest bundles
-(test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
 '''
-pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|\.gallery\.(ts|tsx|css)$|/gallery/'
+pattern = '^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/'
 
 [[live_rule]]
 name = "WEB"
