@@ -3273,7 +3273,6 @@ CmuxNextApp	struct	DebugSidebarNestedFixture	0	PLATFORM	0	0	Packages/macOS/CmuxN
 CmuxNextApp	struct	DeepLinkNavigator	0	MIXED	50	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/DeepLinks/DeepLinkNavigator.swift	from struct DeepLinkNavigator:24: deep link navigator: where a link target shows
 CmuxNextApp	struct	DesyncReport	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/DesyncReport.swift	DEBUG/verification tooling, not product state
 CmuxNextApp	struct	DesyncReportStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/DesyncReport.swift	from struct DesyncReport:9: DEBUG/verification tooling, not product state
-CmuxNextApp	struct	DockSectionRow	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/RightSidebar/DockSectionRow.swift	Value snapshot row
 CmuxNextApp	struct	ErrorJournalControl	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/ErrorJournalControl.swift	errors.list/clear control over ErrorJournal
 CmuxNextApp	struct	EventOrigin	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Windows/WindowManager+EventOrigin.swift	Event origin window
 CmuxNextApp	struct	FeatureFlagsPage	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings/FeatureFlagsPage.swift	feature flags page open
@@ -5333,7 +5332,6 @@ CmuxNextCloud	class	CloudMoveRetries	0	MIXED	0	43	Packages/macOS/CmuxNext/Source
 CmuxNextCloud	class	CloudMovedChats	0	MIXED	4	49	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMovedChats.swift	defaults I/O; Entry and BroughtBack mirror the Rust ledger; Entry.shown builds a Retry.Shown; ledger rules in Rust
 CmuxNextCloud	class	CloudNetworkAccessQueue	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudNetworkAccessQueue.swift	from class CloudNetworkAccessQueue:6: per-machine serialization of network policy read-then-write
 CmuxNextCloud	class	CloudRefreshGate	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudStartRuns.swift	refresh coalescing gate batches (main-actor tasks)
-CmuxNextCloud	class	CloudRefuseRedirects	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift	URLSession redirect delegate
 CmuxNextCloud	class	CloudSendTimeline	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudSendTimeline.swift	class CloudSendTimeline: holds state or decides/maps/formats in CmuxNextCloud, not OS glue
 CmuxNextCloud	class	CloudSendTimelines	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudSendTimeline.swift	class CloudSendTimelines: holds state or decides/maps/formats in CmuxNextCloud, not OS glue
 CmuxNextCloud	class	CloudSetup	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/CloudSetup.swift	class CloudSetup: holds state or decides/maps/formats in CmuxNextCloud, not OS glue
@@ -14007,7 +14005,6 @@ CmuxScreenKitUI	struct	ScreenTrackpadHintPose	0	LOGIC	100	0	Packages/Shared/Cmux
 CmuxScreenKitUI	extension	ScreenViewController	0	LOGIC	100	0	Packages/Shared/CmuxScreenKit/Sources/CmuxScreenKitUI/ScreenViewController.swift	extension ScreenViewController holds state, decides or maps: 13 branches/collection ops in 60 lines
 CmuxScreenKitUI	class	ScreenCameraTicker	0	PLATFORM	0	0	Packages/Shared/CmuxScreenKit/Sources/CmuxScreenKitUI/ScreenViewController.swift	CADisplayLink target that forwards ticks to the view controller (UIKit plumbing)
 CmuxSentryReporting	extension	Breadcrumb	0	LOGIC	100	0	Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryReporting/Breadcrumb+CompatibleData.swift	extension Breadcrumb holds state, decides or maps: 0 branches/collection ops in 9 lines
-CmuxSentryReporting	struct	CLISentryRuntimePolicy	0	LOGIC	100	0	Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryReporting/CLISentryRuntimePolicy.swift	struct CLISentryRuntimePolicy holds state, decides or maps: 1 branches/collection ops in 19 lines
 CmuxSentryReporting	struct	SentryEventScrubber	0	LOGIC	100	0	Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryReporting/SentryEventScrubber.swift	struct SentryEventScrubber holds state, decides or maps: 41 branches/collection ops in 290 lines
 CmuxSentryScrubbing	struct	ScrubberDenylists	0	LOGIC	100	0	Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryScrubbing/ScrubberDenylists.swift	struct ScrubberDenylists holds state, decides or maps: 10 branches/collection ops in 228 lines
 CmuxSentryScrubbing	struct	SentryLiteralProbe	0	LOGIC	100	0	Packages/Shared/CmuxSentryTelemetry/Sources/CmuxSentryScrubbing/SentryLiteralProbe.swift	struct SentryLiteralProbe holds state, decides or maps: 13 branches/collection ops in 54 lines
@@ -14538,8 +14535,6 @@ CmuxNextDaemon	struct	AppsStoreRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/So
 CmuxNextDaemon	struct	AppsOpenLinkRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/AppsOpenLinkRequest.swift	daemon wire request DTO
 CmuxNextDaemon	struct	AppsPageCallRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/AppsPageCallRequest.swift	daemon wire request DTO
 CmuxNextDaemon	struct	AppsProviderChangedRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/AppsProviderChangedRequest.swift	daemon wire request DTO
-CmuxNextDaemon	struct	AppsTeamEventRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/AppsTeamEvent.swift	daemon wire request DTO
-CmuxNextDaemon	extension	AppsTeamEventRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/AppsTeamEvent.swift	daemon wire enum/value mirrored from Rust
 CmuxNextDaemon	protocol	CredentialRelayRefusal	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/CloudCredentialRelay.swift	protocol seam, no bodies
 CmuxNextDaemon	class	RelayDeadline	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Apps/CloudCredentialRelay.swift	``CloudCredentialRelay``'s bound on one relay call: the caller is answered at `bound` even when the work ignores cancellation (a mint shared (2 funcs, 5 branches, 2 stored props)
 CmuxNextDaemon	struct	NewTerminalWorkspace	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Creation/NewTerminalWorkspace.swift	A workspace that does not exist yet and gets made with its first terminal: once the connection took it (``DaemonConnection/makesWorkspace(wi (1 funcs, 1 branches, 2 stored props)
