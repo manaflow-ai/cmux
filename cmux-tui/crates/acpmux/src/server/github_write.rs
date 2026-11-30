@@ -12,9 +12,17 @@
 //!   (`github_broker::login_env`, which also sets the shim's refusal env so `gh` cannot come back
 //!   here), then only the caller's [`ENV_NAMES`]. A call that sends no token is refused, so `gh`
 //!   never falls back to this machine's keyring login. The token is never logged or echoed.
+//! - Public text: a title, body or comment bound for a repo not known private is refused when it
+//!   names a readable agent link, a private word the caller sent (`leakWords`) or the calling
+//!   session's own id (`github_write_leaks.rs`, `github.write.leak`).
+//! - The cmux PR target, off unless the daemon's owner sets `ACPMUX_GH_PR_TARGET=1`: a `pr create`
+//!   into cmux with no base goes to `feat-cmux-next`, and NEXT work into `main` needs
+//!   `--ack-cmux-main` (`github_write_pr_target.rs`, `github.write.pr_target`).
 //! - The Mac broker's five-action boundary (`github_broker.rs`) is untouched: this is not it.
 
-use super::{Conn, Origin, conn_auth::ConnAuth, str_param};
+use super::{
+    Conn, Origin, conn_auth::ConnAuth, github_write_leaks, github_write_pr_target, str_param,
+};
 use crate::github_pool::{self, Class};
 use crate::hub::Hub;
 use crate::rpc::{RpcError, method};
@@ -110,6 +118,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     if !local_only(conn.origin, conn.auth) {
         return Err(not_local("GitHub writes are served only on this daemon's local socket"));
     }
+    let mut sessions: Vec<String> = Vec::new();
     let caller = match conn.caller() {
         Some(name) => {
             let session = hub.resolve(name)?;
@@ -117,20 +126,50 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
             if hub.subsession_attach_check(&session).is_err() {
                 return Err(not_local("a remote-controlled session cannot run GitHub writes here"));
             }
+            sessions.push(session.id.clone());
+            sessions.extend(session.read_meta(|m| m.agent_session_id.clone()));
             name.to_owned()
         }
         None => "local".to_owned(),
     };
-    let call = parse(params)?;
+    let mut call = parse(params)?;
+    let mut guard = github_write_leaks::guard_of(params)?;
+    sessions.extend(session_ids(params));
+    if let Some(list) = github_write_leaks::private_list() {
+        let repo = match github_write_leaks::named_repo(&call.args) {
+            Some(r) => Some(r),
+            None => github_write_pr_target::repo_of(call.cwd.as_deref()).await,
+        };
+        guard.private = github_write_leaks::is_private(guard.private, repo.as_deref(), Some(&list));
+    }
+    github_write_leaks::check(&call.args, call.cwd.as_deref(), &guard, &sessions)?;
+    let target = if github_write_pr_target::enabled() {
+        github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?
+    } else {
+        github_write_pr_target::Target { args: std::mem::take(&mut call.args), warning: None }
+    };
+    call.args = target.args;
     let class = github_pool::write_class_of(&call.args);
     github_pool::admit_write(&caller, class)?;
-    let (code, stdout, stderr) = run(&call).await?;
+    let (code, stdout, mut stderr) = run(&call).await?;
+    if let Some(warning) = target.warning {
+        stderr = format!("cmux-pr-target: warning: {warning}\n{stderr}");
+    }
     Ok(json!({
         "exitCode": code,
         "stdout": stdout,
         "stderr": stderr,
         "class": if class == Class::MergeCritical { "merge" } else { "write" },
     }))
+}
+
+/// The caller's own session ids it sent (`sessionIds`), checked as the daemon's are.
+fn session_ids(params: &Value) -> Vec<String> {
+    params
+        .get("sessionIds")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
 }
 
 fn capped(bytes: &[u8]) -> String {

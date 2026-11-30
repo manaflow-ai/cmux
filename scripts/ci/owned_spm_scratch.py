@@ -819,6 +819,13 @@ SEED_WORKSPACE = Path("/Users/runner/_work/cmux/cmux")
 # this path too (its blacksmith-root2 pool). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0" turns it off.
 SECOND_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-2/cmux")
 SECOND_SEED_SETTING = "CMUX_FAST_TIER_SECOND_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
+# The third seed root, tried only while other fast-tier jobs hold the first two. A mini takes it only where
+# provisioning marked /Users/runner/_work/cmux-3 (SEED_MARKER; hq build-fleet/mini-fleet.json seedRoots), so the
+# light minis keep two. ultra2 refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
+# here is held" while 20 of its 30 job cores sat idle (ci-dash jobs.csv). Leo, 2026-11-29: "they need to be able
+# to take a lot more jobs than they do". Its seed: blacksmith-root3. vars.CI_FAST_TIER_THIRD_SEED_ROOT "0" turns it off.
+THIRD_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-3/cmux")
+THIRD_SEED_SETTING = "CMUX_FAST_TIER_THIRD_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
 SEED_LOCK = ".cmux-seed-root.lock"
 # Provisioning writes this in the seed root's parent. The nightly-next builder's runner works in
 # /Users/runner/_work/cmux/cmux too, so the directory alone does not make the path ours.
@@ -1034,6 +1041,8 @@ def seed_roots(environ: Mapping[str, str] = os.environ) -> list[tuple[Path, obje
     roots: list[tuple[Path, object]] = [(SEED_WORKSPACE, seed_fits)]
     if environ.get(SECOND_SEED_SETTING) != "0":
         roots.append((SECOND_SEED_WORKSPACE, second_seed_fits))
+    if environ.get(THIRD_SEED_SETTING) != "0":
+        roots.append((THIRD_SEED_WORKSPACE, second_seed_fits))  # a kept build beside the others, as the second's
     return roots
 
 

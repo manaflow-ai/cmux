@@ -18,6 +18,17 @@ describe("owner.state_full names the head's largest parts", () => {
     expect(stateLargest(head).map((p) => p.key)).toEqual(["ssh_revoke_pending", "installs", "grants", "tag", "user"])
   })
 
+  // A head that went past the limit must be able to drain: a commit no larger than the stored head always commits
+  // (the production probe account, 11-29: install.register dropped stale KRL notices yet stayed above the limit).
+  it("lets a head past the limit shrink, and refuses one that grows", () => {
+    const smaller = JSON.stringify({ ...head, grants: [] })
+    expect(smaller.length).toBeGreaterThan(STATE_MAX_BYTES)
+    expect(stateFull(smaller, "user:test", "install.ssh_revoke_done", () => json.length)).toBeUndefined()
+    expect(stateFull(json, "user:test", "install.ssh_revoke_done", () => json.length)).toBeUndefined()
+    const larger = JSON.stringify({ ...head, extra: "e".repeat(10) })
+    expect(stateFull(larger, "user:test", "install.register", () => json.length)).toMatch(/would be \d+ bytes/)
+  })
+
   it("answers undefined under the limit and [] for a non-object head", () => {
     expect(stateFull(JSON.stringify({ a: 1 }), "user:test", "x")).toBeUndefined()
     expect(stateLargest([1, 2])).toEqual([])
