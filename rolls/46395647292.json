@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46395647292",
+  "recorded_at": "2026-11-30T10:35:11Z",
+  "reason": "cmux-tui aa567b910064 changes the image's cmux-tui (pinned fb1229538ec9)",
+  "dry_run": false,
+  "cmux_tui": "aa567b910064e4e4a310a34a2f7775db2a6a89de",
+  "fixes": [
+    {
+      "sha": "19a2bb4842cc2ef23602c31f6c580eb1b6c2532e",
+      "mergedAt": "2026-11-30T01:17:41-08:00",
+      "subject": "acpmux: restore LaunchEndpoint::harness, Kind::harness and Service::token (feat-cmux-next does not compile) (#69482)"
+    },
+    {
+      "sha": "d36d12d118a3bcf59e795021a992a71bafd9f77c",
+      "mergedAt": "2026-11-30T00:36:15-08:00",
+      "subject": "Cloud: resolve Homebrew gh for carried GitHub login and wire Move/Setup paths (#69454)"
+    },
+    {
+      "sha": "de25dcc417434058cdc4e22b043c380fa479ce59",
+      "mergedAt": "2026-11-30T00:04:42-08:00",
+      "subject": "panic ratchet: checked reads at the acpmux and cmux-tui-lib hits merged over their rows"
+    },
+    {
+      "sha": "d7b7906246bb1b2c1ec9ee34e0698c67f2ae9492",
+      "mergedAt": "2026-11-30T00:04:27-08:00",
+      "subject": "acpmux test: a re-run steer's reply is its own reply in the whole log too"
+    },
+    {
+      "sha": "dc3930027f74a458d5e905333dc344634910dbfe",
+      "mergedAt": "2026-11-30T00:04:16-08:00",
+      "subject": "acpmux test: agent_login stubs are written without a write descriptor (ETXTBSY)"
+    },
+    {
+      "sha": "847e897e55d55631bb40a3c3da8761c135eb012e",
+      "mergedAt": "2026-11-30T00:03:52-08:00",
+      "subject": "acpmux: the agents skill names machine-logout and audit-export; update_turns removes its note through home_fs"
+    },
+    {
+      "sha": "d030027b855accfac41969b36f03b77d967464c8",
+      "mergedAt": "2026-11-30T07:43:56Z",
+      "subject": "acpmux: end a turn whose model never began after 10 minutes (#69126)"
+    },
+    {
+      "sha": "012c16906be2b6515063424f200039286cd44b38",
+      "mergedAt": "2026-11-30T07:41:57Z",
+      "subject": "acpmux: borrow SessionMeta on the pool-pressure idle path instead of cloning it (#69154)"
+    },
+    {
+      "sha": "1df82fbf05525b91edbcebe69e8603e3f167b8d3",
+      "mergedAt": "2026-11-30T07:27:41Z",
+      "subject": "fix(newtab): keep New Tab model and effort stable on first frame (#62391)"
+    },
+    {
+      "sha": "1705d7cc96b15ca06842b9086e2ae9eff61f7af0",
+      "mergedAt": "2026-11-30T07:22:38Z",
+      "subject": "auto move: a move with no cmux sign-in says so (auto.signed_out), and stays retryable through cmux chat move (#69204)"
+    },
+    {
+      "sha": "1b2fb62ed87d8a41f562591ba1b2391bf99e311e",
+      "mergedAt": "2026-11-30T07:15:40Z",
+      "subject": "chore(next): base autofix at 9208cd2255f4"
+    },
+    {
+      "sha": "48f5193f0750f5c5598f599fc4fa6bc11a7a1e11",
+      "mergedAt": "2026-11-30T07:13:15Z",
+      "subject": "acpmux: a session never starts in acpmux's state folder (#68193)"
+    },
+    {
+      "sha": "016c70285f690491d6a54caf7181b7b86d2c27c1",
+      "mergedAt": "2026-11-30T07:12:16Z",
+      "subject": "acpmux: turn ends share the shutdown's lock (read side), so a host's runtime workers stop queuing on it (#69076)"
+    },
+    {
+      "sha": "13a49c17a49006b378a8916ba223213ad4606e40",
+      "mergedAt": "2026-11-29T22:47:46-08:00",
+      "subject": "acpmux: the idle daemon's join check, lane-death watch and kept-list bound wake on events, with no timer"
+    },
+    {
+      "sha": "88592e35fc877de2ba5c0942557e40950e9163ed",
+      "mergedAt": "2026-11-29T22:47:46-08:00",
+      "subject": "acpmux: red tests, the idle daemon's join check, lane-death watch and kept-list bound wake with no timer"
+    },
+    {
+      "sha": "65688c5b1b717d6bdd2711e18e469bf430487f9e",
+      "mergedAt": "2026-11-29T22:47:46-08:00",
+      "subject": "cmux-netwatch: the macOS watch takes only address and link events, one kernel-filtered socket each"
+    },
+    {
+      "sha": "856d16364ad2d0a13840cd74d1b4f3f895d47653",
+      "mergedAt": "2026-11-29T22:47:46-08:00",
+      "subject": "cmux-netwatch: red test, the kernel hands the macOS watch only subclasses that can change"
+    },
+    {
+      "sha": "021266aaca09997865343277411056e05b16d160",
+      "mergedAt": "2026-11-29T22:47:46-08:00",
+      "subject": "cmux-netwatch: the macOS watch reads kernel network events, not route messages"
+    },
+    {
+      "sha": "b287ecc58f2a914d3db13f99e99bf970988adab2",
+      "mergedAt": "2026-11-29T22:47:45-08:00",
+      "subject": "cmux-netwatch: red tests, the macOS watch wakes for network changes only"
+    },
+    {
+      "sha": "3052176f89020d93c36ac97220012156a6b0e838",
+      "mergedAt": "2026-11-30T06:44:13Z",
+      "subject": "acpmux: team-mode Claude keeps its X-Subrouter-Priority line (Cloud chat first call held 60 s as a lane) (#68936)"
+    },
+    {
+      "sha": "8d99b738ce50d6a0b28f487e2c618ccba9bd80b2",
+      "mergedAt": "2026-11-30T06:38:21Z",
+      "subject": "acpmux: Gemini on a Cloud machine signs in with a key or a Cloud project only (cloud.autoCloud) (#68529)"
+    },
+    {
+      "sha": "fb378358ae58089e94f40b5fd8aca17c7d160fc1",
+      "mergedAt": "2026-11-29T22:37:36-08:00",
+      "subject": "cloud: never show Machine is paused screen and wake silently on composer focus (#69359)"
+    },
+    {
+      "sha": "a9415ce7a4e455c820151a0f7c56668a6a50ce28",
+      "mergedAt": "2026-11-30T06:32:58Z",
+      "subject": "Tab drag session: move drop and commit rules to Rust (step A) (#69189)"
+    },
+    {
+      "sha": "931e00a54dee692a3370414190c7df7bd5cfaf7a",
+      "mergedAt": "2026-11-29T22:30:04-08:00",
+      "subject": "cloud: speed up machine startup, skip prewarm debounce, and carry GitHub login on start-session (#69057)"
+    },
+    {
+      "sha": "8a7c1f8986a3a0a73b74ba0d1cb1f97745faf6ca",
+      "mergedAt": "2026-11-30T06:29:58Z",
+      "subject": "intro walk: per-arm readback over the outcome log (walk_split::readback, onboarding_walk_readback) (#68988)"
+    },
+    {
+      "sha": "e2305025ad5be85cea86bf1bd16506540e8438d8",
+      "mergedAt": "2026-11-30T06:29:09Z",
+      "subject": "WorkspaceClient: refuse requests whose capability the daemon did not advertise (#59912)"
+    },
+    {
+      "sha": "170cf3e107fbe231c94d7075760fda000afea36b",
+      "mergedAt": "2026-11-30T06:18:25Z",
+      "subject": "acpmux: RFD 0181 B7 step 18, a move carries the recorded dev-server port (#69112)"
+    },
+    {
+      "sha": "f4eb9d27af9accf1853cc242ebed1701077578bd",
+      "mergedAt": "2026-11-29T22:11:52-08:00",
+      "subject": "cloud: route Cloud machine creation through server-owned cloud.machine.place (#69333)"
+    },
+    {
+      "sha": "500bcbc7d6237459d5f8c2c58f46ff28fb17cdb2",
+      "mergedAt": "2026-11-29T22:08:11-08:00",
+      "subject": "agent pane: a prompt sent while /compact runs stays in the transcript, and the compaction's line stands where its note lands (#68591)"
+    },
+    {
+      "sha": "53746c1bd3a0c91da275721244d286a284a3089f",
+      "mergedAt": "2026-11-29T22:05:53-08:00",
+      "subject": "ci guards: fix forward five feat-cmux-next workflow-guard reds (sparse .gitmodules, concurrency, CDN UA, affected-reads, gateway job) (#67492)"
+    },
+    {
+      "sha": "cc2eedbf28061794d9e13a905cb236c8483ebf96",
+      "mergedAt": "2026-11-29T21:50:24-08:00",
+      "subject": "cmux chat --on auto: no acpmux daemon here starts in Cloud when signed in (#69261)"
+    },
+    {
+      "sha": "8178b4d6486e1f92167e0d34acb5328782e74269",
+      "mergedAt": "2026-11-29T21:50:13-08:00",
+      "subject": "cloud: support Antigravity/Gemini Google OAuth, all Capy.ai model providers, and move Cloud settings under AI (#69330)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T10:35:11Z",
+    "snapshot_id": "sh-00a283fdeeff44e1a4bcea904dbb1cc2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46395647292): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "069d375ae605c7e4df729c9d3a7f0ecfd2d48962",
+    "image": "cloud-native-auto-aa567b91-46395647292-1",
+    "revision": "ci-46395647292-1",
+    "at": "2026-11-30T10:35:11Z"
+  },
+  "rolled_back": false
+}
