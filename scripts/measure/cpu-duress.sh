@@ -41,6 +41,16 @@ if ! curl -fsSL --max-time 120 https://claude.ai/install.sh | HOME="$cchome" bas
 fi
 [ -x "$cc" ] || cc="$(command -v claude || true)"
 [ -n "$cc" ] || { echo "cpu-duress.sh: no Claude Code CLI" >&2; exit 1; }
+# The shared cache can lose the bundle between fetch and launch (cmux17, 2026-11-30 19:58Z, step ea56bf27: fetched
+# and verified, then no Contents/Info.plist a minute later, every arm failed): fetch once more before giving up.
+if [ ! -f "$app/Contents/Info.plist" ]; then
+  echo "cpu-duress.sh: $app lost its Info.plist after fetch; fetching again" >&2
+  app=""
+  while IFS= read -r line; do
+    case "$line" in cmux-nightly=*) app="${line#cmux-nightly=}" ;; esac
+  done < <(python3 scripts/perf-bench/fetch_browsers.py cmux-nightly)
+  [ -n "$app" ] && [ -f "$app/Contents/Info.plist" ] || { echo "cpu-duress.sh: no whole cmux NIGHTLY bundle after a second fetch" >&2; exit 1; }
+fi
 echo "CPU-DURESS-APPS cmux=$app claude-code=$cc version=\"$("$cc" --version 2>/dev/null | head -1)\""
 status=0
 python3 scripts/cmux-next/cpu-duress.py --out "$work" --app "$app" --claude "$cc" ${args[@]+"${args[@]}"} || status=$?
