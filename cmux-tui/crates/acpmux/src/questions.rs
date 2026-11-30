@@ -422,6 +422,6 @@ pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
         .filter(|p| !p.is_empty())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "questions_tests.rs"]
 mod tests;
