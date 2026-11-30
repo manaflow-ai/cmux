@@ -24,11 +24,19 @@ import UIKit
 /// 3e646d74: about 250 of 270 shifted frames were these, the row still on screen). An offset move
 /// inside the table's layout (`tableLayout`) that comes with a content height change is the table's.
 ///
-/// A drag's translation is its own: it is forgotten in every frame no finger is down, so the next
-/// drag's first move is never read against the last drag's travel (green-43: 3 frames of 290 pt
-/// in Drag, the previous drag's 300 pt less the slop, with nothing moving on screen). A drag's
-/// first move is the finger's by at most the finger's travel so far: an offset move past it (a
-/// correction set while the finger rested, undone as the pan begins) is a shift.
+/// A frame under a finger (one down at both of its ticks, no deceleration it caught) is judged on screen
+/// alone (``FeedShiftFinger``): the read row's on-screen move against the finger's own travel over the
+/// frame, the pan's translation at this tick less at the last one. No offset is remembered, so a move
+/// UIKit makes with the content goes unseen, as on screen: 12158532 (RestAfterFling) had three drags
+/// whose pan began after the table moved the offset and the content height together by 146-154 pt with
+/// no scroll callback, the read row still; counted from the offset at the last callback, the pan's
+/// first move read 146-154 pt against the finger's 13.3 and the row's 13.3 pt move with the finger read
+/// as a shift. The pan's translation counts only while the pan runs: until it begins UIKit keeps the
+/// last gesture's in it (-159 at rest there), and a new drag's travel starts from zero (green-43: 3
+/// frames of 290 pt in Drag, the previous drag's 300 pt less the slop). A correction set while the
+/// finger rests, or undone as the pan begins, moves the row on screen past the finger: a shift.
+/// The deceleration, and the frames a finger lifts in or catches a deceleration in, are judged by the
+/// scroll's callbacks as below: UIKit's deceleration shows only as the offset, with no finger to read.
 ///
 /// A deceleration that undoes the list's correction reads as the scroll's own move, so the shift
 /// would cancel out. Deceleration is smooth and one-way (UIKit slows it by `decelerationRate` each
@@ -107,6 +115,8 @@ final class FeedShiftProbe {
     private var lastFrameTranslation: CGFloat?
     /// The way the last drag moved the offset (+1, -1): a deceleration after it goes the same way.
     private var dragDirection: CGFloat = 0
+    /// The finger's travel between frame ticks (frames under a finger are judged on screen).
+    private var finger = FeedShiftFinger()
     /// The offset's move since the last frame that the scroll explains.
     private var explained: CGFloat = 0
     private var last: (id: String, screenY: CGFloat)?
@@ -270,18 +280,15 @@ final class FeedShiftProbe {
             return
         }
         if scrollView.isTracking {
-            let translation = scrollView.panGestureRecognizer.translation(in: scrollView).y
-            if let previous = lastTranslation {
-                // The finger moved the content down by its travel: the offset goes the other way.
-                explained += -(translation - previous)
-            } else {
-                // The drag's first move (past the pan's slop): the offset follows the finger, by at most
-                // its travel so far. The rest is not the scroll's.
-                let travel = -translation
-                explained += min(max(move, min(0, travel)), max(0, travel))
-            }
+            // The finger's travel since the last callback (since the pan began, on its first move): the
+            // content follows it, so the offset goes the other way. Never the offset's own move, which
+            // may hold a move UIKit made with the content since the last callback (12158532).
+            let pan = scrollView.panGestureRecognizer
+            let translation = FeedShiftFinger.translation(tracking: true, panState: pan.state, translation: pan.translation(in: scrollView).y)
+            let part = -((translation ?? 0) - (lastTranslation ?? 0))
+            explained += part
             lastTranslation = translation
-            if abs(move) > 0.5 { dragDirection = move > 0 ? 1 : -1 }
+            if abs(part) > 0.5 { dragDirection = part > 0 ? 1 : -1 }
         } else if scrollView.isDecelerating {
             lastTranslation = nil
             // Deceleration, the rubber band: UIKit's own motion (the list's own sets are not here:
@@ -308,6 +315,13 @@ final class FeedShiftProbe {
             touchArrived = false
         }
         askForTouchArrival(table, at: now)
+        let pan = table.panGestureRecognizer
+        let fingerTravel = finger.tick(tracking: table.isTracking, decelerating: table.isDecelerating,
+                                       translation: FeedShiftFinger.translation(tracking: table.isTracking, panState: pan.state,
+                                                                                translation: pan.translation(in: table).y))
+        // The scroll's move on screen this frame: the finger's travel under a finger, else the negative of
+        // the offset move the scroll's callbacks explain.
+        let scrollOnScreen = fingerTravel ?? -explained
         let still = looksStill(table)
         let againstShift = checkDeceleration(table, at: now)
         let count = rows(table)
@@ -341,12 +355,11 @@ final class FeedShiftProbe {
         if let read, !atEdge {
             var above: [String: CGFloat] = [:]
             for row in rows where row.1 < read.1 { above[row.0] = row.1 - table.contentOffset.y }
-            for (id, y) in above { if let was = lastAbove[id] { maxAbove = max(maxAbove, abs((y - was) + explained)) } }
+            for (id, y) in above { if let was = lastAbove[id] { maxAbove = max(maxAbove, abs((y - was) - scrollOnScreen)) } }
             lastAbove = above
         } else {
             lastAbove = [:]
         }
-        let wasExplained = explained
         let wasUnexplained = unexplained
         let offsetMove = table.contentOffset.y - frameOffset
         let heightMove = table.contentSize.height - frameContentHeight
@@ -365,8 +378,8 @@ final class FeedShiftProbe {
         }
         guard let read, let last, last.id == read.0, !atEdge else { return }
         let screenY = read.1 - table.contentOffset.y
-        // The row's on-screen move, against the scroll's: content scrolled by `explained` moves rows by its negative.
-        let rowShift = abs((screenY - last.screenY) + wasExplained)
+        // The row's on-screen move, against the scroll's.
+        let rowShift = FeedShiftFinger.shift(screenMove: screenY - last.screenY, scrollOnScreen: scrollOnScreen)
         let shift = max(rowShift, againstShift)
         samples += 1
         if shift > 0.5 {
@@ -375,9 +388,9 @@ final class FeedShiftProbe {
             let state = table.isTracking ? "drag" : table.isDecelerating ? "decel" : "rest"
             // The frame's length: a long frame (the main thread held) in which the deceleration lost
             // its motion reads as a decel move against its speed, with no row moved.
-            let line = String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ frame %.0f ms screen %+.1f scroll %+.1f offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
-                              shift, rowShift, againstShift, state, still ? " still" : "", (now - previousFrame) * 1000, screenY - last.screenY, wasExplained,
-                              offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
+            let line = String(format: "shift %.1f (row %.1f, decel %.1f) %@%@ frame %.0f ms screen %+.1f scroll %+.1f%@ offset %+.1f (not scroll %+.1f) size %+.1f %@ [%@]",
+                              shift, rowShift, againstShift, state, still ? " still" : "", (now - previousFrame) * 1000, screenY - last.screenY, -scrollOnScreen,
+                              fingerTravel == nil ? "" : " (finger)", offsetMove, wasUnexplained, heightMove, String(read.0.dropFirst("feed.row.".count)),
                               wasActions.joined(separator: ", "))
             note(line)
             keepStacks(forShiftAt: now, since: previousFrame, note: line)
@@ -593,6 +606,37 @@ final class FeedShiftProbe {
         let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d",
                              samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls)
         table?.accessibilityLabel = notes.isEmpty ? reading : reading + " | " + notes.joined(separator: " ; ")
+    }
+}
+/// The finger's own travel over a frame under it, from the pan alone (``FeedShiftProbe``'s drag frames).
+struct FeedShiftFinger {
+    /// The pan's translation at the last tick while it ran; nil with no finger down or before its pan began.
+    private(set) var last: CGFloat?
+    /// The list decelerated at the last tick: a finger down now caught it, part of the frame is the deceleration's.
+    private(set) var lastDecelerating = false
+
+    /// The pan's translation at a tick, counted only while the pan runs: before it begins UIKit keeps the last
+    /// gesture's translation in it (12158532 read -159 at rest), and with no finger down there is none.
+    static func translation(tracking: Bool, panState: UIGestureRecognizer.State, translation: CGFloat) -> CGFloat? {
+        tracking && (panState == .began || panState == .changed) ? translation : nil
+    }
+
+    /// A tick: the finger's travel since the last tick, as the content follows it on screen, when the frame
+    /// was under a finger (one down now, and no deceleration at the last tick for it to have caught); else nil,
+    /// and the frame is judged by the scroll's callbacks. A frame a finger came down in, at rest, is the finger's:
+    /// nothing moves the list then but the finger.
+    mutating func tick(tracking: Bool, decelerating: Bool, translation now: CGFloat?) -> CGFloat? {
+        defer {
+            last = now
+            lastDecelerating = decelerating
+        }
+        guard tracking, !decelerating, !lastDecelerating else { return nil }
+        return (now ?? 0) - (last ?? 0)
+    }
+
+    /// The read row's shift: its on-screen move less the scroll's (both in screen points).
+    static func shift(screenMove: CGFloat, scrollOnScreen: CGFloat) -> CGFloat {
+        abs(screenMove - scrollOnScreen)
     }
 }
 #endif
