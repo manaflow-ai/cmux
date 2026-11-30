@@ -500,7 +500,7 @@ export type PaneBodyDeps = NewTabShown &
 /// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
 /// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
 /// (gallery-health `agent-pane.new-tab` undeclared layout move).
-export const PARKED_DOCK_STYLE = {
+const PARKED_DOCK_STYLE = {
   visibility: "hidden",
   position: "absolute",
   right: 0,
