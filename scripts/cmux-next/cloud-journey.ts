@@ -4678,6 +4678,33 @@ export function claudeStubSettingsProgram(placeholderKey: boolean): string {
 }
 
 /**
+ * --model stub, Claude, right before the agent's start: whether ~/.claude/settings.json still names the stub at this
+ * port (prints "@@stub-kept"), else "@@stub-lost", the settings.json file fact STUB_BYPASS_PROGRAM reads (inode and
+ * mtime against the stub's stamp, env key names only), then claudeStubSettingsProgram again so the start reads the
+ * stub. Staging journeys from 2026-11-29 19:44Z (incident hosted#1677) failed every reply with a 401: on a warm spare
+ * whose daemon restarted, settings.json had lost the stub's ANTHROPIC_BASE_URL between the stub step and the start, so
+ * Claude took the machine's own route. The writer is not named yet; the step's detail names how the file changed.
+ */
+export function stubSettingsKeepProgram(port: string, placeholderKey: boolean): string {
+  const settings = "/home/cmux/.claude/settings.json";
+  return (
+    `if python3 -I -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("env") or {}).get("ANTHROPIC_BASE_URL") == "http://127.0.0.1:" + sys.argv[2] else 1)' ${settings} ${shq(port)} 2>/dev/null; ` +
+    `then echo "@@stub-kept"; else echo "@@stub-lost"; ` +
+    `echo "settings.json file: $(stat -c '%i %Y' ${settings} 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' ${settings} 2>/dev/null)"; ` +
+    `python3 - ${shq(port)} ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(placeholderKey)}\nPY\nfi`
+  );
+}
+
+/** stubSettingsKeepProgram's output as a step detail: kept, or lost and re-pointed with settingsRewrite's cause. */
+export function stubSettingsKeepDetail(stdout: string, port: string): { ok: boolean; detail: string } {
+  if (stdout.includes("@@stub-kept")) return { ok: true, detail: `settings.json still names the stub at 127.0.0.1:${port}` };
+  if (!stdout.includes("@@stub-lost")) return { ok: false, detail: `the check did not run: ${stdout.trim().slice(-200)}` };
+  const why = settingsRewrite(stdout).replace(/^; /, "") || "how it changed is unread";
+  if (!stdout.includes("stub-ready")) return { ok: false, detail: `settings.json lost the stub's base URL (${why}) and pointing it back failed: ${stdout.trim().slice(-200)}` };
+  return { ok: true, detail: `settings.json had lost the stub's base URL (${why}); pointed it back at 127.0.0.1:${port} before the start` };
+}
+
+/**
  * --model stub, Codex: the Python program (argv: the stub's port, then config.toml, by default the work user's) that
  * points Codex at the stub. A model provider on the stub's /v1 that uses the ChatGPT sign-in, and:
  * - model "stub-model": a catalog model (the default) gets Code Mode, one JavaScript exec tool sent as an
@@ -7162,6 +7189,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // 45939724879 answered "No cmux inference gateway is online for this team" while the stub step passed.
     // A spare it could not be set up on is only noted: the step after the claim sets it up there as before.
     let stubOn: string | null = null;
+    /** The stub's port on the chat machine: the start re-checks settings.json still names it (stubSettingsKeepProgram). */
+    let stubPort: string | undefined;
     if (modelStub && provider && homeChat === "reserved" && prepared?.spare && !only.has("chat")) {
       const spare = prepared.spare;
       const t0 = Date.now();
@@ -7171,6 +7200,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
       if (port !== null) {
         stubOn = spare;
+        stubPort = port;
         J.record({ step: "model stub on the machine", status: "pass", ms: Date.now() - t0, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider}), on the spare before warm-home` });
       }
     }
@@ -8078,7 +8108,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (modelStub && provider && !only.has("chat") && stubOn !== created.id) {
       await J.step("model stub on the machine", async () => {
         const port = await setUpModelStub(created.id, exec);
+        stubPort = port;
         return { value: null, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, one shell tool round trip (${provider})` };
+      });
+    }
+    if (modelStub && provider === "claude" && !only.has("chat") && stubPort) {
+      // Incident hosted#1677: on a warm spare whose daemon restarted, settings.json lost the stub's base URL between
+      // the stub step and the start, and every reply was a 401 from the machine's own route. Point it back first.
+      const port = stubPort;
+      await J.step("stub base URL kept", async () => {
+        const r = await exec(stubSettingsKeepProgram(port, !login));
+        const kept = stubSettingsKeepDetail(r.stdout, port);
+        if (!kept.ok) throw new Error(kept.detail);
+        return { value: null, detail: kept.detail };
       });
     }
     let session = `journey-${tag}`;
