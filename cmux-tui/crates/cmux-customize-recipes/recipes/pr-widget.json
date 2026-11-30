@@ -1,0 +1,6 @@
+{
+  "cmuxProfile": 1,
+  "name": "pr-widget",
+  "description": "Your PRs and reviews in the sidebar.",
+  "settings": {}
+}

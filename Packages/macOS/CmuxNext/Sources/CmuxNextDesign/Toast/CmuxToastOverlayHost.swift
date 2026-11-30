@@ -10,8 +10,9 @@ public import AppKit
 /// that ends fades where it is, and a toast replaced under its id is swapped in one frame.
 ///
 /// Toasts never cover what they avoid (``CmuxToastAvoiding``: the agent chat's composer, which
-/// never moves for a toast, #37545): each toast rests above every avoided view under it, and moves
-/// when one changes (``reanchor(in:)``). The views that reserve room (``CmuxToastReserving``) hear
+/// never moves for a toast, #37545): each toast rests above every avoided view in the window, wherever
+/// it lies across, so a divider drag or a sidebar toggle never moves it (``CmuxToastAvoidance/floor(width:in:window:)``);
+/// it moves when an avoided view grows, shrinks, shows or hides (``reanchor(in:)``). The views that reserve room (``CmuxToastReserving``) hear
 /// where the toasts rest whenever that changes.
 ///
 /// ```swift
@@ -53,37 +54,60 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         center.host = self
     }
 
-    /// The overlay places a toast 24 pt above the anchor's bottom, centered.
-    static let overlayLift: CGFloat = 24
+    /// The toast's fixed numbers, from cmux-design-core (`toast.metrics`).
+    private nonisolated struct Metrics: Decodable, Sendable {
+        let overlayLift: CGFloat
+        let stackGap: CGFloat
+    }
+
+    private static let metrics = DesignCore.value("toast.metrics", as: Metrics.self, else: Metrics(overlayLift: 24, stackGap: 8))
+
+    /// The overlay places a toast this far (24 pt) above the anchor's bottom, centered.
+    static var overlayLift: CGFloat { metrics.overlayLift }
 
     /// The gap between two stacked toasts.
-    static let stackGap: CGFloat = 8
+    static var stackGap: CGFloat { metrics.stackGap }
 
-    // MARK: Layout math
+    // MARK: Layout math (cmux-design-core `toast.anchor`, `toast.anchors`)
+
+    private nonisolated struct AnchorRequest: Encodable {
+        let height: CGFloat
+        let bounds: WireRect
+        let floor: CGFloat?
+        let below: [CGFloat]
+    }
+
+    private nonisolated struct AnchorsRequest: Encodable {
+        let sizes: [WireSize]
+        let placements: [CmuxToastPlacement]
+        let bounds: WireRect
+        let floors: [CGFloat]
+    }
 
     /// The anchor (window coordinates) of a toast of `height` whose lower neighbors are `below`
     /// tall: the overlay rests it ``overlayLift`` above the anchor's bottom, so its bottom edge is
     /// at `floor` or higher (clear of the views toasts avoid; nil: the content's bottom), never
     /// under the lift above the content's bottom, and above the toasts below it, a gap apart.
     static func anchor(height: CGFloat, in bounds: NSRect, floor: CGFloat? = nil, below: [CGFloat] = []) -> NSRect {
-        let base = max(bounds.minY, (floor ?? bounds.minY) - overlayLift)
-        let lift = below.reduce(0) { $0 + $1 + stackGap }
-        return NSRect(x: bounds.minX, y: base + lift, width: bounds.width, height: height)
+        let request = AnchorRequest(height: height, bounds: WireRect(bounds), floor: floor, below: below)
+        return DesignCore.value("toast.anchor", request, as: WireRect.self, else: WireRect(bounds)).rect
     }
 
     /// The anchors of a stack of toasts of `sizes`, oldest first, in `bounds`: the newest (last)
-    /// rests lowest and each older one above it. `floor` gives the lowest bottom edge a toast of
-    /// a width may take.
-    static func anchors(sizes: [NSSize], in bounds: NSRect, floor: (CGFloat) -> CGFloat) -> [NSRect] {
-        sizes.indices.map { index in
-            anchor(height: sizes[index].height, in: bounds, floor: floor(sizes[index].width),
-                   below: sizes[(index + 1)...].map(\.height))
-        }
+    /// rests lowest and each older one above it; a bottom-trailing toast's anchor is its own width,
+    /// inset from the trailing edge. `floor` gives the lowest bottom edge a toast of a width may take.
+    static func anchors(sizes: [NSSize], placements: [CmuxToastPlacement] = [], in bounds: NSRect,
+                        floor: (CGFloat) -> CGFloat) -> [NSRect] {
+        let request = AnchorsRequest(sizes: sizes.map(WireSize.init), placements: placements, bounds: WireRect(bounds),
+                                     floors: sizes.map { floor($0.width) })
+        let fallback = sizes.map { _ in WireRect(bounds) }
+        return DesignCore.value("toast.anchors", request, as: [WireRect].self, else: fallback).map(\.rect)
     }
 
     private func anchors(of stack: Stack, in window: NSWindow) -> [NSRect] {
         let bounds = window.contentView?.bounds ?? .zero
-        return Self.anchors(sizes: stack.entries.map(\.view.frame.size), in: bounds) {
+        return Self.anchors(sizes: stack.entries.map(\.view.frame.size), placements: stack.entries.map(\.view.look.placement),
+                            in: bounds) {
             CmuxToastAvoidance.floor(width: $0, in: bounds, window: window)
         }
     }
@@ -101,6 +125,10 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
             stacks[key] = stack
         }
         stack.center = center
+        // The look the new toasts take: Debug Settings > Toasts as of now, in the picked style.
+        let tuning = center.tuning
+        let picked = center.style
+        func style(of shown: CmuxToastShown) -> CmuxToastStyle { shown.toast.style ?? picked }
 
         let wanted = Set(toasts.map(\.serial))
         let known = Set(stack.entries.map(\.serial))
@@ -120,8 +148,16 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         // Sizes first (a toast with its details shown is taller), then every toast's slot.
         var presented: [(shown: CmuxToastShown, view: CmuxToastView)] = []
         var entries: [Entry?] = []
+        // Toasts drawn again in a new pick: each swaps in its slot in one frame, with no entrance.
+        var restyled: Set<Int> = []
         for shown in toasts {
-            if let entry = kept.removeValue(forKey: shown.serial) {
+            if let entry = kept[shown.serial], entry.view.style != style(of: shown) {
+                kept.removeValue(forKey: shown.serial)
+                hide(entry, from: stack, in: window, animated: false)
+                restyled.insert(shown.serial)
+                presented.append((shown, makeView(shown, tuning: tuning, style: style(of: shown))))
+                entries.append(nil)
+            } else if let entry = kept.removeValue(forKey: shown.serial) {
                 entry.view.showsUndoKey = shown.showsUndoKey
                 if entry.view.showsDetails != shown.showsDetails {
                     entry.view.setShowsDetails(shown.showsDetails)
@@ -129,7 +165,7 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
                 }
                 entries.append(entry)
             } else {
-                let view = makeView(shown, in: window)
+                let view = makeView(shown, tuning: tuning, style: style(of: shown))
                 presented.append((shown, view))
                 entries.append(nil)
             }
@@ -148,6 +184,9 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         // A successor of the newest toast shows in its slot at once, so a repeated toast never
         // blinks out and fades back in.
         let inPlace = previousNewest.map { old in swapped.contains { $0.serial == old.serial } } ?? false
+        // A working toast's result shows in its slot at once too, wherever that slot is: one card turns
+        // into its result (``CmuxToastTone/working``).
+        let resolvedIDs = Set(swapped.filter { $0.view.toast.tone == .working }.map(\.view.toast.id))
         var pending = presented.makeIterator()
         stack.entries = []
         var fresh: [Entry] = []
@@ -164,7 +203,10 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         for (entry, anchor) in zip(stack.entries, placed) {
             if fresh.contains(where: { $0.serial == entry.serial }) {
                 entry.handle.update(anchor: anchor)
-                if !(inPlace && entry.serial == toasts.last?.serial) { CmuxToastMotion.appear(entry.view) }
+                if !(inPlace && entry.serial == toasts.last?.serial), !restyled.contains(entry.serial),
+                   !resolvedIDs.contains(entry.view.toast.id) {
+                    CmuxToastMotion.appear(entry.view, rise: entry.view.tuning.rise)
+                }
             } else {
                 CmuxToastMotion.move(entry.view) { entry.handle.update(anchor: anchor) }
             }
@@ -185,8 +227,8 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         retireIfEmpty(stack, in: window)
     }
 
-    private func makeView(_ shown: CmuxToastShown, in window: NSWindow) -> CmuxToastView {
-        let view = CmuxToastView(toast: shown.toast, reduceTransparency: reduceTransparency)
+    private func makeView(_ shown: CmuxToastShown, tuning: CmuxToastTuning, style: CmuxToastStyle) -> CmuxToastView {
+        let view = CmuxToastView(toast: shown.toast, reduceTransparency: reduceTransparency, tuning: tuning, style: style)
         view.showsUndoKey = shown.showsUndoKey
         if shown.showsDetails { view.setShowsDetails(true) }
         size(view)
@@ -204,7 +246,9 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
     /// Puts `view` on the window's overlay and wires its buttons and pointer to the center.
     private func present(_ view: CmuxToastView, serial: Int, stack: Stack, in window: NSWindow) -> Entry {
         view.onAction = { [weak stack] in stack?.center?.personRanAction(serial: serial) }
+        view.onSecondaryAction = { [weak stack] in stack?.center?.personRanSecondaryAction(serial: serial) }
         view.onClose = { [weak stack] in stack?.center?.personClosed(serial: serial) }
+        view.onNeverShow = { [weak stack] in stack?.center?.personChoseNeverShow(serial: serial) }
         view.onHover = { [weak stack] hovered in stack?.center?.pointer(onToast: serial, hovered) }
         let options = OverlayOptions(kind: .toast, anchor: window.contentView?.bounds, passesThroughClicks: false)
         let handle = WindowOverlayHost.host(for: window).present(view, options: options)
@@ -234,7 +278,9 @@ public final class CmuxToastOverlayHost: CmuxToastHosting, CmuxToastReanchoring 
         handle.onWindowGeometryChange = nil
         handle.stopTakingMouse()
         entry.view.onAction = nil
+        entry.view.onSecondaryAction = nil
         entry.view.onClose = nil
+        entry.view.onNeverShow = nil
         let key = ObjectIdentifier(entry.view)
         stack.fading[key] = entry.view
         CmuxToastMotion.disappear(entry.view, animated: animated) { [weak self, weak window, weak stack] in

@@ -9,12 +9,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cmux_tui_machine_protocol::{
-    ConnectionClosedEvent, EventEnvelope, HelloResult, NoticeLevel, OpenMachineResult,
+    ConnectExternalMachineParams, ConnectExternalMachineResult, ConnectionClosedEvent,
+    EventEnvelope, ExternalMachineSpecifier, HelloResult, NoticeLevel, OpenMachineResult,
     ProviderErrorCode, ProviderNotice, ResponseEnvelope, SnapshotChangedEvent, TransportDescriptor,
     TransportHandshake,
 };
 
+use cmux_tui_machine_protocol as protocol;
+
 use super::*;
+#[path = "machine_provider_client_lane_vm_samples_tests.rs"]
+mod lane_vm_samples;
 
 static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -177,11 +182,7 @@ fn hello_capabilities_enable_only_advertised_lifecycle_requests() {
         ProviderClientError::UnsupportedCapability(WORKSPACE_LIFECYCLE_CAPABILITY)
     ));
     let error = provider
-        .connect_external_machine(
-            id("team"),
-            ExternalMachineSpecifier::new("PAIR 4J7K").unwrap(),
-            id("connect-mutation"),
-        )
+        .mutate::<ConnectExternalMachineResult>(external_connect_request())
         .expect_err("unadvertised external-machine connect must be rejected locally");
     assert!(matches!(
         error,
@@ -393,7 +394,7 @@ fn durable_notice_methods_are_rejected_without_the_capability() {
         let (mut stream, _) = listener.accept().expect("accept control socket");
         let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
         accept_hello(&mut stream, &mut reader, "provider-secret");
-        stream.set_read_timeout(Some(Duration::from_millis(250))).unwrap();
+        cmux_tui_platform::read_timeout_or_ended(&stream, Duration::from_millis(250)).unwrap();
         let mut unexpected = String::new();
         match reader.read_line(&mut unexpected) {
             Err(error)
@@ -599,13 +600,7 @@ fn external_machine_connect_replays_one_idempotent_provider_result() {
         client_descriptor(),
     )
     .expect("authenticate provider");
-    let connect = || {
-        provider.connect_external_machine(
-            id("team"),
-            ExternalMachineSpecifier::new("PAIR 4J7K").unwrap(),
-            id("connect-mutation"),
-        )
-    };
+    let connect = || provider.mutate::<ConnectExternalMachineResult>(external_connect_request());
     let first = connect().expect("connect external machine");
     let replay = connect().expect("replay external-machine mutation");
 
@@ -1131,5 +1126,373 @@ fn cancels_pending_request_when_provider_reaches_eof() {
     assert!(matches!(error, ProviderClientError::Disconnected));
     assert!(started.elapsed() < Duration::from_secs(2));
     drop(provider);
+    server.join().expect("join fake provider");
+}
+
+/// Ten milliseconds of test time per production second.
+fn scaled(seconds: u64) -> Duration {
+    Duration::from_millis(seconds * 10)
+}
+
+fn scaled_deadlines() -> ProviderRequestDeadlines {
+    let production = ProviderRequestDeadlines::PRODUCTION;
+    ProviderRequestDeadlines {
+        control: scaled(production.control.as_secs()),
+        create: scaled(production.create.as_secs()),
+        open: scaled(production.open.as_secs()),
+    }
+}
+
+#[test]
+fn a_create_slower_than_the_control_bound_is_not_a_timeout() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    // A scoped thread: the scope owns the fake provider, joins it on exit,
+    // and re-raises its panic.
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept control socket");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+            accept_hello(&mut stream, &mut reader, "provider-secret");
+
+            // The control request is never answered, proving the scaled
+            // control bound is shorter than the create's answer below.
+            let snapshot: RequestEnvelope = read_test_frame(&mut reader);
+            assert!(matches!(snapshot.request, ProviderRequest::Snapshot(_)));
+
+            // Measured server creates take up to 28 s and the carrier wait can
+            // reach 35 s; answer at 35 scaled seconds.
+            let create: RequestEnvelope = read_test_frame(&mut reader);
+            assert!(matches!(create.request, ProviderRequest::CreateMachine(_)));
+            thread::sleep(scaled(35));
+            write_test_frame(
+                &mut stream,
+                &ResponseEnvelope::success(
+                    create.id,
+                    protocol::CreateMachineResult {
+                        machine_id: id("machine-1"),
+                        revision: 2,
+                        notice: None,
+                    },
+                ),
+            );
+        });
+
+        let (provider, _) = ProviderClient::connect_authenticated(
+            &socket.path,
+            token("provider-secret"),
+            client_descriptor(),
+        )
+        .expect("authenticate provider");
+        provider.set_request_deadlines(scaled_deadlines());
+        let error = provider.snapshot(None).expect_err("an unanswered control request times out");
+        assert!(matches!(error, ProviderClientError::Timeout));
+
+        let created: protocol::CreateMachineResult = provider
+            .mutate(ProviderRequest::CreateMachine(protocol::CreateMachineParams {
+                scope_id: id("personal"),
+                mutation_id: id("create-1"),
+            }))
+            .expect("a create slower than the control bound must not time out");
+        assert_eq!(created.machine_id, id("machine-1"));
+        drop(provider);
+    });
+}
+
+/// Mutations allowed on the 30 second control bound, each with the reason
+/// a slow answer there can neither show an error for a machine that is
+/// still coming up nor make a duplicate. A mutation missing from this
+/// list must take a longer bound in `ProviderRequestDeadlines`.
+const CONTROL_BOUND_MUTATIONS: &[(&str, &str)] = &[
+    (
+        "connect_external_machine",
+        "enrollment only checks a pairing code; PendingExternalConnect replays its mutation_id",
+    ),
+    ("rename_machine", "metadata write; the runtime replays its mutation_id after a timeout"),
+    (
+        "delete_machine",
+        "marks the machine deleted and tears down after answering; replayed after a timeout",
+    ),
+    (
+        "restore_machine",
+        "clears the deleted mark; the machine wakes on open; replayed after a timeout",
+    ),
+    (
+        "purge_machine",
+        "teardown runs after the answer; the runtime replays its mutation_id after a timeout",
+    ),
+    ("rename_workspace", "metadata write; the runtime replays its mutation_id after a timeout"),
+    (
+        "delete_workspace",
+        "marks the workspace deleted; the runtime replays its mutation_id after a timeout",
+    ),
+    (
+        "restore_workspace",
+        "clears the deleted mark; the runtime replays its mutation_id after a timeout",
+    ),
+    (
+        "purge_workspace",
+        "teardown runs after the answer; the runtime replays its mutation_id after a timeout",
+    ),
+    (
+        "invoke_action",
+        "provider actions answer with a notice or URL, not a machine; replayed after a timeout",
+    ),
+    ("lane_vm_delete", "the VM stops after answering; replayed after a timeout"),
+];
+
+/// One request per `ProviderRequest` kind. `request_kind_index` names
+/// every kind, so adding one fails to compile until it has a sample here.
+fn every_provider_request() -> Vec<ProviderRequest> {
+    let machine_mutation = || protocol::MachineMutationParams {
+        scope_id: id("personal"),
+        machine_id: id("machine-1"),
+        expected_version: 1,
+        mutation_id: id("mutation-1"),
+    };
+    let workspace_mutation = || protocol::WorkspaceMutationParams {
+        machine_id: id("machine-1"),
+        workspace_id: id("workspace-1"),
+        expected_version: 1,
+        mutation_id: id("mutation-1"),
+    };
+    let mut requests = vec![
+        ProviderRequest::Hello(HelloParams {
+            token: token("provider-secret"),
+            client: client_descriptor(),
+        }),
+        ProviderRequest::NegotiateClientCapabilities(NegotiateClientCapabilitiesParams {
+            capabilities: Vec::new(),
+        }),
+        ProviderRequest::SubscribeNotices(SubscribeNoticesParams { consumer_id: id("consumer-1") }),
+        ProviderRequest::AcknowledgeNotice(AcknowledgeNoticeParams {
+            notice_id: id("notice-1"),
+            sequence: 1,
+        }),
+        ProviderRequest::Snapshot(SnapshotParams { known_revision: None }),
+        ProviderRequest::OpenMachine(OpenMachineParams {
+            machine_id: id("machine-1"),
+            workspace_mirror_authority: false,
+        }),
+        ProviderRequest::SelectScope(SelectScopeParams { scope_id: id("personal") }),
+        ProviderRequest::CreateMachine(protocol::CreateMachineParams {
+            scope_id: id("personal"),
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::ConnectExternalMachine(ConnectExternalMachineParams {
+            scope_id: id("personal"),
+            specifier: ExternalMachineSpecifier::new("PAIR 4J7K").unwrap(),
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::MachineLifecycleSnapshot(MachineLifecycleSnapshotParams {
+            scope_id: id("personal"),
+            known_revision: None,
+        }),
+        ProviderRequest::RenameMachine(protocol::RenameMachineParams {
+            scope_id: id("personal"),
+            machine_id: id("machine-1"),
+            expected_version: 1,
+            display_name: "Renamed".into(),
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::DeleteMachine(machine_mutation()),
+        ProviderRequest::RestoreMachine(machine_mutation()),
+        ProviderRequest::PurgeMachine(machine_mutation()),
+        ProviderRequest::CreateWorkspace(protocol::CreateWorkspaceParams {
+            machine_id: id("machine-1"),
+            mode: protocol::WorkspaceCreateMode::Isolated,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::WorkspaceSnapshot(WorkspaceSnapshotParams {
+            machine_id: id("machine-1"),
+            known_revision: None,
+        }),
+        ProviderRequest::RenameWorkspace(protocol::RenameWorkspaceParams {
+            machine_id: id("machine-1"),
+            workspace_id: id("workspace-1"),
+            expected_version: 1,
+            display_name: "Renamed".into(),
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::DeleteWorkspace(workspace_mutation()),
+        ProviderRequest::RestoreWorkspace(workspace_mutation()),
+        ProviderRequest::PurgeWorkspace(workspace_mutation()),
+        ProviderRequest::InvokeAction(protocol::InvokeActionParams {
+            action_id: id("action-1"),
+            values: std::collections::BTreeMap::new(),
+            machine_id: None,
+            workspace_id: None,
+            mutation_id: id("mutation-1"),
+        }),
+        ProviderRequest::CloseMachine(CloseMachineParams { connection_id: id("connection-1") }),
+    ];
+    requests.extend(lane_vm_samples::lane_vm_requests());
+    let kinds: std::collections::BTreeSet<usize> =
+        requests.iter().map(request_kind_index).collect();
+    assert_eq!(kinds.len(), PROVIDER_REQUEST_KINDS, "every request kind needs one sample");
+    requests
+}
+
+const PROVIDER_REQUEST_KINDS: usize = 27;
+
+fn request_kind_index(request: &ProviderRequest) -> usize {
+    match request {
+        ProviderRequest::Hello(_) => 0,
+        ProviderRequest::NegotiateClientCapabilities(_) => 1,
+        ProviderRequest::SubscribeNotices(_) => 2,
+        ProviderRequest::AcknowledgeNotice(_) => 3,
+        ProviderRequest::Snapshot(_) => 4,
+        ProviderRequest::OpenMachine(_) => 5,
+        ProviderRequest::SelectScope(_) => 6,
+        ProviderRequest::CreateMachine(_) => 7,
+        ProviderRequest::ConnectExternalMachine(_) => 8,
+        ProviderRequest::MachineLifecycleSnapshot(_) => 9,
+        ProviderRequest::RenameMachine(_) => 10,
+        ProviderRequest::DeleteMachine(_) => 11,
+        ProviderRequest::RestoreMachine(_) => 12,
+        ProviderRequest::PurgeMachine(_) => 13,
+        ProviderRequest::CreateWorkspace(_) => 14,
+        ProviderRequest::WorkspaceSnapshot(_) => 15,
+        ProviderRequest::RenameWorkspace(_) => 16,
+        ProviderRequest::DeleteWorkspace(_) => 17,
+        ProviderRequest::RestoreWorkspace(_) => 18,
+        ProviderRequest::PurgeWorkspace(_) => 19,
+        ProviderRequest::InvokeAction(_) => 20,
+        ProviderRequest::CloseMachine(_) => 21,
+        lane_vm => lane_vm_samples::lane_vm_kind_index(lane_vm),
+    }
+}
+
+/// Detector: a request carrying a `mutation_id` must not sit on the 30 s
+/// control bound unless `CONTROL_BOUND_MUTATIONS` says why that is safe.
+#[test]
+fn no_mutation_is_bounded_by_the_control_timeout_without_a_listed_reason() {
+    let deadlines = ProviderRequestDeadlines::PRODUCTION;
+    let mut control_bound = Vec::new();
+    for request in every_provider_request() {
+        let wire = serde_json::to_value(&request).expect("encode request");
+        let method = wire["method"].as_str().expect("request method").to_string();
+        let carries_mutation_id = wire["params"].get("mutation_id").is_some();
+        let mut probe = request.clone();
+        assert_eq!(
+            request_mutation_id_mut(&mut probe).is_some(),
+            carries_mutation_id,
+            "{method}: request_mutation_id_mut disagrees with the wire shape"
+        );
+        let reason = CONTROL_BOUND_MUTATIONS
+            .iter()
+            .find(|(listed, _)| *listed == method)
+            .map(|(_, reason)| *reason);
+        if carries_mutation_id && deadlines.for_request(&request) == PROVIDER_REQUEST_TIMEOUT {
+            assert!(
+                reason.is_some_and(|reason| !reason.trim().is_empty()),
+                "{method} carries a mutation_id but is bounded by the 30 s control timeout \
+                 with no reason in CONTROL_BOUND_MUTATIONS; give it a longer bound in \
+                 ProviderRequestDeadlines::for_request or list why 30 s is safe"
+            );
+            control_bound.push(method);
+        } else {
+            assert!(
+                reason.is_none(),
+                "{method} is listed in CONTROL_BOUND_MUTATIONS but is not a control-bound mutation"
+            );
+        }
+    }
+    assert_eq!(control_bound.len(), CONTROL_BOUND_MUTATIONS.len());
+    // The server holds a create reservation for 120 s.
+    assert!(PROVIDER_CREATE_TIMEOUT > Duration::from_secs(120));
+    assert_eq!(
+        deadlines.for_request(&ProviderRequest::CreateMachine(protocol::CreateMachineParams {
+            scope_id: id("personal"),
+            mutation_id: id("mutation-1"),
+        })),
+        PROVIDER_CREATE_TIMEOUT
+    );
+}
+
+fn external_connect_request() -> ProviderRequest {
+    ProviderRequest::ConnectExternalMachine(ConnectExternalMachineParams {
+        scope_id: id("team"),
+        specifier: ExternalMachineSpecifier::new("PAIR 4J7K").unwrap(),
+        mutation_id: id("connect-mutation"),
+    })
+}
+
+/// hq RFD 0224: a provider that refuses the hello for its version is the typed refusal, from a
+/// provider from before the range (`unsupported_version`) and from one after it.
+#[test]
+fn hello_refused_for_its_version_is_a_typed_version_incompatible() {
+    for code in [ProviderErrorCode::UnsupportedVersion, ProviderErrorCode::VersionIncompatible] {
+        let socket = TestSocket::bind();
+        let listener = socket.listener();
+        let sent_code = code.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept control socket");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+            let request: RequestEnvelope = read_test_frame(&mut reader);
+            let ProviderRequest::Hello(params) = &request.request else {
+                panic!("first request was not hello");
+            };
+            assert!(params.client.supported_versions.contains(&protocol::PROTOCOL_VERSION));
+            write_test_frame(
+                &mut stream,
+                &ResponseEnvelope::<HelloResult>::failure(
+                    request.id,
+                    ProviderError {
+                        code: sent_code,
+                        message: "provider speaks 7..=8".to_string(),
+                        retryable: false,
+                    },
+                ),
+            );
+        });
+        let Err(error) = ProviderClient::connect_authenticated(
+            &socket.path,
+            token("provider-secret"),
+            client_descriptor(),
+        ) else {
+            panic!("a version refusal must not authenticate");
+        };
+        let ProviderClientError::VersionIncompatible(refusal, Some(message)) = &error else {
+            panic!("expected the typed refusal for {code:?}, got {error:?}");
+        };
+        assert_eq!(refusal.ours, protocol::ProtocolRange::OURS);
+        assert_eq!(message, "provider speaks 7..=8");
+        let shown = error.to_string();
+        assert!(shown.contains("update cmux or machine provider"), "{shown}");
+        server.join().expect("join fake provider");
+    }
+}
+
+/// hq RFD 0224: a response from outside this build's range fails the request with the typed
+/// refusal naming the side to update, not a JSON decode error.
+#[test]
+fn a_response_from_outside_the_range_is_a_typed_version_incompatible() {
+    let socket = TestSocket::bind();
+    let listener = socket.listener();
+    let newer = protocol::PROTOCOL_MAX + 1;
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept control socket");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone control socket"));
+        let request: RequestEnvelope = read_test_frame(&mut reader);
+        let line = format!(
+            "{{\"protocol\":\"cmux.machine-provider\",\"version\":{newer},\"id\":\"{}\",\
+             \"result\":{{\"provider_id\":\"p\",\"provider_name\":\"P\",\"negotiated_version\":{newer}}}}}\n",
+            request.id.as_str()
+        );
+        stream.write_all(line.as_bytes()).expect("write newer frame");
+    });
+    let Err(error) = ProviderClient::connect_authenticated(
+        &socket.path,
+        token("provider-secret"),
+        client_descriptor(),
+    ) else {
+        panic!("a frame from outside the range must not authenticate");
+    };
+    let ProviderClientError::VersionIncompatible(refusal, None) = &error else {
+        panic!("expected the typed refusal, got {error:?}");
+    };
+    assert_eq!(refusal.update(), protocol::UpdateSide::This);
+    assert_eq!(refusal.action(), "update cmux");
     server.join().expect("join fake provider");
 }
