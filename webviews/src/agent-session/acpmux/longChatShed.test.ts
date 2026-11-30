@@ -321,3 +321,39 @@ test("a shed while the view's oldest drawn row is a fold the client holds under 
     chat.cleanup();
   }
 }, 300_000);
+
+test("a shed while following never cuts the rows on screen, however many records they span", async () => {
+  const { HELD_KEPT, HELD_RECORDS } = await import("./direct");
+  // Leo, 2026-11-30: the stack of messages above "keeps reloading, keeps re-rendering". In a coordinator's turn that
+  // never ends, records keep coming while the screen's oldest row stays put (calls stream into rows already drawn).
+  // Once the held records passed that row by more than `HELD_KEPT` past the count's cut, the shed cut through the
+  // rows on screen; the view read them back as an older page and the next records shed them again.
+  let kept: { id: string; at: number; from: number } | undefined;
+  let cutThrough = false;
+  let sheds = 0;
+  let oldest = 1;
+  const chat = await streamed(neverEnding, 12_000, (keepFrom, pane, snapshot) => {
+    const first = pane.events[0]?.seq ?? 1;
+    if (first > oldest) sheds += 1;
+    oldest = first;
+    if (kept) {
+      if (!snapshot.rows.some((row) => row.id === kept!.id)) cutThrough = true;
+      return cutThrough || pane.events.at(-1)!.seq > kept.from + 2 * HELD_RECORDS;
+    }
+    if (pane.events.length < HELD_RECORDS - 50) return false;
+    const at = pane.events[10]!.at;
+    const row = snapshot.rows.find((candidate) => Number(candidate.at) >= at && typeof candidate.id === "string");
+    if (!row) return false;
+    kept = { id: String(row.id), at: Number(row.at), from: pane.events.at(-1)!.seq };
+    keepFrom(kept.id, kept.at);
+    return false;
+  });
+  try {
+    expect(kept, "a row to keep from").toBeDefined();
+    expect(sheds, "the chat shed while the row was on screen").toBeGreaterThan(0);
+    expect(cutThrough, "a shed cut the row on screen").toBe(false);
+    expect(chat.pane.events.length, "held stays bounded").toBeLessThan(HELD_RECORDS + 4 * HELD_KEPT * 2 + 500);
+  } finally {
+    chat.cleanup();
+  }
+}, 300_000);
