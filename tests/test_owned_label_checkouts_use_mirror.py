@@ -26,8 +26,6 @@ PENDING = {
     "auto-resume-nightly-notarization.yml": "its own mirror pack and serve steps land in #67733",
     "nightly-next-tick.yml": "its own mirror steps land in #68012; convert to the action after",
     "nightly-sign.yml:admit": "a shadow job: its test allows only a pinned actions/checkout and main's admit tool",
-    "nightly.yml:promote-nightly-next": "nightly.yml's build jobs serve inline; the promote jobs follow",
-    "nightly.yml:promote-nightly-next-acked": "nightly.yml's build jobs serve inline; the promote jobs follow",
 }
 ACTION = "./.github/actions/mirror-checkout"
 

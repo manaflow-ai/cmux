@@ -97,12 +97,12 @@ function callLine({ env, method, url, status, headers = {}, tok, date, options }
 // One `gh-refused` line per rate-limit refusal, always on (gh_budget_wait.sh writes the same):
 // time, workflow, job, status, primary (an exhausted hour) or secondary (a burst limit with calls
 // left, or a retry-after), the call. Refused calls an hour were only inferred on 2026-11-29.
-function refusedLine({ env, method, url, error, tok, date }) {
+function refusedLine({ env, method, url, error, tok, date, options }) {
   const remaining = header(error, 'x-ratelimit-remaining');
   const secondary = header(error, 'retry-after') !== undefined || /secondary|abuse/i.test(String(error && error.message))
     || (remaining !== undefined && String(remaining) !== '0');
   return ['gh-refused', stamp(date), env.GITHUB_WORKFLOW || '', env.GITHUB_JOB || '', error && error.status,
-    secondary ? 'secondary' : 'primary', `${String(method || '').toUpperCase()} ${foldPath(url)} [js tok=${tok}]`].map(clean).join('\t');
+    secondary ? 'secondary' : 'primary', `${String(method || '').toUpperCase()} ${foldPath(options ? expandRoute(url, options) : url)} [js tok=${tok}]`].map(clean).join('\t');
 }
 
 // 'rate', 'server' or null for any other failure (never retried).
@@ -179,7 +179,9 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
   // github-script's own token is its github-token input (default: the job's GITHUB_TOKEN).
   const tok = fingerprint(env['INPUT_GITHUB-TOKEN'] || env.GITHUB_TOKEN);
   const spareTok = fingerprint(env.SPARE_READ_TOKEN);
-  const emit = (text) => { try { line(text); } catch (_) { /* logging only */ } };
+  // Takes a builder, not a string: a throw while building a line stays here and never reaches the
+  // request's catch below, which would take it for a failed call and send the request again.
+  const emit = (build) => { try { line(build()); } catch (_) { /* logging only */ } };
 
   github.hook.wrap('request', async (request, options) => {
     const what = `${options.method} ${options.url}`;
@@ -189,12 +191,12 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
     for (;;) {
       try {
         const answer = await request(options);
-        if (named) emit(callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok, options }));
+        if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok, options }));
         return answer;
       } catch (error) {
-        if (named) emit(callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok, options }));
+        if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: error && error.status, headers: (error && error.response && error.response.headers) || {}, tok, options }));
         const kind = classify(error);
-        if (kind === 'rate') emit(refusedLine({ env, method: options.method, url: options.url, error, tok }));
+        if (kind === 'rate') emit(() => refusedLine({ env, method: options.method, url: options.url, error, tok, options }));
         if (!kind) throw error;
         let want;
         let note;
@@ -204,11 +206,12 @@ function install({ github, core, env = process.env, sleep, now, spare, random = 
           const { request: _ownHook, ...route } = options;
           try {
             const answer = await spare.request(route);
-            if (named) emit(callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok: spareTok }));
+            if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: answer && answer.status, headers: (answer && answer.headers) || {}, tok: spareTok, options }));
             log.notice(`GitHub API budget: ${what} was refused for the API rate limit; read it on the spare token instead of waiting`);
             return answer;
           } catch (spareError) {
-            if (classify(spareError) === 'rate') emit(refusedLine({ env, method: options.method, url: options.url, error: spareError, tok: spareTok }));
+            if (named) emit(() => callLine({ env, method: options.method, url: options.url, status: spareError && spareError.status, headers: (spareError && spareError.response && spareError.response.headers) || {}, tok: spareTok, options }));
+            if (classify(spareError) === 'rate') emit(() => refusedLine({ env, method: options.method, url: options.url, error: spareError, tok: spareTok, options }));
             log.notice(`GitHub API budget: ${what} was refused for the API rate limit, and on the spare token too (${spareError.status || spareError.message})`);
           }
         }
