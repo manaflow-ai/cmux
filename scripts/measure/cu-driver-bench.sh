@@ -387,7 +387,7 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
   # Managed settings are read whatever --setting-sources a run passes, so the bench's scrubbed claude
   # gets the route too. Sent on stdin: the file's text never reaches an argv or a log. The token is the
   # route's shared placeholder; the route authorizes by network.
-  printf '{"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4016", "ANTHROPIC_AUTH_TOKEN": "the account gateway"}}\n' |
+  printf '{"env": {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4016", "ANTHROPIC_AUTH_TOKEN": "subrouter2"}}\n' |
     guest 'sudo -n mkdir -p "/Library/Application Support/ClaudeCode" && sudo -n tee "/Library/Application Support/ClaudeCode/managed-settings.json" >/dev/null' ||
     { finish "could not write the guest's managed Claude Code settings"; exit 4; }
   # One call as the bench makes them (its claude_env(): an allowlist environment, project settings

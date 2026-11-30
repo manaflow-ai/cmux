@@ -5,7 +5,7 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
 ## Facts
 1. The hosted coderouter is TypeScript in `web/`. The data plane is in `web/app/v1/{messages,responses,codex/responses,models}` and `web/services/coderouter/{claudeProxy,codexProxy,opencodeProxy,capacityHold}.ts`. The ledger is ClickHouse `route_events` and `usage_events`. The Rust `cr` (~/fun/coderouter) is only a CLI client. It does not route traffic.
 2. The hosted VMs get their endpoint from `vmGuestEnv.ts`: `OPENAI_BASE_URL=<origin>/v1`, `ANTHROPIC_BASE_URL=<origin>`, and a placeholder key. This proves that Codex and Claude Code work through a plain env base URL.
-3. Today, acpmux routes Claude through the account gateway only as a fallback. `config.rs` near line 773 sets `ANTHROPIC_AUTH_TOKEN=account gateway`. `session_env.rs` refuses `*_BASE_URL`, `CODEX_HOME` and `HOME` from clients, which is correct.
+3. Today, acpmux routes Claude through the account gateway only as a fallback. `config.rs` near line 773 sets a placeholder `ANTHROPIC_AUTH_TOKEN`. `session_env.rs` refuses `*_BASE_URL`, `CODEX_HOME` and `HOME` from clients, which is correct.
 4. `cmux-local-auth` already has a Host check, an Origin check and a constant-time token compare (`ListenerPolicy`, `tokens_match`). The lockfile already has axum, hyper, rustls, reqwest and security-framework.
 5. The app replaces a stale daemon in `AcpmuxVersionHandoff.swift`: it compares the build, sends SIGTERM, and agent hosts survive. The repo has no fd passing (no SCM_RIGHTS) and no Sentry in the Rust crates.
 6. The Seatbelt profile `sandbox/remote-chain.sb` blocks all loopback traffic except `@API_PORT@`. That is the port of a loopback `ANTHROPIC_BASE_URL`.
@@ -74,7 +74,7 @@ I did not edit any file. This report uses origin/feat-cmux-next at 2a6f4b115dfb.
   - opencode: a generated `OPENCODE_CONFIG` file in the session folder.
   - pi: test it first. If it fails, use passthrough.
   - gemini and aider: passthrough.
-- The fingerprint in `hub/pool/auth.rs` adds the route generation. Replace the `account gateway` fallback in `config.rs` with this route.
+- The fingerprint in `hub/pool/auth.rs` adds the route generation. Replace the account-gateway fallback in `config.rs` with this route.
 - Models: `/v1/models` returns the union of the models of the usable accounts. The router sends a model only to accounts whose plan has it.
 - In the picker, model ids stay the same. `_meta.cmux.router {accounts, healthy}` adds a small "Pool 3/4" mark. "Auto" is the default. A per-session account pin goes through `_acpmux/router.pin`.
 - With no accounts: no route env, so the harness uses the user's own login, as it does today.
@@ -141,14 +141,14 @@ Locally, the hosted coderouter is one account, after the local accounts in the f
 OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
-"yes by default, it will run on user's own computer, we need to get to account gateway parity in terms of logic and everything, but in rust https://github.com/manaflow-ai/subrouter"
+"yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
 - Pooling of the user's OWN Claude and ChatGPT subscriptions is ON by default, no flag gate. Local only; credentials in the user's Keychain; they never leave the machine. Never pool accounts of different users.
-- Target: logic parity with account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> account gateway file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
+- Target: logic parity with the account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> source file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
 
 ## Parity matrix adopted (2026-10-07)
-parity-matrix.md (123 rows, account gateway origin/main 44cb715) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
+parity-matrix.md (123 rows) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
 - Codex does not read OPENAI_BASE_URL for its built-in provider: acpmux gives Codex a custom model_provider (supports_websockets=true) that points at the router.
-- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as account gateway does; no immediate move.
+- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as the account gateway does; no immediate move.
 - Mid-stream overload: move the session after 2 consecutive capacity failures, not at once.
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.
@@ -186,14 +186,14 @@ Money decisions for Lawrence, OFF until he answers: spending paid Claude extra u
 OAuth account pooling (several consumer Claude or ChatGPT logins) stays behind a flag, OFF by default, until Lawrence answers the legal question. API-key accounts and one personal login per provider are not affected.
 
 ## Lawrence decision (2026-10-07, via chief), replaces the OFF-by-default flag
-"yes by default, it will run on user's own computer, we need to get to account gateway parity in terms of logic and everything, but in rust https://github.com/manaflow-ai/subrouter"
+"yes by default, it will run on user's own computer, we need to get to [account gateway] parity in terms of logic and everything, but in rust"
 - Pooling of the user's OWN Claude and ChatGPT subscriptions is ON by default, no flag gate. Local only; credentials in the user's Keychain; they never leave the machine. Never pool accounts of different users.
-- Target: logic parity with account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> account gateway file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
+- Target: logic parity with the account gateway (account selection and scoring, capacity and overload handling, sticky sessions, retries, refresh, cache economics), in Rust. A parity matrix (feature -> source file -> Rust module -> test) goes into plans/cmux-next/local-coderouter.md before phase 2.
 
 ## Parity matrix adopted (2026-10-07)
-parity-matrix.md (123 rows, account gateway origin/main 44cb715) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
+parity-matrix.md (123 rows) is the behavior source. Where it differs from this plan, the matrix wins, except in the 10 rows that would copy a known bug: those use the corrected behavior in the matrix. Main changes to this plan:
 - Codex does not read OPENAI_BASE_URL for its built-in provider: acpmux gives Codex a custom model_provider (supports_websockets=true) that points at the router.
-- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as account gateway does; no immediate move.
+- Claude 529 and 5xx: wait on the same account (keeps the prompt cache), as the account gateway does; no immediate move.
 - Mid-stream overload: move the session after 2 consecutive capacity failures, not at once.
 - A healthy pinned session never moves; a move needs +10 points headroom only after its account is below 5 %.
 - Codex capacity failover: on for conversations below about 32k tokens, off above.

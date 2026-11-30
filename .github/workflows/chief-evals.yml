@@ -5,7 +5,7 @@
 # check_no_github_hosted_runners). Deterministic cases (tests/eval_*.rs) gate;
 # model cases (evals/cases/*.json) run through the team account gateway on the tailnet
 # and are reported in the job summary. When the model route is down they are
-# skipped with a warning, so a account gateway outage never reads as a Chief failure.
+# skipped with a warning, so an account gateway outage never reads as a Chief failure.
 #
 # CI cut 2026-11-24 (goal ci-runner-min-per-day-50k): pull requests no longer run this advisory check; it gated
 # nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch
