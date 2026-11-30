@@ -222,6 +222,7 @@ impl Peer {
         self.login_refused.store(false, Ordering::SeqCst);
         self.host_key_refused.store(false, Ordering::SeqCst);
         self.link_timed_out.store(false, Ordering::SeqCst);
+        self.silence_ended.store(false, Ordering::SeqCst);
         #[cfg(test)]
         if test_dial::refused() {
             if test_dial::host_key_refused() {
