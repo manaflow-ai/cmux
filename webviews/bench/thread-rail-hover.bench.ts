@@ -15,6 +15,10 @@
 // PROFILE=1 also takes a CPU profile of each sweep and prints the top self-time functions (it builds the
 // pane unminified so the names read, unless MINIFY=1). KEEP_TRACES=1 keeps the traces and profiles.
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.
+// LOADS=0,30,120 sweeps under each live event rate in turn (events a second the stand-in daemon sends
+// while the pointer sweeps: reply chunks, and every TURN_MS a turn ends and the next prompt starts, so
+// the rail gains a tick). Each arm is printed per load as `arm@rate`; hover cost that grows with the
+// rate is the lag this bench exists to catch. The default is 0 (an idle chat), as before.
 /// <reference types="bun" />
 import fs from "node:fs";
 import os from "node:os";
@@ -34,6 +38,8 @@ const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE;
 const KEEP_TRACES = process.env.KEEP_TRACES === "1";
 const OUT = process.env.FAST_CHECKS_OUT;
 const ROW_PITCH = 10;
+const LOADS = (process.env.LOADS?.split(",") ?? ["0"]).map(Number);
+const TURN_MS = Number(process.env.TURN_MS ?? 1000);
 const webviews = path.resolve(import.meta.dir, "..");
 const PROD_DIR = process.env.PROD_DIR;
 const log = (...args: unknown[]) => console.error("thread-rail-hover:", ...args);
@@ -52,6 +58,44 @@ async function buildPane(): Promise<string> {
 }
 
 const { events, session } = papercutEvents({ turns: TURNS, running: false });
+let socket: { send(data: string): void } | undefined;
+let seq = events.length;
+const hear = (dir: string, kind: string, msg: Record<string, unknown>) =>
+  socket?.send(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "_acpmux/event",
+      params: { sessionId: PAPERCUT_CHAT, seq: ++seq, at: Date.now(), dir, kind, msg },
+    }),
+  );
+let streamedTurn = TURNS;
+/// Streams `rate` events a second until the returned stop runs: reply chunks, and every TURN_MS a
+/// finished turn and the next prompt (a new rail tick). Rate 0 streams nothing.
+function stream(rate: number): () => void {
+  if (rate <= 0) return () => {};
+  let turnAt = Date.now();
+  hear("mux", "user_message", { text: `Question ${++streamedTurn}` });
+  hear("mux", "turn_started", {});
+  const timer = setInterval(() => {
+    if (Date.now() - turnAt > TURN_MS) {
+      hear("mux", "turn_result", { status: "completed" });
+      hear("mux", "user_message", { text: `Question ${++streamedTurn}` });
+      hear("mux", "turn_started", {});
+      turnAt = Date.now();
+    }
+    hear("in", "agent_message_chunk", {
+      method: "session/update",
+      params: {
+        sessionId: "agent-1",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `word${streamedTurn} and a few more tokens, ` } }, // prettier-ignore
+      },
+    });
+  }, 1000 / rate);
+  return () => {
+    clearInterval(timer);
+    hear("mux", "turn_result", { status: "completed" });
+  };
+}
 const answer = (method: string): unknown => {
   switch (method) {
     case "initialize":
@@ -64,7 +108,7 @@ const answer = (method: string): unknown => {
     case "_acpmux/attach":
       return { session, lastSeq: events.length, events, hasMore: false };
     case "_acpmux/events":
-      return { events: [], hasMore: false, lastSeq: events.length };
+      return { events: [], hasMore: false, lastSeq: seq };
     default:
       return null;
   }
@@ -161,6 +205,21 @@ function analyze(file: string) {
   const layouts = on.filter((e) => (e.name === "Layout" || e.name === "UpdateLayoutTree") && inside(e));
   let forcedMs = 0;
   let forcedCount = 0;
+  // Who forced each one: the layout's own JS stack (with the timeline.stack trace category, on by default
+  // here) or else the script event around it, so a regression names the read that caused it.
+  const forcedBy = new Map<string, number>();
+  const scripts = on.filter((e) => SCRIPTING.has(e.name) && inside(e));
+  const who = (e: TraceEvent) => {
+    const frames = (e.args?.beginData?.stackTrace ?? e.args?.data?.stackTrace) as { functionName?: string; url?: string; lineNumber?: number }[] | undefined; // prettier-ignore
+    if (frames?.length) return frames.slice(0, 3).map((f) => `${f.functionName || "(anon)"}@${(f.url ?? "").split("/").pop()}:${f.lineNumber}`).join(" < "); // prettier-ignore
+    const around = scripts
+      .filter((x) => x.ts <= e.ts && x.ts + x.dur! >= e.ts + e.dur!)
+      .sort((a, b) => a.dur! - b.dur!)[0];
+    const d = around?.args?.data ?? {};
+    return around
+      ? `${around.name} ${d.type ?? d.functionName ?? ""} ${(d.url ?? "").split("/").pop()}:${d.lineNumber ?? ""}`
+      : "?";
+  };
   let layoutMs = 0;
   let styleMs = 0;
   for (const e of layouts) {
@@ -171,6 +230,8 @@ function analyze(file: string) {
     if (forced > (s[1] - s[0]) / 2) {
       forcedMs += s[1] - s[0];
       forcedCount++;
+      const key = `${e.name} ${who(e)}`;
+      forcedBy.set(key, (forcedBy.get(key) ?? 0) + (s[1] - s[0]));
     }
   }
   const paintMs = sum(pick((e) => e.name === "Paint" || e.name === "PaintImage" || e.name === "PrePaint").map(([a, b]) => b - a)); // prettier-ignore
@@ -191,6 +252,7 @@ function analyze(file: string) {
     longTasks,
     forcedMs,
     forcedCount,
+    forcedBy,
     layoutMs,
     styleMs,
     paintMs,
@@ -254,7 +316,7 @@ async function probe(page: Page) {
   }, ROW_PITCH);
 }
 
-async function sweep(page: Page) {
+async function sweep(page: Page, rate: number) {
   const ticks = await page.evaluate(() => {
     const rail = document.querySelector<HTMLElement>(".acpmux-minimap__list")!.getBoundingClientRect();
     const drawn = [...document.querySelectorAll<HTMLElement>(".acpmux-minimap__tick")]
@@ -282,6 +344,7 @@ async function sweep(page: Page) {
     };
     requestAnimationFrame(stamp);
   });
+  const stopStream = stream(rate);
   const t0 = Date.now();
   let y = ticks.top;
   let dir = 1;
@@ -292,6 +355,7 @@ async function sweep(page: Page) {
     const wait = t0 + (step + 1) * STEP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   }
+  stopStream();
   await page.waitForTimeout(200);
   const latency = (await page.evaluate(() => {
     const w = window as any;
@@ -348,6 +412,9 @@ try {
       return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
     },
     websocket: {
+      open(ws) {
+        socket = ws;
+      },
       message(ws, raw) {
         const message = JSON.parse(String(raw)) as { id?: number; method: string };
         if (message.id !== undefined)
@@ -375,12 +442,20 @@ try {
   releases.push(["browser", () => browser.close()]);
   await (await open(browser, "plain")).close();
   for (let round = 0; round < ROUNDS; round++) {
-    for (const arm of round % 2 ? [...ARMS].reverse() : ARMS) {
+    const cases = LOADS.flatMap((rate) => ARMS.map((arm) => [arm, rate] as const));
+    for (const [arm, rate] of round % 2 ? [...cases].reverse() : cases) {
       const page = await open(browser, arm);
-      const file = path.join(tmp, `${arm}-${round}.json`);
+      const label = LOADS.length > 1 || rate ? `${arm}@${rate}` : arm;
+      const file = path.join(tmp, `${label}-${round}.json`);
       await browser.startTracing(page, {
         path: file,
-        categories: ["devtools.timeline", "toplevel", "blink.console", ...(process.env.TRACE_CATS?.split(",") ?? [])],
+        categories: [
+          "devtools.timeline",
+          "disabled-by-default-devtools.timeline.stack",
+          "toplevel",
+          "blink.console",
+          ...(process.env.TRACE_CATS?.split(",") ?? []),
+        ],
       });
       const cdp = PROFILE ? await page.context().newCDPSession(page) : undefined;
       if (cdp) {
@@ -388,19 +463,19 @@ try {
         await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
         await cdp.send("Profiler.start");
       }
-      const latency = await sweep(page);
+      const latency = await sweep(page, rate);
       if (cdp) {
         const { profile } = await cdp.send("Profiler.stop");
-        const out = path.join(tmp, `${arm}-${round}.cpuprofile`);
+        const out = path.join(tmp, `${label}-${round}.cpuprofile`);
         fs.writeFileSync(out, JSON.stringify(profile));
         const times = selfTimes(profile as never);
-        const into = (profiles[arm] ??= new Map());
+        const into = (profiles[label] ??= new Map());
         for (const [key, ms] of times) into.set(key, (into.get(key) ?? 0) + ms / ROUNDS);
         if (OUT && round === ROUNDS - 1) fs.copyFileSync(out, path.join(OUT, path.basename(out)));
       }
       await browser.stopTracing();
       if (OUT && round === ROUNDS - 1) fs.copyFileSync(file, path.join(OUT, path.basename(file)));
-      (results[arm] ??= []).push({ trace: analyze(file), latency });
+      (results[label] ??= []).push({ trace: analyze(file), latency });
       await page.close();
     }
   }
@@ -417,10 +492,10 @@ try {
 const median = (v: number[]) => pct(v, 50);
 const fmt = (n: number) => n.toFixed(2).padStart(7);
 console.log(
-  `turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
+  `turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} loads=${LOADS.join(",")}/s sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
 );
 console.log(
-  "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
+  "arm@rate    busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",
 );
 for (const [arm, runs] of Object.entries(results)) {
   const m = (pick: (r: ReturnType<typeof analyze>) => number) => median(runs.map((r) => pick(r.trace)));
@@ -434,6 +509,13 @@ for (const [arm, runs] of Object.entries(results)) {
   console.log(
     `${arm.padEnd(11)} rows ${m((r) => r.rows)} reached ${m((r) => r.reached)} p50 ${fmt(m((r) => r.p50))} p95 ${fmt(m((r) => r.p95))} max ${fmt(m((r) => r.max))} | pointerover ${m((r) => r.enters)}, event timing >=16ms: ${m((r) => r.slowEnters)} p95 ${fmt(m((r) => r.enterP95))} max ${fmt(m((r) => r.enterMax))}`,
   );
+}
+for (const [arm, runs] of Object.entries(results)) {
+  const by = new Map<string, number>();
+  for (const r of runs) for (const [k, ms] of r.trace.forcedBy) by.set(k, (by.get(k) ?? 0) + ms / runs.length);
+  console.log(`forced layout by source, ${arm} (mean ms per sweep):`);
+  for (const [k, ms] of [...by].sort((a, b) => b[1] - a[1]).slice(0, 12))
+    console.log(`  ${ms.toFixed(1).padStart(7)}  ${k}`);
 }
 for (const [arm, times] of Object.entries(profiles)) {
   const total = sum([...times.values()]);
