@@ -1,6 +1,7 @@
 public import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextWakeups
 public import Foundation
 
@@ -50,7 +51,7 @@ extension SettingsModels {
         guard cloudClaudeAccount == nil || account != nil else { return }
         let prepare = prepareCloudClaudeLogin
         let initial: CloudClaudeMachine? = prepare == nil
-            ? (cloudClaudeLogin?(requestedMachine, environment, name).flatMap { if case .ready(let m) = $0 { return m } else { return nil } })
+            ? ((cloudClaudeLogin?(requestedMachine, environment, name)).flatMap { if case .ready(let m) = $0 { return m } else { return nil } })
             : nil
         setGoogleLogin(agent, initial, prepare == nil ? "approving" : "preparing",
                        requestedMachine: requestedMachine, requestedEnvironment: environment, requestedName: name)
