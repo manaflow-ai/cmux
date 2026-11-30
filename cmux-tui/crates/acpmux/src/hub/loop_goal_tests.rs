@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Claude Code /loop's goal ends with the agent process that runs the loop (`loop_goal.rs`),
 //! also when a forced Stop restart drops the stopped agent's own clear (`cancel.rs`).
 
