@@ -63,6 +63,12 @@ public final class MacScreenPaneModel {
     var toolbarBarOverride: MacScreenToolbarBar?
     /// How the floating bar arranges its controls, read live like ``viewerLook``.
     var toolbarBar: MacScreenToolbarBar { toolbarBarOverride ?? MacScreenTunables.toolbarBar.value }
+    /// The gallery's reveal variant; nil reads Debug Settings.
+    var topBarRevealOverride: MacScreenTopBarReveal?
+    /// How look A's bar comes back once it fades, read live like ``viewerLook``.
+    var topBarReveal: MacScreenTopBarReveal { topBarRevealOverride ?? MacScreenTunables.topBarReveal.value }
+    /// The person chose More › Keep Toolbar Shown: the bar stays while live (this tab only).
+    var keepsToolbarShown = false
     /// The toolbar's Record button: this stream copied into an MP4 as it arrives.
     public let recording = MacScreenRecording()
 
@@ -292,6 +298,10 @@ public final class MacScreenPane {
         let counter = MacScreenFrameCounter()
         session?.frameCounter = counter
         let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
+            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
+            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
+                counter.sampledLuma(variance)
+            }
             presenter.present(frame)
             // The stats and the first picture, without a main-actor hop per frame.
             guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
