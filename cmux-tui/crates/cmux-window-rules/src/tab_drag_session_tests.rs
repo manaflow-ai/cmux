@@ -26,8 +26,8 @@ fn velocity_ignores_a_sample_that_did_not_advance() {
 fn release_velocity_is_zero_once_the_pointer_stopped() {
     let moving = Velocity { dx: 100.0, dy: 0.0 };
     let last = Some(at(0.0, 0.0, 1.0));
-    assert_eq!(release_velocity(moving, last, 1.05), moving);
-    assert_eq!(release_velocity(moving, last, 1.06), Velocity::default());
+    assert_eq!(release_velocity(moving, last, 1.03125), moving);
+    assert_eq!(release_velocity(moving, last, 1.0625), Velocity::default());
     assert_eq!(release_velocity(moving, None, 1.0), Velocity::default());
 }
 

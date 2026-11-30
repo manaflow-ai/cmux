@@ -6,7 +6,8 @@
 use cmux_window_rules::{
     appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
     launch, launch_recovery, notification_policy, notifications, onboarding_classic, remote,
-    restore, run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
+    restore, run_banner, screen_share, server, sidebar_group_drag, tab_drag_session,
+    tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -197,7 +198,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 17] = [
+const DOMAINS: [&[u8]; 18] = [
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
