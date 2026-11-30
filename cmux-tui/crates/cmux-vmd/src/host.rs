@@ -121,6 +121,15 @@ pub struct Config {
     /// When snapshots plus machine files pass this many bytes on disk, unheld snapshots are
     /// deleted least recently used first (0: no bound). Machines are never deleted for space.
     pub disk_budget_bytes: u64,
+    /// Pause a machine in memory the moment its guest starts waiting on a model call through the
+    /// credential proxy ([`Host::model_wait_begin`]), and resume it before the reply is handed
+    /// back ([`Host::model_wait_end`]): an agent's machine sleeps through every model turn, not
+    /// only between tool calls. An exec blocked on that reply does not hold it awake.
+    pub pause_on_model_wait: bool,
+    /// Write a machine paused in memory out to disk once it has been paused this long, so a
+    /// long idle frees its RAM; 0 is off. A short pause (a model turn, a gap between tool calls)
+    /// stays in memory and resumes in milliseconds.
+    pub disk_pause_seconds: u64,
     /// While a guest call is in flight, how often the host checks the machine's Firecracker is
     /// alive and pings its guest agent; a dead Firecracker or `watchdog_strikes` unanswered pings
     /// in a row end the call with `work_machine_lost` instead of letting it hang to its timeout.
@@ -170,12 +179,14 @@ impl Default for Config {
             ipv6: true,
             warm_slots: 8,
             max_mem_mib: 0,
-            idle_pause_seconds: 0,
             pause_to_disk: false,
             evict_paused: true,
             diff_pause: true,
             snapshot_ttl: None,
             disk_budget_bytes: 0,
+            idle_pause_seconds: 2,
+            pause_on_model_wait: true,
+            disk_pause_seconds: 120,
             watchdog_interval: health::WATCHDOG_INTERVAL,
             watchdog_ping_timeout: health::WATCHDOG_PING_TIMEOUT,
             watchdog_strikes: health::WATCHDOG_STRIKES,
@@ -367,6 +378,10 @@ struct State {
     gc_last: serde_json::Value,
     /// Killed Firecrackers still tearing down, by slot: each holds its slot's tap until it exits.
     exiting: HashMap<u16, cmd::Exiting>,
+    /// Model calls through the credential proxy in flight per machine ([`Host::model_wait_begin`]).
+    model_waiting: HashMap<String, u32>,
+    /// Machines paused because they wait on a model; the reply resumes only these.
+    model_paused: BTreeSet<String>,
     /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
     lease_renewed: HashMap<String, u64>,
     /// What the last lease sweep did, for `GET /v1/leases`.
@@ -382,6 +397,12 @@ const SLOT_SETTLE: Duration = Duration::from_secs(60);
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
 pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
+
+/// Whether `id` counts as busy for idle pause: a guest call in flight, unless the machine is
+/// waiting on a model, since an exec blocked on a model reply is not work.
+fn busy(st: &State, id: &str) -> bool {
+    st.inflight.contains_key(id) && !st.model_waiting.contains_key(id)
+}
 
 /// How often the idle-pause sweep looks.
 mod abuse;
@@ -628,6 +649,7 @@ impl Host {
                 tick.tick().await;
                 let Some(host) = weak.upgrade() else { return };
                 host.pause_idle(Instant::now()).await;
+                host.write_out_long_paused(now_ms()).await;
             }
         });
         if host.cfg.snapshot_ttl.is_some() || host.cfg.disk_budget_bytes > 0 {
@@ -1553,6 +1575,8 @@ impl Host {
             return Err(VmdError::InvalidState { operation: "resume", state: "running" });
         }
         self.refuse_if_draining()?; // even in memory: a draining host is about to reboot
+        self.lock_state().model_paused.remove(id);
+        // resume_locked restores from disk when the machine was written out.
         self.resume_locked(id).await
     }
 
@@ -1679,6 +1703,8 @@ impl Host {
         st.locks.remove(id);
         st.last_active.remove(id);
         st.inflight.remove(id);
+        st.model_waiting.remove(id);
+        st.model_paused.remove(id);
         Ok(())
     }
 
@@ -1746,6 +1772,7 @@ impl Host {
                 }
                 e => e,
             })?;
+            self.lock_state().model_paused.remove(id);
             eprintln!("cmux-vmd: resumed {id} on demand to {operation} it: {t}");
         }
         Ok(call)
@@ -1796,7 +1823,7 @@ impl Host {
                 .into_iter()
                 .filter(|(id, w)| {
                     let last = *st.last_active.entry(id.clone()).or_insert(now);
-                    !st.inflight.contains_key(id) && now.saturating_duration_since(last) >= *w
+                    !busy(&st, id) && now.saturating_duration_since(last) >= *w
                 })
                 .map(|(id, _)| id)
                 .collect()
@@ -1812,7 +1839,7 @@ impl Host {
                 let last = st.last_active.get(&id).copied().unwrap_or(now);
                 let w = m.and_then(|m| self.idle_window(m));
                 m.is_some_and(|m| m.state == RunState::Running)
-                    && !st.inflight.contains_key(&id)
+                    && !busy(&st, &id)
                     && w.is_some_and(|w| now.saturating_duration_since(last) >= w)
             };
             if !still {
@@ -1828,6 +1855,119 @@ impl Host {
             }
         }
         paused
+    }
+
+    /// The machine in `slot`, if any.
+    fn id_of_slot(&self, slot: u16) -> Option<String> {
+        self.lock_state().machines.values().find(|m| m.slot == slot).map(|m| m.id.clone())
+    }
+
+    /// The guest in `slot` started a model call through the credential proxy: count it and,
+    /// with `pause_on_model_wait`, pause the machine in memory until the reply (P2). A machine
+    /// not running, or one whose wait already ended, is left as it is. Returns whether it paused.
+    pub async fn model_wait_begin(&self, slot: u16) -> bool {
+        let Some(id) = self.id_of_slot(slot) else { return false };
+        *self.lock_state().model_waiting.entry(id.clone()).or_default() += 1;
+        if !self.cfg.pause_on_model_wait {
+            return false;
+        }
+        let lock = self.machine_lock(&id);
+        let _g = lock.lock().await;
+        let due = {
+            let st = self.lock_state();
+            st.model_waiting.get(&id).is_some_and(|n| *n > 0)
+                && st.machines.get(&id).is_some_and(|m| m.state == RunState::Running)
+        };
+        if !due {
+            return false;
+        }
+        match self.pause_locked(&id, false).await {
+            Ok(_) => {
+                self.lock_state().model_paused.insert(id);
+                true
+            }
+            Err(e) => {
+                eprintln!("cmux-vmd: model-wait pause of {id} failed: {e}");
+                false
+            }
+        }
+    }
+
+    /// The model call [`Host::model_wait_begin`] counted for `slot` has its reply: resume the
+    /// machine if the wait paused it, before the proxy hands the reply back, and mark it active.
+    /// Returns whether it resumed.
+    pub async fn model_wait_end(&self, slot: u16) -> bool {
+        let Some(id) = self.id_of_slot(slot) else { return false };
+        {
+            let mut st = self.lock_state();
+            if let Some(n) = st.model_waiting.get_mut(&id) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    st.model_waiting.remove(&id);
+                }
+            }
+        }
+        let lock = self.machine_lock(&id);
+        let _g = lock.lock().await;
+        let paused = {
+            let mut st = self.lock_state();
+            let m = st.machines.get(&id).cloned();
+            let ours = st.model_paused.remove(&id);
+            m.filter(|m| ours && m.state == RunState::Paused)
+        };
+        let resumed = match paused {
+            None => false,
+            Some(m) => {
+                let r = if m.on_disk {
+                    self.resume_from_disk(&id, &m).await
+                } else {
+                    self.resume_locked(&id).await
+                };
+                match r {
+                    Ok(_) => true,
+                    Err(e) => {
+                        eprintln!("cmux-vmd: model-reply resume of {id} failed: {e}");
+                        false
+                    }
+                }
+            }
+        };
+        self.lock_state().last_active.insert(id, Instant::now());
+        resumed
+    }
+
+    /// Write every machine paused in memory for `disk_pause_seconds` or longer out to disk, as
+    /// of `now_ms`, so a long idle frees its RAM. Returns the ids it wrote out.
+    pub async fn write_out_long_paused(&self, now_ms: u64) -> Vec<String> {
+        let secs = self.cfg.disk_pause_seconds;
+        if secs == 0 {
+            return Vec::new();
+        }
+        let due = |m: &MachineMeta| {
+            m.state == RunState::Paused
+                && !m.on_disk
+                && m.state_since_ms > 0
+                && now_ms.saturating_sub(m.state_since_ms) >= secs * 1000
+        };
+        let ids: Vec<String> =
+            self.lock_state().machines.values().filter(|m| due(m)).map(|m| m.id.clone()).collect();
+        let mut out = Vec::new();
+        for id in ids {
+            let lock = self.machine_lock(&id);
+            let _g = lock.lock().await;
+            let Ok(m) = self.machine(&id) else { continue };
+            if !due(&m) {
+                continue;
+            }
+            match self.write_out(&id, &m).await {
+                Ok(t) => {
+                    eprintln!("cmux-vmd: wrote out long-paused {id}: {t}");
+                    out.push(id);
+                }
+                Err(e) => eprintln!("cmux-vmd: writing out long-paused {id} failed: {e}"),
+            }
+        }
+        out
     }
 
     pub async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
