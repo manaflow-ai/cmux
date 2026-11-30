@@ -8001,7 +8001,9 @@ jobs:
       - *set-up-node
       - name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
-      - uses: *a-download
+      - name: Download the live code overlay
+        timeout-minutes: 25
+        uses: *a-download
         with:
           name: live-code-${{ needs.nightly-next-one.outputs.build }}
           path: live-code
