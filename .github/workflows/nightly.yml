@@ -8158,7 +8158,21 @@ jobs:
       PUBLISHED_SHA: ${{ needs.published-build.outputs.published_sha }}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *bring-mirror-checkout-action
+      # A .git that borrows the mirror's full history: the span fetch below then reads the mirror too.
+      - name: Checkout the scripts at the build commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          sparse: scripts
+          keep-git: true
+      - name: Checkout the scripts at the build commit
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8180,6 +8194,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/published-in-comment-prs.sh
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes.md#note-12
   sign-release-notes:
@@ -8347,7 +8369,23 @@ jobs:
       contents: write
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *bring-mirror-checkout-action
+      # A .git that borrows the mirror's history: the older-tree step below runs git on this tree.
+      - name: Checkout the scripts and the media action at the build commit (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          sparse: |
+            scripts
+            .github/actions/pr-media-publish
+          keep-git: true
+      - name: Checkout the scripts and the media action at the build commit
+        if: steps.mirror-1.outputs.served != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
@@ -8392,6 +8430,7 @@ jobs:
                 cell = f"[{pr.get('tour') or 'clip'}]({clip})" if clip.startswith("https://") else "no clip"
                 print(f"| #{pr['pr']} | {title} | {cell} |")
             PY
+      - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-24
   retry-nightly-next:
