@@ -5,6 +5,8 @@ use cmux_json::JsonSet as _;
 
 mod host_build;
 mod host_load;
+mod reserve_shadow;
+mod update_turns;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -637,7 +639,7 @@ impl Hub {
         // Only which way to read past the copy: the meta can lag the log (the append seam saves
         // the copy before it counts the record there, and a hard stop or an open before the
         // log's catch-up leaves it behind), so it never decides whether the copy is used.
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         let mut seeded = None;
         if let Some(mut copy) = path
             .as_ref()
@@ -945,12 +947,7 @@ impl Hub {
                     turn_id: t.turn_id,
                     prompt_id: t.prompt_id,
                     turn_seq: t.turn_seq,
-                    wchan: t.doing.wchan().map(|(id, c)| crate::protocol::session::Wchan {
-                        tool_call_id: id,
-                        title: c.title,
-                        started_at: c.started_at,
-                        bound_ms: c.bound_ms,
-                    }),
+                    wchan: t.doing.wchan_row(),
                     activity: t.doing.activity,
                 }
             }),
@@ -1024,6 +1021,7 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1184,7 +1182,7 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> Value {
-        render_row(&self.row_inputs(session, with_tools, change_row))
+        self.live_row_value(session, with_tools, change_row)
     }
 
     pub fn session_detail(&self, session: &Session) -> Value {
@@ -1339,6 +1337,10 @@ impl Hub {
             // NOW reads per host through the census (`acpmux_lag`).
             "abiRange": crate::protocol::range::AbiRange::ours().json(),
             "updateInventory": crate::update_inventory::read(),
+            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
+            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
+            // upgrade too.
+            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
             // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).
@@ -1613,95 +1615,8 @@ fn daemon_login_session() -> Value {
 }
 
 #[cfg(test)]
-mod time_breakdown_tests {
-    use super::*;
-    use serde_json::json;
-
-    fn test_hub() -> Arc<Hub> {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-        let mut cfg: crate::config::Config = serde_json::from_value(json!({
-            "harnesses": {"fake": {"argv": ["python3", fake]}},
-            "defaultHarness": "fake",
-        }))
-        .unwrap();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        Hub::new(cfg, store)
-    }
-
-    #[tokio::test]
-    async fn time_breakdown_is_lazy_and_updates_after_append() {
-        let hub = test_hub();
-        let session = hub
-            .new_session(NewRequest {
-                harness: Some("fake".into()),
-                name: Some("time-breakdown".into()),
-                cwd: Some(std::env::temp_dir()),
-                ..NewRequest::default()
-            })
-            .await
-            .unwrap();
-
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-        assert!(hub.session_list_summary(&session).get("timeBreakdown").is_none());
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-        assert!(hub.session_summary(&session).get("timeBreakdown").is_none());
-        assert!(!session.time_breakdown.lock().unwrap().initialized);
-
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_started",
-            json!({"turnSeq": 1, "turnId": "turn-1"}),
-            None,
-            Some(100),
-        );
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_result",
-            json!({"turnSeq": 1, "turnId": "turn-1", "totalTokens": 5}),
-            None,
-            Some(200),
-        );
-
-        // Attach answers without waiting on the append lock or the seed's journal read.
-        {
-            let _append = session.append_lock.lock().unwrap();
-            let detail = hub.session_detail(&session);
-            assert!(detail.get("timeBreakdown").is_none());
-            assert!(!session.time_breakdown.lock().unwrap().initialized);
-        }
-        // The seed the detail started in the background, run here so the test need not wait.
-        hub.seed_time_breakdown(&session, false);
-        let detail = hub.session_detail(&session);
-        assert!(session.time_breakdown.lock().unwrap().initialized);
-        assert_eq!(detail["timeBreakdown"]["totalMs"], 100);
-        assert_eq!(detail["timeBreakdown"]["totalTokens"], 5);
-
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_started",
-            json!({"turnSeq": 2, "turnId": "turn-2"}),
-            None,
-            Some(300),
-        );
-        hub.append_at(
-            &session,
-            "mux",
-            "turn_result",
-            json!({"turnSeq": 2, "turnId": "turn-2", "totalTokens": 7}),
-            None,
-            Some(450),
-        );
-
-        let summary = hub.session_summary(&session);
-        assert!(session.time_breakdown.lock().unwrap().initialized);
-        assert_eq!(summary["timeBreakdown"]["totalMs"], 250);
-        assert_eq!(summary["timeBreakdown"]["totalTokens"], 12);
-    }
-}
+#[path = "views_time_breakdown_tests.rs"]
+mod time_breakdown_tests;
 
 #[cfg(test)]
 #[path = "views_status_budget_tests.rs"]
