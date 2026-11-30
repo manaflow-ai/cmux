@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46504516887",
+  "recorded_at": "2026-11-30T20:35:18Z",
+  "reason": "cmux-tui 1a3d0fbdee77 changes the image's cmux-tui (pinned 65302146bf5a)",
+  "dry_run": false,
+  "cmux_tui": "1a3d0fbdee77c56cfbdea6fe7065e4f9cd010566",
+  "fixes": [
+    {
+      "sha": "1a3d0fbdee77c56cfbdea6fe7065e4f9cd010566",
+      "mergedAt": "2026-11-30T20:01:34Z",
+      "subject": "acpmux: fold _acpmux/history incrementally instead of rescanning the whole log (#69501)"
+    },
+    {
+      "sha": "63928d0ac69c0a5229c553fa2f15ebac3bd0123c",
+      "mergedAt": "2026-11-30T20:01:07Z",
+      "subject": "acpmux hub move: stamp the target's own steps (guardMs, folderMs, envMs, receiveMs, targetMs) (#69981)"
+    },
+    {
+      "sha": "b91a97e834e6622e6417b5251f47c0dc73353541",
+      "mergedAt": "2026-11-30T20:00:50Z",
+      "subject": "AutoCloud: per-plan caps on active RAM, machines and disk (flagged off) (#69877)"
+    },
+    {
+      "sha": "f60bb465fa02ead674e96f275f44e9a322749061",
+      "mergedAt": "2026-11-30T19:58:08Z",
+      "subject": "acpmux: a waited prompt to a chat only the mesh hub reaches reads the far turn's reply, not no_turn (#69579)"
+    },
+    {
+      "sha": "db12e77df5fe935bbd217bab2d1abf48b94092f9",
+      "mergedAt": "2026-11-30T19:52:08Z",
+      "subject": "acpmux: github write credits squash co-authors (gh_quota series 3b) (#68341)"
+    },
+    {
+      "sha": "c07729767aeefbd541195fdba8e7352863b056d1",
+      "mergedAt": "2026-11-30T19:51:03Z",
+      "subject": "cmux-tui (shots-config-focus): move inline tests into sibling _tests.rs files (no code change) (#70042)"
+    },
+    {
+      "sha": "bb10ae180fd0cabad18fa4fc1f9dead1d270dcdf",
+      "mergedAt": "2026-11-30T19:49:35Z",
+      "subject": "base red fix: cmux NEXT Stable crash-class delta (force_unwrap, precondition, acpmux exit) (#68526)"
+    },
+    {
+      "sha": "46aeca1c6197e0a61b6b639eea077eedf3af43b0",
+      "mergedAt": "2026-11-30T19:49:26Z",
+      "subject": "cmux-tui (vmd): move inline tests into sibling _tests.rs files (no code change) (#70039)"
+    },
+    {
+      "sha": "f0a881ab8d45db6940afb28544a3701d53e81e3a",
+      "mergedAt": "2026-11-30T19:42:27Z",
+      "subject": "acpmux: placement skips a host whose sign-in for the placed harness is broken (#67908)"
+    },
+    {
+      "sha": "2c8e9cecfe7872a75541534d7ab3b8b8bf99cd83",
+      "mergedAt": "2026-11-30T19:41:33Z",
+      "subject": "ci(cmux-tui clippy): lint the selection plus a workspace-hack over the seed (successor of #69312) (#70204)"
+    },
+    {
+      "sha": "fe86c48c9632e9b455a2d78545cf90dc83e59b28",
+      "mergedAt": "2026-11-30T19:39:24Z",
+      "subject": "cmux vm new --wait: wait for running on the machine-state socket (CMUX_VM_READY_STATE_PUSH, off by default) (#69476)"
+    },
+    {
+      "sha": "8279b8f08b8d3f3402519a3fa3a35f653234e318",
+      "mergedAt": "2026-11-30T19:36:50Z",
+      "subject": "cmux-tui: daemon result reader degrades on fields its catalog does not list (version skew) (#69167)"
+    },
+    {
+      "sha": "47ec3cb213b92c71668dace898d977f3ba85f1e0",
+      "mergedAt": "2026-11-30T19:36:15Z",
+      "subject": "cmux-home-rules: Chief Connections section rules as chief_settings.connectionsView (#70172)"
+    },
+    {
+      "sha": "cd80fa4e997c7e3803df0a7b54eafd004e62ab95",
+      "mergedAt": "2026-11-30T19:19:44Z",
+      "subject": "acpmux: stalled readers past 64 MB keep 256 KB, so bigchat ls stops swapping (#69795)"
+    },
+    {
+      "sha": "68b9aa4a0f12d89f7e913324f7f0e2ca81cbdd5f",
+      "mergedAt": "2026-11-30T19:18:00Z",
+      "subject": "cmux-mobile-link: dial picks the peer relay from presence (RFD 0142 T-d, flagged off) (#69450)"
+    },
+    {
+      "sha": "2f1be3132c546ff04383ae11b08e840e21afbe79",
+      "mergedAt": "2026-11-30T11:16:58-08:00",
+      "subject": "acpmux tests: the hibernate test moves the clock only after the turn's tool call"
+    },
+    {
+      "sha": "c4ce1001651adb20b42cfb2f090e27dbb2639038",
+      "mergedAt": "2026-11-30T19:14:14Z",
+      "subject": "acpmux: a sandboxed CLI trusts an unmapped root's state path ancestor (#69754)"
+    },
+    {
+      "sha": "3b263b163bd8df4b83b8b59a01060a42bede7d8c",
+      "mergedAt": "2026-11-30T19:02:13Z",
+      "subject": "Remote commands on a Windows PC: its hub carrier serves the session circuit (#67782)"
+    },
+    {
+      "sha": "0d92b06d659dc05518e19e4a93a886d70034b366",
+      "mergedAt": "2026-11-30T18:54:56Z",
+      "subject": "acpmux session route: a host whose link is down is asked over every route before it is dead (#69776)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T20:35:18Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
