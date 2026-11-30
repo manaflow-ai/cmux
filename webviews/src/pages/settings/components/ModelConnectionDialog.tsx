@@ -11,6 +11,8 @@ import { Icon } from "../icons";
 import { SETTINGS_SENTENCES, type ModelConnection, type ModelsState } from "../ops";
 import {
   isDeviceSignIn,
+  isGoogleSignIn,
+  MAC_GOOGLE_SIGN_IN_HARNESS,
   providerDialogTitle,
   regionForUrl,
   providerName,
@@ -214,7 +216,9 @@ export function ModelConnectionDialog({
                     ? cloud
                       ? "settingsWindow.models.claude.cloudBody"
                       : "settingsWindow.models.dialog.claude.description"
-                    : provider.dialog.description,
+                    : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
+                      ? "settingsWindow.models.dialog.antigravity.description"
+                      : provider.dialog.description,
                 )}
               </DialogDescription>
             )}
@@ -481,7 +485,13 @@ function LocalSignInForm({
     setWaiting(true);
     setFailure(null);
     try {
-      if (target) {
+      if (isGoogleSignIn(signIn)) {
+        // agy's own Google sign-in in a terminal tab (acpmux `harness login`), never `reauth`: the
+        // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
+        const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });
+        if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
+        else onClose();
+      } else if (target) {
         const reply = await store.runHarnesses({ action: "accountSignIn", account: target });
         if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
         else onClose();
