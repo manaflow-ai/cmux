@@ -42,7 +42,7 @@ public final class WorkspaceSync {
     @ObservationIgnored public var onTerminalOutput: (@MainActor (String?) -> Void)?
     /// The tabs of each surface in `tree`, built on the first output after it changes.
     @ObservationIgnored private var tabsBySurface: [Int: [String]]?
-    @ObservationIgnored private var client: DaemonClient?
+    private var client: DaemonClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -84,7 +84,7 @@ public final class WorkspaceSync {
     @ObservationIgnored private var titles: [Int: String] = [:]
     /// Title events dropped as repeats (tests).
     @ObservationIgnored private(set) var titleEventsIgnored = 0
-    @ObservationIgnored public private(set) var macID = ""
+    public private(set) var macID = ""
     /// Counts bound `daemon` channels: names the current connection (a new
     /// channel, even to the same Mac, is a new one).
     @ObservationIgnored public private(set) var connectionSerial = 0
