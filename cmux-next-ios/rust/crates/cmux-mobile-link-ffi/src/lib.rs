@@ -1445,11 +1445,14 @@ async fn finish_link(
             lease.release_after(HOLD_GRACE);
         }
     });
-    // Measure once right away so the app shows an RTT immediately.
+    // Measure once right away so the app shows an RTT immediately. Not if
+    // the app parked the link first: this task can run late (a loaded
+    // runtime), and its ping, sent after the park's open, ended the Mac's
+    // park while the phone was silent (park_resume false red, 2026-11-30).
     let first_ping = connected.link.clone();
     let ping_timeline = timeline.clone();
     tokio::spawn(async move {
-        if first_ping.ping().await.is_ok() {
+        if matches!(first_ping.ping_unless_parked().await, Ok(Some(_))) {
             ping_timeline.mark("first_pong");
         }
     });
@@ -2112,6 +2115,16 @@ pub async fn prewarm(base_url: String, token: String, team_id: String, device_id
 #[uniffi::export]
 pub fn set_cellular_path(cellular: bool) {
     cmux_mobile_link::dial::wireguard::set_cellular_path(cellular);
+}
+
+/// The phone app went to (`true`) or came back from (`false`) the
+/// background (`LinkMachine.isBackgrounded`). While it is there no
+/// WireGuard session re-probes a dead direct path every 750 ms while
+/// relayed; the path keeps its 30 s turn, so a backgrounded phone does not
+/// wake its radio for it. False until the app says.
+#[uniffi::export]
+pub fn set_app_backgrounded(backgrounded: bool) {
+    cmux_mobile_link::dial::wireguard::set_app_backgrounded(backgrounded);
 }
 
 /// Keep the IP literals every dialed host (TURN, STUN, signaling, API) last resolved to in the
