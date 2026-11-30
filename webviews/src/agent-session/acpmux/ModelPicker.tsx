@@ -1372,7 +1372,7 @@ export function ModelPicker(props: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled") } : {}),
+        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").

@@ -273,20 +273,22 @@ export function AddAccountDialog({
               </span>
             </div>
           )}
-          <label className="acpmux-add-account-field">
-            <span>{t("environment.name")}</span>
-            <input
-              name="name"
-              aria-label={t("environment.name")}
-              value={name}
-              placeholder={defaultName}
-              maxLength={128}
-              disabled={pending}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
+          {way !== "login" && (
+            <label className="acpmux-add-account-field">
+              <span>{t("environment.name")}</span>
+              <input
+                name="name"
+                aria-label={t("environment.name")}
+                value={name}
+                placeholder={defaultName}
+                maxLength={128}
+                disabled={pending}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+          )}
           {way === "key" && (
             <label className="acpmux-add-account-field">
               <span>{t("picker.accountSecret")}</span>
@@ -376,7 +378,7 @@ export function AddAccountDialog({
               data-disabled={pending || !ready ? "" : undefined}
               disabled={pending || !ready}
             >
-              {t("picker.addAccount")}
+              {t(way === "login" ? "harnesses.signIn" : "picker.addAccount")}
             </DialogButton>
           </footer>
         </form>

@@ -1280,7 +1280,7 @@ function Columns({
   const others: Other[] = [
     ...(routes.length > 1
       ? routes
-          .filter((route) => route.id !== owner?.id)
+          .filter((route) => route.id !== owner?.id && !route.notInstalled && !route.setUp)
           .map((route) => ({
             key: `route:${route.id}`,
             face: { id: route.id, name: route.name },

@@ -249,6 +249,8 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   });
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
   expect(ways).toEqual(["Sign in with Antigravity", "Use an API key"]);
+  expect(dialog.querySelector('input[name="name"]')).toBeNull();
+  expect(dialog.querySelector('button[type="submit"]')?.textContent).toContain("Sign In");
   await submit(dialog);
   expect(runs).toEqual(["login"]);
   expect(added).toEqual([]);
