@@ -533,6 +533,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
 
+      - name: Validate the CI iPhone pick takes the pinned or newest iOS runtime, not only iOS 26
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_udid.py
+
       - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_reload_build_no_cold_wait.py
