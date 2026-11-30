@@ -148,6 +148,17 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
           err="$(mktemp)"
           read -r -a tokens <<< "$TOKENS"
+          # The labeled event's payload can carry the head from before a push that landed seconds earlier: #66206's
+          # ready-to-land at 14:46:34Z (72 s after 772d2fcc was pushed) requested 804b7f03, and 772d2fcc merged with
+          # no simulator run (cmuxterm-hq#40986 finding 1). Verify the pull request's live head; the payload's is the
+          # fallback when every token's read fails.
+          for t in "${tokens[@]}"; do
+            live="$(GH_TOKEN="$t" gh api "repos/$REPO/pulls/$PR" --jq .head.sha 2>/dev/null)" || continue
+            [[ "$live" =~ ^[0-9a-f]{40}$ ]] || continue
+            [ "$live" = "$SHA" ] || echo "::notice title=cmux ios verify (auto)::event head ${SHA:0:12} is stale; verifying the live head ${live:0:12}"
+            SHA="$live"
+            break
+          done
           # dispatch: try each token's pool in turn; 0 = dispatched, 1 = every pool refused, last error in $err.
           # spent_reset: the soonest reset among the pools that answered `remaining 0` (rate_limit is free).
           dispatch() {
@@ -418,6 +429,7 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          IOS_VERIFY_SIGNED_QUEUE_S: "3600"
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
