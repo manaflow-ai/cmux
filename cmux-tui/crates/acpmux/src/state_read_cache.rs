@@ -138,7 +138,7 @@ fn forget(path: &Path) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

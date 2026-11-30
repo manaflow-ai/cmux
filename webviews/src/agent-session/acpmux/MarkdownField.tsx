@@ -49,6 +49,7 @@ import { spacedAfterDeeplink } from "./composer/deeplinks";
 import { deeplinkTitlesPlugin, type DeeplinkTitles } from "./composer/deeplinkTitles";
 import { mentionChipsPlugin } from "./composer/mentionChips";
 import { CMUX_LINK_ICONS, knownCmuxLink, subscribeCmuxLinks } from "./chips/cmuxLinkResolve";
+import { agentMaskUrl } from "../shared/agentBrandMask";
 import { iconMaskUrl } from "./icons/iconMask";
 import { toolOfHref, TOOL_MENTIONS } from "./toolMentions";
 import { subscribeLanguage, translate } from "./i18n";
@@ -119,7 +120,12 @@ function draftLinkTitles(): DeeplinkTitles {
     label: (info) => (look === "icon-title-host" && info.host ? `${info.title} · ${info.host}` : info.title),
     // The sent chip's kind icon (chips/CmuxLinkChip.tsx), in looks that draw one.
     icon: (info) =>
-      info.tool ? iconMaskUrl(info.tool) : look === "kind-title" ? undefined : iconMaskUrl(CMUX_LINK_ICONS[info.kind]),
+      info.tool
+        ? iconMaskUrl(info.tool)
+        : look === "kind-title"
+          ? undefined
+          : ((info.kind === "chat" ? agentMaskUrl(info.harness) : undefined) ??
+            iconMaskUrl(CMUX_LINK_ICONS[info.kind])),
     image: (info) => (info.tool ? TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image : undefined),
   };
 }
