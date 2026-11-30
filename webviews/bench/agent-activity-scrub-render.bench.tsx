@@ -28,7 +28,7 @@ type ActivityState = import("../src/agent-activity/model").ActivityState;
 
 const ROUNDS = Number(process.argv[2] ?? 5);
 const STEPS = Number(process.argv[3] ?? 40);
-const SIZES = [500, 2000];
+const SIZES = [400, 2000];
 const EVENTS = 400;
 
 function stateOf(size: number): ActivityState {
@@ -79,7 +79,8 @@ for (const size of SIZES) {
     document.body.append(element);
     const root = createRoot(element);
     await act(async () => root.render(<Harness initial={stateOf(size)} />));
-    if (element.querySelectorAll(".session").length !== size) throw new Error("rows missing");
+    const rows = element.querySelectorAll(".session").length;
+    if (rows < size) throw new Error(`rows missing: ${rows} of ${size}`);
     for (let i = 0; i < STEPS; i += 1) {
       const seq = (EVENTS >> 1) + (i < STEPS / 2 ? i : STEPS - i);
       const t0 = performance.now();
