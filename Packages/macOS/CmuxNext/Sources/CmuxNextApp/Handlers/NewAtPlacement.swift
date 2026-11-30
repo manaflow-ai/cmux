@@ -46,9 +46,7 @@ enum NewAtPlacement {
         guard let pane = ctx.paneController(invocation) else { return .refused(MiscHandlerStrings.noPane) }
         let tabSplit = pane.daemon.supports(DaemonCapability.conversationTabSplit.rawValue)
         // An app FFI from before `new_placement` answers nothing: the item is made and moved, which reaches every place.
-        let automated = kind == "browser" && [.cli, .mcp, .script].contains(invocation.origin)
-        guard let plan = NewPlacementPlan(kind: kind, place: place, tabSplit: tabSplit, origin: invocation.origin.rawValue)
-            ?? NewPlacementPlan.fallback(place: place, agentDriven: automated) else {
+        guard let plan = NewPlacementPlan(kind: kind, place: place, tabSplit: tabSplit, origin: invocation.origin.rawValue) ?? NewPlacementPlan.fallback(place: place, agentDriven: kind == "browser" && [.cli, .mcp, .script].contains(invocation.origin)) else {
             return .done
         }
         var aimed = invocation.onMachine(pane.daemon.machineID)

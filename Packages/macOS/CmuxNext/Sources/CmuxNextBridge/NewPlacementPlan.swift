@@ -21,10 +21,8 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
     /// The kind's own create makes it there in one daemon commit; else it is made unselected in
     /// the pane and moved there in one daemon move.
     public var madeInPlace: Bool
-    /// The kind's own create runs; else it is made here and moved (an automated browser outside a tab).
-    public var ownCreate: Bool
-    /// The tab made here is marked agent-driven before its first load (a browser from the CLI, MCP or a script).
-    public var agentDriven: Bool
+    /// The kind's own create runs (else made here, then moved); the tab made here is marked agent-driven first (the reducer's route).
+    public var ownCreate: Bool, agentDriven: Bool
 
     public init(op: Op, madeInPlace: Bool, ownCreate: Bool? = nil, agentDriven: Bool = false) {
         self.op = op
@@ -36,9 +34,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
     /// The plan for `kind` (`terminal`, `browser`, `agentChat`, `newTabPage`) at `place` (a fork
     /// destination's raw value). `tabSplit`: the pane's daemon makes a chat in its split
     /// (`conversation-tab-split-v1`). Nil when the reducer does not answer (an app FFI from before
-    /// the operation): the caller then makes the item and moves it, which reaches every place.
-    /// `origin`: what started the run (`ActionOrigin`'s raw value); the reply says whether the kind's own create
-    /// runs and whether the tab is marked agent-driven.
+    /// the operation): the caller then makes the item and moves it, which reaches every place. `origin`: `ActionOrigin`'s raw value.
     public init?(kind: String, place: String, tabSplit: Bool, origin: String = "user") {
         struct Request: Encodable { var kind: String, placement: String, tabSplit: Bool, origin: String }
         struct Reply: Decodable { var op: String, edge: String?, left: Bool?, make: String, ownCreate: Bool, agentDriven: Bool }
@@ -67,8 +63,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
         self.init(op: op, madeInPlace: reply.make == "in_place", ownCreate: reply.ownCreate, agentDriven: reply.agentDriven)
     }
 
-    /// The op of `place` alone, made then moved: what runs when the reducer does not answer. `agentDriven`
-    /// is the caller's (a tab, the only one made in place, keeps its own create either way).
+    /// The op of `place` alone, made then moved: what runs when the reducer does not answer (`agentDriven`: the caller's).
     public static func fallback(place: String, agentDriven: Bool = false) -> NewPlacementPlan? {
         let op: Op? = switch place {
         case "right": .split(edge: "right")
