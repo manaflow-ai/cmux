@@ -112,12 +112,18 @@ pub(super) fn app_found() -> bool {
 /// by [`CLOUD_READ_TIMEOUT`]. A read still running then is left behind, and
 /// the command's exit ends it.
 pub(super) fn read_by_deadline(socket: PathBuf) -> Result<Vec<Value>, String> {
+    reply_by_deadline(socket).map(|reply| rows_of(&reply))
+}
+
+/// The app's whole `cloud.machines` answer (`loaded`, `last_error` and its rows), read by
+/// [`CLOUD_READ_TIMEOUT`] as [`read_by_deadline`] reads it: what a [`lookup`] needs.
+pub(super) fn reply_by_deadline(socket: PathBuf) -> Result<Value, String> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("cmux-cloud-machines".into())
         .spawn(move || {
             let cloud =
-                super::app::connect(&socket).and_then(|mut stream| cloud_machines(&mut stream));
+                super::app::connect(&socket).and_then(|mut stream| cloud_reply(&mut stream));
             let _ = sender.send(cloud);
         })
         .map_err(|error| error.to_string())?;
@@ -130,10 +136,20 @@ pub(super) fn read_by_deadline(socket: PathBuf) -> Result<Vec<Value>, String> {
 /// The app's `cloud.machines` rows, or why there are none to add. A reply
 /// with no `machines` list is a failed read, not an empty one.
 pub(super) fn cloud_machines(stream: &mut UnixStream) -> Result<Vec<Value>, String> {
+    cloud_reply(stream).map(|reply| rows_of(&reply))
+}
+
+fn rows_of(reply: &Value) -> Vec<Value> {
+    reply.get("machines").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// The app's whole `cloud.machines` answer; one with no `machines` list is a failed read.
+pub(super) fn cloud_reply(stream: &mut UnixStream) -> Result<Value, String> {
     match super::app::request(stream, "cloud.machines", json!({}), CLOUD_READ_TIMEOUT)? {
-        Ok(reply) => reply.get("machines").and_then(Value::as_array).cloned().ok_or_else(|| {
-            crate::localization::catalog().app_control.cloud_machines_malformed.to_owned()
-        }),
+        Ok(reply) if reply.get("machines").and_then(Value::as_array).is_some() => Ok(reply),
+        Ok(_) => {
+            Err(crate::localization::catalog().app_control.cloud_machines_malformed.to_owned())
+        }
         Err(error) => Err(error
             .get("message")
             .and_then(Value::as_str)
