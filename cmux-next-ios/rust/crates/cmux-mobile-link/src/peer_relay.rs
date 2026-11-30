@@ -393,6 +393,7 @@ where
     };
     let candidates: Vec<PeerCandidate<'_>> = offers
         .iter()
+        .copied()
         .zip(peers)
         .filter_map(|(offer, ms)| ms.map(|a_ms| PeerCandidate { offer, a_ms, b_ms: 0 }))
         .collect();
