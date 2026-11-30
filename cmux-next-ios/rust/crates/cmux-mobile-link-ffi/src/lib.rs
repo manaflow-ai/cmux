@@ -1616,7 +1616,7 @@ struct Warm {
     /// `HeldTurn`'s re-make interval (tests shorten it).
     hold_max_age: Duration,
     /// The last link to arm a hold (`HeldTurn::owner`).
-    hold_owners: std::sync::atomic::AtomicU64,
+    hold_owners: AtomicU64,
 }
 
 /// How many warm sockets are kept (the oldest goes first).
@@ -1698,7 +1698,7 @@ impl WarmPool {
             opening: tokio::sync::Mutex::new(()),
             held_turns: Mutex::new(Vec::new()),
             hold_max_age: cmux_mobile_link::dial::HOLD_MAX_AGE,
-            hold_owners: std::sync::atomic::AtomicU64::new(0),
+            hold_owners: AtomicU64::new(0),
         }))
     }
 
@@ -1880,7 +1880,7 @@ impl Warm {
         if request.transport != Transport::WireGuard || !offers_turn {
             return None;
         }
-        let owner = self.hold_owners.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let owner = self.hold_owners.fetch_add(1, Ordering::Relaxed) + 1;
         let mut holds = self.held_turns.lock().unwrap_or_else(PoisonError::into_inner);
         let found =
             holds.iter().position(|held| held.key == *key && held.mac_device_id == request.mac_device_id);
@@ -2470,7 +2470,7 @@ mod redial_tests {
         let (answers, kept) = (Arc::clone(&answering), Arc::clone(&links));
         tokio::spawn(async move {
             while let Some(session) = serving.next_session().await {
-                if !answers.load(std::sync::atomic::Ordering::Relaxed) {
+                if !answers.load(Ordering::Relaxed) {
                     continue;
                 }
                 // three fields, as the other answering Macs in tests/; the gate reads the opening line
@@ -2640,7 +2640,7 @@ mod redial_tests {
         let link = pool.connect(rig.request.clone(), None).await.expect("link");
         assert!(held(&rig.turn, 2).await);
         assert!(count_settles(&rig.turn, 2).await);
-        rig.mac.answering.store(false, std::sync::atomic::Ordering::Relaxed);
+        rig.mac.answering.store(false, Ordering::Relaxed);
         let mut options = options(&rig.turn);
         options.timeout = Duration::from_secs(2);
         let result = redial(pool.clone(), rig.request.clone(), options.clone()).await;
@@ -2686,13 +2686,13 @@ mod redial_tests {
         let pool = WarmPool::new();
         let link = pool.connect(rig.request.clone(), None).await.expect("link");
         assert!(held(&turn, 2).await);
-        rig.mac.answering.store(false, std::sync::atomic::Ordering::Relaxed);
+        rig.mac.answering.store(false, Ordering::Relaxed);
         let maximum = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let sampling = {
             let (turn, maximum) = (Arc::clone(&turn), Arc::clone(&maximum));
             tokio::spawn(async move {
                 loop {
-                    maximum.fetch_max(turn.allocations(), std::sync::atomic::Ordering::Relaxed);
+                    maximum.fetch_max(turn.allocations(), Ordering::Relaxed);
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             })
@@ -2723,7 +2723,7 @@ mod redial_tests {
         }
         assert!(held(&turn, 1).await, "{} held after the storm: want the link's only", turn.allocations());
         sampling.abort();
-        let maximum = maximum.load(std::sync::atomic::Ordering::Relaxed);
+        let maximum = maximum.load(Ordering::Relaxed);
         assert!(maximum <= 2, "the storm held {maximum} allocations: the link's and more than one");
         link.close();
         assert!(held(&turn, 0).await);
