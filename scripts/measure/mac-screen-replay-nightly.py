@@ -10,7 +10,8 @@ name, which cmuxterm-hq's `screen_share_fast_receipt.py extract --format replay`
 
 The movie: `movie=PATH` replays that file (a recording the Screen Sharing toolbar's Record wrote); without
 it ffmpeg encodes 10 s of moving test pattern (testsrc2) at 1920x1080, 60 fps, H.264 through VideoToolbox,
-the codec and rate a share streams. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
+the codec and rate a share streams; on a Mac with no ffmpeg, scripts/measure/screen-share-test-movie.swift
+(AVFoundation, built with the Mac's own swiftc) writes the same size, rate, codec and bitrate. Arguments are key=value: build=NUMBER, movie=PATH, frames=1-120.
 Everything it makes lives in one mktemp folder it removes at exit.
 """
 from __future__ import annotations
@@ -34,6 +35,9 @@ MARK = "MAC_SCREEN_REPLAY"
 TEST_MOVIE = "testsrc2-1920x1080-60fps-h264-10s.mp4"
 TEST_SIZE, TEST_FPS, TEST_SECONDS, TEST_BITRATE = "1920x1080", 60, 10, "20M"
 FFMPEG = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
+# The movie with no ffmpeg: the same size, rate, codec and bitrate, drawn and encoded by AVFoundation.
+SWIFT_MOVIE = ROOT / "scripts/measure/screen-share-test-movie.swift"
+SWIFT_TEST_MOVIE = "cgpattern-1920x1080-60fps-h264-10s.mp4"
 
 
 def module(name: str, path: Path):
@@ -66,15 +70,80 @@ def ffmpeg_argv(ffmpeg: str, out: Path, encoder: str = "h264_videotoolbox") -> l
             "-movflags", "+faststart", str(out)]
 
 
+def swift_movie_argvs(work: Path, out: Path) -> list[list[str]]:
+    """Build the AVFoundation encoder with the Mac's swiftc, then run it: the size, rate and length of the ffmpeg movie."""
+    tool = work / "screen-share-test-movie"
+    width, height = TEST_SIZE.split("x")
+    return [["xcrun", "swiftc", "-O", str(SWIFT_MOVIE), "-o", str(tool)],
+            [str(tool), str(out), width, height, str(TEST_FPS), str(TEST_SECONDS)]]
+
+
+def make_swift_movie(work: Path) -> Path:
+    out = work / SWIFT_TEST_MOVIE
+    for argv in swift_movie_argvs(work, out):
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+        if done.returncode != 0:
+            tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["no output"]
+            raise RuntimeError(f"no ffmpeg on this Mac, and the AVFoundation test movie failed: {tail[0]} (pass movie=PATH)")
+    if not out.is_file():
+        raise RuntimeError("no ffmpeg on this Mac, and the AVFoundation test movie wrote no file (pass movie=PATH)")
+    return out
+
+
 def make_movie(work: Path) -> Path:
     ffmpeg = shutil.which("ffmpeg") or next((p for p in FFMPEG if os.access(p, os.X_OK)), None)
     if not ffmpeg:
-        raise RuntimeError("no ffmpeg on this Mac to encode the test movie (pass movie=PATH)")
+        return make_swift_movie(work)
     out = work / TEST_MOVIE
     for encoder in ("h264_videotoolbox", "libx264"):
         if subprocess.run(ffmpeg_argv(ffmpeg, out, encoder), capture_output=True, timeout=180).returncode == 0:
             return out
     raise RuntimeError("ffmpeg could not encode the test movie with h264_videotoolbox or libx264")
+
+
+def tail(proc: subprocess.CompletedProcess, limit: int = 300) -> str:
+    """A command's stderr and stdout ends, one line each, so a failure says what the app answered."""
+    parts = [f"{name}={(text or '').strip()[-limit:]}" for name, text in (("stderr", proc.stderr), ("stdout", proc.stdout))
+             if (text or "").strip()]
+    return " ".join(parts).replace("\n", " ") or "no output"
+
+
+def tab_from(stdout: str) -> str | None:
+    """The tab `tab new-mac-screen --json` names, if it names one.
+
+    With no --device it opens the Screen Sharing home page and carries `tab` only when the app lists the tab it
+    opened (scripts/measure/screen-share-replay.sh reads it the same way); NIGHTLY 4624602551001 on a fleet Mac,
+    2026-11-29, answered exit 0 with none, and the replay stopped before it played a frame."""
+    try:
+        value = json.loads(stdout or "")
+    except ValueError:
+        return None
+    tab = value.get("tab") if isinstance(value, dict) else None
+    return str(tab) if tab else None
+
+
+def replay_argv(cli: str, tab: str | None, movie: Path, frames: str) -> list[str]:
+    """`app mac-screen-replay`, into the opened tab when the app named it, else the one it picks (mac_screen.replay)."""
+    return [cli, "app", "mac-screen-replay", *(["--tab", tab] if tab else []), "--path", str(movie),
+            "--frames", frames, "--json"]
+
+
+def replay_once(cli: str, cli_env: dict, tab: str | None, movie: Path, frames: str):
+    """One `app mac-screen-replay` run: its report (a dict; a non-JSON answer as ok false with its output) and process."""
+    proc = subprocess.run(replay_argv(cli, tab, movie, frames), env=cli_env, capture_output=True, text=True, timeout=200)
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        report = None
+    return (report if isinstance(report, dict) else {"ok": False, "error": tail(proc)}), proc
+
+
+def retry_tab(report: dict) -> str | None:
+    """The tab to select and replay into once more: a replay that played into a tab but put no frame on glass."""
+    if report.get("ok") is True and isinstance(report.get("decode_present_ms"), dict):
+        return None
+    tab = report.get("tab") or report.get("store_tab")
+    return str(tab) if tab else None
 
 
 def result_line(report: dict, selected: dict, movie: str) -> str:
@@ -152,20 +221,21 @@ def main() -> int:
         if owned_pid is None:
             raise RuntimeError("NIGHTLY did not identify its exact private app path within 90 seconds")
         tab = subprocess.run([cli, "tab", "new-mac-screen", "--json"], env=cli_env, capture_output=True, text=True, timeout=30)
-        try:
-            tab_id = json.loads(tab.stdout).get("tab")
-        except ValueError:
-            tab_id = None
-        if not tab_id:
-            raise RuntimeError(f"tab new-mac-screen gave no tab (exit {tab.returncode})")
-        replay = subprocess.run([cli, "app", "mac-screen-replay", "--tab", str(tab_id), "--path", str(movie),
-                                 "--frames", args.get("frames", "120"), "--json"],
-                                env=cli_env, capture_output=True, text=True, timeout=200)
-        try:
-            report = json.loads(replay.stdout)
-        except ValueError:
-            report = {"ok": False, "error": (replay.stderr or replay.stdout or "").strip()[-300:]}
-        print(result_line(report if isinstance(report, dict) else {"ok": False}, selected, movie.name), flush=True)
+        if tab.returncode != 0:
+            raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
+        tab_id = tab_from(tab.stdout)
+        report, replay = replay_once(cli, cli_env, tab_id, movie, args.get("frames", "120"))
+        again = retry_tab(report)
+        if again:
+            # An automation open never selects its tab, so nothing drew its pane and no frame reached glass
+            # (screen-share-replay.sh, cmuxs, cmux13s and cmux11s Macs, 2026-11-29): select it, replay once more.
+            focus = subprocess.run([cli, "tab", again, "focus"], env=cli_env, capture_output=True, text=True, timeout=30)
+            time.sleep(3)
+            first = {k: report.get(k) for k in ("error", "frames_presented", "window_on_primary_display")}
+            report, replay = replay_once(cli, cli_env, again, movie, args.get("frames", "120"))
+            report.setdefault("retry", {"first": first, "focus": {"exit": focus.returncode, "out": tail(focus)}})
+        report.setdefault("tab_open", {"exit": tab.returncode, "out": tail(tab)})
+        print(result_line(report, selected, movie.name), flush=True)
         status = 0 if replay.returncode == 0 and isinstance(report, dict) and report.get("ok") is True else 1
     except Exception as error:
         reason = str(error) if type(error) is RuntimeError else f"{type(error).__name__}: {str(error)[:200]}"

@@ -106,7 +106,7 @@ extension AgentTabStore {
             let text = credentialRefusal(failure, harness: harness)
             showCredentialNotice(text, tab: key, machine: machine, harness: harness)
             await client.close()
-            throw AgentRemoteStartRefusal(code: "app.model_connection", machine: machineName ?? machine, detail: text)
+            throw AgentRemoteStartRefusal(code: "app.model_connection", machine: machineName ?? machine, detail: failure.namingSource(text))
         } catch {
             await client.close()
             throw error
