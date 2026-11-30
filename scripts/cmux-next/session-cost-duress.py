@@ -211,13 +211,16 @@ def acp(bm, app, env, *argv, timeout=120) -> subprocess.CompletedProcess:
     return subprocess.run([app.cli_path, "acp", *argv], capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def new_session(bm, app, env, prompt: str, parent: str | None = None) -> str | None:
+def new_session(bm, app, env, prompt: str, parent: str | None = None, errors: list | None = None) -> str | None:
     argv = ["new", "--json", "-d", "-m", bm.FAKE_AGENT_ID] + (["--parent", parent] if parent else []) + [prompt]
     made = acp(bm, app, env, *argv)
     try:
         return json.loads(made.stdout)["sessionId"]
-    except (ValueError, KeyError):
-        print(f"   acp new{' --parent' if parent else ''}: {(made.stdout + made.stderr).strip()[:300]}", file=sys.stderr)
+    except (ValueError, KeyError, TypeError):
+        why = f"acp new{' --parent' if parent else ''} exit {made.returncode}: {(made.stdout + made.stderr).strip()[:300]}"
+        print(f"   {why}", file=sys.stderr)
+        if errors is not None:
+            errors.append(why)  # a run that made nothing says why in its report, not only on stderr
         return None
 
 
@@ -271,7 +274,7 @@ def main(argv=None) -> int:
         env = chats.env
         sessions, helpers, bgs, workspaces = [], [], [], []
         for i in range(args.sessions):
-            sid = new_session(bm, app, env, stream)
+            sid = new_session(bm, app, env, stream, errors=report["errors"])
             if sid:
                 sessions.append(sid)
                 if open_workspace(bm, app, sid):
@@ -279,7 +282,7 @@ def main(argv=None) -> int:
         for i in range(args.helpers):
             if not sessions:
                 break
-            sid = new_session(bm, app, env, helper, parent=sessions[i % len(sessions)])
+            sid = new_session(bm, app, env, helper, parent=sessions[i % len(sessions)], errors=report["errors"])
             if sid:
                 helpers.append(sid)
         for i in range(args.bg):

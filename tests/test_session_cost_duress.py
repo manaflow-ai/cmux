@@ -58,6 +58,24 @@ class SessionCostDuressTests(unittest.TestCase):
             {"name": "ping", "kind": "app", "count": 20, "busy_ms": 4.0}])
         self.assertEqual(scd.command_delta(None, None), [])
 
+    def test_failed_new_lands_in_report_errors(self):
+        import subprocess
+        import types
+        bm = types.SimpleNamespace(FAKE_AGENT_ID="fake")
+        real = scd.acp
+        try:
+            scd.acp = lambda *a, **k: subprocess.CompletedProcess([], 2, "", "unknown agent fake")
+            errors = []
+            self.assertIsNone(scd.new_session(bm, None, {}, "hi", errors=errors))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("exit 2", errors[0])
+            self.assertIn("unknown agent fake", errors[0])
+            scd.acp = lambda *a, **k: subprocess.CompletedProcess([], 0, '{"sessionId": "s1"}', "")
+            self.assertEqual(scd.new_session(bm, None, {}, "hi", errors=errors), "s1")
+            self.assertEqual(len(errors), 1)
+        finally:
+            scd.acp = real
+
 
 if __name__ == "__main__":
     unittest.main()
