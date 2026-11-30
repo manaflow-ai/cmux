@@ -187,6 +187,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log),
                     "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log),
                     "METADATA_LOG": str(self.tmp / "metadata-locked.log")}
+        self.env.pop("CARGO_TARGET_DIR", None)
 
     def write_metadata(self) -> None:
         """`cargo metadata --no-deps` for the members and path dependencies the test declares."""
@@ -338,6 +339,34 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", *LINT]])
+
+    def test_a_target_the_base_seed_filled_lints_the_workspace_once(self) -> None:
+        # #48371: `-p` over the seed's `--workspace` build resolved other dependency features and rebuilt 44 crates,
+        # past the 25 min step limit three times; `--workspace` keeps the seed's resolve.
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        marker = target / ".cmux-clippy-workspace-seed"
+        marker.write_text("inputs\n")
+        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT]])
+        self.assertFalse(marker.exists())
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(self.calls()[-1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
+                                            "pkg-d", *LINT])
+
+    def test_a_seeded_workspace_run_still_leaves_out_a_base_red(self) -> None:
+        verdict = self.record_verdict("crates/d/src/lib.rs")
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
+                                                                 "CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
+                                         *LINT]])
 
     def test_a_compile_error_in_a_touched_package_fails_and_names_it(self) -> None:
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
@@ -715,6 +744,15 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-b", *LINT]])
         self.assertIn("the workspace manifest or Cargo.lock change reaches pkg-b", result.stdout)
 
+    def test_size_out_counts_the_selection_without_linting(self) -> None:
+        # The workflow sizes the compile step time bound from this count (a fixed bound killed a 10-crate fan-out).
+        self.change("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
+        out = self.tmp / "size"
+        result = self.run_check("--base", self.base, "--size-out", str(out))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(out.read_text().strip(), "1")
+        self.assertEqual(self.calls(), [])
+
     def test_a_members_own_lock_entry_reaches_it_and_its_dependents(self) -> None:
         # pkg-a gained serde (its Cargo.toml changed too, so it is selected either way); pkg-c and pkg-d use pkg-a.
         text = lock().replace('name = "pkg-a"\nversion = "0.1.0"\n', 'name = "pkg-a"\nversion = "0.1.0"\ndependencies = ["serde"]\n')
@@ -739,6 +777,46 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-e", *LINT]])
+
+    def test_a_new_member_outside_cmux_tui_lints_that_member_not_the_workspace(self) -> None:
+        # RFD 0240: the phone crates join from ../cmux-next-ios/rust; their pattern names a path outside cmux-tui.
+        self.change("cmux-tui/Cargo.toml", MANIFEST)
+        base = self.head()
+        self.write("phone/crates/p/Cargo.toml", '[package]\nname = "pkg-p"\nworkspace = "../../../cmux-tui"\n')
+        self.write("phone/crates/p/src/lib.rs", "pub fn p() {}\n")
+        self.members["../phone/crates/p"] = "pkg-p"
+        self.change("cmux-tui/Cargo.toml", MANIFEST.replace('"crates/d"]', '"crates/d", "../phone/crates/p"]'))
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-p", *LINT]])
+
+    def test_excluding_a_path_no_member_covered_lints_nothing(self) -> None:
+        # #68624 excluded crates/cmux-rd-ffi (another workspace's crate, never a member here) and linted all 250
+        # members, past the step's 25 min (job 141548535674).
+        self.change("cmux-tui/Cargo.toml", MANIFEST)
+        base = self.head()
+        self.change("cmux-tui/Cargo.toml", MANIFEST.replace('exclude = ["crates/ffi"]', 'exclude = ["crates/ffi", "crates/other-ffi"]'))
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_excluding_a_path_a_member_glob_covered_lints_the_whole_workspace(self) -> None:
+        # members = ["crates/*"]: excluding crates/b drops a member, whose users the narrowed set cannot name.
+        base = self.head()
+        self.change("cmux-tui/Cargo.toml", '[package]\nname = "cmux-root"\n\n[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/ffi", "crates/b"]\n')
+        result = self.run_check("--base", base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT]])
+
+    def test_a_lock_respelling_a_dependency_reaches_nothing(self) -> None:
+        # A second itoa elsewhere makes cargo write serde's "itoa" as "itoa 1.0.0": the same entry, nothing rebuilt.
+        registry = '"registry+https://github.com/rust-lang/crates.io-index"'
+        text = lock().replace('dependencies = ["itoa"]', 'dependencies = ["itoa 1.0.0"]') + (
+            f'\n[[package]]\nname = "itoa"\nversion = "0.4.8"\nsource = {registry}\nchecksum = "i0.4.8"\n')
+        self.change("cmux-tui/Cargo.lock", text)
+        result = self.run_check("--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_a_workspace_dependency_change_lints_its_users(self) -> None:
         # Every scratch member uses serde (write_metadata); only pkg-b uses itoa.
@@ -1122,6 +1200,29 @@ class RatchetAgainstBaseTests(unittest.TestCase):
         self.assertEqual(self.judge(clippy_jsonl(700)).returncode, 1)
         self.assertEqual(self.judge(clippy_jsonl(693)).returncode, 0)
 
+
+
+class SeedSelectionTest(unittest.TestCase):
+    """--seed-members lints with_dependents(NAMES) with the pull request's arguments and never fails."""
+
+    def test_lints_the_members_and_their_dependents(self) -> None:
+        seen: list[list[str]] = []
+        original = MODULE.run_clippy
+
+        def fake(command, cwd, repo, text=None, hidden=frozenset()):
+            seen.append(command)
+            return MODULE.ClippyRun(101, [], None, [], 1, 0)
+
+        MODULE.run_clippy = fake
+        try:
+            rc = MODULE.seed_selection(Path("/r"), "core, nope", {"crates/core": "core", "crates/app": "app",
+                                                                  "crates/leaf": "leaf"},
+                                       {"core": {"app"}}, ["--all-targets"], frozenset())
+        finally:
+            MODULE.run_clippy = original
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
+                                 "--all-targets"]])
 
 if __name__ == "__main__":
     unittest.main()

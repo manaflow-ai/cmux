@@ -282,6 +282,8 @@ async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) -> Result<Stopped> {
+    // Off the first keystroke's path (services::warm_contract).
+    let _ = services::warm_contract();
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
