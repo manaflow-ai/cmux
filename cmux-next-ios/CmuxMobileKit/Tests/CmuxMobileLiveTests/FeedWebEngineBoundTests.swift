@@ -19,9 +19,10 @@ import UIKit
     static var renderer: WebMarkdownRenderer { .shared }
     static let bound = WebMarkdownRenderer.engineCap
 
-    /// A body only the web renderer draws (inline math), different for every row.
-    static func mathItem(_ index: Int) -> FeedItem {
-        let body = "Step \(index): the backoff follows $d_n = \\min(d_{\\max}, d_0 2^n)$ with jitter, "
+    /// A body only the web renderer draws (inline math), different for every row (and for every `salt`: a body
+    /// the renderer has not measured before).
+    static func mathItem(_ index: Int, salt: String = "") -> FeedItem {
+        let body = "Step \(index)\(salt): the backoff follows $d_n = \\min(d_{\\max}, d_0 2^n)$ with jitter, "
             + "so retry \(index) waits about $\(index % 9 + 1)\\,\\text{s}$."
         var item = FeedListPlanTests.item("m\(index)", body, ago: Double(index))
         // Each event from its own chat, so no rows fold into a stack.
@@ -35,7 +36,7 @@ import UIKit
         var table: UITableView { list.collectionView! }
     }
 
-    static func rig(rows n: Int, height: CGFloat = 874) async -> Rig {
+    static func rig(rows n: Int, height: CGFloat = 874, salt: String = "") async -> Rig {
         let list = FeedListController(context: FeedRowContext(store: FeedStore(items: [])), swipe: FeedSwipeCoordinator(),
                                       control: FeedListControl())
         // In the test host's scene when there is one (as the app's Feed is).
@@ -46,7 +47,7 @@ import UIKit
         rigTables.add(table)
         window.rootViewController = FeedCollectionController(collection: table)
         window.makeKeyAndVisible()
-        list.update(items: (0 ..< n).map { mathItem($0) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
+        list.update(items: (0 ..< n).map { mathItem($0, salt: salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
         await FeedVisibleRowsTests.settle(window, list, rows: n)
         await idle(window, seconds: 0.4)
@@ -146,10 +147,10 @@ import UIKit
     /// expects nothing held: no row of any Feed this suite made holds a web view, and no web view is alive that
     /// nothing holds (not idle, not measuring). Absolute, not relative to the test's start: a web view an earlier
     /// rig left behind is the leak this suite is about.
-    static func withRig(rows n: Int, _ name: String, sourceLocation: SourceLocation = #_sourceLocation,
+    static func withRig(rows n: Int, _ name: String, salt: String = "", sourceLocation: SourceLocation = #_sourceLocation,
                         _ body: @MainActor (Rig) async -> Void) async {
         do {
-            let rig = await rig(rows: n)
+            let rig = await rig(rows: n, salt: salt)
             await body(rig)
             tearDown(rig)
         }
@@ -188,6 +189,10 @@ import UIKit
     @Test func anAccessibilityWalkOfEveryRowMakesNoWebViews() async {
         let n = 48
         await Self.withRig(rows: n, "ax-walk") { rig in
+            // The rows on screen have painted and taken their own heights: no row comes on screen during the walk
+            // because a row above it changed height (that row would rightly take a web view).
+            await Self.wait(seconds: 8) { Self.onScreenCells(rig.table).allSatisfy { Self.webHost(in: $0)?.isPainted == true } }
+            await Self.idle(rig.window, seconds: 0.3)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
             var kept: [UITableViewCell] = []

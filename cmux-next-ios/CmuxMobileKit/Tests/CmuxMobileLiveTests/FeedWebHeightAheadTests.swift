@@ -37,5 +37,45 @@ extension FeedWebEngineBoundTests {
             #expect(measuredPeak.peak <= Self.bound)
         }
     }
+
+    /// While the Feed moves (a drag, a fling, an animated jump such as the screenshot rig's `scrollTo(id:)`), a row
+    /// the table already sized keeps its height when its body's measured height arrives; it takes it once the Feed
+    /// is still, the reader's row held. Before, each measured height resized its row under the moving list: UIKit's
+    /// animated jump to stress-4 then ended rows past it in 5 of 8 launches (base, and the bound without measuring
+    /// ahead: 0 of 14).
+    @Test func aSizedRowKeepsItsHeightWhileTheFeedMoves() async throws {
+        // Bodies the renderer has not measured (no earlier test's height), so they are measured while it moves.
+        await Self.withRig(rows: 60, "moving", salt: " (\(UUID().uuidString.prefix(8)))") { rig in
+            let table = rig.table
+            // The rows on screen have painted (a web view's own height is not what this is about).
+            await Self.wait(seconds: 8) { Self.onScreenCells(table).allSatisfy { Self.webHost(in: $0)?.isPainted == true } }
+            await Self.idle(rig.window, seconds: 0.3)
+            // Rows below the screen, sized now at their estimates, then prefetched: their bodies are measured while
+            // the Feed moves a point a frame, as a slow drag does.
+            let rows = (8 ..< 32).map { IndexPath(row: $0, section: 1) }
+            func heights() -> [CGFloat] { rows.map { table.rectForRow(at: $0).height } }
+            let sized = heights()
+            rig.list.tableView(table, prefetchRowsAt: rows)
+            var changed: [String] = []
+            var movingFrames = 0
+            for _ in 0 ..< 90 {
+                table.contentOffset.y += 1
+                rig.window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !rig.list.rowsSettled else { continue }
+                movingFrames += 1
+                for (i, (a, b)) in zip(sized, heights()).enumerated() where abs(a - b) > 0.25 && !changed.contains(where: { $0.hasPrefix("m\(i + 8) ") }) {
+                    changed.append("m\(i + 8) \(a)->\(b) at frame \(movingFrames)")
+                }
+            }
+            // Still: the held heights go in.
+            await Self.idle(rig.window, seconds: 1.5)
+            let resized = zip(sized, heights()).filter { abs($0 - $1) > 0.25 }.count
+            Self.report("moving", "movingFrames=\(movingFrames) changedWhileMoving=\(changed.count) resizedOnceStill=\(resized) \(changed.prefix(4).joined(separator: "; "))")
+            #expect(movingFrames > 60, "the Feed was not moving (\(movingFrames) frames)")
+            #expect(changed.isEmpty, "\(changed.count) sized rows changed height while the Feed moved: \(changed.prefix(6).joined(separator: "; "))")
+            #expect(resized > 0, "no measured height went in once the Feed was still")
+        }
+    }
 }
 #endif
