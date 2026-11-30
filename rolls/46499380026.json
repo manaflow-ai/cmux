@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46499380026",
+  "recorded_at": "2026-11-30T20:02:26Z",
+  "reason": "cmux-tui c4ce1001651a changes the image's cmux-tui (pinned 65302146bf5a)",
+  "dry_run": false,
+  "cmux_tui": "c4ce1001651adb20b42cfb2f090e27dbb2639038",
+  "fixes": [
+    {
+      "sha": "c4ce1001651adb20b42cfb2f090e27dbb2639038",
+      "mergedAt": "2026-11-30T19:14:14Z",
+      "subject": "acpmux: a sandboxed CLI trusts an unmapped root's state path ancestor (#69754)"
+    },
+    {
+      "sha": "3b263b163bd8df4b83b8b59a01060a42bede7d8c",
+      "mergedAt": "2026-11-30T19:02:13Z",
+      "subject": "Remote commands on a Windows PC: its hub carrier serves the session circuit (#67782)"
+    },
+    {
+      "sha": "0d92b06d659dc05518e19e4a93a886d70034b366",
+      "mergedAt": "2026-11-30T18:54:56Z",
+      "subject": "acpmux session route: a host whose link is down is asked over every route before it is dead (#69776)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T20:02:26Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
