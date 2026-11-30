@@ -171,7 +171,7 @@
       "after_minutes": 5
     },
     "CI_EVAL_STEP_GATEWAY": {
-      "fallback": "the fast-tier Linux branch and iOS verify fleet client read the variable as a routing label and use cmux-linux when it is unset. Direct gateway jobs use mac-gateway, and opt-in jobs such as the iPhone What's New clips skip when the variable is unset. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
+      "fallback": "the Linux branches of the fast tier and Release compile take cmux-linux when this runner variable is unset. The iOS verify fleet client takes mac-gateway when enabled and skips when the variable is unset, as do other opt-in gateway jobs such as the iPhone What's New clips. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
       "after_minutes": 5
     },
     "CI_FAST_LANE_RUNNER": {
@@ -530,12 +530,6 @@
       "served_by": "one ephemeral GCP VM per job, provisioned for that lease by fleet-reconciler-gha-runners.yml: its JIT listener carries only this unique label, so no other queued job can take it. The label stands for the run-time name cmux-nightly-<24-hex lease id>-<job>; no runs-on spells it, and no nightly.yml job reads it now.",
       "note": "Emitted only for a status fleet receipt, which the controller grants only when the provisioner's ready receipt names exactly these listeners, started before the lease expired; nightly_linux_admission.py validate() refuses any other runner name. The listener is already online and bound to its one job when the job is queued. If it is lost after that, nothing re-routes the queued job."
     },
-    "glaeda-nightly-std-xcode-27.2": {
-      "fallback": "no single host to fall back from: the label is the nightly slot (overrides.runner.nightlySlot, glaeda#1684) on every std PR-runner mini, and build-fleet/nightly_slot_policy_test.py fails any std PR mini without one (#5641). No PR job asks for the label, so a queued job goes to the first idle slot on any of those minis. There is no paid overflow by design: cmux#30058 keeps main's nightly decide job on the owned fleet until controller admission can give a run-bound no-start receipt (Leo, 2026-10-31: \"FOR OUR NIGHTLIES ARE THEY END TO END ON OUR FLEET? WE CAN'T BE RELYING ON BLACKSMITH THAT CUTS OUT\").",
-      "after_minutes": 25,
-      "served_by": "the nightly slot on every std PR-runner mini (nightly_slot_policy_test.py), never one host",
-      "note": "cmux main nightly.yml decide on refs/heads/main only (cmux#30058): vars.CI_NIGHTLY_NEXT_BUILD_RUNNER when it starts with glaeda-nightly-, else this literal. RC and dogfood refs keep blacksmith-2vcpu-ubuntu-2404."
-    },
     "mac-nightly": {
       "fallback": "no single host to fall back from: the label is the nightly slot (overrides.runner.nightlySlot, glaeda#1684) on every std PR-runner mini, and build-fleet/nightly_slot_policy_test.py fails any std PR mini without one (#5641). No PR job asks for the label, so a queued job goes to the first idle slot on any of those minis. There is no paid overflow by design: cmux#30058 keeps main's nightly decide job on the owned fleet until controller admission can give a run-bound no-start receipt (Leo, 2026-10-31: \"FOR OUR NIGHTLIES ARE THEY END TO END ON OUR FLEET? WE CAN'T BE RELYING ON BLACKSMITH THAT CUTS OUT\").",
       "after_minutes": 25,
@@ -579,8 +573,8 @@
         "vars.CI_SIDE_LANE_RUNNER",
         "glaeda-side-std-xcode-27.2"
       ],
-      "constrained_by": "cmux scripts/ci/nightly_build_runner.py owned_route(): the first of OWNED_LABELS (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then vars.CI_SIDE_LANE_RUNNER) that pr_runner_pool.persistent() accepts, or that label on a wider class (side_lane_placement.compatible_labels(); std is the widest), while an online runner carrying it is idle. Both variables name glaeda-side-std-xcode-27.2 today, which has no wider class; a light value would add its std form, the literal listed here. Empty on attempt 2 and later.",
-      "empty_falls_back_to": "needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; a re-run (attempt 2 on) never reads the owned output (cmux#26017)."
+      "constrained_by": "cmux scripts/ci/nightly_build_runner.py first checks the dedicated builder, then picks the first watched label of vars.CI_NIGHTLY_NEXT_BUILD_RUNNER and vars.CI_SIDE_LANE_RUNNER, or a wider class, with an idle runner. The rescue can also watch a configured pool when the live read fails or a registered pool when the overflow stalls. The workflow exposes owned only on the first push attempt or after it uploads the watch marker.",
+      "empty_falls_back_to": "on nightly-next, build-nightly-app with no current-attempt trusted or owned pick takes vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro. verify-recovered-nightly-next takes vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
     },
     "nightly.yml:pick-nightly-build-runner.helper": {
       "labels": [

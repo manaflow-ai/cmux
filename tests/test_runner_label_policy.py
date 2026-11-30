@@ -193,11 +193,11 @@ class DriftReportingOverVariables(unittest.TestCase):
 
 
 class RetiredXcodeRouting(unittest.TestCase):
-    """Keep retired 26.6 labels out of active routing while preserving historical receipts."""
+    """Keep retired runner labels out of active routing and preserve historical receipts."""
 
-    retired_label = re.compile(r"-xcode-26\.6(?![\d.])", re.I)
+    retired_label = re.compile(r"(?:-xcode-26\.6|glaeda-nightly-std-xcode-27\.2)(?![\d.])", re.I)
 
-    def test_workflow_runs_on_does_not_select_xcode_26_6(self) -> None:
+    def test_workflow_runs_on_does_not_select_retired_labels(self) -> None:
         stale = [
             f"{path.name}: {name}"
             for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
@@ -206,7 +206,7 @@ class RetiredXcodeRouting(unittest.TestCase):
         ]
         self.assertEqual(stale, [], "Use current pool labels in workflow runs-on")
 
-    def test_fallback_policy_does_not_declare_xcode_26_6(self) -> None:
+    def test_fallback_policy_does_not_declare_retired_labels(self) -> None:
         policy = json.loads((ROOT / ".github" / "single-host-fallbacks.json").read_text())
         labels = set(policy["labels"]) | set(policy["nightly_terminal_labels"])
         for output in policy["nightly_job_outputs"].values():
