@@ -92,6 +92,12 @@ async fn client(socket: Option<&Path>) -> anyhow::Result<Arc<acpmux::client::Cli
     }
 }
 
+/// The visible chat's frame tally (`frames`), for `cmux doctor`: read only, always on.
+pub(super) fn frames(global: &GlobalArgs) -> Result<Value, String> {
+    let socket = super::agents::chat::app_acpmux(global);
+    call(socket.as_deref(), json!({"op": "frames"}))
+}
+
 fn call(socket: Option<&Path>, params: Value) -> Result<Value, String> {
     runtime()?
         .block_on(async {
