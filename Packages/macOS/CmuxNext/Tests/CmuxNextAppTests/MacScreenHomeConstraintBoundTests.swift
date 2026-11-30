@@ -5,7 +5,7 @@ import CmuxNextWakeups
 import Foundation
 import Testing
 
-/// Field hangs hq#40963 (signatures 7d24674eca, 8817bd340a, 091ebfd102): 8.9-16.6 s on cosmic-gray's NIGHTLY,
+/// Field hangs hq#40963 (signatures 7d24674eca, 8817bd340a, 091ebfd102): 8.9-16.6 s on a NIGHTLY,
 /// all main-thread own work in `-[NSWindow updateConstraintsIfNeeded]` from the display cycle, down
 /// `NSISEngine optimize -> _minimizeConstantInObjectiveRow -> expression_merge`. That is one solve of the whole
 /// window's constraint system, so its cost grows with the views and constraints the window holds. The Screen
