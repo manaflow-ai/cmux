@@ -128,3 +128,30 @@ fn the_runtime_takes_codex_and_its_code_mode_host_or_refuses() {
     assert_eq!(std::fs::read_to_string(staging.path().join(HOST)).unwrap(), "host");
     assert!(!staging.path().join("package").exists());
 }
+
+#[test]
+fn a_runtime_an_older_pin_installed_still_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (binary, marker) = (dir.path().join("codex"), dir.path().join("ready.json"));
+    std::fs::write(&binary, "").unwrap();
+    std::fs::write(dir.path().join(HOST), "").unwrap();
+    assert_eq!(installed_version_at(&binary, &marker), None, "no marker");
+    std::fs::write(&marker, r#"{"version":"0.150.0"}"#).unwrap();
+    assert_eq!(installed_version_at(&binary, &marker), None, "no hash: not a finished install");
+    std::fs::write(&marker, r#"{"version":"0.150.0","sha256":"old"}"#).unwrap();
+    assert_eq!(installed_version_at(&binary, &marker).as_deref(), Some("0.150.0"));
+    assert!(!is_ready_at(&binary, &marker, "abc"), "not the pin");
+    std::fs::remove_file(dir.path().join(HOST)).unwrap();
+    assert_eq!(installed_version_at(&binary, &marker), None, "no code-mode host");
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_takes_install_directories_of_any_pin() {
+    assert!(is_install_dir("0.150.0-12-345"));
+    assert!(is_install_dir(&format!("{VERSION}-1-1")));
+    assert!(!is_install_dir("current"));
+    assert!(!is_install_dir("0.150.0"));
+    assert!(!is_install_dir("notes-1-1"));
+    assert!(!is_install_dir("1.2-3"));
+}
